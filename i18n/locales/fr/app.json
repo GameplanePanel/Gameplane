@@ -1179,6 +1179,62 @@
     "defaultMessage": "N° {id}",
     "description": "Compact account identifier"
   },
+  "web.access.account_setup.create_link": {
+    "defaultMessage": "Créer un lien de configuration",
+    "description": "Create a replacement private account setup link."
+  },
+  "web.access.account_setup.done": {
+    "defaultMessage": "Terminé",
+    "description": "Close the account setup receipt and discard any displayed private link."
+  },
+  "web.access.account_setup.email_hint": {
+    "defaultMessage": "Saisissez une adresse e-mail pour envoyer un lien de configuration à usage unique. Le lien expire dans une heure.",
+    "description": "Help for an inviter who can send setup links by email."
+  },
+  "web.access.account_setup.email_unavailable": {
+    "defaultMessage": "L’envoi par e-mail est indisponible. Effacez l’adresse e-mail ou définissez un mot de passe initial si vous y êtes autorisé.",
+    "description": "An email address was entered for a passwordless invitation without authorized delivery."
+  },
+  "web.access.account_setup.invalid_receipt": {
+    "defaultMessage": "Impossible de vérifier la réponse à la demande de configuration. Vérifiez le compte avant de demander un autre lien.",
+    "description": "A setup receipt is missing or does not match the intended account or delivery method."
+  },
+  "web.access.account_setup.invalid_username": {
+    "defaultMessage": "Commencez par une lettre ou un chiffre. Utilisez au maximum 64 caractères parmi les lettres, les chiffres, les points, les traits de soulignement et les traits d’union.",
+    "description": "Validation for a new panel account name."
+  },
+  "web.access.account_setup.invite_hint": {
+    "defaultMessage": "Laissez ce champ vide pour envoyer un lien de configuration à usage unique. Sans adresse e-mail, transmettez le lien en privé. Il expire dans une heure.",
+    "description": "Help under the optional initial password. Explains delivery and expiration of an invitation."
+  },
+  "web.access.account_setup.manual_hint": {
+    "defaultMessage": "Sans mot de passe ni adresse e-mail, transmettez un lien de configuration à usage unique en privé. Il expire dans une heure.",
+    "description": "Explain private account setup when email delivery is unavailable."
+  },
+  "web.access.account_setup.pending": {
+    "defaultMessage": "Le compte est en attente de configuration. Un administrateur pourra fournir un lien lorsque la création de mot de passe sera disponible.",
+    "description": "General invitation receipt for an account without an active setup link."
+  },
+  "web.access.account_setup.renew_hint": {
+    "defaultMessage": "Créez un nouveau lien à usage unique à transmettre en privé à {username}. Le lien précédent cessera de fonctionner.",
+    "description": "Ask before creating a replacement private link for {username}."
+  },
+  "web.access.account_setup.resend": {
+    "defaultMessage": "Renvoyer l’invitation",
+    "description": "Send the account’s setup link again by email."
+  },
+  "web.access.account_setup.resend_hint": {
+    "defaultMessage": "{username} n’a pas encore défini de mot de passe. Vous pouvez envoyer un nouveau lien de configuration à l’adresse e-mail d’origine. Il expire dans une heure. Le lien précédent cessera de fonctionner.",
+    "description": "Ask before issuing a replacement link for {username} to the account’s original invitation email."
+  },
+  "web.access.account_setup.send": {
+    "defaultMessage": "Envoyer l’invitation",
+    "description": "Create a passwordless panel account and issue the invitation."
+  },
+  "web.access.account_setup.title": {
+    "defaultMessage": "Configuration du compte",
+    "description": "Action and dialog for issuing a pending account’s first password setup link."
+  },
   "web.access.account_sftp": {
     "defaultMessage": "Accès SFTP",
     "description": "Read the selected account’s SFTP key and password status"
@@ -2454,6 +2510,10 @@
   "web.access.scopes": {
     "defaultMessage": "Accès au cluster et à l’espace de noms",
     "description": "Workload scope assignments for a person"
+  },
+  "web.access.selection_unavailable": {
+    "defaultMessage": "Cette sélection n’est pas disponible pour les nouvelles attributions.",
+    "description": "A previously selected role or permission is missing from the current choices. The reviewer can deselect it."
   },
   "web.access.servers": {
     "defaultMessage": "Accès aux serveurs",
@@ -5666,10 +5726,6 @@
   "web.components.ui.admin.invite_user_dialog.cancel": {
     "defaultMessage": "Annuler",
     "description": "Invite user dialog: button that closes the dialog without inviting the user; keep it short"
-  },
-  "web.components.ui.admin.invite_user_dialog.create_a_local_account_leave_password": {
-    "defaultMessage": "Créez un compte local. Laissez le mot de passe vide pour envoyer une invitation OIDC plus tard.",
-    "description": "Invite user dialog: explanation under the Invite user title saying a local account is created, and that a blank password sends an OIDC invite later; OIDC is a technical term, usually left untranslated"
   },
   "web.components.ui.admin.invite_user_dialog.display_name": {
     "defaultMessage": "Nom d’affichage",

@@ -2,6 +2,7 @@ import { APIError, api, csrfHeaders, withClusterParam, createRequestClient, Capt
 import type { KeyedRegistryProvider } from "@/lib/config";
 import type { paths } from "@/api/types";
 import type {
+  Enrollment,
   AuditEvent,
   AuditVerifyResult,
   AppearanceMode,
@@ -258,7 +259,7 @@ export const Users = {
   me: () => api<User>("/users/me"),
   list: () => api<ExtendedUser[]>("/users"),
   create: (body: UserCreate) =>
-    api<ExtendedUser>("/users", { method: "POST", body }),
+    api<ExtendedUser & {account?: Enrollment}>("/users", { method: "POST", body }),
   update: (id: number, body: UserUpdate) =>
     api<ExtendedUser>(`/users/${id}`, { method: "PATCH", body }),
   remove: (id: number) =>
@@ -338,7 +339,7 @@ function deleteCredential(path: string, cleanupVersion?: string) {
 // (Admin Settings → Authentication). Mirrors the notification-sink
 // secret flow: PUT the value, reference the returned name as configRef.
 export const AuthProviders = {
-  putSecret: (name: string, body: { clientSecret: string }, createOnly = false) =>
+  putSecret: (name: string, body: { clientSecret: string; kind?: string; issuer?: string; clientID?: string }, createOnly = false) =>
     api<{ name: string; keys: string[] }>(
       `/admin/auth/providers/${encodeURIComponent(name)}/secret`,
       { method: "PUT", body, headers: createOnly ? { "If-None-Match": "*" } : undefined },

@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import type { Change } from "@/components/access/ServerMembers";
+import type { Change } from "@/components/access/DecisionChanges";
 
 export interface Selector {
   field?: string;
@@ -86,6 +86,44 @@ export const serverRoles = {
 export function grantKey(g: Grant): string {
   const ref = g.templatePermission;
   return JSON.stringify([g.action, ref?.template, ref?.id, ref?.definition]);
+}
+
+/** A selectable grant includes the specific field, action or path definition. */
+export function grantOptionKey(grant: Grant) {
+  const selectors = (grant.selectors ?? []).map(s => [s.template, s.definition, s.field, s.path, s.mode, s.actionId]);
+  return JSON.stringify([grantKey(grant), selectors]);
+}
+
+export function groupGrants(items: Grant[]) {
+  const merged = new Map<string, Grant>();
+  for (const grant of items) {
+    const key = grantKey(grant);
+    const prior = merged.get(key);
+    if (!prior) merged.set(key, {...grant, selectors: grant.selectors && [...grant.selectors]});
+    else if (grant.selectors) prior.selectors = [...(prior.selectors ?? []), ...grant.selectors];
+  }
+  return [...merged.values()];
+}
+
+/** Keep a review only while every selected option and role definition still matches. */
+export function assignmentVersion(
+  assignment: {roleIds: string[]; grants: Grant[]},
+  options: {roles: {id: string; name: string; grants?: Grant[] | null}[]; grants: Grant[]},
+  previous?: {roleIds?: string[]; grants?: Grant[]},
+): string | undefined {
+  const {roleIds, grants} = assignment;
+  if (!!roleIds.length === !!grants.length || roleIds.length > 64 || groupGrants(grants).length > 256) return;
+  if (new Set(roleIds).size !== roleIds.length) return;
+  // Retired role IDs and narrower selectors can be retained on the same
+  // person's assignment. They must not become choices for anyone else.
+  const roles = roleIds.map(id => options.roles.find(role => role.id === id)
+    ?? (previous?.roleIds?.includes(id) ? {id} : undefined));
+  if (roles.some(role => !role)) return;
+  const available = new Set(options.grants.map(grantOptionKey));
+  const prior = new Set(expandGrantSelectors(previous?.grants ?? []).map(grantOptionKey));
+  const selected = expandGrantSelectors(grants).map(grantOptionKey);
+  if (selected.some(id => !available.has(id) && !prior.has(id)) || new Set(selected).size !== selected.length) return;
+  return JSON.stringify([roles, selected.map(id => [id, available.has(id)])]);
 }
 
 export function expandGrantSelectors(grants: Grant[]): Grant[] {

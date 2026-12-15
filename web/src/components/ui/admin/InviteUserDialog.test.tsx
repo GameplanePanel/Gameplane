@@ -262,7 +262,7 @@ describe("InviteUserDialog", () => {
     expect(onInvite).toHaveBeenCalledWith("oidc-user", "", "", "");
   });
 
-  it("shows the OIDC-invite description when contactFieldsOptional is set", () => {
+  it("describes one-time setup rather than promising a separate sign-in provider", () => {
     render(
       <InviteUserDialog
         open
@@ -270,7 +270,8 @@ describe("InviteUserDialog", () => {
         contactFieldsOptional
       />,
     );
-    expect(screen.getByText(/Leave password blank/i)).toBeInTheDocument();
+    expect(screen.getByText(/Leave blank to send a one-time setup link/i)).toBeInTheDocument();
+    expect(screen.queryByText(/OIDC invite/i)).toBeNull();
   });
 
   it("preemptively disables submit when disableSubmitUntilValid is set and username is empty", () => {

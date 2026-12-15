@@ -1,10 +1,46 @@
 import { expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { ServerMembers, type MemberOptions } from "./ServerMembers";
+
+it.each(["create", "delete", "grant"])("removes a stale %s decision without waiting for a rejected mutation", async kind => {
+  const user = userEvent.setup();
+  const target = {cluster:"east", namespace:"games", name:"survival", uid:"a"};
+  const base = "/servers/survival/access";
+  let allowed = true;
+  const role = {id:"srv-scorer", name:"Scorer", serverOnly:true, grants:[{action:"server.view"}]};
+  server.use(
+    http.get(base + "/members/options", () => HttpResponse.json({
+      uid:target.uid, roles:[role], grants: allowed || kind !== "grant" ? role.grants : [],
+      decisions:[], management:{view:true, createRole:allowed || kind === "grant", remove:allowed},
+    })),
+    http.get(base + "/members", () => HttpResponse.json([])),
+  );
+  const {client} = renderWithQuery(<ServerMembers target={target}/>);
+  if (kind === "delete") {
+    await user.click(await screen.findByRole("button", {name:"Server roles"}));
+    await user.click(screen.getByRole("button", {name:"Delete"}));
+    expect(screen.getByRole("dialog", {name:"Delete Scorer?"})).toBeVisible();
+  } else {
+    await user.click(await screen.findByRole("button", {name:"Create Role"}));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByRole("textbox", {name:"Role name"}), "Custom role");
+    await user.click(dialog.getByRole("checkbox", {name:"View server"}));
+    expect(dialog.getByRole("button", {name:"Create Role"})).toBeEnabled();
+  }
+  allowed = false;
+  await act(async () => { await client.invalidateQueries(); });
+  if (kind === "grant") {
+    const dialog = within(screen.getByRole("dialog"));
+    await waitFor(() => expect(dialog.getByRole("button", {name:"Create Role"})).toBeDisabled());
+    expect(dialog.getByRole("checkbox", {name:"View server"})).toBeChecked();
+    await user.click(dialog.getByRole("checkbox", {name:"View server"}));
+    expect(dialog.queryByRole("checkbox", {name:"View server"})).toBeNull();
+  } else await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
 
 it("creates a role on the active UID, offers it for invites, and deletes an unused local role", async () => {
   const user = userEvent.setup();

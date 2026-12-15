@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
@@ -37,7 +37,7 @@ it.each(["known", "existing", "new", "manual"] as const)("confirms the reviewed 
     http.post(base, async ({request}) => {
       save(await request.json());
       if (!creating) return new HttpResponse(null,{status:204});
-      return HttpResponse.json({account: manual ? {userId:4,status:"manual",setupUrl:"https://panel.test/#invite=secret"} : {userId:4,status:"emailed"}});
+      return HttpResponse.json({account: manual ? {userId:4,status:"manual",setupUrl:"https://panel.test/login#invite=secret"} : {userId:4,status:"emailed"}});
     }),
   );
   renderWithQuery(<ServerMembers target={target} />);
@@ -81,7 +81,7 @@ it.each(["known", "existing", "new", "manual"] as const)("confirms the reviewed 
   await user.click(confirm);
   await waitFor(() => expect(save).toHaveBeenCalledWith({...reviewed, preview:"receipt"}));
   if (creating) {
-    if (manual) expect(await screen.findByLabelText("Private setup link")).toHaveValue("https://panel.test/#invite=secret");
+    if (manual) expect(await screen.findByLabelText("Private setup link")).toHaveValue("https://panel.test/login#invite=secret");
     else expect(await screen.findByRole("status")).toHaveTextContent("was emailed");
     await user.click(screen.getByRole("button",{name:"Done"}));
     await screen.findByRole("button",{name:"Invite member"});
@@ -132,6 +132,27 @@ it("requires account lookup before displaying an invitation editor", async () =>
   renderWithQuery(<ServerMembers target={target}/>);
   await screen.findByRole("region",{name:"Direct memberships"});
   expect(screen.queryByRole("button",{name:"Invite member"})).toBeNull();
+});
+
+it.each(["account", "delivery", "url", "withdrawal"])("checks %s before showing a renewed member link", async kind => {
+  let enrollment = kind === "delivery" ? "email" : "manual";
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({uid:target.uid, roles:[], grants:[], decisions:[], management:caps})),
+    http.get(base, () => HttpResponse.json([{userId:4, username:"alex", assignment:{roleIds:["viewer"]}, enrollment}])),
+    http.post(base+"/4/invitation", () => HttpResponse.json({
+      userId:kind === "account" ? 5 : 4, status:"manual",
+      setupUrl:kind === "url" ? "http://panel.test/login#invite=unsafe" : "https://panel.test/login#invite=secret",
+    })),
+  );
+  const {client} = renderWithQuery(<ServerMembers target={target}/>);
+  await userEvent.click(await screen.findByRole("button", {name:"Account setup"}));
+  if (kind === "withdrawal") {
+    await screen.findByLabelText("Private setup link");
+    enrollment = "email";
+    await act(async () => { await client.invalidateQueries(); });
+    await waitFor(() => expect(screen.queryByLabelText("Private setup link")).toBeNull());
+  } else expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByLabelText("Private setup link")).toBeNull();
 });
 
 it("sets a first password without opening a session or making a server assignment", async () => {

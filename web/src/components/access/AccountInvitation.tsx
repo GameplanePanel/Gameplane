@@ -1,39 +1,26 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Button,
-  Card,
-  Checkbox,
-  Label,
-  Modal,
-  ModalBackdrop,
-  ModalContainer,
-  ModalDialog,
-  ModalBody,
-  ModalHeading,
-  ModalHeader,
-  Radio,
-  RadioGroup,
+  Button, Card, Label, Modal, ModalBackdrop, ModalBody, ModalContainer, ModalDialog,
+  ModalHeading, ModalHeader, Radio, RadioGroup,
 } from "@heroui/react";
-import {
-  InviteUserDialog,
-  type InviteUserDialogProps,
-} from "@/components/ui/admin/InviteUserDialog";
+import { InviteUserDialog } from "@/components/ui/admin/InviteUserDialog";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { panelRoleLabel } from "@/lib/panelRole";
-import { targetLabel, useFleetServers, type FleetTarget } from "@/lib/fleet";
+import { targetKey, targetLabel, useFleetServers, type FleetTarget } from "@/lib/fleet";
 import { api, createRequestClient } from "@/lib/api";
-import type { Grant } from "@/lib/serverAccess";
+import { Users, type UserCreate } from "@/lib/endpoints";
+import { errorTextIntl } from "@/lib/errors";
+import { assignmentVersion, groupGrants, type Grant } from "@/lib/serverAccess";
+import type { Enrollment, InvitationOptions, Role } from "@/types";
+import { AccountSetupDialog, type SetupTarget } from "./AccountSetup";
 import { GrantEffects } from "./GrantEffects";
 import { ProjectedGrantPicker } from "./ProjectedGrantPicker";
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import { KnownResourceField } from "./KnownResourceField";
-import {
-  DecisionChanges,
-  groupGrants,
-  type Change,
-  type MemberOptions,
-} from "./ServerMembers";
+import { DecisionChanges, type Change } from "./DecisionChanges";
+import { ServerRoleChoices } from "./ServerRoleChoices";
+import type { MemberOptions } from "./ServerMembers";
 import { EditorFooter } from "./ScopeAccess";
 import { ImpactPanel } from "./ImpactPanel";
 import { accessMessages as m } from "./accessMessages";
@@ -42,107 +29,186 @@ interface Selection extends FleetTarget {
   roleIds: string[];
   grants: Grant[];
 }
-interface Account {
-  username: string;
-  displayName?: string;
-  email?: string;
-  password?: string;
-  role: string;
-}
 interface Impact {
   preview: string;
-  targets: { uid: string; decisions: Change[] }[];
+  targets: {uid: string; decisions: Change[] | null}[];
+}
+interface Proposal {
+  account: UserCreate;
+  targets: Selection[];
+  access: string;
+}
+interface Review extends Proposal {
+  impact: Impact;
+}
+interface InvitationProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  roles: string[];
+  roleDefinitions?: Role[];
+  canInvitePending: boolean;
+  canSetInitialPassword: boolean;
 }
 const path = "/users/invitations";
-const identity = (t: FleetTarget) =>
-  JSON.stringify([t.cluster, t.namespace, t.uid]);
 const serverLabel = (t: FleetTarget) => [t.cluster, t.namespace, t.name].join(" / ");
 
-export function AccountInvitation(props: InviteUserDialogProps) {
-  const intl = useOptionalIntl(),
-    client = useQueryClient();
-  const [adding, setAdding] = useState(false),
-    [targets, setTargets] = useState<Selection[]>([]);
-  const [review, setReview] = useState<{
-    account: Account;
-    targets: Selection[];
-    impact: Impact;
-  }>();
-  const preview = useMutation({
-    mutationFn: (account: Account) =>
-      api<Impact>(path + "/preview", {
-        cluster: "local",
-        method: "POST",
-        body: { account, targets },
-      }),
-    onSuccess: (impact, account) => setReview({ impact, account, targets }),
+function useInvitationTargets(targets: Selection[]) {
+  const results = useQueries({queries: targets.map(t => ({
+    queryKey: ["invitation-options", t.cluster, t.namespace, t.name, t.uid],
+    queryFn: ({signal}: {signal: AbortSignal}) => createRequestClient(t, signal).api<MemberOptions>(
+      "/servers/" + encodeURIComponent(t.name) + "/access/members/options",
+    ),
+    enabled: !!t.uid && !!t.namespace && !!t.cluster && !!t.name,
+    retry: false,
+    refetchInterval: 5_000,
+    gcTime: 0,
+  }))});
+  return results.map((result, index) => {
+    const t = targets[index];
+    const data = result.data;
+    const options = !result.isError && data?.uid === t.uid && data.management?.view && data.management.invite
+      ? data : undefined;
+    return {pending: result.isPending, options, version: options && assignmentVersion(t, options)};
   });
-  const save = useMutation({
-    mutationFn: () =>
-      api<{ id: number }>(path, {
-        cluster: "local",
+}
+
+export function AccountInvitation({open, onOpenChange, roles, roleDefinitions, canInvitePending, canSetInitialPassword}: InvitationProps) {
+  const intl = useOptionalIntl();
+  const client = useQueryClient();
+  const [adding, setAdding] = useState(false);
+  const [targets, setTargets] = useState<Selection[]>([]);
+  const [review, setReview] = useState<Review>();
+  const [created, setCreated] = useState<{target: SetupTarget; receipt: Enrollment | null}>();
+  const [stale, setStale] = useState(false);
+  const options = useQuery({
+    queryKey: ["users", "invitation-options"],
+    queryFn: ({signal}) => api<InvitationOptions>(path + "/options", {signal}),
+    enabled: open && canInvitePending,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 5_000,
+  });
+  const delivery = canInvitePending && !options.error && options.data
+    ? {emailInvites: options.data.emailInvites, setupLinks: canSetInitialPassword && options.data.setupLinks}
+    : null;
+  const selections = useInvitationTargets(targets);
+  const incomplete = selections.some(s => !s.version);
+  const authority = (account: UserCreate) => {
+    if (!roles.includes(account.role) || incomplete) return;
+    if (account.password ? !canSetInitialPassword : !delivery || (account.email && !delivery.emailInvites)) return;
+    const role = roleDefinitions?.find(r => r.name === account.role);
+    return JSON.stringify([
+      account.password ? "password" : account.email ? "email" : delivery?.setupLinks ? "manual" : "pending",
+      role?.permissions, role?.selections, selections.map(s => s.version),
+    ]);
+  };
+  const preview = useMutation({
+    gcTime: 0,
+    mutationFn: async (proposal: Proposal) => {
+      const impact = await api<Impact>(path + "/preview", {
         method: "POST",
-        body: {
-          account: review!.account,
-          targets: review!.targets,
-          preview: review!.impact.preview,
-        },
-      }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["users"] });
-      await client.invalidateQueries({ queryKey: ["access"] });
-      props.onOpenChange(false);
+        body: {account: proposal.account, targets: proposal.targets},
+      });
+      if (!impact?.preview || !Array.isArray(impact.targets) || impact.targets.length !== proposal.targets.length ||
+          proposal.targets.some((target, index) => impact.targets[index]?.uid !== target.uid)) {
+        throw new Error(intl.formatMessage(m.denied));
+      }
+      return {...proposal, impact};
+    },
+    onSuccess: receipt => {
+      setReview(receipt);
+      preview.reset();
     },
   });
+  const save = useMutation({
+    gcTime: 0,
+    mutationFn: (proposal: Proposal | Review) => "impact" in proposal
+      ? api<{id: number; account?: Enrollment}>(path, {
+          method: "POST", body: {account: proposal.account, targets: proposal.targets, preview: proposal.impact.preview},
+        })
+      : Users.create(proposal.account),
+    onSuccess: (result, proposal) => {
+      const {account} = proposal;
+      setReview(undefined);
+      setTargets([]);
+      preview.reset();
+      save.reset();
+      void client.invalidateQueries({queryKey: ["users"]});
+      if (proposal.targets.length) {
+        void client.invalidateQueries({queryKey: ["access"]});
+        for (const target of proposal.targets) {
+          void client.invalidateQueries({queryKey: ["resource", target.cluster, target.namespace, target.name, target.uid, "members"]});
+        }
+      }
+      if (account.password) onOpenChange(false);
+      else setCreated({
+        target: {id: result?.id, username: account.username, mode: account.email ? "email" : "manual"},
+        receipt: result?.account ?? null,
+      });
+    },
+  });
+  const busy = save.isPending || preview.isPending;
+  if (!open) return null;
+  if (created) {
+    const {target, receipt} = created;
+    const authorized = delivery && (receipt?.status === "pending" ||
+      (target.mode === "manual" ? delivery.setupLinks : delivery.emailInvites));
+    if (!authorized && receipt) setCreated({target, receipt: null});
+    return <AccountSetupDialog target={target} initial={authorized ? receipt : null} onClose={() => onOpenChange(false)} />;
+  }
+  if (review && !busy && review.access !== authority(review.account)) {
+    setReview(undefined);
+    setStale(true);
+  }
+  const error = preview.error ?? save.error;
   return (
     <>
       <InviteUserDialog
-        {...props}
-        open={props.open && !review}
-        isLoading={props.isLoading || preview.isPending}
-        selectionIncomplete={targets.some(
-          (t) => t.roleIds.length + t.grants.length === 0,
+        open={!review}
+        onOpenChange={onOpenChange}
+        roles={roles}
+        canInvitePending={canInvitePending}
+        canSetInitialPassword={canSetInitialPassword}
+        contactFieldsOptional
+        disableSubmitUntilValid
+        invitationOptions={delivery}
+        isLoading={busy}
+        selectionIncomplete={incomplete}
+        apiError={stale ? intl.formatMessage(m.denied) : error ? errorTextIntl(intl, error)
+          : options.error && !delivery ? errorTextIntl(intl, options.error) : undefined}
+        setupLabel={!targets.length ? intl.formatMessage({
+          id:"web.access.account_setup.send", defaultMessage:"Send invitation", description:"Create a passwordless panel account and issue the invitation.",
+        }) : undefined}
+        submitLabel={targets.length ? intl.formatMessage(m.preview) : intl.formatMessage({
+          id:"web.routes.users.create_user", defaultMessage:"Create user", description:"Users: submit button label in the invite-user dialog",
+        })}
+        extraContent={adding ? (
+          <TargetPicker targets={targets} selections={selections} disabled={busy}
+            onChange={next => { setTargets(next); setStale(false); }} />
+        ) : (
+          <Button size="sm" variant="outline" isDisabled={busy} onPress={() => setAdding(true)}>
+            {intl.formatMessage({
+              id:"web.access.add_server", defaultMessage:"Add server access",
+              description:"Add optional direct server grants to the invitation",
+            })}
+          </Button>
         )}
-        apiError={preview.error?.message ?? props.apiError}
-        submitLabel={
-          targets.length ? intl.formatMessage(m.preview) : props.submitLabel
-        }
-        extraContent={
-          adding ? (
-            <TargetPicker targets={targets} onChange={setTargets} />
-          ) : (
-            <Button size="sm" variant="outline" onPress={() => setAdding(true)}>
-              {intl.formatMessage({
-                id: "web.access.add_server",
-                defaultMessage: "Add server access",
-                description:
-                  "Add optional direct server grants to the invitation",
-              })}
-            </Button>
-          )
-        }
         onInvite={(username, displayName, email, password, role) => {
-          if (!targets.length || !role) {
-            props.onInvite?.(username, displayName, email, password, role);
-            return;
-          }
-          preview.mutate({
-            username,
-            displayName: displayName || undefined,
-            email: email || undefined,
-            password: password || undefined,
-            role,
-          });
+          if (busy || !role) return;
+          const account = {username, displayName: displayName || undefined, email: email || undefined, password: password || undefined, role};
+          const access = authority(account);
+          if (!access) return;
+          setStale(false);
+          const proposal: Proposal = {account, access, targets: targets.map(t => ({...t, grants: groupGrants(t.grants)}))};
+          if (targets.length) preview.mutate(proposal);
+          else save.mutate(proposal);
         }}
       />
       {review && (
-        <Modal
-          isOpen
-          onOpenChange={(open) => {
-            if (!open) setReview(undefined);
-          }}
-        >
-          <ModalBackdrop>
+        <Modal isOpen onOpenChange={next => {
+          if (!next && !busy) { setReview(undefined); save.reset(); preview.reset(); }
+        }}>
+          <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
             <ModalContainer>
               <ModalDialog className="max-w-2xl">
                 <ModalHeader>
@@ -154,25 +220,28 @@ export function AccountInvitation(props: InviteUserDialogProps) {
                     detail: panelRoleLabel(intl, review.account.role),
                   })}>
                     {review.targets.map((t, i) => (
-                      <div key={identity(t)} role="group" aria-label={serverLabel(t)} className="min-w-0 space-y-2">
+                      <div key={targetKey(t)} role="group" aria-label={serverLabel(t)} className="min-w-0 space-y-2">
                         <h4 className="text-sm font-semibold">{t.name}</h4>
                         <p className="text-xs text-muted">{targetLabel(t)}</p>
                         <ServerIdentityDetails uid={t.uid} />
-                        <DecisionChanges changes={review.impact.targets[i]?.decisions ?? []} />
+                        <DecisionChanges changes={review.impact.targets[i].decisions ?? []} />
                       </div>
                     ))}
                   </ImpactPanel>
                   <EditorFooter
-                    ready={!save.error}
-                    busy={save.isPending || preview.isPending}
-                    error={save.error ?? preview.error}
+                    ready={!error && review.access === authority(review.account)}
+                    busy={busy}
+                    error={error}
                     onPreview={() => {
                       save.reset();
-                      preview.mutate(review.account);
+                      if (review.access === authority(review.account)) preview.mutate(review);
                     }}
-                    onSave={() => save.mutate()}
+                    onSave={() => {
+                      if (review.access === authority(review.account)) save.mutate(review);
+                    }}
                     onCancel={() => {
                       save.reset();
+                      preview.reset();
                       setReview(undefined);
                     }}
                   />
@@ -188,14 +257,22 @@ export function AccountInvitation(props: InviteUserDialogProps) {
 
 function TargetPicker({
   targets,
+  selections,
+  disabled,
   onChange,
 }: {
   targets: Selection[];
+  selections: ReturnType<typeof useInvitationTargets>;
+  disabled: boolean;
   onChange: (targets: Selection[]) => void;
 }) {
   const intl = useOptionalIntl(),
     inventory = useFleetServers();
   const [selected, setSelected] = useState("");
+  const choices = (inventory.isError ? [] : inventory.data?.items ?? []).filter(({target}) =>
+    target.cluster && target.namespace && target.name && target.uid && !targets.some(t => targetKey(t) === targetKey(target)));
+  const chosen = choices.find(row => targetKey(row.target) === selected)?.target;
+  const full = targets.length >= 64;
   return (
     <fieldset className="space-y-2">
       <legend className="text-sm font-semibold">
@@ -203,10 +280,10 @@ function TargetPicker({
       </legend>
       <KnownResourceField
         label={intl.formatMessage(m.serverAccess)}
-        value={selected}
+        value={chosen ? selected : ""}
+        disabled={disabled || full}
         onChange={setSelected}
-        options={(inventory.data?.items ?? []).filter(({target}) => target.uid && !targets.some(t => identity(t) === identity(target)))
-          .map(({target}) => ({id:identity(target),name:serverLabel(target)}))}
+        options={choices.map(({target}) => ({id:targetKey(target),name:serverLabel(target)}))}
         placeholder={intl.formatMessage({
           id: "web.access.choose_server",
           defaultMessage: "Choose a server",
@@ -216,13 +293,11 @@ function TargetPicker({
       <Button
         size="sm"
         variant="outline"
-        isDisabled={!selected}
+        isDisabled={!chosen || full || disabled}
         onPress={() => {
-          const item = inventory.data?.items.find(
-            (i) => identity(i.target) === selected,
-          );
-          if (item) {
-            onChange([...targets, { ...item.target, roleIds: [], grants: [] }]);
+          if (chosen && !disabled && !full) {
+            const {cluster, namespace, name, uid} = chosen;
+            onChange([...targets, {cluster, namespace, name, uid, roleIds: [], grants: []}]);
             setSelected("");
           }
         }}
@@ -230,20 +305,22 @@ function TargetPicker({
         {intl.formatMessage(m.add)}
       </Button>
       {inventory.error && <p role="alert">{inventory.error.message}</p>}
-      {targets.map((t) => (
+      {targets.map((t, index) => (
         <TargetAssignment
-          key={identity(t)}
+          key={targetKey(t)}
           target={t}
+          selection={selections[index]}
+          disabled={disabled}
           onChange={(v) =>
             onChange(
               targets.map((existing) =>
-                identity(existing) === identity(t) ? v : existing,
+                targetKey(existing) === targetKey(t) ? v : existing,
               ),
             )
           }
           onRemove={() =>
             onChange(
-              targets.filter((existing) => identity(existing) !== identity(t)),
+              targets.filter((existing) => targetKey(existing) !== targetKey(t)),
             )
           }
         />
@@ -253,28 +330,20 @@ function TargetPicker({
 }
 function TargetAssignment({
   target: t,
+  selection,
+  disabled,
   onChange,
   onRemove,
 }: {
   target: Selection;
+  selection: ReturnType<typeof useInvitationTargets>[number];
+  disabled: boolean;
   onChange: (t: Selection) => void;
   onRemove: () => void;
 }) {
   const intl = useOptionalIntl();
-  const [mode, setMode] = useState("");
-  const opts = useQuery({
-    queryKey: [
-      "invitation-options",
-      ...[t.cluster, t.namespace, t.name, t.uid],
-    ],
-    queryFn: ({signal}) => createRequestClient(t, signal).api<MemberOptions>(
-      "/servers/" + encodeURIComponent(t.name) + "/access/members/options",
-    ),
-    enabled: !!t.uid && !!t.namespace,
-    retry: false,
-  });
-  const [custom, setCustom] = useState<Grant[]>([]);
-  const canInvite = !opts.isError && opts.data?.uid === t.uid && opts.data.management?.invite;
+  const [mode, setMode] = useState(t.roleIds.length ? "named" : t.grants.length ? "custom" : "");
+  const {pending, options, version} = selection;
   return (
     <Card
       role="group"
@@ -286,24 +355,24 @@ function TargetAssignment({
           <strong>{t.name}</strong>
           <p className="text-xs text-muted">{targetLabel(t)}</p>
         </div>
-        <Button size="sm" variant="ghost" onPress={onRemove}>
+        <Button size="sm" variant="ghost" isDisabled={disabled} onPress={onRemove}>
           {intl.formatMessage(m.remove)}
         </Button>
       </div>
       <ServerIdentityDetails uid={t.uid} />
-      {opts.isPending ? (
+      {pending ? (
         <p>{intl.formatMessage(m.loading)}</p>
-      ) : !canInvite ? (
+      ) : !options ? (
         <p role="alert">{intl.formatMessage(m.denied)}</p>
       ) : (
         <>
           <RadioGroup
+            isDisabled={disabled}
             aria-label={intl.formatMessage(m.actions)}
             value={mode}
             orientation="horizontal"
             onChange={value => {
               setMode(value);
-              setCustom([]);
               onChange({ ...t, roleIds: [], grants: [] });
             }}
           >
@@ -316,29 +385,13 @@ function TargetAssignment({
               </Radio>
             ))}
           </RadioGroup>
-          {mode === "named" &&
-            opts.data?.roles.map((r) => (
-              <Checkbox
-                key={r.id}
-                isSelected={t.roleIds.includes(r.id)}
-                onChange={checked => onChange({
-                  ...t,
-                  roleIds: checked ? [...t.roleIds, r.id] : t.roleIds.filter(id => id !== r.id),
-                })}
-              >
-                <Checkbox.Content>
-                  <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-                  <Label>{r.name}</Label>
-                </Checkbox.Content>
-              </Checkbox>
-            ))}
-          {mode === "custom" && opts.data &&
-            <ProjectedGrantPicker options={opts.data.grants} decisions={opts.data.decisions} selected={custom}
-              onChange={next => {
-                setCustom(next);
-                onChange({ ...t, grants: groupGrants(next) });
-              }} />}
-          {mode === "custom" && <GrantEffects actions={custom.map(g => g.action)} />}
+          {mode === "named" && <ServerRoleChoices options={options} selected={t.roleIds} disabled={disabled}
+            onChange={roleIds => onChange({...t, roleIds})} />}
+          {mode === "custom" &&
+            <ProjectedGrantPicker options={options.grants} decisions={options.decisions} selected={t.grants}
+              disabled={disabled} onChange={grants => onChange({...t, grants})} />}
+          {mode === "custom" && <GrantEffects actions={t.grants.map(g => g.action)} />}
+          {!version && !!(t.roleIds.length || t.grants.length) && <p role="alert">{intl.formatMessage(m.denied)}</p>}
         </>
       )}
     </Card>

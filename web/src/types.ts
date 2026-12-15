@@ -977,6 +977,18 @@ export type BuiltinRole = "admin" | "operator" | "viewer";
 // the oidc_links table; "local" = password-backed local account.
 export type UserProvider = "local" | "oidc" | "pending";
 
+/** Only a one-time creation or renewal response can carry the private URL. */
+export interface Enrollment {
+  userId: number;
+  status: "existing" | "pending" | "manual" | "emailed" | "emailFailed" | "sending";
+  setupUrl?: string;
+}
+
+export interface InvitationOptions {
+  setupLinks: boolean;
+  emailInvites: boolean;
+}
+
 // Where a user's role came from (spec 034, contracts/users-api.md): "sso" =
 // each sign-in applies the SSO group rules; "sso_pending" = returned to SSO
 // control, the rules apply at the next sign-in; "manual" = set by hand and
@@ -993,6 +1005,8 @@ export interface User {
   email: string;
   role: UserRole;
   provider?: UserProvider;
+  /** Server-projected renewal channel for an authorized issuer only. */
+  enrollment?: "manual" | "email";
   // Every user payload carries it; optional only so payloads typed before
   // spec 034 still type-check. The dashboard shows it for non-local users.
   roleSource?: UserRoleSource;

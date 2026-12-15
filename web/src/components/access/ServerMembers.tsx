@@ -11,7 +11,7 @@ import { createRequestClient } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { ASSIGNED_SERVERS_ONLY, panelRoleLabel } from "@/lib/panelRole";
 import { type ResourceTarget, resourceKey } from "@/lib/resourceTarget";
-import { expandGrantSelectors, type Grant, grantKey } from "@/lib/serverAccess";
+import { assignmentVersion, expandGrantSelectors, type Grant, groupGrants } from "@/lib/serverAccess";
 import { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 export { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 import { GrantList } from "./GrantEditor";
@@ -20,9 +20,9 @@ import { accessMessages as m } from "./accessMessages";
 import { GrantEffects } from "./GrantEffects";
 import { ProjectedGrantPicker, RolePermissionDetails } from "./ProjectedGrantPicker";
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
-import { AccessCheckbox } from "./AccessCheckbox";
+import { serverRoleLabels, ServerRoleChoices } from "./ServerRoleChoices";
 import { AccessRow, assignmentOrigin, SourceBadge, type InheritedKind } from "./AccessRow";
-import { EnrollmentNotice, MemberInviteAccount, MemberSetup, type AccountDraft, type Enrollment } from "./MemberInviteAccount";
+import { EnrollmentNotice, matchesEnrollment, MemberInviteAccount, MemberSetup, type AccountDraft, type Enrollment } from "./MemberInviteAccount";
 import { LocalServerRoles } from "./LocalServerRoles";
 import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
 
@@ -42,7 +42,6 @@ const memberMessages = defineMessages({
   roleHint: { id: "web.access.members.role_hint", defaultMessage: "Apply one or more reusable sets of permissions.", description: "Explains the named roles choice" },
   customHint: { id: "web.access.members.custom_hint", defaultMessage: "Choose individual actions for this member.", description: "Explains the custom permissions choice" },
   permissions: { id: "web.access.members.permissions", defaultMessage: "View permissions", description: "Expands the actual permissions in a role or assignment" },
-  noRoles: { id: "web.access.members.no_roles", defaultMessage: "You have no assignable roles on this server.", description: "Empty list of server roles within the viewer's permissions" },
   editSelections: { id: "web.access.members.edit_selections", defaultMessage: "Change selection", description: "Return to the server assignment form and discard the previous preview" },
   noChanges: { id: "web.access.members.no_changes", defaultMessage: "No visible permissions change status.", description: "The decisions visible to this reviewer have the same before and after status" },
   previewContext: { id:"web.access.members.preview_context", defaultMessage:"{operation, select, invite {Invite {account} to {server}.} remove {Remove {account}’s direct access on {server}.} other {Change {account}’s direct access on {server}.}}", description:"Account, server and operation that the membership preview covers" },
@@ -84,7 +83,7 @@ export interface MemberOptions {
     emailInvites?: boolean;
   };
   owner?: { username: string; scope: string };
-  inherited?: { username: string; role: string; scope: string; kind?: InheritedKind; bindingRole?: string }[];
+  inherited?: { username: string; role: string; roleId?: string; scope: string; kind?: InheritedKind; bindingRole?: string }[];
 }
 interface MemberImpact {
   account?: {status: "new"} | {status: "existing"; userId: number};
@@ -95,18 +94,9 @@ interface MemberImpact {
   preview: string;
 }
 type Op = "invite" | "edit" | "remove";
-export function groupGrants(items: Grant[]) {
-  const merged = new Map<string, Grant>();
-  for (const g of items) {
-    const key = grantKey(g),
-      prior = merged.get(key);
-    if (!prior)
-      merged.set(key, { ...g, selectors: g.selectors && [...g.selectors] });
-    else if (g.selectors)
-      prior.selectors = [...(prior.selectors ?? []), ...g.selectors];
-  }
-  return [...merged.values()];
-}
+
+type Inherited = NonNullable<MemberOptions["inherited"]>[number];
+const sourceKey = (row: Inherited) => JSON.stringify([row.username, row.kind, row.scope, row.bindingRole, row.role]);
 
 interface ServerMembersProps {
   target: ResourceTarget;
@@ -196,6 +186,12 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
     );
   }
   const rolesById = new Map([...options.roles, ...(options.unassignableLocalRoles ?? [])].map(role => [role.id, role]));
+  const labels = serverRoleLabels(intl, [...rolesById.values()]);
+  const inheritedCounts = new Map<string, number>();
+  for (const row of options.inherited ?? []) {
+    const key = sourceKey(row);
+    inheritedCounts.set(key, (inheritedCounts.get(key) ?? 0) + 1);
+  }
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -225,7 +221,7 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
             const namedDetails = assignedRoles.flatMap(role => {
               if (!role.grants) return [];
               const label = intl.formatMessage(copy.permissions);
-              const summary = assignedRoles.length === 1 ? label : intl.formatMessage(m.labelDetail, {label:role.name, detail:label});
+              const summary = assignedRoles.length === 1 ? label : intl.formatMessage(m.labelDetail, {label:labels.get(role.id) ?? role.name, detail:label});
               return [<RolePermissionDetails key={role.id} summary={summary} grants={role.grants} />];
             });
             const custom = member.assignment?.grants;
@@ -236,10 +232,12 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
               </>}
               details={custom?.length ? <RolePermissionDetails summary={intl.formatMessage(m.custom)} grants={custom} /> : namedDetails.length ? namedDetails : undefined}>
               {!!assignedRoles.length && <div className="flex flex-wrap gap-1">
-                {assignedRoles.map(role => <Chip key={role.id} size="sm" variant="soft">{role.name}</Chip>)}
+                {assignedRoles.map(role => <Chip key={role.id} size="sm" variant="soft">{labels.get(role.id) ?? role.name}</Chip>)}
               </div>}
               {member.assignment && canInvite && options.management?.inviteAccounts && ((member.enrollment === "manual" && options.management.setupLinks) || (member.enrollment === "email" && options.management.emailInvites)) &&
-                <MemberSetup renew={() => request<Enrollment>(base+"/"+member.userId+"/invitation", {method:"POST"})} />}
+                <MemberSetup key={JSON.stringify([member.username,member.enrollment,member.assignment])}
+                  userId={member.userId} mode={member.enrollment}
+                  renew={() => request<Enrollment>(base+"/"+member.userId+"/invitation", {method:"POST"})} />}
               {!member.assignment && <p className="text-xs text-muted">{intl.formatMessage(copy.hiddenDetails)}</p>}
             </AccessRow>;
           })}
@@ -251,12 +249,15 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
           {options.inherited.map(row => {
             const kind = row.kind ?? (row.scope.endsWith("/*") ? "cluster" : "namespace");
             const separator = intl.formatMessage(copy.inheritedSeparator);
-            return <AccessRow key={JSON.stringify([row.username,kind,row.scope,row.bindingRole,row.role])} label={row.username} icon={UserRound}
-              badge={<SourceBadge kind={kind} roleName={row.role} />}>
+            const source = sourceKey(row);
+            const roleName = row.roleId && (inheritedCounts.get(source) ?? 0) > 1
+              ? intl.formatMessage(m.labelDetail, {label:row.role, detail:row.roleId}) : row.role;
+            return <AccessRow key={JSON.stringify([source,row.roleId])} label={row.username} icon={UserRound}
+              badge={<SourceBadge kind={kind} roleName={roleName} />}>
               <p className="wrap-anywhere text-xs text-muted">
                 <span>{assignmentOrigin(intl,kind)}</span>
                 {kind !== "panel" && <> <span aria-hidden>{separator}</span> <span>{row.scope}</span></>}
-                {row.bindingRole && row.bindingRole !== row.role && <> <span aria-hidden>{separator}</span> <span>{intl.formatMessage({
+                {row.bindingRole && (row.roleId || row.bindingRole !== row.role) && <> <span aria-hidden>{separator}</span> <span>{intl.formatMessage({
                   id:"web.access.members.via_role", defaultMessage:"via {role}", description:"Workload role supplying an inherited server role",
                 }, {role:row.bindingRole})}</span></>}
               </p>
@@ -307,11 +308,14 @@ function MemberEditor({
           grants: mode === "custom" ? groupGrants(grants) : [],
         };
   const id = member?.userId ?? initialUser;
+  const version = operation === "remove" ? "remove"
+    : assignmentVersion(current, options, reviewId ? undefined : member?.assignment);
   const username = draft.username.trim();
   const chosenId = id ?? draft.id;
   const canCreate = operation === "invite" && !chosenId && !reviewId && !!options.management?.inviteAccounts;
   const email = draft.email.trim();
   const lostCreation = draft.create && (!canCreate || (!!email && !options.management?.emailInvites));
+  const authority = JSON.stringify([version, draft.create && !email && !!options.management?.setupLinks]);
   const body = {
     ...current,
     operation,
@@ -320,14 +324,19 @@ function MemberEditor({
       ? {newAccount: {role: ASSIGNED_SERVERS_ONLY, ...(email ? {email} : {})}} : {}),
     ...(reviewId ? { reviewId } : {}),
   };
+  type Receipt = MemberImpact & {
+    body: typeof body; draft: AccountDraft; roles: string[]; grants: Grant[]; mode: string; authority: string;
+  };
+  const [receipt, setReceipt] = useState<Receipt>();
   const preview = useMutation({
     gcTime: 0,
     mutationFn: async () => {
       const result = await request<MemberImpact>(base + "/preview", {method: "POST", body});
       if (!target.uid || result.uid !== target.uid || !result.preview ||
           (result.account?.status === "new") !== !!body.newAccount) throw new Error(intl.formatMessage(m.denied));
-      return {...result, body, draft, roles, grants, mode};
+      return {...result, body, draft, roles, grants, mode, authority};
     },
+    onSuccess: setReceipt,
   });
   const save = useMutation({
     gcTime: 0,
@@ -339,10 +348,10 @@ function MemberEditor({
             : operation === "edit"
               ? "PUT"
               : "DELETE",
-        body: { ...preview.data!.body, preview: preview.data!.preview },
+        body: { ...receipt!.body, preview: receipt!.preview },
       }),
-    onSuccess: async result => {
-      if (!result?.account || result.account.status === "existing") await onSaved();
+    onSuccess: async () => {
+      if (!body.newAccount) await onSaved();
     },
   });
   const retryDelivery = useMutation({
@@ -352,9 +361,9 @@ function MemberEditor({
   // Withdrawing enrollment clears only that choice. A late response for the
   // old draft must never become a confirmation for the new account choice.
   if (lostCreation) setDraft({...draft, create:false, email:""});
-  const receipt = preview.data;
   const p = receipt?.draft === draft && receipt.roles === roles && receipt.grants === grants &&
-    receipt.mode === mode && !lostCreation ? receipt : undefined;
+    receipt.mode === mode && receipt.authority === authority && version && !lostCreation ? receipt : undefined;
+  if (receipt && !p) setReceipt(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   const reviewing = !!p;
   useEffect(() => {
@@ -362,10 +371,15 @@ function MemberEditor({
   }, [reviewing]);
   const ready = !!p && p.uid === target.uid && !save.error;
   const account = member?.username ?? (id ? intl.formatMessage(m.accountNumber, {id}) : username.trim());
-  const enrolled = retryDelivery.data ?? save.data?.account;
-  if (enrolled && enrolled.status !== "existing") {
-    const show = canCreate && (enrolled.status === "pending" ||
-      (enrolled.status === "manual" ? options.management?.setupLinks : options.management?.emailInvites));
+  const [withdrawn, setWithdrawn] = useState(false);
+  const created = save.data?.account;
+  const enrolled = retryDelivery.data ?? created;
+  if (save.isSuccess && (created || draft.create)) {
+    const show = !withdrawn && canCreate && draft.create && created && enrolled &&
+      matchesEnrollment(enrolled, created.userId, email ? "email" : "manual") &&
+      (enrolled.status === "pending" ||
+        (enrolled.status === "manual" ? options.management?.setupLinks : options.management?.emailInvites));
+    if (!show && !withdrawn) setWithdrawn(true);
     return <Card className="space-y-4 p-4 sm:p-6">
       <h2 className="break-all text-xl font-semibold">{account}</h2>
       {show ? <EnrollmentNotice account={enrolled} onRetry={() => retryDelivery.mutate(enrolled.userId)} busy={retryDelivery.isPending} />
@@ -393,7 +407,7 @@ function MemberEditor({
           <ServerIdentityDetails uid={target.uid} />
         </div>
       </>}
-      {!p && <fieldset disabled={preview.isPending} className="min-w-0 space-y-4">
+      {!p && <fieldset disabled={preview.isPending || save.isPending} className="min-w-0 space-y-4">
         {id ? (
           <p className="break-all font-medium">{account}</p>
         ) : (
@@ -418,18 +432,7 @@ function MemberEditor({
                 </Radio>
               ))}
             </RadioGroup>
-            {mode === "named" && <div className="divide-y divide-border rounded-lg border border-border px-3">
-              {options.roles.map((r) => (
-                <div key={r.id} className="py-2">
-                  <AccessCheckbox selected={roles.includes(r.id)} disabled={preview.isPending}
-                    onChange={(checked) => setRoles(checked ? [...roles, r.id] : roles.filter((id) => id !== r.id))}>
-                    {r.name}
-                  </AccessCheckbox>
-                  {r.grants !== undefined && <RolePermissionDetails summary={intl.formatMessage(copy.permissions)} grants={r.grants} />}
-                </div>
-              ))}
-              {!options.roles.length && <p className="py-3 text-sm text-muted">{intl.formatMessage(copy.noRoles)}</p>}
-            </div>}
+            {mode === "named" && <ServerRoleChoices options={options} selected={roles} disabled={preview.isPending} onChange={setRoles} />}
             {mode === "custom" && (
               <ProjectedGrantPicker options={options.grants} selected={grants} decisions={options.decisions}
                 disabled={preview.isPending} onChange={setGrants} />
@@ -445,7 +448,7 @@ function MemberEditor({
             <ServerIdentityDetails uid={p.uid} />
           </div>
           {operation !== "remove" && <Button size="sm" variant="outline" isDisabled={save.isPending}
-            onPress={() => { preview.reset(); save.reset(); }}>{intl.formatMessage(copy.editSelections)}</Button>}
+            onPress={() => { setReceipt(undefined); preview.reset(); save.reset(); }}>{intl.formatMessage(copy.editSelections)}</Button>}
         </div>
         {p.account?.status === "new" && p.body.newAccount && <>
           <p className="text-sm">{panelRoleLabel(intl,p.body.newAccount.role)}</p>
@@ -461,9 +464,7 @@ function MemberEditor({
         busy={preview.isPending || save.isPending}
         disabled={
           lostCreation || (!id && !username.trim()) ||
-          (operation !== "remove" &&
-            !current.roleIds.length &&
-            !current.grants.length) ||
+          !version ||
           (!!p && p.uid !== target.uid)
         }
         error={save.error ?? preview.error}
@@ -483,11 +484,11 @@ function AssignmentSummary({assignment, options}: {assignment?: Assignment; opti
   const roles = assignment?.roleIds ?? [];
   const grants = assignment?.grants ?? [];
   if (!roles.length && !grants.length) return <p className="text-sm text-muted">{intl.formatMessage(copy.noDirectAssignment)}</p>;
-  const knownRoles = [...options.roles,...(options.unassignableLocalRoles ?? [])];
+  const labels = serverRoleLabels(intl, [...options.roles,...(options.unassignableLocalRoles ?? [])]);
   return <div className="min-w-0 space-y-2">
     {roles.length > 0 && <div className="flex flex-wrap gap-1">
       {roles.map(id => <Chip key={id} size="sm" variant="soft" className="h-auto max-w-full whitespace-normal wrap-anywhere">
-        {knownRoles.find(role => role.id === id)?.name ?? id}
+        {labels.get(id) ?? id}
       </Chip>)}
     </div>}
     {grants.length > 0 && <GrantList grants={grants} />}

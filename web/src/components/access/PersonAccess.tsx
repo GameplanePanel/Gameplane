@@ -13,6 +13,7 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 import type { Grant } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
 import { RolePermissionDetails } from "./ProjectedGrantPicker";
+import { serverRoleLabels } from "./ServerRoleChoices";
 import { PersonProfile, type PersonProfileData } from "./PersonProfile";
 import { BindingForm } from "./ScopeAccess";
 import { panelRoleLabel } from "@/lib/panelRole";
@@ -90,6 +91,7 @@ export function PersonAccess({
     );
   }
   const bindings = person?.bindings.filter(binding => binding.kind === "workload") ?? [];
+  const labels = serverRoleLabels(intl, Object.entries(person?.roleNames ?? {}).map(([id, name]) => ({id, name})));
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -139,7 +141,7 @@ export function PersonAccess({
                   aria-label={[member.cluster,member.namespace,member.server].join(" / ")}>{member.server}</Link>}>
                 <p className="wrap-anywhere text-xs text-muted">{intl.formatMessage(m.scopeLocation, {cluster: member.cluster, namespace: member.namespace})}</p>
                 {!!member.assignment.roleIds?.length && <div className="flex flex-wrap gap-1">
-                  {member.assignment.roleIds.map(role => <Chip key={role} size="sm" variant="soft">{person.roleNames?.[role] ?? role}</Chip>)}
+                  {member.assignment.roleIds.map(role => <Chip key={role} size="sm" variant="soft">{labels.get(role) ?? role}</Chip>)}
                 </div>}
                 {!!member.assignment.grants?.length && <RolePermissionDetails summary={intl.formatMessage(m.custom)} grants={member.assignment.grants} />}
               </AccessRow>)}</ul> : <p className="text-sm text-muted">{intl.formatMessage({id:"web.access.person_no_servers",defaultMessage:"No direct server memberships.",description:"Person access empty direct memberships"})}</p>}

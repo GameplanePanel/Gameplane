@@ -5,10 +5,10 @@ import { ShieldPlus } from "lucide-react";
 import { APIError, createRequestClient } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
-import type { Grant } from "@/lib/serverAccess";
+import { assignmentVersion, groupGrants, type Grant } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
 import { ProjectedGrantPicker, RolePermissionDetails } from "./ProjectedGrantPicker";
-import { groupGrants, type MemberOptions } from "./ServerMembers";
+import type { MemberOptions } from "./ServerMembers";
 
 type LocalRole = MemberOptions["roles"][number];
 type Dialog = {kind: "create"} | {kind: "list"} | {kind: "delete"; role: LocalRole};
@@ -20,6 +20,13 @@ export function LocalServerRoles({target, options}: {target: ResourceTarget; opt
   const [name, setName] = useState("");
   const [grants, setGrants] = useState<Grant[]>([]);
   const local = [...options.roles.filter(role => role.serverOnly), ...(options.unassignableLocalRoles ?? [])];
+  const canCreate = options.management?.createRole && options.uid === target.uid;
+  const valid = canCreate && name.trim() && [...name.trim()].length <= 128 &&
+    assignmentVersion({roleIds: [], grants}, options);
+  if ((dialog?.kind === "create" && !canCreate) ||
+      (dialog?.kind === "delete" && (!options.management?.remove ||
+        !local.some(role => role.id === dialog.role.id && JSON.stringify(role) === JSON.stringify(dialog.role)))) ||
+      (dialog?.kind === "list" && !local.length)) setDialog(undefined);
   const request = createRequestClient(target).api;
   const path = "/servers/" + encodeURIComponent(target.name) + "/access/roles";
   const mutation = useMutation({
@@ -50,7 +57,7 @@ export function LocalServerRoles({target, options}: {target: ResourceTarget; opt
   const conflict = mutation.error instanceof APIError && mutation.error.status === 409;
   return <>
     {local.length > 0 && <Button size="sm" variant="outline" onPress={() => open({kind: "list"})}>{listTitle}</Button>}
-    {options.management?.createRole && <Button size="sm" variant="outline" onPress={() => open({kind: "create"})}>
+    {canCreate && <Button size="sm" variant="outline" onPress={() => open({kind: "create"})}>
       <ShieldPlus aria-hidden className="size-4" />{createTitle}
     </Button>}
     {dialog && <Modal isOpen onOpenChange={value => { if (!value && !mutation.isPending) setDialog(undefined); }}>
@@ -64,7 +71,8 @@ export function LocalServerRoles({target, options}: {target: ResourceTarget; opt
               }, {server: target.name})}</p>
               <label className="block text-sm font-medium">
                 {intl.formatMessage(m.roleName)}
-                <Input fullWidth maxLength={128} value={name} disabled={mutation.isPending} onChange={event => setName(event.target.value)} />
+                <Input fullWidth value={name} disabled={mutation.isPending}
+                  onChange={event => setName([...event.target.value].slice(0, 128).join(""))} />
               </label>
               <ProjectedGrantPicker options={options.grants} selected={grants} disabled={mutation.isPending} onChange={setGrants} />
             </>}
@@ -92,7 +100,7 @@ export function LocalServerRoles({target, options}: {target: ResourceTarget; opt
             <Button size="sm" variant="ghost" isDisabled={mutation.isPending} onPress={() => setDialog(undefined)}>{dialog.kind === "list" ? intl.formatMessage({
               id: "web.access.local_roles.close", defaultMessage: "Close", description: "Close the list of roles created on this server",
             }) : intl.formatMessage(m.cancel)}</Button>
-            {dialog.kind === "create" && <Button size="sm" variant="primary" isDisabled={!name.trim() || !grants.length || mutation.isPending}
+            {dialog.kind === "create" && <Button size="sm" variant="primary" isDisabled={!valid || mutation.isPending}
               onPress={() => mutation.mutate({name: name.trim(), grants: groupGrants(grants)})}>{createTitle}</Button>}
             {dialog.kind === "delete" && <Button size="sm" variant="danger" isDisabled={mutation.isPending}
               onPress={() => mutation.mutate({remove: dialog.role.id})}>{intl.formatMessage(m.delete)}</Button>}

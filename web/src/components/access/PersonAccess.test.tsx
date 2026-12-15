@@ -182,6 +182,20 @@ vi.mock("@tanstack/react-router", async (original) => ({
   ),
 }));
 
+it("disambiguates matching role names on the person's servers", async () => {
+  const serverRow = (role:string) => ({
+    cluster:"west", namespace:"games", server:role, serverUid:"uid-" + role, assignment:{roleIds:[role], grants:[]},
+  });
+  server.use(http.get("/access/people/39", () => HttpResponse.json({
+    primary:{role:"viewer", source:"manual"}, bindings:[], roleNames:{"local-a":"Operator","local-b":"Operator"},
+    memberships:[serverRow("local-a"), serverRow("local-b")],
+  })));
+  renderWithQuery(<PersonAccess id={39} name="Alex" onClose={vi.fn()} />);
+  for (const id of ["local-a", "local-b"]) {
+    expect(await screen.findByRole("listitem", {name:id})).toHaveTextContent("Operator · " + id);
+  }
+});
+
 it("removes a workload assignment from the person view while preserving panel and direct access", async () => {
   const user = userEvent.setup();
   const close = vi.fn();

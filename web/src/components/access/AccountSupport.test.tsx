@@ -38,7 +38,7 @@ it("can inspect a single credential by account number without reading a profile 
 it("edits contact fields, assigns only transferable roles, and rechecks both sign-in directions", async () => {
   const user=userEvent.setup();
   identity(["users:lookup","users:profile:read","users:edit","users:assignRole","roles:read","users:enable","users:disable","users:delete","users:resetPassword","userTokens:read","userSftp:read"]);
-  let current = {...alex,email:"alex@example.test",displayName:"Alex",primaryRole:"@assigned-servers-only",suspended:false,localCredential:true};
+  let current = {...alex,email:"alex@example.test",displayName:"Alex",primaryRole:"@assigned-servers-only",suspended:false,localCredential:true,editable:true};
   const patch = vi.fn(), lookup = vi.fn();
   server.use(
     http.get("/users/lookup",({request})=>{lookup(new URL(request.url).searchParams.get("username"));return HttpResponse.json(alex);}),
@@ -93,4 +93,25 @@ it("shows a protected account read-only and drops cached contact fields when pro
   await act(async()=>{await client.invalidateQueries({queryKey:["me"]});});
   await waitFor(()=>expect(screen.queryByText(/protected@example\.test/)).toBeNull());
   expect(screen.getByRole("button",{name:"MCP tokens"})).toBeEnabled();
+});
+
+it("uses the profile's renewal mode, closes if revoked, and never resets a missing credential", async () => {
+  identity(["users:lookup", "users:profile:read", "users:invite", "users:resetPassword"]);
+  let eligible = true;
+  const issue = vi.fn();
+  server.use(
+    http.get("/users/7/profile", () => HttpResponse.json({...alex, suspended: false, editable: true,
+      localCredential: false, enrollment: eligible ? "email" : undefined})),
+    http.post("/users/7/invitation", () => { issue(); return HttpResponse.json({userId: 7, status: "emailed"}); }),
+  );
+  const {client} = support([alex]);
+  await userEvent.click(screen.getByRole("button", {name: "alex"}));
+  await userEvent.click(await screen.findByRole("button", {name: "Account setup"}));
+  expect(screen.queryByRole("button", {name: "Reset password"})).toBeNull();
+  expect(await screen.findByRole("button", {name: "Resend invitation"})).toBeVisible();
+  eligible = false;
+  await act(async () => { await client.invalidateQueries({queryKey: ["users", "profile"]}); });
+  await waitFor(() => expect(screen.queryByRole("dialog", {name: "Account setup"})).toBeNull());
+  expect(screen.queryByRole("button", {name: "Account setup"})).toBeNull();
+  expect(issue).not.toHaveBeenCalled();
 });

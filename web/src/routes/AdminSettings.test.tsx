@@ -398,7 +398,7 @@ describe("AdminSettingsPage", () => {
     );
     renderWithQuery(<AdminSettingsPage />);
     await userEvent.click(await screen.findByRole("button", { name: /Notifications/i }));
-    expect(await screen.findByText("discord-alerts")).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: "Disable sink discord-alerts" })).toBeInTheDocument();
   });
 
   it("toggles notification sink enabled state", async () => {
@@ -1457,14 +1457,13 @@ describe("AdminSettingsPage draft and managed Secret lifecycle", () => {
     );
     renderWithQuery(<AdminSettingsPage />);
     await userEvent.click(await screen.findByRole("button", { name: /Notifications/i }));
-    await screen.findByText("team-alerts");
-    await userEvent.click(screen.getByRole("button", { name: /Delete sink team-alerts/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Delete sink team-alerts/i }));
     expect(await screen.findByText(/No notification sinks configured/i)).toBeInTheDocument();
 
     // Leaving the section without saving discards the draft and touches no Secret.
     await userEvent.click(screen.getByRole("button", { name: /General/i }));
     await userEvent.click(screen.getByRole("button", { name: /Notifications/i }));
-    expect(await screen.findByText("team-alerts")).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: "Disable sink team-alerts" })).toBeInTheDocument();
     expect(calls).toEqual([]);
 
     // A saved removal removes the Secret after the config stops referencing it.

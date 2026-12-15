@@ -1603,6 +1603,62 @@
     "defaultMessage": "#{id}",
     "description": "Compact account identifier"
   },
+  "web.access.account_setup.create_link": {
+    "defaultMessage": "Create setup link",
+    "description": "Create a replacement private account setup link."
+  },
+  "web.access.account_setup.done": {
+    "defaultMessage": "Done",
+    "description": "Close the account setup receipt and discard any displayed private link."
+  },
+  "web.access.account_setup.email_hint": {
+    "defaultMessage": "Enter an email address to send a one-time setup link. The link expires in one hour.",
+    "description": "Help for an inviter who can send setup links by email."
+  },
+  "web.access.account_setup.email_unavailable": {
+    "defaultMessage": "Email delivery is unavailable. Clear the email address or set an initial password if permitted.",
+    "description": "An email address was entered for a passwordless invitation without authorized delivery."
+  },
+  "web.access.account_setup.invalid_receipt": {
+    "defaultMessage": "The setup response could not be verified. Check the account before requesting another link.",
+    "description": "A setup receipt is missing or does not match the intended account or delivery method."
+  },
+  "web.access.account_setup.invalid_username": {
+    "defaultMessage": "Start with a letter or number. Use up to 64 letters, numbers, periods, underscores or hyphens.",
+    "description": "Validation for a new panel account name."
+  },
+  "web.access.account_setup.invite_hint": {
+    "defaultMessage": "Leave blank to send a one-time setup link. If you omit the email, share the link privately. The link expires in one hour.",
+    "description": "Help under the optional initial password. Explains delivery and expiration of an invitation."
+  },
+  "web.access.account_setup.manual_hint": {
+    "defaultMessage": "Without a password or email, share a one-time setup link privately. It expires in one hour.",
+    "description": "Explain private account setup when email delivery is unavailable."
+  },
+  "web.access.account_setup.pending": {
+    "defaultMessage": "The account is awaiting setup. An administrator can issue a link when password setup is available.",
+    "description": "General invitation receipt for an account without an active setup link."
+  },
+  "web.access.account_setup.renew_hint": {
+    "defaultMessage": "Create a new one-time link to share privately with {username}. The previous link will stop working.",
+    "description": "Ask before creating a replacement private link for {username}."
+  },
+  "web.access.account_setup.resend": {
+    "defaultMessage": "Resend invitation",
+    "description": "Send the account’s setup link again by email."
+  },
+  "web.access.account_setup.resend_hint": {
+    "defaultMessage": "{username} hasn’t set a password yet. You can send a new setup link to the original email address. A new link expires in one hour. The previous link will stop working.",
+    "description": "Ask before issuing a replacement link for {username} to the account’s original invitation email."
+  },
+  "web.access.account_setup.send": {
+    "defaultMessage": "Send invitation",
+    "description": "Create a passwordless panel account and issue the invitation."
+  },
+  "web.access.account_setup.title": {
+    "defaultMessage": "Account setup",
+    "description": "Action and dialog for issuing a pending account’s first password setup link."
+  },
   "web.access.account_sftp": {
     "defaultMessage": "SFTP access",
     "description": "Read the selected account’s SFTP key and password status"
@@ -3186,6 +3242,10 @@
   "web.access.scopes": {
     "defaultMessage": "Cluster / namespace access",
     "description": "Workload scope assignments for a person"
+  },
+  "web.access.selection_unavailable": {
+    "defaultMessage": "This selection is unavailable for new assignments.",
+    "description": "A previously selected role or permission is missing from the current choices. The reviewer can deselect it."
   },
   "web.access.server_identity": {
     "defaultMessage": "Server identity",
@@ -8286,10 +8346,6 @@
   "web.components.ui.admin.invite_user_dialog.cancel": {
     "defaultMessage": "Cancel",
     "description": "Invite user dialog: button that closes the dialog without inviting the user; keep it short"
-  },
-  "web.components.ui.admin.invite_user_dialog.create_a_local_account_leave_password": {
-    "defaultMessage": "Create a local account. Leave password blank to send an OIDC invite later.",
-    "description": "Invite user dialog: explanation under the Invite user title saying a local account is created, and that a blank password sends an OIDC invite later; OIDC is a technical term, usually left untranslated"
   },
   "web.components.ui.admin.invite_user_dialog.display_name": {
     "defaultMessage": "Display name",

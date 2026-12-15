@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
 import { Check } from "lucide-react";
-import { expandGrantSelectors, grantKey, type Grant } from "@/lib/serverAccess";
+import { expandGrantSelectors, grantOptionKey, type Grant } from "@/lib/serverAccess";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { AccessCheckbox } from "./AccessCheckbox";
 import { accessMessages as m } from "./accessMessages";
@@ -28,14 +28,9 @@ function optionStatus(intl: IntlShape, decision?: Decision) {
   return decisionStatus(intl, decision.status);
 }
 
-function optionKey(grant: Grant) {
-  const selectors = (grant.selectors ?? []).map(s => [s.template, s.definition, s.field, s.path, s.mode, s.actionId]);
-  return JSON.stringify([grantKey(grant), selectors]);
-}
-
 function grantChoice(intl: IntlShape, grant: Grant) {
   return {
-    id: optionKey(grant),
+    id: grantOptionKey(grant),
     label: grantLabel(intl, grant),
     groups: grant.templatePermission
       ? [intl.formatMessage(m.templatePermissions), grant.templatePermission.template]
@@ -74,12 +69,18 @@ export function ProjectedGrantPicker({options, selected, decisions, disabled, on
   onChange: (grants: Grant[]) => void;
 }) {
   const intl = useOptionalIntl();
-  const selectedIds = new Set(selected.map(optionKey));
+  const selectedIds = new Set(selected.map(grantOptionKey));
   const choices = options.map((grant, index) => ({
     ...grantChoice(intl, grant),
     description: optionStatus(intl, decisions?.[index]),
   }));
-  const toggle = (grants: Grant[], checked: boolean) => onChange(toggleChoices(selected, grants, checked, optionKey));
+  const offered = new Set(choices.map(choice => choice.id));
+  for (const grant of selected) {
+    if (!offered.has(grantOptionKey(grant))) {
+      choices.push({...grantChoice(intl, grant), description: intl.formatMessage(m.selectionUnavailable)});
+    }
+  }
+  const toggle = (grants: Grant[], checked: boolean) => onChange(toggleChoices(selected, grants, checked, grantOptionKey));
   return <PermissionPicker choices={choices} selected={selectedIds} disabled={disabled} searchLabel={intl.formatMessage(m.filter)}
     onToggle={(items, checked) => toggle(items.map(item => item.grant), checked)}
     renderChoice={item => <AccessCheckbox selected={selectedIds.has(item.id)} disabled={disabled}

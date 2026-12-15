@@ -43,6 +43,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 const adminView = {
+  editable: true,
   userId: 2,
   username: "smoke",
   keys: [
@@ -78,6 +79,19 @@ async function openSftpDrawer() {
 }
 
 describe("Users SFTP drawer", () => {
+  it.each([undefined, false])("omits revocation without verified SFTP editability (%s)", async editable => {
+    server.use(http.get("/users/2/sftp", () => HttpResponse.json({...adminView, editable})));
+    const drawer = within(await openSftpDrawer());
+    expect(await drawer.findByText(/laptop · ssh-ed25519/)).toBeVisible();
+    expect(drawer.queryByRole("button", {name: "Remove"})).toBeNull();
+    expect(drawer.queryByRole("button", {name: "Revoke"})).toBeNull();
+  });
+  it("does not show another account’s SFTP projection", async () => {
+    server.use(http.get("/users/2/sftp", () => HttpResponse.json({...adminView, userId: 3})));
+    const drawer = within(await openSftpDrawer());
+    expect(await drawer.findByRole("alert")).toBeVisible();
+    expect(drawer.queryByText(/laptop · ssh-ed25519/)).toBeNull();
+  });
   it.each(["key","password"])("authorizes only the selected %s revocation and reports a refused write", async duty => {
     const touched:string[]=[];
     server.use(http.delete("/users/2/sftp/*",({request})=>{
@@ -87,7 +101,7 @@ describe("Users SFTP drawer", () => {
     renderWithQuery(<SftpAccessDrawer userId={2} username="smoke" canRemoveKey={duty==="key"} canRevokePassword={duty==="password"} onClose={()=>undefined}/>);
     const drawer=within(await screen.findByRole("dialog"));
     const allowed=await drawer.findByRole("button",{name:duty==="key"?"Remove":"Revoke"});
-    expect(drawer.getByRole("button",{name:duty==="key"?"Revoke":"Remove"})).toBeDisabled();
+    expect(drawer.queryByRole("button",{name:duty==="key"?"Revoke":"Remove"})).toBeNull();
     await userEvent.click(allowed);
     expect(await drawer.findByRole("alert")).toHaveTextContent("Account changed");
     expect(touched).toEqual([duty==="key"?"/users/2/sftp/keys/7":"/users/2/sftp/password"]);

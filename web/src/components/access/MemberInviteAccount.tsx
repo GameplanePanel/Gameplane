@@ -5,12 +5,28 @@ import { defineMessages } from "react-intl";
 import { ClusterField } from "@/components/clusters/ClusterSection";
 import { api } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import type { Enrollment } from "@/types";
 import { AccessCheckbox } from "./AccessCheckbox";
 import { accessMessages as m } from "./accessMessages";
 
 export interface AccountDraft { username: string; id?: number; create?: boolean; email: string }
-export interface Enrollment { userId: number; status: "existing" | "pending" | "manual" | "emailed" | "emailFailed" | "sending"; setupUrl?: string }
+export type { Enrollment } from "@/types";
 type Account = {id: number; username: string};
+
+/** Verify the recipient and the delivery mode before rendering a one-time credential. */
+export function matchesEnrollment(account: Enrollment, userId: number, mode: "email" | "manual") {
+  if (!Number.isSafeInteger(userId) || userId <= 0 || account.userId !== userId) return false;
+  if (account.status === "pending") return !account.setupUrl;
+  if (mode === "email") return !account.setupUrl && ["emailed", "emailFailed", "sending"].includes(account.status);
+  if (account.status !== "manual" || !account.setupUrl) return false;
+  try {
+    const url = new URL(account.setupUrl);
+    return url.protocol === "https:" && !url.username && !url.password && !url.search &&
+      url.pathname === "/login" && /^#invite=[A-Za-z0-9_-]+$/.test(url.hash);
+  } catch {
+    return false;
+  }
+}
 
 export function AccountUsernameField({value, onChange, list, selected, hint}: {
   value: string; onChange: (username: string, id?: number) => void;
@@ -89,7 +105,9 @@ export function MemberInviteAccount({value, onChange, list, invite, email, setup
   </div>;
 }
 
-export function EnrollmentNotice({account, onRetry, busy}: {account: Enrollment; onRetry: () => void; busy?: boolean}) {
+export function EnrollmentNotice({account, onRetry, busy, general}: {
+  account: Enrollment; onRetry: () => void; busy?: boolean; general?: boolean;
+}) {
   const intl = useOptionalIntl();
   if (account.status === "existing") return null;
   const messages = defineMessages({
@@ -100,17 +118,29 @@ export function EnrollmentNotice({account, onRetry, busy}: {account: Enrollment;
     sending: {id:"web.access.member_invite.sending",defaultMessage:"An invitation email is being sent. Check delivery again in one minute.",description:"Delivery of the confirmed invitation is in progress"},
   });
   return <div className="space-y-2 rounded-lg border border-border p-3">
-    <p role="status" className="text-sm">{intl.formatMessage(messages[account.status])}</p>
+    <p role="status" className="text-sm">{general && account.status === "pending"
+      ? intl.formatMessage({
+          id: "web.access.account_setup.pending",
+          defaultMessage: "The account is awaiting setup. An administrator can issue a link when password setup is available.",
+          description: "General invitation receipt for an account without an active setup link.",
+        })
+      : intl.formatMessage(messages[account.status])}</p>
     {account.status === "manual" && account.setupUrl && <ClusterField label={intl.formatMessage({id:"web.access.member_invite.setup_link",defaultMessage:"Private setup link",description:"Copy this secret one-use link to the intended recipient"})}>
       <Input fullWidth readOnly value={account.setupUrl} onFocus={event => event.target.select()} />
     </ClusterField>}
-    {(account.status === "emailFailed" || account.status === "sending") && <Button variant="outline" size="sm" isDisabled={busy} onPress={onRetry}>{intl.formatMessage({id:"web.access.member_invite.retry_email",defaultMessage:"Retry invitation email",description:"Retry or confirm delivery of the pending account invitation"})}</Button>}
+    {(account.status === "emailFailed" || (!general && account.status === "sending")) && <Button variant="outline" size="sm" isDisabled={busy} onPress={onRetry}>{intl.formatMessage({id:"web.access.member_invite.retry_email",defaultMessage:"Retry invitation email",description:"Retry or confirm delivery of the pending account invitation"})}</Button>}
   </div>;
 }
 
-export function MemberSetup({renew}: {renew: () => Promise<Enrollment>}) {
+export function MemberSetup({renew, userId, mode}: {
+  renew: () => Promise<Enrollment>; userId: number; mode: "manual" | "email";
+}) {
   const intl = useOptionalIntl();
-  const request = useMutation({mutationFn:renew, gcTime:0});
+  const request = useMutation({mutationFn: async () => {
+    const result = await renew();
+    if (!result || !matchesEnrollment(result, userId, mode)) throw new Error(intl.formatMessage(m.denied));
+    return result;
+  }, gcTime:0});
   return <div className="space-y-2">
     <Button size="sm" variant="outline" isDisabled={request.isPending} onPress={() => request.mutate()}>
       {intl.formatMessage({id:"web.access.member_invite.manage_setup",defaultMessage:"Account setup",description:"Issue or check a pending member’s invitation to their original destination"})}

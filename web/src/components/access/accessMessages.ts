@@ -46,6 +46,11 @@ const descriptors = defineMessages({
     defaultMessage: "This definition is no longer published.",
     description: "A saved role selection whose reviewed definition is unavailable",
   },
+  selectionUnavailable: {
+    id: "web.access.selection_unavailable",
+    defaultMessage: "This selection is unavailable for new assignments.",
+    description: "A previously selected role or permission is missing from the current choices. The reviewer can deselect it.",
+  },
   prerequisites: {
     id: "web.access.prerequisites",
     defaultMessage: "Required views",

@@ -203,8 +203,8 @@ function CredentialForm({ target, replace, remove, test }: {
   };
   const canConfirm = !mutation.isPending && (form === "remove" ? remove : replace && validReplacement(target, draft));
   return (
-    <Card className="space-y-2 p-4">
-      <strong>{target.name}</strong>
+    <Card role="group" aria-label={target.name} className="space-y-2 p-4">
+      <strong className="wrap-anywhere">{target.name}</strong>
       {!form && (
         <div className="flex flex-wrap gap-2">
           {test && (

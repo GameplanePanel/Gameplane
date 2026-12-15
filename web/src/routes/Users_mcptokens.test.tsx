@@ -92,7 +92,7 @@ async function openTokensDialog() {
 
 beforeEach(() => {
   usersList.mockResolvedValue([collaborator]);
-  listUserMcpTokens.mockResolvedValue({ items: tokens });
+  listUserMcpTokens.mockResolvedValue({ items: tokens, editable: true });
   revokeUserMcpToken.mockResolvedValue(undefined);
   canMock.mockImplementation(tokenReader);
 });
@@ -119,6 +119,15 @@ describe("UsersPage MCP tokens dialog", () => {
     const dialog = await screen.findByRole("dialog", { name: "MCP tokens for smoke-collab" });
     await within(dialog).findByText("collab-cli");
     expect(within(dialog).queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+
+  it.each([undefined, false])("hides Revoke without a live per-account permission (%s)", async editable => {
+    canMock.mockImplementation(() => true);
+    listUserMcpTokens.mockResolvedValue({items: tokens, editable});
+    await openTokensDialog();
+    const dialog = within(await screen.findByRole("dialog", {name: "MCP tokens for smoke-collab"}));
+    await dialog.findByText("collab-cli");
+    expect(dialog.queryByRole("button", {name: "Revoke"})).toBeNull();
   });
 
   it("revokes an active token with users:manage and refreshes the list", async () => {

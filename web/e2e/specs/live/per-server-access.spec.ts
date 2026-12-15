@@ -212,7 +212,7 @@ test.describe("per-server access on a live panel", () => {
         .click();
       await page.locator("#invite-username").fill(who);
       await expect(
-        page.getByRole("button", { name: "Create user", exact: true }),
+        page.getByRole("dialog").getByRole("button", { name: /^(Send invitation|Create user)$/ }),
       ).toBeDisabled();
 
       const account = {

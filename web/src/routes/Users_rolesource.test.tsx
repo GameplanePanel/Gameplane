@@ -55,6 +55,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 const user = (over: Partial<ExtendedUser>): ExtendedUser => ({
+  editable: true,
   id: 1,
   username: "root",
   displayName: "Root",

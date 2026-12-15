@@ -4,6 +4,7 @@ import {useInstallation} from "@/lib/useInstallation";
 import { TemplateReview, gameTemplateRolesLabel, type TemplateBrowseLocation } from "@/components/access/TemplateReview";
 import { ScopeAccess } from "@/components/access/ScopeAccess";
 import { AccountInvitation } from "@/components/access/AccountInvitation";
+import { AccountSetupDialog, accountSetupLabel, renewalTarget, type SetupTarget } from "@/components/access/AccountSetup";
 import {
   useMutation,
   useQuery,
@@ -58,7 +59,7 @@ import { ASSIGNED_SERVERS_ONLY, isPanelRoleDefinition, panelRoleLabel } from "@/
 import {ServerRoleLibrary} from "@/components/access/ServerRoleLibrary";
 import {PersonAccess} from "@/components/access/PersonAccess";
 import { KnownResourceField } from "@/components/access/KnownResourceField";
-import {AccountSupport,type AccountIdentity} from "@/components/access/AccountSupport";
+import {AccountSupport, useAccountProfile, type AccountIdentity} from "@/components/access/AccountSupport";
 import {AccessReview} from "@/components/access/AccessReview";
 import {accessMessages} from "@/components/access/accessMessages";
 import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
@@ -99,13 +100,13 @@ function roleGrantsUserManagement(roles: Role[], name: string): boolean {
 }
 
 function useRolesQuery(enabled = true) {
-  return useQuery({ queryKey: ["roles"], queryFn: () => RolesAPI.list(), enabled });
+  return useQuery({ queryKey: ["roles"], queryFn: () => RolesAPI.list(), enabled, refetchInterval: 10_000, retry: false });
 }
 
 // Spec 034: where a user's role comes from is shown only for users who do not
 // sign in with a local account (contracts/users-api.md).
 function showsRoleSource(u: ExtendedUser): boolean {
-  return u.roleSource !== undefined && u.provider !== undefined && u.provider !== "local";
+  return u.roleSource !== undefined && u.provider === "oidc";
 }
 
 // "Return to SSO control" applies only to an SSO-linked user whose role was
@@ -136,10 +137,18 @@ function RoleSourceBadge({ user }: { user: ExtendedUser }) {
   );
 }
 
-export function UsersPage({location, onNavigate}: {location?: UsersLocation; onNavigate?: (next: UsersLocation) => void} = {}) {
+type UsersPageProps = {location?: UsersLocation; onNavigate?: (next: UsersLocation) => void};
+export function UsersPage(props: UsersPageProps = {}) {
+  const {data: me, error} = useMe();
+  if (!me || error) return null;
+  // Drop open drafts and private receipts if the operator or their grants change.
+  const authority = JSON.stringify([me.id, me.role, me.permissionsByCluster ?? me.permissions]);
+  return <UsersContent {...props} key={authority} me={me} />;
+}
+
+function UsersContent({location, onNavigate, me}: UsersPageProps & {me: ExtendedUser}) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
-  const { data: me } = useMe();
   const canAudit = can(me, "audit:read");
   const canLookup = can(me, "users:lookup") || can(me, "users:read");
   const manages = can(me, "users:manage");
@@ -148,7 +157,10 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
   const canDeleteAccount=manages||can(me,"users:delete");
   const canInvite = canLookup && (manages || can(me, "users:invite"));
   const canCreate = canLookup && (manages || can(me, "users:create"));
-  const canAssignRole = can(me, "roles:read") && (manages || can(me, "users:assignRole"));
+  const readRoles = can(me, "roles:read");
+  const canAssignRole = readRoles && (manages || can(me, "users:assignRole"));
+  const canResetPassword = manages || can(me, "users:resetPassword");
+  const canReadSftp = manages || can(me, "userSftp:read");
   const [localLocation,setLocalLocation] = useState<UsersLocation>({});
   const current = location ?? localLocation;
   const choose = onNavigate ?? setLocalLocation;
@@ -156,9 +168,11 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
   const roleEditorOnly = !canManageAccounts(me) && canOpenUsers(me);
   const defaultTab = roleEditorOnly ? "roles" : "users";
   const tab = isLibrary ? (can(me,"*") ? "library" : defaultTab)
+    : current.tab === "roles" && !readRoles ? defaultTab
     : current.tab && current.tab !== "users" ? current.tab : defaultTab;
   const [q, setQ] = useState("");
   const [inviting, setInviting] = useState(false);
+  const [renewing, setRenewing] = useState<SetupTarget>();
   const [person, setPerson] = useState<{id:number;name?:string}>();
   const [editing, setEditing] = useState<ExtendedUser | null>(null);
   const [resetting, setResetting] = useState<AccountIdentity | null>(null);
@@ -172,9 +186,23 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
     queryKey: ["users",fullDirectory ? "full":"directory"],
     queryFn: () => UsersAPI.list(),
     enabled: readDirectory,
+    refetchInterval: 10_000,
+    retry: false,
   });
   const users = readDirectory && !error ? directory ?? [] : [];
-  const { data: roles = [] } = useRolesQuery(can(me, "roles:read"));
+  const roleQuery = useRolesQuery(readRoles);
+  const roles = readRoles && !roleQuery.isError ? roleQuery.data ?? [] : [];
+  const selected = resetting ?? deleting;
+  const {data: profile} = useAccountProfile(!fullDirectory ? selected?.id : undefined);
+  const currentUser = (person: AccountIdentity) => users.find(u => u.id === person.id && u.username === person.username);
+  const liveSetup = renewing && renewalTarget(me, currentUser(renewing));
+  if (renewing && liveSetup?.mode !== renewing.mode) setRenewing(undefined);
+  if (editing && (!currentUser(editing)?.editable || currentUser(editing)?.role !== editing.role)) setEditing(null);
+  if (returning && (!currentUser(returning)?.editable || currentUser(returning)?.roleSource !== "manual")) setReturning(null);
+  if (resetting && (fullDirectory
+    ? !currentUser(resetting)?.editable || currentUser(resetting)?.provider !== "local"
+    : !profile?.editable || !profile.localCredential)) setResetting(null);
+  if (deleting && !(fullDirectory ? currentUser(deleting) : profile)?.editable) setDeleting(null);
 
   const counts = useMemo(
     () => ({
@@ -200,13 +228,6 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
     void qc.invalidateQueries({ queryKey: ["users"] });
   };
 
-  const create = useMutation({
-    mutationFn: UsersAPI.create,
-    onSuccess: () => {
-      invalidate();
-      setInviting(false);
-    },
-  });
   const save = useMutation({
     mutationFn: ({ id, body }: { id: number; body: UserUpdate }) => UsersAPI.update(id, body),
     onSuccess: () => {
@@ -215,9 +236,10 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
     },
   });
   const reset = useMutation({
+    gcTime: 0,
     mutationFn: ({ id, password }: { id: number; password: string }) =>
       UsersAPI.resetPassword(id, password),
-    onSuccess: () => setResetting(null),
+    onSuccess: () => { setResetting(null); reset.reset(); },
   });
   // OD-6: the role stays as it is until the user's next sign-in; the source
   // becomes sso_pending, so an open edit dialog shows the pending badge.
@@ -266,12 +288,12 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
                 <span className="text-xs text-foreground/60">{intl.formatMessage({ id: "web.routes.users.tab_count", defaultMessage: "({count})", description: "Users: item count shown after a tab name; {count} is the number of items" }, { count: counts.users })}</span>
               </div>
             </TabComponent>}
-            <TabComponent id="roles">
+            {readRoles && <TabComponent id="roles">
               <div className="flex items-center gap-2">
                 <span>{intl.formatMessage({ id: "web.routes.users.roles", defaultMessage: "Panel Roles", description: "Users: name of the Roles tab, followed by a count in brackets; keep it short" })}</span>
                 <span className="text-xs text-foreground/60">{intl.formatMessage({ id: "web.routes.users.tab_count", defaultMessage: "({count})", description: "Users: item count shown after a tab name; {count} is the number of items" }, { count: counts.roles })}</span>
               </div>
-            </TabComponent>
+            </TabComponent>}
             <TabComponent id="service">{intl.formatMessage({ id: "web.routes.users.service_accounts", defaultMessage: "Service Accounts", description: "Users: name of the Service accounts tab; keep it short" })}</TabComponent>
             <TabComponent id="idp">{intl.formatMessage({ id: "web.routes.users.identity_providers", defaultMessage: "Identity Providers", description: "Users: name of the Identity providers tab; keep it short" })}</TabComponent>
             {can(me, "*") && <TabComponent id="library">{intl.formatMessage(accessMessages.library)}</TabComponent>}
@@ -311,7 +333,9 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
                   <Table.Body
                     renderEmptyState={() => <span>{intl.formatMessage({ id: "web.routes.users.no_entries", defaultMessage: "No entries.", description: "Users: empty-state text shown when the table has no rows" })}</span>}
                   >
-                    {visible.map((u) => (
+                    {visible.map((u) => {
+                      const setup = u.provider === "pending" && renewalTarget(me, u);
+                      return (
                   <Table.Row key={u.id}>
                     <Table.Cell>
                       <div className="flex items-center gap-3">
@@ -364,14 +388,13 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
                         </DropdownTrigger>
                         <DropdownPopover>
                           <DropdownMenu aria-label={intl.formatMessage({ id: "web.routes.users.actions_for_user", defaultMessage: "Actions for {name}", description: "Users: aria-label of the row actions menu; {name} is the username" }, { name: u.username })}>
-                            <DropdownItem
+                            {u.editable && (canEditProfile || canAssignRole) && <DropdownItem
                               key="edit"
-                              isDisabled={u.editable === false || !canEditProfile&&!canAssignRole}
                               onPress={() => setEditing(u)}
                             >
                               <div className="flex items-center gap-2">
                                 <Pencil className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.edit_user", defaultMessage: "Edit user", description: "Users: menu item that opens the edit dialog for a user; keep it short" })}</div>
-                            </DropdownItem>
+                            </DropdownItem>}
                             <DropdownItem
                               key="mcp-tokens"
                               onPress={() => setTokensOf(u)}
@@ -379,7 +402,7 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
                               <div className="flex items-center gap-2">
                                 <LinkIcon className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.mcp_tokens", defaultMessage: "MCP tokens", description: "Users: row menu item that opens the dialog listing a user's MCP tokens; keep it short" })}</div>
                             </DropdownItem>
-                            {u.editable !== false && canAssignRole && canReturnToSso(u) && (
+                            {u.editable && canAssignRole && canReturnToSso(u) && (
                               <DropdownItem
                                 key="return-sso"
                                 onPress={() => setReturning(u)}
@@ -388,17 +411,21 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
                                   <RotateCcw className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.return_to_sso_control", defaultMessage: "Return to SSO control", description: "Users: menu item, edit-dialog button and confirm button that let the SSO rules set a hand-set user's role again; keep it short" })}</div>
                               </DropdownItem>
                             )}
-                            <DropdownItem
+                            {canReadSftp && <DropdownItem
                               key="sftp"
-                              isDisabled={!manages&&!can(me,"userSftp:read")}
                               onPress={() => setSftpUser(u)}
                             >
                               <div className="flex items-center gap-2">
                                 <SquareTerminal className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.sftp_access", defaultMessage: "SFTP access", description: "Users: menu item that opens the admin SFTP drawer for a user's keys and password; keep it short" })}</div>
-                            </DropdownItem>
-                            <DropdownItem
+                            </DropdownItem>}
+                            {setup && <DropdownItem key="account-setup" onPress={() => setRenewing(setup)}>
+                              <div className="flex items-center gap-2">
+                                <KeyRound className="h-4 w-4" />{intl.formatMessage(accountSetupLabel)}
+                              </div>
+                            </DropdownItem>}
+                            {u.editable && canResetPassword && (u.provider === "local" || u.provider === "oidc") && <DropdownItem
                               key="reset"
-                              isDisabled={u.editable === false || u.provider==="oidc"||u.provider==="pending"||!manages&&!can(me,"users:resetPassword")}
+                              isDisabled={u.provider !== "local"}
                               onPress={() => setResetting(u)}
                               aria-label={u.provider === "oidc"
                                 ? intl.formatMessage({ id: "web.routes.users.reset_password_oidc_label", defaultMessage: "Reset password: Account is OIDC-managed", description: "Users: aria-label of the disabled reset-password item on an OIDC account" })
@@ -406,24 +433,24 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
                             >
                               <div className="flex items-center gap-2" title={u.provider === "oidc" ? intl.formatMessage({ id: "web.routes.users.account_is_oidc_managed", defaultMessage: "Account is OIDC-managed", description: "Users: tooltip explaining that an OIDC account's password is managed elsewhere" }) : undefined}>
                                 <KeyRound className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.reset_password", defaultMessage: "Reset password", description: "Users: menu item that opens password reset for a user; disabled for OIDC-managed accounts; keep it short" })}</div>
-                            </DropdownItem>
-                            <DropdownSection>
+                            </DropdownItem>}
+                            {canDeleteAccount && u.editable && <DropdownSection>
                               <DropdownItem
                                 key="delete"
                                 variant="danger"
-                                isDisabled={u.editable === false || !canDeleteAccount||Boolean(me && me.id === u.id)}
+                                isDisabled={me.id === u.id}
                                 onPress={() => setDeleting(u)}
                               >
                                 <div className="flex items-center gap-2">
                                   <Trash2 className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.users.delete_user", defaultMessage: "Delete user", description: "Users: menu item that opens the delete dialog for a user, and the dialog button that deletes the user; keep it short" })}</div>
                               </DropdownItem>
-                            </DropdownSection>
+                            </DropdownSection>}
                           </DropdownMenu>
                         </DropdownPopover>
                       </Dropdown>
                     </Table.Cell>
                   </Table.Row>
-                    ))}
+                    );})}
                   </Table.Body>
                 </Table.Content>
               </Table.ScrollContainer>
@@ -431,9 +458,9 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
         </Tabs.Panel>}
 
           {can(me, "*") && <Tabs.Panel id="library"><LibraryTools current={current} choose={choose}/></Tabs.Panel>}
-          <Tabs.Panel id="roles">
+          {readRoles && <Tabs.Panel id="roles">
             <RolesTab />
-          </Tabs.Panel>
+          </Tabs.Panel>}
 
           <Tabs.Panel id="service">
             <ServiceAccountsTab />
@@ -445,34 +472,15 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
       </Tabs>
 
       </>}
-      <AccountInvitation
-        open={inviting}
-        onOpenChange={(open) => {
-          if (!open) {
-            setInviting(false);
-            create.reset();
-          }
-        }}
-        key={String(inviting)}
+      {renewing && liveSetup && <AccountSetupDialog target={liveSetup} onClose={() => setRenewing(undefined)} />}
+      {inviting && (canInvite || canCreate) && <AccountInvitation
+        open
+        onOpenChange={setInviting}
         roles={[ASSIGNED_SERVERS_ONLY, ...roles.filter(r => r.name !== ASSIGNED_SERVERS_ONLY && canAssignRole && canTransferPanelRole(me,r)).map(r=>r.name)]}
+        roleDefinitions={roles}
         canInvitePending={canInvite}
         canSetInitialPassword={canCreate}
-        contactFieldsOptional
-        disableSubmitUntilValid
-        isLoading={create.isPending}
-        apiError={apiErrorText(create.error, intl)}
-        submitLabel={intl.formatMessage({ id: "web.routes.users.create_user", defaultMessage: "Create user", description: "Users: submit button label in the invite-user dialog" })}
-        onInvite={(username, displayName, email, password, role) => {
-          if (!role) return;
-          create.mutate({
-            username,
-            displayName: displayName || undefined,
-            email: email || undefined,
-            password: password || undefined,
-            role,
-          });
-        }}
-      />
+      />}
       {editing && (
         <EditUserDialog
           key={editing.id}
@@ -527,8 +535,8 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
       {sftpUser && (
         <SftpAccessDrawer
           userId={sftpUser.id}
-          canRemoveKey={sftpUser.editable !== false && (manages||can(me,"userSftp:revokeKey"))}
-          canRevokePassword={sftpUser.editable !== false && (manages||can(me,"userSftp:revokePassword"))}
+          canRemoveKey={manages || can(me, "userSftp:revokeKey")}
+          canRevokePassword={manages || can(me, "userSftp:revokePassword")}
           username={sftpUser.username}
           onClose={() => setSftpUser(null)}
         />
@@ -553,7 +561,7 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
       {tokensOf && (
         <UserMcpTokensDialog
           user={tokensOf}
-          canRevoke={tokensOf.editable !== false && (manages||can(me,"userTokens:revoke"))}
+          canRevoke={manages || can(me, "userTokens:revoke")}
           onClose={() => setTokensOf(null)}
         />
       )}
@@ -596,7 +604,7 @@ export function UsersPage({location, onNavigate}: {location?: UsersLocation; onN
 const MCP_DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
 
 // UserMcpTokensDialog lists another user's personal MCP tokens (no secrets).
-// Revoke needs users:manage; the list itself needs users:read.
+// The exact user token projection supplies the per-subject revocation decision.
 function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdentity; canRevoke: boolean; onClose: () => void }) {
   const intl = useOptionalIntl();
   const fmt = useFormat();
@@ -605,6 +613,8 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
   const { data, error, isPending } = useQuery({
     queryKey,
     queryFn: () => listUserMcpTokens(user.id),
+    refetchInterval: 10_000,
+    retry: false,
   });
   const revoke = useMutation({
     mutationFn: (tokenId: number) => revokeUserMcpToken(user.id, tokenId),
@@ -650,7 +660,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
                       <div>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_last_used", defaultMessage: "Last used {when}", description: "Users: MCP tokens dialog, last-used line of a token; {when} is a relative time or Never" }, { when: t.lastUsedAt ? formatRelative(t.lastUsedAt, intl) : intl.formatMessage({ id: "web.routes.users.mcp_tokens_never", defaultMessage: "never", description: "Users: MCP tokens dialog, shown after Last used when the token was never used; lower case" }) })}</div>
                     </div>
                     <div>
-                      {active && canRevoke && data?.editable !== false && (
+                      {active && canRevoke && data?.editable === true && (
                         <Button size="sm" variant="ghost" isDisabled={revoke.isPending} onPress={() => revoke.mutate(t.id)}>
                           {intl.formatMessage({ id: "web.routes.users.mcp_tokens_revoke", defaultMessage: "Revoke", description: "Users: MCP tokens dialog, button that revokes one token; keep it short" })}
                         </Button>

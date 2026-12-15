@@ -30,17 +30,17 @@ it("withdraws key removal when refreshed metadata marks the target protected", a
   expect(drawer.getByText("SHA256:visible")).toBeVisible();
   const keyButton = drawer.getByRole("button",{name:"Remove"});
   expect(keyButton).toBeEnabled();
-  expect(drawer.getByRole("button",{name:"Revoke"})).toBeDisabled();
+  expect(drawer.queryByRole("button",{name:"Revoke"})).toBeNull();
 
   act(()=>{client.setQueryData(queryKey, {...metadata,editable:false});});
-  await waitFor(()=>expect(keyButton).toBeDisabled());
+  await waitFor(()=>expect(drawer.queryByRole("button",{name:"Remove"})).toBeNull());
   fireEvent.click(keyButton);
   expect(remove).not.toHaveBeenCalled();
   expect(drawer.getByText("SHA256:visible")).toBeVisible();
 
   act(()=>{client.setQueryData(queryKey, metadata);});
-  await waitFor(()=>expect(keyButton).toBeEnabled());
-  expect(drawer.getByRole("button",{name:"Revoke"})).toBeDisabled();
+  expect(await drawer.findByRole("button",{name:"Remove"})).toBeEnabled();
+  expect(drawer.queryByRole("button",{name:"Revoke"})).toBeNull();
 });
 
 it("removes an authorized SFTP key and reloads the remaining credentials",async()=>{
@@ -63,11 +63,11 @@ it("removes an authorized SFTP key and reloads the remaining credentials",async(
   renderWithQuery(<SftpAccessDrawer userId={7} username="alex" canRemoveKey canRevokePassword={false} onClose={()=>{}}/>);
   const drawer=within(await screen.findByRole("dialog"));
   await drawer.findByText("SHA256:laptop");
-  expect(drawer.getByRole("button",{name:"Revoke"})).toBeDisabled();
+  expect(drawer.queryByRole("button",{name:"Revoke"})).toBeNull();
   await user.click(drawer.getByRole("button",{name:"Remove"}));
   await drawer.findByText("No SSH keys.");
   expect(removed).toHaveBeenCalledOnce();
   expect(get.mock.calls.length).toBeGreaterThan(1);
   expect(drawer.queryByText("SHA256:laptop")).toBeNull();
-  expect(drawer.getByRole("button",{name:"Revoke"})).toBeDisabled();
+  expect(drawer.queryByRole("button",{name:"Revoke"})).toBeNull();
 });

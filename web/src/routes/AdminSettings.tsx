@@ -182,7 +182,7 @@ function AuthorizedSettings({ me }: { me: User }) {
         {view("general") && <GeneralSection initial={data.general} writable={writable("general")} />}
         {view("auth") && authProviders}
         {view("i18n") && <LanguageSection initial={data.i18n} writable={writable("i18n")} />}
-        {view("notifications") && <NotificationsSection initial={data.notifications} delegated />}
+        {view("notifications") && <NotificationsSection initial={data.notifications} />}
         {view("modRegistries") && <>
           <ModRegistriesSection initial={data.modRegistries} />
           {!writable("modRegistries") && <SectionCredentialActions registries={data.modRegistries} />}
@@ -567,7 +567,9 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
             externalURLSet={Boolean(general?.externalURL)}
             onAdd={(p, clientSecret) => {
               f.stageAddition(`provider:${p.name}`, providerSecretPrefix + p.name,
-                () => AuthProviders.putSecret(p.name, { clientSecret }, true));
+                () => AuthProviders.putSecret(p.name, {
+                  kind: p.kind, issuer: p.issuer, clientID: p.clientID, clientSecret,
+                }, true));
               f.replace({ ...f.draft, providers: [...f.draft.providers, p] });
             }}
             onClose={() => setAdding(false)}
@@ -1383,7 +1385,7 @@ function TelemetrySwitch({ isSelected, onChange, ariaLabel, isDisabled }: { isSe
   );
 }
 
-function NotificationsSection({ initial, delegated }: { initial?: NotificationsCfg; delegated?: boolean }) {
+function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
   const identity = useMe().data;
   const writable = canUseConfigSection(identity, "notifications", "manage");
   const testAllowed = writable && canUseConfigSection(identity, "notifications", "test");
@@ -1570,7 +1572,7 @@ function NotificationsSection({ initial, delegated }: { initial?: NotificationsC
           );
         })}
       </ul>
-      {delegated && !dirty && <SectionCredentialActions notifications={initial} testInSection={testAllowed} />}
+      {!dirty && !f.pending && <SectionCredentialActions notifications={initial} testInSection={testAllowed} />}
       {replaceAllowed && (adding ? (
         <AddSinkForm
           existing={reservedSecretNames(sinkSecretPrefix, f.base.sinks, f.draft.sinks, initial?.sinks ?? [])}

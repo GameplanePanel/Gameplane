@@ -276,7 +276,9 @@ describe("AdminSettings sections", () => {
     expect(calls).toEqual([]);
     await userEvent.click(screen.getByRole("button", { name: /Save changes/i }));
     await waitFor(() => expect(saved).toBeDefined());
-    expect(secretBody).toEqual({ clientSecret: "s3cret" });
+    expect(secretBody).toEqual({
+      kind: "oidc", issuer: "https://idp.corp.example", clientID: "gameplane", clientSecret: "s3cret",
+    });
     expect(calls).toEqual(["secret", "config"]);
     expect(saved?.providers).toContainEqual({
       name: "corp",

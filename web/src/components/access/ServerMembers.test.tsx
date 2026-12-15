@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -72,6 +72,52 @@ it("shows the source, role and scope on each inherited member, keeping editing o
   }
   expect(palettes.size).toBe(3);
   expect(inherited.queryByRole("button")).toBeNull();
+});
+
+it("distinguishes homonymous named roles within the same scope in assignments and selections", async () => {
+  const user = userEvent.setup();
+  const roles = ["catalog", "match"].map(id => ({id, name:"Observer"}));
+  const inherited = roles.map(r => ({
+    username:"sam", kind:"namespace", scope:"west/games", bindingRole:"ops", role:r.name, roleId:r.id,
+  }));
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({...options, roles, inherited})),
+    http.get(base, () => HttpResponse.json([{userId:4, username:"alex", assignment:{roleIds:["match"]}}])),
+  );
+  renderWithQuery(<ServerMembers target={target} />);
+  expect(await screen.findAllByText("Observer · match")).toHaveLength(2);
+  expect(screen.getByText("Observer · catalog")).toBeVisible();
+  await user.click(screen.getByRole("button", {name:"Invite member"}));
+  await user.click(screen.getByRole("radio", {name:"Named roles"}));
+  for (const {id} of roles) {
+    expect(screen.getByRole("checkbox", {name:"Observer · " + id})).not.toBeChecked();
+  }
+});
+
+it("invalidates an open preview when a role changes, then allows a withdrawn selection to be removed", async () => {
+  const user = userEvent.setup();
+  let roles = [{id:"ref", name:"Referee", grants:[{action:"server.view"}]}];
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({...options, roles})),
+    http.get(base, () => HttpResponse.json([])),
+    http.post(base+"/preview", () => HttpResponse.json({uid:target.uid, preview:"reviewed", decisions:[]})),
+  );
+  const {client} = renderWithQuery(<ServerMembers target={target}/>);
+  await user.click(await screen.findByRole("button", {name:"Invite member"}));
+  await user.type(screen.getByRole("textbox", {name:"Exact username"}), "pat");
+  await user.click(screen.getByRole("radio", {name:"Named roles"}));
+  await user.click(screen.getByRole("checkbox", {name:"Referee"}));
+  await user.click(screen.getByRole("button", {name:"Preview impact"}));
+  expect(await screen.findByRole("button", {name:"Confirm change"})).toBeEnabled();
+  roles = [{...roles[0], grants:[{action:"power.stop"}]}];
+  await act(async () => { await client.invalidateQueries(); });
+  await waitFor(() => expect(screen.queryByRole("button", {name:"Confirm change"})).toBeNull());
+  expect(screen.getByRole("textbox", {name:"Exact username"})).toHaveValue("pat");
+  roles = [];
+  await act(async () => { await client.invalidateQueries(); });
+  await waitFor(() => expect(screen.getByRole("button", {name:"Preview impact"})).toBeDisabled());
+  await user.click(screen.getByRole("checkbox", {name:"ref"}));
+  expect(screen.queryByRole("checkbox", {name:"ref"})).toBeNull();
 });
 
 it("does not load a membership list for a replacement server with the same name", async () => {

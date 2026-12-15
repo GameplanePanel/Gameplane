@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { UsersPage } from "./Users";
@@ -80,6 +80,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 const ALICE: ExtendedUser = {
   id: 2,
+  editable: true,
   username: "alice",
   displayName: "Alice",
   email: "alice@example.com",
@@ -89,6 +90,7 @@ const ALICE: ExtendedUser = {
 };
 const ME: ExtendedUser = {
   id: 1,
+  editable: true,
   username: "root",
   displayName: "Root",
   email: "root@example.com",
@@ -389,6 +391,7 @@ describe("UsersPage user row display", () => {
   it("disables reset password for OIDC users", async () => {
     const user = userEvent.setup();
     const oidcUser: ExtendedUser = {
+      editable: true,
       id: 3,
       username: "oidc-user",
       displayName: "OIDC User",
@@ -403,6 +406,62 @@ describe("UsersPage user row display", () => {
     const resetItem = await screen.findByRole("menuitem", { name: /Reset password/i });
     expect(resetItem).toHaveAttribute("aria-disabled", "true");
     expect(resetItem).toHaveAttribute("aria-label", expect.stringContaining("OIDC-managed"));
+  });
+});
+
+describe("account setup renewal", () => {
+  it("forgets an open setup link after the renewal decision is withdrawn", async () => {
+    const user = userEvent.setup();
+    const eligible = {...ALICE, provider: "pending", enrollment: "manual"};
+    list.mockResolvedValue([eligible]);
+    server.use(http.post("/users/2/invitation", () => HttpResponse.json({
+      userId: 2, status: "manual", setupUrl: "https://panel.test/login#invite=secret",
+    })));
+    const {client} = renderPage();
+    await user.click(await screen.findByLabelText("Actions for alice"));
+    await user.click(await screen.findByRole("menuitem", {name: "Account setup"}));
+    await user.click(await screen.findByRole("button", {name: "Create setup link"}));
+    await screen.findByLabelText("Private setup link");
+    list.mockResolvedValue([{...eligible, enrollment: undefined}]);
+    await act(async () => { await client.invalidateQueries({queryKey: ["users"]}); });
+    await waitFor(() => expect(screen.queryByRole("dialog", {name: "Account setup"})).toBeNull());
+    list.mockResolvedValue([eligible]);
+    await act(async () => { await client.invalidateQueries({queryKey: ["users"]}); });
+    expect(screen.queryByDisplayValue(/invite=secret/)).toBeNull();
+  });
+  it.each(["manual", "email"] as const)("confirms the %s renewal and shows only its new receipt", async enrollment => {
+    const user = userEvent.setup();
+    list.mockResolvedValue([{...ALICE, provider: "pending", enrollment}]);
+    const issue = vi.fn();
+    server.use(http.post("/users/2/invitation", async ({request}) => {
+      issue(await request.text());
+      return HttpResponse.json(enrollment === "manual"
+        ? {userId: 2, status: "manual", setupUrl: "https://panel.test/login#invite=new"}
+        : {userId: 2, status: "emailed"});
+    }));
+    renderPage();
+    await user.click(await screen.findByRole("button", {name: "Actions for alice"}));
+    expect(screen.queryByRole("menuitem", {name: "Reset password"})).toBeNull();
+    await user.click(await screen.findByRole("menuitem", {name: "Account setup"}));
+    const dialog = within(await screen.findByRole("dialog", {name: "Account setup"}));
+    expect(dialog.getByText(/previous link will stop working/i)).toBeVisible();
+    expect(issue).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", {name: enrollment === "manual" ? "Create setup link" : "Resend invitation"}));
+    if (enrollment === "manual") expect(await dialog.findByLabelText("Private setup link")).toHaveValue("https://panel.test/login#invite=new");
+    else expect(await dialog.findByText(/was emailed/)).toBeVisible();
+    expect(issue).toHaveBeenCalledExactlyOnceWith("");
+    expect(resetPassword).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", {name: "Done"}));
+    await waitFor(() => expect(screen.queryByRole("dialog", {name: "Account setup"})).toBeNull());
+  });
+
+  it("omits both credential operations on a pending user when no renewal hint is present", async () => {
+    list.mockResolvedValue([{...ALICE, provider: "pending"}]);
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", {name: "Actions for alice"}));
+    await screen.findByRole("menuitem", {name: "Edit user"});
+    expect(screen.queryByRole("menuitem", {name: "Reset password"})).toBeNull();
+    expect(screen.queryByRole("menuitem", {name: "Account setup"})).toBeNull();
   });
 });
 
@@ -462,7 +521,7 @@ describe("InviteModal", () => {
     );
   });
 
-  it("allows creating without password (for OIDC invite)", async () => {
+  it("allows creating without a password by explicit panel role choice", async () => {
     const user = userEvent.setup();
     create.mockResolvedValue(ALICE);
     renderPage();
@@ -472,7 +531,7 @@ describe("InviteModal", () => {
     await user.type(within(dialog).getByPlaceholderText("alice"), "oidc-user");
     await user.click(document.getElementById("invite-role")!);
     await user.click(await screen.findByRole("option",{name:"viewer"}));
-    await user.click(within(dialog).getByRole("button", { name: "Create user" }));
+    await user.click(within(dialog).getByRole("button", { name: "Send invitation" }));
 
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith(
@@ -721,13 +780,17 @@ describe("UsersPage roles tab extended", () => {
     return user;
   }
 
-  it("hides new role button for users without roles:manage", async () => {
+  it("avoids the roles tab and its requests on an unauthorized deep link", async () => {
     useMeMock.mockReturnValue({
-      data: { ...ME, permissions: { "*": ["audit:read"] } },
+      data: { ...ME, permissions: { "*": ["users:read"] } },
       error: null,
       isLoading: false,
     });
-    await openRolesTab();
+    renderWithQuery(<UsersPage location={{tab: "roles"}} />);
+    await screen.findByLabelText("Actions for alice");
+    expect(screen.queryByRole("tab", {name:/^Panel Roles/})).toBeNull();
+    expect(catalog).not.toHaveBeenCalled();
+    expect(rolesList).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /New role/i })).toBeNull();
   });
 

@@ -40,6 +40,15 @@ import {
   screenshotModrinthProjects,
 } from "./screenshotData";
 
+async function mockCreateAccount({request}: {request: Request}) {
+  const body = await request.json() as {username: string; password?: string; email?: string; role: string};
+  const user = makeUser({id: 99, username: body.username, role: body.role, provider: body.password ? "local" : "pending"});
+  const account = body.email ? {userId: 99, status: "emailed"} : {
+    userId: 99, status: "manual", setupUrl: "https://panel.example.test/login#invite=mock-token",
+  };
+  return HttpResponse.json(body.password ? user : {...user, account});
+}
+
 export const INVALID_BPF_FILTER_FIXTURE = "tcp prot 8080 foo";
 
 // msw 3 matches paths without path-to-regexp, so `:name([^:/]+)` is no longer
@@ -657,26 +666,15 @@ export const handlers = [
   http.delete("/servers/:name/files/delete", () => new HttpResponse(null, { status: 204 })),
 
   // Users (canonical path per endpoints.ts; /admin/users below is legacy).
+  http.get("/users/invitations/options", () => HttpResponse.json({setupLinks: true, emailInvites: true})),
   http.get("/users", () =>
     HttpResponse.json([
-      makeUser(),
-      makeUser({ id: 2, username: "operator-bob", role: "operator" }),
-      makeUser({ id: 3, username: "viewer-carol", role: "viewer" }),
+      makeUser({editable: true}),
+      makeUser({ id: 2, editable: true, username: "operator-bob", role: "operator" }),
+      makeUser({ id: 3, editable: true, username: "viewer-carol", role: "viewer" }),
     ]),
   ),
-  http.post("/users", async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as {
-      username?: string;
-      role?: "admin" | "operator" | "viewer";
-    } | null;
-    return HttpResponse.json(
-      makeUser({
-        id: 99,
-        username: body?.username ?? "new-user",
-        role: body?.role ?? "viewer",
-      }),
-    );
-  }),
+  http.post("/users", mockCreateAccount),
   http.patch("/users/:id", ({ params }) =>
     HttpResponse.json(makeUser({ id: Number(params.id) })),
   ),
@@ -1633,22 +1631,11 @@ export function buildScreenshotHandlers() {
     http.delete("/servers/:name/files/delete", () => new HttpResponse(null, { status: 204 })),
 
     // Users: use screenshot users
+    http.get("/users/invitations/options", () => HttpResponse.json({setupLinks: true, emailInvites: true})),
     http.get("/users", () =>
-      HttpResponse.json(data.users),
+      HttpResponse.json(data.users.map(u => ({editable: true, ...u}))),
     ),
-    http.post("/users", async ({ request }) => {
-      const body = (await request.json().catch(() => null)) as {
-        username?: string;
-        role?: "admin" | "operator" | "viewer";
-      } | null;
-      return HttpResponse.json(
-        makeUser({
-          id: 99,
-          username: body?.username ?? "new-user",
-          role: body?.role ?? "viewer",
-        }),
-      );
-    }),
+    http.post("/users", mockCreateAccount),
     http.patch("/users/:id", ({ params }) =>
       HttpResponse.json(makeUser({ id: Number(params.id) })),
     ),

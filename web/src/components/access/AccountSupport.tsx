@@ -3,20 +3,38 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Input } from "@heroui/react";
 import { api } from "@/lib/api";
 import { can, useMe, canTransferPanelRole } from "@/lib/auth";
-import type { Role } from "@/types";
+import type { Role, User } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { PanelRoleSelect } from "@/components/ui/admin/PanelRoleSelect";
 import { accessMessages as m } from "./accessMessages";
 import { AccountUsernameField } from "./MemberInviteAccount";
+import { AccountSetupButton, renewalTarget } from "./AccountSetup";
 
 export type AccountIdentity = { id: number; username: string; editable?: boolean };
 interface Profile extends AccountIdentity {
+  enrollment?: User["enrollment"];
   email: string;
   displayName: string;
   suspended: boolean;
   localCredential?: boolean;
   primaryRole?: string;
 }
+
+export function useAccountProfile(id: number | undefined) {
+  const query = useQuery({
+    queryKey: ["users", "profile", id],
+    queryFn: ({signal}) => api<Profile>("/users/" + id + "/profile", { cluster: "local", signal }),
+    enabled: !!id,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 5_000,
+  });
+  return {
+    data: id && !query.error && query.data?.id === id ? query.data : undefined,
+    error: id ? query.error : null,
+  };
+}
+
 export function AccountSupport({
   directory,
   onDelete,
@@ -47,13 +65,9 @@ export function AccountSupport({
     },
     onSuccess: setAccount,
   });
-  const details = useQuery({
-    queryKey: ["users", "profile", account?.id],
-    queryFn: () =>
-      api<Profile>("/users/" + account!.id + "/profile", { cluster: "local" }),
-    enabled: !!account && profile,
-  });
-  const currentProfile = profile && !details.error ? details.data : undefined;
+  const details = useAccountProfile(profile ? account?.id : undefined);
+  const currentProfile = details.data;
+  const setup = renewalTarget(me, currentProfile);
   const visible = currentProfile ?? account;
   return (
     <Card className="space-y-3 p-4">
@@ -128,7 +142,7 @@ export function AccountSupport({
                 .join(" · ")}
             </p>
           )}
-          {currentProfile && currentProfile.editable !== false && (
+          {currentProfile?.editable && (
             <ProfileControls
               key={currentProfile.id}
               profile={currentProfile}
@@ -136,8 +150,9 @@ export function AccountSupport({
             />
           )}
           <div className="flex flex-wrap gap-2">
-            {currentProfile?.localCredential && currentProfile.editable !== false &&
-              can(me, "users:resetPassword") && (
+            {setup && <AccountSetupButton key={JSON.stringify(setup)} target={setup} />}
+            {currentProfile?.localCredential && currentProfile.editable &&
+              (can(me, "users:manage") || can(me, "users:resetPassword")) && (
                 <Button size="sm" onPress={() => onPassword(visible)}>
                   {intl.formatMessage({
                     id: "web.routes.users.reset_password",
@@ -147,7 +162,7 @@ export function AccountSupport({
                   })}
                 </Button>
               )}
-            {can(me, "userTokens:read") && (
+            {(can(me, "users:read") || can(me, "userTokens:read")) && (
               <Button
                 size="sm"
                 variant="outline"
@@ -160,7 +175,7 @@ export function AccountSupport({
                 })}
               </Button>
             )}
-            {can(me, "userSftp:read") && (
+            {(can(me, "users:manage") || can(me, "userSftp:read")) && (
               <Button
                 size="sm"
                 variant="outline"
@@ -203,6 +218,8 @@ function ProfileControls({
     queryKey: ["roles"],
     queryFn: () => api<Role[]>("/roles", { cluster: "local" }),
     enabled: assigns,
+    refetchInterval: 10_000,
+    retry: false,
   });
   const mutation = useMutation({
     mutationFn: (change: {
@@ -216,7 +233,7 @@ function ProfileControls({
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
-  const roleChoices = (roles.data ?? [])
+  const roleChoices = (roles.isError ? [] : roles.data ?? [])
     .filter(r => r.name === profile.primaryRole || canTransferPanelRole(me, r))
     .map(r => r.name);
   return (

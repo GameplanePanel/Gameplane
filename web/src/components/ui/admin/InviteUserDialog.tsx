@@ -15,8 +15,34 @@ import {
 } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { PanelRoleSelect } from "@/components/ui/admin/PanelRoleSelect";
+import type { InvitationOptions } from "@/types";
 
 const MIN_PASSWORD_LEN = 12;
+
+function SetupHint({ options, passwordAllowed }: { options?: InvitationOptions | null; passwordAllowed: boolean }) {
+  const intl = useOptionalIntl();
+  if (options === null) return null;
+  if (options && !options.emailInvites && options.setupLinks) {
+    return intl.formatMessage({
+      id: "web.access.account_setup.manual_hint",
+      defaultMessage: "Without a password or email, share a one-time setup link privately. It expires in one hour.",
+      description: "Explain private account setup when email delivery is unavailable.",
+    });
+  }
+  if (options && !options.setupLinks && options.emailInvites) {
+    return intl.formatMessage({
+      id: "web.access.account_setup.email_hint",
+      defaultMessage: "Enter an email address to send a one-time setup link. The link expires in one hour.",
+      description: "Help for an inviter who can send setup links by email.",
+    });
+  }
+  if (!passwordAllowed || options && !options.setupLinks) return null;
+  return intl.formatMessage({
+    id: "web.access.account_setup.invite_hint",
+    defaultMessage: "Leave blank to send a one-time setup link. If you omit the email, share the link privately. The link expires in one hour.",
+    description: "Help under the optional initial password. Explains delivery and expiration of an invitation.",
+  });
+}
 
 export interface InviteUserDialogProps {
   open: boolean;
@@ -37,10 +63,12 @@ export interface InviteUserDialogProps {
   roles?: string[];
   canInvitePending?: boolean;
   canSetInitialPassword?: boolean;
+  /** Null until the invoking page has an authorized delivery projection. */
+  invitationOptions?: InvitationOptions | null;
+  setupLabel?: string;
   /**
-   * When true, display name/email/password are optional (matching the
-   * "create a local account, leave password blank for an OIDC invite"
-   * flow) — only username is required, and password is validated for
+   * When true, display name/email/password are optional. The calling page
+   * authorizes each delivery path, and a password is validated for
    * minimum length only when non-empty. Defaults to false, preserving the
    * dialog's original all-fields-required behavior.
    */
@@ -67,6 +95,8 @@ export function InviteUserDialog({
   roles,
   canInvitePending = true,
   canSetInitialPassword = true,
+  invitationOptions,
+  setupLabel,
   contactFieldsOptional = false,
   disableSubmitUntilValid = false,
   apiError,
@@ -84,13 +114,18 @@ export function InviteUserDialog({
   const [error, setError] = useState<string>("");
 
   const passwordTooShort = password.length > 0 && password.length < MIN_PASSWORD_LEN;
+  const invalidUsername = !!username.trim() && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(username.trim());
+  const setup = canInvitePending && !password;
+  const emailUnavailable = setup && !!email.trim() && !!invitationOptions && !invitationOptions.emailInvites;
   const liveError = disableSubmitUntilValid && passwordTooShort ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.at_least_characters", defaultMessage: "At least {min} characters.", description: "Invite user dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN }) : "";
   const submitDisabled =
     isLoading || selectionIncomplete || (hasRoles && !roles?.includes(role)) ||
+    emailUnavailable || (setup && invitationOptions === null) ||
     (!canInvitePending && !password) || (!canSetInitialPassword && !!password) ||
-    (disableSubmitUntilValid && (!username.trim() || passwordTooShort));
+    (disableSubmitUntilValid && (!username.trim() || invalidUsername || passwordTooShort));
 
   const handleInvite = () => {
+    if (submitDisabled) return;
     setError("");
     if (!username.trim()) {
       setError(intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.username_is_required", defaultMessage: "Username is required", description: "Invite user dialog: validation error when the username is empty" }));
@@ -120,13 +155,14 @@ export function InviteUserDialog({
     }
     if (hasRoles) {
       if (!roles?.includes(role)) return;
-      onInvite?.(username, displayName, email, password, role);
+      onInvite?.(username.trim(), displayName, email.trim(), password, role);
     } else {
-      onInvite?.(username, displayName, email, password);
+      onInvite?.(username.trim(), displayName, email.trim(), password);
     }
   };
 
   const handleClose = () => {
+    if (isLoading) return;
     setUsername("");
     setDisplayName("");
     setEmail("");
@@ -136,18 +172,24 @@ export function InviteUserDialog({
     onOpenChange(false);
   };
 
-  const displayError = error || liveError || apiError;
+  const displayError = error || liveError || (disableSubmitUntilValid && invalidUsername && intl.formatMessage({
+    id: "web.access.account_setup.invalid_username",
+    defaultMessage: "Start with a letter or number. Use up to 64 letters, numbers, periods, underscores or hyphens.",
+    description: "Validation for a new panel account name.",
+  })) || (emailUnavailable && intl.formatMessage({
+    id: "web.access.account_setup.email_unavailable",
+    defaultMessage: "Email delivery is unavailable. Clear the email address or set an initial password if permitted.",
+    description: "An email address was entered for a passwordless invitation without authorized delivery.",
+  })) || apiError;
+  const action = setup && setupLabel ? setupLabel : submitLabel;
 
   return (
     <Modal isOpen={open} onOpenChange={handleClose}>
       <ModalBackdrop isDismissable={!isLoading} isKeyboardDismissDisabled={isLoading}>
         <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px] rounded-xl">
+          <ModalDialog className="w-full max-w-[480px] rounded-xl">
             <ModalHeader>
               <ModalHeading>{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.invite_user", defaultMessage: "Invite user", description: "Invite user dialog: heading and default submit button label" })}</ModalHeading>
-              {contactFieldsOptional && (
-                <Description className="text-sm leading-[21px] text-muted">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.create_a_local_account_leave_password", defaultMessage: "Create a local account. Leave password blank to send an OIDC invite later.", description: "Invite user dialog: explanation under the Invite user title saying a local account is created, and that a blank password sends an OIDC invite later; OIDC is a technical term, usually left untranslated" })}</Description>
-              )}
             </ModalHeader>
 
             <ModalBody className="gap-3">
@@ -189,7 +231,7 @@ export function InviteUserDialog({
               />
             </div>
 
-            <div className="flex flex-col gap-1.5">
+            {canSetInitialPassword && <div className="flex flex-col gap-1.5">
               <Label htmlFor="invite-password" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.initial_password", defaultMessage: "Initial password", description: "Invite user dialog: label above the initial password field, which can be left blank" })}</Label>
               <Input
                 id="invite-password"
@@ -198,9 +240,13 @@ export function InviteUserDialog({
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.password_hint", defaultMessage: "At least {min} characters", description: "Invite user dialog: password field placeholder; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN })}
                 type="password"
-                disabled={isLoading || !canSetInitialPassword}
+                autoComplete="new-password"
+                disabled={isLoading}
               />
-            </div>
+            </div>}
+            {contactFieldsOptional && setup && <Description className="text-sm leading-[21px] text-muted">
+              <SetupHint options={invitationOptions} passwordAllowed={canSetInitialPassword} />
+            </Description>}
 
             {hasRoles && (
               <div>
@@ -229,7 +275,7 @@ export function InviteUserDialog({
               isDisabled={submitDisabled}
               onPress={handleInvite}
             >
-              {isLoading ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.inviting", defaultMessage: "Inviting…", description: "Invite user dialog: submit button label while the invite is in progress" }) : (submitLabel ?? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.invite_user", defaultMessage: "Invite user", description: "Invite user dialog: heading and default submit button label" }))}
+              {isLoading ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.inviting", defaultMessage: "Inviting…", description: "Invite user dialog: submit button label while the invite is in progress" }) : (action ?? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.invite_user", defaultMessage: "Invite user", description: "Invite user dialog: heading and default submit button label" }))}
             </Button>
             </ModalFooter>
           </ModalDialog>
