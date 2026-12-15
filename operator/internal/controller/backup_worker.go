@@ -299,7 +299,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		// Existing workers retain their immutable layout and must continue
 		// through authorization/completion even if the template disappears.
 		tmpl, err := effectiveGameTemplate(ctx, r.backupAPIReader(), bound)
-		if err != nil && (bound.Annotations[effectiveTemplateAnnotation] != "" || !apierrors.IsNotFound(err)) {
+		if _, pinned := bound.Annotations[effectiveTemplateAnnotation]; err != nil && (pinned || !apierrors.IsNotFound(err)) {
 			return r.abortResticCopy(ctx, b, "cannot resolve capture template: "+err.Error())
 		}
 		// The backup mounts the data volume as the server last set it up (spec 030, FR-011).
