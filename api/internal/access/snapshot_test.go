@@ -116,6 +116,52 @@ func status(t *testing.T, s Snapshot, r Request, want string) Decision {
 	return d
 }
 
+func TestSameAuthorityRequiresCurrentServerAndEffectiveGrants(t *testing.T) {
+	f := newPolicy(t)
+	a := target("live")
+	f.direct(a, "power-user")
+	f.binding(a, "staff", a.Namespace, a.NamespaceUID, "viewer")
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('staff','servers:read'),('staff','servers:write')")
+	before := f.snap(a)
+	if !before.SameAuthority(f.snap(a)) {
+		t.Fatal("unchanged independent reads disagree")
+	}
+	for _, change := range []func(*Snapshot){
+		func(s *Snapshot) { s.Target.UID = "replacement" },
+		func(s *Snapshot) { s.Target.OwnerID = alex },
+		func(s *Snapshot) { s.UserID++ },
+		func(s *Snapshot) { s.PrimaryAdmin = true },
+	} {
+		current := f.snap(a)
+		change(&current)
+		if before.SameAuthority(current) {
+			t.Fatalf("changed caller or target accepted: %+v", current)
+		}
+	}
+	checkChanged := func() {
+		t.Helper()
+		current := f.snap(a)
+		if before.SameAuthority(current) || current.SameAuthority(before) {
+			t.Fatalf("policy change ignored: %+v -> %+v", before, current)
+		}
+		before = current
+	}
+	f.exec("DELETE FROM role_permissions WHERE role_name='staff' AND permission='servers:write'")
+	checkChanged()
+	f.exec("DELETE FROM server_access_member_roles WHERE user_id=?", alex)
+	checkChanged()
+	f.exec(`INSERT INTO access_blocks(id,subject_role,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+		VALUES('block','viewer','local','registration-a','games','namespace-a','server.view','[]')`)
+	checkChanged()
+	f.exec("DELETE FROM workload_role_inheritance WHERE role_name='staff'")
+	checkChanged()
+	f.exec("UPDATE users SET suspended=1 WHERE id=?", alex)
+	checkChanged()
+	if before.SameAuthority(f.snap(a)) || (Snapshot{}).SameAuthority(Snapshot{}) {
+		t.Fatal("invalid snapshots matched")
+	}
+}
+
 func TestAlexAndImmutableTargetsAcrossReplicas(t *testing.T) {
 	f := newPolicy(t)
 	survival, staging, production := target("survival"), target("staging"), target("production")

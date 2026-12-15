@@ -46,11 +46,18 @@ func TestTemplateOnlyFutureInheritanceAndDurableWithdrawal(t *testing.T) {
 	if len(s.Mismatches) != 1 {
 		t.Fatalf("missing observed suspension: %+v", s)
 	}
+	if !s.SameAuthority(f.snap(cs)) || len(s.Mismatches) != 1 {
+		t.Fatal("persisting a suspension changed already-denied permission or its evidence")
+	}
 	cs.Definitions["status"] = "review-1"
 	status(t, f.snap(cs), req("server.view"), Denied)
 	status(t, f.snap(alias), req("server.view"), Permitted)
 	f.exec("UPDATE access_template_permissions SET approval_epoch=2")
-	status(t, f.snap(cs), req("server.view"), Permitted)
+	approved := f.snap(cs)
+	status(t, approved, req("server.view"), Permitted)
+	if s.SameAuthority(approved) {
+		t.Fatal("reapproved template contribution ignored")
+	}
 	f.exec("DELETE FROM access_template_role_permissions")
 	status(t, f.snap(cs), req("server.view"), Denied)
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 
@@ -26,6 +27,21 @@ func Load(ctx context.Context, store *db.Store, userID int64, target Target) (Sn
 		}
 	}
 	return s, err
+}
+
+// SameAuthority compares two live reads of an existing server before dispatch.
+// Snapshot contains data only. The loaders order SQL rows and primary keys, so
+// exact comparison includes selector and source changes without serializing or
+// replaying the effects. Recheck the credential, workload selections and server
+// resource version separately, as they are outside this server policy.
+func (s Snapshot) SameAuthority(live Snapshot) bool {
+	if !s.enabled || s.UserID <= 0 || s.provision || s.prospective || !s.validTarget() {
+		return false
+	}
+	// Load persists this work list after excluding the mismatched permissions.
+	// The next read has the same authority with an empty list.
+	s.Mismatches, live.Mismatches = nil, nil
+	return reflect.DeepEqual(s, live)
 }
 
 // Tentative inventory candidates must not persist suspensions from a stale page.
