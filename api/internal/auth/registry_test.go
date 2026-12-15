@@ -2,9 +2,11 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -154,6 +156,180 @@ func TestRegistry_UnknownDisabledLocal(t *testing.T) {
 		if _, err := reg.OIDCFor(ctx, name); !errors.Is(err, ErrUnknownProvider) {
 			t.Fatalf("OIDCFor(%q) = %v, want ErrUnknownProvider", name, err)
 		}
+	}
+}
+
+func TestRegistryRejectsAmbiguousOrIncompleteProviders(t *testing.T) {
+	store := newAuthDB(t)
+	seedExternalURL(t, store)
+	idp := newFakeIDP(t, "gameplane")
+	valid := providerRow("corp", idp.issuer(), true)
+	reg := NewRegistry(store, staticSecrets(secretFor("corp")), nil, "", nil)
+	for _, row := range []string{
+		authRow(providerRow("corp", "", true)),
+		authRow(strings.Replace(valid, "gameplane", " ", 1)),
+		authRow(strings.Replace(valid, "oidc", "unknown", 1)),
+		authRow(valid, valid),
+	} {
+		seedConfigRow(t, store, "auth", row)
+		if client, err := reg.OIDCFor(t.Context(), "corp"); client != nil || !errors.Is(err, ErrUnknownProvider) {
+			t.Fatalf("incomplete provider resolved: %v", err)
+		}
+	}
+	seedConfigRow(t, store, "auth", authRow(valid))
+	if client, err := NewRegistry(store, nil, nil, "", nil).OIDCFor(t.Context(), "corp"); client != nil || err == nil {
+		t.Fatalf("missing Secret reader: %v", err)
+	}
+	if idp.discoveryHits.Load() != 0 {
+		t.Fatal("invalid recipient reached issuer discovery")
+	}
+}
+
+func TestRegistryChecksStagedSecretRecipientBeforeUsingCachedClient(t *testing.T) {
+	store := newAuthDB(t)
+	seedExternalURL(t, store)
+	idp := newFakeIDP(t, "gameplane")
+	issuer := idp.issuer()
+	seedConfigRow(t, store, "auth", authRow(providerRow("corp", issuer, true)))
+	secrets := secretFor("corp")
+	data := secrets["gameplane-auth-corp"]
+	reg := NewRegistry(store, staticSecrets(secrets), nil, "", nil)
+	legacy, err := reg.OIDCFor(t.Context(), "corp")
+	if err != nil || legacy == nil {
+		t.Fatalf("legacy provider: %v", err)
+	}
+	want := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf(`["oidc",%q,"gameplane"]`, issuer))))
+	for _, digest := range []string{
+		"", "not-a-digest", strings.ToUpper(want),
+		ProviderRecipientSHA256("google", issuer, "gameplane"),
+		ProviderRecipientSHA256("oidc", issuer+"/other", "gameplane"),
+		ProviderRecipientSHA256("oidc", issuer, "other"),
+	} {
+		data["authRecipientSHA256"] = []byte(digest)
+		if client, err := reg.OIDCFor(t.Context(), "corp"); err == nil || client != nil || strings.Contains(err.Error(), string(data["clientSecret"])) {
+			t.Fatal("mismatched staged Secret returned a cached client or exposed a credential")
+		}
+	}
+	data["authRecipientSHA256"] = []byte(want)
+	data["clientSecret"] = []byte("rotated")
+	if client, err := reg.OIDCFor(t.Context(), "corp"); err != nil || client == legacy || client.oauth.ClientSecret != "rotated" {
+		t.Fatalf("matching staged Secret did not rotate: %v", err)
+	}
+}
+
+func TestRegistryRevalidatesIssuerAndRolePolicyDuringCallback(t *testing.T) {
+	store := newAuthDB(t)
+	seedExternalURL(t, store)
+	idp := newFakeIDP(t, "gameplane")
+	idp.nonce = "current-policy"
+	idp.groups = []string{"operators"}
+	enabled := providerRow("corp", idp.issuer(), true)
+	disabled := providerRow("corp", idp.issuer(), false)
+	admin := strings.TrimSuffix(enabled, "}") + `,"roleRules":[{"group":"operators","role":"admin"}]}`
+	seedConfigRow(t, store, "auth", authRow(admin))
+	reg := NewRegistry(store, staticSecrets(secretFor("corp")), nil, "", nil)
+	client, err := reg.OIDCFor(t.Context(), "corp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := NewSessionStore(store)
+	login := func(status, users, count int) {
+		t.Helper()
+		rr := callbackViaIDP(t, client, sessions, idp.nonce)
+		if rr.Code != status {
+			t.Fatalf("stale client login status %d, want %d", rr.Code, status)
+		}
+		var gotUsers, gotSessions int
+		if err := store.DB.QueryRowContext(t.Context(), "SELECT (SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM sessions)").Scan(&gotUsers, &gotSessions); err != nil || gotUsers != users || gotSessions != count {
+			t.Fatalf("users=%d sessions=%d, want %d and %d: %v", gotUsers, gotSessions, users, count, err)
+		}
+	}
+	for _, replacement := range []string{
+		disabled, enabled, providerRow("corp", "https://replacement.example", true),
+		strings.Replace(admin, "gameplane", "new-client", 1), providerRow("other", idp.issuer(), true),
+	} {
+		seedConfigRow(t, store, "auth", authRow(replacement))
+		login(http.StatusForbidden, 0, 0)
+	}
+	// The provider can also be disabled after a valid role decision commits
+	// but before session issuance obtains the management lock.
+	seedConfigRow(t, store, "auth", authRow(admin))
+	client.AttachAuditWriteSyncFunc(func(context.Context, string, string, string, string, int) error {
+		seedConfigRow(t, store, "auth", authRow(disabled))
+		return nil
+	})
+	login(http.StatusForbidden, 1, 0)
+	client.AttachAuditWriteSyncFunc(nil)
+	seedConfigRow(t, store, "auth", authRow(admin, providerRow("other", idp.issuer(), false)))
+	login(http.StatusFound, 1, 1)
+}
+
+func TestHelmPolicyChangedAfterRoleDecisionRefusesSession(t *testing.T) {
+	store := newAuthDB(t)
+	idp := newFakeIDP(t, "gameplane")
+	idp.nonce = "helm-policy"
+	idp.groups = []string{"operators"}
+	base := &ProviderPolicy{Rules: []RoleRule{{Group: "operators", Role: "admin"}}}
+	client, err := NewOIDCWithPolicy(t.Context(), idp.issuer(), "gameplane", "secret", "https://panel.example/callback", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = NewRegistry(store, nil, client, "", base)
+	client.SetProviderName(HelmProviderName)
+	client.AttachAuditWriteSyncFunc(func(context.Context, string, string, string, string, int) error {
+		seedConfigRow(t, store, "auth", `{"providers":[{"name":"local","kind":"local","enabled":true}],"helmOverride":{"roleRules":[{"group":"operators","role":"viewer"}]}}`)
+		return nil
+	})
+	if rr := callbackViaIDP(t, client, NewSessionStore(store), idp.nonce); rr.Code != http.StatusForbidden {
+		t.Fatalf("old Helm policy issued session with status %d", rr.Code)
+	}
+	var sessions int
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sessions").Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("unexpected sessions %d: %v", sessions, err)
+	}
+	client.AttachAuditWriteSyncFunc(nil)
+	if rr := callbackViaIDP(t, client, NewSessionStore(store), idp.nonce); rr.Code != http.StatusFound {
+		t.Fatalf("fresh Helm policy status %d", rr.Code)
+	}
+	var role string
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT role FROM users").Scan(&role); err != nil || role != "viewer" {
+		t.Fatalf("new Helm policy was not applied: %q %v", role, err)
+	}
+}
+
+type loginBody struct {
+	io.Reader
+	beforeRead func()
+}
+
+func (b *loginBody) Read(dst []byte) (int, error) {
+	if b.beforeRead != nil {
+		b.beforeRead()
+		b.beforeRead = nil
+	}
+	return b.Reader.Read(dst)
+}
+
+func TestLocalDisabledAfterInitialLoginCheckRefusesSession(t *testing.T) {
+	store := newAuthDB(t)
+	reg := NewRegistry(store, nil, nil, "", nil)
+	seedUser(t, store, "registry-switch", "strong-login-password", "viewer")
+	body := &loginBody{
+		Reader: strings.NewReader(`{"username":"registry-switch","password":"strong-login-password"}`),
+		beforeRead: func() {
+			seedConfigRow(t, store, "auth", `{"providers":[{"name":"local","kind":"local","enabled":false}]}`)
+		},
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/login", body)
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	NewLocal(store).HandleLogin(NewSessionStore(store), reg).ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden || body.beforeRead != nil {
+		t.Fatalf("disabled local login status %d", rr.Code)
+	}
+	var issued bool
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT EXISTS(SELECT 1 FROM sessions) OR EXISTS(SELECT 1 FROM users WHERE last_sign_in_at IS NOT NULL)").Scan(&issued); err != nil || issued {
+		t.Fatalf("login registered during provider deactivation: %v", err)
 	}
 }
 

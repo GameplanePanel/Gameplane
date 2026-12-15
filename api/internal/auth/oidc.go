@@ -143,6 +143,7 @@ type OIDC struct {
 	providerName         string
 	getHelmRoleOverrides func(context.Context) (*RoleMappings, error)
 	getHelmOverride      func(context.Context) (*HelmOverride, error)
+	validatePolicy       func(context.Context, *sql.Tx, *ProviderPolicy) error
 }
 
 // NewOIDCWithPolicy is NewOIDC carrying a group→role mapping policy. The
@@ -653,7 +654,20 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 		// Look up the linked user and its role source before acting on the
 		// decision (research R-7): a hand-set user is admitted even when the
 		// decision is deny or names a missing role (OD-5).
-		user, outcome, err := o.applySignIn(req.Context(), idt.Issuer, claims, decision, policy.MappingOn(), req.URL.Path)
+		callback := oidcCallback{
+			path: req.URL.Path,
+			check: func(ctx context.Context, tx *sql.Tx) error {
+				if o.validatePolicy == nil {
+					return nil
+				}
+				return o.validatePolicy(ctx, tx, policy)
+			},
+		}
+		user, outcome, err := o.applySignIn(req.Context(), idt.Issuer, claims, decision, policy.MappingOn(), callback)
+		if errors.Is(err, errSignInPolicyChanged) {
+			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login not permitted"))
+			return
+		}
 		if err != nil {
 			slog.Error("oidc sign-in", "err", err)
 			http.Error(w, "login failed", http.StatusInternalServerError)
@@ -668,8 +682,8 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 			return
 		}
 
-		sess, csrf, err := sessions.createAtEpoch(req.Context(), user.ID, user.sessionEpoch)
-		if errors.Is(err, errSessionInvalid) {
+		sess, csrf, err := sessions.createAtEpoch(req.Context(), user.ID, user.sessionEpoch, callback.check)
+		if errors.Is(err, errSessionInvalid) || errors.Is(err, errSignInPolicyChanged) {
 			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login not permitted"))
 			return
 		}
@@ -700,6 +714,11 @@ func ruleLabel(d Decision, mappingOn bool) string {
 	}
 }
 
+type oidcCallback struct {
+	path  string
+	check signInCheck
+}
+
 // applySignIn applies one SSO sign-in's rule decision d to the user linked to
 // (issuer, p.Sub), following the data-model.md "Sign-in decision" table:
 //
@@ -722,7 +741,7 @@ func ruleLabel(d Decision, mappingOn bool) string {
 // A missing role is never skipped in favour of a later rule (OD-2). The
 // returned user is nil only for a refused new user; the caller answers the
 // generic 403 when the outcome is Refused.
-func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d Decision, mappingOn bool, callbackPath ...string) (*User, *RoleDecisionOutcome, error) {
+func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d Decision, mappingOn bool, callback ...oidcCallback) (*User, *RoleDecisionOutcome, error) {
 	if o.db == nil {
 		return nil, nil, errors.New("oidc: no store attached")
 	}
@@ -732,11 +751,16 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if len(callback) > 0 {
+		if err := callback[0].check(ctx, tx); err != nil {
+			return nil, nil, fmt.Errorf("verify OIDC role policy: %w", err)
+		}
+	}
 	user, out, err := o.evaluateSignIn(ctx, tx, issuer, p, d, mappingOn)
 	if err != nil {
 		return nil, nil, err
 	}
-	needsAudit := len(callbackPath) == 1 && out.Result != ""
+	needsAudit := len(callback) == 1 && out.Result != ""
 	target := p.Email
 	if target == "" && user != nil {
 		target = user.Username
@@ -745,7 +769,7 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 		target = p.Sub
 	}
 	if needsAudit && o.commitRoleDecision != nil {
-		err = o.emitRoleDecisionAudit(ctx, user, callbackPath[0], target, out, tx)
+		err = o.emitRoleDecisionAudit(ctx, user, callback[0].path, target, out, tx)
 		changesAuthority := out.Result == resultApplied || out.Result == resultUnchanged && out.Source == db.RoleSourceSSOPending
 		if err != nil && !changesAuthority {
 			// A failed decision-only audit can discard a profile refresh, but
@@ -756,7 +780,7 @@ func (o *OIDC) applySignIn(ctx context.Context, issuer string, p oidcProfile, d 
 	} else {
 		err = tx.Commit()
 		if err == nil && needsAudit {
-			err = o.emitRoleDecisionAudit(ctx, user, callbackPath[0], target, out, nil)
+			err = o.emitRoleDecisionAudit(ctx, user, callback[0].path, target, out, nil)
 		}
 	}
 	if err != nil {

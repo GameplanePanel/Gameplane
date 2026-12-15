@@ -123,12 +123,17 @@ func insertBrowserSession(ctx context.Context, ex db.Execer, userID int64, epoch
 
 // createAtEpoch issues a local or SSO browser session bound to the epoch seen
 // at authentication. The recorded sign-in survives expiry and logout.
-func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64) (session, csrf string, err error) {
+func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64, checks ...signInCheck) (session, csrf string, err error) {
 	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("begin browser sign-in: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	for _, check := range checks {
+		if err := check(ctx, tx); err != nil {
+			return "", "", fmt.Errorf("verify sign-in policy: %w", err)
+		}
+	}
 	signedIn := db.NowTimestamp()
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET last_sign_in_at = ? WHERE id = ? AND session_epoch = ? AND suspended = 0

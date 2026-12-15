@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +25,17 @@ import (
 // can't point an auth provider at a sink Secret or vice versa.
 const ProviderSecretLabel = "gameplane.local/auth-provider"
 
+// ProviderRecipientKey identifies the provider a staged client secret was
+// supplied for. Older Secrets can lack this key. An empty value is invalid.
+const ProviderRecipientKey = "authRecipientSHA256"
+
+// ProviderRecipientSHA256 binds a credential to its exact issuer and client.
+// A fixed array of strings always has a JSON representation.
+func ProviderRecipientSHA256(kind, issuer, clientID string) string {
+	identity, _ := json.Marshal([3]string{kind, issuer, clientID})
+	return fmt.Sprintf("%x", sha256.Sum256(identity))
+}
+
 // HelmProviderName is the reserved name of the synthetic provider built
 // from the --oidc-* Helm flags at startup. It is listed and routable like
 // a DB provider but owned by values.yaml: not editable, not deletable,
@@ -38,9 +51,14 @@ const authProviderPrefix = "gameplane-auth-"
 // /auth/oidc/{name}/start can't distinguish the cases.
 var ErrUnknownProvider = errors.New("no such enabled OIDC provider")
 
-// Cache windows: a successful build is reused until the config row's
-// hash changes or the entry ages out (bounding staleness after an
-// out-of-band Secret rotation); a failed build is remembered briefly so
+var errSignInPolicyChanged = errors.New("sign-in policy changed")
+
+// Recheck under the management lock. Password verification and calls to a
+// remote provider happen outside it, so policy may change during either.
+type signInCheck func(context.Context, *sql.Tx) error
+
+// A successful build is reused until the provider, Secret or redirect
+// changes or the entry ages out. A failed build is remembered briefly so
 // a down IdP can't be used to hammer discovery on every login click.
 const (
 	rebuildTTL      = 10 * time.Minute
@@ -231,7 +249,9 @@ func NewRegistry(store *db.Store, secrets SecretReader, legacy *OIDC, legacyLabe
 	// helmOverride reader so it is read on every login (SC-007).
 	if legacy != nil {
 		legacy.AttachStore(store)
+		legacy.SetProviderName(HelmProviderName)
 		legacy.attachHelmOverrideReader(reg.helmPolicyOverride)
+		legacy.validatePolicy = reg.validateHelmPolicy
 	}
 	return reg
 }
@@ -268,7 +288,10 @@ func defaultProviders() []Provider {
 // it came from. PostgreSQL callers distinguish a fresh install from an
 // unavailable or corrupted policy.
 func (r *Registry) snapshot(ctx context.Context) ([]Provider, [sha256.Size]byte, error) {
-	raw, ok, err := r.store.ConfigValue(ctx, "auth")
+	return r.parseSnapshot(r.store.ConfigValue(ctx, "auth"))
+}
+
+func (r *Registry) parseSnapshot(raw string, ok bool, err error) ([]Provider, [sha256.Size]byte, error) {
 	if err != nil && r.store.Driver == "postgres" {
 		return nil, [sha256.Size]byte{}, err
 	}
@@ -302,7 +325,10 @@ func (r *Registry) HelmPolicyOverride(ctx context.Context) *HelmOverride {
 // sign-in callback aborts instead of dropping the dashboard's restrictions;
 // SQLite keeps the fail-open nil.
 func (r *Registry) helmPolicyOverride(ctx context.Context) (*HelmOverride, error) {
-	raw, ok, err := r.store.ConfigValue(ctx, "auth")
+	return r.parseHelmOverride(r.store.ConfigValue(ctx, "auth"))
+}
+
+func (r *Registry) parseHelmOverride(raw string, ok bool, err error) (*HelmOverride, error) {
 	if err != nil && r.store.Driver == "postgres" {
 		return nil, fmt.Errorf("read auth config: %w", err)
 	}
@@ -319,6 +345,17 @@ func (r *Registry) helmPolicyOverride(ctx context.Context) (*HelmOverride, error
 		return nil, nil
 	}
 	return cfg.HelmOverride, nil
+}
+
+func (r *Registry) validateHelmPolicy(ctx context.Context, tx *sql.Tx, policy *ProviderPolicy) error {
+	override, err := r.parseHelmOverride(db.ConfigValueTx(ctx, tx, "auth"))
+	if err != nil {
+		return fmt.Errorf("recheck Helm sign-in policy: %w", err)
+	}
+	if !reflect.DeepEqual(effectiveHelmOverridePolicy(r.legacy.policy, override), policy) {
+		return errSignInPolicyChanged
+	}
+	return nil
 }
 
 // HelmRoleOverrides returns the current helmOverride.roleMappings (the old
@@ -377,11 +414,29 @@ func (r *Registry) localEnabled(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read local sign-in settings: %w", err)
 	}
+	return localProviderEnabled(providers), nil
+}
+
+func localProviderEnabled(providers []Provider) bool {
 	methods := make([]db.SignInProvider, len(providers))
 	for i, p := range providers {
 		methods[i] = db.SignInProvider{Kind: p.Kind, Enabled: p.Enabled}
 	}
-	return db.LocalLoginEnabled(methods), nil
+	return db.LocalLoginEnabled(methods)
+}
+
+func (r *Registry) validateLocalSignIn(ctx context.Context, tx *sql.Tx) error {
+	if r == nil {
+		return nil
+	}
+	providers, _, err := r.parseSnapshot(db.ConfigValueTx(ctx, tx, "auth"))
+	if err != nil {
+		return fmt.Errorf("recheck local sign-in settings: %w", err)
+	}
+	if !localProviderEnabled(providers) {
+		return errSignInPolicyChanged
+	}
+	return nil
 }
 
 // OIDCFor resolves the named provider to a ready OIDC client, building
@@ -399,31 +454,22 @@ func (r *Registry) OIDCFor(ctx context.Context, name string) (*OIDC, error) {
 	if err != nil {
 		return nil, err
 	}
-	var found *Provider
-	for i := range providers {
-		if providers[i].Name == name {
-			found = &providers[i]
-			break
-		}
-	}
-	if found == nil || !found.Enabled || found.Kind == "local" {
+	found := enabledOIDCProvider(providers, name)
+	if found == nil {
 		return nil, fmt.Errorf("%q: %w", name, ErrUnknownProvider)
 	}
-	var input providerInputs
-	if r.store.Driver == "postgres" {
-		// Discovery is expensive, but Secrets and the redirect URL can change
-		// independently of this provider row on any API replica.
-		input, err = r.providerInputs(ctx, *found)
-		if err != nil {
-			return nil, err
-		}
-		h := sha256.New()
-		_, _ = h.Write(hash[:])
-		secretHash := sha256.Sum256([]byte(input.secret))
-		_, _ = h.Write(secretHash[:])
-		_, _ = h.Write([]byte(input.redirect))
-		copy(hash[:], h.Sum(nil))
+	// Secrets and redirect URLs can change independently of the provider
+	// row. Verify the intended recipient even when discovery is cached.
+	input, err := r.providerInputs(ctx, *found)
+	if err != nil {
+		return nil, err
 	}
+	h := sha256.New()
+	_, _ = h.Write(hash[:])
+	secretHash := sha256.Sum256([]byte(input.secret))
+	_, _ = h.Write(secretHash[:])
+	_, _ = h.Write([]byte(input.redirect))
+	copy(hash[:], h.Sum(nil))
 
 	r.mu.Lock()
 	entry, cached := r.built[name]
@@ -438,17 +484,33 @@ func (r *Registry) OIDCFor(ctx context.Context, name string) (*OIDC, error) {
 		}
 	}
 
-	if r.store.Driver != "postgres" {
-		input, err = r.providerInputs(ctx, *found)
-	}
-	var o *OIDC
-	if err == nil {
-		o, err = r.build(ctx, *found, input)
-	}
+	o, err := r.build(ctx, *found, input)
 	r.mu.Lock()
 	r.built[name] = builtEntry{oidc: o, err: err, builtAt: r.now(), cfgHash: hash}
 	r.mu.Unlock()
 	return o, err
+}
+
+func enabledOIDCProvider(providers []Provider, name string) *Provider {
+	var found *Provider
+	for i := range providers {
+		if providers[i].Name != name {
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = &providers[i]
+	}
+	if found == nil || !found.Enabled || strings.TrimSpace(name) == "" || strings.TrimSpace(found.Issuer) == "" || strings.TrimSpace(found.ClientID) == "" {
+		return nil
+	}
+	switch found.Kind {
+	case "oidc", "google", "github":
+		return found
+	default:
+		return nil
+	}
 }
 
 type providerInputs struct {
@@ -457,6 +519,9 @@ type providerInputs struct {
 }
 
 func (r *Registry) providerInputs(ctx context.Context, p Provider) (providerInputs, error) {
+	if r.secrets == nil {
+		return providerInputs{}, errors.New("no provider Secret reader configured")
+	}
 	secretName := p.ConfigRef
 	if secretName == "" {
 		secretName = authProviderPrefix + p.Name
@@ -464,6 +529,9 @@ func (r *Registry) providerInputs(ctx context.Context, p Provider) (providerInpu
 	data, err := r.secrets(ctx, secretName)
 	if err != nil {
 		return providerInputs{}, fmt.Errorf("provider %q: %w", p.Name, err)
+	}
+	if receipt, present := data[ProviderRecipientKey]; present && string(receipt) != ProviderRecipientSHA256(p.Kind, p.Issuer, p.ClientID) {
+		return providerInputs{}, fmt.Errorf("provider %q: Secret recipient does not match", p.Name)
 	}
 	clientSecret := string(data["clientSecret"])
 	if clientSecret == "" {
@@ -481,7 +549,21 @@ func (r *Registry) build(ctx context.Context, p Provider, input providerInputs) 
 	if err != nil {
 		return nil, fmt.Errorf("provider %q: discover issuer: %w", p.Name, err)
 	}
+	if o == nil {
+		return nil, fmt.Errorf("provider %q: %w", p.Name, ErrUnknownProvider)
+	}
 	o.AttachStore(r.store)
+	o.validatePolicy = func(ctx context.Context, tx *sql.Tx, _ *ProviderPolicy) error {
+		providers, _, err := r.parseSnapshot(db.ConfigValueTx(ctx, tx, "auth"))
+		if err != nil {
+			return fmt.Errorf("recheck provider: %w", err)
+		}
+		current := enabledOIDCProvider(providers, p.Name)
+		if current == nil || !reflect.DeepEqual(*current, p) {
+			return errSignInPolicyChanged
+		}
+		return nil
+	}
 	r.mu.Lock()
 	auditFn, commitDecision := r.auditWriteSync, r.commitRoleDecision
 	r.mu.Unlock()

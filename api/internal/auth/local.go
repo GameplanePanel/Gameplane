@@ -205,7 +205,11 @@ func (l *Local) HandleLogin(sessions *SessionStore, reg *Registry) http.HandlerF
 			http.Error(w, "session error", http.StatusInternalServerError)
 			return
 		}
-		token, csrf, err := sessions.createAtEpoch(req.Context(), u.ID, u.sessionEpoch)
+		token, csrf, err := sessions.createAtEpoch(req.Context(), u.ID, u.sessionEpoch, reg.validateLocalSignIn)
+		if errors.Is(err, errSignInPolicyChanged) {
+			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login method disabled"))
+			return
+		}
 		if errors.Is(err, errSessionInvalid) {
 			httperr.WriteMessage(w, req, messages.New("server.auth.invalid_credentials", nil))
 			return
