@@ -6,6 +6,8 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -16,7 +18,12 @@ func allowedPlacement(ctx context.Context, u *auth.User, c fleetCluster, ns stri
 	out := fleetPlacement{Cluster: c.id, Namespace: ns, SecurityFields: []string{}}
 	rt := access.RuntimeFrom(ctx)
 	if rt != nil {
-		live, err := currentWorkloadRead(ctx, rt, c.k, c.id, ns, workloadReadCheck{placement: true})
+		live, err := currentWorkloadRead(ctx, rt, c.k, c.id, ns, workloadReadCheck{placement: true, verify: func(id scope.WorkloadIdentity, _ db.Reader) error {
+			if c.registration != "" && c.registration != id.RegistrationUID {
+				return errScopeChanged
+			}
+			return nil
+		}})
 		if err != nil {
 			return fleetPlacement{}, err
 		}

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -98,6 +99,47 @@ func TestFleetPlacementShowsOnlyCurrentSelectedControls(t *testing.T) {
 				t.Fatal("projection changed installed template")
 			}
 		})
+	}
+}
+
+type malformedFleetRegistration struct {
+	kube.ClusterStore
+	result *unstructured.Unstructured
+}
+
+func (s malformedFleetRegistration) Get(context.Context, string, metav1.GetOptions, ...string) (*unstructured.Unstructured, error) {
+	return s.result, nil
+}
+
+func TestFleetCandidatePagesRequireConsistentDiscovery(t *testing.T) {
+	for _, scenario := range []string{"complete", "truncated", "changed", "cycle", "duplicate", "missing-page"} {
+		t.Run(scenario, func(t *testing.T) {
+			home := fakeKubeClientWithClusters()
+			home.ClusterStore = testRegistrationPages{home.Clusters(), scenario}
+			h := fleetHandler{reg: clusterTestRegistry(home)}
+			found, issues := h.candidates(t.Context(), "")
+			if scenario == "complete" {
+				if len(issues) != 0 || len(found) != 3 || found[0].id != "alpha" || found[1].id != "beta" || found[2].id != "local" {
+					t.Fatalf("complete registration walk omitted a candidate: %+v %+v", found, issues)
+				}
+				return
+			}
+			if len(found) != 1 || found[0].id != "local" || len(issues) != 1 ||
+				issues[0].Code != "unavailable" || issues[0].Cluster != "" || strings.Contains(issues[0].Message, "alpha") {
+				t.Fatalf("inconsistent registration pages leaked partial data: %+v %+v", found, issues)
+			}
+		})
+	}
+	wrongNS := newCluster("alpha", nil, nil)
+	wrongNS.SetNamespace("other")
+	for _, response := range []*unstructured.Unstructured{nil, newCluster("other", nil, nil), wrongNS} {
+		home := fakeKubeClientWithClusters()
+		home.ClusterStore = malformedFleetRegistration{home.Clusters(), response}
+		h := fleetHandler{reg: clusterTestRegistry(home)}
+		h.reg.Set("alpha", fleetTestClient())
+		if found, issues := h.candidates(t.Context(), "alpha"); len(found) != 0 || len(issues) != 1 || issues[0].Cluster != "" {
+			t.Fatalf("malformed lookup accepted: %+v %+v", found, issues)
+		}
 	}
 }
 

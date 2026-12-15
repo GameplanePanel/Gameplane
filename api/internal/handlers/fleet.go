@@ -173,16 +173,78 @@ func parseFleetFilter(req *http.Request) (fleetFilter, error) {
 }
 
 type fleetCluster struct {
-	id   string
-	name string
-	k    *kube.Client
+	id           string
+	name         string
+	k            *kube.Client
+	registration string
+}
+
+func (c fleetCluster) matches(read *collectionRead) bool {
+	return read != nil && (c.registration == "" || c.registration == read.id.RegistrationUID)
+}
+
+func fleetRegistrations(ctx context.Context, storage kube.ClusterStore, filter string) ([]*unstructured.Unstructured, bool, error) {
+	if filter != "" {
+		row, err := storage.Get(ctx, filter, metav1.GetOptions{})
+		if err != nil {
+			return nil, false, err
+		}
+		if row == nil || row.GetName() != filter || row.GetNamespace() != "" {
+			return nil, false, errors.New("registration identity mismatch")
+		}
+		return []*unstructured.Unstructured{row}, false, nil
+	}
+	var rows []*unstructured.Unstructured
+	complete, err := walkRegistrations(ctx, storage, func(row *unstructured.Unstructured) bool {
+		if len(rows) == fleetMaxItems {
+			return false
+		}
+		if row.GetName() != "" && row.GetName() != "*" && row.GetNamespace() == "" {
+			rows = append(rows, row)
+		}
+		return true
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return rows, !complete, nil
+}
+
+// If a collection LIST is incomplete, cached clients can still be used
+// after independently verifying each registration. This includes standalone
+// panels, where the registration store is separate from workload clients.
+func (h fleetHandler) verifiedCached(ctx context.Context, byID map[string]fleetCluster) {
+	ids := h.reg.IDs()
+	ids = ids[:min(len(ids), fleetMaxItems)]
+	rows := make([]fleetCluster, len(ids))
+	fleetParallel(len(rows), func(i int) {
+		id := ids[i]
+		if id == h.reg.DefaultID() {
+			return
+		}
+		k, _ := h.reg.Get(id)
+		target, err := h.reg.ResolveWorkloadScope(ctx, id, "*")
+		current, _ := h.reg.Get(id)
+		if err == nil && target.Verified() && k != nil && current == k {
+			rows[i] = fleetCluster{id: id, name: id, k: k, registration: target.RegistrationUID}
+		}
+	})
+	for _, row := range rows {
+		if row.id != "" {
+			byID[row.id] = row
+		}
+	}
 }
 
 // candidates includes persisted registrations even when their clients failed
 // to load. Never expose this unfiltered list or raw discovery errors to callers.
 func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetCluster, []fleetIssue) {
 	byID := map[string]fleetCluster{}
+	bound := serverpolicy.RuntimeFrom(ctx) != nil
 	for _, id := range h.reg.IDs() {
+		if bound && id != h.reg.DefaultID() {
+			continue
+		}
 		k, _ := h.reg.Get(id)
 		byID[id] = fleetCluster{id: id, name: id, k: k}
 	}
@@ -193,11 +255,11 @@ func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetClu
 	home := h.reg.Management()
 	applyRegistration := func(obj *unstructured.Unstructured) {
 		id := obj.GetName()
-		if obj.GetDeletionTimestamp() != nil {
-			delete(byID, id)
+		if id == h.reg.DefaultID() || bound && obj.GetUID() == "" {
 			return
 		}
-		if id == h.reg.DefaultID() {
+		if obj.GetDeletionTimestamp() != nil {
+			delete(byID, id)
 			return
 		}
 		k, _ := h.reg.Get(id)
@@ -205,7 +267,7 @@ func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetClu
 		if name == "" {
 			name = id
 		}
-		byID[id] = fleetCluster{id: id, name: name, k: k}
+		byID[id] = fleetCluster{id: id, name: name, k: k, registration: string(obj.GetUID())}
 	}
 	// The local registration is intrinsic; its explicit filter does not
 	// depend on discovering unrelated remote registrations.
@@ -214,25 +276,23 @@ func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetClu
 	} else if filter != h.reg.DefaultID() {
 		ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 		defer cancel()
-		var list *unstructured.UnstructuredList
-		var err error
-		if filter != "" {
-			var obj *unstructured.Unstructured
-			obj, err = home.Clusters().Get(ctx, filter, metav1.GetOptions{})
-			if err == nil {
-				list = &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*obj}}
-			}
-		} else {
-			list, err = home.Clusters().List(ctx, metav1.ListOptions{Limit: fleetMaxItems})
+		rows, limited, err := fleetRegistrations(ctx, home.Clusters(), filter)
+		if home != h.reg.Management() {
+			err = errors.New("registration backend changed")
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
+			if bound && filter == "" && home == h.reg.Management() {
+				h.verifiedCached(ctx, byID)
+			} else {
+				delete(byID, filter)
+			}
 			issues = append(issues, fleetIssue{Code: "unavailable", Message: "Cluster discovery is incomplete"})
 		} else if err == nil {
-			if list.GetContinue() != "" || len(list.Items) > fleetMaxItems {
+			if limited {
 				issues = append(issues, fleetIssue{Code: "limit", Message: "Cluster discovery reached its limit; narrow the filter"})
 			}
-			for i := range min(len(list.Items), fleetMaxItems) {
-				applyRegistration(&list.Items[i])
+			for _, row := range rows {
+				applyRegistration(row)
 			}
 		}
 	}
@@ -397,7 +457,8 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 	defer cancel()
 	if rt := serverpolicy.RuntimeFrom(ctx); rt != nil {
 		out.read = beginCollection(ctx, rt, s.cluster.k, s.cluster.id, s.namespace)
-		if out.read == nil {
+		if !s.cluster.matches(out.read) {
+			out.read = nil
 			return fail("unavailable")
 		}
 	}
@@ -579,7 +640,8 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		c := allowed[i]
 		if rt != nil {
 			results[i].read = beginCollection(ctx, rt, c.k, c.id, "*")
-			if results[i].read == nil {
+			if !c.matches(results[i].read) {
+				results[i].read = nil
 				return
 			}
 		}
@@ -852,6 +914,9 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 	}
 	ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 	defer cancel()
+	if rt := serverpolicy.RuntimeFrom(ctx); rt != nil && !c.matches(beginCollection(ctx, rt, c.k, c.id, "*")) {
+		return items, "unavailable"
+	}
 	continuation := ""
 	tokens := map[string]bool{}
 	seen := map[string]bool{}

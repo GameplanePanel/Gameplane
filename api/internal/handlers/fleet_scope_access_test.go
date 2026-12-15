@@ -159,3 +159,54 @@ func TestFleetHiddenAndMissingFiltersMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetCachedRemoteCannotOutliveRegistration(t *testing.T) {
+	for _, mode := range []string{"missing", "incomplete", "standalone", "replaced", "hidden"} {
+		t.Run(mode, func(t *testing.T) {
+			rt, u, home, _ := inlineTestPlacement(t)
+			if mode != "hidden" {
+				bindAccountActor(t, rt.Store, u, "admin")
+			}
+			remote, _ := rt.Registry.Get("remote")
+			if mode != "standalone" {
+				if err := home.Clusters().Delete(t.Context(), "remote", metav1.DeleteOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "replaced" {
+				cr := newCluster("remote", nil, nil)
+				cr.SetUID("replacement")
+				if _, err := home.Clusters().Create(t.Context(), cr, metav1.CreateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "incomplete" || mode == "standalone" {
+				home.ClusterStore = testRegistrationPages{home.Clusters(), "truncated"}
+			}
+			r := mountedFleet(rt)
+			for _, path := range []string{"servers", "placements", "inventory"} {
+				read := func(query string) string {
+					t.Helper()
+					rec := doWithUser(t, r, http.MethodGet, "/fleet/"+path+query, nil, u)
+					if rec.Code != 200 {
+						t.Fatalf("fleet %s status=%d %s", path, rec.Code, rec.Body)
+					}
+					return rec.Body.String()
+				}
+				all := read("")
+				direct := read("?cluster=remote")
+				if mode == "standalone" {
+					if !strings.Contains(all, `"cluster":"remote"`) || !strings.Contains(direct, `"cluster":"remote"`) ||
+						!strings.Contains(all, `"partial":true`) {
+						t.Fatalf("verified standalone registration missing from %s: %s %s", path, all, direct)
+					}
+				} else if strings.Contains(all, "remote") || direct != read("?cluster=unknown") {
+					t.Fatalf("cached client distinguishable through %s: %s %s", path, all, direct)
+				}
+			}
+			if actions := remote.Dynamic.(*dynamicfake.FakeDynamicClient).Actions(); mode != "standalone" && len(actions) > 0 {
+				t.Fatalf("queried stale workload: %v", actions)
+			}
+		})
+	}
+}
