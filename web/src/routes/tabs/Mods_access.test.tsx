@@ -77,11 +77,12 @@ describe("Mod permissions and revision checks", () => {
       ? new HttpResponse(null, { status: 403 }) : HttpResponse.json([{ name: "restricted.jar", size: 1 }])));
     const { client } = renderWithQuery(tab(edit, false));
     fireEvent.click(await screen.findByRole("button", { name: "Remove restricted.jar" }));
-    await screen.findByRole("dialog");
+    const confirmation = await screen.findByRole("alertdialog");
+    expect(confirmation).toHaveTextContent("restricted.jar");
     denied = true;
     await act(async () => { await client.refetchQueries({ queryKey: resourceKey(target, "mods") }); });
     await screen.findByText("Couldn’t load mods");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(confirmation).not.toBeInTheDocument());
     expect(screen.queryByText(/restricted\.jar/)).toBeNull();
     expect(screen.queryByRole("button", { name: /remove|check updates|install/i })).toBeNull();
   });

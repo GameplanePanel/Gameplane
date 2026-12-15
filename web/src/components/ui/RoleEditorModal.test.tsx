@@ -68,8 +68,9 @@ describe("RoleEditorModal", () => {
     vi.mocked(Roles.update).mockResolvedValue(mockRole);
     const keys = ["bindings:read", "bindings:assign", "bindings:revoke"];
     const duties = {resource:"bindings",label:"Scope assignments",permissions:keys.map(key => ({key, label:key, namespaced:false, broad:false}))};
+    const backups = {...mockGroups[1], permissions: mockGroups[1].permissions.map(p => ({...p, broad:false}))};
     render(<RoleEditorModal open onOpenChange={() => {}} role={{...mockRole, permissions:["bindings:read","backups:read"]}}
-      groups={[duties,mockGroups[1]]} />, {wrapper: Wrapper});
+      groups={[duties,backups]} />, {wrapper: Wrapper});
     const group = screen.getByRole("checkbox", {name: "Select all in Scope assignments"});
     expect(group).toBePartiallyChecked();
     await user.click(group);
@@ -78,6 +79,17 @@ describe("RoleEditorModal", () => {
     await user.click(screen.getByRole("checkbox", {name: "bindings:read"}));
     await user.click(screen.getByRole("button", {name: "Save role"}));
     await waitFor(() => expect(Roles.update).toHaveBeenCalledWith("operator", expect.objectContaining({permissions: ["backups:read", "bindings:read"]})));
+  });
+
+  it("keeps individual choices and withholds bulk grants for a partially described catalog", () => {
+    const duties = {resource:"bindings",label:"Scope assignments",permissions:[
+      {key:"bindings:read",label:"View scope assignments",namespaced:false,broad:false},
+    ]};
+    render(<RoleEditorModal open onOpenChange={() => {}} role={{...mockRole, permissions:["bindings:read"]}}
+      groups={[duties,mockGroups[1]]} />, {wrapper: Wrapper});
+    expect(screen.queryByRole("checkbox", {name:/Select all in/})).toBeNull();
+    expect(screen.getByRole("checkbox", {name:/bindings:read/})).toBeChecked();
+    expect(screen.getByRole("checkbox", {name:/backups:write/})).toBeEnabled();
   });
 
   it("represents an exact parent duty once and removes its broad grant when a child is cleared", async () => {
