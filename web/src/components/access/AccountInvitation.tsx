@@ -21,7 +21,7 @@ import { KnownResourceField } from "./KnownResourceField";
 import { DecisionChanges, type Change } from "./DecisionChanges";
 import { ServerRoleChoices } from "./ServerRoleChoices";
 import type { MemberOptions } from "./ServerMembers";
-import { EditorFooter } from "./ScopeAccess";
+import { EditorFooter } from "./EditorFooter";
 import { ImpactPanel } from "./ImpactPanel";
 import { accessMessages as m } from "./accessMessages";
 

@@ -1,6 +1,21 @@
 import { defineMessages, type MessageDescriptor } from "react-intl";
 
 const descriptors = defineMessages({
+  rebind: {
+    id: "web.access.rebind",
+    defaultMessage: "Rebind",
+    description: "Review and bind a stale assignment to a new workload identity",
+  },
+  changeRole: {
+    id: "web.access.change_role",
+    defaultMessage: "Change role",
+    description: "Replace an existing scoped assignment with a different role in one reviewed operation",
+  },
+  inactive: {
+    id: "web.access.assignment_inactive",
+    defaultMessage: "Inactive",
+    description: "Binding belongs to an unavailable or previous registration or namespace identity",
+  },
   pendingInvitation: {
     id: "web.access.account_setup.pending_hint",
     defaultMessage: "No setup link will be sent. An administrator can issue one when password setup is available.",

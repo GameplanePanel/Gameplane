@@ -55,8 +55,9 @@ it("previews changes for verified aliases and distinguishes matching servers fro
         preview:"review-"+(++preview),before:policy,after:{...policy,declared:{administrator:["competitive"]},permissions:{competitive:{epoch:1,definition:"fingerprint",grant:{action:"actions.run",selectors:[{actionId:"round-start",template:"module-origin",definition:"fingerprint"}]}}}},
         installations:[{cluster:"eu",template:"cs2-league",uid:"eu-uid"},{cluster:"us",template:"counterstrike",uid:"us-uid"}],
         matchingServers:[{cluster:"eu",namespace:"games",server:"match",uid:"match-uid"},{cluster:"us",namespace:"games",server:"empty",uid:"empty-uid"}],
-        affectedServerCount:2,partial:true,future:true,usernames:{"21":"alex","22":"morgan"},
-        targets:[{cluster:"eu",namespace:"games",server:"match",uid:"match-uid",userId:21,suspended:true,decisions:[{before:{request:{action:"actions.run"},status:"denied",blocks:[{id:"league-hold"}]},after:{request:{action:"actions.run"},status:"permitted",grants:[{kind:"direct",id:"referee"}]}}]},
+        affectedServerCount:1,partial:true,future:true,usernames:{"21":"alex","22":"morgan","23":"casey"},
+        targets:[{cluster:"eu",namespace:"games",server:"match",uid:"match-uid",userId:21,suspended:true,pendingSetup:true,decisions:[{before:{request:{action:"actions.run"},status:"denied",blocks:[{id:"league-hold"}]},after:{request:{action:"actions.run"},status:"permitted",grants:[{kind:"direct",id:"referee"}]}}]},
+          {cluster:"us",namespace:"games",server:"empty",uid:"empty-uid",userId:23,decisions:[{before:{request:{action:"server.view"},status:"denied"},after:{request:{action:"server.view"},status:"permitted"}}]},
           {cluster:"us",namespace:"games",server:"empty",uid:"empty-uid",userId:22,decisions:[{before:{request:{action:"server.view"},status:"permitted"},after:{request:{action:"server.view"},status:"permitted",grants:[{kind:"direct",id:"referee"}]}}]}],
       });
     }),
@@ -102,6 +103,7 @@ it("previews changes for verified aliases and distinguishes matching servers fro
   await user.click(impact.getByText("Account-by-account details"));
   expect(impact.getByRole("heading",{name:/alex.*match/})).toBeVisible();
   expect(impact.getByText("Suspended")).toBeVisible();
+  expect(impact.getByText(/after reactivation and account setup/i)).toBeVisible();
   expect(impact.getByText(/source or conditions of access change/)).toBeVisible();
   expect(screen.getByText(/Blocks.*league-hold/)).toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();

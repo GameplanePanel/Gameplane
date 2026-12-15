@@ -30,7 +30,7 @@ it.each([true, false])("creates an account Block for the reviewed path and targe
     http.post("/access/blocks/:id/preview", async ({ request }) => {
       const { rule: draft } = await request.json() as { rule: typeof rule };
       return HttpResponse.json({ preview: "reviewed-path", impact: { after: { ...draft, serverUid: "uid-reviewed" },
-        partial: true, future: false, targets: [{uid: "uid-reviewed", userId: 39, decisions: []}] } });
+        partial: true, future: false, targets: [{uid: "uid-reviewed", userId: 39, suspended:true, decisions: []}] } });
     }),
     http.put("/access/blocks/:id", async ({ request }) => {
       const body = await request.json() as { rule: typeof rule };
@@ -66,6 +66,8 @@ it.each([true, false])("creates an account Block for the reviewed path and targe
   await user.click(screen.getByRole("button", {name: "Preview impact"}));
   expect(await screen.findByText(/Inventory unavailable/)).toBeInTheDocument();
   expect(screen.getByText(/#39.*uid-reviewed/)).toBeInTheDocument();
+  await user.click(screen.getByText(/#39.*uid-reviewed/));
+  expect(screen.getByText(/after reactivation/i)).toBeVisible();
   expect(saved).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", {name: "Confirm change"}));
   await waitFor(() => expect(saved).toHaveBeenCalledWith({

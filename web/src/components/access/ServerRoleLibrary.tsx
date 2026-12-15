@@ -20,7 +20,8 @@ import {
   type ServerRole,
 } from "@/lib/serverAccess";
 import { GrantEditor, GrantList } from "./GrantEditor";
-import { DecisionChanges } from "./ServerMembers";
+import { DecisionChanges } from "./DecisionChanges";
+import { PolicySubject } from "./PolicySubject";
 import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import { accessMessages as m } from "./accessMessages";
@@ -331,6 +332,7 @@ function RoleForm({
           {current.targets?.map((target) => (
             <div key={JSON.stringify([target.cluster, target.namespace, target.uid, target.userId])} className="min-w-0 space-y-2 rounded-lg border border-border p-3">
               <AssignmentIdentity reference={{...target, serverUid: target.uid}} />
+              <PolicySubject target={target}/>
               <DecisionChanges changes={target.decisions} />
             </div>
           ))}

@@ -116,6 +116,58 @@ it("shows an unconfigured account without guessing names or past sign-in activit
   expect(screen.getByText("No recorded sign-in")).toBeVisible();
 });
 
+it.each([false, true])("changes one exact role on the person view (inactive %s)", async stale => {
+  const scope = {cluster:"west", namespace:"games", registrationUid:"reg-west", namespaceUid:"games"};
+  const prior = stale ? {...scope, namespaceUid:"old-games"} : scope;
+  const previous = {name:"previous",permissions:[],serverRoles:[],assignable:!stale};
+  const next = {...previous,name:"new",assignable:true};
+  const preview = vi.fn(), saved = vi.fn(), reads = vi.fn();
+  server.use(
+    http.get("/access/people/39", () => HttpResponse.json({
+      profile, primary:{role:"viewer",source:"manual"}, memberships:[],
+      bindings:[
+        {...prior, kind:"workload",roleName:"previous",active:!stale,revocable:!stale,rebindable:stale},
+        {...scope, kind:"workload",roleName:"existing",active:true,revocable:false},
+      ],
+    })),
+    http.get("/scope-roles", ({request}) => {
+      const q = new URL(request.url).searchParams;
+      reads(q.get("cluster"),q.get("namespace"));
+      return HttpResponse.json([previous,next,{...next,name:"existing"}]);
+    }),
+    http.post("/users/39/bindings/preview", async ({request}) => {
+      preview(await request.json());
+      return HttpResponse.json({subjectId:39, scope, priorScope:prior, remove:previous, add:next, preview:"replacement"});
+    }),
+    http.post("/users/39/bindings", async ({request}) => {
+      saved(await request.json());
+      return new HttpResponse(null, {status:201});
+    }),
+  );
+  const user = userEvent.setup();
+  renderWithQuery(<PersonAccess id={39} onClose={vi.fn()}/>);
+  const button = await screen.findByRole("button",{name:stale ? "Rebind" : "Change role"});
+  expect(reads).toHaveBeenCalledExactlyOnceWith("west","games");
+  expect(within(screen.getByRole("listitem",{name:"existing"})).queryByRole("button")).toBeNull();
+  if (stale) {
+    expect(screen.getByText("Inactive")).toBeVisible();
+    expect(screen.queryByRole("button",{name:"Remove"})).toBeNull();
+  }
+  await user.click(button);
+  const review = screen.getByRole("button",{name:"Preview impact"});
+  expect(review).toBeDisabled();
+  await user.click(screen.getByRole("button",{name:/Role name/}));
+  await user.click(await screen.findByRole("option",{name:"new"}));
+  await user.click(review);
+  const confirm = await screen.findByRole("button",{name:"Confirm change"});
+  const change = {operation:"assign", kind:"workload",roleName:"new",replaceRole:"previous",cluster:"west",namespace:"games",
+    ...(stale ? {rebind:true} : {})};
+  expect(preview).toHaveBeenCalledExactlyOnceWith(change);
+  expect(saved).not.toHaveBeenCalled();
+  await user.click(confirm);
+  await waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith({...change,preview:"replacement"}));
+});
+
 it("keeps an unchanged person review, discards a replaced binding and hides cached details after access is revoked", async () => {
   const scope = {
     cluster: "west",
@@ -126,19 +178,20 @@ it("keeps an unchanged person review, discards a replaced binding and hides cach
   let denied = false,
     namespaceUid = scope.namespaceUid;
   server.use(
+    http.get("/scope-roles", () => HttpResponse.json([])),
     http.get("/access/people/39", () =>
       denied
         ? new HttpResponse(null, { status: 403 })
         : HttpResponse.json({
             profile,
             primary: { role: "viewer", source: "manual" },
-            bindings: [{ ...scope, namespaceUid, kind: "workload", roleName: "match-lead" }],
+            bindings: [{ ...scope, namespaceUid, active:true, revocable:true, kind: "workload", roleName: "match-lead" }],
             memberships: [],
           }),
     ),
     http.post("/users/39/bindings/preview", () =>
       HttpResponse.json({
-        scope: { ...scope, namespaceUid },
+        subjectId:39, scope: { ...scope, namespaceUid }, priorScope:{...scope,namespaceUid},
         preview: "reviewed",
         remove: { name: "match-lead", permissions: [], serverRoles: [] },
         targets: [],
@@ -200,16 +253,17 @@ it("removes a workload assignment from the person view while preserving panel an
   const user = userEvent.setup();
   const close = vi.fn();
   const scope = {cluster: "west", namespace: "games", registrationUid: "reg-1", namespaceUid: "ns-2"};
-  const binding = {...scope, kind: "workload", roleName: "match-lead"};
+  const binding = {...scope, active:true, revocable:true, kind: "workload", roleName: "match-lead"};
   const direct = {...scope, server: "survival", serverUid: "uid-3",
     assignment: {roleIds: ["operator"], grants: [{action: "files.read", selectors: [{path: "logs", mode: "subtree"}]}]}};
   let removed = false;
   server.use(
+    http.get("/scope-roles", () => HttpResponse.json([])),
     http.get("/access/people/39", () => HttpResponse.json({primary: {role: "viewer", source: "sso"},
       bindings: removed ? [] : [binding], memberships: [direct]})),
     http.post("/users/39/bindings/preview", async ({request}) => {
       expect(await request.json()).toEqual({cluster: "west", namespace: "games", roleName: "match-lead", kind: "workload", operation: "revoke"});
-      return HttpResponse.json({scope, preview: "remove-exact", remove: {name: "match-lead", permissions: ["audit:scopedRead"], serverRoles: []},
+      return HttpResponse.json({subjectId:39,scope, priorScope:scope, preview: "remove-exact", remove: {name: "match-lead", permissions: ["audit:scopedRead"], serverRoles: []},
         targets: [], future: true, partial: false});
     }),
     http.delete("/users/39/bindings/match-lead/games", ({request}) => {
@@ -228,7 +282,7 @@ it("removes a workload assignment from the person view while preserving panel an
   const directLink = () => screen.getByRole("link", {name: /west.*games.*survival/});
   expect(directLink()).toHaveAttribute("href", expect.stringContaining("uid=uid-3"));
   const remove = () => within(screen.getByRole("listitem", {name: "match-lead"})).getByRole("button", {name: "Remove"});
-  await user.click(remove());
+  await user.click(await screen.findByRole("button", {name: "Remove"}));
   await user.click(screen.getByRole("button", {name: "Cancel"}));
   await user.click(remove());
   await user.click(screen.getByRole("button", {name: "Preview impact"}));

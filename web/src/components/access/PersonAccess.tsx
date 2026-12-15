@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Button, Chip } from "@heroui/react";
 import { Network, Server, Shield } from "lucide-react";
 import { ClusterSection } from "@/components/clusters/ClusterSection";
@@ -15,17 +14,13 @@ import { accessMessages as m } from "./accessMessages";
 import { RolePermissionDetails } from "./ProjectedGrantPicker";
 import { serverRoleLabels } from "./ServerRoleChoices";
 import { PersonProfile, type PersonProfileData } from "./PersonProfile";
-import { BindingForm } from "./ScopeAccess";
+import { can, useMe } from "@/lib/auth";
+import { useBindingEditor } from "./useBindingEditor";
+import { scopePolling } from "./scopeQueries";
+import { scopeRefreshInterval, type Binding } from "./scopeTypes";
 import { panelRoleLabel } from "@/lib/panelRole";
 
-interface Binding {
-  roleName: string;
-  cluster: string;
-  namespace: string;
-  registrationUid: string;
-  namespaceUid?: string;
-  kind: string;
-}
+type PersonBinding = Omit<Binding, "username" | "userId"> & {kind: string};
 interface Member {
   cluster: string;
   namespace: string;
@@ -36,7 +31,7 @@ interface Member {
 interface Person {
   profile?: PersonProfileData;
   primary: { role: string; source: string };
-  bindings: Binding[];
+  bindings: PersonBinding[];
   memberships: Member[];
   roleNames?: Record<string,string>;
   review?: ReviewItem[];
@@ -51,46 +46,22 @@ export function PersonAccess({
   onClose: () => void;
 }) {
   const intl = useOptionalIntl();
-  const queryClient = useQueryClient();
-  const [revoking, setRevoking] = useState<Binding>();
+  const principal = useMe(scopeRefreshInterval);
+  const actor = !principal.isError && principal.data?.role === "admin" && can(principal.data, "*") ? principal.data : undefined;
   const query = useQuery({
-    queryKey: ["access", "people", id],
-    queryFn: () => api<Person>(`/access/people/${id}`, { cluster: "local" }),
-    refetchInterval: 10_000,
-    retry: false,
+    queryKey: ["access", "people", id, actor?.id],
+    queryFn: ({signal}) => api<Person>(`/access/people/${id}`, { cluster: "local", signal }),
+    enabled: !!actor,
+    ...scopePolling,
   });
-  const person = query.isError ? undefined : query.data;
-  const bindingCurrent =
-    !!revoking &&
-    person?.bindings.some(
-      (b) =>
-        b.kind === "workload" &&
-        b.roleName === revoking.roleName &&
-        b.cluster === revoking.cluster &&
-        b.namespace === revoking.namespace &&
-        b.registrationUid === revoking.registrationUid &&
-        b.namespaceUid === revoking.namespaceUid,
-    );
-  if (revoking && !bindingCurrent) setRevoking(undefined);
-  if (revoking && bindingCurrent) {
-    return (
-      <BindingForm
-        operation="revoke"
-        cluster={revoking.cluster}
-        namespace={revoking.namespace}
-        userId={id}
-        username={name}
-        role={revoking.roleName}
-        roles={[]}
-        onCancel={() => setRevoking(undefined)}
-        onSave={async () => {
-          await queryClient.invalidateQueries({ queryKey: ["access"] });
-          setRevoking(undefined);
-        }}
-      />
-    );
-  }
-  const bindings = person?.bindings.filter(binding => binding.kind === "workload") ?? [];
+  const person = !actor || query.isError ? undefined : query.data;
+  const bindings = person?.bindings.filter(row => row.kind === "workload").map(row => ({
+    ...row, userId: id, username: person.profile?.username ?? name ?? "",
+  })) ?? [];
+  const assignment = useBindingEditor(actor, bindings);
+  if (principal.isPending) return <LoadingCard message={intl.formatMessage(m.loading)}/>;
+  if (!actor) return <ErrorCard message={intl.formatMessage(m.denied)}/>;
+  if (assignment.editor) return assignment.editor;
   const labels = serverRoleLabels(intl, Object.entries(person?.roleNames ?? {}).map(([id, name]) => ({id, name})));
   return (
     <div className="space-y-4">
@@ -116,9 +87,10 @@ export function PersonAccess({
           <ClusterSection className="gap-1 space-y-0" headingAs="h3" title={intl.formatMessage(m.scopes)} subtitle={intl.formatMessage({
             id:"web.access.person_scope_help",defaultMessage:"Open a cluster to inspect the role and the access it grants across its servers.",description:"Help for the person's cluster and namespace assignments",
           })}>
+            {assignment.errors}
             {bindings.length ? <ul className="divide-y divide-border">{bindings.map(b => <AccessRow key={JSON.stringify([b.cluster,b.namespace,b.roleName])}
               icon={Network} label={b.roleName} badge={<SourceBadge kind={b.namespace === "*" ? "cluster" : "namespace"} />}
-              actions={<Button size="sm" variant="outline" onPress={() => setRevoking(b)}>{intl.formatMessage(m.remove)}</Button>}>
+              actions={assignment.actions(b)}>
               <Link className="wrap-anywhere text-sm text-accent hover:underline" to="/clusters/$clusterId" params={{clusterId:b.cluster}}
                 search={{tab:"access",ns:b.namespace === "*" ? undefined : b.namespace}}>
                 {intl.formatMessage(m.scopeLocation, {
@@ -126,6 +98,7 @@ export function PersonAccess({
                   namespace: b.namespace === "*" ? intl.formatMessage(m.clusterWide) : b.namespace,
                 })}
               </Link>
+              {b.active === false && <span className="text-xs text-warning">{intl.formatMessage(m.inactive)}</span>}
               <details className="text-xs text-muted"><summary className="cursor-pointer">{intl.formatMessage({
                 id:"web.access.person_scope_identity",defaultMessage:"Scope identity",description:"Expand to inspect the immutable registration and namespace IDs",
               })}</summary><code className="wrap-anywhere">{[b.registrationUid,b.namespaceUid].filter(Boolean).join(" / ")}</code></details>

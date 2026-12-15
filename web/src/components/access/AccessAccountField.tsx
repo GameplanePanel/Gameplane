@@ -15,7 +15,8 @@ export function lookupAccount(username: string) {
 }
 
 export function isValidAccount(value: string, byName: boolean) {
-  return byName ? Boolean(value.trim()) : Number.isSafeInteger(Number(value)) && Number(value) > 0;
+  return byName ? /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(value.trim()) :
+    /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
 }
 
 export function AccessAccountField({byName, value, onChange, selectedId}: {

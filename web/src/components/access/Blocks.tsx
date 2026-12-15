@@ -12,11 +12,14 @@ import {
   roleLibraryKey,
   type Selector,
   type Grant,
+  type PolicyTarget,
+  policyServerKey,
 } from "@/lib/serverAccess";
 import { GrantEditor } from "./GrantEditor";
-import { EditorFooter } from "./ScopeAccess";
+import { EditorFooter } from "./EditorFooter";
 import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
-import { DecisionChanges, type Change } from "./ServerMembers";
+import { DecisionChanges } from "./DecisionChanges";
+import { PolicySubject } from "./PolicySubject";
 import { accessMessages as m } from "./accessMessages";
 import { grantLabel } from "./actionLabels";
 import { AccessSelect } from "./AccessSelect";
@@ -41,7 +44,7 @@ interface Impact {
   after?: Rule;
   partial: boolean;
   future: boolean;
-  targets: { uid: string; userId: number; decisions: Change[] }[];
+  targets: PolicyTarget[];
 }
 interface Selected {
   operation: Op;
@@ -143,14 +146,7 @@ export function Blocks({
                 key={operation}
                 onPress={() => setEdit({ rule, operation })}
               >
-                {operation === "rebind"
-                  ? intl.formatMessage({
-                      id: "web.access.rebind",
-                      defaultMessage: "Rebind",
-                      description:
-                        "Review and bind a stale assignment to a new workload identity",
-                    })
-                  : intl.formatMessage(m[operation])}
+                {intl.formatMessage(m[operation])}
               </Button>
             ))}
           </div>
@@ -311,10 +307,11 @@ function BlockForm({
             </p>
           )}
           {impact.targets.map((t) => (
-            <details key={t.uid + ":" + t.userId}>
+            <details key={policyServerKey(t) + ":" + t.userId}>
               <summary>
                 {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(m.accountNumber,{id:t.userId}),detail:t.uid})}
               </summary>
+              <PolicySubject target={t}/>
               <DecisionChanges changes={t.decisions} />
             </details>
           ))}

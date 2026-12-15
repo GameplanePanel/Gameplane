@@ -1,6 +1,7 @@
 import { defineMessages, type MessageDescriptor } from "react-intl";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages } from "./accessMessages";
+import { serverRoleLabels } from "./ServerRoleChoices";
 
 interface Count {
   state: "exact" | "partial" | "unknown";
@@ -98,6 +99,7 @@ const labels: Record<keyof typeof descriptors, MessageDescriptor> = descriptors;
 
 export function ScopeCoverageTotals({ counts }: { counts: ScopeCounts }) {
   const intl = useOptionalIntl();
+  const names = serverRoleLabels(intl, [...counts.before.roles, ...counts.after.roles]);
   const format = (value: Count) =>
     value.count === undefined || value.state === "unknown"
       ? intl.formatMessage(labels.unknown)
@@ -131,7 +133,7 @@ export function ScopeCoverageTotals({ counts }: { counts: ScopeCounts }) {
             {summary.roles.length === 0 && <p>{intl.formatMessage(labels.noRoles)}</p>}
             {summary.roles.map((role) => (
               <div key={role.id} className="space-y-1">
-                <p>{line(role.name || role.id, role.matches)}</p>
+                <p>{line(names.get(role.id) || role.id, role.matches)}</p>
                 {byTemplate(role.templates)}
                 <p className="break-words text-xs text-muted">
                   {role.templateIdentity

@@ -15,7 +15,7 @@ import { assignmentVersion, expandGrantSelectors, type Grant, groupGrants } from
 import { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 export { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 import { GrantList } from "./GrantEditor";
-import { EditorFooter } from "./ScopeAccess";
+import { EditorFooter } from "./EditorFooter";
 import { accessMessages as m } from "./accessMessages";
 import { GrantEffects } from "./GrantEffects";
 import { ProjectedGrantPicker, RolePermissionDetails } from "./ProjectedGrantPicker";

@@ -41,6 +41,24 @@ export interface RoleReference {
   serverUid?: string;
 }
 export interface RoleCoverageCount {state:"exact"|"partial"|"unknown"; count?:number}
+export interface PolicyTarget {
+  cluster: string;
+  namespace: string;
+  server: string;
+  uid: string;
+  registrationUid?: string;
+  namespaceUid?: string;
+  userId: number;
+  suspended?: boolean;
+  pendingSetup?: boolean;
+  decisions: Change[];
+}
+export function activeSubject(target: PolicyTarget) {
+  return !target.suspended && !target.pendingSetup;
+}
+export function policyServerKey(target: PolicyTarget) {
+  return JSON.stringify([target.registrationUid ?? target.cluster, target.namespaceUid ?? target.namespace, target.uid]);
+}
 export interface RoleImpact {
   directAssignments?: number;
   coveredServers?: RoleCoverageCount;
@@ -48,7 +66,7 @@ export interface RoleImpact {
   before: ServerRole | null;
   after: ServerRole | null;
   references: RoleReference[] | null;
-  targets: { cluster: string; namespace: string; server: string; uid: string; userId: number; decisions: Change[] }[];
+  targets: PolicyTarget[];
   future: boolean;
   partial: boolean;
 }

@@ -909,7 +909,7 @@ describe("UsersPage roles tab extended", () => {
 describe("delegated workload assignments",()=>{
   function mockScope(){
     const scope={cluster:"remote-1",namespace:"games",registrationUid:"registered",namespaceUid:"games-uid"};
-    const role={name:"inventory",description:"",permissions:["servers:inventory"],serverRoles:[]};
+    const role={assignable:true,name:"inventory",description:"",permissions:["servers:inventory"],serverRoles:[]};
     clustersList.mockResolvedValue({ items: [
       { name: "local", displayName: "Local", accessScopes: ["*"] },
       { name: "remote-1", displayName: "Remote 1", accessScopes: ["*", "games"] },
@@ -936,7 +936,7 @@ describe("delegated workload assignments",()=>{
   it("requires an explicit cluster, namespace and role before preview or confirmation",async()=>{
     const {scope,role}=mockScope();
     const preview=vi.fn(),save=vi.fn();
-    server.use(http.post("/users/2/bindings/preview",async({request})=>{preview(await request.json());return HttpResponse.json({scope,add:role,preview:"impact"});}),
+    server.use(http.post("/users/2/bindings/preview",async({request})=>{preview(await request.json());return HttpResponse.json({subjectId:2,scope,add:role,preview:"impact"});}),
       http.post("/users/2/bindings",async({request})=>{save(await request.json());return HttpResponse.json({});}));
     const user=await openEditor();
     await user.click(await screen.findByRole("button",{name:/Access scope/}));
@@ -954,8 +954,8 @@ describe("delegated workload assignments",()=>{
   });
   it("revokes only the selected row's exact namespace after confirmation",async()=>{
     const {scope,role}=mockScope(),del=vi.fn();
-    server.use(http.get("/scope-bindings",()=>HttpResponse.json([{cluster:"remote-1",namespace:"games",userId:2,username:"alice",roleName:"inventory",active:true}])),
-      http.post("/users/2/bindings/preview",()=>HttpResponse.json({scope,remove:role,preview:"revocation"})),
+    server.use(http.get("/scope-bindings",()=>HttpResponse.json([{...scope,userId:2,username:"alice",roleName:"inventory",active:true,revocable:true}])),
+      http.post("/users/2/bindings/preview",()=>HttpResponse.json({subjectId:2,scope,priorScope:scope,remove:role,preview:"revocation"})),
       http.delete("/users/2/bindings/inventory/games",({request})=>{del(new URL(request.url).searchParams.get("cluster"));return new HttpResponse(null,{status:204});}));
     const user=await openEditor();
     await user.click(await screen.findByRole("button",{name:"Remove"}));

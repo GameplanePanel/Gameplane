@@ -114,7 +114,7 @@ it("distinguishes permanent and template-managed roles while previewing retireme
         {scopeRole:"game-lead",cluster:"west",namespace:"games",userId:21},
         {cluster:"east",namespace:"games",server:"match",serverUid:"east-match",registrationUid:"east-reg",namespaceUid:"east-ns",userId:21},
         {cluster:"west",namespace:"games",server:"match",serverUid:"west-match",userId:21},
-      ],future:true,partial:true,targets:[{cluster:"west",namespace:"games",server:"match",uid:"west-match",userId:21,decisions:[{before:{request:{action:"server.view"},status:"permitted"},after:{request:{action:"server.view"},status:"permitted",grants:[{kind:"direct",id:"independent"}]}}]}]}});
+      ],future:true,partial:true,targets:[{cluster:"west",namespace:"games",server:"match",uid:"west-match",userId:21,pendingSetup:true,decisions:[{before:{request:{action:"server.view"},status:"permitted"},after:{request:{action:"server.view"},status:"permitted",grants:[{kind:"direct",id:"independent"}]}}]}]}});
     }),
     http.put("/access/roles/observer",async({request})=>{save(await request.json());retired=true;return HttpResponse.json({});}),
   );
@@ -159,6 +159,7 @@ it("distinguishes permanent and template-managed roles while previewing retireme
   expect(screen.getByText("Servers covered by this role").nextElementSibling).toHaveTextContent("At least 3");
   expect(screen.getByText("People covered by this role").nextElementSibling).toHaveTextContent("Unknown");
   expect(screen.getByText(/direct.*independent/)).toBeInTheDocument();
+  expect(screen.getByText(/after account setup/i)).toBeVisible();
   expect(screen.getByText(/matching future servers/)).toBeInTheDocument();
   expect(screen.getByText("Some workload scopes are unavailable.")).toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();

@@ -1631,6 +1631,10 @@
     "defaultMessage": "Compte actuel : nº {id}",
     "description": "Identifies the current account on an existing Block when editing by exact username"
   },
+  "web.access.current_scope_role": {
+    "defaultMessage": "Rôle actuel · {name}",
+    "description": "Assignment in place before a scoped role is changed, rebound or removed"
+  },
   "web.access.decision.allowed": {
     "defaultMessage": "Autorisé",
     "description": "The access evaluator allows this action"
@@ -1682,6 +1686,10 @@
   "web.access.proposal_withdraw": {
     "defaultMessage": "Retirer les accès publiés",
     "description": "Preview withdrawing publication of this template's access policy"
+  },
+  "web.access.prospective_changes": {
+    "defaultMessage": "{state, select, both {Les changements d’accès s’appliqueront après la réactivation et la configuration du compte.} suspended {Les changements d’accès s’appliqueront après la réactivation du compte.} other {Les changements d’accès s’appliqueront après la configuration du compte.}}",
+    "description": "A dormant assignment's permissions are prospective, pending activation, setup or both."
   },
   "web.access.review_assignment_source": {
     "defaultMessage": "{source, select, collaborator {Ancien collaborateur du serveur} supplemental {Ancienne attribution dans ce périmètre} inventory {Inventaire des charges de travail} returning_observation {Observation après le retour de l’inventaire} other {{original}}}",
@@ -1750,6 +1758,10 @@
   "web.access.affected_visible": {
     "defaultMessage": "{count, plural, one {# serveur visible concerné} other {# serveurs visibles concernés}}",
     "description": "Current servers with visible effective access changes in the selected workload scope"
+  },
+  "web.access.affected_visible_partial": {
+    "defaultMessage": "{count, plural, one {Au moins # serveur visible concerné} other {Au moins # serveurs visibles concernés}}",
+    "description": "An incomplete inventory only supplies a lower bound on verified effects."
   },
   "web.access.after": {
     "defaultMessage": "Après",
@@ -1834,6 +1846,10 @@
   "web.access.cancel": {
     "defaultMessage": "Annuler",
     "description": "Close an access editor"
+  },
+  "web.access.change_role": {
+    "defaultMessage": "Changer de rôle",
+    "description": "Replace an existing scoped assignment with a different role in one reviewed operation"
   },
   "web.access.choose_access": {
     "defaultMessage": "Choisir un accès",
@@ -2266,6 +2282,10 @@
   "web.access.preview": {
     "defaultMessage": "Prévisualiser les effets",
     "description": "Request the server's current before and after access projection"
+  },
+  "web.access.previous_scope_identity": {
+    "defaultMessage": "Périmètre précédent · {identity}",
+    "description": "The original cluster registration and namespace IDs on an inactive assignment"
   },
   "web.access.profile.active_sessions": {
     "defaultMessage": "Sessions actives",
@@ -16233,14 +16253,14 @@
   },
   "web.access.assignment_inactive": {
     "defaultMessage": "Inactive",
-    "description": "Binding belongs to a previous registration or namespace identity"
+    "description": "Binding belongs to an unavailable or previous registration or namespace identity"
   },
   "web.access.assignment_origin": {
     "defaultMessage": "{kind, select, panel {Rôle du panneau} cluster {Rôle du cluster} other {Rôle de l’espace de noms}}",
     "description": "Source of an inherited access assignment"
   },
   "web.access.assignments_hint": {
-    "defaultMessage": "Consultez les rôles attribués à chacun et leur périmètre d’accès.",
+    "defaultMessage": "Personnes ayant un rôle dans ce périmètre. Les personnes dont le rôle principal est administrateur du panneau héritent de l’accès à tous les clusters de charge de travail.",
     "description": "Scope assignment list explanation"
   },
   "web.access.blocks_help": {
@@ -16530,6 +16550,14 @@
   "web.access.scope_read_refused": {
     "defaultMessage": "Le panneau ne peut pas consulter {resource} dans ce périmètre. Vérifiez votre rôle et la connexion au cluster, puis réessayez.",
     "description": "The server refused a scope read. Resource identifies which section is unavailable"
+  },
+  "web.access.scope_review_changed": {
+    "defaultMessage": "Le rôle ou les attributions ont changé. Vérifiez les dernières informations et relancez l’aperçu.",
+    "description": "The returned scoped role proposal or affected account count no longer matches the editor."
+  },
+  "web.access.scope_role_changed": {
+    "defaultMessage": "Ce rôle a changé pendant que vous le modifiiez. Annulez puis rouvrez-le pour consulter sa définition actuelle.",
+    "description": "A workload role has a different saved definition. The existing editor remains visible for reference."
   },
   "web.access.scope_unavailable": {
     "defaultMessage": "Vous n’avez pas accès aux rôles ni aux attributions dans ce périmètre.",

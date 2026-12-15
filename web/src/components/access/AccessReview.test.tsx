@@ -20,7 +20,7 @@ it.each([
 
 it.each([false,true])("binds a blank replacement to the pending account and original namespace (replaced %s)", async changed => {
   const user = userEvent.setup();
-  const role = {name:"reader",permissions:["servers:inventory"],serverRoles:[]};
+  const role = {assignable:true, name:"reader",permissions:["servers:inventory"],serverRoles:[]};
   const grant = {kind:"workload",cluster:"west",namespace:"games",operation:"assign",roleName:role.name,reviewId:"former"};
   let pending = true;
   const preview = vi.fn(), save = vi.fn();
@@ -31,7 +31,7 @@ it.each([false,true])("binds a blank replacement to the pending account and orig
     http.get("/scope-bindings", () => HttpResponse.json([])),
     http.post("/users/39/bindings/preview", async ({request}) => {
       preview(await request.json());
-      return HttpResponse.json({scope:changed ? {...reviewedScope,namespaceUid:"replacement"} : reviewedScope,add:role,preview:"reviewed"});
+      return HttpResponse.json({subjectId:39, reviewId:"former", scope:changed ? {...reviewedScope,namespaceUid:"replacement"} : reviewedScope,add:role,preview:"reviewed"});
     }),
     http.post("/users/39/bindings", async ({request}) => {
       save(await request.json());

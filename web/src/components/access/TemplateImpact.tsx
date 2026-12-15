@@ -3,6 +3,8 @@ import { defineMessages, type IntlShape, type MessageDescriptor } from "react-in
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 import { DecisionChanges, type Change } from "./DecisionChanges";
+import { activeSubject, policyServerKey, type PolicyTarget } from "@/lib/serverAccess";
+import { PolicySubject } from "./PolicySubject";
 import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
 import { type Candidate, type Policy, type Proposal, templateBaseRoleLabel, templateGrantLabel } from "./TemplateAccessDecision";
 
@@ -53,7 +55,7 @@ export interface TemplateImpactData {
   preview: string;
   before: Policy;
   after: Policy;
-  targets: {cluster: string; namespace: string; server: string; uid: string; userId: number; suspended?: boolean; decisions: Change[]}[];
+  targets: PolicyTarget[];
   usernames?: Record<string, string>;
   partial: boolean;
   future: boolean;
@@ -109,10 +111,10 @@ const accessChanged = (change: Change) => (change.before.status === "permitted")
 
 export function TemplateImpact({impact, candidate, selection}: {impact: TemplateImpactData; candidate: Candidate; selection: Proposal}) {
   const intl = useOptionalIntl();
-  const targets = impact.targets.filter(t => t.decisions.some(accessChanged));
+  const targets = impact.targets.filter(t => activeSubject(t) && t.decisions.some(accessChanged));
   const totals = [
     {label:labels.people, count:new Set(targets.map(t => t.userId)).size, Icon:Users},
-    {label:labels.servers, count:new Set(targets.map(t => JSON.stringify([t.cluster, t.uid]))).size, Icon:Server},
+    {label:labels.servers, count:new Set(targets.map(policyServerKey)).size, Icon:Server},
   ];
   const changes = roleChanges(intl, impact.before, impact.after);
   const subject = selection.base ? templateBaseRoleLabel(intl, selection.base) : selection.operation === "publish-role"
@@ -141,13 +143,12 @@ export function TemplateImpact({impact, candidate, selection}: {impact: Template
     </div>
     {!!impact.targets.length && <details className="rounded-lg border border-border p-3 text-sm">
       <summary className="cursor-pointer font-medium">{intl.formatMessage(labels.sources)}</summary>
-      <div className="mt-3 space-y-4">{impact.targets.map(t => <section key={JSON.stringify([t.cluster,t.uid,t.userId])}>
+      <div className="mt-3 space-y-4">{impact.targets.map(t => <section key={policyServerKey(t) + "/" + t.userId}>
         <h5 className="font-medium">{intl.formatMessage(m.labelDetail, {
           label: impact.usernames?.[t.userId] ?? intl.formatMessage(m.accountNumber, {id: t.userId}),
           detail: t.server,
-        })}{t.suspended && <span className="ms-2 rounded bg-surface-secondary px-2 py-1 text-xs">
-          {intl.formatMessage({id:"web.access.template_impact.suspended",defaultMessage:"Suspended",description:"This account will receive the displayed access only after it is re-enabled"})}
-        </span>}</h5>
+        })}</h5>
+        <PolicySubject target={t}/>
         <p className="mb-2 text-xs text-muted">{intl.formatMessage(m.scopeLocation, {cluster: t.cluster, namespace: t.namespace})}</p>
         {!t.decisions.some(accessChanged) && <p className="mb-2 text-sm">{intl.formatMessage(labels.evidence)}</p>}
         <DecisionChanges changes={t.decisions}/>

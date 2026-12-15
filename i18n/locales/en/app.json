@@ -2067,6 +2067,10 @@
     "defaultMessage": "{count, plural, one {# visible server affected} other {# visible servers affected}}",
     "description": "Current servers with visible effective access changes in the selected workload scope"
   },
+  "web.access.affected_visible_partial": {
+    "defaultMessage": "{count, plural, one {At least # visible server affected} other {At least # visible servers affected}}",
+    "description": "An incomplete inventory only supplies a lower bound on verified effects."
+  },
   "web.access.after": {
     "defaultMessage": "After",
     "description": "Proposed grants in an access impact preview"
@@ -2093,7 +2097,7 @@
   },
   "web.access.assignment_inactive": {
     "defaultMessage": "Inactive",
-    "description": "Binding belongs to a previous registration or namespace identity"
+    "description": "Binding belongs to an unavailable or previous registration or namespace identity"
   },
   "web.access.assignment_origin": {
     "defaultMessage": "{kind, select, panel {Panel role} cluster {Cluster role} other {Namespace role}}",
@@ -2104,7 +2108,7 @@
     "description": "Links between accounts and scoped role definitions"
   },
   "web.access.assignments_hint": {
-    "defaultMessage": "See who has a role here and where their access applies.",
+    "defaultMessage": "People with a role in this scope. Primary panel administrators inherit access to all workload clusters.",
     "description": "Scope assignment list explanation"
   },
   "web.access.auth_providers": {
@@ -2179,6 +2183,10 @@
     "defaultMessage": "Cancel",
     "description": "Close an access editor"
   },
+  "web.access.change_role": {
+    "defaultMessage": "Change role",
+    "description": "Replace an existing scoped assignment with a different role in one reviewed operation"
+  },
   "web.access.choose_access": {
     "defaultMessage": "Choose access",
     "description": "Placeholder before selecting a person's access"
@@ -2226,6 +2234,10 @@
   "web.access.current_account": {
     "defaultMessage": "Current account: #{id}",
     "description": "Identifies the current account on an existing Block when editing by exact username"
+  },
+  "web.access.current_scope_role": {
+    "defaultMessage": "Current role · {name}",
+    "description": "Assignment in place before a scoped role is changed, rebound or removed"
   },
   "web.access.custom": {
     "defaultMessage": "Custom permissions",
@@ -2891,6 +2903,10 @@
     "defaultMessage": "Preview impact",
     "description": "Request the server's current before and after access projection"
   },
+  "web.access.previous_scope_identity": {
+    "defaultMessage": "Previous scope · {identity}",
+    "description": "The original cluster registration and namespace IDs on an inactive assignment"
+  },
   "web.access.profile.active_sessions": {
     "defaultMessage": "Active sessions",
     "description": "Number of currently valid browser sessions for this account"
@@ -2982,6 +2998,10 @@
   "web.access.proposal_withdraw": {
     "defaultMessage": "Withdraw published access",
     "description": "Preview withdrawing publication of this template's access policy"
+  },
+  "web.access.prospective_changes": {
+    "defaultMessage": "{state, select, both {Access changes apply after reactivation and account setup.} suspended {Access changes apply after reactivation.} other {Access changes apply after account setup.}}",
+    "description": "A dormant assignment's permissions are prospective, pending activation, setup or both."
   },
   "web.access.raw_console_effect": {
     "defaultMessage": "Raw console commands can change game settings and moderate players when the game accepts those commands.",
@@ -3230,6 +3250,14 @@
   "web.access.scope_read_refused": {
     "defaultMessage": "The panel was denied access to {resource} in this scope. Check your role and the cluster connection, then retry.",
     "description": "The server refused a scope read. Resource identifies which section is unavailable"
+  },
+  "web.access.scope_review_changed": {
+    "defaultMessage": "The role or assignments changed. Check the latest details and preview again.",
+    "description": "The returned scoped role proposal or affected account count no longer matches the editor."
+  },
+  "web.access.scope_role_changed": {
+    "defaultMessage": "This role changed while you were editing it. Cancel and reopen it to review the latest definition.",
+    "description": "A workload role has a different saved definition. The existing editor remains visible for reference."
   },
   "web.access.scope_role_summary": {
     "defaultMessage": "{duties, plural, one {# permission} other {# permissions}} · {roles, plural, one {# server role} other {# server roles}}",
