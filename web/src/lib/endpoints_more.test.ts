@@ -84,11 +84,13 @@ describe("Templates / Cluster", () => {
     await expectCall(Cluster.info(), "/cluster/info");
     await expectCall(Cluster.stats(), "/cluster/stats");
     await expectCall(Cluster.view(), "/cluster");
-    await expectCall(Cluster.addNode(), "/cluster/nodes:join", "POST");
+    await expectCall(Cluster.addNode("local","uid-a"), "/cluster/nodes:join", "POST");
+    expect(new Headers(last().init.headers).get("X-Gameplane-Registration-UID")).toBe("uid-a");
   });
   it("Cluster.kubeconfig POSTs and returns a blob", async () => {
     fetchMock.mockImplementation(async () => new Response("kubeconfig-bytes", { status: 200 }));
-    const blob = await Cluster.kubeconfig();
+    const blob = await Cluster.kubeconfig("local","uid-b");
+    expect(new Headers(last().init.headers).get("X-Gameplane-Registration-UID")).toBe("uid-b");
     // (instanceof Blob is unreliable across the undici/jsdom realm boundary;
     // assert on the content instead.)
     expect(await blob.text()).toBe("kubeconfig-bytes");

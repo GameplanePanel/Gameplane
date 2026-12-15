@@ -146,7 +146,9 @@ export const Clusters = {
   list: () => api<List<ClusterRegistry> & { canRegister?: boolean }>("/clusters"),
   register: (body: { name: string; displayName: string; kubeconfig: string; controlPlaneNamespace?: string }) =>
     api<ClusterRegistry>("/clusters", { method: "POST", body }),
-  remove: (name: string) => api<void>(`/clusters/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  remove: (name: string, uid: string) => api<void>(`/clusters/${encodeURIComponent(name)}`, {
+    method: "DELETE", headers: { "X-Gameplane-Registration-UID": uid },
+  }),
 };
 
 // envelope wraps a typed `spec` in the unstructured Kubernetes envelope the
@@ -1027,14 +1029,16 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     info: (cluster?: string, signal?: AbortSignal) => api<ClusterInfo>("/cluster/info", { cluster, signal }),
     stats: (cluster?: string, signal?: AbortSignal) => api<ClusterStats>("/cluster/stats", { cluster, signal }),
     view: (cluster?: string, signal?: AbortSignal) => api<ClusterView>("/cluster", { cluster, signal }),
-    // Credential-minting ops (admin-only; 501 unless clusterOps is enabled).
-    addNode: (cluster?: string) => api<NodeJoinInfo>("/cluster/nodes:join", { method: "POST", cluster }),
+    // Each issuance is bound to the selected local registration.
+    addNode: (cluster: string, uid: string) => api<NodeJoinInfo>("/cluster/nodes:join", {
+      method: "POST", cluster, headers: { "X-Gameplane-Registration-UID": uid },
+    }),
     // kubeconfig is a file download, so it bypasses api()'s JSON handling.
-    kubeconfig: async (cluster?: string): Promise<Blob> => {
+    kubeconfig: async (cluster: string, uid: string): Promise<Blob> => {
       const res = await fetch(withCluster("/cluster/kubeconfig", cluster), {
         method: "POST",
         credentials: "include",
-        headers: csrfHeaders(),
+        headers: { ...csrfHeaders(), "X-Gameplane-Registration-UID": uid },
       });
       if (!res.ok) throw new APIError(res.status, await res.text().catch(() => ""));
       return res.blob();

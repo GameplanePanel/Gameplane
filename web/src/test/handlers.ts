@@ -198,7 +198,10 @@ export const handlers = [
   http.get("/clusters", ({ cookies }) => HttpResponse.json({
     canRegister: !cookies.e2e_me_role || cookies.e2e_me_role === "admin",
     items: [
-      { name: "local", displayName: "local", phase: "Healthy", canViewInventory: true },
+      { name: "local", displayName: "local", phase: "Healthy", canViewInventory: true, canViewHealth:true,
+        ...(!cookies.e2e_me_role || cookies.e2e_me_role === "admin" ? {
+          registrationUID:"local-uid", registrationActions:["cluster:joinNode","cluster:issueKubeconfig"], clusterOps:true,
+        } : {registrationActions:[]}) },
       ...(cookies.e2e_multicluster === "1" ? [{ name: "remote-demo", displayName: "Remote demo", phase: "Healthy", canViewInventory: true }] : []),
     ],
   })),
@@ -1007,7 +1010,8 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     http.get("/clusters", () =>
       HttpResponse.json({
         canRegister: true,
-        items: [{ name: "local", displayName: "local", phase: "Healthy" as const, canViewInventory: true }],
+        items: [{ name: "local", displayName: "local", phase: "Healthy" as const, canViewInventory: true, canViewHealth:true,
+          registrationUID:"local-uid", registrationActions:["cluster:joinNode","cluster:issueKubeconfig"], clusterOps:true }],
       }),
     ),
 

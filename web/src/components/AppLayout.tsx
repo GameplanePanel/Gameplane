@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { APIError } from "@/lib/api";
 import { Clusters, Auth } from "@/lib/endpoints";
+import { canRegisterCluster, registrationUIDFor } from "@/lib/registration";
 import { useMe, can, canOpenAdminSettings, canOpenModules, canOpenUsers, canUseConfigSection } from "@/lib/auth";
 import { useInstallation } from "@/lib/useInstallation";
 import type { User } from "@/types";
@@ -126,10 +127,10 @@ export function AppLayout() {
   const intl = useOptionalIntl();
   const { data: me, error, isLoading, refetch } = useMe(10_000);
   const installation = useInstallation();
-  const registryQuery = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list() });
+  const registryQuery = useQuery({ queryKey: ["clusters"], queryFn: () => Clusters.list(), refetchInterval: 30_000 });
   const registry = registryQuery.isError ? undefined : registryQuery.data;
-  const canViewInventory = registry?.items.some((item) => item.canViewInventory === true || item.registrationActions?.includes("cluster:joinNode")) === true;
-  const canManageInfrastructure = (registry?.canRegister ?? can(me, "cluster:manage")) || (registry?.items.length ?? 0) > 0;
+  const canViewInventory = registry?.items.some((item) => item.canViewInventory === true || !!registrationUIDFor(me, item, "cluster:joinNode")) === true;
+  const canManageInfrastructure = canRegisterCluster(me, registry?.canRegister) || (registry?.items.length ?? 0) > 0;
   const { pathname, search } = useLocation();
   // DNS zone detail (/admin/dns-zones/<object>): the leaf crumb is the zone's
   // domain (design 440032010-9551), not the object name in the URL. The page

@@ -8,6 +8,7 @@ import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { Clusters } from "@/lib/endpoints";
 import { useMe } from "@/lib/auth";
+import { canRegisterCluster } from "@/lib/registration";
 import { cn, formatRelative } from "@/lib/utils";
 import { RegisterClusterDialog } from "@/components/RegisterClusterDialog";
 import { ClusterSftpDrawer } from "@/components/sftp/ClusterSftpDrawer";
@@ -39,7 +40,7 @@ export function ClustersPage() {
     refetchInterval: 30_000,
   });
   const clusters = !error ? data?.items ?? [] : [];
-  const canRegister = !error && !!me && data?.canRegister === true;
+  const canRegister = !error && !!me && canRegisterCluster(me, data?.canRegister);
   const selected = me && sftpFor?.actor === me.id ? clusters.find(cluster => cluster.name === sftpFor.name &&
     cluster.registrationUID === sftpFor.registrationUID && cluster.canReadSftp === true) : undefined;
   if (sftpFor && !selected) setSftpFor(null);

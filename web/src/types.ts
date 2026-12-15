@@ -1583,6 +1583,7 @@ export interface ClusterRegistry {
   accessScopes?: string[];
   registrationActions?: string[];
   registrationUID?: string;
+  clusterOps?: boolean;
   canReadSftp?: boolean;
   name: string;
   displayName: string;
