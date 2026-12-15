@@ -5063,10 +5063,6 @@
     "defaultMessage": "échec de la requête ({status})",
     "description": "Server actions card: fallback error with the HTTP status; {status} is the status code"
   },
-  "web.components.server.server_actions_card.requires_operator_role": {
-    "defaultMessage": "Rôle opérateur requis",
-    "description": "Server actions card: tooltip when the user lacks the operator role"
-  },
   "web.components.server.server_actions_card.restart": {
     "defaultMessage": "Redémarrer",
     "description": "Server actions card: button that restarts the server; keep it short"

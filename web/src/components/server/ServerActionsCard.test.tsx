@@ -9,7 +9,17 @@ import type { GameServer, GameTemplate, ServerActionDecl } from "@/types";
 
 const fetchMock = vi.fn();
 
-beforeEach(() => vi.stubGlobal("fetch", fetchMock));
+beforeEach(() => {
+  scopedControl = true;
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+    const url = new URL(path, "https://app.example");
+    if (url.pathname.endsWith("/access/preview") && !url.searchParams.has("cluster")) {
+      const body = JSON.parse(String(init?.body)) as { requests: unknown[] };
+      return Promise.resolve(jsonRes(body.requests.map(() => ({status:"permitted"}))));
+    }
+    return fetchMock(path, init);
+  });
+});
 afterEach(() => {
   fetchMock.mockReset();
   vi.unstubAllGlobals();
@@ -31,7 +41,7 @@ interface RunCall {
 // the action-run endpoint.
 function routeFetch(role: "operator" | "viewer", runs: RunCall[]) {
   scopedControl = role === "operator";
-  // Running module actions is gated on servers:write; mirror that here.
+  // This identity is independent of the exact scoped preview.
   const permissions =
     role === "operator" ? { "*": ["servers:read", "servers:write"] } : { "*": ["servers:read"] };
   fetchMock.mockImplementation((url: string, opts?: { method?: string; body?: string }) => {
@@ -43,7 +53,7 @@ function routeFetch(role: "operator" | "viewer", runs: RunCall[]) {
     if (url.endsWith("/users/me/servers")) {
       return Promise.resolve(jsonRes({ items: [] }));
     }
-    if (url.endsWith("/actions/run")) {
+    if (url.includes("/actions/run")) {
       runs.push(JSON.parse(opts?.body ?? "{}") as RunCall);
       return Promise.resolve(jsonRes({ ok: true, raw: "done" }));
     }
@@ -82,7 +92,7 @@ describe("ServerActionsCard", () => {
     }}><ServerActionsCard name="s1" tmpl={tmpl([{id:"save-world",displayName:"Save world"},{id:"broadcast",displayName:"Broadcast"}])}/></ResourceTargetProvider>);
     const save=await screen.findByRole("button",{name:/save world/i});
     await waitFor(()=>expect(save).toBeEnabled());
-    expect(screen.getByRole("button",{name:/broadcast/i})).toBeDisabled();
+    expect(screen.queryByRole("button",{name:/broadcast/i})).toBeNull();
     fireEvent.click(save);
     await waitFor(()=>expect(runs).toEqual([{id:"save-world"}]));
   });
@@ -154,7 +164,7 @@ describe("ServerActionsCard", () => {
     function routeStatus(readings: unknown) {
       const base = fetchMock.getMockImplementation();
       fetchMock.mockImplementation((url: string, opts?: { method?: string; body?: string }) =>
-        url.endsWith("/servers/s1/status")
+        url.includes("/servers/s1/status")
           ? Promise.resolve(jsonRes(readings))
           : base?.(url, opts),
       );
@@ -205,7 +215,7 @@ describe("ServerActionsCard", () => {
       renderWithQuery(<ServerActionsCard name="s1" tmpl={tmpl([difficultyAction])} />);
       await waitFor(() =>
         expect(
-          fetchMock.mock.calls.some(([u]) => String(u).endsWith("/servers/s1/status")),
+          fetchMock.mock.calls.some(([u]) => String(u).includes("/servers/s1/status")),
         ).toBe(true),
       );
       const open = await screen.findByRole("button", { name: /set difficulty/i });
@@ -219,14 +229,12 @@ describe("ServerActionsCard", () => {
     });
   });
 
-  it("disables actions for a viewer", async () => {
+  it("hides named actions for a viewer", () => {
     routeFetch("viewer", []);
     renderWithQuery(
       <ServerActionsCard name="s1" tmpl={tmpl([{ id: "save-world", displayName: "Save world" }])} />,
     );
-    const btn = await screen.findByRole("button", { name: /save world/i });
-    // The /users/me query resolves to viewer; the button stays disabled.
-    await waitFor(() => expect(btn).toBeDisabled());
+    expect(screen.queryByRole("button", { name: /save world/i })).toBeNull();
   });
 
   it("renders action groups with labeled sections", async () => {
@@ -264,7 +272,7 @@ describe("ServerActionsCard", () => {
           jsonRes({ id: 1, username: "u", displayName: "U", email: "", role: "operator", permissions }),
         );
       }
-      if (url.endsWith("/actions/run")) {
+      if (url.includes("/actions/run")) {
         runs.push(JSON.parse(opts?.body ?? "{}") as RunCall);
         // Return no raw output (stdin style)
         return Promise.resolve(jsonRes({ ok: true }));
@@ -299,7 +307,7 @@ describe("ServerActionsCard", () => {
           jsonRes({ id: 1, username: "u", displayName: "U", email: "", role: "operator", permissions }),
         );
       }
-      if (url.endsWith("/actions/run")) {
+      if (url.includes("/actions/run")) {
         return Promise.resolve(jsonRes({ ok: true })); // empty rcon reply
       }
       return Promise.resolve(jsonRes({}));
@@ -324,7 +332,7 @@ describe("ServerActionsCard", () => {
           jsonRes({ id: 1, username: "u", displayName: "U", email: "", role: "operator", permissions }),
         );
       }
-      if (url.endsWith("/actions/run")) {
+      if (url.includes("/actions/run")) {
         runs.push(JSON.parse(opts?.body ?? "{}") as RunCall);
         // Return some output (rcon style)
         return Promise.resolve(jsonRes({ ok: true, raw: "world saved" }));
@@ -355,7 +363,7 @@ describe("ServerActionsCard", () => {
           jsonRes({ id: 1, username: "u", displayName: "U", email: "", role: "operator", permissions }),
         );
       }
-      if (url.endsWith("/actions/run")) {
+      if (url.includes("/actions/run")) {
         return Promise.resolve(jsonRes({ ok: true, raw: longOutput }));
       }
       return Promise.resolve(jsonRes({}));
@@ -378,7 +386,7 @@ describe("ServerActionsCard", () => {
           jsonRes({ id: 1, username: "u", displayName: "U", email: "", role: "operator", permissions }),
         );
       }
-      if (url.endsWith("/actions/run")) {
+      if (url.includes("/actions/run")) {
         return Promise.reject(new Error("Connection timeout"));
       }
       return Promise.resolve(jsonRes({}));
@@ -603,7 +611,7 @@ describe("ServerActionsCard", () => {
           jsonRes({ id: 1, username: "u", displayName: "U", email: "", role: "operator", permissions }),
         );
       }
-      if (url.endsWith("/actions/run")) {
+      if (url.includes("/actions/run")) {
         return runPromise.then(() => jsonRes({ ok: true }));
       }
       return Promise.resolve(jsonRes({}));
@@ -674,19 +682,17 @@ describe("ServerActionsCard", () => {
       />,
     );
     const btn = await screen.findByRole("button", { name: /Save world/i });
-    // Until /users/me resolves, canRun is false and the title falls back to
-    // "Requires operator role" — wait for the operator grant to land first.
     await waitFor(() => expect(btn).not.toBeDisabled());
     expect(btn).toHaveAttribute("title", "Saves the world to disk");
   });
 
-  it("shows permission error in title when viewer role", async () => {
-    routeFetch("viewer", []);
-    renderWithQuery(
-      <ServerActionsCard name="s1" tmpl={tmpl([{ id: "a1", displayName: "Action" }])} />,
-    );
-    const btn = await screen.findByRole("button", { name: /Action/i });
-    expect(btn).toHaveAttribute("title", "Requires operator role");
+  it("does not expose unverified named commands on a legacy server", () => {
+    baseRenderWithQuery(<ResourceTargetProvider target={{cluster:"local",namespace:"games",name:"s1",uid:"uid-1"}}
+      access={{canControl:true,canWrite:true,canDelete:true,canConsole:true,isOwner:true,isCollaborator:false}}>
+      <ServerActionsCard name="s1" tmpl={tmpl([{id:"a1",displayName:"Action"}])} />
+    </ResourceTargetProvider>);
+    expect(screen.queryByRole("button", {name:/Action/i})).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("renders action icons correctly", async () => {
@@ -757,7 +763,7 @@ describe("ServerActionsCard", () => {
           jsonRes({ id: 1, username: "u", displayName: "U", email: "", role: "operator", permissions }),
         );
       }
-      if (url.endsWith("/actions/run")) {
+      if (url.includes("/actions/run")) {
         return Promise.resolve(
           new Response(JSON.stringify({ error: "Invalid player name" }), {
             status: 400,
@@ -781,7 +787,7 @@ describe("ServerActionsCard", () => {
     // button is enabled and the click actually reaches /actions/run — this
     // test is about the *server* rejecting with 403 (stale grant, revoked
     // role, etc.), not about the client-side disablement, which is covered
-    // by "disables actions for a viewer" above.
+    // by "hides named actions for a viewer" above.
     const permissions = { "*": ["servers:read", "servers:write"] };
     fetchMock.mockImplementation((url: string) => {
       if (url.endsWith("/users/me")) {
@@ -789,7 +795,7 @@ describe("ServerActionsCard", () => {
           jsonRes({ id: 1, username: "u", displayName: "U", email: "", role: "operator", permissions }),
         );
       }
-      if (url.endsWith("/actions/run")) {
+      if (url.includes("/actions/run")) {
         return Promise.resolve(
           new Response(JSON.stringify({}), { status: 403 }),
         );
@@ -901,7 +907,7 @@ describe("ServerActionsCard", () => {
           jsonRes({ id: 1, username: "u", displayName: "U", email: "", role: "operator", permissions }),
         );
       }
-      if (url.endsWith("/actions/run")) {
+      if (url.includes("/actions/run")) {
         return Promise.resolve(
           new Response("Internal server error", { status: 500 }),
         );
@@ -1097,5 +1103,11 @@ describe("ServerActionsCard", () => {
 let scopedControl = true;
 function renderWithQuery(ui: ReactElement, options?: Parameters<typeof baseRenderWithQuery>[1]) {
   const props = ui.props as { name?: string; ns?: string };
-  return baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", name: props.name ?? "s1", namespace: props.ns }} access={{ canWrite: scopedControl, canControl: scopedControl, canConsole: scopedControl, canDelete: false, isOwner: false, isCollaborator: false, permissions: scopedControl ? ["servers:read", "servers:write"] : ["servers:read"] }}>{ui}</ResourceTargetProvider>, options);
+  const availableActions = scopedControl
+    ? ["actions.run","metrics.view","console.send","power.start","power.restart","power.stop","power.wake"]
+    : [];
+  return baseRenderWithQuery(<ResourceTargetProvider
+    target={{cluster:"local",name:props.name ?? "s1",namespace:props.ns ?? "games",uid:"uid-1"}}
+    access={{availableActions,canWrite:scopedControl,canControl:scopedControl,canConsole:scopedControl,
+      canDelete:false,isOwner:false,isCollaborator:false}}>{ui}</ResourceTargetProvider>,options);
 }

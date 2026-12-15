@@ -41,13 +41,16 @@ export function OverviewTab({
   const resourceClient = useResourceClient(resourceTarget);
   const access = useResourceAccess();
   const mayCount = hasServerAction(access, "players.count", true);
-  const maySeePlayers = mayCount || hasServerAction(access, "players.roster", true);
+  const mayRoster = hasServerAction(access, "players.roster", true);
+  const maySeePlayers = mayCount || mayRoster;
+  const showLive = maySeePlayers && !!name && gs?.status?.phase === "Running";
   const legacyEvents = !access || access.isOwner || access.isCollaborator || resourceCan(access.permissions ?? [], "servers:read");
   const maySeeEvents = hasServerAction(access, "events.view", legacyEvents);
-  const { data: roster } = useQuery({
+  const snapshot = useQuery({
     queryKey: resourceKey(resourceTarget, "players", name, "overview", ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.snapshot(name, ns),
-    enabled: maySeePlayers && !!name && (gs?.status?.phase === "Running"),
+    enabled: showLive,
+    gcTime: 0,
     refetchInterval: 10_000,
     retry: false,
   });
@@ -261,7 +264,12 @@ export function OverviewTab({
             </CardContent>
           </Card>
 
-          {maySeePlayers && <PlayersCard roster={roster} fallbackOnline={mayCount ? players : -1} />}
+          {maySeePlayers && <PlayersCard
+            roster={showLive && snapshot.isFetchedAfterMount && snapshot.isSuccess ? snapshot.data : undefined}
+            fallbackOnline={snapshot.isError ? -1 : players}
+            mayCount={mayCount} mayRoster={mayRoster}
+            identities={hasServerAction(access, "players.identityDetails", true)}
+          />}
 
           <ServerStatusCard name={name} ns={ns} tmpl={tmpl} running={running} gs={gs} />
 
@@ -355,16 +363,22 @@ function EndpointRow({ label, children }: { label: string; children: ReactNode }
 function PlayersCard({
   roster,
   fallbackOnline,
+  mayCount,
+  mayRoster,
+  identities,
 }: {
   roster?: PlayersResp;
   fallbackOnline: number;
+  mayCount: boolean;
+  mayRoster: boolean;
+  identities: boolean;
 }) {
   const intl = useOptionalIntl();
-  const online = roster?.online ?? fallbackOnline;
+  const online = mayCount ? roster?.online ?? fallbackOnline : -1;
   // A negative online count is the agent's "unknown" sentinel (RCON
   // unavailable or a stale heartbeat) — render "—", matching the Players tab.
   const onlineUnknown = online < 0;
-  const rows = playerRows(roster);
+  const rows = mayRoster ? playerRows(roster, identities) : [];
   const supported =
     roster === undefined || roster.capabilities !== undefined;
 
@@ -390,8 +404,8 @@ function PlayersCard({
           <p className="text-[13px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.online_online_names_not_yet_available", defaultMessage: "{online} online · names not yet available.", description: "Overview: note under the players card; {online} is the number of players online" }, { online: online })}</p>
         ) : (
           <ul className="space-y-2 text-sm">
-            {rows.slice(0, 5).map((r) => (
-              <li key={r.id} className="flex items-center gap-2">
+            {rows.slice(0, 5).map((r, index) => (
+              <li key={JSON.stringify([index, r.id])} className="flex items-center gap-2">
                 <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface font-mono text-[10px] text-muted">
                   {r.label.slice(0, 2).toUpperCase()}
                 </div>

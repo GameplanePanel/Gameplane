@@ -11,14 +11,18 @@ export interface PlayerRow {
   targets?: Record<string,string>;
 }
 
-export function playerRows(resp: PlayersResp | undefined): PlayerRow[] {
+export function playerRows(resp: PlayersResp | undefined, identities = true): PlayerRow[] {
   if (!resp) return [];
   if (resp.entries) {
-    return resp.entries.map((e) => {
-      const name = e.displayName?.trim();
-      const id=e.steamId??e.name??name??"";
-      return { id, label: name || id, faction: e.faction || undefined, named: Boolean(name), ...(e.targets ? {targets:e.targets} : {}) };
+    return resp.entries.flatMap((entry): PlayerRow[] => {
+      const name = entry.displayName?.trim() || entry.name?.trim();
+      const id = identities && entry.steamId ? entry.steamId : name;
+      return id ? [{
+        id, label:name || id, named:Boolean(name),
+        faction:identities ? entry.faction || undefined : undefined,
+        targets:entry.targets,
+      }] : [];
     });
   }
-  return resp.players.map((p) => ({ id: p, label: p, named: true }));
+  return (resp.players ?? []).map((p) => ({ id: p, label: p, named: true }));
 }

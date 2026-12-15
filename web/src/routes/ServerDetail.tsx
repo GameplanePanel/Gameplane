@@ -158,13 +158,16 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
   });
 
   const templateName = gs?.spec.templateRef.name;
-  const { data: tmpl } = useQuery({
-    queryKey: resourceKey(target, "template", templateName, access?.availableActions),
+  const template = useQuery({
+    queryKey: resourceKey(target, "template", templateName, access?.availableActions, gs?.status?.templateRevision?.effective),
     queryFn: ({ signal }) => access?.availableActions !== undefined
       ? client.withSignal(signal).Servers.effectiveTemplate(name, ns)
       : getServerTemplate(client.withSignal(signal), name, ns, templateName as string),
     enabled: !!templateName,
+    refetchInterval: requestedTab === "overview" && access?.availableActions !== undefined ? 10_000 : false,
+    retry: false,
   });
+  const tmpl = template.isError ? undefined : template.data;
 
   const catalogVisible = access?.availableActions === undefined || resourceCan(access.permissions ?? [], "templates:read");
   const { gameCodes } = useGameCodes(clusterId, catalogVisible);

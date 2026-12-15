@@ -14,7 +14,7 @@
 import { http, HttpResponse, passthrough } from "msw";
 import { setupWorker } from "msw/browser";
 import { handlers, buildScreenshotHandlers, buildSsoOnlyHandlers } from "./handlers";
-import { makeBackup, makeConfig, makeFileEntry, makeServer } from "./factories";
+import { makeBackup, makeConfig, makeFileEntry, makeServer, makeTemplate } from "./factories";
 import type { TelemetryInfo, TelemetryPreview } from "@/lib/api";
 
 let noticePending = true;
@@ -30,6 +30,24 @@ function getHandlerSet(): Parameters<typeof setupWorker>[0][] {
       }
       if (dataset === "sso-only") {
         return buildSsoOnlyHandlers();
+      }
+      if (dataset === "moderation") {
+        const target = {cluster:"local", namespace:"gameplane-games", name:"alpha", uid:"alpha-id"};
+        return [
+          http.get("/servers/alpha", () => HttpResponse.json(makeServer({metadata:{uid:target.uid}}))),
+          http.get("/servers/alpha/template", () => HttpResponse.json(makeTemplate())),
+          http.get("/servers/alpha/access", () => HttpResponse.json({
+            target, availableActions:["players.roster","players.kick"],
+            canWrite:false, canControl:false, canConsole:false, canDelete:false, isOwner:false, isCollaborator:false,
+          })),
+          http.get("/servers/alpha/players", ({request}) => {
+            const capabilities = {kick:true};
+            return HttpResponse.json(new URL(request.url).searchParams.get("projection") === "capabilities"
+              ? {capabilities}
+              : {capabilities, players:["Alice"], entries:[{ displayName:"Alice", targets:{"players.kick":"kick-alice"} }]});
+          }),
+          ...handlers,
+        ];
       }
       if (dataset === "restore") {
         const backup = makeBackup({metadata: {name: "alpha-2026-05-07", namespace: "gameplane-games", uid: "backup-uid"}});

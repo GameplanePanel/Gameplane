@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { OverviewTab } from "./Overview";
@@ -131,6 +131,25 @@ describe("OverviewTab metric tiles", () => {
 });
 
 describe("OverviewTab players card", () => {
+  it.each([true,false])("applies each independent read and drops stale player information (roster %s)",async names=>{
+    let refused = false;
+    fetchMock.mockImplementation(()=> Promise.resolve(refused ? new Response(null,{status:403}) : jsonRes({
+      online:87, players:["Alex"], entries:[{displayName:"Alex",steamId:"private-id",faction:"private-faction"}],
+      capabilities:{},
+    })));
+    const {client} = renderWithQuery(<ResourceTargetProvider target={{name:"s1",uid:"uid-1",cluster:"west",namespace:"games"}}
+      access={{availableActions:[names?"players.roster":"players.count"],canControl:false,canWrite:false,
+        canDelete:false,canConsole:false,isOwner:false,isCollaborator:false}}>
+      <OverviewTab name="s1" gs={gs()} />
+    </ResourceTargetProvider>);
+    await screen.findByText(names ? "Alex" : "87");
+    expect(screen.queryByText(names ? "87" : "Alex")).toBeNull();
+    expect(screen.queryByText(/private-/)).toBeNull();
+    refused = true;
+    await act(async()=>{ await client.invalidateQueries(); });
+    await waitFor(()=>expect(screen.queryByText(names ? "Alex" : "87")).toBeNull());
+  });
+
   it("renders the readable roster without a count and does not fetch events", async () => {
     const paths: string[] = [];
     fetchMock.mockImplementation(async (url: string) => {

@@ -38,6 +38,8 @@ export interface ServerActionDecl {
   confirm?: boolean;
   danger?: boolean;
   commands?: string[];
+  /** Canonical effect of an approved named action from the effective server template. */
+  moderation?: "kick" | "ban" | "unban";
   transport?: "rcon" | "stdin";
   group?: string;
 }
@@ -1591,14 +1593,14 @@ export interface PlayerEntry {
 }
 
 export interface PlayersResp {
-  /** -1 when the agent cannot determine the player count. */
-  online: number;
-  /** -1 when the agent cannot determine the player cap. */
-  max: number;
+  /** Omitted for roster-only views. -1 when the agent cannot determine the count. */
+  online?: number;
+  /** Omitted for roster-only views. -1 when the agent cannot determine the cap. */
+  max?: number;
   players: string[];
   /** Structured roster (Nuclear Option): Steam ID, optional faction and resolved display name. Other games omit it. */
   entries?: PlayerEntry[];
-  asOf: string;
+  asOf?: string;
   capabilities: PlayerCapabilities;
 }
 

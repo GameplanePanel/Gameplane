@@ -1098,6 +1098,9 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
 
   const Players = {
     snapshot: (server: string, ns?: string) => api<PlayersResp>(withNS(`/servers/${server}/players`, ns)),
+    moderation: (server: string, ns?: string) =>
+      api<{capabilities: Partial<Pick<PlayersResp["capabilities"],"kick"|"ban"|"unban">>}>(
+        withNS(`/servers/${server}/players?projection=capabilities`, ns)),
     banned: (server: string, ns?: string) =>
       api<BannedPlayer[]>(withNS(`/servers/${server}/players/banned`, ns)),
     operators: (server: string, ns?: string) =>

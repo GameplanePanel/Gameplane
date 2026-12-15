@@ -1922,7 +1922,6 @@
   "web.components.server.server_actions_card.pick_valid_option": "3e4ff0da0b60",
   "web.components.server.server_actions_card.quick_actions": "1810407f5ab7",
   "web.components.server.server_actions_card.request_failed_status": "f6c6e4104a40",
-  "web.components.server.server_actions_card.requires_operator_role": "e454d6eabdee",
   "web.components.server.server_actions_card.restart": "6b983a81e5e8",
   "web.components.server.server_actions_card.run": "00d60e31a4e6",
   "web.components.server.server_actions_card.run_this_action_now": "ab8b7d842301",
