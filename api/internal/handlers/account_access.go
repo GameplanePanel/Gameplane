@@ -182,9 +182,12 @@ func decodeManualAccount(body io.Reader, account *createUserReq) bool {
 		token, err := dec.Token()
 		name, ok := token.(string)
 		dst := fields[name]
-		if err != nil || !ok || dst == nil || dec.Decode(dst) != nil {
+		value, readErr := dec.Token()
+		field, isString := value.(string)
+		if err != nil || !ok || dst == nil || readErr != nil || !isString {
 			return false
 		}
+		*dst = field
 		delete(fields, name)
 	}
 	end, err := dec.Token()

@@ -1,10 +1,10 @@
 package handlers
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
@@ -14,6 +14,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/netguard"
 )
 
@@ -83,32 +84,34 @@ type sinkSecretBody struct {
 // sinkSecretData validates b for its kind and returns the exact Secret
 // key set the notify package's delivery paths read.
 func sinkSecretData(b sinkSecretBody) (map[string]string, error) {
-	// Sink URLs carry the Authorization value, ntfy token or a capability
-	// token in the path: plain http is refused, with no opt-in.
-	requireURL := func() error {
-		if err := netguard.RequireHTTPS(b.URL); err != nil {
-			return errors.New("url must be an https URL")
-		}
-		return nil
+	// Decoding into a union of all sink fields must not silently discard a
+	// credential meant for another kind or replace it with a placeholder.
+	if redactedCredential(b.Username, b.Password, b.Token, b.Host, b.From, b.To, b.Port) ||
+		redactedCredential(strings.Fields(b.Authorization)...) {
+		return nil, errors.New("a redacted notification credential cannot be saved")
 	}
+	wrongFields := errors.New("supply only fields for the selected sink kind")
 	switch b.Kind {
-	case "discord", "slack", "webhook":
-		if err := requireURL(); err != nil {
-			return nil, err
+	case "discord", "slack", "webhook", "ntfy":
+		// Sink URLs carry the Authorization value, ntfy token or a capability
+		// token in the path. Always check the transport before the fields.
+		if err := netguard.RequireHTTPS(b.URL); err != nil {
+			return nil, errors.New("url must be an https URL")
 		}
-		return map[string]string{"url": b.URL, "authorization": b.Authorization}, nil
-	case "ntfy":
-		if err := requireURL(); err != nil {
-			return nil, err
+		if b.Host != "" || b.Port != "" || b.Username != "" || b.Password != "" || b.From != "" || b.To != "" || b.TLS != "" {
+			return nil, wrongFields
 		}
-		auth := ""
+		if b.Kind == "ntfy" && b.Authorization != "" || b.Kind != "ntfy" && b.Token != "" {
+			return nil, wrongFields
+		}
+		authorization := b.Authorization
 		if b.Token != "" {
-			auth = "Bearer " + b.Token
+			authorization = "Bearer " + b.Token
 		}
-		return map[string]string{"url": b.URL, "authorization": auth}, nil
+		return map[string]string{"url": b.URL, "authorization": authorization}, nil
 	case "smtp":
-		if b.Password == configRedactedMarker {
-			return nil, errors.New("a redacted SMTP password cannot be saved")
+		if b.URL != "" || b.Authorization != "" || b.Token != "" {
+			return nil, wrongFields
 		}
 		if b.Host == "" || b.From == "" || b.To == "" {
 			return nil, errors.New("host, from and to are required for smtp")
@@ -122,7 +125,7 @@ func sinkSecretData(b sinkSecretBody) (map[string]string, error) {
 			"from": b.From, "to": b.To, "tls": b.TLS,
 		}, nil
 	default:
-		return nil, fmt.Errorf("unknown sink kind %q", b.Kind)
+		return nil, errors.New("unknown sink kind")
 	}
 }
 
@@ -165,7 +168,7 @@ func (h notificationsHandler) putSecret(w http.ResponseWriter, req *http.Request
 		return
 	}
 	var body sinkSecretBody
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}

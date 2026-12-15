@@ -1,10 +1,8 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -99,16 +97,7 @@ func decodeAccessRequest(w http.ResponseWriter, r *http.Request, v any) bool {
 // The caller retains the endpoint's existing localized failure response.
 func strictJSONBody(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-	return err == nil && strictJSONValue(raw, v)
-}
-
-func strictJSONValue(raw []byte, v any) bool {
-	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) {
-		return false
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	return dec.Decode(v) == nil && errors.Is(dec.Decode(new(any)), io.EOF)
+	return err == nil && strictjson.Decode(raw, v)
 }
 
 func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {

@@ -27,6 +27,8 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // destinationLabel marks a Secret as a Gameplane backup destination. The
@@ -159,7 +161,9 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 	}
 	k, ns := d.client, d.id.Namespace
 	var in destinationCreate
-	if !decodeAccessRequest(w, req, &in) {
+	if !strictjson.DecodeNonNullBody(w, req, &in, 1<<20) ||
+		redactedCredential(in.URL, in.Password, in.SSHPrivateKey, in.KnownHosts) {
+		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
 	}
 	if !dnsLabelRE.MatchString(in.Name) {

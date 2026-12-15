@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"sort"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -21,6 +22,15 @@ type credentialEndpoint struct {
 	ns, section, key string
 	sinkKind         string
 	notifier         *notify.Notifier
+}
+
+func redactedCredential(values ...string) bool {
+	for _, value := range values {
+		if strings.TrimSpace(value) == configRedactedMarker {
+			return true
+		}
+	}
+	return false
 }
 
 func (c credentialEndpoint) feature() string {

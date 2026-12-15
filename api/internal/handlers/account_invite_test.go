@@ -33,6 +33,12 @@ func TestExplicitManualAccess(t *testing.T) {
 			t.Fatalf("create %d: got %d %s, want %d", i, status, data, tc.want)
 		}
 	}
+	for _, field := range []string{"password", "email", "displayName"} {
+		body := map[string]any{"username": "candidate-null-" + field, "role": assignedServersOnly, field: nil}
+		if code, _ := doReq(t, "POST", srv.URL+"/users", body); code != 400 {
+			t.Fatalf("explicit null %s created a pending account: %d", field, code)
+		}
+	}
 	status, data := doReq(t, "GET", srv.URL+"/users/lookup?username=candidate2", nil)
 	var selected map[string]any
 	if status != 200 || json.Unmarshal(data, &selected) != nil || len(selected) != 2 || selected["username"] != "candidate2" {

@@ -1,9 +1,9 @@
 package handlers
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -11,6 +11,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/netguard"
 )
 
@@ -52,26 +53,30 @@ func (h authProviderSecretHandler) put(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	var body struct {
-		ClientSecret string `json:"clientSecret"`
-		Kind         string `json:"kind"`
-		Issuer       string `json:"issuer"`
-		ClientID     string `json:"clientID"`
+		ClientSecret string  `json:"clientSecret"`
+		Kind         *string `json:"kind"`
+		Issuer       *string `json:"issuer"`
+		ClientID     *string `json:"clientID"`
 	}
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
-	if body.ClientSecret == "" || body.ClientSecret == configRedactedMarker {
+	if body.ClientSecret == "" || redactedCredential(body.ClientSecret) {
 		httperr.WriteMessage(w, req, messages.New("server.auth_providers.client_secret_required", nil))
 		return
 	}
 	data := map[string]string{"clientSecret": body.ClientSecret}
-	if body.Kind != "" || body.Issuer != "" || body.ClientID != "" {
-		if !validAuthKinds[body.Kind] || body.Kind == "local" || netguard.RequireHTTPS(body.Issuer) != nil || body.ClientID == "" {
+	// Legacy clients omit the entire recipient. Supplying any part must
+	// never degrade into staging an unbound credential.
+	if body.Kind != nil || body.Issuer != nil || body.ClientID != nil {
+		if body.Kind == nil || body.Issuer == nil || body.ClientID == nil ||
+			!validAuthKinds[*body.Kind] || *body.Kind == "local" || netguard.RequireHTTPS(*body.Issuer) != nil ||
+			strings.TrimSpace(*body.ClientID) == "" || redactedCredential(*body.ClientID) {
 			http.Error(w, "supply a non-local provider kind, HTTPS issuer and client ID", http.StatusUnprocessableEntity)
 			return
 		}
-		data[auth.ProviderRecipientKey] = auth.ProviderRecipientSHA256(body.Kind, body.Issuer, body.ClientID)
+		data[auth.ProviderRecipientKey] = auth.ProviderRecipientSHA256(*body.Kind, *body.Issuer, *body.ClientID)
 	}
 	credentialEndpoint{k: h.k, ns: h.ns, section: "auth", key: name}.mutate(w, req, data)
 }

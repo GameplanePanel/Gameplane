@@ -68,6 +68,48 @@ func TestLogin_BadJSON(t *testing.T) {
 	}
 }
 
+func TestLoginRejectsAmbiguousCredentialsBeforeIssuingSession(t *testing.T) {
+	s := newAuthDB(t)
+	seedUser(t, s, "body-review", "right-password", "viewer")
+	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind)
+		VALUES (1, 'viewer', 'local', '*', 'primary')`); err != nil {
+		t.Fatal(err)
+	}
+	login := NewLocal(s).HandleLogin(NewSessionStore(s), nil)
+	call := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/login", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		rr := httptest.NewRecorder()
+		login.ServeHTTP(rr, req)
+		return rr
+	}
+	const valid = `{"username":"body-review","password":"right-password"}`
+	atLimit := valid + strings.Repeat(" ", (1<<20)-len(valid))
+	want := call("{")
+	for _, body := range []string{
+		`{"username":"unknown","username":"body-review","password":"right-password"}`,
+		`{"username":"body-review","password":"wrong","Pass\u0077ord":"right-password"}`,
+		`{"username":"body-review","password":null}`,
+		`{"username":"unknown","password":null}`,
+		`{"username":null,"password":"right-password"}`,
+		`{"username":"body-review","password":"right-password","extra":true}`,
+		"null", valid + " {}", valid + "!", atLimit + " ",
+	} {
+		got := call(body)
+		if got.Code != http.StatusBadRequest || got.Body.String() != want.Body.String() || len(got.Header().Values("Set-Cookie")) != 0 {
+			t.Fatalf("malformed body did not produce the generic login error: %d", got.Code)
+		}
+	}
+	var sessions int
+	if err := s.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sessions").Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("sessions persisted for ambiguous requests: %d, err=%v", sessions, err)
+	}
+	if rr := call(atLimit); rr.Code != http.StatusOK || len(rr.Header().Values("Set-Cookie")) == 0 {
+		t.Fatalf("valid login at the body limit: %d", rr.Code)
+	}
+}
+
 func TestLogin_UnknownUser_TimingPath(t *testing.T) {
 	s := newAuthDB(t)
 	body := strings.NewReader(`{"username":"ghost","password":"hunter2"}`)

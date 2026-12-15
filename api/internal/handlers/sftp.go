@@ -18,6 +18,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // SFTPEndpoint is the address a user connects to for SFTP and the server's host key fingerprint.
@@ -253,7 +254,7 @@ func (h *sftpSelfHandler) generatePassword(w http.ResponseWriter, req *http.Requ
 	var body sftpPasswordReq
 	// An absent body retains the existing invalid-length response.
 	raw, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 1<<20))
-	if err != nil || len(bytes.Trim(raw, " \t\r\n")) != 0 && !strictJSONValue(raw, &body) {
+	if err != nil || len(bytes.Trim(raw, " \t\r\n")) != 0 && !strictjson.Decode(raw, &body) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}

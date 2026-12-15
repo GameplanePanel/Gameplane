@@ -16,6 +16,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // Local handles local (username/password) authentication.
@@ -148,7 +149,7 @@ func (l *Local) HandleLogin(sessions *SessionStore, reg *Registry) http.HandlerF
 			return
 		}
 		var body loginReq
-		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+		if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) {
 			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("bad request"))
 			return
 		}

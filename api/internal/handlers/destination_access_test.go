@@ -83,6 +83,15 @@ func TestDestinationConditionalMutationBindsWorkloadAndVersion(t *testing.T) {
 	call("DELETE", item, "", add, 412)
 	call("DELETE", item+"?cluster=remote", "", match, 412)
 	call("POST", collection, `{"name":"repo","url":"rest:https://host/repo","password":"replacement"}`, match, 400)
+	for _, body := range []string{
+		`{"name":"repo","url":"rest:https://new/repo","password":"__gameplane_redacted__"}`,
+		`{"name":"repo","password":"__gameplane_redacted__"}`,
+		`{"name":"repo","password":"new-password","credentials":null}`,
+		`{"name":"repo","url":null,"password":"new-password"}`,
+		`{"name":"repo","url":"rest:https://new/repo","password":null}`,
+	} {
+		call("POST", collection, body, match, 400)
+	}
 	k, _ := reg.Get("local")
 	secrets := k.Typed.CoreV1().Secrets(scope.DefaultNamespace)
 	stored, err := secrets.Get(ctx, "repo", metav1.GetOptions{})
@@ -179,6 +188,11 @@ func TestDestinationRejectsAmbiguousBodiesAndMaskedPasswords(t *testing.T) {
 		`{"name":"repo","url":"s3:safe","password":"p"}{}`,
 		`{"name":"repo","url":"rest:https://user:***@host/repo","password":"p"}`,
 		`{"name":"repo","url":"rest:https://user:***","password":"p"}`,
+		`{"name":"repo","url":"s3:safe","password":"__gameplane_redacted__"}`,
+		`{"name":"repo","url":"s3:safe","password":"p","credentials":{"AWS_ACCESS_KEY_ID":"a","AWS_SECRET_ACCESS_KEY":" __gameplane_redacted__ "}}`,
+		`{"name":"repo","url":"s3:safe","password":"p","credentials":{"AWS_DEFAULT_REGION":null}}`,
+		`{"name":"repo","url":"s3:safe","password":"p","credentials":null}`,
+		`{"name":"repo","url":"s3:safe","password":"p","knownHosts":null}`,
 	} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "POST", "/backup-destinations", strings.NewReader(body)))

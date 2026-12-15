@@ -2,9 +2,7 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -16,6 +14,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // MountRegistrySecrets exposes the managed apiKey Secret behind a
@@ -56,11 +55,11 @@ func (h registrySecretHandler) put(w http.ResponseWriter, req *http.Request) {
 	var body struct {
 		APIKey string `json:"apiKey"`
 	}
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
-	if body.APIKey == "" || body.APIKey == configRedactedMarker {
+	if body.APIKey == "" || redactedCredential(body.APIKey) {
 		httperr.WriteMessage(w, req, messages.New("server.registry.api_key_required", nil))
 		return
 	}
@@ -149,7 +148,7 @@ func (h registrySecretHandler) putShare(w http.ResponseWriter, req *http.Request
 	var body struct {
 		Share *bool `json:"share"`
 	}
-	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<10)).Decode(&body); err != nil || body.Share == nil {
+	if !strictJSONBody(w, req, &body, 1<<10) || body.Share == nil {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
