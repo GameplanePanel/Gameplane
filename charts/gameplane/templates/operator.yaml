@@ -574,6 +574,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            {{- if (.Values.sftp | default dict).enabled }}
+            - name: GAMEPLANE_SFTP_HOST_KEY_SECRET
+              value: {{ ((.Values.sftp | default dict).hostKeySecret | default "gameplane-sftp-host-key") | quote }}
+            {{- end }}
           ports:
             - { name: metrics, containerPort: 8080 }
             - { name: health,  containerPort: 8081 }

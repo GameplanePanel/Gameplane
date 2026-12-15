@@ -418,7 +418,7 @@ func (r *GameServerReconciler) reconcileTunnel(
 				var sec corev1.Secret
 				err := r.wipeReader().Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: secName}, &sec)
 				switch {
-				case err == nil && !canMountServerSecret(&sec, gs):
+				case err == nil && !eligibleTunnelSecret(&sec, gs, tmpl):
 					// Refused: mount nothing and scale to zero, so a tunnel
 					// that already runs with this Secret mounted stops.
 					refusedSecret = secName

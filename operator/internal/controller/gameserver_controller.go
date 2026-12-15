@@ -1962,19 +1962,6 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 	image := resolveImage(gs, tmpl, ver)
 	workers := wipeInventory(inventory)
 
-	// Validate gs.Spec.Env secret and configmap references: any SecretKeyRef
-	// or ConfigMapKeyRef must target a server-owned resource. Referencing
-	// resources belonging to other subsystems (destinations, auth, other servers)
-	// is refused to prevent data exfiltration.
-	if err := r.validateServerEnvSources(ctx, gs); err != nil {
-		return err
-	}
-	// Template and version env come from module content, which may be third
-	// party; hold their Secret and ConfigMap references to the same rule.
-	if err := r.validateTemplateEnvSources(ctx, gs, tmpl, ver); err != nil {
-		return err
-	}
-
 	ss := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace},
 	}
@@ -2007,7 +1994,12 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		if gs.Annotations[wakeStartParkedAnnotation] != live.Annotations[wakeStartParkedAnnotation] || gs.Annotations[wakeStartEpisodeAnnotation] != live.Annotations[wakeStartEpisodeAnnotation] {
 			return fmt.Errorf("wake reservation changed before StatefulSet mutation")
 		}
-		grantErr := r.reconcileExternalRCON(ctx, &live, resolveRCON(gs, tmpl))
+		var grantErr error
+		if live.Generation != gs.Generation || live.DeletionTimestamp != nil {
+			grantErr = fmt.Errorf("GameServer changed before credential projection: %w", errLifecycleGenerationChanged)
+		} else {
+			grantErr = r.workloadCredentials(ctx, gs, tmpl, ver)
+		}
 		if grantErr != nil && (ss.ResourceVersion == "" || !metav1.IsControlledBy(ss, &live)) {
 			return grantErr
 		}
@@ -3105,6 +3097,9 @@ func (r *GameServerReconciler) validateTemplateEnvSources(
 	if ver != nil {
 		env = append(env, ver.Env...)
 	}
+	if err := checkInputPurpose(gs, tmpl, env); err != nil {
+		return err
+	}
 	probe := gs.DeepCopy()
 	probe.Spec.Env = env
 	if err := r.validateServerEnvSources(ctx, probe); err != nil {
@@ -3137,7 +3132,7 @@ func isServerOwnedConfigMap(cm *corev1.ConfigMap, gs *gameplanev1alpha1.GameServ
 }
 
 func canMountServerSecret(sec *corev1.Secret, gs *gameplanev1alpha1.GameServer) bool {
-	return isServerOwnedSecret(sec, gs) && (gs.Spec.BackupPolicy == nil || sec.Name != gs.Spec.BackupPolicy.RepoRef.Name)
+	return isServerOwnedSecret(sec, gs) && !serviceSecret(sec) && (gs.Spec.BackupPolicy == nil || sec.Name != gs.Spec.BackupPolicy.RepoRef.Name)
 }
 
 // gamePodSecurityContext returns the pod-level SecurityContext for the

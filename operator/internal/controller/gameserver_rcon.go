@@ -100,7 +100,8 @@ func (r *GameServerReconciler) reconcileExternalRCON(ctx context.Context, gs *ga
 	if err := reader.Get(ctx, key, sec); err != nil {
 		return fmt.Errorf("read RCON Secret %s metadata: %w", key, err)
 	}
-	if gs.UID == "" || rc.secretKey == "" || !sec.DeletionTimestamp.IsZero() ||
+	if gs.UID == "" || rc.secretKey == "" || !sec.DeletionTimestamp.IsZero() || client.ObjectKeyFromObject(sec) != key ||
+		!rconPurposeAllowed(gs, rc.secretName, sec.Labels) ||
 		sec.Annotations["gameplane.local/rcon-server-"+string(gs.UID)] != rc.secretKey {
 		return fmt.Errorf("RCON Secret %s for GameServer %s: %w", key, gs.Name, errExternalRCONNotGranted)
 	}

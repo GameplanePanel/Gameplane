@@ -100,9 +100,9 @@ assert 443 in egress_ports, egress_ports
 # 6. Host key Secret: the API reads it from the release namespace, so its Role must grant get on that
 #    Secret name only. The default name is rendered by the chart; a custom name is supplied by the operator
 #    and the API env and the Role both carry it.
-def api_env_of(all_docs):
-    dep=find(all_docs,'Deployment','gameplane-api')
-    assert dep is not None, 'missing Deployment gameplane-api'
+def api_env_of(all_docs, deployment='gameplane-api'):
+    dep=find(all_docs,'Deployment',deployment)
+    assert dep is not None, ('missing Deployment',deployment)
     return {e['name']:e.get('value') for c in dep['spec']['template']['spec']['containers'] for e in c.get('env') or []}
 
 def check_host_key_role(all_docs, secret_name):
@@ -125,6 +125,13 @@ env=api_env_of(hostkey)
 assert env['GAMEPLANE_SFTP_HOST_KEY_SECRET']=='panel-host-key', env
 check_host_key_role(hostkey, 'panel-host-key')
 assert find(hostkey,'Secret','gameplane-sftp-host-key') is None, 'custom hostKeySecret must not render the chart host key'
+
+# The operator reserves the configured host key when it validates game inputs.
+# It only needs the name. Keep the key material and endpoint token out of its pod.
+for rendered, name in [(off,None), (local,'gameplane-sftp-host-key'), (hostkey,'panel-host-key'), (remote,'gameplane-sftp-host-key')]:
+    op=api_env_of(rendered,'gameplane-operator')
+    assert op.get('GAMEPLANE_SFTP_HOST_KEY_SECRET')==name, op
+    assert not any(key.startswith('GAMEPLANE_SFTP_') and key!='GAMEPLANE_SFTP_HOST_KEY_SECRET' for key in op), op
 # 7. Transport and metrics hardening: only local mode may use plain HTTP to the API (pod network),
 #    /metrics is off unless a ServiceMonitor scrapes it, and the public Service never carries it.
 env=env_of(local)
