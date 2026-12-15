@@ -182,12 +182,12 @@ func (h *handler) removalType(fd int, parents []string, name, dest string) (remo
 
 // entryEffects checks the source removal plus, for a move, its resulting
 // destination. It traverses O_NOFOLLOW directory descriptors only.
-func (h *handler) entryEffects(fd int, parents []string, name, dest string, descend bool) error {
+func (h *handler) entryEffects(fd int, parents []string, name, dest string) error {
 	if h.policy == nil {
 		return nil
 	}
 	kind, err := h.removalType(fd, parents, name, dest)
-	if err != nil || kind != removeDir || !descend {
+	if err != nil || kind != removeDir {
 		return err
 	}
 	child, err := h.openChild(fd, parents, name, dirFlags)
@@ -212,7 +212,7 @@ func (h *handler) entryEffects(fd int, parents []string, name, dest string, desc
 		if dest != "" {
 			moved = path.Join(dest, n)
 		}
-		if err := h.entryEffects(child, childParents, n, moved, true); err != nil {
+		if err := h.entryEffects(child, childParents, n, moved); err != nil {
 			return err
 		}
 	}

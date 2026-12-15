@@ -80,5 +80,5 @@ func (h *handler) reviewDelete(comps []string) bool {
 	defer closeFD(parent)
 	remaining := maxArchiveEntries
 	h.reviewRemaining = &remaining
-	return h.entryEffects(parent, parentsOf(comps), name, "", true) == nil
+	return h.entryEffects(parent, parentsOf(comps), name, "") == nil
 }

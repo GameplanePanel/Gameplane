@@ -629,7 +629,7 @@ func (h *handler) removePath(comps []string, recursive bool, kind removeKind) er
 		return removeOnly(parentFD, name, kind)
 	}
 	if h.policy != nil {
-		err = h.entryEffects(parentFD, parents, name, "", true)
+		err = h.entryEffects(parentFD, parents, name, "")
 	} else {
 		err = h.checkNoDotAt(parentFD, parents, name)
 	}

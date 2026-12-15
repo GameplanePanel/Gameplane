@@ -77,7 +77,7 @@ func (h *handler) renamePath(from, to []string, overwrite bool) error {
 	}
 	h.fire("commit", parentsOf(to), dstName)
 	if h.policy != nil {
-		if err := h.entryEffects(srcDir, parentsOf(from), srcName, relative(to), true); err != nil {
+		if err := h.entryEffects(srcDir, parentsOf(from), srcName, relative(to)); err != nil {
 			return err
 		}
 		// The directory coverage proof below is valid only for the source

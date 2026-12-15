@@ -19,7 +19,7 @@ import (
 
 func TestScopedMutationLimits(t *testing.T) {
 	h := &handler{root: t.TempDir(), policy: &sa.FilePolicy{}, ctx: t.Context()}
-	if err := h.entryEffects(-1, make([]string, 128), "leaf", "", true); !errors.Is(err, errArchiveLimit) {
+	if err := h.entryEffects(-1, make([]string, 128), "leaf", ""); !errors.Is(err, errArchiveLimit) {
 		t.Fatalf("unbounded mutation walk: %v", err)
 	}
 	h.freeBytes = func(int) (uint64, error) { return streamHeadroomBytes, nil }
