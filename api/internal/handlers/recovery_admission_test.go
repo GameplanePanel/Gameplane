@@ -120,9 +120,9 @@ func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 			if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Update(ctx, src, metav1.UpdateOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			row := recoveryHintRow(ctx, t, mountedFleet(rt), user, "/fleet/backups?cluster=local&namespace="+ns)
-			if row["canRestore"] != tc.allow {
-				t.Fatalf("source hint differs from preview expectations: %v", row)
+			hint := recoveryHintRow(ctx, t, mountedFleet(rt), user, "/fleet/backups?cluster=local&namespace="+ns)
+			if hint["canRestore"] != tc.allow {
+				t.Fatalf("source hint differs from preview expectations: %v", hint)
 			}
 			job := fleetObject("Restore", ns, "recover-"+tc.label, "")
 			job.SetAnnotations(map[string]string{"gameplane.local/access-creator-id": "777", "gameplane.local/access-creator-name": "forged", ownerIDAnnotation: "777"})
