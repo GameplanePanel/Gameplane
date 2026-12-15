@@ -16,25 +16,72 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // MountAccessBlocks mounts server and namespace exceptions and their recovery path.
 func MountAccessBlocks(r chi.Router, store *db.Store, auditor *audit.Auditor) {
 	h := serverRolesHandler{store, auditor}
-	r.Get("/access/blocks", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := protectedAccessWriter(w, r, store.DB); !ok {
-			return
-		}
-		rules, err := access.Blocks(r.Context(), store.DB)
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		writeJSON(w, rules)
-	})
+	r.Get("/access/blocks", h.listBlocks)
 	r.Post("/access/blocks/{id}/preview", h.blockChange(true))
 	r.Put("/access/blocks/{id}", h.blockChange(false))
+}
+
+type blockProjection struct {
+	access.BlockRule
+	Editable   bool `json:"editable"`
+	Rebindable bool `json:"rebindable"`
+}
+
+type blockGeneration struct{ registration, namespace, server string }
+
+func generationOf(b *access.BlockRule) blockGeneration {
+	return blockGeneration{b.RegistrationUID, b.NamespaceUID, b.ServerUID}
+}
+
+func (g blockGeneration) matchesProvided(live blockGeneration) bool {
+	return (g.registration == "" || g.registration == live.registration) &&
+		(g.namespace == "" || g.namespace == live.namespace) && (g.server == "" || g.server == live.server)
+}
+
+// Verify a target once per list. Failure to reach the workload leaves both
+// actions disabled, while a primary administrator can still remove the rule.
+func (h serverRolesHandler) listBlocks(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if _, ok := protectedAccessWriter(w, r, h.store.DB); !ok {
+		return
+	}
+	rules, err := access.Blocks(ctx, h.store.DB)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	rt := access.RuntimeFrom(ctx)
+	type targetName struct{ cluster, namespace, server string }
+	verified := make(map[targetName]blockGeneration)
+	out := make([]blockProjection, 0, len(rules))
+	for _, b := range rules {
+		key := targetName{b.Cluster, b.Namespace, b.Server}
+		current, seen := verified[key]
+		if !seen {
+			identity, server, err := resolveBlockTarget(ctx, rt, &b)
+			if err == nil {
+				current = blockGeneration{identity.RegistrationUID, identity.NamespaceUID, server.Target.UID}
+			}
+			verified[key] = current
+		}
+		row := blockProjection{BlockRule: b}
+		if current.registration != "" && current.namespace != "" && (b.Server == "" || current.server != "") {
+			row.Editable = current == generationOf(&b)
+			row.Rebindable = !row.Editable
+		}
+		out = append(out, row)
+	}
+	if _, ok := protectedAccessWriter(w, r, h.store.DB); !ok {
+		return
+	}
+	writeJSON(w, out)
 }
 
 type blockRequest struct {
@@ -102,7 +149,7 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 		}
 		if body.Rule != nil {
 			b := body.Rule
-			if (b.SubjectUser > 0) == (b.SubjectRole != "") || b.SubjectUser < 0 || b.Namespace == "*" || b.Namespace == "" {
+			if b.ID != "" && b.ID != id || (b.SubjectUser > 0) == (b.SubjectRole != "") || b.SubjectUser < 0 || b.Namespace == "*" || b.Namespace == "" {
 				writeAccessError(w, r, db.ErrAccessChange)
 				return
 			}
@@ -112,6 +159,7 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 			}
 			b.ID = id
 		}
+		expected := generationOf(target)
 		servers, partial, err := blockInventory(ctx, rt, target, body.Rule != nil)
 		if err != nil {
 			writeAccessError(w, r, err)
@@ -119,7 +167,11 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 		}
 		impact.Partial = partial
 		impact.Future = target.Server == ""
-		if before != nil && body.Rule != nil && body.Operation != "rebind" && (before.RegistrationUID != target.RegistrationUID || before.NamespaceUID != target.NamespaceUID || before.ServerUID != target.ServerUID) {
+		live := generationOf(target)
+		// An older client may return the original identity on rebind. Do not
+		// accept a mixture of fields from different generations.
+		if !expected.matchesProvided(live) && (body.Operation != "rebind" || !expected.matchesProvided(generationOf(before))) ||
+			body.Operation == "edit" && generationOf(before) != live {
 			writeAccessError(w, r, db.ErrAccessConflict)
 			return
 		}
@@ -146,7 +198,7 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 					target.SubjectRole, target.RegistrationUID, target.NamespaceUID, target.ServerUID).Scan(&n)
 			}
 			if err != nil {
-				httperr.Write(w, r, err)
+				httperr.Write(w, r, fmt.Errorf("check Block subject: %w", err))
 				return
 			}
 			if n != 1 {
@@ -224,21 +276,24 @@ func findBlock(rules []access.BlockRule, id string) *access.BlockRule {
 	return nil
 }
 
-func blockInventory(ctx context.Context, rt *access.Runtime, b *access.BlockRule, verify bool) ([]access.Server, bool, error) {
+func resolveBlockTarget(ctx context.Context, rt *access.Runtime, b *access.BlockRule) (scope.WorkloadIdentity, access.Server, error) {
+	if rt == nil || rt.Registry == nil || b.Namespace == "*" || b.Namespace == "" {
+		return scope.WorkloadIdentity{}, access.Server{}, db.ErrAccessConflict
+	}
 	if b.Server != "" {
 		s, err := rt.Resolve(ctx, b.Cluster, b.Namespace, b.Server)
 		if err != nil {
-			if !verify {
-				return nil, true, nil
-			}
-			return nil, false, db.ErrAccessConflict
+			return scope.WorkloadIdentity{}, access.Server{}, db.ErrAccessConflict
 		}
-		if verify {
-			b.RegistrationUID, b.NamespaceUID, b.ServerUID = s.Target.RegistrationUID, s.Target.NamespaceUID, s.Target.UID
-		}
-		return []access.Server{s}, false, nil
+		return scope.WorkloadIdentity{Cluster: b.Cluster, Namespace: b.Namespace,
+			RegistrationUID: s.Target.RegistrationUID, NamespaceUID: s.Target.NamespaceUID}, s, nil
 	}
-	scope, err := rt.Registry.ResolveWorkloadScope(ctx, b.Cluster, b.Namespace)
+	id, err := rt.Registry.ResolveWorkloadScope(ctx, b.Cluster, b.Namespace)
+	return id, access.Server{}, err
+}
+
+func blockInventory(ctx context.Context, rt *access.Runtime, b *access.BlockRule, verify bool) ([]access.Server, bool, error) {
+	id, server, err := resolveBlockTarget(ctx, rt, b)
 	if err != nil {
 		if !verify {
 			return nil, true, nil
@@ -246,7 +301,10 @@ func blockInventory(ctx context.Context, rt *access.Runtime, b *access.BlockRule
 		return nil, false, db.ErrAccessConflict
 	}
 	if verify {
-		b.RegistrationUID, b.NamespaceUID, b.ServerUID = scope.RegistrationUID, scope.NamespaceUID, ""
+		b.RegistrationUID, b.NamespaceUID, b.ServerUID = id.RegistrationUID, id.NamespaceUID, server.Target.UID
+	}
+	if b.Server != "" {
+		return []access.Server{server}, false, nil
 	}
 	items, err := rt.Registry.ListServers(ctx, b.Cluster, b.Namespace)
 	if err != nil {
@@ -260,7 +318,7 @@ func blockInventory(ctx context.Context, rt *access.Runtime, b *access.BlockRule
 	partial := err != nil
 	for i := range items {
 		s, err := rt.CurrentInventory(ctx, b.Cluster, b.Namespace, &items[i])
-		if err != nil || s.Target.RegistrationUID != scope.RegistrationUID || s.Target.NamespaceUID != scope.NamespaceUID {
+		if err != nil || s.Target.RegistrationUID != id.RegistrationUID || s.Target.NamespaceUID != id.NamespaceUID {
 			partial = true
 			continue
 		}

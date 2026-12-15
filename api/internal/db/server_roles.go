@@ -19,6 +19,7 @@ type LiveServerRole struct {
 	Retired          bool   `json:"retired"`
 	Revision         int64  `json:"revision"`
 	TemplateIdentity string `json:"templateIdentity,omitempty"`
+	Deletable        *bool  `json:"deletable,omitempty"`
 }
 
 // RoleReference identifies a direct assignment or a scoped role definition.
@@ -59,11 +60,12 @@ var (
 
 type roleScanner interface{ Scan(...any) error }
 
-func readRole(row roleScanner) (*LiveServerRole, error) {
+func readRole(row roleScanner, extra ...any) (*LiveServerRole, error) {
 	var r LiveServerRole
 	var raw string
 	var retired int
-	if err := row.Scan(&r.ID, &r.Name, &raw, &retired, &r.TemplateIdentity, &r.Revision); err != nil {
+	fields := []any{&r.ID, &r.Name, &raw, &retired, &r.TemplateIdentity, &r.Revision}
+	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return nil, fmt.Errorf("read role: %w", err)
 	}
 	r.Retired = retired != 0
@@ -79,19 +81,31 @@ const serverRoleColumns = "id,name,grants,retired,template_identity,revision"
 // this live registration, namespace and GameServer generation, in that order.
 const ServerRoleOnTarget = "(target_server_uid='' OR (target_registration_uid=? AND target_namespace_uid=? AND target_server_uid=?))"
 
+// Include dangling references too. Older SQLite installations may not enforce
+// foreign keys, and a deleted identifier must never reactivate a prior grant.
+const referencedServerRoleIDs = `
+	SELECT role_id FROM server_access_member_roles
+	UNION ALL SELECT server_role_id FROM workload_role_inheritance
+	UNION ALL SELECT subject_role FROM access_blocks WHERE subject_role IS NOT NULL
+	UNION ALL SELECT role_id FROM access_template_role_permissions
+	UNION ALL SELECT base_id FROM access_template_contributions`
+
 // ServerRoles returns live and retired roles for the primary-admin library.
 func ServerRoles(ctx context.Context, q Reader) ([]LiveServerRole, error) {
-	rows, err := q.QueryContext(ctx, "SELECT "+serverRoleColumns+" FROM server_access_roles WHERE target_server_uid='' ORDER BY id")
+	rows, err := q.QueryContext(ctx, "SELECT "+serverRoleColumns+", id IN ("+referencedServerRoleIDs+") FROM server_access_roles WHERE target_server_uid='' ORDER BY id")
 	if err != nil {
 		return nil, fmt.Errorf("list server roles: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := []LiveServerRole{}
 	for rows.Next() {
-		r, err := readRole(rows)
+		var linked bool
+		r, err := readRole(rows, &linked)
 		if err != nil {
 			return nil, fmt.Errorf("scan server role: %w", err)
 		}
+		deletable := !linked && roleIDPattern.MatchString(r.ID) && !serveraccess.IsBaseRole(r.ID) && r.TemplateIdentity == ""
+		r.Deletable = &deletable
 		out = append(out, *r)
 	}
 	if err := rows.Err(); err != nil {
@@ -286,10 +300,7 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 	// silently activate grants for the previous role's direct or fleet users.
 	if role == nil || change.Operation == "delete" {
 		var linked bool
-		if err := q.QueryRowContext(ctx, `SELECT
-			EXISTS(SELECT 1 FROM access_blocks WHERE subject_role=?) OR
-			EXISTS(SELECT 1 FROM access_template_role_permissions WHERE role_id=?) OR
-			EXISTS(SELECT 1 FROM access_template_contributions WHERE base_id=?)`, id, id, id).Scan(&linked); err != nil {
+		if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ("+referencedServerRoleIDs+") refs WHERE refs.role_id=?)", id).Scan(&linked); err != nil {
 			return impact, fmt.Errorf("check server role policy references: %w", err)
 		}
 		if len(impact.References) != 0 || linked {

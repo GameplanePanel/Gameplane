@@ -155,8 +155,30 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	call(first, responder, "PUT", rootPath, map[string]bool{"allowRootOverrides": true}, 403)
 	role := roles + "/match-observer"
 	call(first, reader, "GET", roles, nil, 403)
-	call(first, admin, "GET", roles, nil, 200)
+	checkDeletable := func(id string, want bool) {
+		t.Helper()
+		var library struct {
+			Roles []struct {
+				ID        string
+				Deletable *bool
+			}
+		}
+		if err := json.Unmarshal([]byte(call(first, admin, "GET", roles, nil, 200)), &library); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range library.Roles {
+			if r.ID != id {
+				continue
+			}
+			if r.Deletable == nil || *r.Deletable != want {
+				t.Fatalf("%s deletion capability missing or different from %t", id, want)
+			}
+			return
+		}
+		t.Fatalf("server role %s missing", id)
+	}
 	for _, id := range []string{"viewer", "power-user", "operator", "administrator"} {
+		checkDeletable(id, false)
 		for _, op := range []string{"retire", "delete"} {
 			mutation := map[string]string{"operation": op}
 			call(first, admin, "POST", roles+"/"+id+"/preview", mutation, 400)
@@ -168,6 +190,7 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	call(first, admin, "PUT", role, create, 409)
 	preview(role, create)
 	call(second, admin, "PUT", role, create, 200)
+	checkDeletable("match-observer", true)
 	call(first, admin, "POST", role+"/preview", create, 409)
 	members := "/servers/survival/access/members"
 	invite := map[string]any{"operation": "invite", "userId": reader.id, "roleIds": []string{"match-observer"}}
@@ -184,6 +207,7 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(second, admin, "POST", members, invite, 204)
+	checkDeletable("match-observer", false)
 	call(first, reader, "GET", "/servers/survival", nil, 200)
 	call(second, reader, "POST", "/servers/survival:restart", nil, 403)
 	edit := map[string]any{"operation": "edit", "name": "Match observer", "grants": []any{grant("server.view"), grant("power.restart")}}
@@ -297,6 +321,19 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	call(first, reader, "GET", "/servers/survival", nil, 404)
 	assertReferences(0)
 	drop := map[string]any{"operation": "delete"}
+	for _, ref := range []struct{ insert, remove string }{
+		{`INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES('explicit-only','match-observer')`, "DELETE FROM workload_role_inheritance WHERE server_role_id='match-observer'"},
+		{`INSERT INTO access_blocks(id,subject_role,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+			VALUES('stale-block','match-observer','offline','prior','gameplane-games','ns','server.view','[]')`, "DELETE FROM access_blocks WHERE id='stale-block'"},
+		{`INSERT INTO access_template_role_permissions(role_id,template_identity,permission_id) VALUES('match-observer','game','operation')`, "DELETE FROM access_template_role_permissions WHERE role_id='match-observer'"},
+		{`INSERT INTO access_template_contributions(base_id,template_identity,permission_id,source) VALUES('match-observer','game','operation','declared')`, "DELETE FROM access_template_contributions WHERE base_id='match-observer'"},
+	} {
+		execCoverage(ref.insert)
+		checkDeletable("match-observer", false)
+		call(first, admin, "POST", role+"/preview", drop, 409)
+		execCoverage(ref.remove)
+		checkDeletable("match-observer", true)
+	}
 	preview(role, drop)
 	call(first, admin, "PUT", role, drop, 200)
 	call(first, admin, "POST", role+"/preview", create, 409)
@@ -304,4 +341,170 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	preview(block, lift)
 	call(second, admin, "PUT", block, lift, 204)
 	call(first, owner, "GET", "/servers/survival", nil, 200)
+}
+
+func TestBlockActionsRequireVerifiedGenerations(t *testing.T) {
+	ctx := t.Context()
+	store, reg := newTestStore(t), bindingTestRegistry()
+	admin := bindingTestAdmin(t, store)
+	member := seedUser(t, store, "block-subject", assignedServersOnly, "")
+	pgBind(t, store, member, assignedServersOnly)
+	sessions := auth.NewSessionStore(store)
+	session, csrf, err := sessions.Create(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary, _, err := sessions.Create(ctx, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ns = scope.DefaultNamespace
+	k := reg.Default()
+	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	server := fleetObject("GameServer", ns, "arena", "server-live")
+	if _, err := servers.Create(ctx, server, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	app := chi.NewRouter()
+	app.Use(sessions.Authenticate)
+	app.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, nil))
+	MountAccessBlocks(app, store, audit.New(store))
+	call := func(cookie, method, path string, body any, want int) []byte {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(ctx, method, "/access/blocks"+path, bytes.NewReader(data))
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d, want %d: %s", method, path, w.Code, want, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	call(ordinary, "GET", "", nil, 403)
+	commit := func(path string, operation string, rule *access.BlockRule) {
+		t.Helper()
+		body := blockRequest{Rule: rule, Operation: operation}
+		raw := call(session, "POST", path+"/preview", body, 200)
+		var receipt struct{ Preview string }
+		if err := json.Unmarshal(raw, &receipt); err != nil || receipt.Preview == "" {
+			t.Fatalf("preview %s: %v", raw, err)
+		}
+		body.Preview = receipt.Preview
+		call(session, "PUT", path, body, 204)
+	}
+	rule := access.BlockRule{SubjectUser: member, Cluster: "local", Namespace: ns, Server: "arena", Action: "server.view"}
+	for _, tc := range []struct {
+		alter func(*access.BlockRule)
+		want  int
+	}{
+		{func(v *access.BlockRule) { v.ID = "other" }, 400},
+		{func(v *access.BlockRule) { v.RegistrationUID = "old" }, 409},
+		{func(v *access.BlockRule) { v.NamespaceUID = "old" }, 409},
+		{func(v *access.BlockRule) { v.ServerUID = "old" }, 409},
+	} {
+		stale := rule
+		tc.alter(&stale)
+		body := blockRequest{Rule: &stale, Operation: "create"}
+		call(session, "POST", "/one/preview", body, tc.want)
+		call(session, "PUT", "/one", body, tc.want)
+	}
+	commit("/one", "create", &rule)
+	namespace := rule
+	namespace.Server = ""
+	commit("/whole", "create", &namespace)
+	check := func(id string, edit, rebind bool) {
+		t.Helper()
+		var list []struct {
+			access.BlockRule
+			Editable   *bool
+			Rebindable *bool
+		}
+		if err := json.Unmarshal(call(session, "GET", "", nil, 200), &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range list {
+			if item.ID != id {
+				continue
+			}
+			if item.Editable == nil || *item.Editable != edit || item.Rebindable == nil || *item.Rebindable != rebind {
+				t.Fatalf("wrong edit or rebind for %s, want %v %v", id, edit, rebind)
+			}
+			return
+		}
+		t.Fatalf("missing Block %s", id)
+	}
+	check("one", true, false)
+	check("whole", true, false)
+	prior := rule
+	prior.RegistrationUID, prior.NamespaceUID, prior.ServerUID = "local-generation", "uid-"+ns, "server-live"
+	conflict := func(op string, changed access.BlockRule) {
+		t.Helper()
+		body := blockRequest{Operation: op, Rule: &changed}
+		call(session, "POST", "/one/preview", body, 409)
+		call(session, "PUT", "/one", body, 409)
+	}
+	for _, op := range []string{"edit", "rebind"} {
+		wrong := prior
+		wrong.ServerUID = "unrelated"
+		conflict(op, wrong)
+		wrong = prior
+		wrong.RegistrationUID = "unrelated"
+		conflict(op, wrong)
+		wrong = prior
+		wrong.NamespaceUID = "unrelated"
+		conflict(op, wrong)
+	}
+	commit("/one", "edit", &prior)
+	if err := servers.Delete(ctx, "arena", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check("one", false, false)
+	server.SetUID("server-replacement")
+	if _, err := servers.Create(ctx, server, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check("one", false, true)
+	check("whole", true, false)
+	call(session, "POST", "/one/preview", blockRequest{Operation: "edit", Rule: &rule}, 409)
+	commit("/one", "rebind", &prior)
+	check("one", true, false)
+	namespaces := k.Typed.CoreV1().Namespaces()
+	live, err := namespaces.Get(ctx, ns, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.UID = "ns-replacement"
+	if _, err := namespaces.Update(ctx, live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	server.SetUID("ns-restore")
+	if _, err := servers.Update(ctx, server, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check("one", false, true)
+	check("whole", false, true)
+	// Combining the old namespace with the new server is never a generation.
+	replacement := prior
+	replacement.ServerUID = "ns-restore"
+	conflict("rebind", replacement)
+	replacement.NamespaceUID = "ns-replacement"
+	commit("/one", "rebind", &replacement)
+	check("one", true, false)
+	commit("/whole", "rebind", &namespace)
+	check("whole", true, false)
+	if err := namespaces.Delete(ctx, ns, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check("whole", false, false)
+	check("one", false, false)
+	commit("/one", "remove", nil)
+	commit("/whole", "remove", nil)
+	if raw := call(session, "GET", "", nil, 200); strings.TrimSpace(string(raw)) != "[]" {
+		t.Fatalf("offline removal left rules: %s", raw)
+	}
 }
