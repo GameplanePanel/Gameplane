@@ -266,7 +266,7 @@
                   "variables": {"fontFamily": "typography/font-sans"}
                 },
                 {
-                  "name": "3 people · 2 server assignments · 1 scope assignments · 1 unknown",
+                  "name": "3 people · 2 server assignments · 1 scope assignment · 1 unknown",
                   "type": "TEXT",
                   "x": 16,
                   "y": 43,
@@ -274,7 +274,7 @@
                   "height": 20,
                   "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                   "layoutAlignSelf": "STRETCH",
-                  "text": "3 people · 2 server assignments · 1 scope assignments · 1 unknown",
+                  "text": "3 people · 2 server assignments · 1 scope assignment · 1 unknown",
                   "font": ["Geist", 400, 14],
                   "lineHeight": {"value": 20, "unit": "PIXELS"},
                   "variables": {"fontFamily": "typography/font-sans"}

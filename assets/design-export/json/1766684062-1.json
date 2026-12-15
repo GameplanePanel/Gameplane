@@ -478,6 +478,34 @@
                           "variables": {"fontFamily": "typography/font-sans"}
                         }
                       ]
+                    },
+                    {
+                      "name": "Change role",
+                      "type": "FRAME",
+                      "x": 908,
+                      "y": 11,
+                      "width": 108,
+                      "height": 32,
+                      "strokes": [{"type": "SOLID", "color": "#3A3640"}],
+                      "strokeWeight": 1,
+                      "cornerRadius": 8,
+                      "children": [
+                        {
+                          "name": "Change role",
+                          "type": "TEXT",
+                          "x": 2,
+                          "y": 6,
+                          "width": 104,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "Change role",
+                          "font": ["Geist", 600, 13],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        }
+                      ]
                     }
                   ]
                 },
@@ -630,28 +658,56 @@
                       "variables": {"fontFamily": "typography/font-sans"}
                     },
                     {
-                      "name": "Remove",
+                      "name": "Inactive",
+                      "type": "FRAME",
+                      "x": 843,
+                      "y": 15,
+                      "width": 84,
+                      "height": 24,
+                      "fills": [{"type": "SOLID", "color": "#37323D"}],
+                      "cornerRadius": 12,
+                      "children": [
+                        {
+                          "name": "Inactive",
+                          "type": "TEXT",
+                          "x": 0,
+                          "y": 2,
+                          "width": 84,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#D7D1DB"}],
+                          "layoutAlignSelf": "STRETCH",
+                          "text": "Inactive",
+                          "font": ["Geist", 400, 13],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
+                          "variables": {"fontFamily": "typography/font-sans"}
+                        }
+                      ]
+                    },
+                    {
+                      "name": "Rebind",
                       "type": "FRAME",
                       "x": 1025,
                       "y": 11,
                       "width": 75,
-                      "height": 33,
-                      "strokes": [{"type": "SOLID", "color": "#39353E"}],
+                      "height": 32,
+                      "strokes": [{"type": "SOLID", "color": "#3A3640"}],
                       "strokeWeight": 1,
                       "cornerRadius": 8,
                       "children": [
                         {
-                          "name": "Remove",
+                          "name": "Rebind",
                           "type": "TEXT",
-                          "x": 12,
+                          "x": 2,
                           "y": 6,
-                          "width": 61,
-                          "height": 20.3,
-                          "fills": [{"type": "SOLID", "color": "#F4F1F6"}],
+                          "width": 71,
+                          "height": 20,
+                          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
                           "layoutAlignSelf": "STRETCH",
-                          "text": "Remove",
-                          "font": ["Geist", 600, 14],
-                          "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+                          "text": "Rebind",
+                          "font": ["Geist", 600, 13],
+                          "lineHeight": {"value": 20, "unit": "PIXELS"},
+                          "align": "CENTER",
                           "variables": {"fontFamily": "typography/font-sans"}
                         }
                       ]
