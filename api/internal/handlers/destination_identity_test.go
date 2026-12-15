@@ -105,7 +105,7 @@ func TestDestinationSelectionIsBoundOnCreateAndClone(t *testing.T) {
 					if !strings.Contains(preview, `"destinationUid":"uid-approved"`) {
 						t.Fatal(preview)
 					}
-					path, body = "/servers/arena:clone", map[string]string{"newName": "copy"}
+					path, body, status = "/servers/arena:clone", map[string]string{"newName": "copy"}, 200
 				} else {
 					backup := admissionBackup(t, f.k, f.src, "volume-snapshot")
 					path, body = "/restores", destinationRestore(ns, "copy", backup.GetName())

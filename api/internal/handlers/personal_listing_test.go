@@ -19,8 +19,10 @@ func TestPersonalServersPinNamespaceBeforeListingAndRecheckAfterFanout(t *testin
 	const ns = scope.DefaultNamespace
 	for _, mode := range []string{"visible", "replaced", "revoked"} {
 		t.Run(mode, func(t *testing.T) {
-			withAllowedNamespaces(t, []string{ns, "other", ns})
+			withAllowedNamespaces(t, []string{ns, "other"})
 			rt, u, k, gs := inlineTestPlacement(t, "servers:read")
+			// An allowlist may repeat a name. The cluster itself holds just one Namespace.
+			withAllowedNamespaces(t, []string{ns, "other", ns})
 			r := mountedFleet(rt)
 			MountOwnership(r, rt.Registry, rt.Store)
 			other := gs.DeepCopy()
