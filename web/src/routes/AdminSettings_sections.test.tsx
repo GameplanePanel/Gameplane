@@ -426,6 +426,7 @@ describe("AdminSettings sections", () => {
     await gotoSection(/Authentication/i);
     const toggles = await screen.findAllByRole("button", { name: /^Enabled$/i });
     await userEvent.click(toggles[1]);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Save changes/i })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: /Save changes/i }));
     await waitFor(() => expect(saved).toBeDefined());
     // The toggle flipped enabled; every mapping field survived untouched.

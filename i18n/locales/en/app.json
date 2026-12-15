@@ -9280,7 +9280,7 @@
     "description": "Role rules editor: explanation under the Role rules heading: rules are checked in order and the first group the user is in decides the role"
   },
   "web.components.ui.admin.role_rules_editor.used_when_no_rule_matches": {
-    "defaultMessage": "Used when no rule matches. Users whose role was set by hand are always let in.",
+    "defaultMessage": "Used when no rule matches. An active account with a manually assigned role keeps that role.",
     "description": "Role rules editor: hint under the fallback role dropdown"
   },
   "web.components.ui.admin.sftp_access_drawer.action_failed": {
@@ -9466,6 +9466,10 @@
   "web.components.ui.capture_warning_banner.player_ip_addresses_and_port_numbers": {
     "defaultMessage": "• Player IP addresses and port numbers",
     "description": "Capture warning banner: first bullet in the list of what captures can contain, naming player IP addresses and port numbers; the bullet mark is part of the text"
+  },
+  "web.components.ui.confirm_admin_mapping_dialog.admin_fallback": {
+    "defaultMessage": "Users who match no rule will get full admin access at their next sign-in. Review the fallback and any listed groups before continuing.",
+    "description": "Confirm admin mapping dialog: warning when a provider grants administrator rights by default to users not matching a group rule."
   },
   "web.components.ui.confirm_admin_mapping_dialog.confirm_admin_role_mapping": {
     "defaultMessage": "Confirm admin role mapping?",
@@ -11554,6 +11558,10 @@
   "web.routes.admin_settings.username_optional": {
     "defaultMessage": "Username (optional)",
     "description": "Admin settings: label of the optional SMTP username field"
+  },
+  "web.routes.admin_settings.verify_roles": {
+    "defaultMessage": "Unable to verify the selected roles. Refresh and review the rules.",
+    "description": "Authentication settings cannot save rules after an unsuccessful or outdated panel role lookup."
   },
   "web.routes.admin_settings.webhook_url": {
     "defaultMessage": "Webhook URL",

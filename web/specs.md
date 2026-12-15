@@ -788,10 +788,10 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
 **Rule editor (Authentication):**
 - Replaces the earlier per-role override card for dashboard providers and for the Helm provider's override (the Helm override now lives in `RoleRuleOverrideCard` in `AdminSettings.tsx`). Rules are one ordered list: each row is a group (exact, case-sensitive text) and a role picked from the existing roles, with add, remove and reorder.
 - The first rule whose group matches wins. The list states this in its helper text, and a later row with a group already used above shows a warning that it can never match.
-- The fallback control offers "viewer" (empty), "deny", and every existing role.
-- Save is refused for a role that does not exist. Deleting a role that a rule or fallback uses shows the API's `server.roles.in_use_by_sso` message, which names the provider.
+- The fallback control offers viewer, other panel roles and Refuse sign-in. A role named `deny` can appear in a group rule. In a fallback, `deny` always means Refuse sign-in.
+- Both Save buttons check every submitted role, including staged providers and the Helm override. Recheck the role list and the current Helm policy before writing credentials. A failed or obsolete lookup withdraws an open confirmation while preserving the draft. Deleting a referenced role reports `server.roles.in_use_by_sso` with the provider name.
 - The Helm provider: the override replaces the whole Helm rule list and fallback. "Reset to Helm default" removes the override and is shown only when one exists.
-- The admin-role confirmation (FR-015, `ConfirmAdminMappingDialog`) applies to any rule whose role is `admin` and is added or changed.
+- `ConfirmAdminMappingDialog` requires explicit confirmation before a new group mapping or an active fallback grants admin access. The fallback warning explains that people who match no rule can get full control.
 - A provider with both old `roleMappings` and `roleRules` cannot be saved; the form saves old-form providers in the rule form.
 
 **Users page:**
@@ -856,8 +856,8 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
    - Check `config:read` or the relevant `config:<section>:read` before showing or requesting a section, including on direct links. Mutations require the matching management or operation duty. Authentication changes are reserved for the primary administrator.
    - General, Telemetry, Authentication, Mod registries, Notifications and localization use their own section permissions. Module sources and backup destinations require their own resource grants. The legacy `section=backups` entry links to cluster Configuration.
    - **General:** Instance name is optional. It names this install in cluster configuration and in notifications, which fall back to "Gameplane" when it is blank
-   - **Telemetry (spec 022):** the section reads `GET /admin/telemetry` (`Telemetry.get()`, query key `["telemetry"]`, refetched after a save and after an install-ID reset) and the stored consent via `GET /admin/config`. It shows the destination in effect (`default`, `custom`, `bundled`, `disabled` by the operator, `none`) with a link to the data-handling statement (`TELEMETRY_STATEMENT_URL` in `src/lib/links.ts`), two switches ("Enable/Disable telemetry" for basic, "Enable/Disable extended telemetry" for extended), the install ID with a confirmed "Reset ID" (`POST /admin/telemetry/install-id`), a read-only next-report preview identical to the payload, and a fixed-phrase delivery status (never, ok, failed, plus "Install ID replaced on <date>" when `lastIdRotationAt` is set; no failure detail is ever shown). Extended is disabled and shown off while basic is off, and turning basic off clears extended in the draft (the server also normalises it). When the operator disabled telemetry both switches are disabled and shown off and Save is disabled. Saves still go through `useSectionForm` and `PUT /admin/config/telemetry`.
-   - **Telemetry notice (spec 022):** `src/components/ui/TelemetryNotice.tsx` renders the first-login banner at the top of the dashboard body for users with `config:manage` while `GET /admin/telemetry/notice` reports `pending`. It posts `seen` once on first render, offers "Keep sharing", "Turn off extended" and "Turn off all" (each posts the matching ack and hides the banner), and links to Admin Settings → Telemetry and to `TELEMETRY_STATEMENT_URL`. It has no dismiss button.
+   - Telemetry readers see consent, destination, operator status and delivery history. Managers can change consent. The installation ID and exact report preview require `config:read`. Reset ID also requires effective telemetry management and confirmation of the current ID. An ID change or denied refresh withdraws that confirmation.
+   - When `GET /admin/telemetry/notice` reports a pending choice, users with telemetry read and management rights receive the first-login notice. Acknowledging a choice refreshes both the telemetry and configuration queries. The operator can disable telemetry for the installation.
    - Authentication and notification drafts stage new managed credentials before saving their configuration. A new provider or sink uses `If-None-Match: *`. A new issuer or client needs a new provider name and a distinct credential. Verify sign-in before retiring the old provider.
    - A successful configuration update can supply `cleanupVersions` for removed managed references. Only then request deletion with `?unreferenced=true` and `If-Match` for the exact version. An absent token or failed cleanup leaves a visible warning. Keep the committed configuration and preserve externally managed references.
    - Testing a saved sink, replacing a managed credential and removing one are independent operations. Check the applicable duty even if the form is otherwise read-only. Keyed registries use the immediate save flow below.
@@ -915,8 +915,8 @@ Mapping users to the admin role grants full cluster control. The dashboard enfor
 - **Editable override path (RoleRuleOverrideCard):** When a user tries to **add** an admin role mapping via the overrides editor, show `ConfirmAdminMappingDialog`
 
 The confirm dialog displays:
-- A fixed warning banner with exact copy: "Mapping users to the admin role grants full cluster control. Ensure the mapped group contains only authorized personnel. Anyone in these groups gets full admin access from their next login."
-- The group name(s) being mapped
+- A warning about full cluster control. For a new admin fallback the warning covers every sign-in that matches no rule.
+- Any groups being mapped to admin
 - Requires explicit user confirmation before the override is saved
 
 **Warning unconditional on group size:**  

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AuthCfg, AuthProvider, OIDCHelmProvider } from "@/lib/config";
-import { addedOverrideAdminGroups, normalizeAuthForSave } from "./RoleRulesEditor";
+import { addedOverrideAdminGroups, addsAdminFallback, normalizeAuthForSave, rulesInvalid } from "./RoleRulesEditor";
 
 const corp: AuthProvider = {
   name: "corp",
@@ -50,6 +50,24 @@ describe("normalizeAuthForSave", () => {
         { group: "devs", role: "operator" },
       ],
     });
+  });
+});
+
+describe("role review", () => {
+  it("requires a successful catalog for referenced roles without blocking an unmapped provider", () => {
+    expect(rulesInvalid([{group:"ops",role:"operator"}], "", ["operator"], false)).toBe(true);
+    expect(rulesInvalid([], "operator", ["operator"], false)).toBe(true);
+    expect(rulesInvalid([], "", [], false)).toBe(false);
+    expect(rulesInvalid([], "deny", [], false)).toBe(false);
+  });
+
+  it("recognizes a newly active admin fallback and ignores it when mapping is off", () => {
+    const stored: AuthCfg = { providers: [] };
+    const draft: AuthCfg = { providers: [], helmOverride: { roleRules: [{group:"ops",role:"viewer"}], defaultRole:"admin" } };
+    expect(addsAdminFallback(draft,stored,helm)).toBe(true);
+    expect(addsAdminFallback(draft,draft,helm)).toBe(false);
+    expect(addsAdminFallback(draft,stored,{...helm,defaultRole:"admin"})).toBe(false);
+    expect(addsAdminFallback({providers:[],helmOverride:{roleRules:[],defaultRole:"admin"}},stored,helm)).toBe(false);
   });
 });
 

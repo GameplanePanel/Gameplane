@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -68,15 +68,24 @@ describe("TelemetryNotice", () => {
     expect(bodies).toContainEqual({ action });
   });
 
-  it("invalidates the telemetry and admin-config queries after an action", async () => {
+  it("invalidates telemetry and the saved section configuration after an action", async () => {
     setup();
     const { client } = renderWithQuery(<TelemetryNotice onOpenSettings={() => {}} />);
     const spy = vi.spyOn(client, "invalidateQueries");
     await userEvent.click(await screen.findByRole("button", { name: "Keep sharing" }));
     await waitFor(() => {
       expect(spy).toHaveBeenCalledWith({ queryKey: ["telemetry"] });
-      expect(spy).toHaveBeenCalledWith({ queryKey: ["admin-config"] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["config"] });
     });
+  });
+
+  it("hides a stale pending notice when a refresh denies the read", async () => {
+    setup();
+    const { client } = renderWithQuery(<TelemetryNotice onOpenSettings={() => {}} />);
+    expect(await screen.findByRole("button", { name: "Keep sharing" })).toBeVisible();
+    server.use(http.get("/admin/telemetry/notice", () => new HttpResponse(null, { status: 403 })));
+    await act(() => client.refetchQueries({ queryKey: ["telemetry", "notice"] }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Keep sharing" })).toBeNull());
   });
 
   it("shows an error and keeps the banner when the ack fails", async () => {

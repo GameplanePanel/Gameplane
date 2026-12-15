@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { hashKey, useQuery } from "@tanstack/react-query";
 import {
   ArrowDown,
   ArrowRight,
@@ -41,7 +41,7 @@ const messages = defineMessages({
   groupPlaceholder: { id: "web.components.ui.admin.role_rules_editor.idp_group_name", defaultMessage: "IdP group name", description: "Role rules editor: grey placeholder inside the group field of a rule, shown only while it is empty" },
   add: { id: "web.components.ui.admin.role_rules_editor.add_rule", defaultMessage: "Add rule", description: "Role rules editor: button that adds an empty rule at the end of the list; keep it short" },
   fallback: { id: "web.components.ui.admin.role_rules_editor.fallback_role", defaultMessage: "Fallback role", description: "Role rules editor: label of the dropdown choosing the role used when no rule matches; also a row label in the Helm provider details; keep it short" },
-  fallbackHint: { id: "web.components.ui.admin.role_rules_editor.used_when_no_rule_matches", defaultMessage: "Used when no rule matches. Users whose role was set by hand are always let in.", description: "Role rules editor: hint under the fallback role dropdown" },
+  fallbackHint: { id: "web.components.ui.admin.role_rules_editor.used_when_no_rule_matches", defaultMessage: "Used when no rule matches. An active account with a manually assigned role keeps that role.", description: "Role rules editor: hint under the fallback role dropdown" },
   refuse: { id: "web.components.ui.admin.role_rules_editor.refuse_sign_in", defaultMessage: "Refuse sign-in", description: "Role rules editor: fallback option that refuses the sign-in when no rule matches; keep it short" },
 });
 
@@ -153,10 +153,36 @@ export function addedOverrideAdminGroups(draft: AuthCfg, stored: AuthCfg, helm?:
   return [...after].filter(([group, role]) => role === "admin" && before.get(group) !== "admin").map(([group]) => group);
 }
 
-/** Role names for the rule and fallback dropdowns; the built-ins until /roles loads. */
-export function useRoleNames(): { names: string[]; loaded: boolean } {
-  const { data, isSuccess } = useQuery({ queryKey: ["roles"], queryFn: () => Roles.list() });
-  return isSuccess ? { names: data.map((r) => r.name), loaded: true } : { names: [...BUILTIN_ROLES], loaded: false };
+function adminFallback(override: HelmRoleOverride | undefined, helm?: OIDCHelmProvider) {
+  if (effectiveOverrideFallback(override, helm) !== "admin") return false;
+  // With no mapping, sign-in assigns viewer even if a fallback is configured.
+  // An old per-role mapping stays active even when all its lists are empty.
+  return effectiveOverrideRules(override, helm).length > 0 ||
+    (override?.roleRules === undefined && (override?.roleMappings ?? helm?.roleMappings) !== undefined);
+}
+
+export function addsAdminFallback(draft: AuthCfg, stored: AuthCfg, helm?: OIDCHelmProvider): boolean {
+  return isOverrideActive(draft.helmOverride) && adminFallback(draft.helmOverride, helm) &&
+    !adminFallback(stored.helmOverride, helm);
+}
+
+export function useRoleNames(actor?: number) {
+  const query = useQuery({
+    queryKey: ["roles", "authentication", actor], queryFn: () => Roles.list(),
+    refetchInterval: 10_000, retry: false, gcTime: 0, staleTime: 0,
+  });
+  const visible = query.isSuccess && Array.isArray(query.data) ? query.data : [];
+  const names = visible.map(role => role?.name);
+  const loaded = names.length > 0 && new Set(names).size === names.length &&
+    names.every(name => typeof name === "string" && !!name.trim());
+  const version = loaded ? hashKey([visible]) : undefined;
+  return {
+    names: loaded ? names : [], loaded, version, failed: !loaded && !query.isPending,
+    async verify() {
+      const result = await query.refetch({ cancelRefetch: false });
+      return loaded && result.isSuccess && hashKey([result.data]) === version;
+    },
+  };
 }
 
 /** 1-based position of an earlier rule with the same group, or null. */
@@ -175,12 +201,29 @@ export function fallbackMissing(fallback: string, names: string[], loaded: boole
   return fallback !== "" && fallback !== DENY_FALLBACK && roleMissing(fallback, names, loaded);
 }
 
-/** A rule set the API would refuse: a blank group or a role that does not exist. */
+/** A failed roles read cannot authorize a mapped role or a named fallback. */
 export function rulesInvalid(rules: AuthRoleRule[], fallback: string, names: string[], loaded: boolean): boolean {
   return (
-    rules.some((r) => r.group.trim() === "" || roleMissing(r.role, names, loaded)) ||
+    (!loaded && (rules.length > 0 || (fallback !== "" && fallback !== DENY_FALLBACK))) ||
+    rules.some((r) => r.group.trim() === "" || !r.role.trim() || roleMissing(r.role, names, loaded)) ||
     fallbackMissing(fallback, names, loaded)
   );
+}
+
+// Both Save buttons write every provider and the Helm override in one PUT.
+// Use the submitted form, including any conversion of legacy group mappings.
+export function authRulesInvalid(body: AuthCfg, names: string[], loaded: boolean): boolean {
+  const invalid = (entry: HelmRoleOverride) =>
+    (entry.roleRules !== undefined && entry.roleMappings !== undefined) ||
+    rulesInvalid(entry.roleRules ?? [], entry.defaultRole ?? "", names, loaded);
+  return body.providers.some(invalid) || (!!body.helmOverride && invalid(body.helmOverride));
+}
+
+/** Untouched providers without a role policy do not need a role lookup. */
+export function needsRoleLookup(body: AuthCfg) {
+  const referencesRole = (entry: HelmRoleOverride) =>
+    !!entry.roleRules?.length || (!!entry.defaultRole && entry.defaultRole !== DENY_FALLBACK);
+  return body.providers.some(referencesRole) || (!!body.helmOverride && referencesRole(body.helmOverride));
 }
 
 /** Display text of a fallback value: "" reads as viewer, deny as "Refuse sign-in". */
@@ -278,10 +321,12 @@ export function RoleRulesEditor({
   };
   const remove = (index: number) => onRulesChange(rules.filter((_, i) => i !== index));
   const add = () =>
-    onRulesChange([...rules, { group: "", role: roleNames.includes("viewer") ? "viewer" : (roleNames[0] ?? "viewer") }]);
+    onRulesChange([...rules, { group: "", role: "viewer" }]);
   const fallbackKey = fallback === "" ? "viewer" : fallback;
-  const fallbackOptions =
-    fallbackKey === DENY_FALLBACK || roleNames.includes(fallbackKey) ? roleNames : [...roleNames, fallbackKey];
+  // A custom role named "deny" can be targeted by a group rule. In this
+  // fallback field alone the API reserves that value for refusing sign-in.
+  const fallbackOptions = roleNames.filter(name => name !== DENY_FALLBACK);
+  if (fallbackKey !== DENY_FALLBACK && !fallbackOptions.includes(fallbackKey)) fallbackOptions.push(fallbackKey);
 
   return (
     <div className="space-y-3">

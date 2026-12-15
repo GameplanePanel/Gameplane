@@ -777,7 +777,17 @@ describe("AppLayout", () => {
       expect(navigateMock).toHaveBeenCalledWith({ to: "/admin", search: { section: "telemetry" } });
     });
 
-    it("does not mount the notice for users without config:manage", async () => {
+    it("offers the notice to a section-only telemetry manager", async () => {
+      const posts = pendingNotice();
+      server.use(http.get("/users/me", () => HttpResponse.json(makeUser({
+        role: "telemetry", permissions: { "*": ["config:telemetry:read", "config:telemetry:manage"] },
+      }))));
+      renderWithQuery(<AppLayout />);
+      expect(await screen.findByText("Anonymous usage metrics are on for this install.")).toBeInTheDocument();
+      await waitFor(() => expect(posts).toEqual([{ action: "seen" }]));
+    });
+
+    it("does not mount the notice for users without telemetry management", async () => {
       const posts = pendingNotice();
       server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ role: "viewer" }))));
       renderWithQuery(<AppLayout />);

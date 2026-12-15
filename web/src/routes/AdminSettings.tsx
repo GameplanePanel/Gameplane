@@ -48,6 +48,8 @@ import {
   RolePill,
   RoleRuleList,
   addedOverrideAdminGroups,
+  addsAdminFallback,
+  authRulesInvalid,
   RoleRulesEditor,
   effectiveOverrideFallback,
   effectiveOverrideRules,
@@ -55,6 +57,7 @@ import {
   fallbackRoleLabel,
   helmRules,
   isOverrideActive,
+  needsRoleLookup,
   normalizeAuthForSave,
   rulesInvalid,
   useRoleNames,
@@ -78,6 +81,7 @@ import {
   sinkSecretPrefix,
   useConfig,
   type AuthCfg,
+  type AllConfig,
   type AuthKind,
   type AuthProvider,
   type AuthRoleRule,
@@ -138,6 +142,15 @@ function LoadingSettings() {
   );
 }
 
+function ConfigurationError() {
+  const intl = useOptionalIntl();
+  return (
+    <Card>
+      <Card.Content className="text-sm text-danger">{intl.formatMessage({ id: "web.routes.admin_settings.failed_to_load_configuration_refresh_to", defaultMessage: "Failed to load configuration. Refresh to retry.", description: "Admin settings: error text in a card when the configuration cannot be fetched; asks the user to refresh the page" })}</Card.Content>
+    </Card>
+  );
+}
+
 function AuthorizedSettings({ me }: { me: User }) {
   const intl = useOptionalIntl();
   const [section, setSection] = useState<Section>(initialSection);
@@ -147,11 +160,7 @@ function AuthorizedSettings({ me }: { me: User }) {
   const authorizedRead = cfg.isFetchedAfterMount && (client.getQueryState(["config"])?.dataUpdateCount ?? 0) > previousReads;
   const denied = cfg.error instanceof APIError && [401, 403].includes(cfg.error.status);
   const data = authorizedRead && !denied ? cfg.data : undefined;
-  const status = cfg.isError ? (
-    <Card>
-      <Card.Content className="text-sm text-danger">{intl.formatMessage({ id: "web.routes.admin_settings.failed_to_load_configuration_refresh_to", defaultMessage: "Failed to load configuration. Refresh to retry.", description: "Admin settings: error text in a card when the configuration cannot be fetched; asks the user to refresh the page" })}</Card.Content>
-    </Card>
-  ) : !data ? <LoadingSettings /> : null;
+  const status = cfg.isError ? <ConfigurationError /> : !data ? <LoadingSettings /> : null;
   const navigation = adminSettingsNav(me);
   const authProviders = data?.auth && (
     <section>
@@ -188,7 +197,7 @@ function AuthorizedSettings({ me }: { me: User }) {
           <ModRegistriesSection initial={data.modRegistries} />
           {!writable("modRegistries") && <SectionCredentialActions registries={data.modRegistries} />}
         </>}
-        {view("telemetry") && <TelemetrySection initial={data.telemetry} writable={writable("telemetry")} />}
+        {view("telemetry") && <TelemetrySection initial={data.telemetry} me={me} />}
       </>}
     </div>;
   }
@@ -220,7 +229,7 @@ function AuthorizedSettings({ me }: { me: User }) {
           {data && section === "modRegistries" && <ModRegistriesSection initial={data.modRegistries} />}
           {section === "dnsZones" && navigation.showDnsZones && <ZoneList />}
           {data && section === "notifications" && <NotificationsSection initial={data.notifications} />}
-          {data && section === "telemetry" && <TelemetrySection initial={data.telemetry} writable />}
+          {data && section === "telemetry" && <TelemetrySection initial={data.telemetry} me={me} />}
           {section === "updates"                   && <UpdatesSection />}
           {section === "about"                     && <AboutSection />}
         </div>
@@ -432,7 +441,22 @@ const parseScopes = (raw: string) => raw.split(/[\s,]+/).filter(Boolean);
 function AuthSection({ initial, general, installTimeSettings }: { initial?: AuthCfg; general?: GeneralCfg; installTimeSettings?: InstallTimeSettings }) {
   const intl = useOptionalIntl();
   const helmProvider = installTimeSettings?.oidcHelmProvider;
-  const f = useSectionForm<AuthCfg>(initial ?? defaultAuth, "auth", (d) => normalizeAuthForSave(d, helmProvider));
+  const me = useMe().data;
+  const roles = useRoleNames(me?.id);
+  const roleReviewError = intl.formatMessage({
+    id: "web.routes.admin_settings.verify_roles",
+    defaultMessage: "Unable to verify the selected roles. Refresh and review the rules.",
+    description: "Authentication settings cannot save rules after an unsuccessful or outdated panel role lookup.",
+  });
+  const prepare = (draft: AuthCfg) => normalizeAuthForSave(draft, helmProvider);
+  const verify = async (body: AuthCfg, current: AllConfig) => {
+    const checkRoles = needsRoleLookup(body);
+    if (JSON.stringify(current.installTimeSettings?.oidcHelmProvider) !== JSON.stringify(helmProvider) ||
+      (checkRoles && (authRulesInvalid(body, roles.names, roles.loaded) || !await roles.verify()))) {
+      throw new Error(roleReviewError);
+    }
+  };
+  const f = useSectionForm<AuthCfg>(initial ?? defaultAuth, "auth", prepare, verify);
   const [adding, setAdding] = useState(false);
   // Runtime providers reveal whether a Helm-flag ("helm") provider exists;
   // it always counts as enabled and is managed in values.yaml, not here.
@@ -465,14 +489,21 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
     }
     f.replace({ ...f.draft, providers: f.draft.providers.filter((_, i) => i !== idx) });
   };
-  const me = useMe().data;
   // FR-015: a save that newly grants admin through the Helm override, from
   // either Save button of this section, needs an explicit confirmation.
-  const [confirmingAdmin, setConfirmingAdmin] = useState<string[] | null>(null);
+  const body = prepare(f.draft);
+  const invalid = authRulesInvalid(body, roles.names, roles.loaded);
+  const cannotVerify = (roles.failed && (needsRoleLookup(body) || adding)) ||
+    (roles.loaded && authRulesInvalid({ providers: body.providers }, roles.names, true));
+  const added = addedOverrideAdminGroups(f.draft, f.base, helmProvider);
+  const grantsFallback = addsAdminFallback(f.draft, f.base, helmProvider);
+  const review = JSON.stringify([body, f.base, initial, helmProvider, roles.version]);
+  const [confirmingAdmin, setConfirmingAdmin] = useState<string | null>(null);
+  if (confirmingAdmin && (invalid || confirmingAdmin !== review)) setConfirmingAdmin(null);
   const saveAuth = () => {
-    const added = addedOverrideAdminGroups(f.draft, initial ?? defaultAuth, helmProvider);
-    if (added.length > 0) {
-      setConfirmingAdmin(added);
+    if (invalid || f.pending) return;
+    if (added.length > 0 || grantsFallback) {
+      setConfirmingAdmin(review);
       return;
     }
     f.save();
@@ -490,8 +521,8 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
         footerClassName="px-5 pt-2 pb-5 justify-end"
         footer={
           <>
-            <SaveStatus pending={f.pending} error={f.error} saved={f.saved} />
-            <Button variant="primary" onPress={saveAuth} isDisabled={f.pending}>{intl.formatMessage({ id: "web.routes.admin_settings.save_changes", defaultMessage: "Save changes", description: "Admin settings: button that saves the changes in this section; keep it short" })}</Button>
+            <SaveStatus pending={f.pending} error={f.error ?? (cannotVerify ? roleReviewError : null)} saved={f.saved} />
+            <Button variant="primary" onPress={saveAuth} isDisabled={f.pending || invalid}>{intl.formatMessage({ id: "web.routes.admin_settings.save_changes", defaultMessage: "Save changes", description: "Admin settings: button that saves the changes in this section; keep it short" })}</Button>
           </>
         }
       >
@@ -564,6 +595,7 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
         )}
         {adding ? (
           <AddProviderForm
+            roles={roles}
             existing={reservedSecretNames(providerSecretPrefix, f.base.providers, f.draft.providers, initial?.providers ?? [])}
             externalURLSet={Boolean(general?.externalURL)}
             onAdd={(p, clientSecret) => {
@@ -589,23 +621,25 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
       {helmProvider && <HelmOIDCProviderCard provider={helmProvider} />}
       {can(me, "config:manage") && (helmProvider || isOverrideActive(f.draft.helmOverride)) && (
         <RoleRuleOverrideCard
+          roles={roles}
           draft={f.draft}
           helm={helmProvider}
           onUpdate={f.replace}
-          pending={f.pending}
+          pending={f.pending || invalid}
           onSave={saveAuth}
         />
       )}
       {/* T030: admin mapping confirmation for the Helm override */}
       <ConfirmAdminMappingDialog
-        open={confirmingAdmin !== null}
+        open={confirmingAdmin === review && !invalid}
         onOpenChange={(open) => {
           if (!open) setConfirmingAdmin(null);
         }}
-        adminGroups={confirmingAdmin ?? []}
+        adminGroups={added}
+        adminFallback={grantsFallback}
         onConfirm={() => {
           setConfirmingAdmin(null);
-          f.save();
+          if (confirmingAdmin === review && !invalid && !f.pending) f.save();
         }}
       />
     </div>
@@ -613,11 +647,13 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
 }
 
 function AddProviderForm({
+  roles,
   existing,
   externalURLSet,
   onAdd,
   onClose,
 }: {
+  roles: ReturnType<typeof useRoleNames>;
   existing: Set<string>;
   externalURLSet: boolean;
   onAdd: (p: AuthProvider, clientSecret: string) => void;
@@ -635,14 +671,15 @@ function AddProviderForm({
   // Spec 034: ordered group → role rules and the fallback ("" = viewer).
   const [rules, setRules] = useState<AuthRoleRule[]>([]);
   const [fallback, setFallback] = useState("");
-  const [confirmingAdmin, setConfirmingAdmin] = useState(false);
-  const roles = useRoleNames();
+  const [confirmingAdmin, setConfirmingAdmin] = useState<string>();
 
   // Trimmed as saved. No rules means mapping off, so neither roleRules nor
   // defaultRole is sent (the API refuses defaultRole without rules).
   const cleanRules = rules.map((r) => ({ group: r.group.trim(), role: r.role }));
   const hasRules = cleanRules.length > 0;
-  const adminList = cleanRules.filter((r) => r.role === "admin").map((r) => r.group);
+  const adminList = [...new Set(cleanRules.filter((r) => r.role === "admin").map((r) => r.group))];
+  const adminFallback = hasRules && fallback === "admin";
+  const review = JSON.stringify([name, kind, issuer, clientID, groupsClaim, cleanRules, fallback, roles.version]);
 
   // Presets prefill what they can: Google is a real OIDC issuer;
   // github.com publishes no OIDC discovery for user login, so that kind
@@ -662,6 +699,7 @@ function AddProviderForm({
     dns.test(name) && name !== "helm" && name.length <= maxProviderName && !existing.has(name);
   const valid = nameOk && isCredentialURL(issuer) && clientID.trim() !== "" && clientSecret !== ""
     && !rulesInvalid(rules, hasRules ? fallback : "", roles.names, roles.loaded);
+  if (confirmingAdmin && (!valid || confirmingAdmin !== review)) setConfirmingAdmin(undefined);
 
   // The clientSecret is written by the section's Save, just before the
   // provider row that references it; nothing is stored before then.
@@ -691,8 +729,9 @@ function AddProviderForm({
   // Handle submit button click — if a rule grants admin and it is not yet
   // confirmed, show the confirmation dialog; otherwise proceed with submit
   const handleSubmitClick = () => {
-    if (adminList.length > 0 && !confirmingAdmin) {
-      setConfirmingAdmin(true);
+    if (!valid) return;
+    if (adminList.length > 0 || adminFallback) {
+      setConfirmingAdmin(review);
       return;
     }
     submit();
@@ -800,16 +839,17 @@ function AddProviderForm({
       </div>
 
       <ConfirmAdminMappingDialog
-        open={confirmingAdmin}
+        open={confirmingAdmin === review && valid}
         onOpenChange={(open) => {
           if (!open) {
-            setConfirmingAdmin(false);
+            setConfirmingAdmin(undefined);
           }
         }}
         adminGroups={adminList}
+        adminFallback={adminFallback}
         onConfirm={() => {
-          setConfirmingAdmin(false);
-          submit();
+          setConfirmingAdmin(undefined);
+          if (confirmingAdmin === review) submit();
         }}
       />
     </div>
@@ -1728,20 +1768,25 @@ function TelemetryStatusLines({ info }: { info: TelemetryInfo }) {
   );
 }
 
-function TelemetrySection({ initial, writable }: { initial?: TelemetryCfg; writable: boolean }) {
+function TelemetrySection({ initial, me }: { initial?: TelemetryCfg; me: User }) {
   const intl = useOptionalIntl();
+  const fullRead = can(me, "config:read");
+  const writable = canUseConfigSection(me, "telemetry", "manage");
   const f = useSectionForm<TelemetryCfg>(initial ?? defaultTelemetry, "telemetry");
   const qc = useQueryClient();
-  const infoQ = useQuery({ queryKey: TELEMETRY_KEY, queryFn: () => Telemetry.get() });
-  const info = infoQ.data;
-  const [confirmingReset, setConfirmingReset] = useState(false);
+  const infoQ = useQuery({
+    queryKey: [...TELEMETRY_KEY, me.id, fullRead], queryFn: () => Telemetry.get(),
+    gcTime: 0, retry: false,
+  });
+  const info = infoQ.isSuccess ? infoQ.data : undefined;
+  const [confirmingReset, setConfirmingReset] = useState<string>();
   const reset = useMutation({
     mutationFn: () => Telemetry.resetInstallId(),
     onSuccess: () => {
-      setConfirmingReset(false);
+      setConfirmingReset(undefined);
       return qc.invalidateQueries({ queryKey: TELEMETRY_KEY });
     },
-    onError: () => setConfirmingReset(false),
+    onError: () => setConfirmingReset(undefined),
   });
   // A saved change alters the preview, the install ID and the status.
   useEffect(() => {
@@ -1752,7 +1797,15 @@ function TelemetrySection({ initial, writable }: { initial?: TelemetryCfg; writa
   // The operator switch overrides stored consent: show both off and inert.
   const basicOn = !operatorDisabled && f.draft.sendMetrics;
   const extendedOn = basicOn && f.draft.extended;
-  const installId = info?.installId ?? null;
+  const installId = fullRead ? info?.installId : undefined;
+  const canReset = !!installId && writable && !operatorDisabled;
+  const reviewed = canReset && confirmingReset === installId;
+  if (confirmingReset && !reviewed) setConfirmingReset(undefined);
+
+  if (infoQ.isPending) return <LoadingSettings />;
+  if (infoQ.error instanceof APIError && [401,403].includes(infoQ.error.status)) {
+    return <ConfigurationError />;
+  }
 
   return (
     <SectionCard
@@ -1795,7 +1848,7 @@ function TelemetrySection({ initial, writable }: { initial?: TelemetryCfg; writa
           onChange={(v) => f.update({ extended: v })}
         />
       </div>
-      <div className="flex items-center justify-between pl-8">
+      {fullRead && <div className="flex items-center justify-between pl-8">
         <div>
           <div className="text-sm">{intl.formatMessage({ id: "web.routes.admin_settings.install_id", defaultMessage: "Install ID", description: "Admin settings: label of the install ID row in the telemetry section" })}</div>
           {installId ? (
@@ -1810,23 +1863,23 @@ function TelemetrySection({ initial, writable }: { initial?: TelemetryCfg; writa
         {writable && <Button
           variant="outline"
           size="sm"
-          isDisabled={!installId || operatorDisabled || reset.isPending}
-          onPress={() => setConfirmingReset(true)}
+          isDisabled={!canReset || infoQ.isFetching || reset.isPending}
+          onPress={() => { if (canReset) setConfirmingReset(installId); }}
         >{intl.formatMessage({ id: "web.routes.admin_settings.reset_id", defaultMessage: "Reset ID", description: "Admin settings: button that asks to reset the install ID, and the confirm button of the reset dialog; keep it short" })}</Button>}
-      </div>
-      {reset.error && (
+      </div>}
+      {fullRead && reset.error && (
         <div className="pl-8 text-xs text-danger">{errorTextIntl(intl, reset.error, intl.formatMessage({ id: "web.routes.admin_settings.reset_install_id_failed", defaultMessage: "Could not reset the install ID", description: "Admin settings: fallback error text under the install ID when resetting it fails" }))}</div>
       )}
-      {info && <TelemetryPreviewBlock info={info} />}
+      {fullRead && info && <TelemetryPreviewBlock info={info} />}
       {info && !operatorDisabled && info.destination.kind !== "none" && <TelemetryStatusLines info={info} />}
       <ConfirmDialog
-        open={confirmingReset}
-        onOpenChange={setConfirmingReset}
+        open={reviewed}
+        onOpenChange={open => { if (!open) setConfirmingReset(undefined); }}
         title={intl.formatMessage({ id: "web.routes.admin_settings.reset_install_id", defaultMessage: "Reset install ID?", description: "Admin settings: title of the confirmation dialog for resetting the random install ID" })}
         confirmLabel={intl.formatMessage({ id: "web.routes.admin_settings.reset_id", defaultMessage: "Reset ID", description: "Admin settings: button that asks to reset the install ID, and the confirm button of the reset dialog; keep it short" })}
         destructive
-        busy={reset.isPending}
-        onConfirm={() => reset.mutate()}
+        busy={reset.isPending || infoQ.isFetching}
+        onConfirm={() => { if (reviewed && !infoQ.isFetching && !reset.isPending) reset.mutate(); }}
         description={intl.formatMessage({ id: "web.routes.admin_settings.telemetry_reset_id_description", defaultMessage: "This replaces your random install ID {id} with a new one. The old ID is never sent again, and the destination cannot link the old and new IDs. The next report is sent under the new ID.", description: "Admin settings: confirm dialog text for resetting the install ID; {id} is the current install ID, or empty" }, { id: installId ?? "" })}
       />
     </SectionCard>
@@ -1944,12 +1997,14 @@ function HelmOIDCProviderCard({ provider }: { provider: OIDCHelmProvider }) {
 // "Save role rules" (the same save as the section's Save changes, admin
 // confirmation included) writes it.
 function RoleRuleOverrideCard({
+  roles,
   draft,
   helm,
   onUpdate,
   pending,
   onSave,
 }: {
+  roles: ReturnType<typeof useRoleNames>;
   draft: AuthCfg;
   helm?: OIDCHelmProvider;
   onUpdate: (cfg: AuthCfg) => void;
@@ -1957,7 +2012,6 @@ function RoleRuleOverrideCard({
   onSave: () => void;
 }) {
   const intl = useOptionalIntl();
-  const roles = useRoleNames();
   const active = isOverrideActive(draft.helmOverride);
   const rules = effectiveOverrideRules(draft.helmOverride, helm);
   const fallback = effectiveOverrideFallback(draft.helmOverride, helm);

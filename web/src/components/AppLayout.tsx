@@ -306,9 +306,9 @@ export function AppLayout() {
           />
         }
       >
-        {/* First-login telemetry notice (spec 022 FR-004): admins only; the
-            API also answers {pending:false} to callers without config:manage. */}
-        {canUseConfigSection(me, "telemetry", "manage") && <TelemetryNotice onOpenSettings={openTelemetrySettings} />}
+        {/* The notice changes consent, which requires the telemetry section's read and manage duties. */}
+        {canUseConfigSection(me, "telemetry", "manage") &&
+          <TelemetryNotice key={me.id} accountId={me.id} onOpenSettings={openTelemetrySettings} />}
         {me.accessResetNotice && <AccessResetNotice key={me.id} account={me.id} />}
         {centralManagement && (
           <div role="note" className="border-b border-border bg-surface px-4 py-3 text-sm text-muted sm:px-6">

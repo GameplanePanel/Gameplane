@@ -8,6 +8,7 @@ import { defineMessages, type IntlShape, type MessageDescriptor } from "react-in
 import { useOptionalIntl } from "@/lib/i18n/format";
 
 export interface TelemetryNoticeProps {
+  accountId?: number;
   /** Navigates to /admin?section=telemetry. */
   onOpenSettings: () => void;
 }
@@ -35,18 +36,20 @@ const linkClass =
 
 /**
  * First-login telemetry notice (spec 022 FR-004, design frame lh8p8). Mount
- * only for users holding config:manage. Renders while the notice is pending;
+ * only for users who can read and manage telemetry. Renders while the notice is pending;
  * posts "seen" once on mount; every action acks, then hides the banner.
  */
-export function TelemetryNotice({ onOpenSettings }: TelemetryNoticeProps) {
+export function TelemetryNotice({ accountId, onOpenSettings }: TelemetryNoticeProps) {
   const intl = useOptionalIntl();
   const queryClient = useQueryClient();
   const [failed, setFailed] = useState(false);
   const seenPosted = useRef(false);
-  const { data } = useQuery({
-    queryKey: ["telemetry", "notice"],
-    queryFn: () => Telemetry.notice(),
+  const noticeKey = ["telemetry", "notice", accountId] as const;
+  const notice = useQuery({
+    queryKey: noticeKey,
+    queryFn: () => Telemetry.notice(), gcTime: 0, retry: false,
   });
+  const data = notice.isSuccess ? notice.data : undefined;
   const pending = data?.pending === true;
 
   useEffect(() => {
@@ -60,10 +63,10 @@ export function TelemetryNotice({ onOpenSettings }: TelemetryNoticeProps) {
     mutationFn: (action: TelemetryNoticeAction) => Telemetry.ack(action),
     onMutate: () => setFailed(false),
     onSuccess: async () => {
-      queryClient.setQueryData<TelemetryNoticeData>(["telemetry", "notice"], { pending: false });
+      queryClient.setQueryData<TelemetryNoticeData>(noticeKey, { pending: false });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["telemetry"] }),
-        queryClient.invalidateQueries({ queryKey: ["admin-config"] }),
+        queryClient.invalidateQueries({ queryKey: ["config"] }),
       ]);
     },
     onError: () => setFailed(true),

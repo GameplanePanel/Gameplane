@@ -6683,6 +6683,10 @@
     "defaultMessage": "• Adresses IP et numéros de port des joueurs",
     "description": "Capture warning banner: first bullet in the list of what captures can contain, naming player IP addresses and port numbers; the bullet mark is part of the text"
   },
+  "web.components.ui.confirm_admin_mapping_dialog.admin_fallback": {
+    "defaultMessage": "Les utilisateurs qui ne correspondent à aucune règle auront tous les droits d’administration dès leur prochaine connexion. Vérifiez le rôle de repli et les éventuels groupes indiqués avant de continuer.",
+    "description": "Confirm admin mapping dialog: warning when a provider grants administrator rights by default to users not matching a group rule."
+  },
   "web.components.ui.confirm_admin_mapping_dialog.confirm_admin_role_mapping": {
     "defaultMessage": "Confirmer l’association au rôle administrateur ?",
     "description": "Confirm admin mapping dialog: title of the dialog asking the user to confirm the admin role mapping"
@@ -8350,6 +8354,10 @@
   "web.routes.admin_settings.username_optional": {
     "defaultMessage": "Nom d'utilisateur (facultatif)",
     "description": "Admin settings: label of the optional SMTP username field"
+  },
+  "web.routes.admin_settings.verify_roles": {
+    "defaultMessage": "Impossible de vérifier les rôles sélectionnés. Actualisez la page et vérifiez les règles.",
+    "description": "Authentication settings cannot save rules after an unsuccessful or outdated panel role lookup."
   },
   "web.routes.admin_settings.webhook_url": {
     "defaultMessage": "URL du webhook",
@@ -14593,7 +14601,8 @@
     "defaultMessage": "Définie par l’option de démarrage --curseforge-api-key"
   },
   "web.components.ui.admin.role_rules_editor.used_when_no_rule_matches": {
-    "defaultMessage": "Utilisé lorsqu’aucune règle ne correspond. Les utilisateurs dont le rôle a été défini à la main sont toujours admis."
+    "defaultMessage": "S’applique si aucune règle ne correspond. Un compte actif auquel un rôle a été attribué manuellement conserve ce rôle.",
+    "description": "Role rules editor: hint under the fallback role dropdown"
   },
   "web.components.ui.admin.sftp_access_drawer.action_failed": {
     "defaultMessage": "Impossible d’enregistrer la modification.",

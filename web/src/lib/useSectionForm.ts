@@ -24,6 +24,7 @@ export function useSectionForm<T>(
   initial: T,
   section: Parameters<typeof useUpdateConfigSection>[0],
   prepare?: (value: T) => T,
+  beforeWrite?: (body: T, config: AllConfig) => Promise<void>,
 ) {
   const [draft, setDraft] = useState<T>(initial);
   const [base, setBase] = useState<T>(initial);
@@ -130,7 +131,7 @@ export function useSectionForm<T>(
     const submittedRevision = revision.current;
     // A navigation refresh may still be in flight. Await that same request
     // before checking the baseline or performing any staged Secret writes.
-    if (Object.keys(staged).length > 0 || qc.isFetching({ queryKey: ["config"] })) {
+    if (beforeWrite || Object.keys(staged).length > 0 || qc.isFetching({ queryKey: ["config"] })) {
       await qc.refetchQueries({ queryKey: ["config"] }, { cancelRefetch: false });
     }
     const verified = qc.getQueryState<AllConfig>(["config"]);
@@ -144,6 +145,8 @@ export function useSectionForm<T>(
       setError(intl.formatMessage({ id: "web.routes.admin_settings.configuration_changed", defaultMessage: "Configuration changed. Copy your edits and reopen this section before saving.", description: "Admin settings: error shown when the saved config changed under an open edit form" }));
       return;
     }
+    const body = prepare ? prepare(draft) : draft;
+    if (beforeWrite) await beforeWrite(body, verified.data ?? {});
     const changes = staged;
     const list = Object.values(changes);
     try {
@@ -153,7 +156,6 @@ export function useSectionForm<T>(
       return;
     }
     const beforeSave = qc.getQueryState(["config"])?.dataUpdateCount ?? 0;
-    const body = prepare ? prepare(draft) : draft;
     const result = await mut.mutateAsync(body as AllConfig[typeof section]);
     // A failed removal does not roll back the configuration. Do not leave it
     // staged for a later save, when that name might belong to a new credential.
