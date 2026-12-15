@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -22,6 +24,124 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+type ownerRequestReader struct {
+	reader *strings.Reader
+	before func()
+}
+
+func (r *ownerRequestReader) Read(p []byte) (int, error) {
+	if r.before != nil {
+		r.before()
+		r.before = nil
+	}
+	return r.reader.Read(p)
+}
+
+func TestOwnerPatchesRecheckBeforeDispatch(t *testing.T) {
+	ctx := t.Context()
+	const ns = scope.DefaultNamespace
+	const cluster = scope.DefaultCluster
+	store, reg := newTestStore(t), bindingTestRegistry()
+	owner := seedUser(t, store, "owner", assignedServersOnly, "owner-password")
+	pgBind(t, store, owner, assignedServersOnly)
+	recipient := seedUser(t, store, "recipient", assignedServersOnly, "recipient-password")
+	pgBind(t, store, recipient, assignedServersOnly)
+	ownerID := strconv.FormatInt(owner, 10)
+	recipientID := strconv.FormatInt(recipient, 10)
+	k, _ := reg.Get(cluster)
+	server := fleetObject("GameServer", ns, "arena", "arena-uid")
+	server.SetResourceVersion("17")
+	server.SetAnnotations(map[string]string{ownerIDAnnotation: ownerID})
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, server, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := auth.NewSessionStore(store)
+	auditor := audit.New(store)
+	r := chi.NewRouter()
+	r.Use(sessions.Authenticate)
+	r.Use(audit.Middleware(auditor))
+	r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, nil))
+	MountOwnership(r, reg, store, auditor)
+	MountLifecycle(r, reg)
+	r.Get("/servers/{name}/activity", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := store.DB.ExecContext(r.Context(), "DELETE FROM sessions WHERE user_id=?", owner); err != nil {
+			t.Fatal(err)
+		}
+		serverActivity(w, r)
+	})
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := store.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(operation, body string, before func(), want int) {
+		t.Helper()
+		token, csrf, err := sessions.Create(ctx, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := &ownerRequestReader{reader: strings.NewReader(body), before: before}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/arena:"+operation, src)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		if rr.Code != want || src.before != nil {
+			t.Fatalf("%s %s returned %d %s (wanted %d after reading the body)", operation, body, rr.Code, rr.Body, want)
+		}
+		current, err := k.GetServer(ctx, ns, "arena")
+		if err != nil {
+			t.Fatal(err)
+		}
+		annotations := current.GetAnnotations()
+		if annotations[ownerIDAnnotation] != ownerID || annotations[transferReceiptAnnotation] != "" || annotations[wipeRequestedAnnotation] != "" {
+			t.Fatal("unauthorized mutation reached Kubernetes", annotations)
+		}
+	}
+	body := `{"userId":` + recipientID + `}`
+	for _, invalid := range []string{`{"userId":` + ownerID + `,"UserId":` + recipientID + `}`, `{"role":"admin","userId":` + recipientID + `}`, body + " {}", body + strings.Repeat(" ", 1<<16)} {
+		call("transfer", invalid, nil, http.StatusBadRequest)
+	}
+	for _, op := range []struct{ name, body string }{{"transfer", body}, {"wipe-data", `{"confirm":"arena"}`}} {
+		call(op.name, op.body, func() {
+			exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+				VALUES('owner-block',?,'local','local-generation',?,?,'arena','arena-uid','server.view','[]')`, owner, ns, "uid-"+ns)
+		}, http.StatusNotFound)
+		exec("DELETE FROM access_blocks WHERE id='owner-block'")
+		call(op.name, op.body, func() { exec("DELETE FROM sessions WHERE user_id=?", owner) }, http.StatusNotFound)
+		call(op.name, op.body, func() {
+			replacement, _ := bindingTestRegistry().Get(cluster)
+			if _, err := replacement.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, server.DeepCopy(), metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			reg.Set(cluster, replacement)
+		}, http.StatusNotFound)
+		reg.Set(cluster, k)
+	}
+	exec(`CREATE TRIGGER revoke_before_patch AFTER INSERT ON access_owner_transfer_journal
+		BEGIN DELETE FROM sessions; END`)
+	call("transfer", body, nil, http.StatusNotFound)
+	exec("DROP TRIGGER revoke_before_patch")
+	var pending, successes int
+	if err := store.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM access_owner_transfer_journal),
+		(SELECT COUNT(*) FROM audit_events WHERE path LIKE '/servers/arena:%' AND status BETWEEN 200 AND 299)`).Scan(&pending, &successes); err != nil || pending != 0 || successes != 0 {
+		t.Fatalf("denial left %d transfer receipts and %d successes: %v", pending, successes, err)
+	}
+	token, _, err := sessions.Create(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/servers/arena/activity", nil)
+	req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+	var live int
+	if err := store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE user_id=?", owner).Scan(&live); err != nil || live != 0 || rr.Code != http.StatusNotFound {
+		t.Fatalf("activity did not recheck session after dispatch: %d, %d active, %v", rr.Code, live, err)
+	}
+}
 
 func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 	store, reg := newTestStore(t), bindingTestRegistry()

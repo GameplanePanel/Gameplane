@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -282,6 +283,10 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	call("POST", "/servers/survival:restart", "", 202, "uid-survival")
 	call("GET", "/servers/survival/capabilities", "", 200)
 	call("GET", "/servers/production/capabilities", "", 404)
+	call("PUT", "/servers/production:collaborators", `{"userIds":[39]}`, http.StatusNotFound)
+	call("PUT", "/servers/missing:collaborators", `{"userIds":[39]}`, http.StatusNotFound)
+	call("PUT", "/servers/staging:collaborators", `{"userIds":[39]}`, http.StatusForbidden)
+	call("GET", "/servers/production/activity", "", http.StatusNotFound)
 	controls := call("GET", "/servers/staging/access", "", 200)
 	if !strings.Contains(controls, `"settings.networking.view"`) || strings.Contains(controls, `"power.restart"`) || strings.Contains(controls, `"fullSettings":true`) {
 		t.Fatalf("wrong dashboard controls for Staging: %s", controls)
@@ -340,6 +345,26 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	activity := call("GET", "/servers/survival/activity", "", 200)
 	if !strings.Contains(activity, "power.restart") || !strings.Contains(activity, "alex") || strings.Contains(activity, "/servers/") {
 		t.Fatalf("redacted UID history: %s", activity)
+	}
+	// A stale attribution carrying the right UID but another name must
+	// neither leak into this feed nor consume one of the page slots.
+	tx, err := store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	attribution := audit.Attribution{Scope: scope.WorkloadIdentity{Cluster: "local", RegistrationUID: "cluster-live", Namespace: ns, NamespaceUID: "ns-live"},
+		Operation: "power.stop", Subject: "production", ServerUID: "uid-survival"}
+	if err := audit.New(store).CommitReceipt(ctx, tx, audit.Event{Actor: "other", Method: "POST", Path: "/servers/production:stop", Status: 202}, attribution); err != nil {
+		t.Fatal(err)
+	}
+	page := call("GET", "/servers/survival/activity?limit=1", "", http.StatusOK)
+	var entries []serverActivityItem
+	if err := json.Unmarshal([]byte(page), &entries); err != nil || len(entries) != 1 || entries[0].ID <= 0 || entries[0].Actor != "alex" || entries[0].Operation != "power.restart" || entries[0].Status != http.StatusAccepted {
+		t.Fatalf("misattributed server activity: %s (%v)", page, err)
+	}
+	if older := call("GET", "/servers/survival/activity?before="+strconv.FormatInt(entries[0].ID, 10), "", http.StatusOK); strings.TrimSpace(older) != "[]" {
+		t.Fatalf("before cursor included unverified or repeated activity: %s", older)
 	}
 	exec("UPDATE server_access_memberships SET grants=? WHERE server_name='staging'", `[{"action":"activity.view"},{"action":"server.view"}]`)
 	if data := call("GET", "/servers/staging/activity", "", 200); strings.Contains(data, "power.restart") {
@@ -538,8 +563,44 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	call("DELETE", "/servers/survival", "", 404)
 	call("POST", "/servers/survival:wipe-data", "", 404)
 	call("POST", "/servers/survival:transfer", "", 404)
+	call("PUT", "/servers/survival:collaborators", `{"userIds":[]}`, http.StatusNotFound)
+	call("GET", "/servers/survival/activity", "", http.StatusNotFound)
 	call("POST", "/servers/staging:restart", "", 202)
 	exec("DELETE FROM access_blocks WHERE id='owner-block'")
 	call("GET", "/servers/survival", "", 200)
 	call("GET", "/servers/production", "", 404)
+	const retired = "/servers/survival:collaborators"
+	const successor = `</servers/survival/access/members?cluster=local&namespace=gameplane-games>; rel="successor-version"`
+	request := httptest.NewRequestWithContext(ctx, "PUT", retired, strings.NewReader(`{"userIds":[123]}`))
+	request.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+	request.Header.Set("X-Gameplane-CSRF", csrf)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, request)
+	if w.Code != http.StatusGone || w.Header().Get("Link") != successor {
+		t.Fatalf("retired route %d %q %s", w.Code, w.Header().Get("Link"), w.Body)
+	}
+	_, mcp, err := sessions.CreateMCPToken(ctx, 39, "limited", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sftp, _, err := sessions.IssueSFTPSession(ctx, 39, scope.DefaultCluster, "password", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string]string{"MCP": mcp, "SFTP": sftp} {
+		for _, route := range []struct{ method, path string }{
+			{"PUT", retired}, {"GET", "/servers/survival/activity"}, {"GET", "/events"}, {"POST", "/servers/survival:transfer"},
+		} {
+			req := httptest.NewRequestWithContext(ctx, route.method, route.path, nil)
+			req.Header.Set("Authorization", "Bearer "+raw)
+			out := httptest.NewRecorder()
+			r.ServeHTTP(out, req)
+			if out.Code != http.StatusForbidden || out.Header().Get("Link") != "" || strings.Contains(out.Body.String(), "alex") {
+				t.Fatalf("%s credential %s: %d %s", name, route.path, out.Code, out.Body)
+			}
+		}
+	}
+	if got, err := k.GetServer(ctx, ns, "survival"); err != nil || got.GetAnnotations()[collaboratorsAnnotation] != "39" {
+		t.Fatalf("old route changed collaborator annotation: %v %v", got, err)
+	}
 }

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -61,11 +60,8 @@ func stampOwner(obj *unstructured.Unstructured, req *http.Request) {
 }
 
 // requireOwnerOrAdmin admits the caller to an owner-only server operation
-// (ownership transfer, the retired collaborator route, data wipe) only when they own
-// the server or hold the admin wildcard ("*") in the target cluster and
-// namespace. rbac.Middleware applies the same rule before the handler
-// runs; this repeats it at the handler. It returns the live server so the
-// caller can reuse it. ok=false means a response was already written.
+// after the server middleware checked its policy, including Blocks. The
+// standalone adapter retains the namespace wildcard check for legacy mounts.
 func requireOwnerOrAdmin(w http.ResponseWriter, req *http.Request, reg *kube.Registry, k *kube.Client, ns, name string) (*unstructured.Unstructured, bool) {
 	u := auth.UserFromContext(req.Context())
 	if u == nil {
@@ -81,11 +77,41 @@ func requireOwnerOrAdmin(w http.ResponseWriter, req *http.Request, reg *kube.Reg
 	if !ok {
 		return nil, false
 	}
-	if !u.Can("*", true, cl, ns) && !isServerOwner(obj, u.ID) {
+	admin := u.Can("*", true, cl, ns)
+	if access.RuntimeFrom(req.Context()) != nil {
+		b, bound := access.ServerFrom(req.Context())
+		admin = bound && b.Snapshot.PrimaryAdmin
+	}
+	_, mcp := auth.MCPTokenFromContext(req.Context())
+	_, sftp := auth.SFTPCallerFromContext(req.Context())
+	if mcp || sftp || !admin && !isServerOwner(obj, u.ID) {
 		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 		return nil, false
 	}
 	return obj, true
+}
+
+// currentServerBrowser repeats the bound route's permission and UID checks
+// after a body read or a slow query. A valid account alone is insufficient
+// if the browser session was revoked in the meantime.
+func currentServerBrowser(ctx context.Context, k *kube.Client) bool {
+	rt := access.RuntimeFrom(ctx)
+	b, ok := access.ServerFrom(ctx)
+	caller := auth.UserFromContext(ctx)
+	_, mcp := auth.MCPTokenFromContext(ctx)
+	if !ok || rt == nil || rt.Store == nil || rt.Registry == nil || caller == nil || mcp || b.Revalidate == nil || !b.Revalidate(ctx, caller.ID) {
+		return false
+	}
+	tx, err := rt.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
+		return false
+	}
+	current, ok := rt.Registry.Get(b.Server.Target.Cluster)
+	return ok && current != nil && (k == nil || current == k)
 }
 
 // ownerOnlyPatchAttempts bounds how many times an owner-only mutation
@@ -110,6 +136,10 @@ func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Regi
 ) bool {
 	uid := obj.GetUID()
 	for attempt := 1; ; attempt++ {
+		if access.RuntimeFrom(req.Context()) != nil && !currentServerBrowser(req.Context(), k) {
+			httperr.Write(w, req, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
+			return false
+		}
 		change, err := build(obj)
 		if err != nil {
 			httperr.Write(w, req, err)
@@ -122,6 +152,15 @@ func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Regi
 		body, err := json.Marshal(patch)
 		if err != nil {
 			httperr.Write(w, req, err)
+			return false
+		}
+		// Preparing a transfer can journal a receipt after the initial
+		// check. If it lost authorization, cancel that undispatched receipt
+		// just as for an absent server returned by the Kubernetes API.
+		if result != nil && access.RuntimeFrom(req.Context()) != nil && !currentServerBrowser(req.Context(), k) {
+			hidden := apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
+			result(req.Context(), nil, hidden)
+			httperr.Write(w, req, hidden)
 			return false
 		}
 		updated, err := k.Dynamic.Resource(kube.GVRs["servers"]).
@@ -183,7 +222,11 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var body transferReq
-	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&body); err != nil || body.UserID <= 0 {
+	req.Body = http.MaxBytesReader(w, req.Body, 1<<16)
+	if !decodeAccessRequest(w, req, &body) {
+		return
+	}
+	if body.UserID <= 0 {
 		httperr.WriteMessage(w, req, messages.New("server.ownership.user_id_required", nil))
 		return
 	}

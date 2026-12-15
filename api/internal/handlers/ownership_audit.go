@@ -10,12 +10,14 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5/middleware"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -26,7 +28,8 @@ func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Uns
 	var id scope.WorkloadIdentity
 	rt := access.RuntimeFrom(ctx)
 	actor := auth.UserFromContext(ctx)
-	if rt == nil || actor == nil {
+	b, bound := access.ServerFrom(ctx)
+	if rt == nil || actor == nil || !bound {
 		return "", id, db.ErrAccessConflict
 	}
 	server, err := rt.CurrentInventory(ctx, scope.RequestedCluster(r), obj.GetNamespace(), obj)
@@ -35,6 +38,10 @@ func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Uns
 	}
 	prior, _ := strconv.ParseInt(obj.GetAnnotations()[ownerIDAnnotation], 10, 64)
 	id = targetScope(server.Target)
+	hidden := apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), obj.GetName())
+	if id != targetScope(b.Server.Target) || server.Target.UID != b.Server.Target.UID || server.Target.Name != b.Server.Target.Name {
+		return "", id, hidden
+	}
 	if server.Object.GetAnnotations()[transferReceiptAnnotation] != "" {
 		if err := h.finishTransfer(ctx, server.Object, id, ""); err != nil {
 			return "", id, err
@@ -55,11 +62,27 @@ func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Uns
 	// action details go only to the protected audit stream.
 	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
-		return "", id, err
+		return "", id, fmt.Errorf("begin ownership review: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
+		if errors.Is(err, auth.ErrCredentialSessionChanged) {
+			return "", id, hidden
+		}
+		return "", id, fmt.Errorf("verify owner session: %w", err)
+	}
+	authority, err := access.LoadIn(ctx, tx, actor.ID, server.Target)
+	if err != nil {
+		return "", id, fmt.Errorf("read transfer authority: %w", err)
+	}
+	if !authority.OwnerAuthority(server.Gates(ctx)) {
+		return "", id, hidden
+	}
 	if _, err := activeGrantRecipient(ctx, h.db, tx, next); err != nil {
-		return "", id, err
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", id, hidden
+		}
+		return "", id, fmt.Errorf("verify ownership recipient: %w", err)
 	}
 	// Invalidate any account ceiling review that started before this transfer.
 	// Later reviews also protect both owners while its receipt is pending.
@@ -75,7 +98,7 @@ func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Uns
 		}
 		old, err := access.LoadIn(ctx, tx, user, before)
 		if err != nil {
-			return "", id, err
+			return "", id, fmt.Errorf("read ownership policy: %w", err)
 		}
 		after := old
 		after.Target.OwnerID = next
@@ -93,9 +116,12 @@ func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Uns
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO access_owner_transfer_journal(operation_id,receipt,audit_event) VALUES(?,?,?)", operationID, string(stamp), string(event))
 	if err != nil {
-		return "", id, err
+		return "", id, fmt.Errorf("write ownership transfer journal: %w", err)
 	}
-	return string(stamp), id, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return "", id, fmt.Errorf("commit ownership review: %w", err)
+	}
+	return string(stamp), id, nil
 }
 
 // finishTransfer consumes a journal row only after the returned patch or a
@@ -113,7 +139,7 @@ func (h *ownershipHandler) finishTransfer(ctx context.Context, obj *unstructured
 	}
 	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("begin ownership receipt: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var receipt, data string
@@ -122,7 +148,7 @@ func (h *ownershipHandler) finishTransfer(ctx context.Context, obj *unstructured
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("read ownership transfer journal: %w", err)
 	}
 	if !id.Verified() || stamp.Scope != id || stamp.ServerUID != string(obj.GetUID()) || receipt != raw || strconv.FormatInt(stamp.After, 10) != obj.GetAnnotations()[ownerIDAnnotation] {
 		return db.ErrAccessConflict
@@ -132,7 +158,7 @@ func (h *ownershipHandler) finishTransfer(ctx context.Context, obj *unstructured
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM access_owner_transfer_journal WHERE operation_id=?", stamp.OperationID); err != nil {
-		return err
+		return fmt.Errorf("consume ownership transfer receipt: %w", err)
 	}
 	return h.auditor.CommitReceipt(ctx, tx, event, audit.Attribution{Scope: id, Operation: "ownership.transfer", Subject: obj.GetName(), ServerUID: stamp.ServerUID})
 }
