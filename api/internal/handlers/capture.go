@@ -298,6 +298,9 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 	maxSize := resource.NewQuantity(body.MaxSizeBytes, resource.BinarySI)
 	ttl32 := int32(ttl)
 
+	if !h.requireCurrentCapture(w, req, k, name) {
+		return
+	}
 	created, err := k.CreateNetworkCapture(req.Context(), ns, captureID, name, gs.UID, filterPtr, maxDuration, maxSize, &ttl32, backend)
 	if err != nil {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "create_failed", http.StatusInternalServerError) {
@@ -404,6 +407,9 @@ func (h *captureHandler) captureEnable(w http.ResponseWriter, req *http.Request)
 		h.captureBackendDenied(w, req, name)
 		return
 	}
+	if !h.requireCurrentCapture(w, req, k, name) {
+		return
+	}
 	patched, err := h.patchCaptureEnabled(req.Context(), k, ns, name, true)
 	if err != nil {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "patch_failed", http.StatusInternalServerError) {
@@ -482,14 +488,12 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 		duty = &d
 	}
 	active, err := activeCapturesForDisable(req.Context(), k, target, duty, false)
-	if errors.Is(err, errScopeDenied) {
-		if h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "capture_backend_forbidden", http.StatusForbidden) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-		}
-		return
-	}
 	if err == nil {
 		err = stopActiveCaptures(req.Context(), k, active)
+	}
+	if errors.Is(err, errScopeDenied) {
+		h.captureBackendDenied(w, req, name)
+		return
 	}
 	if err != nil {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "stop_failed", http.StatusInternalServerError) {
@@ -499,6 +503,9 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	if !h.requireCurrentCapture(w, req, k, name) {
+		return
+	}
 	patched, err := h.patchCaptureEnabled(req.Context(), k, ns, name, false)
 	if err != nil {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "patch_failed", http.StatusInternalServerError) {
@@ -530,7 +537,7 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 // stopActiveCaptures requests an asynchronous stop for each verified UID.
 func stopActiveCaptures(ctx context.Context, k *kube.Client, captures []kube.NetworkCapture) error {
 	for _, c := range captures {
-		if _, err := k.StopReviewedCapture(ctx, &c); err != nil {
+		if _, err := stopAuthorizedCapture(ctx, k, &c); err != nil {
 			return fmt.Errorf("stop network capture %s: %w", c.Name, err)
 		}
 	}
@@ -681,7 +688,11 @@ func (h *captureHandler) captureStop(w http.ResponseWriter, req *http.Request) {
 	// then sets phase=Completed, so the response normally still reports
 	// Pending/Running. A repeat stop while the operator has not caught up
 	// yet is an idempotent no-op that returns 200 again.
-	stopped, err := k.StopReviewedCapture(req.Context(), nc)
+	stopped, err := stopAuthorizedCapture(req.Context(), k, nc)
+	if errors.Is(err, errScopeDenied) {
+		h.captureBackendDenied(w, req, target)
+		return
+	}
 	if err != nil {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, target, "stop_failed", http.StatusInternalServerError) {
 			return
@@ -770,6 +781,11 @@ func (h *captureHandler) captureList(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	view := h.captureRetentionView(req, ns, name)
+	if !h.requireCurrentCapture(w, req, k, name) {
+		return
+	}
+
 	// Audit the list before writing the response. research.md's Decision 4
 	// (T010) rules list-auditing "RECOMMENDED" (audit-events.md §3.1 flags
 	// it as a product decision outside that contract's scope, not a hard
@@ -781,7 +797,9 @@ func (h *captureHandler) captureList(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	view := h.captureRetentionView(req, ns, name)
+	if !h.requireCurrentCapture(w, req, k, name) {
+		return
+	}
 	items := make([]captureItem, 0, len(captures))
 	for _, c := range captures {
 		if !permittedCapture(req.Context(), &c) || view.isExpired(c) {
@@ -872,6 +890,9 @@ func (h *captureHandler) captureGet(w http.ResponseWriter, req *http.Request) {
 	}
 
 	view := h.captureRetentionView(req, ns, name)
+	if !h.requireCurrentCapture(w, req, k, name+":"+captureID) {
+		return
+	}
 	if view.isExpired(*nc) {
 		httperr.WriteCode(w, req, http.StatusNotFound, fmt.Errorf("capture '%s' not found or has expired", captureID))
 		return
@@ -979,7 +1000,9 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 		}
 		return
 	}
-	var deleteErr error
+	if !h.requireCurrentCapture(w, req, k, target) {
+		return
+	}
 	reason := ""
 	if isRemoteCluster(req) {
 		if !captureNeverStarted(nc) {
@@ -990,15 +1013,15 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 				return
 			}
 		}
-		deleteErr = deleteCaptureWithUID(req.Context(), k, nc)
-	} else {
-		if nc.Annotations[kube.NodeCaptureNamespaceAnnotation] == "" && !captureNeverStarted(nc) && !h.deleteSidecarCaptureFile(req.Context(), bound) {
-			reason = "file_cleanup_unconfirmed"
-		}
-		deleteErr = deleteCaptureWithUID(req.Context(), k, nc)
-		if apierrors.IsNotFound(deleteErr) {
-			deleteErr = nil
-		}
+	} else if nc.Annotations[kube.NodeCaptureNamespaceAnnotation] == "" && !captureNeverStarted(nc) && !h.deleteSidecarCaptureFile(req.Context(), bound) {
+		reason = "file_cleanup_unconfirmed"
+	}
+	if !h.requireCurrentCapture(w, req, k, target) {
+		return
+	}
+	deleteErr := deleteCaptureWithUID(req.Context(), k, nc)
+	if !isRemoteCluster(req) && apierrors.IsNotFound(deleteErr) {
+		deleteErr = nil
 	}
 
 	if deleteErr != nil {
@@ -1124,8 +1147,7 @@ func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
-	if !ws.StreamAuthorized(req.Context()) {
-		h.captureBackendDenied(w, req, target)
+	if !h.requireCurrentCapture(w, req, k, target) {
 		return
 	}
 	// FR-006: the audit write happens BEFORE any response byte (including
@@ -1137,6 +1159,9 @@ func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
+	if !h.requireCurrentCapture(w, req, k, target) {
+		return
+	}
 	// Stream from sidecar over mTLS. If the proxy did not actually succeed,
 	// correct the record above with a second row carrying the real status —
 	// the response is already committed by then, so this can only append to

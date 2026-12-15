@@ -51,7 +51,8 @@ func MountServerCapabilities(r chi.Router, reg *kube.Registry, probe captureCapa
 			httperr.Write(w, req, err)
 			return
 		}
-		if err := rbac.ValidateServerIdentity(req.Context(), cluster, ns, name, string(server.GetUID())); err != nil {
+		if server == nil || server.GetDeletionTimestamp() != nil || server.GetName() != name || server.GetNamespace() != ns ||
+			rbac.ValidateServerIdentity(req.Context(), cluster, ns, name, string(server.GetUID())) != nil {
 			httperr.Write(w, req, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
 			return
 		}
@@ -81,6 +82,10 @@ func MountServerCapabilities(r chi.Router, reg *kube.Registry, probe captureCapa
 					}
 				}
 			}
+		}
+		if _, ok := currentServerActor(req.Context(), k); !ok {
+			httperr.Write(w, req, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
+			return
 		}
 		writeJSON(w, out)
 	})

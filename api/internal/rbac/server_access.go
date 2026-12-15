@@ -114,15 +114,16 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 			cl := scope.RequestedCluster(r)
 			duty, capture := captureDuty(r, u, name, cl, ns)
 			captureFile := capture && r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+":capture-file"
-			var captureClient *kube.Client
-			if captureFile && rt.Registry != nil {
-				captureClient, _ = rt.Registry.Get(cl)
+			captureTarget := capture || r.URL.Path == "/servers/"+name+"/capabilities"
+			var capturePin kube.WorkloadClientPin
+			if captureTarget && rt.Registry != nil {
+				capturePin = rt.Registry.PinWorkloadClient(cl)
 			}
 			recordDenial := func(reason string, status int) bool {
 				return !capture || recordCaptureDenial(w, r, auditor, name, reason, status)
 			}
 			server, err := rt.Resolve(ctx, cl, ns, name)
-			if err != nil {
+			if err != nil || captureTarget && !capturePin.Current(rt.Registry, cl) {
 				if recordDenial("server_not_found", http.StatusNotFound) {
 					writeHidden(w, r, name)
 				}
@@ -225,6 +226,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				}
 				current, err := load(check, live, id)
 				return err == nil && permitted(current, live, check) &&
+					(!captureTarget || capturePin.Current(rt.Registry, cl)) &&
 					(install == nil || install.permits(check, server, live, current))
 			}}
 			ctx = access.WithBinding(ctx, binding)
@@ -237,7 +239,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 					return
 				}
 				if captureFile {
-					pinned, ok := bindCaptureDownload(ctx, binding, rt, captureClient, &duty, r.URL.Query()["id"])
+					pinned, ok := bindCaptureDownload(ctx, binding, rt, capturePin.Client(), &duty, r.URL.Query()["id"])
 					if !ok {
 						if recordDenial("not_found", http.StatusNotFound) {
 							writeHidden(w, r, name)

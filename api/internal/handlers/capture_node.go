@@ -57,6 +57,9 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 	if enabled {
 		reason = "node_diagnostics_opt_in_host_privileges"
 	}
+	if !h.requireCurrentCapture(w, req, k, name) {
+		return
+	}
 	// Record intent synchronously before granting host capabilities. A failed
 	// audit write prevents the exception; Kubernetes status remains separate.
 	if !h.auditWriteOrFail(w, req, req.Method, req.URL.Path, name+":"+string(gs.GetUID()), reason, http.StatusOK) {
@@ -65,6 +68,9 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"uid": string(gs.GetUID()), "resourceVersion": gs.GetResourceVersion()}, "spec": map[string]any{"capture": map[string]any{"nodeDiagnostic": enabled}}})
 	if err != nil {
 		httperr.Write(w, req, err)
+		return
+	}
+	if !h.requireCurrentCapture(w, req, k, name) {
 		return
 	}
 	_, err = k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Patch(req.Context(), name, types.MergePatchType, patch, metav1.PatchOptions{})
@@ -79,6 +85,10 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 		active, err := activeCapturesForDisable(req.Context(), k, target, nil, true)
 		if err == nil {
 			err = stopActiveCaptures(req.Context(), k, active)
+		}
+		if errors.Is(err, errScopeDenied) {
+			h.captureBackendDenied(w, req, name)
+			return
 		}
 		if err != nil {
 			httperr.Write(w, req, err)

@@ -164,7 +164,7 @@ func TestCaptureOwnerMustBeUnambiguous(t *testing.T) {
 }
 
 func TestStopCaptureRejectsRetargetingBetweenRetries(t *testing.T) {
-	for _, change := range []string{"server", "owner", "backend", "deleting"} {
+	for _, change := range []string{"server", "owner", "backend", "deleting", "revoked"} {
 		t.Run(change, func(t *testing.T) {
 			dyn := newCaptureFake()
 			c := &Client{Dynamic: dyn}
@@ -196,7 +196,13 @@ func TestStopCaptureRejectsRetargetingBetweenRetries(t *testing.T) {
 				obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&current)
 				return true, &unstructured.Unstructured{Object: obj}, err
 			})
-			if _, err := c.StopReviewedCapture(t.Context(), capture); err == nil || writes != 1 {
+			check := func() error {
+				if change == "revoked" && writes > 0 {
+					return errors.New("capture authority withdrawn")
+				}
+				return nil
+			}
+			if _, err := c.StopReviewedCapture(t.Context(), capture, check); err == nil || writes != 1 {
 				t.Fatalf("retargeted stop was retried: writes=%d err=%v", writes, err)
 			}
 		})

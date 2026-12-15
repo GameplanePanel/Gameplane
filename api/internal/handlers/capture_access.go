@@ -6,11 +6,87 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/ws"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+// Refresh both the bound server decision and the credential that supplied its
+// fleet permissions. A capture-only reader need not have general server.view.
+func currentServerActor(ctx context.Context, k *kube.Client) (*auth.User, bool) {
+	if !ws.StreamAuthorized(ctx) {
+		return nil, false
+	}
+	b, bound := access.ServerFrom(ctx)
+	rt := access.RuntimeFrom(ctx)
+	if rt == nil {
+		return auth.UserFromContext(ctx), !bound
+	}
+	if !bound {
+		return nil, false
+	}
+	t := b.Server.Target
+	live, err := currentWorkloadRead(ctx, rt, k, t.Cluster, t.Namespace, workloadReadCheck{
+		verify: func(id scope.WorkloadIdentity, _ db.Reader) error {
+			if id.RegistrationUID != t.RegistrationUID || id.NamespaceUID != t.NamespaceUID {
+				return errScopeChanged
+			}
+			return nil
+		},
+	})
+	return live, err == nil && live != nil && ctx.Err() == nil
+}
+
+// Capture rows project several controls and conditionally expose filters.
+// Refuse a stale projection on loss of any of the original capture duties.
+func captureAuthorityCurrent(ctx context.Context, k *kube.Client) bool {
+	live, ok := currentServerActor(ctx, k)
+	if !ok {
+		return false
+	}
+	b, bound := access.ServerFrom(ctx)
+	if !bound {
+		return access.RuntimeFrom(ctx) == nil
+	}
+	if _, checked := rbac.CaptureFrom(ctx); !checked {
+		return false
+	}
+	u, t := auth.UserFromContext(ctx), b.Server.Target
+	for _, op := range []string{"read", "enable", "disable", "start", "stop", "download", "delete"} {
+		before := rbac.CaptureOperation(u, t.Cluster, t.Namespace, op)
+		after := rbac.CaptureOperation(live, t.Cluster, t.Namespace, op)
+		if before.Server && !after.Server || before.Node && !after.Node {
+			return false
+		}
+	}
+	for _, ns := range []string{t.Namespace, "*"} {
+		if u.Can("captures:manage", true, t.Cluster, ns) && !live.Can("captures:manage", true, t.Cluster, ns) {
+			return false
+		}
+	}
+	return !u.Can("*", true, t.Cluster, "*") || live.Can("*", true, t.Cluster, "*")
+}
+
+func (h *captureHandler) requireCurrentCapture(w http.ResponseWriter, req *http.Request, k *kube.Client, target string) bool {
+	if !captureAuthorityCurrent(req.Context(), k) {
+		h.captureBackendDenied(w, req, target)
+		return false
+	}
+	return true
+}
+
+func stopAuthorizedCapture(ctx context.Context, k *kube.Client, nc *kube.NetworkCapture) (*kube.NetworkCapture, error) {
+	return k.StopReviewedCapture(ctx, nc, func() error {
+		if !captureAuthorityCurrent(ctx, k) {
+			return errScopeDenied
+		}
+		return nil
+	})
+}
 
 func selectedCaptureID(req *http.Request) string {
 	ids := req.URL.Query()["id"]

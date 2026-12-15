@@ -342,20 +342,30 @@ func (c *Client) GetNetworkCapture(ctx context.Context, ns, name string) (*Netwo
 
 // ListNetworkCaptures lists all NetworkCaptures for a GameServer in a namespace.
 func (c *Client) ListNetworkCaptures(ctx context.Context, ns, serverName string) ([]NetworkCapture, error) {
-	ul, err := c.Dynamic.Resource(GVRNetworkCapture).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if ns == "" || serverName == "" {
+		return nil, errors.New("a concrete server and namespace are required")
+	}
+	resource := c.Dynamic.Resource(GVRNetworkCapture).Namespace(ns)
+	var captures []NetworkCapture
+	var conversion error
+	_, err := WalkInventory(ctx, ns, 200, resource.List, func(u *unstructuredpkg.Unstructured) bool {
+		owner, _, _ := unstructuredpkg.NestedString(u.Object, "spec", "serverRef", "name")
+		if owner != serverName {
+			return true
+		}
+		var nc NetworkCapture
+		conversion = runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &nc)
+		if conversion != nil {
+			return false
+		}
+		captures = append(captures, nc)
+		return true
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list network captures for server %s: %w", serverName, err)
 	}
-
-	var captures []NetworkCapture
-	for _, u := range ul.Items {
-		nc := &NetworkCapture{}
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, nc); err != nil {
-			return nil, fmt.Errorf("list network captures for server %s: convert from unstructured: %w", serverName, err)
-		}
-		if nc.Spec.ServerRef.Name == serverName {
-			captures = append(captures, *nc)
-		}
+	if conversion != nil {
+		return nil, fmt.Errorf("decode network capture for server %s: %w", serverName, conversion)
 	}
 	return captures, nil
 }
@@ -376,16 +386,20 @@ func (c *Client) ListNetworkCaptures(ctx context.Context, ns, serverName string)
 // cannot both write the annotation; the loser re-reads and returns the
 // winner's object.
 func (c *Client) StopNetworkCapture(ctx context.Context, ns, name string, expected ...types.UID) (*NetworkCapture, error) {
-	return c.stopCapture(ctx, ns, name, expected, nil)
+	return c.stopCapture(ctx, ns, name, expected, nil, nil)
 }
 
 // StopReviewedCapture keeps every retry on the live server and backend
 // the caller was allowed to stop, even while the operator updates status.
-func (c *Client) StopReviewedCapture(ctx context.Context, nc *NetworkCapture) (*NetworkCapture, error) {
-	return c.stopCapture(ctx, nc.Namespace, nc.Name, []types.UID{nc.UID}, nc)
+// Recheck the caller after each Kubernetes read and before every patch.
+func (c *Client) StopReviewedCapture(ctx context.Context, nc *NetworkCapture, check func() error) (*NetworkCapture, error) {
+	if nc == nil || check == nil {
+		return nil, errors.New("missing reviewed capture or authorization")
+	}
+	return c.stopCapture(ctx, nc.Namespace, nc.Name, []types.UID{nc.UID}, nc, check)
 }
 
-func (c *Client) stopCapture(ctx context.Context, ns, name string, expected []types.UID, reviewed *NetworkCapture) (*NetworkCapture, error) {
+func (c *Client) stopCapture(ctx context.Context, ns, name string, expected []types.UID, reviewed *NetworkCapture, check func() error) (*NetworkCapture, error) {
 	res := c.Dynamic.Resource(GVRNetworkCapture).Namespace(ns)
 	var out *NetworkCapture
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -405,6 +419,9 @@ func (c *Client) stopCapture(ctx context.Context, ns, name string, expected []ty
 				live.Spec.ServerRef != reviewed.Spec.ServerRef || !reflect.DeepEqual(live.OwnerReferences, reviewed.OwnerReferences) ||
 				CaptureBackend(&live) != CaptureBackend(reviewed) {
 				return errors.New("capture target changed before stop")
+			}
+			if err := check(); err != nil {
+				return err
 			}
 		}
 		if _, ok := u.GetAnnotations()[CaptureStopRequestedAnnotation]; !ok {
