@@ -418,11 +418,28 @@ describe("SettingsTab", () => {
     );
   });
 
-  it("requires typing the server name to delete from the danger zone", async () => {
+  it("disables danger zone actions without a verified target UID", async () => {
     stubTemplate();
     renderWithQuery(<SettingsTab gs={gs()} name="mc-survival" />);
     fireEvent.click(screen.getByRole("tab", { name: /Danger zone/i }));
+    for (const name of ["Delete", "Transfer…", "Wipe world…"]) {
+      expect(screen.getByRole("button",{name})).toBeDisabled();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
 
+  it("requires typing the server name to delete from the danger zone", async () => {
+    stubTemplate();
+    const target = {cluster:"local",name:"mc-survival",namespace:"gameplane-games",uid:"mc-uid"};
+    const access = {fullSettings:true,availableActions:fixtureActions(()=>true,true),permissions:["*"],
+      canDelete:true,canControl:true,canConsole:true,canWrite:true,isOwner:true,isCollaborator:false};
+    const server = gs({metadata:{name:target.name,namespace:target.namespace,uid:target.uid,resourceVersion:"100"}});
+    baseRenderWithQuery(<ResourceTargetProvider target={target} access={access}>
+      <SettingsTab gs={server} name={target.name} ns={target.namespace}/>
+    </ResourceTargetProvider>);
+    fireEvent.click(screen.getByRole("tab", { name: /Danger zone/i }));
+    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const confirmBtn = screen.getByRole("button", { name: /^Delete server$/i });
     expect(confirmBtn).toBeDisabled();
@@ -439,6 +456,10 @@ describe("SettingsTab", () => {
       fireEvent.click(confirmBtn);
     });
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/servers" }));
+    const deletions = fetchMock.mock.calls.filter(([,init]) => init?.method === "DELETE");
+    expect(deletions).toHaveLength(1);
+    expect(deletions[0]?.[0]).toBe("/servers/mc-survival?namespace=gameplane-games");
+    expect(new Headers(deletions[0]?.[1]?.headers).get("X-Gameplane-Server-UID")).toBe(target.uid);
   });
 
   it("clears dirty flag after successful save", async () => {

@@ -22,7 +22,7 @@ it("can inspect a single credential by account number without reading a profile 
   server.use(http.get("/users/lookup",()=>{lookup();return HttpResponse.json(alex);}),
     http.get("/users/7/profile",()=>{profile();return HttpResponse.json(alex);}));
   const controls = support();
-  const input = screen.getByRole("spinbutton",{name:"Account ID"});
+  const input = await screen.findByRole("spinbutton",{name:"Account ID"});
   await userEvent.type(input,"0");
   expect(screen.getByRole("button",{name:"Find account"})).toBeDisabled();
   await userEvent.clear(input);
@@ -39,7 +39,8 @@ it("shows directory-only results without an inactive account picker or a lookup"
   identity(["users:list"]);
   const lookup = vi.fn();
   server.use(http.get("/users/lookup", () => {lookup(); return HttpResponse.json(alex);}));
-  support([alex]);
+  const {client} = support([alex]);
+  await waitFor(() => expect(client.getQueryState(["me"])?.status).toBe("success"));
   expect(await screen.findByText("alex")).toBeVisible();
   expect(screen.queryByRole("button", {name:"alex"})).toBeNull();
   expect(screen.queryByRole("button", {name:"Find account"})).toBeNull();
@@ -65,7 +66,7 @@ it("edits contact fields, assigns only transferable roles, and rechecks both sig
     http.post("/users/7/enable",()=>{current={...current,suspended:false};return HttpResponse.json({});}),
   );
   const controls=support([alex]);
-  await user.click(screen.getByRole("button",{name:"alex"}));
+  await user.click(await screen.findByRole("button",{name:"alex"}));
   const name=await screen.findByRole("textbox",{name:"Display name"});
   await user.clear(name); await user.type(name,"Alex M");
   await user.click(screen.getByRole("button",{name:"Save profile"}));
@@ -98,7 +99,7 @@ it("shows a protected account read-only and drops cached contact fields when pro
   identity(["users:profile:read","users:edit","users:disable","users:delete","users:resetPassword","userTokens:read"]);
   server.use(http.get("/users/7/profile",()=>HttpResponse.json({...alex,editable:false,displayName:"Protected account",email:"protected@example.test",suspended:false,localCredential:true})));
   const {client,onTokens} = support([alex]);
-  await user.click(screen.getByRole("button",{name:"alex"}));
+  await user.click(await screen.findByRole("button",{name:"alex"}));
   await screen.findByText(/protected@example\.test/);
   for (const name of ["Save profile","Suspend account","Delete account","Reset password"])
     expect(screen.queryByRole("button",{name})).toBeNull();
@@ -120,7 +121,7 @@ it("uses the profile's renewal mode, closes if revoked, and never resets a missi
     http.post("/users/7/invitation", () => { issue(); return HttpResponse.json({userId: 7, status: "emailed"}); }),
   );
   const {client} = support([alex]);
-  await userEvent.click(screen.getByRole("button", {name: "alex"}));
+  await userEvent.click(await screen.findByRole("button", {name: "alex"}));
   await userEvent.click(await screen.findByRole("button", {name: "Account setup"}));
   expect(screen.queryByRole("button", {name: "Reset password"})).toBeNull();
   expect(await screen.findByRole("button", {name: "Resend invitation"})).toBeVisible();

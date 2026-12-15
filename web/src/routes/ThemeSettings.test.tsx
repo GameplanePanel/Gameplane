@@ -67,7 +67,7 @@ describe("ThemeSettingsPage", () => {
     seedPrefs();
     renderWithQuery(<ThemeSettingsPage />);
     await screen.findByRole("heading", { name: "Theme & Appearance" });
-    const themeLink = screen.getByRole("link", { name: /Theme/i });
+    const themeLink = screen.getByRole("link", { name: "Theme" });
     expect(themeLink).toHaveAttribute("href", "/settings/theme");
     expect(themeLink).toHaveAttribute("aria-current", "page");
     // Other entries deep-link the matching admin settings section.
@@ -76,13 +76,17 @@ describe("ThemeSettingsPage", () => {
     expect(navigate).toHaveBeenCalledWith({ to: "/admin", search: { section: "general" } });
   });
 
-  it("shows only the Theme entry to users without config:manage", async () => {
+  it("shows the active Theme entry and catalogue but no privileged settings to a viewer", async () => {
     server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ role: "viewer" }))));
     seedPrefs();
     const { client } = renderWithQuery(<ThemeSettingsPage />);
     await screen.findByRole("heading", { name: "Theme & Appearance" });
     await waitFor(() => expect(client.getQueryData(["me"])).toBeDefined());
-    expect(screen.getByRole("link", { name: /Theme/i })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", {name:"Browse themes"})).toHaveAttribute("href","/settings/theme/catalog");
+    const settings = within(screen.getByRole("navigation", {name:"Settings sections"}));
+    expect(settings.getByRole("link", {name:"Theme"})).toHaveAttribute("aria-current", "page");
+    expect(settings.queryByRole("link", {name:"Theme sources"})).toBeNull();
+    expect(settings.queryByRole("group", {name:"Server"})).toBeNull();
     for (const label of [/General/i, /Authentication/i, /Backup destinations/i, /Module sources/i]) {
       expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
     }

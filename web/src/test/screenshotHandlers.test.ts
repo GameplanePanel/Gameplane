@@ -47,17 +47,16 @@ describe("screenshot dataset fleet adapters", () => {
       { target: { namespace: "default" }, resource: { accessTarget: { name: "test-server-02", uid: "test-server-02-uid" } } },
     ]);
 
-    document.cookie = "e2e_server_schedule_actions=1; path=/";
-    try {
-      const response = await fetch("/schedules?namespace=gameplane-games");
-      expect(response.ok).toBe(true);
-      expect((await response.json()).items).toMatchObject([
-        { metadata: { namespace: "gameplane-games", uid: "daily-schedule", generation: 1, resourceVersion: "1" }, accessTarget: primary },
-        { metadata: { namespace: "gameplane-games", ownerReferences: [{ kind: "GameServer", ...primary }] }, accessTarget: primary, serverManaged: true },
-      ]);
-    } finally {
-      document.cookie = "e2e_server_schedule_actions=; Max-Age=0; path=/";
-    }
+    // MSW's Node interceptor reads the request header. It does not always
+    // forward jsdom's document.cookie to the fetch request.
+    const response = await fetch("/schedules?namespace=gameplane-games", {
+      headers: { cookie: "e2e_server_schedule_actions=1" },
+    });
+    expect(response.ok).toBe(true);
+    expect((await response.json()).items).toMatchObject([
+      { metadata: { namespace: "gameplane-games", uid: "daily-schedule", generation: 1, resourceVersion: "1" }, accessTarget: primary },
+      { metadata: { namespace: "gameplane-games", ownerReferences: [{ kind: "GameServer", ...primary }] }, accessTarget: primary, serverManaged: true },
+    ]);
   });
 
   it("registers inventory discovery, placement and exact server access", async () => {

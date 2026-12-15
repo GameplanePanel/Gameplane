@@ -521,9 +521,10 @@ describe("AdminSettingsPage", () => {
     );
     renderWithQuery(<AdminSettingsPage />);
     await userEvent.click(await screen.findByRole("button", { name: /Mod registries/i }));
-    expect(await screen.findByText(/CurseForge/i)).toBeInTheDocument();
-    expect(screen.getByText(/Steam Workshop/i)).toBeInTheDocument();
-    expect(screen.getByText(/Nexus Mods/i)).toBeInTheDocument();
+    await screen.findByRole("switch", {name:"Share the CurseForge key with game servers"});
+    for (const label of ["CurseForge", "Steam Workshop", "Nexus Mods"]) {
+      expect(screen.getByText(label)).toBeVisible();
+    }
   });
 
   it("shows configured state for mod registry with key set", async () => {

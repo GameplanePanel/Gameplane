@@ -57,9 +57,10 @@ function makeInfo(over: Partial<TelemetryInfo> = {}): TelemetryInfo {
 
 // Serves the config and telemetry info; returns request counters/bodies.
 function setup(cfg: TelemetryCfg, info: TelemetryInfo | "error") {
+  let stored = cfg;
   const seen = { infoGets: 0, puts: [] as unknown[], resets: 0 };
   server.use(
-    http.get("/admin/config", () => HttpResponse.json(makeConfig({ telemetry: cfg }))),
+    http.get("/admin/config", () => HttpResponse.json(makeConfig({ telemetry: stored }))),
     http.get("/admin/telemetry", () => {
       seen.infoGets += 1;
       return info === "error"
@@ -67,7 +68,8 @@ function setup(cfg: TelemetryCfg, info: TelemetryInfo | "error") {
         : HttpResponse.json(info);
     }),
     http.put("/admin/config/telemetry", async ({ request }) => {
-      seen.puts.push(await request.json());
+      stored = await request.json() as TelemetryCfg;
+      seen.puts.push(stored);
       return new HttpResponse(null, { status: 204 });
     }),
   );
@@ -242,7 +244,13 @@ describe("AdminSettings telemetry: destination", () => {
     await open();
     await userEvent.click(await screen.findByRole("switch", { name: "Enable telemetry" }));
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    // The successful PUT invalidates the failed preview query. Verify the
+    // saved state after its second GET, including the persisted switch.
+    await waitFor(() => expect(seen.infoGets).toBeGreaterThan(1));
+    await waitFor(() => {
+      expect(screen.getByText("Saved")).toBeInTheDocument();
+      expect(screen.getByRole("switch",{name:"Disable telemetry"})).toHaveAttribute("aria-checked","true");
+    });
     expect(seen.puts).toEqual([{ sendMetrics: true, extended: false }]);
     expect(screen.queryByText(/^Sending to/)).not.toBeInTheDocument();
     expect(screen.getByText("No install ID while extended metrics are off.")).toBeInTheDocument();
