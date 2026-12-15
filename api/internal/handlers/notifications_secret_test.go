@@ -14,14 +14,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
 )
 
-// sinkSecretRouter is notifTestRouter without the Notifier — the secret
-// endpoints only need the kube client, and skipping notify.New keeps
-// these tests free of the delivery worker.
+// sinkSecretRouter supplies the same notifier as the delivery-test routes,
+// without starting a delivery worker.
 func sinkSecretRouter(t *testing.T, secrets ...runtime.Object) (chi.Router, *kube.Client) {
 	t.Helper()
 	r := chi.NewRouter()
@@ -33,7 +34,7 @@ func sinkSecretRouter(t *testing.T, secrets ...runtime.Object) (chi.Router, *kub
 func putSinkSecret(t *testing.T, h http.Handler, sink string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	b, _ := json.Marshal(body)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/admin/notifications/sinks/"+sink+"/secret", bytes.NewReader(b))
+	req := httptest.NewRequestWithContext(settingsAdminContext(t.Context()), http.MethodPut, "/admin/notifications/sinks/"+sink+"/secret", bytes.NewReader(b))
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	return rr
@@ -140,6 +141,42 @@ func TestSinkSecret_RefusesForeignSecret(t *testing.T) {
 	}
 }
 
+func TestNotificationCredentialOnlyRequiresConfiguredSink(t *testing.T) {
+	store := newTestStore(t)
+	client, k := smtClient()
+	r := chi.NewRouter()
+	MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
+	u := &auth.User{Perms: map[string]map[string]map[string]struct{}{"local": {"*": {
+		"config:notifications:read": {}, "config:notifications:replaceCredential": {},
+	}}}}
+	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), u)))
+	})
+	webhook := map[string]string{"kind": "webhook", "url": "https://new.example"}
+	if got := putSinkSecret(t, h, "alerts", webhook); got.Code != http.StatusConflict || len(client.Actions()) != 0 {
+		t.Fatalf("credential-only caller staged a new sink: %d", got.Code)
+	}
+	u.Perms["local"]["*"]["config:notifications:manage"] = struct{}{}
+	if got := putSinkSecret(t, h, "alerts", webhook); got.Code != http.StatusOK {
+		t.Fatalf("sink editor could not stage an initial credential: %d", got.Code)
+	}
+	delete(u.Perms["local"]["*"], "config:notifications:manage")
+	seedNotifSinks(t, store, `{"sinks":[{"name":"alerts","kind":"webhook","configRef":"gameplane-notify-alerts"}]}`)
+	if got := putSinkSecret(t, h, "alerts", webhook); got.Code != http.StatusOK {
+		t.Fatalf("replacement of managed credential refused: %d", got.Code)
+	}
+	webhook["kind"] = "slack"
+	if got := putSinkSecret(t, h, "alerts", webhook); got.Code != http.StatusConflict {
+		t.Fatalf("credential kind mismatch accepted: %d", got.Code)
+	}
+	webhook["kind"] = "webhook"
+	delete(u.Perms["local"]["*"], "config:notifications:replaceCredential")
+	u.Perms["local"]["*"]["config:notifications:manage"] = struct{}{}
+	if got := putSinkSecret(t, h, "alerts", webhook); got.Code != http.StatusForbidden {
+		t.Fatalf("sink editor without credential permission replaced a secret: %d", got.Code)
+	}
+}
+
 func TestSinkSecret_RejectsExternalReferenceBeforeWriting(t *testing.T) {
 	store := newTestStore(t)
 	seedNotifSinks(t, store, `{"sinks":[{"name":"alerts","kind":"webhook","enabled":true,"configRef":"custom-webhook"}]}`)
@@ -154,7 +191,7 @@ func TestSinkSecret_RejectsExternalReferenceBeforeWriting(t *testing.T) {
 		t.Fatalf("external replacement: %d %s", got.Code, got.Body)
 	}
 	del := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/admin/notifications/sinks/alerts/secret", nil)
+		req := httptest.NewRequestWithContext(settingsAdminContext(t.Context()), http.MethodDelete, "/admin/notifications/sinks/alerts/secret", nil)
 		rr := httptest.NewRecorder()
 		r.ServeHTTP(rr, req)
 		return rr
@@ -192,7 +229,7 @@ func TestSinkSecret_DeleteManagedOnly(t *testing.T) {
 	r, k := sinkSecretRouter(t, managed, userOwned)
 
 	del := func(sink string) int {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/admin/notifications/sinks/"+sink+"/secret", nil)
+		req := httptest.NewRequestWithContext(settingsAdminContext(t.Context()), http.MethodDelete, "/admin/notifications/sinks/"+sink+"/secret", nil)
 		rr := httptest.NewRecorder()
 		r.ServeHTTP(rr, req)
 		return rr.Code
@@ -212,5 +249,130 @@ func TestSinkSecret_DeleteManagedOnly(t *testing.T) {
 	}
 	if code := del("ghost"); code != http.StatusNotFound {
 		t.Fatalf("delete missing: %d, want 404", code)
+	}
+}
+
+func TestSinkSecretRequiresExclusiveManagedReference(t *testing.T) {
+	const sink = "alerts"
+	const name = sinkSecretPrefix + sink
+	const managed = `{"name":"alerts","kind":"webhook","configRef":"gameplane-notify-alerts"}`
+	const alias = `{"name":"other","kind":"webhook","configRef":"gameplane-notify-alerts"}`
+	for _, tc := range []struct {
+		label, sinks, manager string
+	}{
+		{"gitops", managed, ""},
+		{"foreign", managed, "gitops"},
+		{"alias", alias, managedByValue},
+		{"shared", managed + "," + alias, managedByValue},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			store := newTestStore(t)
+			seedNotifSinks(t, store, `{"sinks":[`+tc.sinks+`]}`)
+			secret := notifSinkSecret(name, "https://existing.example")
+			if tc.manager != "" {
+				secret.Labels[ManagedByLabel] = tc.manager
+			}
+			client, k := smtClient(secret)
+			r := chi.NewRouter()
+			MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
+			rec := putSinkSecret(t, r, sink, map[string]string{"kind": "webhook", "url": "https://new.example"})
+			if rec.Code != http.StatusConflict {
+				t.Fatalf("accepted change, status %d: %s", rec.Code, rec.Body)
+			}
+			req := httptest.NewRequestWithContext(settingsAdminContext(t.Context()), http.MethodDelete, "/admin/notifications/sinks/alerts/secret", nil)
+			rec = httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusConflict && rec.Code != http.StatusNotFound {
+				t.Fatalf("accepted cleanup, status %d: %s", rec.Code, rec.Body)
+			}
+			for _, action := range client.Actions() {
+				if action.GetVerb() == "update" || action.GetVerb() == "delete" {
+					t.Fatalf("modified an external or shared Secret: %s", action.GetVerb())
+				}
+			}
+		})
+	}
+}
+
+func TestSinkSecretDoesNotReplaceOrRedirectHiddenSMTPPassword(t *testing.T) {
+	store := newTestStore(t)
+	seedNotifSinks(t, store, `{"sinks":[{"name":"mail","kind":"smtp","configRef":"gameplane-notify-mail"}]}`)
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "gameplane-notify-mail", Namespace: notifNS,
+			Labels: map[string]string{notify.SinkSecretLabel: "true", ManagedByLabel: managedByValue},
+		},
+		Data: map[string][]byte{
+			"host": []byte("mail.example"), "from": []byte("sender@example.org"), "to": []byte("ops@example.org"),
+			"username": []byte("mailer"), "password": []byte("hidden-password"),
+		},
+	}
+	_, k := smtClient(secret)
+	r := chi.NewRouter()
+	MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
+	data := map[string]string{"kind": "smtp", "host": "mail.example", "from": "sender@example.org", "to": "ops@example.org", "username": "mailer"}
+	save := func(want int, password string) {
+		t.Helper()
+		rec := putSinkSecret(t, r, "mail", data)
+		if rec.Code != want || strings.Contains(rec.Body.String(), password) {
+			t.Fatalf("password update status %d, expected %d without secret values", rec.Code, want)
+		}
+		got, err := k.Secrets(notifNS).Get(t.Context(), secret.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, ok := got.StringData["password"]
+		if !ok {
+			value = string(got.Data["password"])
+		}
+		if value != password {
+			t.Fatal("unexpected stored SMTP password")
+		}
+	}
+	save(http.StatusOK, "hidden-password")
+	data["password"] = ""
+	save(http.StatusOK, "hidden-password")
+	// Explicit defaults do not change the endpoint used by notify.SendEmail.
+	data["port"], data["tls"] = "587", "starttls"
+	save(http.StatusOK, "hidden-password")
+	for key, replacement := range map[string]string{"host": "other.example", "port": "25", "tls": "none", "username": "other", "to": "other@example.org"} {
+		old := data[key]
+		data[key] = replacement
+		save(http.StatusConflict, "hidden-password")
+		data[key] = old
+	}
+	data["password"] = configRedactedMarker
+	save(http.StatusUnprocessableEntity, "hidden-password")
+	data["password"], data["host"] = "new-password", "changed.example"
+	save(http.StatusOK, "new-password")
+}
+
+func TestSinkSecretRechecksReferenceAfterSecretLookup(t *testing.T) {
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			store := newTestStore(t)
+			seedNotifSinks(t, store, `{"sinks":[{"name":"alerts","kind":"webhook","configRef":"gameplane-notify-alerts"}]}`)
+			secret := notifSinkSecret("gameplane-notify-alerts", "https://existing.example")
+			secret.Labels[ManagedByLabel] = managedByValue
+			client, k := smtClient(secret)
+			client.PrependReactor("get", "secrets", func(ktesting.Action) (bool, runtime.Object, error) {
+				seedNotifSinks(t, store, `{"sinks":[{"name":"alerts","kind":"webhook","configRef":"external"}]}`)
+				return false, nil, nil
+			})
+			r := chi.NewRouter()
+			MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
+			body := strings.NewReader(`{"kind":"webhook","url":"https://new.example"}`)
+			req := httptest.NewRequestWithContext(settingsAdminContext(t.Context()), method, "/admin/notifications/sinks/alerts/secret", body)
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusConflict {
+				t.Fatalf("sink changed while loading credential, status %d", rec.Code)
+			}
+			for _, action := range client.Actions() {
+				if action.GetVerb() == "update" || action.GetVerb() == "delete" {
+					t.Fatalf("used a stale credential reference for %s", action.GetVerb())
+				}
+			}
+		})
 	}
 }

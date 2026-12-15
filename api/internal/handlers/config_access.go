@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strconv"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -70,13 +71,23 @@ func sectionProjection(u *auth.User, section string, body json.RawMessage) (json
 	if err := json.Unmarshal(doc[group], &rows); err != nil {
 		return nil, err
 	}
+	refs, err := referencesFor(section, raw)
+	if err != nil {
+		return nil, err
+	}
 	for i, row := range rows {
 		_, has := row["configRef"]
 		delete(row, "configRef")
 		row["credentialReferenceConfigured"] = json.RawMessage(strconv.FormatBool(has))
-		if notifications, ok := shape.(*notifCfg); ok {
-			sink := notifications.Sinks[i]
-			row["credentialReferenceManaged"] = json.RawMessage(strconv.FormatBool(sink.ConfigRef == sinkSecretPrefix+sink.Name))
+		var key string
+		switch c := shape.(type) {
+		case *notifCfg:
+			key = c.Sinks[i].Name
+		case *modRegistriesCfg:
+			key = c.Registries[i].Provider
+		}
+		if key != "" {
+			row["credentialReferenceManaged"] = json.RawMessage(strconv.FormatBool(refs.managed(section, key)))
 		}
 	}
 	doc[group], err = json.Marshal(rows)
@@ -92,6 +103,32 @@ type invalidSection struct{ error }
 
 func (e invalidSection) Unwrap() error { return e.error }
 
+// Credential decisions read map keys exactly. encoding/json also accepts
+// case-insensitive aliases when decoding a struct, so reject any spelling
+// that the permission check and the typed validator could read differently.
+func credentialFieldsValid(section string, row map[string]json.RawMessage) bool {
+	if row == nil {
+		return false
+	}
+	for key := range row {
+		switch key {
+		case "configRef", "credentialReferenceConfigured", "credentialReferenceManaged":
+			continue
+		case "provider":
+			if section != "modRegistries" {
+				return false
+			}
+		case "name", "kind", "enabled", "events", "language":
+			if section != "notifications" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Preserve a hidden reference when saving a projected row. A caller can
 // explicitly clear the reference with configRef:"" or delete the row.
 func reconcileSectionCredentials(u *auth.User, section string, old, body []byte) ([]byte, error) {
@@ -99,22 +136,16 @@ func reconcileSectionCredentials(u *auth.User, section string, old, body []byte)
 	if section == "modRegistries" {
 		group, id = "registries", "provider"
 	}
-	type credentialRow struct{ Ref, Kind string }
-	previous := map[string]credentialRow{}
-	var stored map[string][]map[string]json.RawMessage
-	if len(old) > 0 {
-		if err := json.Unmarshal(old, &stored); err != nil {
-			return nil, err
-		}
-	}
 	read := func(row map[string]json.RawMessage, key string) string {
 		var value string
 		_ = json.Unmarshal(row[key], &value)
 		return value
 	}
-	for _, row := range stored[group] {
-		previous[read(row, id)] = credentialRow{read(row, "configRef"), read(row, "kind")}
+	refs, err := referencesFor(section, old)
+	if err != nil {
+		return nil, err
 	}
+	previous := maps.Clone(refs.byName)
 	var doc map[string][]map[string]json.RawMessage
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return nil, err
@@ -123,56 +154,60 @@ func reconcileSectionCredentials(u *auth.User, section string, old, body []byte)
 		return nil, fmt.Errorf("expected %s array", group)
 	}
 	for _, row := range doc[group] {
+		if !credentialFieldsValid(section, row) {
+			return nil, errors.New("invalid credential settings fields")
+		}
 		key := read(row, id)
-		prior := previous[key]
+		prior, existed := previous[key]
 		delete(previous, key)
 		if configured, ok := row["credentialReferenceConfigured"]; ok {
 			var value *bool
-			if err := json.Unmarshal(configured, &value); err != nil || value == nil || *value != (prior.Ref != "") {
+			if err := json.Unmarshal(configured, &value); err != nil || value == nil || *value != (prior.explicit != "") {
 				return nil, errors.New("credential reference changed since this settings view")
 			}
-			if managed, ok := row["credentialReferenceManaged"]; ok && section == "notifications" {
-				if err := json.Unmarshal(managed, &value); err != nil || value == nil || *value != (prior.Ref == sinkSecretPrefix+key) {
+			if managed, ok := row["credentialReferenceManaged"]; ok {
+				if err := json.Unmarshal(managed, &value); err != nil || value == nil || *value != refs.managed(section, key) {
 					return nil, errors.New("credential reference changed since this settings view")
 				}
 				delete(row, "credentialReferenceManaged")
 			}
 			delete(row, "credentialReferenceConfigured")
-			if _, specified := row["configRef"]; !specified && prior.Ref != "" {
-				row["configRef"], _ = json.Marshal(prior.Ref)
+			if _, specified := row["configRef"]; !specified && prior.explicit != "" {
+				row["configRef"], _ = json.Marshal(prior.explicit)
 			}
 		}
 		ref := read(row, "configRef")
-		if ref == prior.Ref && (ref == "" || prior.Kind == read(row, "kind")) {
+		if ref == prior.explicit && (existed || section == "notifications") && (ref == "" || prior.kind == read(row, "kind")) {
 			continue
 		}
-		if ref != "" {
+		if ref != "" || section == registry.ConfigSectionModRegistries {
 			if !rbac.SectionAllowed(u, section, "replaceCredential") {
 				return nil, errSectionCredential
 			}
 			// Only full panel configuration editors can select a manually
 			// provisioned reference. Delegated replacement targets the managed
 			// secret for this exact provider or sink.
-			expected := sinkSecretPrefix + key
-			if section == "modRegistries" {
-				expected = registry.DefaultKeySecretName(key)
-			}
-			if ref != prior.Ref && ref != expected && !u.Can("config:manage", false, "", "") {
+			expected := credentialName(section, key)
+			external := (prior.explicit != "" || refs.uses[expected] != 0) && !refs.managed(section, key)
+			if (external || effectiveReference(section, key, ref) != expected) && !u.Can("config:manage", false, "", "") {
 				return nil, errSectionCredential
 			}
-		} else if prior.Ref != "" && !rbac.SectionAllowed(u, section, "removeCredential") {
+			if ref == "" && prior.explicit != "" && !rbac.SectionAllowed(u, section, "removeCredential") {
+				return nil, errSectionCredential
+			}
+		} else if prior.explicit != "" && !rbac.SectionAllowed(u, section, "removeCredential") {
 			return nil, errSectionCredential
 		}
 	}
 	for _, row := range previous {
-		if row.Ref != "" && !rbac.SectionAllowed(u, section, "removeCredential") {
+		if row.ref != "" && !rbac.SectionAllowed(u, section, "removeCredential") {
 			return nil, errSectionCredential
 		}
 	}
 	return json.Marshal(doc)
 }
 
-func (h *configHandler) saveCredentialSection(ctx context.Context, u *auth.User, section string, body []byte) (json.RawMessage, error) {
+func (h *configHandler) saveCredentialSection(ctx context.Context, u *auth.User, section string, body []byte, review *credentialReview) (json.RawMessage, error) {
 	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
 		return nil, err
@@ -193,6 +228,12 @@ func (h *configHandler) saveCredentialSection(ctx context.Context, u *auth.User,
 	canon, err := h.validators[section](prepared)
 	if err != nil {
 		return nil, invalidSection{err}
+	}
+	review.compare(string(old))
+	if section == registry.ConfigSectionModRegistries {
+		if err := protectRegistryBindings(ctx, tx, old, canon); err != nil {
+			return nil, err
+		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO config(key,value,updated_at) VALUES(?,?,?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, section, string(canon), db.NowTimestamp())

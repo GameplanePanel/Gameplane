@@ -54,7 +54,7 @@ func MountConfig(r chi.Router, store *db.Store, auditor *audit.Auditor, helmOIDC
 // setting, which the "telemetry" section's save hook needs to refuse a save
 // when the operator disabled telemetry and to schedule the first report.
 // MountConfig passes the zero value (no destination restriction, 24h).
-func MountConfigWithTelemetry(r chi.Router, store *db.Store, auditor *audit.Auditor, helmOIDCPresent bool, gameDataStorageClass string, helmPolicy *auth.ProviderPolicy, tel TelemetrySettings) {
+func MountConfigWithTelemetry(r chi.Router, store *db.Store, auditor *audit.Auditor, helmOIDCPresent bool, gameDataStorageClass string, helmPolicy *auth.ProviderPolicy, tel TelemetrySettings, credentialsNS ...string) {
 	h := &configHandler{
 		db:                   store,
 		auditor:              auditor,
@@ -62,6 +62,9 @@ func MountConfigWithTelemetry(r chi.Router, store *db.Store, auditor *audit.Audi
 		gameDataStorageClass: gameDataStorageClass,
 		helmPolicy:           helmPolicy,
 		telemetry:            tel,
+	}
+	if len(credentialsNS) == 1 {
+		h.credentialsNS = credentialsNS[0]
 	}
 	r.Route("/admin/config", func(r chi.Router) {
 		r.Get("/", h.getAll)
@@ -72,6 +75,7 @@ func MountConfigWithTelemetry(r chi.Router, store *db.Store, auditor *audit.Audi
 
 type configHandler struct {
 	db                   *db.Store
+	credentialsNS        string
 	auditor              *audit.Auditor
 	validators           map[string]func([]byte) (json.RawMessage, error)
 	gameDataStorageClass string
@@ -145,8 +149,10 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.empty_body", nil))
 		return
 	}
+	var review credentialReview
 	if section == "notifications" || section == "modRegistries" {
-		canon, err := h.saveCredentialSection(req.Context(), u, section, body)
+		review = h.cleanupReview(req.Context(), section, body)
+		canon, err := h.saveCredentialSection(req.Context(), u, section, body, &review)
 		var m *httperr.Message
 		var invalid invalidSection
 		switch {
@@ -164,7 +170,7 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 				httperr.Write(w, req, err)
 				return
 			}
-			writeJSON(w, map[string]any{"section": section, "value": value})
+			review.response(w, section, value)
 		}
 		return
 	}
@@ -190,8 +196,9 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 	if section == "auth" {
 		auditEvents = h.detectAuthAuditEvents(req.Context(), canon)
-		if err := h.saveAuth(req.Context(), canon); err != nil {
-			if errors.Is(err, db.ErrLastPrimaryAdmin) || errors.Is(err, db.ErrLastUsableManager) {
+		review = h.cleanupReview(req.Context(), section, canon)
+		if err := h.saveAuth(req.Context(), canon, &review); err != nil {
+			if errors.Is(err, db.ErrLastPrimaryAdmin) || errors.Is(err, db.ErrLastUsableManager) || errors.Is(err, errAuthRecipient) {
 				httperr.WriteCode(w, req, http.StatusConflict, err)
 				return
 			}
@@ -233,7 +240,7 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 		_ = h.auditor.WriteSync(req.Context(), http.MethodPut, "/admin/config/auth", evt.role, reason, http.StatusOK)
 	}
 
-	writeJSON(w, map[string]any{"section": section, "value": canon})
+	review.response(w, section, canon)
 }
 
 // saveTelemetry persists the validated telemetry section through
@@ -480,7 +487,11 @@ func formatGroupsForAudit(groups *[]string) string {
 // user-management transaction, the one role deletion uses for its "named by
 // an SSO rule" check (roles.go del). A role deleted between the check and the
 // write would otherwise leave a saved rule that refuses its users at sign-in.
-func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage) error {
+func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage, review *credentialReview) error {
+	staged, err := h.stagedAuthCredentials(ctx, canon)
+	if err != nil {
+		return err
+	}
 	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("begin auth config save: %w", err)
@@ -490,6 +501,14 @@ func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage) err
 	// fallback names an existing role is checked against the database here,
 	// after the pure validator (research R-5).
 	if err := h.checkAuthRoles(ctx, tx, canon); err != nil {
+		return err
+	}
+	old, _, err := db.ConfigValueTx(ctx, tx, "auth")
+	if err != nil {
+		return err
+	}
+	review.compare(old)
+	if err := protectAuthBindings(ctx, tx, []byte(old), canon, staged); err != nil {
 		return err
 	}
 	before, err := h.db.ManagementState(ctx, tx)

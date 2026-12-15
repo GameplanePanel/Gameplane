@@ -523,7 +523,7 @@ func main() {
 		handlers.MountTemplateReview(p, store, auditor)
 		handlers.MountAudit(p, auditor)
 		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
-		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings)
+		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings, credentialsNS)
 		handlers.MountTelemetry(p, store, telemetrySettings)
 		handlers.MountSecuritySettings(p, reg, auditor)
 		handlers.MountDNS(p, reg)

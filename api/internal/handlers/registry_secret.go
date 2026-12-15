@@ -39,21 +39,18 @@ type registrySecretHandler struct {
 	startupKey bool
 }
 
-// secretName validates provider against the closed set of keyed
-// providers and returns the conventional Secret name for it. Unknown
-// providers 400 rather than silently creating a Secret nothing will ever
-// read.
-func (h registrySecretHandler) secretName(w http.ResponseWriter, provider string) (string, bool) {
+// Reject unknown providers before constructing a Secret name.
+func validKeyedRegistry(w http.ResponseWriter, provider string) bool {
 	if !registry.KeyedProviders[provider] {
 		http.Error(w, "unknown mod-registry provider (must be one of curseforge|steam|nexus)", http.StatusBadRequest)
-		return "", false
+		return false
 	}
-	return registry.DefaultKeySecretName(provider), true
+	return true
 }
 
 func (h registrySecretHandler) put(w http.ResponseWriter, req *http.Request) {
-	secretName, ok := h.secretName(w, chi.URLParam(req, "provider"))
-	if !ok {
+	provider := chi.URLParam(req, "provider")
+	if !validKeyedRegistry(w, provider) {
 		return
 	}
 	var body struct {
@@ -63,34 +60,20 @@ func (h registrySecretHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
-	if body.APIKey == "" {
+	if body.APIKey == "" || body.APIKey == configRedactedMarker {
 		httperr.WriteMessage(w, req, messages.New("server.registry.api_key_required", nil))
 		return
 	}
 	data := map[string]string{"apiKey": body.APIKey}
-	if err := upsertLabelledSecret(req.Context(), h.k, h.ns, secretName, registry.RegistryKeySecretLabel, data); err != nil {
-		if errors.Is(err, errNotManagedSecret) {
-			httperr.WriteCode(w, req, http.StatusConflict, err)
-			return
-		}
-		httperr.Write(w, req, err)
-		return
-	}
-	// Never echo the value back — just the ref + key list, same contract
-	// as the auth-provider secret endpoint.
-	writeJSON(w, map[string]any{"name": secretName, "keys": []string{"apiKey"}})
+	credentialEndpoint{k: h.k, ns: h.ns, section: "modRegistries", key: provider}.mutate(w, req, data)
 }
 
 func (h registrySecretHandler) del(w http.ResponseWriter, req *http.Request) {
-	secretName, ok := h.secretName(w, chi.URLParam(req, "provider"))
-	if !ok {
+	provider := chi.URLParam(req, "provider")
+	if !validKeyedRegistry(w, provider) {
 		return
 	}
-	if err := deleteManagedSecret(req.Context(), h.k, h.ns, secretName, registry.RegistryKeySecretLabel); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	credentialEndpoint{k: h.k, ns: h.ns, section: "modRegistries", key: provider}.mutate(w, req, nil)
 }
 
 // curseforgeShareAnnotation on the managed CurseForge key Secret turns on
@@ -151,7 +134,7 @@ func curseforgeShareState(ctx context.Context, k *kube.Client, ns string) (share
 		return false, false
 	}
 	sec, err := store.Get(ctx, registry.DefaultKeySecretName("curseforge"), metav1.GetOptions{})
-	if err != nil || sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
+	if err != nil || sec.DeletionTimestamp != nil || sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
 		return false, false
 	}
 	return sec.Annotations[curseforgeShareAnnotation] == "true", true
@@ -179,10 +162,17 @@ func (h registrySecretHandler) putShare(w http.ResponseWriter, req *http.Request
 		if err != nil {
 			return err
 		}
-		if sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
+		if sec.DeletionTimestamp != nil || sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
 			return errNoManagedKey
 		}
 		if want {
+			// Sharing is a provider policy edit with its own route permission.
+			// Allow disabling stale sharing after a reference change, but never
+			// start sharing a different provider's key.
+			target := credentialEndpoint{section: registry.ConfigSectionModRegistries, key: "curseforge"}
+			if err := target.verifyProvider(req, false, true, nil); err != nil {
+				return err
+			}
 			if sec.Annotations == nil {
 				sec.Annotations = map[string]string{}
 			}
@@ -196,6 +186,8 @@ func (h registrySecretHandler) putShare(w http.ResponseWriter, req *http.Request
 	switch {
 	case err == nil:
 		writeJSON(w, shareView{Share: want, ManagedKey: true, KeySource: h.keySourceFor(true)})
+	case errors.Is(err, errCredentialReference), errors.Is(err, errSectionCredential):
+		writeCredentialError(w, req, err)
 	case errors.Is(err, errNoManagedKey) || apierrors.IsNotFound(err):
 		if !want {
 			writeJSON(w, shareView{KeySource: h.keySourceFor(false)})

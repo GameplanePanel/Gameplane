@@ -45,19 +45,27 @@ func (n *Notifier) loadSinks(ctx context.Context) ([]Sink, error) {
 	return c.Sinks, nil
 }
 
-// CanManageSinkSecret checks the persisted reference before a write or
-// removal. A newly staged sink has no row yet, and cleanup runs after deletion.
-func (n *Notifier) CanManageSinkSecret(ctx context.Context, name, managedRef string) (bool, error) {
+// CanManageSinkSecret checks the persisted sink, including aliases of its
+// managed name. Only a sink editor can stage a new sink or clean up a deleted one.
+func (n *Notifier) CanManageSinkSecret(ctx context.Context, name, managedRef, kind string, editor, unusedOnly bool) (bool, error) {
 	sinks, err := n.loadSinks(ctx)
 	if err != nil {
 		return false, fmt.Errorf("check sink credential reference: %w", err)
 	}
+	var found bool
 	for _, s := range sinks {
-		if s.Name == name && s.ConfigRef != managedRef {
+		if s.Name != name {
+			if s.ConfigRef == managedRef {
+				return false, nil
+			}
+			continue
+		}
+		if found || unusedOnly || s.ConfigRef != managedRef || kind != "" && s.Kind != kind {
 			return false, nil
 		}
+		found = true
 	}
-	return true, nil
+	return found || editor, nil
 }
 
 // sinkMatches reports whether an event of type t should go to s: disabled

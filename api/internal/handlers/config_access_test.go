@@ -84,6 +84,20 @@ func TestSectionSettingsProjectionAndWrite(t *testing.T) {
 	if got := request(write, "PUT", path, `{"sinks":[{"name":"alerts","kind":"smtp","configRef":"gameplane-notify-alerts"}]}`); got.Code != 403 {
 		t.Fatalf("changed bound kind: %d", got.Code)
 	}
+	for _, row := range []string{
+		`{"name":"alerts","kind":"slack","credentialReferenceConfigured":true,"configref":"other"}`,
+		`{"name":"alerts","kind":"slack","credentialReferenceConfigured":true,"kiNd":"smtp","ConfigRef":"other"}`,
+		`{"name":"alerts","namE":"other","kind":"slack","configRef":"gameplane-notify-alerts"}`,
+	} {
+		got := request(write, "PUT", path, `{"sinks":[`+row+`]}`)
+		if got.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("noncanonical credential keys returned %d: %s", got.Code, got.Body)
+		}
+	}
+	if got := request([]string{"config:modRegistries:read", "config:modRegistries:manage"}, "PUT", "/admin/config/modRegistries",
+		`{"registries":[{"provider":"steam","configref":"private-key"}]}`); got.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("registry credential alias accepted: %d %s", got.Code, got.Body)
+	}
 	if got := request(append(write, "config:notifications:removeCredential"), "PUT", path, `{"sinks":[]}`); got.Code != 200 {
 		t.Fatalf("remove: %d %s", got.Code, got.Body)
 	}
@@ -97,7 +111,31 @@ func TestSectionSettingsProjectionAndWrite(t *testing.T) {
 	if got := request(write, "PUT", path, strings.Replace(projected, `"credentialReferenceManaged":true`, `"credentialReferenceManaged":false`, 1)); got.Code != 200 {
 		t.Fatalf("external reference round trip %d %s", got.Code, got.Body)
 	}
+	if got := request(replace, "PUT", path, initial); got.Code != http.StatusForbidden {
+		t.Fatalf("external sink was rebound to a managed name: %d %s", got.Code, got.Body)
+	}
 	if raw, ok, err := store.ConfigValue(t.Context(), "notifications"); err != nil || !ok || !strings.Contains(raw, "custom-webhook") || strings.Contains(raw, "credentialReference") {
 		t.Fatalf("external reference changed: %s, %v", raw, err)
+	}
+	const alias = `{"name":"other","kind":"slack","configRef":"gameplane-notify-alerts"}`
+	const shared = `{"sinks":[` + alias + `,{"name":"alerts","kind":"slack","configRef":"gameplane-notify-alerts"}]}`
+	seedNotifSinks(t, store, `{"sinks":[`+alias+`]}`)
+	if got := request(replace, "PUT", path, shared); got.Code != http.StatusForbidden {
+		t.Fatalf("claimed a managed name already used by another sink: %d %s", got.Code, got.Body)
+	}
+	seedNotifSinks(t, store, shared)
+	got = request(write, "GET", "/admin/config", "")
+	if got.Code != http.StatusOK || strings.Count(got.Body.String(), `"credentialReferenceManaged":false`) != 2 || strings.Contains(got.Body.String(), "gameplane-notify-alerts") {
+		t.Fatalf("shared reference projected as an exclusive credential: %d %s", got.Code, got.Body)
+	}
+	const sharedProjected = `{"sinks":[
+		{"name":"alerts","kind":"slack","credentialReferenceConfigured":true,"credentialReferenceManaged":false},
+		{"name":"other","kind":"slack","credentialReferenceConfigured":true,"credentialReferenceManaged":false}
+	]}`
+	if got := request(write, "PUT", path, sharedProjected); got.Code != http.StatusOK {
+		t.Fatalf("shared reference round trip: %d %s", got.Code, got.Body)
+	}
+	if got := request(replace, "PUT", path, strings.Replace(sharedProjected, "slack", "smtp", 1)); got.Code != http.StatusForbidden {
+		t.Fatalf("changed kind of a shared credential: %d %s", got.Code, got.Body)
 	}
 }

@@ -154,16 +154,24 @@ func sendSMTP(ctx context.Context, secret map[string][]byte, e Event) error {
 	return SendEmail(ctx, secret, subject, body)
 }
 
+// SMTPTransport fills in the defaults shared by delivery and credential edits.
+func SMTPTransport(port, mode string) (string, string) {
+	if port == "" {
+		port = "587"
+	}
+	if mode == "" {
+		mode = "starttls"
+	}
+	return port, mode
+}
+
 // SendEmail delivers a plain-text message through the configured SMTP transport.
 func SendEmail(ctx context.Context, secret map[string][]byte, subject, body string) error {
 	host := string(secret["host"])
 	if host == "" {
 		return fmt.Errorf(`secret has no "host" key: %w`, errPermanent)
 	}
-	port := string(secret["port"])
-	if port == "" {
-		port = "587"
-	}
+	port, mode := SMTPTransport(string(secret["port"]), string(secret["tls"]))
 	from := strings.TrimSpace(string(secret["from"]))
 	if from == "" {
 		return fmt.Errorf(`secret has no "from" key: %w`, errPermanent)
@@ -177,11 +185,6 @@ func SendEmail(ctx context.Context, secret map[string][]byte, subject, body stri
 	if len(rcpts) == 0 {
 		return fmt.Errorf(`secret has no "to" recipients: %w`, errPermanent)
 	}
-	mode := string(secret["tls"])
-	if mode == "" {
-		mode = "starttls"
-	}
-
 	conn, err := netguard.Dialer(10*time.Second, netguard.IsAllowed).DialContext(ctx, "tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		if errors.Is(err, netguard.ErrBlockedAddr) {
@@ -207,34 +210,36 @@ func SendEmail(ctx context.Context, secret map[string][]byte, subject, body stri
 		}
 	}
 	user, pass := string(secret["username"]), string(secret["password"])
+	// The worker logs delivery failures. Once credentials have been sent,
+	// keep the server's replies (and any echoed password) out of errors.
 	if user != "" && pass != "" {
 		if err := c.Auth(smtp.PlainAuth("", user, pass, host)); err != nil {
-			return fmt.Errorf("smtp auth: %w: %w", err, errPermanent)
+			return fmt.Errorf("smtp auth: %w", errPermanent)
 		}
 	}
 	if err := c.Mail(from); err != nil {
-		return fmt.Errorf("smtp mail from: %w", err)
+		return errors.New("smtp sender rejected")
 	}
 	for _, r := range rcpts {
 		if err := c.Rcpt(r); err != nil {
-			return fmt.Errorf("smtp rcpt %s: %w", r, err)
+			return errors.New("smtp recipient rejected")
 		}
 	}
 	w, err := c.Data()
 	if err != nil {
-		return fmt.Errorf("smtp data: %w", err)
+		return errors.New("smtp data rejected")
 	}
 	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s",
 		sanitizeHeader(from), sanitizeHeader(strings.Join(rcpts, ", ")), sanitizeHeader(subject),
 		time.Now().UTC().Format(time.RFC1123Z), body)
 	if _, err := io.WriteString(w, msg); err != nil {
-		return fmt.Errorf("smtp write body: %w", err)
+		return errors.New("smtp could not write message body")
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("smtp close body: %w", err)
+		return errors.New("smtp could not finish message body")
 	}
 	if err := c.Quit(); err != nil {
-		return fmt.Errorf("smtp quit: %w", err)
+		return errors.New("smtp quit failed")
 	}
 	return nil
 }

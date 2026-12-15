@@ -19,9 +19,11 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
-func providerSecretRouter(secrets ...runtime.Object) (chi.Router, *kube.Client) {
+func providerSecretRouter(t *testing.T, secrets ...runtime.Object) (chi.Router, *kube.Client) {
+	t.Helper()
 	r := chi.NewRouter()
 	k := &kube.Client{Typed: kubefake.NewClientset(secrets...)}
+	r.Use(settingsAdminFixture, credentialRuntimeFixture(newTestStore(t), k))
 	MountAuthProviderSecrets(r, k, notifNS)
 	return r, k
 }
@@ -36,7 +38,7 @@ func putProviderSecret(t *testing.T, h http.Handler, name string, body any) *htt
 }
 
 func TestProviderSecret_Create(t *testing.T) {
-	r, k := providerSecretRouter()
+	r, k := providerSecretRouter(t)
 	rr := putProviderSecret(t, r, "corp", map[string]string{"clientSecret": "s3cret"})
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s", rr.Code, rr.Body)
@@ -57,7 +59,7 @@ func TestProviderSecret_Create(t *testing.T) {
 }
 
 func TestProviderSecret_Validation(t *testing.T) {
-	r, _ := providerSecretRouter()
+	r, _ := providerSecretRouter(t)
 	cases := []struct {
 		name     string
 		provider string
@@ -87,7 +89,7 @@ func TestProviderSecret_RefusesForeignAndDeletesManagedOnly(t *testing.T) {
 			Labels: map[string]string{auth.ProviderSecretLabel: "true"},
 		},
 	}
-	r, k := providerSecretRouter(foreign, userOwned)
+	r, k := providerSecretRouter(t, foreign, userOwned)
 
 	// Upsert onto an unlabelled same-named Secret is refused.
 	if rr := putProviderSecret(t, r, "corp", map[string]string{"clientSecret": "x"}); rr.Code != http.StatusConflict {

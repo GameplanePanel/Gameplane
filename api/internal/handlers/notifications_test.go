@@ -119,6 +119,15 @@ func TestNotificationTestSendFailureIs502(t *testing.T) {
 	}
 }
 
+func TestNotificationTestSendHidesCredentials(t *testing.T) {
+	store := newTestStore(t)
+	seedNotifSinks(t, store, `{"sinks":[{"name":"hook","kind":"webhook","configRef":"private-reference"}]}`)
+	rr := doNotifTest(t, notifTestRouter(store), "hook", "10.10.0.6")
+	if rr.Code != http.StatusBadGateway || strings.Contains(rr.Body.String(), "private-reference") || strings.Contains(rr.Body.String(), notifNS) {
+		t.Fatalf("failed delivery disclosed the reference, status %d: %s", rr.Code, rr.Body)
+	}
+}
+
 func TestNotificationTestSendRateLimited(t *testing.T) {
 	store := newTestStore(t)
 	seedNotifSinks(t, store, `{"sinks":[]}`)

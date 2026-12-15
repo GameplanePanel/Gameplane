@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/netguard"
 )
 
 // authProviderPrefix mirrors the registry's default configRef naming
@@ -33,56 +33,53 @@ type authProviderSecretHandler struct {
 	ns string
 }
 
-func (h authProviderSecretHandler) secretName(w http.ResponseWriter, name string) (string, bool) {
+func validManagedProvider(w http.ResponseWriter, name string) bool {
 	if !dnsLabelRE.MatchString(name) || name == auth.HelmProviderName {
 		http.Error(w, "provider name must be a lowercase DNS label (and not the reserved \"helm\")", http.StatusUnprocessableEntity)
-		return "", false
+		return false
 	}
 	secretName := authProviderPrefix + name
 	if len(secretName) > 63 {
 		http.Error(w, fmt.Sprintf("provider name too long: %q must fit a DNS label with the %q prefix", name, authProviderPrefix), http.StatusUnprocessableEntity)
-		return "", false
+		return false
 	}
-	return secretName, true
+	return true
 }
 
 func (h authProviderSecretHandler) put(w http.ResponseWriter, req *http.Request) {
-	secretName, ok := h.secretName(w, chi.URLParam(req, "name"))
-	if !ok {
+	name := chi.URLParam(req, "name")
+	if !validManagedProvider(w, name) {
 		return
 	}
 	var body struct {
 		ClientSecret string `json:"clientSecret"`
+		Kind         string `json:"kind"`
+		Issuer       string `json:"issuer"`
+		ClientID     string `json:"clientID"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
-	if body.ClientSecret == "" {
+	if body.ClientSecret == "" || body.ClientSecret == configRedactedMarker {
 		httperr.WriteMessage(w, req, messages.New("server.auth_providers.client_secret_required", nil))
 		return
 	}
 	data := map[string]string{"clientSecret": body.ClientSecret}
-	if err := upsertLabelledSecret(req.Context(), h.k, h.ns, secretName, auth.ProviderSecretLabel, data); err != nil {
-		if errors.Is(err, errNotManagedSecret) {
-			httperr.WriteCode(w, req, http.StatusConflict, err)
+	if body.Kind != "" || body.Issuer != "" || body.ClientID != "" {
+		if !validAuthKinds[body.Kind] || body.Kind == "local" || netguard.RequireHTTPS(body.Issuer) != nil || body.ClientID == "" {
+			http.Error(w, "supply a non-local provider kind, HTTPS issuer and client ID", http.StatusUnprocessableEntity)
 			return
 		}
-		httperr.Write(w, req, err)
-		return
+		data[auth.ProviderRecipientKey] = auth.ProviderRecipientSHA256(body.Kind, body.Issuer, body.ClientID)
 	}
-	// Never echo the value — just the ref the config row should carry.
-	writeJSON(w, map[string]any{"name": secretName, "keys": []string{"clientSecret"}})
+	credentialEndpoint{k: h.k, ns: h.ns, section: "auth", key: name}.mutate(w, req, data)
 }
 
 func (h authProviderSecretHandler) del(w http.ResponseWriter, req *http.Request) {
-	secretName, ok := h.secretName(w, chi.URLParam(req, "name"))
-	if !ok {
+	name := chi.URLParam(req, "name")
+	if !validManagedProvider(w, name) {
 		return
 	}
-	if err := deleteManagedSecret(req.Context(), h.k, h.ns, secretName, auth.ProviderSecretLabel); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	credentialEndpoint{k: h.k, ns: h.ns, section: "auth", key: name}.mutate(w, req, nil)
 }

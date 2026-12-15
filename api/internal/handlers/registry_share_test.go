@@ -24,6 +24,7 @@ func shareRouter(t *testing.T, secret *corev1.Secret) (http.Handler, *kube.Clien
 		}
 	}
 	r := chi.NewRouter()
+	r.Use(settingsAdminFixture, credentialRuntimeFixture(newTestStore(t), k))
 	MountRegistryShare(r, k, "gameplane-system")
 	return r, k
 }
