@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -100,6 +102,9 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 		`{"username":"invited"}`,
 		`{"username":"invited","role":""}`,
 		`{"username":"invited","role":"viewer","role":"@assigned-servers-only"}`,
+		`{"username":"invited","role":"viewer","email":"Player <player@example.com>"}`,
+		`{"username":"invited","role":"viewer","email":"one@example.com,two@example.com"}`,
+		`{"username":"invited","role":"viewer","email":"player@example.com\r\n"}`,
 	} {
 		for _, preview := range []bool{true, false} {
 			w := call(preview, invitationRequest{Account: json.RawMessage(raw), Targets: body.Targets})
@@ -246,6 +251,7 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 	count(members, 3)
 	count("SELECT COUNT(*) FROM users WHERE username='linked-player' AND role='operator'", 1)
 	count("SELECT COUNT(*) FROM server_access_member_roles WHERE server_uid='uid-three' AND role_id='viewer'", 1)
+	checkInvitationTargetLimit(t, call, count, target)
 	leadID := seedUser(t, store, "bulk-inviter-without-lookup", assignedServersOnly, "")
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
 		VALUES (?,'cluster-uid','ns-uid','uid-one',?,?,?,'[{"action":"server.view"},{"action":"members.view"},{"action":"members.invite"}]')`,
@@ -260,4 +266,61 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 			}
 		}
 	}
+}
+
+func checkInvitationTargetLimit(t *testing.T, call func(bool, invitationRequest) *httptest.ResponseRecorder, count func(string, int), target invitationTarget) {
+	t.Helper()
+	const users = "SELECT COUNT(*) FROM users WHERE username='bulk-targets'"
+	const members = `SELECT COUNT(*) FROM server_access_memberships m JOIN users u ON u.id=m.user_id WHERE u.username='bulk-targets'`
+	body := invitationRequest{Account: json.RawMessage(`{"username":"bulk-targets","role":"@assigned-servers-only"}`)}
+	targets := make([]invitationTarget, 65)
+	for i := range targets {
+		entry := target
+		entry.Name = "selected-" + strconv.Itoa(i)
+		entry.UID = "uid-" + entry.Name
+		targets[i] = entry
+	}
+	unqualified := target
+	unqualified.UID = ""
+	for _, invalid := range [][]invitationTarget{nil, targets, {target, target}, {unqualified}} {
+		body.Targets = invalid
+		for _, preview := range []bool{true, false} {
+			if w := call(preview, body); w.Code != http.StatusBadRequest {
+				t.Fatalf("invalid selection of %d targets: %d %s", len(invalid), w.Code, w.Body)
+			}
+		}
+		count(users, 0)
+	}
+	body.Targets = targets[:64]
+	w := call(true, body)
+	var response struct {
+		Preview string
+		Targets []invitationImpact
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Preview == "" || len(response.Targets) != 64 {
+		t.Fatalf("incomplete preview at the target limit: HTTP %d, %d targets", w.Code, len(response.Targets))
+	}
+	for i, impact := range response.Targets {
+		if impact.UID != body.Targets[i].UID || !slices.ContainsFunc(impact.Decisions, func(change access.Change) bool {
+			return change.After.Request.Action == "server.view" && change.Before.Status == access.Denied && change.After.Status == access.Permitted
+		}) {
+			t.Fatalf("preview omitted the reviewed server.view grant for %s", body.Targets[i].UID)
+		}
+	}
+	count(users, 0)
+	body.Preview = response.Preview
+	// Even a valid receipt must not carry over to another selection.
+	body.Targets = targets[1:]
+	if w := call(false, body); w.Code != http.StatusConflict {
+		t.Fatalf("replaced reviewed server: HTTP %d", w.Code)
+	}
+	count(users, 0)
+	body.Targets = targets[:64]
+	if w := call(false, body); w.Code != http.StatusOK {
+		t.Fatalf("save at the target limit: %d %s", w.Code, w.Body)
+	}
+	count(users, 1)
+	count(members, 64)
+	count(members+" AND m.server_uid='uid-selected-64'", 0)
+	count(members+" AND m.server_uid='uid-selected-0'", 1)
 }

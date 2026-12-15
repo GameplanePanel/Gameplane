@@ -87,6 +87,9 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 		json.RawMessage(`{"role":"admin"}`),
 		json.RawMessage(`{"role":"viewer","role":"@assigned-servers-only"}`),
 		json.RawMessage(`{"role":"admin","Role":"@assigned-servers-only"}`),
+		json.RawMessage(`{"role":"@assigned-servers-only","email":"Player <player@example.com>"}`),
+		json.RawMessage(`{"role":"@assigned-servers-only","email":"one@example.com,two@example.com"}`),
+		json.RawMessage(`{"role":"@assigned-servers-only","email":"player@example.com\r\n"}`),
 	} {
 		body["newAccount"] = invalid
 		call(r, path+"/preview", target.UID, body, http.StatusBadRequest)

@@ -158,6 +158,9 @@ func TestAccountPatchRejectsAmbiguousChangesBeforeMutation(t *testing.T) {
 		`{"roleSource":"manual","roleSource":"sso"}`,
 		`{"role":"viewer","roleSource":"sso"}`,
 		`{"email":"first@example.com","Email":"second@example.com"}`,
+		`{"email":"Player <player@example.com>"}`,
+		`{"email":"one@example.com,two@example.com"}`,
+		`{"email":"player@example.com\r\n"}`,
 		`{"displayName":"Changed","username":"replacement"}`,
 		`null`, change + " {}", atLimit + " ",
 	} {
