@@ -35,7 +35,8 @@ import {
   formatRelative,
   type StorageReading,
 } from "@/lib/utils";
-import { useMe, can } from "@/lib/auth";
+import { useMe, can, accountAuthority } from "@/lib/auth";
+import { isSnapshotBackup } from "@/lib/backupArchives";
 import { Audit } from "@/lib/endpoints";
 import { useFleetLocation, Fleet, inventoryTotals, playerCoverage, templateKey, useFleetGameCodes, located, resourceTarget, sumNodeUsage, targetKey, targetLabel, targetSearch, useFleetPlacements, useFleetServers } from "@/lib/fleet";
 import { FleetCoverage, FleetScopeFilter } from "@/components/FleetScope";
@@ -63,24 +64,29 @@ export function DashboardPage() {
   const canCreate = (placements?.items.length ?? 0) > 0;
   const [location, setLocation] = useFleetLocation();
   const navigate = useNavigate();
-  const { data: me } = useMe();
+  const identity = useMe();
+  const me = identity.isSuccess ? identity.data : undefined;
   const canAudit = can(me, "audit:read");
   const { data: scopes } = useFleetServers();
   const { data: fleet, isLoading: serversLoading, error: serversError } = useFleetServers({ cluster: location || undefined });
   const { gameCodes, byName } = useFleetGameCodes(fleet?.items);
-  const { data: inventory, isLoading: clusterLoading, error: clusterError } = useQuery({
-    queryKey: ["fleet", "inventory", location], queryFn: ({ signal }) => Fleet.inventory({ cluster: location || undefined }, signal), staleTime: 30_000,
+  const { data: lastInventory, isLoading: clusterLoading, error: clusterError } = useQuery({
+    queryKey: ["fleet", "inventory", location], queryFn: ({ signal }) => Fleet.inventory({ cluster: location || undefined }, signal), staleTime: 30_000, refetchInterval: 30_000,
   });
-  const { data: backupsFleet, isLoading: backupsLoading, error: backupsError } = useQuery({
-    queryKey: ["fleet", "backups", location], queryFn: ({ signal }) => Fleet.backups({ cluster: location || undefined }, signal), staleTime: 30_000,
+  const { data: lastBackups, isLoading: backupsLoading, error: backupsError } = useQuery({
+    queryKey: ["fleet", "backups", location], queryFn: ({ signal }) => Fleet.backups({ cluster: location || undefined }, signal), staleTime: 30_000, refetchInterval: 30_000,
   });
+  const inventory = clusterError ? undefined : lastInventory;
+  const backupsFleet = backupsError ? undefined : lastBackups;
   const serversData = useMemo(() => ({ items: (fleet?.items ?? []).filter((item) => !location || item.target.cluster === location).map(located) }), [fleet, location]);
   const backupsData = useMemo(() => ({ items: (backupsFleet?.items ?? []).filter((item) => !location || item.target.cluster === location).map(located) }), [backupsFleet, location]);
   const clusterView = inventoryTotals((inventory?.items ?? []).filter((item) => !location || item.cluster === location));
-  const { data: audit, isLoading: auditLoading } = useQuery({
-    queryKey: ["audit", "dashboard"],
+  const { data: audit, isLoading: auditLoading, error: auditError } = useQuery({
+    queryKey: ["audit", "dashboard", accountAuthority(me)],
     queryFn: () => Audit.page(8, 0),
     enabled: canAudit,
+    gcTime: 0,
+    refetchInterval: 30_000,
     staleTime: 30_000,
   });
 
@@ -207,7 +213,7 @@ export function DashboardPage() {
           </div>
 
           <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
-            {canAudit && <div className="space-y-2"><p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.dashboard.central_gameplane_audit_activity", defaultMessage: "Central Gameplane audit activity", description: "Dashboard: small caption above the recent audit events card, shown only to users who can view the audit log" })}</p><RecentActivityCard events={audit ?? []} /></div>}
+            {canAudit && !auditError && <div className="space-y-2"><p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.dashboard.central_gameplane_audit_activity", defaultMessage: "Central Gameplane audit activity", description: "Dashboard: small caption above the recent audit events card, shown only to users who can view the audit log" })}</p><RecentActivityCard events={audit ?? []} /></div>}
             {backupsError
               ? <ErrorCard message={intl.formatMessage({ id: "web.routes.dashboard.backups_load_failed", defaultMessage: "Couldn't load backups. Backup status is unavailable.", description: "Dashboard: error card when the backup list cannot be loaded" })} />
               : <RecentBackupsCard complete={!backupsFleet?.partial} backups={recentBackups} gameCodes={gameCodes} byName={byName} servers={serversData?.items} />}
@@ -514,7 +520,7 @@ function BackupRow({
       {backup.status?.size && (
         <span className="shrink-0 font-mono text-xs text-foreground">{backup.status.size}</span>
       )}
-      <PhaseChip phase={backup.status?.phase} awaitingSnapshot={backupAwaitingSnapshot(backup.status)} />
+      <PhaseChip phase={backup.status?.phase} awaitingSnapshot={!isSnapshotBackup(backup) && backupAwaitingSnapshot(backup.status)} />
     </div>
   );
 }
