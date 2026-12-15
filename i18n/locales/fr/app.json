@@ -187,6 +187,18 @@
     "defaultMessage": "L’effacement des données n’a pas pu démarrer. Corrigez les paramètres de placement sur les nœuds avant de demander un nouvel effacement.",
     "description": "DataWipe condition when worker placement prevents the wipe from starting."
   },
+  "condition.dnspublished.notpublished": {
+    "defaultMessage": "Un enregistrement DNS de ce serveur n’a pas pu être publié.",
+    "description": "DNSPublished condition when the DNS layer refused a record, for example because the name is already used by a record Gameplane does not own."
+  },
+  "condition.dnspublished.pending": {
+    "defaultMessage": "Les enregistrements DNS de ce serveur sont en attente de publication.",
+    "description": "DNSPublished condition while the DNS layer has not applied every record yet."
+  },
+  "condition.dnspublished.published": {
+    "defaultMessage": "Tous les enregistrements DNS de ce serveur sont publiés.",
+    "description": "DNSPublished condition once every DNS record of the server is published or already present."
+  },
   "condition.failed.capture_already_in_progress": {
     "defaultMessage": "Une autre capture est déjà en cours sur ce serveur.",
     "description": "Failed condition when two captures target one server."
@@ -991,6 +1003,46 @@
     "defaultMessage": "la notice de télémétrie n'est pas en attente",
     "description": "API error from the telemetry API (telemetry.go:postNotice)."
   },
+  "server.themes.already_installed": {
+    "defaultMessage": "ce thème est déjà installé",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): the user already installed this theme from this source."
+  },
+  "server.themes.entry_not_valid": {
+    "defaultMessage": "ce thème n’est pas valide et ne peut pas être installé",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): the catalog entry has a status other than valid, or its CSS fails the sanitizer."
+  },
+  "server.themes.install_limit": {
+    "defaultMessage": "vous avez atteint le nombre maximal de thèmes installés",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): install refused because the user already holds the maximum number of installed themes."
+  },
+  "server.themes.no_update": {
+    "defaultMessage": "aucune version plus récente de ce thème n’est disponible",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): update refused because no newer valid version exists from the same source."
+  },
+  "server.themes.not_found": {
+    "defaultMessage": "thème introuvable",
+    "description": "API error from the theme catalog API (handlers/themes_catalog.go): unknown or hidden catalog entry, bad id, or no preview for the mode."
+  },
+  "server.themes.source_builtin": {
+    "defaultMessage": "la source de thèmes intégrée ne peut pas être supprimée. Vous pouvez la désactiver",
+    "description": "API error from the theme sources API (handlers/theme_sources.go): delete refused for the built-in official source, which can only be disabled."
+  },
+  "server.themes.source_disabled": {
+    "defaultMessage": "la source de thèmes est désactivée",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): install or update refused because the theme's source is disabled."
+  },
+  "server.themes.source_exists": {
+    "defaultMessage": "une source de thèmes portant ce nom existe déjà",
+    "description": "API error from the theme sources API (handlers/theme_sources.go): create refused because the name is taken."
+  },
+  "server.themes.source_not_found": {
+    "defaultMessage": "source de thèmes introuvable",
+    "description": "API error from the theme sources API (handlers/theme_sources.go): no theme source has the name in the path."
+  },
+  "server.themes.source_removed": {
+    "defaultMessage": "la source de thèmes a été supprimée",
+    "description": "API error from the installed themes API (handlers/themes_installed.go): update refused because the installed copy's source was deleted."
+  },
   "server.tunnel.credentials_in_use": {
     "defaultMessage": "impossible de supprimer les identifiants du tunnel tant que le tunnel est activé ; désactivez d'abord le tunnel, ou utilisez PUT pour renouveler les identifiants",
     "description": "API error from the tunnel credentials API (tunnelcreds.go:delete)."
@@ -1062,6 +1114,14 @@
   "server.users.custom_surface_invalid": {
     "defaultMessage": "customColors.surface doit être une couleur hexadécimale #RRGGBB",
     "description": "API error from the users API (users.go:putPreferences). Quoted words and tokens in the text are API keywords; keep them as written."
+  },
+  "server.users.installed_theme_id_required": {
+    "defaultMessage": "installedThemeId est obligatoire lorsque themeType vaut \"installed\"",
+    "description": "API error from the users API (users.go:putPreferences). Quoted words and tokens in the text are API keywords; keep them as written."
+  },
+  "server.users.installed_theme_not_found": {
+    "defaultMessage": "installedThemeId ne correspond à aucun de vos thèmes installés",
+    "description": "API error from the users API (users.go:putPreferences): the selected installed theme is missing or belongs to another user."
   },
   "server.users.invalid_email": {
     "defaultMessage": "adresse e-mail invalide",
@@ -3611,6 +3671,18 @@
     "defaultMessage": "Voir tous les clusters",
     "description": "Cluster selector: typeahead text of the view-all-clusters item"
   },
+  "web.components.demo.demo_banner.install": {
+    "defaultMessage": "Installer Gameplane",
+    "description": "Website demo banner: button that opens the install guide on the project website"
+  },
+  "web.components.demo.demo_banner.notice": {
+    "defaultMessage": "Démonstration avec des données fictives. Les modifications restent dans cet onglet et sont annulées au rechargement.",
+    "description": "Website demo banner: text at the top of every page of the public demo, which runs on sample data in the browser"
+  },
+  "web.components.demo.demo_banner.reset": {
+    "defaultMessage": "Réinitialiser la démonstration",
+    "description": "Website demo banner: button that reloads the demo and restores the sample data"
+  },
   "web.components.fleet_scope.counts_cover_only_returned_resources": {
     "defaultMessage": "Les totaux ne portent que sur les ressources renvoyées.",
     "description": "Fleet scope: second part of the partial-results warning, after the heading, saying counts include only the resources that were returned"
@@ -5343,6 +5415,186 @@
     "defaultMessage": "Votre mot de passe SFTP",
     "description": "SFTP shown-once dialog: heading"
   },
+  "web.components.themes.installed_themes_card.badge_installed": {
+    "defaultMessage": "Installé",
+    "description": "Settings theme: badge on an installed theme that is up to date"
+  },
+  "web.components.themes.installed_themes_card.badge_source_removed": {
+    "defaultMessage": "Source supprimée",
+    "description": "Settings theme: badge on an installed theme whose source was removed"
+  },
+  "web.components.themes.installed_themes_card.badge_update": {
+    "defaultMessage": "Mise à jour disponible",
+    "description": "Settings theme: badge on an installed theme with a newer version"
+  },
+  "web.components.themes.installed_themes_card.browse": {
+    "defaultMessage": "Parcourir les thèmes",
+    "description": "Settings theme: button linking to the theme catalog"
+  },
+  "web.components.themes.installed_themes_card.installed_count": {
+    "defaultMessage": "{count, plural, one {# thème installé} other {# thèmes installés}}",
+    "description": "Settings theme: summary of installed themes"
+  },
+  "web.components.themes.installed_themes_card.mode_dark": {
+    "defaultMessage": "Sombre",
+    "description": "Settings theme: name of the dark mode in an installed theme's mode list"
+  },
+  "web.components.themes.installed_themes_card.mode_light": {
+    "defaultMessage": "Clair",
+    "description": "Settings theme: name of the light mode in an installed theme's mode list"
+  },
+  "web.components.themes.installed_themes_card.modes_version": {
+    "defaultMessage": "{modes} · v{version}",
+    "description": "Settings theme: caption under an installed theme in the theme picker; modes are the comma-separated mode names, version the installed version"
+  },
+  "web.components.themes.installed_themes_card.none": {
+    "defaultMessage": "Aucun thème installé pour le moment",
+    "description": "Settings theme: summary of the installed themes card when the user has installed none"
+  },
+  "web.components.themes.installed_themes_card.remove": {
+    "defaultMessage": "Retirer",
+    "description": "Settings theme: button that removes an installed theme"
+  },
+  "web.components.themes.installed_themes_card.remove_confirm": {
+    "defaultMessage": "Retirer le thème",
+    "description": "Settings theme: destructive confirm button for removing an installed theme"
+  },
+  "web.components.themes.installed_themes_card.remove_text": {
+    "defaultMessage": "Ce thème sera retiré de votre compte. Vous pourrez le réinstaller depuis le catalogue.",
+    "description": "Settings theme: confirm dialog text for removing an installed theme"
+  },
+  "web.components.themes.installed_themes_card.remove_title": {
+    "defaultMessage": "Retirer « {name} » ?",
+    "description": "Settings theme: confirm dialog title for removing an installed theme"
+  },
+  "web.components.themes.installed_themes_card.removed_count": {
+    "defaultMessage": "{count, plural, one {# source supprimée} other {# sources supprimées}}",
+    "description": "Settings theme: summary of installed themes whose source was removed"
+  },
+  "web.components.themes.installed_themes_card.retention": {
+    "defaultMessage": "Les thèmes installés sont enregistrés uniquement pour votre compte. Les autres utilisateurs conservent le thème de leur choix.",
+    "description": "Settings theme: note that installed themes are per user"
+  },
+  "web.components.themes.installed_themes_card.selected_removed": {
+    "defaultMessage": "Le thème {name} a été retiré. Vous utilisez à nouveau Modern Pink.",
+    "description": "Settings theme: one-time notice after the selected installed theme was removed; name is the theme display name"
+  },
+  "web.components.themes.installed_themes_card.source_removed_caption": {
+    "defaultMessage": "Source supprimée · v{version}",
+    "description": "Settings theme: caption of an installed theme whose source was removed; version is the installed version"
+  },
+  "web.components.themes.installed_themes_card.subtitle": {
+    "defaultMessage": "Thèmes installés pour votre compte. Vous pouvez les mettre à jour ou les retirer ici.",
+    "description": "Settings theme: subtitle under the installed themes heading"
+  },
+  "web.components.themes.installed_themes_card.title": {
+    "defaultMessage": "Thèmes installés",
+    "description": "Settings theme: heading of the installed themes card"
+  },
+  "web.components.themes.installed_themes_card.update": {
+    "defaultMessage": "Mettre à jour",
+    "description": "Settings theme: button that updates an installed theme"
+  },
+  "web.components.themes.installed_themes_card.update_count": {
+    "defaultMessage": "{count, plural, one {# mise à jour disponible} other {# mises à jour disponibles}}",
+    "description": "Settings theme: summary of installed themes with an update"
+  },
+  "web.components.themes.installed_themes_card.update_line": {
+    "defaultMessage": "Mise à jour disponible de la v{from} à la v{to}",
+    "description": "Settings theme: line shown under an installed theme with an update"
+  },
+  "web.components.themes.installed_themes_card.version_modes": {
+    "defaultMessage": "v{version} · {modes}",
+    "description": "Settings theme: caption of an installed theme; version is the installed version, modes the comma-separated mode names"
+  },
+  "web.components.themes.theme_card.badge_installed": {
+    "defaultMessage": "Installé",
+    "description": "Theme badge: the theme is installed and up to date"
+  },
+  "web.components.themes.theme_card.badge_invalid": {
+    "defaultMessage": "Non valide",
+    "description": "Theme badge: the theme package failed validation"
+  },
+  "web.components.themes.theme_card.badge_low_contrast": {
+    "defaultMessage": "Contraste faible",
+    "description": "Theme badge: the theme fails the contrast check"
+  },
+  "web.components.themes.theme_card.badge_source_removed": {
+    "defaultMessage": "Source supprimée",
+    "description": "Theme badge: the theme source was removed; the installed copy is kept"
+  },
+  "web.components.themes.theme_card.badge_unverified": {
+    "defaultMessage": "Non vérifié",
+    "description": "Theme badge: the theme package signature is not verified"
+  },
+  "web.components.themes.theme_card.badge_update": {
+    "defaultMessage": "Mise à jour disponible",
+    "description": "Theme badge: a newer version of the installed theme exists"
+  },
+  "web.components.themes.theme_card.by_author": {
+    "defaultMessage": "par {author} · v{version}",
+    "description": "Theme card: mono meta line with the author and version"
+  },
+  "web.components.themes.theme_card.by_author_update": {
+    "defaultMessage": "par {author} · v{from} → v{to}",
+    "description": "Theme card: mono meta line with the author and the installed and available versions when an update is available"
+  },
+  "web.components.themes.theme_card.dark_only": {
+    "defaultMessage": "Sombre uniquement",
+    "description": "Theme preview placeholder: the theme has only a dark mode"
+  },
+  "web.components.themes.theme_card.install": {
+    "defaultMessage": "Installer",
+    "description": "Theme card and detail: button that installs the theme for the user"
+  },
+  "web.components.themes.theme_card.light_only": {
+    "defaultMessage": "Clair uniquement",
+    "description": "Theme preview placeholder: the theme has only a light mode"
+  },
+  "web.components.themes.theme_card.mode_dark": {
+    "defaultMessage": "Sombre",
+    "description": "Theme mode label: dark mode"
+  },
+  "web.components.themes.theme_card.mode_light": {
+    "defaultMessage": "Clair",
+    "description": "Theme mode label: light mode"
+  },
+  "web.components.themes.theme_card.preview": {
+    "defaultMessage": "Aperçu",
+    "description": "Theme card and detail: button that previews the theme in place"
+  },
+  "web.components.themes.theme_card.remove": {
+    "defaultMessage": "Retirer",
+    "description": "Theme card and detail: button that removes an installed theme"
+  },
+  "web.components.themes.theme_card.removed_placeholder": {
+    "defaultMessage": "Thème retiré : {name}",
+    "description": "Theme preview placeholder for an installed theme whose source was removed; name is the theme name"
+  },
+  "web.components.themes.theme_card.unverified_source": {
+    "defaultMessage": "Signature non vérifiée",
+    "description": "Theme card: source line when the package signature is not verified"
+  },
+  "web.components.themes.theme_card.update": {
+    "defaultMessage": "Mettre à jour",
+    "description": "Theme card and detail: button that updates an installed theme"
+  },
+  "web.components.themes.theme_card.verified_source": {
+    "defaultMessage": "Signature vérifiée",
+    "description": "Theme card: source line when the package signature is verified"
+  },
+  "web.components.themes.theme_preview_banner.exit": {
+    "defaultMessage": "Quitter l’aperçu",
+    "description": "Preview banner: button that ends the preview and restores the saved theme"
+  },
+  "web.components.themes.theme_preview_banner.keep": {
+    "defaultMessage": "Conserver",
+    "description": "Preview banner: button that installs and selects the previewed theme"
+  },
+  "web.components.themes.theme_preview_banner.previewing": {
+    "defaultMessage": "Aperçu de {name}",
+    "description": "Preview banner: text naming the theme being previewed"
+  },
   "web.components.ui.admin.edit_user_dialog.cancel": {
     "defaultMessage": "Annuler",
     "description": "Edit user dialog: button that closes the dialog without saving; keep it short"
@@ -6138,6 +6390,14 @@
   "web.lib.theme_export.custom_css_too_long": {
     "defaultMessage": "export de thème invalide : preferences.customCss dépasse la longueur maximale de {max} caractères",
     "description": "Theme import error: the imported custom CSS is longer than the limit; {max} is the maximum number of characters"
+  },
+  "web.lib.theme_export.installed_fallback": {
+    "defaultMessage": "Cet export utilisait le thème {name} {version} de la source {source}. Ce thème n’est pas installé ici. Modern Pink est utilisé à la place.",
+    "description": "Theme import notice: the exported installed theme is missing on this instance, so Modern Pink is applied; {name} is the theme name, {version} its version, {source} the theme source name"
+  },
+  "web.lib.theme_export.installed_object": {
+    "defaultMessage": "export de thème non valide. preferences.installed doit être un objet comportant les chaînes source, name et version",
+    "description": "Theme import error: an installed theme export lacks its source, name or version"
   },
   "web.lib.theme_export.missing_field": {
     "defaultMessage": "export de thème invalide : champ obligatoire \"{field}\" manquant",
@@ -12387,6 +12647,126 @@
     "defaultMessage": "Vous n'avez pas l'autorisation de modifier les paramètres de ce serveur.",
     "description": "Settings tab: footer text shown to users who can view but not change this server's settings"
   },
+  "web.routes.theme_catalog.all_sources": {
+    "defaultMessage": "Toutes les sources",
+    "description": "Theme catalog: source filter option that shows every source"
+  },
+  "web.routes.theme_catalog.all_tags": {
+    "defaultMessage": "Toutes les étiquettes",
+    "description": "Theme catalog: tag filter option that clears the tag filter"
+  },
+  "web.routes.theme_catalog.clear_filters": {
+    "defaultMessage": "Effacer les filtres",
+    "description": "Theme catalog: button that resets the search, tag and source filters"
+  },
+  "web.routes.theme_catalog.description": {
+    "defaultMessage": "Parcourez les thèmes de vos sources, prévisualisez-les et installez-les pour votre compte.",
+    "description": "Theme catalog page: intro text under the heading"
+  },
+  "web.routes.theme_catalog.empty_text": {
+    "defaultMessage": "Activez une source de thèmes pour parcourir les thèmes qu’elle propose. Les administrateurs peuvent gérer les sources dans la section Sources de thèmes.",
+    "description": "Theme catalog empty state: explanation text"
+  },
+  "web.routes.theme_catalog.empty_title": {
+    "defaultMessage": "Aucune source de thèmes activée",
+    "description": "Theme catalog empty state: title when no source is enabled"
+  },
+  "web.routes.theme_catalog.go_to_sources": {
+    "defaultMessage": "Ouvrir les sources de thèmes",
+    "description": "Theme catalog empty state: button linking to the theme sources page (admins only)"
+  },
+  "web.routes.theme_catalog.no_results_text": {
+    "defaultMessage": "Essayez un autre terme de recherche, une autre étiquette ou toutes les sources.",
+    "description": "Theme catalog: empty state text when filters hide every theme"
+  },
+  "web.routes.theme_catalog.no_results_title": {
+    "defaultMessage": "Aucun thème ne correspond à vos filtres",
+    "description": "Theme catalog: empty state title when filters hide every theme"
+  },
+  "web.routes.theme_catalog.search_themes": {
+    "defaultMessage": "Rechercher des thèmes…",
+    "description": "Theme catalog: placeholder of the search input"
+  },
+  "web.routes.theme_catalog.source_unreachable": {
+    "defaultMessage": "Impossible d’actualiser la source {name} : {error}. Les thèmes de la dernière synchronisation sont affichés.",
+    "description": "Theme catalog: warning per source whose last refresh failed; name is the source name, error the last error"
+  },
+  "web.routes.theme_catalog.title": {
+    "defaultMessage": "Catalogue de thèmes",
+    "description": "Theme catalog page: page heading"
+  },
+  "web.routes.theme_detail.author": {
+    "defaultMessage": "Auteur",
+    "description": "Theme detail page: label of the author field"
+  },
+  "web.routes.theme_detail.back_to_catalog": {
+    "defaultMessage": "Retour au catalogue",
+    "description": "Theme detail page: link back to the theme catalog"
+  },
+  "web.routes.theme_detail.changelog_title": {
+    "defaultMessage": "Journal des modifications",
+    "description": "Theme detail page: heading of the changelog card"
+  },
+  "web.routes.theme_detail.description": {
+    "defaultMessage": "Prévisualisez un thème, puis installez-le pour votre compte.",
+    "description": "Theme detail page: intro text under the heading"
+  },
+  "web.routes.theme_detail.description_title": {
+    "defaultMessage": "Description",
+    "description": "Theme detail page: heading of the description card"
+  },
+  "web.routes.theme_detail.homepage": {
+    "defaultMessage": "Page d’accueil",
+    "description": "Theme detail page: label of the homepage link"
+  },
+  "web.routes.theme_detail.install_unavailable": {
+    "defaultMessage": "Installation impossible. Ce thème présente {count, plural, one {# problème} other {# problèmes}}. Demandez une correction à l’auteur, puis actualisez la source.",
+    "description": "Theme detail page: helper text under the disabled Install button for an invalid theme"
+  },
+  "web.routes.theme_detail.license": {
+    "defaultMessage": "Licence",
+    "description": "Theme detail page: label of the license field"
+  },
+  "web.routes.theme_detail.preview_dark": {
+    "defaultMessage": "Sombre",
+    "description": "Theme detail page: label of the dark preview panel"
+  },
+  "web.routes.theme_detail.preview_light": {
+    "defaultMessage": "Clair",
+    "description": "Theme detail page: label of the light preview panel"
+  },
+  "web.routes.theme_detail.problem_line": {
+    "defaultMessage": ":{line}",
+    "description": "Theme detail: line number appended to a validation rule name, e.g. css.url:12"
+  },
+  "web.routes.theme_detail.problems_found": {
+    "defaultMessage": "{count, plural, one {# problème détecté} other {# problèmes détectés}}",
+    "description": "Theme detail page: danger notice title for an invalid theme"
+  },
+  "web.routes.theme_detail.problems_notice": {
+    "defaultMessage": "L’auteur de {name} doit corriger ces problèmes avant que le thème puisse être installé.",
+    "description": "Theme detail page: danger notice text for an invalid theme; name is the theme display name"
+  },
+  "web.routes.theme_detail.problems_title": {
+    "defaultMessage": "Problèmes",
+    "description": "Theme detail page: heading of the problems card"
+  },
+  "web.routes.theme_detail.title": {
+    "defaultMessage": "Détails du thème",
+    "description": "Theme detail page: page heading"
+  },
+  "web.routes.theme_detail.update_from": {
+    "defaultMessage": "Passer de {from} à {to}",
+    "description": "Theme detail page: helper text shown next to Update"
+  },
+  "web.routes.theme_detail.version": {
+    "defaultMessage": "Version",
+    "description": "Theme detail page: label of the version field"
+  },
+  "web.routes.theme_detail.version_installed": {
+    "defaultMessage": "{version} (version installée : {installed})",
+    "description": "Theme detail page: version value when an older version is installed"
+  },
   "web.routes.theme_settings.a_stylesheet_layered_on_top_of_the": {
     "defaultMessage": "Une feuille de style superposée au thème de base actif.",
     "description": "Theme settings: subtitle under the custom CSS overlay title: a stylesheet layered on top of the active base theme"
@@ -12738,6 +13118,346 @@
   "web.routes.theme_settings.your_saved_accent_and_surface": {
     "defaultMessage": "Votre accent et votre surface enregistrés",
     "description": "Theme settings: caption under the colour preview, naming the accent and surface colors you saved"
+  },
+  "web.routes.theme_sources.add_description": {
+    "defaultMessage": "Emplacement où l’API recherche et récupère les paquets de thèmes.",
+    "description": "Theme sources dialog: text under the title when adding a source"
+  },
+  "web.routes.theme_sources.add_source": {
+    "defaultMessage": "Ajouter une source",
+    "description": "Theme sources page: button that opens the add source dialog"
+  },
+  "web.routes.theme_sources.add_title": {
+    "defaultMessage": "Ajouter une source de thèmes",
+    "description": "Theme sources dialog: title when adding a source"
+  },
+  "web.routes.theme_sources.admin_description": {
+    "defaultMessage": "Configuration globale de cette instance de Gameplane.",
+    "description": "Theme sources page: intro text under the heading"
+  },
+  "web.routes.theme_sources.admin_title": {
+    "defaultMessage": "Paramètres d’administration",
+    "description": "Theme sources page: page heading"
+  },
+  "web.routes.theme_sources.builtin": {
+    "defaultMessage": "Intégrée",
+    "description": "Theme sources table: badge on the built-in official source"
+  },
+  "web.routes.theme_sources.cancel": {
+    "defaultMessage": "Annuler",
+    "description": "Theme sources dialog: button that closes the dialog without saving"
+  },
+  "web.routes.theme_sources.card_description": {
+    "defaultMessage": "Registres OCI, dépôts Git, index HTTP et dossiers locaux depuis lesquels l’API récupère les paquets de thèmes. Si une source est supprimée, chaque utilisateur conserve ses copies installées.",
+    "description": "Theme sources page: explanation under the sources card heading"
+  },
+  "web.routes.theme_sources.card_title": {
+    "defaultMessage": "Sources de thèmes",
+    "description": "Theme sources page: heading of the sources card"
+  },
+  "web.routes.theme_sources.col_actions": {
+    "defaultMessage": "Actions",
+    "description": "Theme sources table: column header for the row action buttons"
+  },
+  "web.routes.theme_sources.col_enabled": {
+    "defaultMessage": "Activée",
+    "description": "Theme sources table: column header for the enabled switch"
+  },
+  "web.routes.theme_sources.col_last_sync": {
+    "defaultMessage": "Dernière synchronisation",
+    "description": "Theme sources table: column header for the last sync time"
+  },
+  "web.routes.theme_sources.col_name": {
+    "defaultMessage": "Nom",
+    "description": "Theme sources table: column header for the source name"
+  },
+  "web.routes.theme_sources.col_status": {
+    "defaultMessage": "État",
+    "description": "Theme sources table: column header for the sync status"
+  },
+  "web.routes.theme_sources.col_themes": {
+    "defaultMessage": "Thèmes",
+    "description": "Theme sources table: column header for the number of themes"
+  },
+  "web.routes.theme_sources.col_type": {
+    "defaultMessage": "Type",
+    "description": "Theme sources table: column header for the source type"
+  },
+  "web.routes.theme_sources.delete_confirm": {
+    "defaultMessage": "Supprimer la source",
+    "description": "Theme sources: destructive confirm button for deleting a source"
+  },
+  "web.routes.theme_sources.delete_for": {
+    "defaultMessage": "Supprimer {name}",
+    "description": "Theme sources table: screen-reader name of the delete button of a source; name is the source name"
+  },
+  "web.routes.theme_sources.delete_text": {
+    "defaultMessage": "La source et ses entrées du catalogue seront supprimées. Chaque utilisateur conservera ses copies installées.",
+    "description": "Theme sources: confirm dialog text for deleting a source"
+  },
+  "web.routes.theme_sources.delete_title": {
+    "defaultMessage": "Supprimer la source « {name} » ?",
+    "description": "Theme sources: confirm dialog title for deleting a source; name is the source name"
+  },
+  "web.routes.theme_sources.edit_description": {
+    "defaultMessage": "Modifiez la façon dont l’API accède à cette source et la vérifie. Le type ne peut pas être modifié.",
+    "description": "Theme sources dialog: text under the title when editing a source"
+  },
+  "web.routes.theme_sources.edit_for": {
+    "defaultMessage": "Modifier {name}",
+    "description": "Theme sources table: screen-reader name of the edit button of a source; name is the source name"
+  },
+  "web.routes.theme_sources.edit_title": {
+    "defaultMessage": "Modifier la source de thèmes",
+    "description": "Theme sources dialog: title when editing a source"
+  },
+  "web.routes.theme_sources.field_allow": {
+    "defaultMessage": "Liste d’autorisation",
+    "description": "Theme sources dialog: label of the theme name filter field"
+  },
+  "web.routes.theme_sources.field_credentials_secret": {
+    "defaultMessage": "Secret d’identifiants",
+    "description": "Theme sources dialog: label of the credentials Secret name field for git and HTTP sources"
+  },
+  "web.routes.theme_sources.field_git_url": {
+    "defaultMessage": "URL du dépôt",
+    "description": "Theme sources dialog: label of the git repository URL field"
+  },
+  "web.routes.theme_sources.field_http_url": {
+    "defaultMessage": "URL de l’index",
+    "description": "Theme sources dialog: label of the HTTP index URL field"
+  },
+  "web.routes.theme_sources.field_identity": {
+    "defaultMessage": "Identité Cosign",
+    "description": "Theme sources dialog: label of the keyless identity field"
+  },
+  "web.routes.theme_sources.field_insecure": {
+    "defaultMessage": "Autoriser HTTP non chiffré (registres locaux uniquement)",
+    "description": "Theme sources dialog: switch label for plain HTTP registries"
+  },
+  "web.routes.theme_sources.field_interval": {
+    "defaultMessage": "Intervalle d’actualisation",
+    "description": "Theme sources dialog: label of the refresh interval field"
+  },
+  "web.routes.theme_sources.field_issuer": {
+    "defaultMessage": "Émetteur Cosign",
+    "description": "Theme sources dialog: label of the keyless issuer field"
+  },
+  "web.routes.theme_sources.field_local_path": {
+    "defaultMessage": "Chemin du dossier",
+    "description": "Theme sources dialog: label of the local folder path field"
+  },
+  "web.routes.theme_sources.field_name": {
+    "defaultMessage": "Nom",
+    "description": "Theme sources dialog: label of the source name field"
+  },
+  "web.routes.theme_sources.field_path": {
+    "defaultMessage": "Chemin dans le dépôt",
+    "description": "Theme sources dialog: label of the optional path inside a git repository field"
+  },
+  "web.routes.theme_sources.field_public_key": {
+    "defaultMessage": "Clé publique (PEM)",
+    "description": "Theme sources dialog: label of the cosign public key field"
+  },
+  "web.routes.theme_sources.field_pull_secret": {
+    "defaultMessage": "Secret de téléchargement",
+    "description": "Theme sources dialog: label of the OCI pull secret name field; the Secret holds registry credentials"
+  },
+  "web.routes.theme_sources.field_ref": {
+    "defaultMessage": "Référence Git",
+    "description": "Theme sources dialog: label of the optional git branch or tag field"
+  },
+  "web.routes.theme_sources.field_registry_url": {
+    "defaultMessage": "URL du registre",
+    "description": "Theme sources dialog: label of the OCI registry URL field"
+  },
+  "web.routes.theme_sources.field_required": {
+    "defaultMessage": "Remplissez les champs obligatoires.",
+    "description": "Theme sources dialog: validation error when a required field is empty"
+  },
+  "web.routes.theme_sources.field_themes": {
+    "defaultMessage": "Thèmes",
+    "description": "Theme sources dialog: label of the OCI theme names field"
+  },
+  "web.routes.theme_sources.field_type": {
+    "defaultMessage": "Type",
+    "description": "Theme sources dialog: label of the source type select"
+  },
+  "web.routes.theme_sources.field_verify": {
+    "defaultMessage": "Vérification de la signature",
+    "description": "Theme sources dialog: label of the signature verification select"
+  },
+  "web.routes.theme_sources.footer": {
+    "defaultMessage": "La source officielle est intégrée. Vous pouvez la désactiver, mais sa suppression est impossible.",
+    "description": "Theme sources page: info line under the table about the built-in source"
+  },
+  "web.routes.theme_sources.hint_allow": {
+    "defaultMessage": "Filtre facultatif sur les noms de thèmes. Séparez les noms exacts ou les motifs génériques par des virgules.",
+    "description": "Theme sources dialog: hint under the allow list field"
+  },
+  "web.routes.theme_sources.hint_git_secret": {
+    "defaultMessage": "Secret avec jeton ou nom d’utilisateur et mot de passe. Facultatif.",
+    "description": "Theme sources dialog: hint under the git credentials Secret name field"
+  },
+  "web.routes.theme_sources.hint_http_secret": {
+    "defaultMessage": "Secret avec jeton (Bearer) ou nom d’utilisateur et mot de passe. Facultatif.",
+    "description": "Theme sources dialog: hint under the HTTP credentials Secret name field"
+  },
+  "web.routes.theme_sources.hint_identity": {
+    "defaultMessage": "Identité attendue du signataire, sous forme exacte ou d’expression régulière.",
+    "description": "Theme sources dialog: hint under the identity field"
+  },
+  "web.routes.theme_sources.hint_interval": {
+    "defaultMessage": "Fréquence de réindexation du catalogue. Valeur par défaut : 1h.",
+    "description": "Theme sources dialog: hint under the refresh interval field"
+  },
+  "web.routes.theme_sources.hint_issuer": {
+    "defaultMessage": "Émetteur OIDC qui a signé les paquets.",
+    "description": "Theme sources dialog: hint under the issuer field"
+  },
+  "web.routes.theme_sources.hint_name": {
+    "defaultMessage": "Libellé DNS identifiant cette source.",
+    "description": "Theme sources dialog: hint under the name field"
+  },
+  "web.routes.theme_sources.hint_public_key": {
+    "defaultMessage": "Collez la clé publique au format PEM permettant de vérifier la signature des paquets.",
+    "description": "Theme sources dialog: hint under the public key field"
+  },
+  "web.routes.theme_sources.hint_pull_secret": {
+    "defaultMessage": "Identifiants des registres privés (facultatifs).",
+    "description": "Theme sources dialog: hint under the OCI pull secret name field"
+  },
+  "web.routes.theme_sources.hint_themes": {
+    "defaultMessage": "Séparez les noms des thèmes par des virgules. Il est impossible de lister le contenu des registres.",
+    "description": "Theme sources dialog: hint under the OCI theme names field"
+  },
+  "web.routes.theme_sources.hint_verify": {
+    "defaultMessage": "Exiger une signature Cosign valide pour chaque paquet de thèmes de cette source.",
+    "description": "Theme sources dialog: hint under the signature verification select"
+  },
+  "web.routes.theme_sources.interval_invalid": {
+    "defaultMessage": "Saisissez une durée d’au moins 5m, par exemple 30m ou 1h.",
+    "description": "Theme sources dialog: validation error for the refresh interval"
+  },
+  "web.routes.theme_sources.ph_allow": {
+    "defaultMessage": "aurora-*",
+    "description": "Theme sources dialog: example glob in the empty allow list field; not translated"
+  },
+  "web.routes.theme_sources.ph_git_path": {
+    "defaultMessage": "themes",
+    "description": "Theme sources dialog: example folder in the empty path field; not translated"
+  },
+  "web.routes.theme_sources.ph_git_ref": {
+    "defaultMessage": "main",
+    "description": "Theme sources dialog: example git branch in the empty ref field; not translated"
+  },
+  "web.routes.theme_sources.ph_git_secret": {
+    "defaultMessage": "gh-creds",
+    "description": "Theme sources dialog: example Secret name in the empty git credentials field; a sample value, not a default"
+  },
+  "web.routes.theme_sources.ph_git_url": {
+    "defaultMessage": "github.com/community/gp-themes",
+    "description": "Theme sources dialog: example git URL in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_http_secret": {
+    "defaultMessage": "archive-creds",
+    "description": "Theme sources dialog: example Secret name in the empty HTTP credentials field; a sample value, not a default"
+  },
+  "web.routes.theme_sources.ph_http_url": {
+    "defaultMessage": "themes.example.org/index.json",
+    "description": "Theme sources dialog: example HTTP index URL in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_identity": {
+    "defaultMessage": "github.com/gameplane/themes",
+    "description": "Theme sources dialog: example signer identity in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_interval": {
+    "defaultMessage": "1h",
+    "description": "Theme sources dialog: example refresh interval in the empty field; h means hours"
+  },
+  "web.routes.theme_sources.ph_issuer": {
+    "defaultMessage": "https://token.actions.githubusercontent.com",
+    "description": "Theme sources dialog: example OIDC issuer URL in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_local_path": {
+    "defaultMessage": "/srv/gameplane/themes",
+    "description": "Theme sources dialog: example folder path in the empty local path field; not translated"
+  },
+  "web.routes.theme_sources.ph_name": {
+    "defaultMessage": "community",
+    "description": "Theme sources dialog: example source name shown in the empty name field; a sample value, not a default"
+  },
+  "web.routes.theme_sources.ph_pull_secret": {
+    "defaultMessage": "registry-creds",
+    "description": "Theme sources dialog: example Secret name in the empty pull secret field; a sample value, not a default"
+  },
+  "web.routes.theme_sources.ph_registry_url": {
+    "defaultMessage": "ghcr.io/gameplane/themes",
+    "description": "Theme sources dialog: example registry URL in the empty field; not translated"
+  },
+  "web.routes.theme_sources.ph_themes": {
+    "defaultMessage": "aurora-night, paper-light",
+    "description": "Theme sources dialog: example theme names in the empty field; not translated"
+  },
+  "web.routes.theme_sources.refresh_for": {
+    "defaultMessage": "Actualiser {name}",
+    "description": "Theme sources table: screen-reader name of the refresh button of a source; name is the source name"
+  },
+  "web.routes.theme_sources.status_failed": {
+    "defaultMessage": "Échec de la synchronisation : {error}",
+    "description": "Theme sources table: status of a source whose last sync failed; error is the last error"
+  },
+  "web.routes.theme_sources.status_never": {
+    "defaultMessage": "Jamais synchronisée",
+    "description": "Theme sources table: status of a source that has not synced yet"
+  },
+  "web.routes.theme_sources.status_synced": {
+    "defaultMessage": "Synchronisée",
+    "description": "Theme sources table: status of a source that synced successfully"
+  },
+  "web.routes.theme_sources.submit_add": {
+    "defaultMessage": "Ajouter une source",
+    "description": "Theme sources dialog: submit button when adding a source"
+  },
+  "web.routes.theme_sources.submit_save": {
+    "defaultMessage": "Enregistrer les modifications",
+    "description": "Theme sources dialog: submit button when editing a source"
+  },
+  "web.routes.theme_sources.toggle_for": {
+    "defaultMessage": "{name} : activée",
+    "description": "Theme sources table: screen-reader name of a source's enabled switch; name is the source name"
+  },
+  "web.routes.theme_sources.type_git": {
+    "defaultMessage": "Dépôt Git",
+    "description": "Theme sources dialog: source type option for a git repository"
+  },
+  "web.routes.theme_sources.type_http": {
+    "defaultMessage": "Index HTTP",
+    "description": "Theme sources dialog: source type option for an HTTP index"
+  },
+  "web.routes.theme_sources.type_local": {
+    "defaultMessage": "Dossier local",
+    "description": "Theme sources dialog: source type option for a local folder"
+  },
+  "web.routes.theme_sources.type_oci": {
+    "defaultMessage": "Registre OCI",
+    "description": "Theme sources dialog: source type option for an OCI registry"
+  },
+  "web.routes.theme_sources.verify_key": {
+    "defaultMessage": "Clé publique",
+    "description": "Theme sources dialog: signature verification option for a public key"
+  },
+  "web.routes.theme_sources.verify_keyless": {
+    "defaultMessage": "Sans clé (émetteur et identité)",
+    "description": "Theme sources dialog: signature verification option for keyless signing"
+  },
+  "web.routes.theme_sources.verify_none": {
+    "defaultMessage": "Aucune",
+    "description": "Theme sources dialog: signature verification option for no verification"
+  },
+  "web.routes.themes.preview_unavailable_safe_mode": {
+    "defaultMessage": "Les aperçus sont indisponibles en mode sans échec.",
+    "description": "Theme pages: error shown when a preview is requested while safe mode is active, which suspends installed themes"
   },
   "web.routes.users.account_is_oidc_managed": {
     "defaultMessage": "Compte géré par OIDC",
@@ -14411,12 +15131,16 @@
     "defaultMessage": "{detail}",
     "description": "API error from the DNS zones API (handlers/dns_zones.go): the credentials do not match the provider's keys; detail names the missing or unknown key, never a value."
   },
+  "server.dns.credentials_secret_exists": {
+    "defaultMessage": "le Secret d’identifiants {secret} existe déjà dans l’espace de noms {namespace}. Supprimez-le avant d’ajouter cette zone",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because the zone's credentials Secret name is taken (for example by a Secret kept from an earlier zone of the same name), while no DNS zone of that name exists. secret and namespace name the Secret."
+  },
   "server.dns.hosted_single_cluster": {
     "defaultMessage": "une zone hébergée par Gameplane ne peut exister que dans un seul cluster",
     "description": "API error from the DNS zones API (handlers/dns_zones.go): create refused because a Hosted zone targeted more than one cluster."
   },
   "server.dns.import_not_empty": {
-    "defaultMessage": "cette zone contient déjà des enregistrements ; un fichier de zone ne peut être importé qu’une seule fois",
+    "defaultMessage": "cette zone contient déjà des enregistrements. Un fichier de zone ne peut être importé que dans une zone vide",
     "description": "API error from the DNS zone import API (handlers/dns_zone_import.go): import refused because the admin record set already holds records."
   },
   "server.dns.import_too_large": {
@@ -14450,6 +15174,10 @@
   "server.dns.zone_not_hosted": {
     "defaultMessage": "les enregistrements ne peuvent être modifiés que dans une zone hébergée par Gameplane",
     "description": "API error from the DNS records and import API (handlers/dns_zone_records.go, dns_zone_import.go): a record write or import targeted a Provider zone."
+  },
+  "server.dns.zone_saved_credentials_not_saved": {
+    "defaultMessage": "les modifications de la zone ({fields}) ont été enregistrées, mais les nouveaux identifiants n’ont pas pu être enregistrés. Renvoyez les identifiants",
+    "description": "API error from the DNS zones API (handlers/dns_zones.go): a zone update saved its zone fields, the credentials write failed, and the zone fields could not be put back. fields lists the saved zone fields; the credentials Secret is unchanged."
   },
   "web.components.dns.common.cancel": {
     "defaultMessage": "Annuler",
@@ -14940,7 +15668,7 @@
     "description": "DNS zone detail: summary row label (SOA is a record type)"
   },
   "web.components.dns.zone_detail.soa_timers": {
-    "defaultMessage": "refresh {refresh} · retry {retry} · expire {expire} · minimum {minimum}",
+    "defaultMessage": "actualisation {refresh} · nouvelle tentative {retry} · expiration {expire} · minimum {minimum}",
     "description": "DNS zone detail: the four SOA timers on one line; each value is a number of seconds"
   },
   "web.components.dns.zone_detail.test": {
@@ -15120,7 +15848,7 @@
     "description": "Add zone dialog: placeholder of the OVH consumer key field"
   },
   "web.components.dns.zone_dialog.ovh_endpoint": {
-    "defaultMessage": "Endpoint",
+    "defaultMessage": "Point de terminaison",
     "description": "Zone dialog: label of the OVH API endpoint field, such as ovh-eu"
   },
   "web.components.dns.zone_dialog.ovh_hint": {
@@ -15220,7 +15948,7 @@
     "description": "Hosted zone form: example placeholder of a Secret name; an example value"
   },
   "web.components.dns.zone_dialog.soa_expire": {
-    "defaultMessage": "Expire",
+    "defaultMessage": "Expiration",
     "description": "Hosted zone form: label of the SOA expire time field"
   },
   "web.components.dns.zone_dialog.soa_hint": {
@@ -15244,11 +15972,11 @@
     "description": "Hosted zone form: heading of the SOA record fields (SOA is a record type)"
   },
   "web.components.dns.zone_dialog.soa_refresh": {
-    "defaultMessage": "Refresh",
+    "defaultMessage": "Actualisation",
     "description": "Hosted zone form: label of the SOA refresh interval field"
   },
   "web.components.dns.zone_dialog.soa_retry": {
-    "defaultMessage": "Retry",
+    "defaultMessage": "Nouvelle tentative",
     "description": "Hosted zone form: label of the SOA retry interval field"
   },
   "web.components.dns.zone_dialog.soa_rname": {
