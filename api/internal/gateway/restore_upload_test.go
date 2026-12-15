@@ -37,9 +37,12 @@ func restoreUploadFixture(t *testing.T, h *handler, phase, receiver, serverRef s
 	rs := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Restore",
-		"metadata":   map[string]any{"name": "rs-one", "namespace": "games", "uid": "restore-uid"},
-		"spec":       spec,
-		"status":     status,
+		"metadata": map[string]any{
+			"name": "rs-one", "namespace": "games", "uid": "restore-uid",
+			"annotations": map[string]any{"gameplane.local/access-server-uid": "original-uid"},
+		},
+		"spec":   spec,
+		"status": status,
 	}}
 	if _, err := h.client.Dynamic.Resource(kube.GVRRestore).Namespace("games").Create(t.Context(), rs, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

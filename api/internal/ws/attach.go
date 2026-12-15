@@ -121,6 +121,10 @@ func (a *attachProxy) handle(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if !StreamAuthorized(ctx) {
+		_ = wsConn.Close(websocket.StatusPolicyViolation, "stream access changed")
+		return
+	}
 	stdinR, stdinW := io.Pipe()
 	stdoutR, stdoutW := io.Pipe()
 	sizes := newTermSizeQueue()

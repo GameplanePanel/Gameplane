@@ -23,9 +23,8 @@ import (
 // failures, crash-loops — alongside the container log, before the game
 // ever writes a line of its own.
 //
-// It's a read: the route lives under /servers, so the RBAC middleware
-// already gates it behind servers:read, and scope.Resolve pins the
-// namespace. The API's ClusterRole already grants events get/list.
+// RBAC checks events.view and server.view on the selected server.
+// The API's ClusterRole grants events get/list.
 func MountPodEvents(r chi.Router, reg *kube.Registry) {
 	r.Get("/servers/{name}/events", podEventsHandler(reg))
 }
@@ -110,7 +109,9 @@ func currentWorkloadEvents(ctx context.Context, k *kube.Client, b access.Binding
 	out := make([]corev1.Event, 0)
 	for _, ev := range events {
 		ref := ev.InvolvedObject
-		if ref.UID != "" && uids[ref.Kind] == string(ref.UID) && ref.Namespace == t.Namespace {
+		// A related object can be another user's server. The message may
+		// repeat its identity even if the Related field is omitted.
+		if ev.Related == nil && ref.UID != "" && uids[ref.Kind] == string(ref.UID) && ref.Namespace == t.Namespace {
 			out = append(out, ev)
 		}
 	}

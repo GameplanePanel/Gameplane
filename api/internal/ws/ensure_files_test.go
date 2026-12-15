@@ -122,7 +122,9 @@ func TestEnsureFilesRunningServerIsNotTouched(t *testing.T) {
 }
 
 func TestEnsureFilesSuspendedServerRequestsOnePod(t *testing.T) {
-	f := newFilesFixture(t, filesTestServer(nil, true), &scriptedFilesTransport{})
+	gs := filesTestServer(nil, true)
+	gs.SetResourceVersion("37")
+	f := newFilesFixture(t, gs, &scriptedFilesTransport{})
 	clock := &fakeFilesClock{now: filesTestStart}
 	if err := f.proxy.ensureFilesWith(t.Context(), scope.DefaultNamespace, "alpha", clock.Now, clock.Sleep); err != nil {
 		t.Fatalf("suspended server: %v", err)
@@ -132,11 +134,16 @@ func TestEnsureFilesSuspendedServerRequestsOnePod(t *testing.T) {
 	}
 	var body struct {
 		Metadata struct {
-			Annotations map[string]string `json:"annotations"`
+			UID             string            `json:"uid"`
+			ResourceVersion string            `json:"resourceVersion"`
+			Annotations     map[string]string `json:"annotations"`
 		} `json:"metadata"`
 	}
 	if err := json.Unmarshal([]byte(f.patches[0]), &body); err != nil {
 		t.Fatalf("patch is not JSON: %v", err)
+	}
+	if body.Metadata.UID != filesTestUID || body.Metadata.ResourceVersion != gs.GetResourceVersion() {
+		t.Fatalf("file pod stamp can reach a changed server: %s", f.patches[0])
 	}
 	// Only the files stamp is written: no wake annotation and no spec change.
 	if len(body.Metadata.Annotations) != 1 {

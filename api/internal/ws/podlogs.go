@@ -113,7 +113,7 @@ func (h *podLogProxy) handle(w http.ResponseWriter, req *http.Request) {
 		if replay {
 			tail = 200
 		}
-		if serr := h.streamContainer(ctx, conn, ns, podName, gameContainer, &tail); serr != nil && ctx.Err() == nil {
+		if serr := h.streamContainer(ctx, conn, ns, podName, gameContainer, &tail, false); serr != nil && ctx.Err() == nil {
 			_ = conn.Close(websocket.StatusTryAgainLater, "pod logs unavailable")
 		}
 		return
@@ -160,12 +160,9 @@ func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, 
 		if !h.waitForStart(ctx, ns, podName, s.name, s.isInit) {
 			return // ctx cancelled or pod vanished
 		}
-		if multi {
-			h.writeMarker(ctx, conn, s.name)
-		}
 		// Follow to EOF: an init container's stream ends when it terminates;
 		// the game container's follows until exit or client disconnect.
-		if serr := h.streamContainer(ctx, conn, ns, podName, s.name, nil); serr != nil && ctx.Err() != nil {
+		if serr := h.streamContainer(ctx, conn, ns, podName, s.name, nil, multi); serr != nil {
 			return
 		}
 		if s.isInit && h.containerFailed(ctx, ns, podName, s.name) {
@@ -179,7 +176,7 @@ func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, 
 // streamContainer copies one container's log lines to the WebSocket. A nil
 // tail streams from the start; a non-nil tail limits to the recent lines
 // before following.
-func (h *podLogProxy) streamContainer(ctx context.Context, conn *websocket.Conn, ns, podName, container string, tail *int64) error {
+func (h *podLogProxy) streamContainer(ctx context.Context, conn *websocket.Conn, ns, podName, container string, tail *int64, marker bool) error {
 	if _, err := h.readPod(ctx, ns, podName); err != nil {
 		return err
 	}
@@ -190,6 +187,19 @@ func (h *podLogProxy) streamContainer(ctx context.Context, conn *websocket.Conn,
 	}
 	defer func() { _ = stream.Close() }()
 
+	// Kubernetes addresses the pod log subresource by name, without UID
+	// preconditions. Verify the actual pod again after opening the stream
+	// and before publishing even the setup container's name.
+	if _, err := h.readPod(ctx, ns, podName); err != nil {
+		return err
+	}
+	if !StreamAuthorized(ctx) {
+		_ = conn.Close(websocket.StatusPolicyViolation, "stream access changed")
+		return rbac.ErrServerIdentityChanged
+	}
+	if marker {
+		h.writeMarker(ctx, conn, container)
+	}
 	sc := bufio.NewScanner(stream)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -249,7 +259,7 @@ func (h *podLogProxy) readPod(ctx context.Context, ns, name string) (*corev1.Pod
 	if err != nil {
 		return nil, err
 	}
-	if pod.UID != h.podUID {
+	if pod.UID != h.podUID || pod.DeletionTimestamp != nil {
 		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name)
 	}
 	return pod, nil

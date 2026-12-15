@@ -16,9 +16,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -118,6 +120,16 @@ func (p *proxy) refreshFilesStamp(ctx context.Context, ns, name string, at time.
 // ensureFiles makes sure a stopped server answers file operations. It returns true when
 // the proxy may continue. Otherwise it has already written the response.
 func (p *proxy) ensureFiles(w http.ResponseWriter, req *http.Request) bool {
+	if !p.matchesSelection(req) {
+		httperr.WriteCode(w, req, http.StatusConflict, errors.New("server identity changed"))
+		return false
+	}
+	if access.RuntimeFrom(req.Context()) != nil {
+		if policy, ok := rbac.BoundFilePolicy(req.Context()); !ok || policy.UID != p.remoteUID {
+			http.Error(w, "file policy unavailable", http.StatusForbidden)
+			return false
+		}
+	}
 	return p.ensureFilesClocked(w, req, time.Now, time.Sleep)
 }
 
@@ -181,9 +193,14 @@ func (p *proxy) requestFilesPod(ctx context.Context, gs *unstructured.Unstructur
 	if filesRequestFresh(gs.GetAnnotations()[filesRequestedAtAnnotation], at) {
 		return nil
 	}
+	if gs.GetUID() == "" || gs.GetDeletionTimestamp() != nil || !StreamAuthorized(ctx) {
+		return apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), gs.GetName())
+	}
 	body, err := json.Marshal(map[string]any{
 		"metadata": map[string]any{
-			"annotations": map[string]string{filesRequestedAtAnnotation: at.UTC().Format(time.RFC3339)},
+			"uid":             string(gs.GetUID()),
+			"resourceVersion": gs.GetResourceVersion(),
+			"annotations":     map[string]string{filesRequestedAtAnnotation: at.UTC().Format(time.RFC3339)},
 		},
 	})
 	if err != nil {

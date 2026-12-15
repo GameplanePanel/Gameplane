@@ -4,8 +4,10 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,10 +22,37 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func TestPodLogStreamRejectsReplacementDuringOpen(t *testing.T) {
+	for _, query := range []string{"?from=end", "?from=start"} {
+		t.Run(query, func(t *testing.T) {
+			pod := newPod("alpha-0", nil, false)
+			client := fake.NewSimpleClientset(pod)
+			var opened atomic.Bool
+			client.PrependReactor("get", "pods/log", func(ktesting.Action) (bool, runtime.Object, error) {
+				opened.Store(true)
+				return true, &runtime.Unknown{Raw: []byte("private replacement output\n")}, nil
+			})
+			client.PrependReactor("get", "pods", func(a ktesting.Action) (bool, runtime.Object, error) {
+				if a.GetSubresource() != "" || !opened.Load() {
+					return false, nil, nil
+				}
+				replacement := pod.DeepCopy()
+				replacement.UID = "replacement"
+				return true, replacement, nil
+			})
+			out, err := dialPodLogs(t, &kube.Client{Typed: client}, query)
+			if err != nil || !opened.Load() || out != "" {
+				t.Fatalf("opened=%t output=%q error=%v", opened.Load(), out, err)
+			}
+		})
+	}
+}
 
 // Exercise the real UID middleware and both upstreams. Return the exact
 // parameters each upstream receives instead of relying on timing of appends.
@@ -51,7 +80,16 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	client := fake.NewSimpleClientset(pod,
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "registration"}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: scope.DefaultNamespace, UID: "ns"}})
+	var revokeAtOpen atomic.Bool
+	revoke := func() {
+		if revokeAtOpen.Swap(false) {
+			if _, err := store.DB.ExecContext(ctx, "UPDATE access_blocks SET action='logs.live' WHERE id='blocked'"); err != nil {
+				t.Error(err)
+			}
+		}
+	}
 	client.PrependReactor("get", "pods/log", func(a ktesting.Action) (bool, runtime.Object, error) {
+		revoke()
 		opts := a.(ktesting.GenericAction).GetValue().(*corev1.PodLogOptions)
 		if opts.Timestamps {
 			return true, &runtime.Unknown{Raw: []byte("2026-01-01T00:00:00Z stored " + opts.Container + "\n")}, nil
@@ -68,6 +106,7 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	k := &kube.Client{Typed: client}
 	reg := streamTestRegistry(k)
 	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		revoke()
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			t.Error(err)
@@ -110,7 +149,14 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer conn.CloseNow()
-		if _, frame, err := conn.Read(dialCtx); err != nil || string(frame) != want {
+		_, frame, err := conn.Read(dialCtx)
+		if want == "" {
+			if websocket.CloseStatus(err) != websocket.StatusPolicyViolation || len(frame) != 0 {
+				t.Fatalf("revoked logs%s leaked %q or failed to close: %v", path, frame, err)
+			}
+			return
+		}
+		if err != nil || string(frame) != want {
 			t.Fatalf("logs%s: got %q (%v), want %q", path, frame, err, want)
 		}
 	}
@@ -153,4 +199,60 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	}
 	check("?from=start&tail=100", "/v1/targets/gs-uid/logs/live")
 	check("/pod?from=start", "game:0\n")
+	for _, path := range []string{"?from=start&tail=100", "/pod?from=start&tail=100"} {
+		revokeAtOpen.Store(true)
+		check(path, "")
+		exec("UPDATE access_blocks SET action='logs.history' WHERE id='blocked'")
+	}
+}
+
+func TestLiveOnlyLogsNeverRetryLegacyUpstreams(t *testing.T) {
+	for _, route := range []string{"agent", "gateway"} {
+		t.Run(route, func(t *testing.T) {
+			var calls atomic.Int32
+			want := "/v1/targets/uid/logs/live"
+			if route == "gateway" {
+				want = "/v1/clusters/remote/namespaces/gameplane-games/servers/alpha/uids/uid/logs/live"
+			}
+			old := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.URL.RequestURI() != want {
+					t.Errorf("legacy fallback or replay query: %s", r.URL.RequestURI())
+				}
+				http.NotFound(w, r)
+			}))
+			defer old.Close()
+			p := &proxy{transport: testDirectTransport(old), remoteUID: "uid"}
+			if route == "gateway" {
+				base, err := url.Parse(old.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.transport = &gatewayAgentTransport{base: base, http: old.Client(), target: gatewayprotocol.Target{
+					Cluster: "remote", Namespace: scope.DefaultNamespace, Name: "alpha", UID: "uid",
+				}}
+			}
+			r := chi.NewRouter()
+			r.Get("/ws/servers/{name}/logs", p.wsProxy("/logs/tail"))
+			panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				ctx := access.WithBinding(req.Context(), access.Binding{})
+				r.ServeHTTP(w, req.WithContext(ctx))
+			}))
+			defer panel.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(panel.URL, "http")+"/ws/servers/alpha/logs?from=start&tail=20", nil)
+			if resp != nil && resp.Body != nil {
+				defer resp.Body.Close()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.CloseNow()
+			_, frame, err := conn.Read(ctx)
+			if err != nil || string(frame) != `{"kind":"err","body":"agent unreachable"}` || calls.Load() != 1 {
+				t.Fatalf("frame=%q calls=%d err=%v", frame, calls.Load(), err)
+			}
+		})
+	}
 }

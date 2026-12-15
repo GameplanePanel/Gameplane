@@ -23,7 +23,7 @@ const backupExportWorkerPort = "9443"
 // the BackupExport's UID, and the Backup it names, which must belong to the
 // same GameServer and carry the UID the export pinned.
 func (h *handler) serveBackupExport(w http.ResponseWriter, req *http.Request, target gatewayprotocol.BackupExportTarget) {
-	if req.URL.RawPath != "" || req.URL.RawQuery != "" || target.Cluster != h.cfg.Cluster || !h.namespaceAllowed(target.Namespace) || req.Method != http.MethodGet || req.Header.Get("Upgrade") != "" {
+	if req.URL.RawPath != "" || req.URL.RawQuery != "" || target.Cluster != h.cfg.Cluster || !h.namespaceAllowed(target.Namespace) || req.Method != http.MethodGet || !validUpgrade(req.Header, false) {
 		http.NotFound(w, req)
 		return
 	}
@@ -79,6 +79,10 @@ func (h *handler) serveBackupExport(w http.ResponseWriter, req *http.Request, ta
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		http.Error(w, "unexpected backup export upgrade", http.StatusBadGateway)
+		return
+	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		http.Error(w, "backup export redirects are not supported", http.StatusBadGateway)
 		return
@@ -104,7 +108,9 @@ func (h *handler) serveBackupExport(w http.ResponseWriter, req *http.Request, ta
 // backupExportBelongs reports whether the Backup named by the export is the
 // one the export pinned and is owned by the GameServer the route names.
 func backupExportBelongs(backup *kube.Backup, export *kube.BackupExport, target gatewayprotocol.BackupExportTarget) bool {
-	return backup != nil && backup.DeletionTimestamp == nil && string(backup.UID) == export.Spec.BackupUID && backup.Spec.ServerRef.Name == target.Name
+	return backup != nil && backup.DeletionTimestamp == nil && backup.UID != "" && string(backup.UID) == export.Spec.BackupUID &&
+		backup.Name == export.Spec.BackupRef.Name && backup.Namespace == target.Namespace &&
+		backup.Spec.ServerRef.Name == target.Name && backup.ServerUID != "" && backup.ServerUID == target.UID
 }
 
 // errClientGone reports that the client write or flush failed: the client
@@ -155,7 +161,7 @@ const restoreUploadReplyLimit = 4 << 10
 // streamed with the length the client declared; a failure before the worker
 // answers is reported as 502, and the worker sees a truncated body and aborts.
 func (h *handler) serveRestoreUpload(w http.ResponseWriter, req *http.Request, target gatewayprotocol.RestoreUploadTarget) {
-	if req.URL.RawPath != "" || req.URL.RawQuery != "" || target.Cluster != h.cfg.Cluster || !h.namespaceAllowed(target.Namespace) || req.Method != http.MethodPut || req.Header.Get("Upgrade") != "" {
+	if req.URL.RawPath != "" || req.URL.RawQuery != "" || target.Cluster != h.cfg.Cluster || !h.namespaceAllowed(target.Namespace) || req.Method != http.MethodPut || !validUpgrade(req.Header, false) {
 		http.NotFound(w, req)
 		return
 	}
@@ -188,6 +194,10 @@ func (h *handler) serveRestoreUpload(w http.ResponseWriter, req *http.Request, t
 	}
 	if !restoreUploadBelongs(restore, target) {
 		http.NotFound(w, req)
+		return
+	}
+	if restore.Spec.Upload.DeclaredBytes != req.ContentLength {
+		http.Error(w, "restore upload size changed", http.StatusConflict)
 		return
 	}
 	if restore.Status.Phase != kube.RestorePhaseReceiving {
@@ -230,6 +240,10 @@ func (h *handler) serveRestoreUpload(w http.ResponseWriter, req *http.Request, t
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		http.Error(w, "unexpected restore upload upgrade", http.StatusBadGateway)
+		return
+	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		http.Error(w, "restore upload redirects are not supported", http.StatusBadGateway)
 		return
@@ -242,5 +256,7 @@ func (h *handler) serveRestoreUpload(w http.ResponseWriter, req *http.Request, t
 // the same UID, not being deleted, an upload restore, and targeting the
 // GameServer the route names.
 func restoreUploadBelongs(restore *kube.Restore, target gatewayprotocol.RestoreUploadTarget) bool {
-	return restore != nil && restore.DeletionTimestamp == nil && string(restore.UID) == target.RestoreUID && restore.Spec.Upload != nil && restore.Spec.ServerRef.Name == target.Name
+	return restore != nil && restore.DeletionTimestamp == nil && string(restore.UID) == target.RestoreUID &&
+		restore.Name == target.Restore && restore.Namespace == target.Namespace && restore.Spec.Upload != nil && restore.Spec.BackupRef == nil &&
+		restore.Spec.ServerRef.Name == target.Name && restore.ServerUID != "" && restore.ServerUID == target.UID
 }

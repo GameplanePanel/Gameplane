@@ -111,12 +111,9 @@ type backupArchiveHandler struct {
 	startTimeout time.Duration
 }
 
-// MountBackupArchives wires GET /backups/{name}:download and the archive
-// upload routes (spec 041). The download is served through the protected
-// router group, so the RBAC middleware maps it to backups:read. The upload
-// and confirm routes are non-GET restores routes (backups:restore). The
-// upload path "/restores:upload" has no first path segment "restores", so
-// the rule in rbac.go does not match it until an explicit rule is added.
+// MountBackupArchives registers separate download, staging and confirmation
+// operations. The streaming routes retain the original RBAC binding through
+// worker startup. Confirmation checks the reviewed upload independently.
 func MountBackupArchives(r chi.Router, reg *kube.Registry, auditor *audit.Auditor, cfg BackupArchiveConfig) {
 	h := newBackupArchiveHandler(reg, auditor, cfg)
 	r.Get("/backups/{name}:download", h.download)
@@ -186,7 +183,7 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
 		return
 	}
-	if src == nil || !grantArchive(req, k, "backups", name, string(src.backup.UID), "backups.download") {
+	if src == nil || src.backup.DeletionTimestamp != nil || !grantArchive(req, k, "backups", name, string(src.backup.UID), "backups.download") {
 		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
@@ -224,9 +221,9 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 		httperr.Write(w, req, err)
 		return
 	}
-	defer h.deleteExport(req.Context(), k, ns, export.Name)
+	defer h.deleteExport(req.Context(), k, ns, export.Name, string(export.UID))
 
-	ready, reason, msg, err := h.awaitExport(req.Context(), k, ns, export.Name)
+	ready, reason, msg, err := h.awaitExport(req.Context(), k, ns, export)
 	if err != nil {
 		h.correct(req, auditPath, target, "error", http.StatusInternalServerError)
 		httperr.Write(w, req, err)
@@ -243,6 +240,10 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	if !ws.StreamAuthorized(req.Context()) {
+		h.archiveRevoked(w, req, auditPath, target)
+		return
+	}
 	resp, status, err := h.openArchive(req, k, ns, src, ready)
 	if err != nil {
 		h.correct(req, auditPath, target, "open_failed", status)
@@ -251,7 +252,20 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if !ws.StreamAuthorized(req.Context()) {
+		h.archiveRevoked(w, req, auditPath, target)
+		return
+	}
 	h.stream(w, req, resp, src, format, auditPath, target)
+}
+
+func (h *backupArchiveHandler) archiveRevoked(w http.ResponseWriter, req *http.Request, auditPath, target string) {
+	if req.Context().Err() != nil {
+		h.correct(req, auditPath, target, "client_disconnected", uploadClientClosedStatus)
+		return
+	}
+	h.correct(req, auditPath, target, "access_changed", http.StatusNotFound)
+	http.NotFound(w, req)
 }
 
 // loadBackupSource fetches the Backup and the status fields the API needs.
@@ -269,6 +283,7 @@ func loadBackupSource(ctx context.Context, k *kube.Client, ns, name string) (*ba
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, bk); err != nil {
 		return nil, fmt.Errorf("get backup %s: convert from unstructured: %w", name, err)
 	}
+	bk.ServerUID = kube.ChildServerUID("backups", u)
 	src := &backupSource{backup: bk}
 	if s, found, _ := unstructured.NestedString(u.Object, "status", "completionTime"); found {
 		if t, perr := time.Parse(time.RFC3339, s); perr == nil {
@@ -282,7 +297,8 @@ func loadBackupSource(ctx context.Context, k *kube.Client, ns, name string) (*ba
 // Ready export, or nil with a reason and the client-facing message when the
 // export cannot serve bytes. A nil export with a nil message and a nil error
 // means the client disconnected first. Polling respects ctx.
-func (h *backupArchiveHandler) awaitExport(ctx context.Context, k *kube.Client, ns, name string) (*kube.BackupExport, string, *httperr.Message, error) {
+func (h *backupArchiveHandler) awaitExport(ctx context.Context, k *kube.Client, ns string, created *kube.BackupExport) (*kube.BackupExport, string, *httperr.Message, error) {
+	name := created.Name
 	deadline := time.NewTimer(h.startTimeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(h.pollInterval)
@@ -297,6 +313,11 @@ func (h *backupArchiveHandler) awaitExport(ctx context.Context, k *kube.Client, 
 		}
 		if exp == nil {
 			return nil, "error", nil, fmt.Errorf("backup export %s disappeared", name)
+		}
+		if exp.UID == "" || exp.UID != created.UID || exp.DeletionTimestamp != nil ||
+			exp.Spec.BackupUID != created.Spec.BackupUID || exp.Spec.BackupRef.Name != created.Spec.BackupRef.Name ||
+			exp.Spec.Format != created.Spec.Format {
+			return nil, "export_changed", messages.New("server.backup.download.failed", nil), nil
 		}
 		switch exp.Status.Phase {
 		case kube.BackupExportPhaseReady:
@@ -370,7 +391,7 @@ func (h *backupArchiveHandler) openRemote(req *http.Request, k *kube.Client, ns 
 		}
 		return nil, http.StatusInternalServerError, fmt.Errorf("load game server for backup export: %w", err)
 	}
-	if gs.DeletionTimestamp != nil {
+	if gs.DeletionTimestamp != nil || src.backup.ServerUID != "" && src.backup.ServerUID != string(gs.UID) {
 		return nil, http.StatusNotFound, errors.New("not found")
 	}
 	target := gatewayprotocol.BackupExportTarget{
@@ -430,10 +451,10 @@ func (h *backupArchiveHandler) stream(w http.ResponseWriter, req *http.Request, 
 
 // deleteExport removes the export once the request has ended. It runs on a
 // context detached from the request so a client disconnect does not skip it.
-func (h *backupArchiveHandler) deleteExport(ctx context.Context, k *kube.Client, ns, name string) {
+func (h *backupArchiveHandler) deleteExport(ctx context.Context, k *kube.Client, ns, name, uid string) {
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), backupArchiveDeleteTimeout)
 	defer cancel()
-	if err := k.DeleteBackupExport(cctx, ns, name); err != nil {
+	if err := k.DeleteBackupExport(cctx, ns, name, uid); err != nil {
 		slog.Warn("backup download: delete export failed", "export", name, "err", err)
 	}
 }

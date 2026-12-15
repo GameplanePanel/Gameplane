@@ -103,6 +103,9 @@ type Backup struct {
 
 	Spec   BackupSpec   `json:"spec,omitempty"`
 	Status BackupStatus `json:"status,omitempty"`
+
+	// ServerUID is derived from the raw admission and controller evidence.
+	ServerUID string `json:"-"`
 }
 
 // backupExportNamePrefixMax bounds the Backup name copied into an export's
@@ -195,13 +198,22 @@ func (c *Client) GetBackup(ctx context.Context, ns, name string) (*Backup, error
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, b); err != nil {
 		return nil, fmt.Errorf("get backup %s: convert from unstructured: %w", name, err)
 	}
+	b.ServerUID = ChildServerUID("backups", u)
 	return b, nil
 }
 
 // DeleteBackupExport deletes a BackupExport by namespace and name. A missing
 // export is not an error.
-func (c *Client) DeleteBackupExport(ctx context.Context, ns, name string) error {
-	if err := c.Dynamic.Resource(GVRBackupExport).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+func (c *Client) DeleteBackupExport(ctx context.Context, ns, name string, expectedUID ...string) error {
+	options := metav1.DeleteOptions{}
+	if len(expectedUID) != 0 {
+		if expectedUID[0] == "" {
+			return fmt.Errorf("delete backup export %s: empty UID", name)
+		}
+		uid := types.UID(expectedUID[0])
+		options.Preconditions = &metav1.Preconditions{UID: &uid}
+	}
+	if err := c.Dynamic.Resource(GVRBackupExport).Namespace(ns).Delete(ctx, name, options); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete backup export %s: %w", name, err)
 		}

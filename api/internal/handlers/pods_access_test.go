@@ -34,6 +34,7 @@ func TestNamespacePodAndEventReadsRespectServerBlocks(t *testing.T) {
 	})
 	r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, rbac.NewFileAccess(reg, reg)))
 	MountPods(r, reg, podsControlPlaneNS)
+	MountPodEvents(r, reg)
 	control := true
 	for _, name := range []string{"visible", "hidden"} {
 		server := fleetObject("GameServer", ns, name, "uid-"+name)
@@ -57,6 +58,15 @@ func TestNamespacePodAndEventReadsRespectServerBlocks(t *testing.T) {
 		if _, err := k.Typed.CoreV1().Events(ns).Create(ctx, event, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
+		if name == "visible" {
+			mixed := event.DeepCopy()
+			mixed.Name = "visible-related"
+			mixed.Message = "also affects hidden"
+			mixed.Related = &corev1.ObjectReference{Namespace: ns, Kind: "Pod", Name: "hidden-0", UID: "pod-hidden"}
+			if _, err := k.Typed.CoreV1().Events(ns).Create(ctx, mixed, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
 		VALUES ('hide',?,'local','local-generation',?,?,'hidden','uid-hidden','server.view','[]')`, reader.ID, ns, "uid-"+ns); err != nil {
@@ -69,6 +79,10 @@ func TestNamespacePodAndEventReadsRespectServerBlocks(t *testing.T) {
 	}
 	if rr := podsGet(t, r, "/pods/hidden-0"+query); rr.Code != http.StatusNotFound {
 		t.Fatalf("hidden pod: %d %s", rr.Code, rr.Body)
+	}
+	if rr := podsGet(t, r, "/servers/visible/events"+query); rr.Code != http.StatusOK ||
+		!strings.Contains(rr.Body.String(), "event-visible") || strings.Contains(rr.Body.String(), "hidden") {
+		t.Fatalf("server event included a related hidden workload or lost its own event: %d %s", rr.Code, rr.Body)
 	}
 	if rr := podsGet(t, r, "/pods/visible-0"+query); rr.Code != 200 || strings.Contains(rr.Body.String(), "private-") {
 		t.Fatalf("visible pod: %d %s", rr.Code, rr.Body)

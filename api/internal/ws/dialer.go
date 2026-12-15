@@ -300,6 +300,10 @@ func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 			return
 		}
 		defer func() { _ = upConn.Close(websocket.StatusNormalClosure, "") }()
+		if !StreamAuthorized(req.Context()) {
+			_ = downConn.Close(websocket.StatusPolicyViolation, "stream access changed")
+			return
+		}
 
 		ctx, cancel := context.WithCancel(req.Context())
 		defer cancel()
@@ -339,6 +343,17 @@ func (p *proxy) httpProxy(agentPath string) http.HandlerFunc {
 // defaultBodyLimit is the request-body cap of httpProxy.
 const defaultBodyLimit int64 = 64 << 20
 
+// Browser downloads cannot attach the UID header. Check both ways of
+// pinning the selected server before starting a pod or forwarding a request.
+func (p *proxy) matchesSelection(req *http.Request) bool {
+	for _, ids := range [][]string{req.Header.Values("X-Gameplane-Server-UID"), req.URL.Query()["expectedUID"]} {
+		if len(ids) != 0 && (len(ids) != 1 || p.remoteUID == "" || ids[0] != p.remoteUID) {
+			return false
+		}
+	}
+	return true
+}
+
 // httpProxyLimit is httpProxy with an explicit request-body cap, for the
 // few routes that legitimately carry more (mod uploads).
 func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc {
@@ -354,22 +369,14 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 			return
 		}
 		target := agentTarget{name: name, namespace: ns, uid: p.remoteUID}
-		if uid := req.Header.Get("X-Gameplane-Server-UID"); uid != "" && uid != target.uid {
+		if !p.matchesSelection(req) {
 			httperr.WriteCode(w, req, http.StatusConflict, errors.New("server identity changed"))
 			return
 		}
 		rawQuery := req.URL.RawQuery
-		if agentPath == "/files/download" {
-			// An ordinary browser download cannot attach a precondition header.
-			query := req.URL.Query()
-			if uid := query.Get("expectedUID"); uid != "" {
-				if uid != target.uid {
-					httperr.WriteCode(w, req, http.StatusConflict, errors.New("server identity changed"))
-					return
-				}
-				query.Del("expectedUID")
-				rawQuery = query.Encode()
-			}
+		if query := req.URL.Query(); query.Has("expectedUID") {
+			query.Del("expectedUID")
+			rawQuery = query.Encode()
 		}
 		// Validate before opening an upstream or upgrading the browser connection.
 		if err := target.validate(); err != nil {
@@ -394,7 +401,13 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		}
 		var filePolicy string
 		upstreamPath := agentPath
-		if policy, ok := rbac.BoundFilePolicy(req.Context()); ok && strings.HasPrefix(agentPath, "/files/") {
+		files := strings.HasPrefix(agentPath, "/files/")
+		policy, bound := rbac.BoundFilePolicy(req.Context())
+		if files && !bound && access.RuntimeFrom(req.Context()) != nil {
+			http.Error(w, "file policy unavailable", http.StatusForbidden)
+			return
+		}
+		if files && bound {
 			if target.uid == "" || target.uid != policy.UID {
 				http.Error(w, "server identity changed", http.StatusConflict)
 				return
@@ -405,6 +418,13 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 				return
 			}
 			upstreamPath = "/scoped" + agentPath
+		}
+		// Provisioning the file-only pod can take up to a minute. Recheck
+		// the bound permissions before sending a mutation or opening a read.
+		transfer := files || strings.HasPrefix(agentPath, "/logs/")
+		if transfer && !StreamAuthorized(req.Context()) {
+			http.Error(w, "stream access changed", http.StatusForbidden)
+			return
 		}
 		resp, err := p.transport.Do(req.Context(), agentRequest{
 			filePolicy: filePolicy,
@@ -424,6 +444,10 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
+		if transfer && req.Method == http.MethodGet && !StreamAuthorized(req.Context()) {
+			http.Error(w, "stream access changed", http.StatusForbidden)
+			return
+		}
 		copyResponseHeaders(w.Header(), resp.Header)
 		if strings.HasSuffix(agentPath, "/download") || (agentPath == "/files/archive" && req.Method == http.MethodGet) {
 			forceAttachment(w.Header())

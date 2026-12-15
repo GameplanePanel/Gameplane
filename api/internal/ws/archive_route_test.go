@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -8,8 +9,55 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
+
+func TestFileTransferChecksIdentityBeforeStartingPod(t *testing.T) {
+	for _, query := range []string{"expectedUID=stale", "expectedUID=" + filesTestUID + "&expectedUID=stale"} {
+		f := newFilesFixture(t, filesTestServer(nil, true), &scriptedFilesTransport{})
+		r := chi.NewRouter()
+		r.Get("/servers/{name}/files/archive", f.proxy.filesRoute("/files/archive", defaultBodyLimit))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/files/archive?path=/file&"+query, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict || len(f.patches) != 0 || len(f.tr.paths) != 0 {
+			t.Fatalf("stale selection, status %d, patches %v, upstream calls %v", rec.Code, f.patches, f.tr.paths)
+		}
+	}
+}
+
+func TestFileTransferRequiresScopedPolicy(t *testing.T) {
+	f := newFilesFixture(t, filesTestServer(nil, true), &scriptedFilesTransport{})
+	r := chi.NewRouter()
+	r.Get("/servers/{name}/files/read", f.proxy.filesRoute("/files/read", defaultBodyLimit))
+	ctx := access.WithRuntime(t.Context(), &access.Runtime{})
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/servers/alpha/files/read?path=/file", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || len(f.patches) != 0 || len(f.tr.paths) != 0 {
+		t.Fatalf("missing policy, status %d, patches %v, upstream calls %v", rec.Code, f.patches, f.tr.paths)
+	}
+}
+
+func TestLogsDownloadRechecksAtOpen(t *testing.T) {
+	p := &proxy{transport: &downloadHeaderTransport{}, remoteUID: filesTestUID}
+	r := chi.NewRouter()
+	r.Get("/servers/{name}/logs/download", p.httpProxy("/logs/download"))
+	checks := 0
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: 42})
+	ctx = access.WithBinding(ctx, access.Binding{Revalidate: func(_ context.Context, id int64) bool {
+		checks++
+		return checks == 1 && id == 42
+	}})
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/servers/alpha/logs/download", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if checks < 2 || rec.Code != http.StatusForbidden || rec.Body.String() == "archive-bytes" {
+		t.Fatalf("revoked stream, checks %d, status %d, body %q", checks, rec.Code, rec.Body)
+	}
+}
 
 func TestArchiveProxyBindsTargetAndPreservesSelection(t *testing.T) {
 	calls := 0

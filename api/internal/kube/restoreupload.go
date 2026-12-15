@@ -80,6 +80,8 @@ type RestoreUploadStatus struct {
 type RestoreStatus struct {
 	// Phase is the lifecycle phase of the Restore.
 	Phase string `json:"phase,omitempty"`
+	// Message classifies startup failures while awaiting the receiver.
+	Message string `json:"message,omitempty"`
 	// Upload is set for upload restores.
 	Upload *RestoreUploadStatus `json:"upload,omitempty"`
 }
@@ -91,6 +93,9 @@ type Restore struct {
 
 	Spec   RestoreSpec   `json:"spec,omitempty"`
 	Status RestoreStatus `json:"status,omitempty"`
+
+	// ServerUID is derived from the raw admission and controller evidence.
+	ServerUID string `json:"-"`
 }
 
 // GetRestore fetches a Restore by namespace and name. Returns nil, nil when it
@@ -107,6 +112,7 @@ func GetRestore(ctx context.Context, dyn dynamic.Interface, ns, name string) (*R
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, r); err != nil {
 		return nil, fmt.Errorf("get restore %s: convert from unstructured: %w", name, err)
 	}
+	r.ServerUID = ChildServerUID("restores", u)
 	return r, nil
 }
 
@@ -150,7 +156,7 @@ func CreateUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, server,
 		},
 	}
 	if len(targetUID) > 0 && targetUID[0] != "" {
-		obj.Annotations = map[string]string{"gameplane.local/access-server-uid": targetUID[0]}
+		obj.Annotations = map[string]string{RecoveryServerUID: targetUID[0]}
 	}
 	raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(obj)
 	if err != nil {
@@ -190,9 +196,30 @@ func confirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name s
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, r); err != nil {
 		return fmt.Errorf("confirm restore %s: convert from unstructured: %w", name, err)
 	}
-	if len(expectedUID) > 0 && expectedUID[0] != string(r.UID) || r.Status.Phase != RestorePhaseAwaitingConfirmation || r.Generation != generation || r.Spec.Upload == nil {
+	if len(expectedUID) > 0 && expectedUID[0] != string(r.UID) || !r.AwaitingConfirmation(generation) {
 		return apierrors.NewConflict(GVRRestore.GroupResource(), name, fmt.Errorf("restore is not awaiting confirmation at generation %d", generation))
 	}
+	return patchUploadConfirmation(ctx, dyn, r, dropTopFolder)
+}
+
+// AwaitingConfirmation is shared by previews and the confirmation endpoint.
+func (r *Restore) AwaitingConfirmation(generation int64) bool {
+	return r != nil && generation > 0 && r.Generation == generation && r.DeletionTimestamp == nil &&
+		r.Spec.Upload != nil && !r.Spec.Upload.Confirmed && r.Spec.BackupRef == nil && r.Status.Phase == RestorePhaseAwaitingConfirmation
+}
+
+// ConfirmReviewedUpload writes only the resource version checked by the
+// caller. A fresh GET here could silently adopt a different target pin or a
+// changed top-folder choice without changing the Restore's generation.
+func ConfirmReviewedUpload(ctx context.Context, dyn dynamic.Interface, r *Restore, generation int64, dropTopFolder *bool) error {
+	if !r.AwaitingConfirmation(generation) || r.UID == "" || r.ResourceVersion == "" {
+		return apierrors.NewConflict(GVRRestore.GroupResource(), "", errors.New("upload identity changed"))
+	}
+	return patchUploadConfirmation(ctx, dyn, r, dropTopFolder)
+}
+
+func patchUploadConfirmation(ctx context.Context, dyn dynamic.Interface, r *Restore, dropTopFolder *bool) error {
+	ns, name := r.Namespace, r.Name
 	upload := map[string]any{"confirmed": true}
 	if dropTopFolder != nil {
 		upload["dropTopFolder"] = *dropTopFolder
@@ -215,7 +242,10 @@ func confirmUploadRestore(ctx context.Context, dyn dynamic.Interface, ns, name s
 // not an error.
 func DeleteRestore(ctx context.Context, dyn dynamic.Interface, ns, name string, expectedUID ...string) error {
 	options := metav1.DeleteOptions{}
-	if len(expectedUID) > 0 && expectedUID[0] != "" {
+	if len(expectedUID) > 0 {
+		if expectedUID[0] == "" {
+			return fmt.Errorf("delete restore %s: empty UID", name)
+		}
 		uid := types.UID(expectedUID[0])
 		options.Preconditions = &metav1.Preconditions{UID: &uid}
 	}
