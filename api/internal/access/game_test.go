@@ -115,3 +115,40 @@ func TestDisplayModerationComesOnlyFromApprovedCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestDisplayedModpackModeDisclosesNoProviderSettings(t *testing.T) {
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
+	providers := []any{
+		map[string]any{"provider": "ftb", "modpacksOnly": true, "modpacks": map[string]any{"refEnv": "PRIVATE_PACK", "apiKeyEnv": "PRIVATE_KEY", "mode": "deps", "env": []any{map[string]any{"name": "PRIVATE_ENV", "value": "secret"}}}},
+		map[string]any{"provider": "thunderstore", "modpacks": map[string]any{"mode": "env"}},
+		map[string]any{"provider": "modrinth", "modpacks": map[string]any{"refEnv": ""}},
+		map[string]any{"provider": "github", "github": map[string]any{"owner": "private-user"}},
+		map[string]any{"modpacks": map[string]any{"refEnv": "PRIVATE_BAD"}},
+	}
+	registry := map[string]any{"providers": providers}
+	server := Server{Object: &unstructured.Unstructured{}, Target: target("game"), templateSpec: map[string]any{
+		"capabilities": map[string]any{"mods": map[string]any{"registry": registry}},
+	}}
+	s := Snapshot{enabled: true, UserID: 1, Target: server.Target, allows: []assignment{{grants: []sa.Grant{{Action: "server.view"}, {Action: "content.view"}}}}}
+	display := func() string {
+		t.Helper()
+		data, err := json.Marshal(server.DisplayTemplate(ctx, s))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	const want = `"providers":[{"modpacks":{"mode":"env"},"modpacksOnly":true,"provider":"ftb"},{"modpacks":{"mode":"deps"},"provider":"thunderstore"},{"modpacks":{"mode":"deps"},"provider":"modrinth"},{"provider":"github"}]`
+	if got := display(); !strings.Contains(got, want) || strings.Contains(got, "PRIVATE") || strings.Contains(got, "secret") {
+		t.Fatalf("provider projection: %s", got)
+	}
+	s.blocks = []block{{action: "content.view"}}
+	if got := display(); strings.Contains(got, "providers") || strings.Contains(got, "mods") {
+		t.Fatalf("blocked registry displayed: %s", got)
+	}
+	s.blocks = nil
+	registry["providers"] = append(providers, providers[0])
+	if got := display(); strings.Contains(got, "ftb") {
+		t.Fatalf("ambiguous provider displayed: %s", got)
+	}
+}
