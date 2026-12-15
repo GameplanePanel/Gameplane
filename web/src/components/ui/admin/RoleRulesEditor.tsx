@@ -138,19 +138,22 @@ function firstMatchRoles(rules: AuthRoleRule[]): Map<string, string> {
 }
 
 /**
- * Groups a save would newly grant admin through the Helm override (FR-015):
- * groups whose first matching rule in the draft override grants admin, while
- * their first matching rule in the stored config (its override, or the Helm
- * rules when it has none) did not. A rule shadowed by an earlier rule for the
- * same group grants nothing, so moving it up is a new grant.
+ * A reset can restore an admin rule too. Ignore later rules for a group
+ * that already matched. For a member of two groups, moving an admin rule
+ * above the previous non-admin match also grants new access.
  */
 export function addedOverrideAdminGroups(draft: AuthCfg, stored: AuthCfg, helm?: OIDCHelmProvider): string[] {
-  if (!isOverrideActive(draft.helmOverride)) return [];
-  const before = firstMatchRoles(
-    isOverrideActive(stored.helmOverride) ? effectiveOverrideRules(stored.helmOverride, helm) : helmRules(helm),
-  );
+  const before = firstMatchRoles(effectiveOverrideRules(stored.helmOverride, helm));
   const after = firstMatchRoles(effectiveOverrideRules(draft.helmOverride, helm));
-  return [...after].filter(([group, role]) => role === "admin" && before.get(group) !== "admin").map(([group]) => group);
+  const position = new Map([...after.keys()].map((name, index) => [name, index]));
+  let lastEarlierMatch = -1;
+  const stillCovered = new Set<string>();
+  for (const [group, role] of before) {
+    const next = position.get(group) ?? Infinity;
+    if (role !== "admin") lastEarlierMatch = Math.max(lastEarlierMatch, next);
+    else if (next > lastEarlierMatch) stillCovered.add(group);
+  }
+  return [...after].filter(([name, role]) => role === "admin" && !stillCovered.has(name)).map(([name]) => name);
 }
 
 function adminFallback(override: HelmRoleOverride | undefined, helm?: OIDCHelmProvider) {
@@ -162,8 +165,39 @@ function adminFallback(override: HelmRoleOverride | undefined, helm?: OIDCHelmPr
 }
 
 export function addsAdminFallback(draft: AuthCfg, stored: AuthCfg, helm?: OIDCHelmProvider): boolean {
-  return isOverrideActive(draft.helmOverride) && adminFallback(draft.helmOverride, helm) &&
-    !adminFallback(stored.helmOverride, helm);
+  if (!adminFallback(draft.helmOverride, helm)) return false;
+  if (!adminFallback(stored.helmOverride, helm)) return true;
+  const before = firstMatchRoles(effectiveOverrideRules(stored.helmOverride, helm));
+  const after = firstMatchRoles(effectiveOverrideRules(draft.helmOverride, helm));
+  return [...before].some(([group, role]) => role !== "admin" && !after.has(group));
+}
+
+export function adminGroups(rules: AuthRoleRule[]) {
+  return [...firstMatchRoles(rules)].filter(([, role]) => role === "admin").map(([group]) => group);
+}
+
+// A newly staged provider was reviewed in the Add dialog. Existing disabled
+// providers have no such dialog, so review their grants at the section save.
+export function adminChanges(body: AuthCfg, stored: AuthCfg, helm?: OIDCHelmProvider) {
+  const groups = new Set(addedOverrideAdminGroups(body, stored, helm));
+  let fallback = addsAdminFallback(body, stored, helm);
+  for (const provider of body.providers) {
+    if (!provider.enabled || !stored.providers.some(old => old.name === provider.name && !old.enabled)) continue;
+    for (const group of adminGroups(provider.roleRules ?? rulesFromMappings(provider.roleMappings))) groups.add(group);
+    fallback ||= adminFallback(provider);
+  }
+  return { groups: [...groups], fallback };
+}
+
+/** Validate the effective Helm policy on both override and reset without
+ * putting the Helm settings back into a reset request. */
+export function authReview(body: AuthCfg, stored?: AuthCfg, helm?: OIDCHelmProvider): AuthCfg {
+  if (!helm || !(isOverrideActive(body.helmOverride) || isOverrideActive(stored?.helmOverride))) return body;
+  if (body.helmOverride?.roleRules !== undefined && body.helmOverride.roleMappings !== undefined) return body;
+  return { ...body, helmOverride: {
+    roleRules: effectiveOverrideRules(body.helmOverride, helm),
+    defaultRole: effectiveOverrideFallback(body.helmOverride, helm),
+  } };
 }
 
 export function useRoleNames(actor?: number) {

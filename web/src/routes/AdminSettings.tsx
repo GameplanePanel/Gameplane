@@ -47,8 +47,9 @@ import { ProvenanceBadge } from "@/components/ui/ProvenanceBadge";
 import {
   RolePill,
   RoleRuleList,
-  addedOverrideAdminGroups,
-  addsAdminFallback,
+  adminChanges,
+  adminGroups,
+  authReview,
   authRulesInvalid,
   RoleRulesEditor,
   effectiveOverrideFallback,
@@ -450,9 +451,9 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
   });
   const prepare = (draft: AuthCfg) => normalizeAuthForSave(draft, helmProvider);
   const verify = async (body: AuthCfg, current: AllConfig) => {
-    const checkRoles = needsRoleLookup(body);
+    const policy = authReview(body, current.auth, helmProvider);
     if (JSON.stringify(current.installTimeSettings?.oidcHelmProvider) !== JSON.stringify(helmProvider) ||
-      (checkRoles && (authRulesInvalid(body, roles.names, roles.loaded) || !await roles.verify()))) {
+      (needsRoleLookup(policy) && (authRulesInvalid(policy, roles.names, roles.loaded) || !await roles.verify()))) {
       throw new Error(roleReviewError);
     }
   };
@@ -489,14 +490,14 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
     }
     f.replace({ ...f.draft, providers: f.draft.providers.filter((_, i) => i !== idx) });
   };
-  // FR-015: a save that newly grants admin through the Helm override, from
-  // either Save button of this section, needs an explicit confirmation.
+  // Both Save buttons apply every provider toggle and the Helm settings.
   const body = prepare(f.draft);
-  const invalid = authRulesInvalid(body, roles.names, roles.loaded);
-  const cannotVerify = (roles.failed && (needsRoleLookup(body) || adding)) ||
-    (roles.loaded && authRulesInvalid({ providers: body.providers }, roles.names, true));
-  const added = addedOverrideAdminGroups(f.draft, f.base, helmProvider);
-  const grantsFallback = addsAdminFallback(f.draft, f.base, helmProvider);
+  const policy = authReview(body, f.base, helmProvider);
+  const invalid = authRulesInvalid(policy, roles.names, roles.loaded);
+  const cannotVerify = (roles.failed && (needsRoleLookup(policy) || adding)) ||
+    (roles.loaded && (authRulesInvalid({ providers: body.providers }, roles.names, true) ||
+      (invalid && !isOverrideActive(body.helmOverride))));
+  const { groups: added, fallback: grantsFallback } = adminChanges(body, f.base, helmProvider);
   const review = JSON.stringify([body, f.base, initial, helmProvider, roles.version]);
   const [confirmingAdmin, setConfirmingAdmin] = useState<string | null>(null);
   if (confirmingAdmin && (invalid || confirmingAdmin !== review)) setConfirmingAdmin(null);
@@ -629,7 +630,7 @@ function AuthSection({ initial, general, installTimeSettings }: { initial?: Auth
           onSave={saveAuth}
         />
       )}
-      {/* T030: admin mapping confirmation for the Helm override */}
+      {/* Confirm restored, reactivated or newly assigned administrator grants. */}
       <ConfirmAdminMappingDialog
         open={confirmingAdmin === review && !invalid}
         onOpenChange={(open) => {
@@ -677,7 +678,7 @@ function AddProviderForm({
   // defaultRole is sent (the API refuses defaultRole without rules).
   const cleanRules = rules.map((r) => ({ group: r.group.trim(), role: r.role }));
   const hasRules = cleanRules.length > 0;
-  const adminList = [...new Set(cleanRules.filter((r) => r.role === "admin").map((r) => r.group))];
+  const adminList = adminGroups(cleanRules);
   const adminFallback = hasRules && fallback === "admin";
   const review = JSON.stringify([name, kind, issuer, clientID, groupsClaim, cleanRules, fallback, roles.version]);
 

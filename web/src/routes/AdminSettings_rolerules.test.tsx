@@ -255,6 +255,33 @@ describe("AdminSettings role rules: provider form", () => {
       ],
     });
   });
+
+  it("reviews the effective admin rules and fallback before reactivating a disabled provider", async () => {
+    const user = userEvent.setup();
+    const api = serveAuth({providers:[
+      { name:"local", kind:"local", enabled:true },
+      { name:"corp", kind:"oidc", enabled:false, issuer:"https://idp.example", clientID:"panel",
+        defaultRole:"admin", roleRules:[
+          {group:"support",role:"viewer"}, {group:"support",role:"admin"}, {group:"on-call",role:"admin"},
+        ] },
+    ]});
+    await gotoAuth(user);
+    await user.click(await screen.findByRole("button", {name:"Disabled"}));
+    const save = screen.getByRole("button", {name:"Save changes"});
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    expect(await screen.findByText(/Users who match no rule will get full admin access/)).toBeVisible();
+    expect(screen.getByText("on-call")).toBeVisible();
+    expect(screen.queryByText("support")).toBeNull();
+    expect(api.put).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("button", {name:"Map to admin role"})).toBeNull());
+    expect(api.put).not.toHaveBeenCalled();
+    await user.click(save);
+    await user.click(await screen.findByRole("button", {name:"Map to admin role"}));
+    await waitFor(() => expect(api.put).toHaveBeenCalledOnce());
+    expect(api.saved()?.providers[1].enabled).toBe(true);
+  });
 });
 
 describe("AdminSettings role rules: Helm provider", () => {
@@ -338,7 +365,9 @@ describe("AdminSettings role rules: Helm provider", () => {
     expect(within(override).getByText("From Helm values")).toBeInTheDocument();
     expect(within(override).getByRole("button", { name: "Override" })).toBeInTheDocument();
     expect(within(override).getByText("gp-admins")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", {name:"Save changes"})).toBeEnabled());
     await user.click(screen.getByRole("button", { name: /^Save changes$/i }));
+    await user.click(await screen.findByRole("button", { name: "Map to admin role" }));
     await waitFor(() => expect(api.put).toHaveBeenCalled());
     expect(api.saved()).toBeDefined();
     expect(api.saved()?.helmOverride).toBeUndefined();

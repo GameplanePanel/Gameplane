@@ -791,7 +791,7 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
 - The fallback control offers viewer, other panel roles and Refuse sign-in. A role named `deny` can appear in a group rule. In a fallback, `deny` always means Refuse sign-in.
 - Both Save buttons check every submitted role, including staged providers and the Helm override. Recheck the role list and the current Helm policy before writing credentials. A failed or obsolete lookup withdraws an open confirmation while preserving the draft. Deleting a referenced role reports `server.roles.in_use_by_sso` with the provider name.
 - The Helm provider: the override replaces the whole Helm rule list and fallback. "Reset to Helm default" removes the override and is shown only when one exists.
-- `ConfirmAdminMappingDialog` requires explicit confirmation before a new group mapping or an active fallback grants admin access. The fallback warning explains that people who match no rule can get full control.
+- `ConfirmAdminMappingDialog` requires explicit confirmation before a new group mapping or an active fallback grants admin access. This includes reactivating a provider, resetting an override to Helm, and moving an admin rule above a previously earlier rule for people who belong to both groups. The fallback warning explains that people who match no rule can get full control.
 - A provider with both old `roleMappings` and `roleRules` cannot be saved; the form saves old-form providers in the rule form.
 
 **Users page:**
@@ -912,7 +912,7 @@ further writes when the last configuration read failed.
 Mapping users to the admin role grants full cluster control. The dashboard enforces a two-step confirmation:
 
 - **Read-only Helm-seeded path (HelmOIDCProviderCard):** If Helm-seeded role mappings include admin mappings, show a warning banner (no confirm step; the admin already made this decision at deploy time)
-- **Editable override path (RoleRuleOverrideCard):** When a user tries to **add** an admin role mapping via the overrides editor, show `ConfirmAdminMappingDialog`
+- **Editable rules** use `ConfirmAdminMappingDialog` to review newly effective administrator grants. The Add provider form checks its own rules. Both section Save buttons check restored Helm rules and reactivated providers.
 
 The confirm dialog displays:
 - A warning about full cluster control. For a new admin fallback the warning covers every sign-in that matches no rule.

@@ -1397,7 +1397,9 @@ describe("AdminSettingsPage draft and managed Secret lifecycle", () => {
     expect(screen.queryByRole("button", { name: /Reset to Helm default/ })).not.toBeInTheDocument();
 
     // The next save of the section doesn't carry the reset override.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: /^Save changes$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Map to admin role" }));
     await waitFor(() => expect(saved).toBeDefined());
     expect(saved?.helmOverride).toBeUndefined();
   });
@@ -1419,7 +1421,9 @@ describe("AdminSettingsPage draft and managed Secret lifecycle", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     server.use(http.put("/admin/config/auth", () => HttpResponse.text("save refused", { status: 500 })));
     await userEvent.click(await screen.findByRole("button", { name: "Reset to Helm default" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: /^Save changes$/i }));
+    await userEvent.click(await screen.findByRole("button", { name: "Map to admin role" }));
 
     expect(await screen.findByText("save refused")).toBeInTheDocument();
     // The reset stays in the draft so the user can retry.
