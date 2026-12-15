@@ -10,6 +10,10 @@ replace github.com/GameplanePanel/gameplane/telemetryschema => ../../telemetrysc
 
 replace github.com/GameplanePanel/gameplane/gameproto => ../../gameproto
 
+// gameversion is the shared custom game version resolver (spec 050); an
+// in-repo module (no published version) resolved locally.
+replace github.com/GameplanePanel/gameplane/gameversion => ../../gameversion
+
 require (
 	github.com/GameplanePanel/gameplane/gameproto v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
@@ -27,6 +31,7 @@ require (
 )
 
 require (
+	github.com/GameplanePanel/gameplane/gameversion v0.0.0 // indirect
 	github.com/GameplanePanel/gameplane/i18n v0.0.0 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect

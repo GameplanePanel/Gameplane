@@ -1,0 +1,8 @@
+# Coverage threshold gate for the shared gameversion module: the custom game
+# version resolver shared by the operator, the API and gp-module (spec 050).
+profile: coverage/unit.out
+github-action-output: false
+threshold:
+  file: 0
+  package: 0
+  total: 90

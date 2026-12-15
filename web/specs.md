@@ -425,7 +425,7 @@ CloneServerDialog, TransferServerDialog and WipeServerDialog do not route throug
    - Modpack-capable games render a selector/browser
    - Select active pack, view pack contents, toggle mods within a pack
    - Uses HeroUI Select, Table, Button, Chip
-   - "All loaders" switch (spec 035 FR-014, env-mode registries only, off by default): search drops the server's loader and Minecraft version filters, the install picker lists every version a template version entry runs ("Runs on …"), and the confirmation warns when the install switches the server version (sent as `serverVersion`). Change version stays filtered.
+   - "All loaders" switch (spec 035 FR-014, env-mode registries only, off by default): search drops the server's loader and Minecraft version filters, the install picker lists every version a template version entry runs ("Runs on …"), and the confirmation warns when the install switches the server version (sent as `serverVersion`). When no catalog entry runs a pack version but the template's `customVersion` rule covers it (spec 050), the row reads "Runs on 1.7.10 · Forge (custom)" and the install sends `customVersion` instead of `serverVersion`. Change version stays filtered.
 
 3. **Backups Tab** (`web/src/routes/tabs/Backups.tsx`, 395 lines)
    - Per-server backup list (snapshots created via the /backups page or on-demand)
@@ -454,7 +454,7 @@ Status: the API and CRD side has landed, and the first web surfaces exist: `web/
 All 11 sections render form controls from HeroUI (TextField, Select, Slider, Switch, Checkbox) with independent state management:
 
 1. **General** (`web/src/routes/tabs/settings/General.tsx`) — Server name, description, game-icon display (read-only)
-2. **Version** (`web/src/routes/tabs/settings/Version.tsx`) — Active version selector, available versions, rollback button
+2. **Version** (`web/src/routes/tabs/settings/Version.tsx`) — Active version selector, available versions, rollback button. When the template has `customVersion` (spec 050), a "Custom version" choice closes the radio list and opens as a drawer with a typed version and a loader select (`components/server/CustomVersionFields.tsx`); picking a catalog entry clears `spec.customVersion`, picking Custom clears `spec.version`, and Save stays disabled while `lib/customVersion.ts` refuses the typed version.
 3. **Resources** (`web/src/routes/tabs/settings/Resources.tsx`) — CPU request/limit, memory request/limit, storage size sliders + TextField inputs
 4. **Networking** (`web/src/routes/tabs/settings/Networking.tsx`) — Port table (external/internal/protocol), address pool picker, firewall rules via HeroUI Table + Modal dialogs
 5. **Environment** (`web/src/routes/tabs/settings/EnvVars.tsx`) — Environment variable key/value editor (table, add/delete rows) via HeroUI Table + TextField
@@ -525,7 +525,7 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
 1. **Create Server Wizard** (`web/src/routes/CreateServer.tsx`, 101,809 bytes)
    - Multi-step form guiding server creation through five steps; each step has validation, back/next navigation, and error display
    - Step 1: Server name and template selection (game type pick)
-   - Step 2: Version selection (pick released/beta/unstable version per template)
+   - Step 2: Version selection (pick released/beta/unstable version per template). A template with `customVersion` (spec 050) adds a "Custom version" card under the catalog cards: a typed version and a loader, checked inline by `lib/customVersion.ts` (pattern, loader, image range) before Next. The created spec carries `customVersion` and no `version`; Review shows `1.7.10 · Forge (custom)`.
    - Step 3: Game configuration (slots, difficulty, world size, etc. — rendered from template `spec.configSchema`)
    - Step 4: Networking (service type, ports, tunnel config if enabled)
    - Step 5: Review and confirmation (summary of all selections; triggers server creation on submit)

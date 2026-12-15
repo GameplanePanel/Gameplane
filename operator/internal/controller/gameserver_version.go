@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/GameplanePanel/gameplane/gameversion"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
@@ -26,8 +27,12 @@ var modVolumeDefaultSize = resource.MustParse("5Gi")
 // errors when the template declares versions and spec.version names one
 // that doesn't exist, so a bad version fails the GameServer loudly instead
 // of silently falling back — keeping kubectl-apply and the wizard in
-// lockstep (Rule 10).
+// lockstep (Rule 10). A spec.customVersion selection resolves through the
+// template's customVersion rule into an entry with Custom set (spec 050).
 func resolveVersion(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (*gameplanev1alpha1.GameVersion, error) {
+	if gs.Spec.CustomVersion != nil {
+		return resolveCustomVersion(gs.Spec.CustomVersion, tmpl)
+	}
 	vers := tmpl.Spec.Versions
 	if len(vers) == 0 {
 		return nil, nil
@@ -47,6 +52,51 @@ func resolveVersion(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.Ga
 		}
 	}
 	return &vers[0], nil
+}
+
+// customVersionRule converts a template's customVersion block to the
+// shared resolver's rule, or nil when the template has none.
+func customVersionRule(tmpl *gameplanev1alpha1.GameTemplate) *gameversion.Rule {
+	cv := tmpl.Spec.CustomVersion
+	if cv == nil {
+		return nil
+	}
+	rule := &gameversion.Rule{Pattern: cv.Pattern, VersionEnv: cv.VersionEnv}
+	for _, l := range cv.Loaders {
+		rule.Loaders = append(rule.Loaders, gameversion.Loader{Name: l.Loader, DisplayName: l.DisplayName})
+	}
+	for _, im := range cv.Images {
+		rule.Images = append(rule.Images, gameversion.ImageRange{Below: im.Below, Image: im.Image})
+	}
+	for _, im := range cv.SnapshotImages {
+		rule.SnapshotImages = append(rule.SnapshotImages, gameversion.ImageRange{Below: im.Below, Image: im.Image})
+	}
+	return rule
+}
+
+// resolveCustomVersion resolves a typed version against the template's
+// customVersion rule. The entry's env is the loader's env followed by
+// <versionEnv>=<version>, applied where a catalog entry's env is.
+func resolveCustomVersion(sel *gameplanev1alpha1.CustomVersionSelection, tmpl *gameplanev1alpha1.GameTemplate) (*gameplanev1alpha1.GameVersion, error) {
+	entry, err := gameversion.Resolve(customVersionRule(tmpl), gameversion.Selection{Version: sel.Version, Loader: sel.Loader})
+	if err != nil {
+		return nil, fmt.Errorf("custom version %q with loader %q: %w", sel.Version, sel.Loader, err)
+	}
+	loader := tmpl.Spec.CustomVersion.Loaders[entry.LoaderIndex]
+	env := make([]corev1.EnvVar, 0, len(loader.Env)+1)
+	for _, e := range loader.Env {
+		env = append(env, *e.DeepCopy())
+	}
+	env = append(env, corev1.EnvVar{Name: entry.VersionEnv, Value: entry.Version})
+	return &gameplanev1alpha1.GameVersion{
+		ID:          entry.ID,
+		DisplayName: entry.Version + " · " + entry.LoaderDisplayName,
+		Image:       entry.Image,
+		Loader:      entry.Loader,
+		Env:         env,
+		GameVersion: entry.Version,
+		Custom:      true,
+	}, nil
 }
 
 // resolveImage picks the game container image: an explicit spec.image
@@ -87,11 +137,15 @@ func activeModLoader(tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha
 }
 
 // modVolumeKey is the stable per-(version+loader) key, or "" when this
-// server has no dedicated mod volume. The version id already encodes
-// version+loader, so it is the key.
+// server has no dedicated mod volume. A catalog version id already encodes
+// version+loader, so it is the key; a custom entry's key is
+// gameversion.VolumeKey (folded version-loader plus a hash of the id).
 func modVolumeKey(tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion) string {
 	if _, ok := activeModLoader(tmpl, ver); !ok {
 		return ""
+	}
+	if ver.Custom {
+		return gameversion.VolumeKey(gameversion.Selection{Version: ver.GameVersion, Loader: ver.Loader})
 	}
 	return ver.ID
 }
@@ -123,6 +177,35 @@ func modPVCName(gs *gameplanev1alpha1.GameServer, key string) string {
 	return truncateDNS(gs.Name+"-mods-"+dnsSafe(key), 253)
 }
 
+// customModVolumeName is the pod volume name of a custom entry's mod combo.
+// The cmods- prefix keeps it apart from every catalog volume (mods-<id>).
+func customModVolumeName(key string) string {
+	return truncateDNS("cmods-"+key, 63)
+}
+
+// customModPVCName is the PVC name backing a custom entry's mod combo.
+func customModPVCName(gs *gameplanev1alpha1.GameServer, key string) string {
+	return truncateDNS(gs.Name+"-cmods-"+key, 253)
+}
+
+// modVolumeNameFor and modPVCNameFor name the active entry's mod volume and
+// PVC: mods-<id> for catalog entries, cmods-<key> for custom ones.
+func modVolumeNameFor(tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion) string {
+	key := modVolumeKey(tmpl, ver)
+	if ver.Custom {
+		return customModVolumeName(key)
+	}
+	return modVolumeName(key)
+}
+
+func modPVCNameFor(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion) string {
+	key := modVolumeKey(tmpl, ver)
+	if ver.Custom {
+		return customModPVCName(gs, key)
+	}
+	return modPVCName(gs, key)
+}
+
 // modVolumeMount returns the game/agent container mount for the active mod
 // combo, or nil when the server has no dedicated mod volume. The PVC is
 // mounted at storage.mountPath/<loaderPath> — a nested mount over the data
@@ -134,22 +217,21 @@ func modVolumeMount(tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1
 		return nil
 	}
 	return &corev1.VolumeMount{
-		Name:      modVolumeName(ver.ID),
+		Name:      modVolumeNameFor(tmpl, ver),
 		MountPath: path.Join(effectiveMountPath(tmpl), spec.Path),
 	}
 }
 
 // modVolume returns the pod volume backing the active mod combo, or nil.
 func modVolume(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion) *corev1.Volume {
-	key := modVolumeKey(tmpl, ver)
-	if key == "" {
+	if modVolumeKey(tmpl, ver) == "" {
 		return nil
 	}
 	return &corev1.Volume{
-		Name: modVolumeName(key),
+		Name: modVolumeNameFor(tmpl, ver),
 		VolumeSource: corev1.VolumeSource{
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-				ClaimName: modPVCName(gs, key),
+				ClaimName: modPVCNameFor(gs, tmpl, ver),
 			},
 		},
 	}
@@ -194,12 +276,11 @@ func (r *GameServerReconciler) reconcileModPVC(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate,
 	ver *gameplanev1alpha1.GameVersion,
 ) error {
-	key := modVolumeKey(tmpl, ver)
-	if key == "" {
+	if modVolumeKey(tmpl, ver) == "" {
 		return nil
 	}
 	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: modPVCName(gs, key), Namespace: gs.Namespace},
+		ObjectMeta: metav1.ObjectMeta{Name: modPVCNameFor(gs, tmpl, ver), Namespace: gs.Namespace},
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, func() error {
 		if pvc.CreationTimestamp.IsZero() {

@@ -28,6 +28,7 @@ on:
       - "netguard/**"
       - "gameaction/**"
       - "gameproto/**"
+      - "gameversion/**"
       - "telemetryschema/**"
       - "themepkg/**"
       - "bundlefetch/**"

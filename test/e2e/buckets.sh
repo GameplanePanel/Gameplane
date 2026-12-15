@@ -72,6 +72,7 @@ TestGameServer_TemplateDefaultOverridesInstallTime
 TestGameServer_ExplicitStorageClassOverridesDefault
 TestGameServer_NonexistentStorageClassSurfacesError
 TestGameServer_VersionSwitch
+TestGameServer_CustomVersion
 TestGameServer_TemplateOnRequestRetainsData
 TestGameServer_CorrectedImageRecoversFailedOrdinal
 TestGameServer_RestoredRolloutRehearsal
@@ -336,6 +337,7 @@ EOF
 #   TestGameServer_TeamFortress2Bot_Query: 15Gi storage + SteamCMD download (exceeds runner disk)
 #   TestGameServer_TheIsleBot_Query: 20Gi storage + UE4 + SteamCMD download (exceeds runner disk)
 #   TestGameServer_TModLoaderBot_Query: 5Gi storage + .NET/SteamCMD download (exceeds runner disk)
+#   TestGameServer_MinecraftJavaCustomVersionBot_Joined: a second real Minecraft boot (spec 050), kept off the bot-fast runners
 bucket_bot_heavy() { cat <<'EOF'
 TestGameServer_ArkBot_Query
 TestGameServer_ArkSurvivalEvolvedBot_Query
@@ -353,6 +355,7 @@ TestGameServer_FarmingSimulator25Bot_Query
 TestGameServer_FiveMBot_Query
 TestGameServer_FiveM_Persistence
 TestGameServer_Left4Dead2Bot_Query
+TestGameServer_MinecraftJavaCustomVersionBot_Joined
 TestGameServer_MountAndBlade2BannerlordBot_Query
 TestGameServer_NuclearOptionBot_Query
 TestGameServer_PalworldBot_Query

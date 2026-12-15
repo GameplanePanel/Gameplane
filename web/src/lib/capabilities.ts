@@ -1,4 +1,5 @@
 import type { GameServer, GameTemplate, GameVersion } from "@/types";
+import { resolveCustomVersion } from "@/lib/customVersion";
 
 export type ConsoleMode = "rcon" | "pty" | "none";
 
@@ -23,16 +24,23 @@ export function rconAvailable(tmpl: GameTemplate | undefined): boolean {
   return !!proto && proto !== "none" && proto !== "cli";
 }
 
-// activeVersion mirrors the operator's resolveVersion: the server's chosen
-// version, else the template's default, else the first, else undefined when
-// the template declares no version catalog.
+// activeVersion mirrors the operator's resolveVersion: the server's custom
+// version (spec 050), else its chosen version, else the template's default,
+// else the first, else undefined when the template declares no version
+// catalog. A custom selection the template's rule refuses is undefined (the
+// operator fails such a server).
 export function activeVersion(
   tmpl: GameTemplate | undefined,
   gs: GameServer | undefined,
 ): GameVersion | undefined {
+  const custom = gs?.spec?.customVersion;
+  if (custom) {
+    const res = resolveCustomVersion(tmpl?.spec.customVersion, custom);
+    return res.ok ? res.entry : undefined;
+  }
   const versions = tmpl?.spec.versions;
   if (!versions || versions.length === 0) return undefined;
-  const chosen = gs?.spec.version;
+  const chosen = gs?.spec?.version;
   if (chosen) return versions.find((v) => v.id === chosen);
   return versions.find((v) => v.default) ?? versions[0];
 }

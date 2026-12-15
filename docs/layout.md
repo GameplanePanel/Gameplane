@@ -104,6 +104,7 @@ makes.
 | `i18n` | Library + CLI | flat root package + `cmd/i18n-check/` | matches (see §3) |
 | `gameaction` | Library | flat root package | matches |
 | `gameproto` | Library | flat root package | matches |
+| `gameversion` | Library | flat root package | matches |
 | `netguard` | Library | flat root package | matches |
 | `telemetryschema` | Library | flat root package | matches |
 | `themepkg` | Library | flat root package | matches |

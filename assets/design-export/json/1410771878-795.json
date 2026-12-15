@@ -1,0 +1,1136 @@
+{
+  "file": "1410771878-795",
+  "name": "Screen/Server Detail — Settings · Version (Custom version)",
+  "type": "FRAME",
+  "x": 3280,
+  "y": 47937,
+  "width": 1440,
+  "height": 900,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "layout": {
+    "mode": "HORIZONTAL",
+    "gap": 0,
+    "padding": [0, 0, 0, 0],
+    "primary": "MIN",
+    "counter": "MIN",
+    "sizing": ["FIXED", "FIXED"]
+  },
+  "clips": true,
+  "variables": {"fills/0/color": "background/background"},
+  "children": [
+    {
+      "name": "Gameplane/App Sidebar",
+      "type": "INSTANCE",
+      "x": 0,
+      "y": 0,
+      "width": 260,
+      "height": 900,
+      "component": "Gameplane/App Sidebar",
+      "componentId": "1:234",
+      "fills": [{"type": "SOLID", "color": "#17151A"}],
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+      "texts": [
+        "gameplane",
+        "homelab-01",
+        "GENERAL",
+        "Dashboard",
+        "Servers",
+        "Modules",
+        "Backups",
+        "ADMIN",
+        "Clusters",
+        "Nodes",
+        "Users & RBAC",
+        "Audit log",
+        "System logs",
+        "Settings",
+        "AD",
+        "admin",
+        "admin"
+      ]
+    },
+    {
+      "name": "Main",
+      "type": "FRAME",
+      "x": 260,
+      "y": 0,
+      "width": 1180,
+      "height": 900,
+      "fills": [{"type": "SOLID", "color": "#121114"}],
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["FIXED", "FIXED"]
+      },
+      "layoutGrow": 1,
+      "layoutAlignSelf": "STRETCH",
+      "variables": {"fills/0/color": "background/background"},
+      "children": [
+        {
+          "name": "Gameplane/Top Bar",
+          "type": "INSTANCE",
+          "x": 0,
+          "y": 0,
+          "width": 1180,
+          "height": 64,
+          "component": "Gameplane/Top Bar",
+          "componentId": "1:281",
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 0,
+            "padding": [0, 32, 0, 32],
+            "primary": "SPACE_BETWEEN",
+            "counter": "CENTER",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
+          "texts": ["gameplane", "mc-survival", "Search servers…", "AD"]
+        },
+        {
+          "name": "Body",
+          "type": "FRAME",
+          "x": 0,
+          "y": 64,
+          "width": 1180,
+          "height": 836,
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 24,
+            "padding": [24, 24, 24, 24],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["FIXED", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "layoutAlignSelf": "STRETCH",
+          "variables": {"fills/0/color": "background/background"},
+          "children": [
+            {
+              "name": "Detail Header",
+              "type": "INSTANCE",
+              "x": 24,
+              "y": 24,
+              "width": 1132,
+              "height": 86,
+              "component": "Gameplane/Server Detail Header",
+              "componentId": "1:447",
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [16, 0, 16, 0],
+                "primary": "SPACE_BETWEEN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {"fills/0/color": "background/background"},
+              "texts": [
+                "MI",
+                "mc-survival",
+                "Running",
+                "site: remote-lab · minecraft-java · 1.21.4-fabric · ns: gameplane-games",
+                "Restart",
+                "Stop",
+                "Open console"
+              ]
+            },
+            {
+              "name": "Tabs Bar",
+              "type": "INSTANCE",
+              "x": 24,
+              "y": 134,
+              "width": 1132,
+              "height": 40,
+              "component": "Gameplane/Server Detail Tabs",
+              "componentId": "1:466",
+              "fills": [{"type": "SOLID", "color": "#121114"}],
+              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+              "strokeWeight": 1,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "CENTER",
+                "sizing": ["FIXED", "HUG"]
+              },
+              "layoutAlignSelf": "STRETCH",
+              "variables": {"fills/0/color": "background/background", "strokes/0/color": "border/border"},
+              "texts": [
+                "Overview",
+                "Events",
+                "Console",
+                "Logs",
+                "Files",
+                "Mods",
+                "Modpacks",
+                "Players",
+                "Backups",
+                "Capture",
+                "Settings"
+              ]
+            },
+            {
+              "name": "Settings Content",
+              "type": "FRAME",
+              "x": 24,
+              "y": 198,
+              "width": 1132,
+              "height": 614,
+              "layout": {
+                "mode": "HORIZONTAL",
+                "gap": 0,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["FIXED", "FIXED"]
+              },
+              "layoutGrow": 1,
+              "layoutAlignSelf": "STRETCH",
+              "children": [
+                {
+                  "name": "Settings Sub Nav",
+                  "type": "INSTANCE",
+                  "x": 0,
+                  "y": 0,
+                  "width": 224,
+                  "height": 614,
+                  "component": "Gameplane/Server Settings Sub Nav",
+                  "componentId": "1:1289",
+                  "fills": [{"type": "SOLID", "color": "#17151A"}],
+                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                  "strokeWeight": 1,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 0,
+                    "padding": [8, 8, 8, 8],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutAlignSelf": "STRETCH",
+                  "variables": {"fills/0/color": "surface/secondary", "strokes/0/color": "border/border"},
+                  "texts": [
+                    "General",
+                    "Version",
+                    "Game configuration",
+                    "Resources",
+                    "Networking",
+                    "Environment",
+                    "Lifecycle",
+                    "Scheduled backups",
+                    "Network capture",
+                    "Placement",
+                    "Security",
+                    "RBAC & access",
+                    "Share links",
+                    "Danger zone"
+                  ]
+                },
+                {
+                  "name": "Settings Panel Wrap",
+                  "type": "FRAME",
+                  "x": 224,
+                  "y": 0,
+                  "width": 908,
+                  "height": 614,
+                  "layout": {
+                    "mode": "VERTICAL",
+                    "gap": 0,
+                    "padding": [0, 0, 0, 0],
+                    "primary": "MIN",
+                    "counter": "MIN",
+                    "sizing": ["FIXED", "FIXED"]
+                  },
+                  "layoutGrow": 1,
+                  "layoutAlignSelf": "STRETCH",
+                  "children": [
+                    {
+                      "name": "Settings Form",
+                      "type": "FRAME",
+                      "x": 0,
+                      "y": 0,
+                      "width": 908,
+                      "height": 614,
+                      "layout": {
+                        "mode": "VERTICAL",
+                        "gap": 0,
+                        "padding": [0, 0, 0, 0],
+                        "primary": "MIN",
+                        "counter": "MIN",
+                        "sizing": ["FIXED", "FIXED"]
+                      },
+                      "layoutGrow": 1,
+                      "layoutAlignSelf": "STRETCH",
+                      "children": [
+                        {
+                          "name": "Form Body",
+                          "type": "FRAME",
+                          "x": 0,
+                          "y": 0,
+                          "width": 908,
+                          "height": 558,
+                          "layout": {
+                            "mode": "VERTICAL",
+                            "gap": 16,
+                            "padding": [24, 24, 24, 24],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["FIXED", "FIXED"]
+                          },
+                          "layoutGrow": 1,
+                          "layoutAlignSelf": "STRETCH",
+                          "children": [
+                            {
+                              "name": "heading",
+                              "type": "FRAME",
+                              "x": 24,
+                              "y": 24,
+                              "width": 860,
+                              "height": 38,
+                              "layout": {
+                                "mode": "VERTICAL",
+                                "gap": 4,
+                                "padding": [0, 0, 0, 0],
+                                "primary": "MIN",
+                                "counter": "MIN",
+                                "sizing": ["HUG", "FIXED"]
+                              },
+                              "layoutAlignSelf": "STRETCH",
+                              "children": [
+                                {
+                                  "name": "t",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 90,
+                                  "height": 18,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "text": "Game version",
+                                  "font": ["Geist", 500, 14],
+                                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                },
+                                {
+                                  "name": "d",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 22,
+                                  "width": 620,
+                                  "height": 16,
+                                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                  "text": "Pick a version + loader from the template’s catalog. Saving restarts the server on the new version.",
+                                  "font": ["Geist", 400, 12],
+                                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                }
+                              ]
+                            },
+                            {
+                              "name": "Version Radio List",
+                              "type": "FRAME",
+                              "x": 24,
+                              "y": 78,
+                              "width": 620,
+                              "height": 469,
+                              "layout": {
+                                "mode": "VERTICAL",
+                                "gap": 8,
+                                "padding": [0, 0, 0, 0],
+                                "primary": "MIN",
+                                "counter": "MIN",
+                                "sizing": ["HUG", "FIXED"]
+                              },
+                              "children": [
+                                {
+                                  "name": "opt Latest Fabric",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 0,
+                                  "width": 620,
+                                  "height": 56,
+                                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                  "strokeWeight": 1,
+                                  "cornerRadius": 6,
+                                  "layout": {
+                                    "mode": "HORIZONTAL",
+                                    "gap": 12,
+                                    "padding": [10, 14, 10, 14],
+                                    "primary": "MIN",
+                                    "counter": "CENTER",
+                                    "sizing": ["FIXED", "HUG"]
+                                  },
+                                  "layoutAlignSelf": "STRETCH",
+                                  "variables": {"strokes/0/color": "border/border"},
+                                  "children": [
+                                    {
+                                      "name": "radio",
+                                      "type": "INSTANCE",
+                                      "x": 14,
+                                      "y": 20,
+                                      "width": 16,
+                                      "height": 16,
+                                      "component": "Radio/Unselected",
+                                      "componentId": "1:1375",
+                                      "layout": {
+                                        "mode": "HORIZONTAL",
+                                        "gap": 12,
+                                        "padding": [0, 0, 0, 0],
+                                        "primary": "MIN",
+                                        "counter": "CENTER",
+                                        "sizing": ["HUG", "HUG"]
+                                      }
+                                    },
+                                    {
+                                      "name": "txt",
+                                      "type": "FRAME",
+                                      "x": 42,
+                                      "y": 10,
+                                      "width": 93,
+                                      "height": 36,
+                                      "layout": {
+                                        "mode": "VERTICAL",
+                                        "gap": 2,
+                                        "padding": [0, 0, 0, 0],
+                                        "primary": "MIN",
+                                        "counter": "MIN",
+                                        "sizing": ["HUG", "HUG"]
+                                      },
+                                      "children": [
+                                        {
+                                          "name": "t",
+                                          "type": "TEXT",
+                                          "x": 0,
+                                          "y": 0,
+                                          "width": 93,
+                                          "height": 18,
+                                          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                          "text": "Latest · Fabric",
+                                          "font": ["Geist", 500, 14],
+                                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                        },
+                                        {
+                                          "name": "s",
+                                          "type": "TEXT",
+                                          "x": 0,
+                                          "y": 20,
+                                          "width": 70,
+                                          "height": 16,
+                                          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                          "text": "loader fabric",
+                                          "font": ["Geist", 400, 12],
+                                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "opt 1.21.4 Paper",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 64,
+                                  "width": 620,
+                                  "height": 56,
+                                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                  "strokeWeight": 1,
+                                  "cornerRadius": 6,
+                                  "layout": {
+                                    "mode": "HORIZONTAL",
+                                    "gap": 12,
+                                    "padding": [10, 14, 10, 14],
+                                    "primary": "MIN",
+                                    "counter": "CENTER",
+                                    "sizing": ["FIXED", "HUG"]
+                                  },
+                                  "layoutAlignSelf": "STRETCH",
+                                  "variables": {"strokes/0/color": "border/border"},
+                                  "children": [
+                                    {
+                                      "name": "radio",
+                                      "type": "INSTANCE",
+                                      "x": 14,
+                                      "y": 20,
+                                      "width": 16,
+                                      "height": 16,
+                                      "component": "Radio/Unselected",
+                                      "componentId": "1:1375",
+                                      "layout": {
+                                        "mode": "HORIZONTAL",
+                                        "gap": 12,
+                                        "padding": [0, 0, 0, 0],
+                                        "primary": "MIN",
+                                        "counter": "CENTER",
+                                        "sizing": ["HUG", "HUG"]
+                                      }
+                                    },
+                                    {
+                                      "name": "txt",
+                                      "type": "FRAME",
+                                      "x": 42,
+                                      "y": 10,
+                                      "width": 141,
+                                      "height": 36,
+                                      "layout": {
+                                        "mode": "VERTICAL",
+                                        "gap": 2,
+                                        "padding": [0, 0, 0, 0],
+                                        "primary": "MIN",
+                                        "counter": "MIN",
+                                        "sizing": ["HUG", "HUG"]
+                                      },
+                                      "children": [
+                                        {
+                                          "name": "row",
+                                          "type": "FRAME",
+                                          "x": 0,
+                                          "y": 0,
+                                          "width": 138,
+                                          "height": 18,
+                                          "layout": {
+                                            "mode": "HORIZONTAL",
+                                            "gap": 8,
+                                            "padding": [0, 0, 0, 0],
+                                            "primary": "MIN",
+                                            "counter": "CENTER",
+                                            "sizing": ["HUG", "HUG"]
+                                          },
+                                          "children": [
+                                            {
+                                              "name": "t",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 84,
+                                              "height": 18,
+                                              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                              "text": "1.21.4 · Paper",
+                                              "font": ["Geist", 500, 14],
+                                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                            },
+                                            {
+                                              "name": "badgeDefault",
+                                              "type": "INSTANCE",
+                                              "x": 92,
+                                              "y": 0.5,
+                                              "width": 46,
+                                              "height": 17,
+                                              "component": "Chip/Soft/Accent/SM",
+                                              "componentId": "1:1397",
+                                              "fills": [{"type": "SOLID", "color": "#2C1926"}],
+                                              "cornerRadius": 16,
+                                              "layout": {
+                                                "mode": "HORIZONTAL",
+                                                "gap": 2,
+                                                "padding": [2, 4, 2, 4],
+                                                "primary": "MIN",
+                                                "counter": "CENTER",
+                                                "sizing": ["HUG", "HUG"]
+                                              },
+                                              "variables": {"cornerRadius": "radius/2xl", "fills/0/color": "accent/soft"},
+                                              "texts": ["Default"]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "name": "s",
+                                          "type": "TEXT",
+                                          "x": 0,
+                                          "y": 20,
+                                          "width": 141,
+                                          "height": 16,
+                                          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                          "text": "loader paper · game 1.21.4",
+                                          "font": ["Geist", 400, 12],
+                                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "opt 1.21.4 Fabric",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 128,
+                                  "width": 620,
+                                  "height": 56,
+                                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                  "strokeWeight": 1,
+                                  "cornerRadius": 6,
+                                  "layout": {
+                                    "mode": "HORIZONTAL",
+                                    "gap": 12,
+                                    "padding": [10, 14, 10, 14],
+                                    "primary": "MIN",
+                                    "counter": "CENTER",
+                                    "sizing": ["FIXED", "HUG"]
+                                  },
+                                  "layoutAlignSelf": "STRETCH",
+                                  "variables": {"strokes/0/color": "border/border"},
+                                  "children": [
+                                    {
+                                      "name": "radio",
+                                      "type": "INSTANCE",
+                                      "x": 14,
+                                      "y": 20,
+                                      "width": 16,
+                                      "height": 16,
+                                      "component": "Radio/Unselected",
+                                      "componentId": "1:1375",
+                                      "layout": {
+                                        "mode": "HORIZONTAL",
+                                        "gap": 12,
+                                        "padding": [0, 0, 0, 0],
+                                        "primary": "MIN",
+                                        "counter": "CENTER",
+                                        "sizing": ["HUG", "HUG"]
+                                      }
+                                    },
+                                    {
+                                      "name": "txt",
+                                      "type": "FRAME",
+                                      "x": 42,
+                                      "y": 10,
+                                      "width": 141,
+                                      "height": 36,
+                                      "layout": {
+                                        "mode": "VERTICAL",
+                                        "gap": 2,
+                                        "padding": [0, 0, 0, 0],
+                                        "primary": "MIN",
+                                        "counter": "MIN",
+                                        "sizing": ["HUG", "HUG"]
+                                      },
+                                      "children": [
+                                        {
+                                          "name": "t",
+                                          "type": "TEXT",
+                                          "x": 0,
+                                          "y": 0,
+                                          "width": 86,
+                                          "height": 18,
+                                          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                          "text": "1.21.4 · Fabric",
+                                          "font": ["Geist", 500, 14],
+                                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                        },
+                                        {
+                                          "name": "s",
+                                          "type": "TEXT",
+                                          "x": 0,
+                                          "y": 20,
+                                          "width": 141,
+                                          "height": 16,
+                                          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                          "text": "loader fabric · game 1.21.4",
+                                          "font": ["Geist", 400, 12],
+                                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "opt 1.21.4 Quilt",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 192,
+                                  "width": 620,
+                                  "height": 56,
+                                  "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                  "strokeWeight": 1,
+                                  "cornerRadius": 6,
+                                  "layout": {
+                                    "mode": "HORIZONTAL",
+                                    "gap": 12,
+                                    "padding": [10, 14, 10, 14],
+                                    "primary": "MIN",
+                                    "counter": "CENTER",
+                                    "sizing": ["FIXED", "HUG"]
+                                  },
+                                  "layoutAlignSelf": "STRETCH",
+                                  "variables": {"strokes/0/color": "border/border"},
+                                  "children": [
+                                    {
+                                      "name": "radio",
+                                      "type": "INSTANCE",
+                                      "x": 14,
+                                      "y": 20,
+                                      "width": 16,
+                                      "height": 16,
+                                      "component": "Radio/Unselected",
+                                      "componentId": "1:1375",
+                                      "layout": {
+                                        "mode": "HORIZONTAL",
+                                        "gap": 12,
+                                        "padding": [0, 0, 0, 0],
+                                        "primary": "MIN",
+                                        "counter": "CENTER",
+                                        "sizing": ["HUG", "HUG"]
+                                      }
+                                    },
+                                    {
+                                      "name": "txt",
+                                      "type": "FRAME",
+                                      "x": 42,
+                                      "y": 10,
+                                      "width": 133,
+                                      "height": 36,
+                                      "layout": {
+                                        "mode": "VERTICAL",
+                                        "gap": 2,
+                                        "padding": [0, 0, 0, 0],
+                                        "primary": "MIN",
+                                        "counter": "MIN",
+                                        "sizing": ["HUG", "HUG"]
+                                      },
+                                      "children": [
+                                        {
+                                          "name": "t",
+                                          "type": "TEXT",
+                                          "x": 0,
+                                          "y": 0,
+                                          "width": 76,
+                                          "height": 18,
+                                          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                          "text": "1.21.4 · Quilt",
+                                          "font": ["Geist", 500, 14],
+                                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                        },
+                                        {
+                                          "name": "s",
+                                          "type": "TEXT",
+                                          "x": 0,
+                                          "y": 20,
+                                          "width": 133,
+                                          "height": 16,
+                                          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                          "text": "loader quilt · game 1.21.4",
+                                          "font": ["Geist", 400, 12],
+                                          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "Custom Drawer",
+                                  "type": "FRAME",
+                                  "x": 0,
+                                  "y": 256,
+                                  "width": 620,
+                                  "height": 213,
+                                  "strokes": [{"type": "SOLID", "color": "#FF4FA3"}],
+                                  "strokeWeight": 1,
+                                  "cornerRadius": 6,
+                                  "layout": {
+                                    "mode": "VERTICAL",
+                                    "gap": 0,
+                                    "padding": [0, 0, 0, 0],
+                                    "primary": "MIN",
+                                    "counter": "MIN",
+                                    "sizing": ["FIXED", "FIXED"]
+                                  },
+                                  "clips": true,
+                                  "variables": {"strokes/0/color": "accent/accent"},
+                                  "children": [
+                                    {
+                                      "name": "opt Custom (selected)",
+                                      "type": "FRAME",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 620,
+                                      "height": 56,
+                                      "cornerRadius": 6,
+                                      "layout": {
+                                        "mode": "HORIZONTAL",
+                                        "gap": 12,
+                                        "padding": [10, 14, 10, 14],
+                                        "primary": "MIN",
+                                        "counter": "CENTER",
+                                        "sizing": ["FIXED", "HUG"]
+                                      },
+                                      "layoutAlignSelf": "STRETCH",
+                                      "children": [
+                                        {
+                                          "name": "radioSel",
+                                          "type": "INSTANCE",
+                                          "x": 14,
+                                          "y": 20,
+                                          "width": 16,
+                                          "height": 16,
+                                          "component": "Radio/Selected",
+                                          "componentId": "1:1407",
+                                          "layout": {
+                                            "mode": "HORIZONTAL",
+                                            "gap": 12,
+                                            "padding": [0, 0, 0, 0],
+                                            "primary": "MIN",
+                                            "counter": "CENTER",
+                                            "sizing": ["HUG", "HUG"]
+                                          }
+                                        },
+                                        {
+                                          "name": "txt",
+                                          "type": "FRAME",
+                                          "x": 42,
+                                          "y": 10,
+                                          "width": 260,
+                                          "height": 36,
+                                          "layout": {
+                                            "mode": "VERTICAL",
+                                            "gap": 2,
+                                            "padding": [0, 0, 0, 0],
+                                            "primary": "MIN",
+                                            "counter": "MIN",
+                                            "sizing": ["HUG", "HUG"]
+                                          },
+                                          "children": [
+                                            {
+                                              "name": "t",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 102,
+                                              "height": 18,
+                                              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                              "text": "Custom version",
+                                              "font": ["Geist", 500, 14],
+                                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                            },
+                                            {
+                                              "name": "s",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": 20,
+                                              "width": 260,
+                                              "height": 16,
+                                              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                              "text": "Any version the template accepts, with a loader",
+                                              "font": ["Geist", 400, 12],
+                                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "name": "Divider",
+                                      "type": "RECTANGLE",
+                                      "x": 0,
+                                      "y": 56,
+                                      "width": 620,
+                                      "height": 1,
+                                      "opacity": 0.35,
+                                      "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+                                      "variables": {"fills/0/color": "accent/accent"}
+                                    },
+                                    {
+                                      "name": "Drawer Body",
+                                      "type": "FRAME",
+                                      "x": 0,
+                                      "y": 57,
+                                      "width": 620,
+                                      "height": 156,
+                                      "layout": {
+                                        "mode": "VERTICAL",
+                                        "gap": 0,
+                                        "padding": [16, 16, 16, 16],
+                                        "primary": "MIN",
+                                        "counter": "MIN",
+                                        "sizing": ["FIXED", "FIXED"]
+                                      },
+                                      "children": [
+                                        {
+                                          "name": "Custom Version Form",
+                                          "type": "FRAME",
+                                          "x": 16,
+                                          "y": 16,
+                                          "width": 588,
+                                          "height": 124,
+                                          "layout": {
+                                            "mode": "VERTICAL",
+                                            "gap": 12,
+                                            "padding": [0, 0, 0, 0],
+                                            "primary": "MIN",
+                                            "counter": "MIN",
+                                            "sizing": ["FIXED", "FIXED"]
+                                          },
+                                          "children": [
+                                            {
+                                              "name": "Fields",
+                                              "type": "FRAME",
+                                              "x": 0,
+                                              "y": 0,
+                                              "width": 588,
+                                              "height": 80,
+                                              "layout": {
+                                                "mode": "HORIZONTAL",
+                                                "gap": 12,
+                                                "padding": [0, 0, 0, 0],
+                                                "primary": "MIN",
+                                                "counter": "MIN",
+                                                "sizing": ["FIXED", "FIXED"]
+                                              },
+                                              "children": [
+                                                {
+                                                  "name": "Field Version",
+                                                  "type": "FRAME",
+                                                  "x": 0,
+                                                  "y": 0,
+                                                  "width": 288,
+                                                  "height": 80,
+                                                  "layout": {
+                                                    "mode": "VERTICAL",
+                                                    "gap": 6,
+                                                    "padding": [0, 0, 0, 0],
+                                                    "primary": "MIN",
+                                                    "counter": "MIN",
+                                                    "sizing": ["FIXED", "FIXED"]
+                                                  },
+                                                  "children": [
+                                                    {
+                                                      "name": "Label",
+                                                      "type": "TEXT",
+                                                      "x": 0,
+                                                      "y": 0,
+                                                      "width": 41,
+                                                      "height": 16,
+                                                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                                      "text": "Version",
+                                                      "font": ["Geist", 400, 12],
+                                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                                    },
+                                                    {
+                                                      "name": "Input",
+                                                      "type": "INSTANCE",
+                                                      "x": 0,
+                                                      "y": 22,
+                                                      "width": 288,
+                                                      "height": 36,
+                                                      "component": "Gameplane/Input",
+                                                      "componentId": "1:706",
+                                                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                                                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                                      "strokeWeight": 1,
+                                                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                                                      "cornerRadius": 12,
+                                                      "layout": {
+                                                        "mode": "HORIZONTAL",
+                                                        "gap": 0,
+                                                        "padding": [8, 12, 8, 12],
+                                                        "primary": "MIN",
+                                                        "counter": "CENTER",
+                                                        "sizing": ["FIXED", "FIXED"]
+                                                      },
+                                                      "layoutAlignSelf": "STRETCH",
+                                                      "variables": {
+                                                        "cornerRadius": "radius/xl",
+                                                        "fills/0/color": "field/background",
+                                                        "strokes/0/color": "field/border"
+                                                      },
+                                                      "texts": ["1.7.10"]
+                                                    },
+                                                    {
+                                                      "name": "Helper",
+                                                      "type": "TEXT",
+                                                      "x": 0,
+                                                      "y": 64,
+                                                      "width": 288,
+                                                      "height": 16,
+                                                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                                      "text": "A release like 1.7.10 or a snapshot like 24w14a",
+                                                      "font": ["Geist", 400, 12],
+                                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "name": "Field Loader",
+                                                  "type": "FRAME",
+                                                  "x": 300,
+                                                  "y": 0,
+                                                  "width": 288,
+                                                  "height": 80,
+                                                  "layout": {
+                                                    "mode": "VERTICAL",
+                                                    "gap": 6,
+                                                    "padding": [0, 0, 0, 0],
+                                                    "primary": "MIN",
+                                                    "counter": "MIN",
+                                                    "sizing": ["FIXED", "FIXED"]
+                                                  },
+                                                  "children": [
+                                                    {
+                                                      "name": "Label",
+                                                      "type": "TEXT",
+                                                      "x": 0,
+                                                      "y": 0,
+                                                      "width": 39,
+                                                      "height": 16,
+                                                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                                      "text": "Loader",
+                                                      "font": ["Geist", 400, 12],
+                                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                                    },
+                                                    {
+                                                      "name": "Select",
+                                                      "type": "INSTANCE",
+                                                      "x": 0,
+                                                      "y": 22,
+                                                      "width": 288,
+                                                      "height": 36,
+                                                      "component": "Gameplane/Select",
+                                                      "componentId": "1:311",
+                                                      "fills": [{"type": "SOLID", "color": "#17151A"}],
+                                                      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                                                      "strokeWeight": 1,
+                                                      "effects": [{"type": "DROP_SHADOW", "radius": 2, "visible": true}],
+                                                      "cornerRadius": 12,
+                                                      "layout": {
+                                                        "mode": "HORIZONTAL",
+                                                        "gap": 0,
+                                                        "padding": [8, 12, 8, 12],
+                                                        "primary": "SPACE_BETWEEN",
+                                                        "counter": "CENTER",
+                                                        "sizing": ["FIXED", "FIXED"]
+                                                      },
+                                                      "layoutAlignSelf": "STRETCH",
+                                                      "variables": {
+                                                        "cornerRadius": "radius/xl",
+                                                        "fills/0/color": "field/background",
+                                                        "strokes/0/color": "field/border"
+                                                      },
+                                                      "texts": ["Forge"]
+                                                    },
+                                                    {
+                                                      "name": "Helper",
+                                                      "type": "TEXT",
+                                                      "x": 0,
+                                                      "y": 64,
+                                                      "width": 288,
+                                                      "height": 16,
+                                                      "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                                      "text": "Loaders this template offers",
+                                                      "font": ["Geist", 400, 12],
+                                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "name": "Note",
+                                              "type": "TEXT",
+                                              "x": 0,
+                                              "y": 92,
+                                              "width": 588,
+                                              "height": 32,
+                                              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                              "text": "Starts as if 1.7.10 · Forge were in the list. Gameplane picks the image from the template and does not check that the version exists.",
+                                              "font": ["Geist", 400, 12],
+                                              "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "name": "Form Footer",
+                          "type": "FRAME",
+                          "x": 0,
+                          "y": 558,
+                          "width": 908,
+                          "height": 56,
+                          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                          "strokeWeight": 1,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 12,
+                            "padding": [12, 24, 12, 24],
+                            "primary": "MAX",
+                            "counter": "CENTER",
+                            "sizing": ["FIXED", "HUG"]
+                          },
+                          "layoutAlignSelf": "STRETCH",
+                          "variables": {"strokes/0/color": "border/border"},
+                          "children": [
+                            {
+                              "name": "Btn Discard",
+                              "type": "INSTANCE",
+                              "x": 681,
+                              "y": 12,
+                              "width": 86,
+                              "height": 32,
+                              "component": "Gameplane/Button/Small/Ghost",
+                              "componentId": "1:1124",
+                              "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+                              "layout": {
+                                "mode": "HORIZONTAL",
+                                "gap": 0,
+                                "padding": [0, 0, 0, 0],
+                                "primary": "CENTER",
+                                "counter": "CENTER",
+                                "sizing": ["HUG", "HUG"]
+                              },
+                              "texts": ["Discard"]
+                            },
+                            {
+                              "name": "Btn Save Changes",
+                              "type": "INSTANCE",
+                              "x": 779,
+                              "y": 12,
+                              "width": 105,
+                              "height": 32,
+                              "component": "Gameplane/Button/Small/Default",
+                              "componentId": "1:709",
+                              "fills": [{"type": "SOLID", "color": "#00000000", "opacity": 0}],
+                              "layout": {
+                                "mode": "HORIZONTAL",
+                                "gap": 0,
+                                "padding": [0, 0, 0, 0],
+                                "primary": "CENTER",
+                                "counter": "CENTER",
+                                "sizing": ["HUG", "HUG"]
+                              },
+                              "texts": ["Save changes"]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

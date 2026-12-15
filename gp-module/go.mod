@@ -10,7 +10,12 @@ replace github.com/GameplanePanel/gameplane/i18n => ../i18n
 // group validates, derives and packages with it.
 replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
 
+// gameversion is the shared custom game version resolver (spec 050); an
+// in-repo module (no published version) resolved locally.
+replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
+
 require (
+	github.com/GameplanePanel/gameplane/gameversion v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/themepkg v0.0.0
 	gopkg.in/yaml.v3 v3.0.1

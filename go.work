@@ -5,6 +5,7 @@ use (
 	./api
 	./gameaction
 	./gameproto
+	./gameversion
 	./gp-module
 	./i18n
 	./netguard

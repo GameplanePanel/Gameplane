@@ -15,6 +15,7 @@ import {
   RadioGroup,
 } from "@heroui/react";
 import type { RegistryVersion } from "@/types";
+import { customVersionId } from "@/lib/customVersion";
 import { useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { errorTextIntl } from "@/lib/errors";
 import { useFormat, useOptionalIntl } from "@/lib/i18n/format";
@@ -31,9 +32,12 @@ export function isOlderThan(versions: RegistryVersion[], candidateId: string, pi
 }
 
 // serverVersionSwitch returns the server version a pack version needs when it
-// differs from the one the server runs now, or undefined when it does not.
+// differs from the one the server runs now, or undefined when it does not. A
+// custom target (spec 050) carries no serverVersion: its entry id
+// "<version>+<loader>" is what the server would run.
 export function serverVersionSwitch(v: RegistryVersion, currentVersionId?: string): string | undefined {
-  return v.serverVersion && v.serverVersion !== currentVersionId ? v.serverVersion : undefined;
+  const target = v.customVersion ? customVersionId(v.customVersion) : v.serverVersion;
+  return target && target !== currentVersionId ? target : undefined;
 }
 
 // versionDetailLine is the second line of a version row: the publish date
@@ -185,7 +189,7 @@ export function ModpackVersionPicker({
                           </span>
                           {serverVersionSwitch(v, currentVersionId) && (
                             <span className="block truncate text-xs text-muted">
-                              {intl.formatMessage({ id: "web.components.modpack_version_picker.runs_on", defaultMessage: "Runs on {serverVersionName}", description: "Modpack version picker: row line naming the server version the pack version needs when it differs from the server's current one; {serverVersionName} is that version's display name" }, { serverVersionName: v.serverVersionName || v.serverVersion || "" })}
+                              {intl.formatMessage({ id: "web.components.modpack_version_picker.runs_on", defaultMessage: "Runs on {serverVersionName}", description: "Modpack version picker: row line naming the server version the pack version needs when it differs from the server's current one; {serverVersionName} is that version's display name" }, { serverVersionName: v.customVersion ? intl.formatMessage({ id: "web.components.modpack_version_picker.custom_target", defaultMessage: "{name} (custom)", description: "Modpack version picker: server version name of a custom version target (spec 050), e.g. 1.7.10 · Forge (custom); {name} is the version and loader" }, { name: v.serverVersionName || v.serverVersion || "" }) : v.serverVersionName || v.serverVersion || "" })}
                             </span>
                           )}
                         </span>
