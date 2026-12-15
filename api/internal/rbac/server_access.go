@@ -129,10 +129,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				}
 				return
 			}
-			load := func(ctx context.Context, s access.Server, id int64) (access.Snapshot, error) {
-				return access.Load(ctx, rt.Store, id, s.Target)
-			}
-			snap, err := load(ctx, server, u.ID)
+			snap, err := access.Load(ctx, rt.Store, u.ID, server.Target)
 			if err != nil {
 				httperr.WriteMessage(w, r, messages.New("server.generic.503", nil))
 				return
@@ -224,7 +221,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				if err != nil || live.Target.UID != server.Target.UID || live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
 					return false
 				}
-				current, err := load(check, live, id)
+				current, err := access.ReloadForCaller(check, rt.Store, id, live.Target)
 				return err == nil && permitted(current, live, check) &&
 					(!captureTarget || capturePin.Current(rt.Registry, cl)) &&
 					(install == nil || install.permits(check, server, live, current))

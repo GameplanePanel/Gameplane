@@ -170,6 +170,59 @@ func serverEnvFromSecret(name string) map[string]any {
 	return map[string]any{"name": "CUSTOM", "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": name, "key": "login"}}}
 }
 
+func TestTunnelWriteRechecksTheOriginalSession(t *testing.T) {
+	for _, change := range []string{"current", "logout", "password reset"} {
+		t.Run(change, func(t *testing.T) {
+			rt, actor, k, gs := inlineTestPlacement(t, "servers:read", "servers:write")
+			ctx := t.Context()
+			sessions := auth.NewSessionStore(rt.Store)
+			cookie, csrf, err := sessions.Create(ctx, actor.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			router := chi.NewRouter()
+			router.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(rt, nil))
+			MountTunnelCredentials(router, rt.Registry)
+			input := &ownerRequestReader{reader: strings.NewReader(`{"provider":"frp","values":{"token":"replacement"}}`), before: func() {
+				switch change {
+				case "logout":
+					_, err = rt.Store.DB.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=?", actor.ID)
+				case "password reset":
+					_, err = rt.Store.DB.ExecContext(ctx, "UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", actor.ID)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				// A different login for the same account cannot stand in for the first.
+				if _, _, err := sessions.Create(ctx, actor.ID); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/servers/arena:tunnel-credentials", input)
+			req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+			req.Header.Set("X-Gameplane-CSRF", csrf)
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+			if input.before != nil {
+				t.Fatal("handler did not read the request")
+			}
+			obj, err := k.GetServer(ctx, gs.GetNamespace(), gs.GetName())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := strAt(obj, "spec", "networking", "tunnel", "credentialsSecretRef", "name")
+			secret, err := k.Typed.CoreV1().Secrets(gs.GetNamespace()).Get(ctx, "arena-tunnel-auth", metav1.GetOptions{})
+			if change == "current" {
+				if rr.Code != http.StatusNoContent || err != nil || ref != secret.Name || secret.StringData["token"] != "replacement" {
+					t.Fatalf("valid rotation: response=%d ref=%q err=%v", rr.Code, ref, err)
+				}
+			} else if rr.Code != http.StatusForbidden || ref != "" || !apierrors.IsNotFound(err) {
+				t.Fatalf("revoked session: response=%d ref=%q err=%v", rr.Code, ref, err)
+			}
+		})
+	}
+}
+
 func TestTunnelWriteRechecksAuthorityAfterBody(t *testing.T) {
 	f := aliasFixture(t)
 	f.persistSource(t)

@@ -20,7 +20,23 @@ import (
 // Load reads fresh policy from one database snapshot. Resolve live Kubernetes
 // identity before calling it; standalone registration may use the same DB.
 func Load(ctx context.Context, store *db.Store, userID int64, target Target) (Snapshot, error) {
-	s, err := readSnapshot(ctx, store, userID, target)
+	return loadCurrent(ctx, store, userID, target, policyChange{})
+}
+
+// ReloadForCaller binds a dispatch check to the original browser or MCP
+// credential in the same snapshot as the current grants. Policy previews
+// and inventory may instead evaluate a different person. SFTP transfers
+// have a separate file binding and SFTP session check.
+func ReloadForCaller(ctx context.Context, store *db.Store, userID int64, target Target) (Snapshot, error) {
+	user := auth.UserFromContext(ctx)
+	if user == nil || user.ID != userID || userID <= 0 {
+		return Snapshot{}, auth.ErrCredentialSessionChanged
+	}
+	return loadCurrent(ctx, store, userID, target, policyChange{checkCaller: true})
+}
+
+func loadCurrent(ctx context.Context, store *db.Store, userID int64, target Target, change policyChange) (Snapshot, error) {
+	s, err := readPolicy(ctx, store, userID, target, change)
 	if err == nil && len(s.Mismatches) > 0 {
 		if err := s.PersistSuspensions(ctx, store.DB); err != nil {
 			return Snapshot{}, err
@@ -59,12 +75,12 @@ func readPolicy(ctx context.Context, store *db.Store, userID int64, target Targe
 		return Snapshot{}, fmt.Errorf("begin access snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if change.provision {
-		if _, mcp := auth.MCPTokenFromContext(ctx); mcp {
-			return Snapshot{}, db.ErrAccessConflict
-		}
+	if _, mcp := auth.MCPTokenFromContext(ctx); change.provision && mcp {
+		return Snapshot{}, db.ErrAccessConflict
+	}
+	if change.provision || change.checkCaller {
 		if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
-			return Snapshot{}, fmt.Errorf("verify provisioning credential: %w", err)
+			return Snapshot{}, fmt.Errorf("verify server credential: %w", err)
 		}
 	}
 	s, err := loadPolicy(ctx, tx, userID, target, change)
@@ -154,6 +170,7 @@ func (s *Snapshot) addPrimaryFleetGrant(role, key string) {
 }
 
 type policyChange struct {
+	checkCaller         bool
 	provision           bool
 	membership          *DirectAssignment
 	role                *db.LiveServerRole
