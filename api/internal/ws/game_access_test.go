@@ -77,6 +77,11 @@ func TestBanCannotTreatUnverifiedOrHiddenLivePlayerAsOffline(t *testing.T) {
 		want         bool
 	}{
 		{"Alex", `{"online":0,"players":[]}`, false},
+		{"Alex", `{"online":0,"fresh":true}`, false},
+		{"Alex", `{"online":0,"fresh":true,"players":null}`, false},
+		{"Alex", `{"online":0,"fresh":true,"players":["Alex"]}`, false},
+		{"Alex", `{"online":0,"fresh":true,"players":["Alex"],"entries":[{"name":"Alex"}]}`, false},
+		{"Alex", `{"online":1,"fresh":true,"players":["Alex"],"entries":[{"name":"Different"}]}`, false},
 		{"Alex", `{"online":0,"players":[],"fresh":true}`, true},
 		{"Other", `{"online":1,"players":["Alex"],"fresh":true}`, true},
 		{"Alex", `{"online":1,"players":[],"fresh":true}`, false},

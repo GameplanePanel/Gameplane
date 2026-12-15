@@ -62,11 +62,12 @@ func playerReferenceIdentity(entry rosterEntry, target string) string {
 
 // A missing row cannot prove that a manually entered ban target is offline.
 func (r rosterSnapshot) complete() bool {
-	if r.Online == nil || *r.Online != len(r.Entries) {
+	if r.Online == nil || r.Players == nil || *r.Online != len(r.Entries) || len(r.Players) != len(r.Entries) {
 		return false
 	}
-	for _, row := range r.Entries {
-		if strings.TrimSpace(row.SteamID) == "" && strings.TrimSpace(row.UUID) == "" && strings.TrimSpace(row.Name) == "" {
+	for i, row := range r.Entries {
+		id := r.Players[i]
+		if strings.TrimSpace(id) == "" || id != row.SteamID && id != row.UUID && id != row.Name {
 			return false
 		}
 	}

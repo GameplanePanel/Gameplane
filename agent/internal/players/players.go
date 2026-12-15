@@ -70,6 +70,7 @@ type Entry struct {
 
 // Snapshot is a player list query result.
 type Snapshot struct {
+	incomplete   bool
 	Online       int          `json:"online"`
 	Max          int          `json:"max"`
 	Players      []string     `json:"players"`
@@ -162,7 +163,7 @@ func (h *handler) serve(w http.ResponseWriter, req *http.Request, requireFresh b
 	// never inherit freshness from the moderation lookup that populated it.
 	if requireFresh {
 		w.Header().Set("Cache-Control", "no-store")
-		result.Fresh = true
+		result.Fresh = !result.incomplete && result.Players != nil && result.Online == len(result.Players)
 	}
 	httpjson.Write(w, http.StatusOK, result)
 }
@@ -456,7 +457,7 @@ func parseStructuredList(raw string) (Snapshot, bool) {
 		entries = append(entries, Entry{SteamID: p.SteamID, Faction: p.Faction})
 		ids = append(ids, p.SteamID)
 	}
-	snap := Snapshot{Online: len(ids), Max: -1, Players: ids}
+	snap := Snapshot{Online: len(ids), Max: -1, Players: ids, incomplete: len(ids) != len(*body.Players)}
 	if len(entries) > 0 {
 		snap.Entries = entries
 	}
@@ -468,12 +469,9 @@ func parseStructuredList(raw string) (Snapshot, bool) {
 // whole match. Each match is one player.
 func (h *handler) parseListWithRegex(raw string) Snapshot {
 	if h.listRE == nil {
-		return Snapshot{Max: -1, Players: []string{}}
+		return Snapshot{Max: -1, Players: []string{}, incomplete: true}
 	}
 	matches := h.listRE.FindAllStringSubmatch(raw, -1)
-	if len(matches) == 0 {
-		return Snapshot{Max: -1, Players: []string{}}
-	}
 	names := []string{}
 	for _, m := range matches {
 		var name string
@@ -489,7 +487,7 @@ func (h *handler) parseListWithRegex(raw string) Snapshot {
 			names = append(names, name)
 		}
 	}
-	return Snapshot{Online: len(names), Max: -1, Players: names}
+	return Snapshot{Online: len(names), Max: -1, Players: names, incomplete: len(matches) == 0 || len(names) != len(matches)}
 }
 
 // CompileEntryRegex compiles a module-declared entryRegex pattern. The

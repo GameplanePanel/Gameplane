@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/agent/internal/caps"
 	"github.com/GameplanePanel/gameplane/agent/internal/rcon"
 	"github.com/GameplanePanel/gameplane/agent/internal/target"
 )
@@ -157,6 +158,55 @@ func TestScopedPlayersAlwaysRefreshesOnBoundRoute(t *testing.T) {
 		var snap Snapshot
 		if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &snap) != nil || snap.Fresh != tc.fresh || len(snap.Players) != 1 || snap.Players[0] != tc.player {
 			t.Fatalf("%s returned %d: %s", tc.path, rr.Code, rr.Body)
+		}
+	}
+}
+
+func TestScopedPlayersReportsFreshOnlyForKnownResults(t *testing.T) {
+	for _, tc := range []struct {
+		reply           string
+		disabled, fresh bool
+	}{
+		{"", true, false},
+		{"unrecognized list response", false, false},
+		{`{"Players":[{"faction":"red"}]}`, false, false},
+		{"There are 1 of a max of 20 players online:", false, false},
+		{"There are 0 of a max of 20 players online:", false, true},
+	} {
+		rc := &fakeRcon{respond: func(string) (string, error) {
+			if tc.disabled {
+				return "", rcon.ErrDisabled
+			}
+			return tc.reply, nil
+		}}
+		r := newTestRouter(t, "minecraft-java", rc)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/scoped/players", nil))
+		var snapshot Snapshot
+		if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &snapshot) != nil || snapshot.Fresh != tc.fresh || snapshot.Players == nil {
+			t.Fatalf("%s: %d %s", tc.reply, rr.Code, rr.Body)
+		}
+	}
+}
+
+func TestScopedRegexRosterNeedsEveryMatch(t *testing.T) {
+	for _, tc := range []struct {
+		reply string
+		count int
+		fresh bool
+	}{
+		{"unknown result", 0, false}, {"user: ", 0, false}, {"user:Alice\nuser: ", 1, false}, {"user:Alice", 1, true},
+	} {
+		rc := &fakeRcon{respond: func(string) (string, error) { return tc.reply, nil }}
+		r := chi.NewRouter()
+		Mount(r, rc, "game", &caps.PlayerActions{List: &caps.PlayerList{Command: "players", EntryRegex: `^user:(.*)$`}})
+		for _, path := range []string{"/scoped/players", "/players"} {
+			rr := httptest.NewRecorder()
+			r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+			var snapshot Snapshot
+			if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &snapshot) != nil || snapshot.Fresh != (tc.fresh && path == "/scoped/players") || snapshot.Online != tc.count || len(snapshot.Players) != tc.count {
+				t.Fatalf("%s %q: %d %s", path, tc.reply, rr.Code, rr.Body)
+			}
 		}
 	}
 }
