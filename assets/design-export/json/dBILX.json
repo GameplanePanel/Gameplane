@@ -638,7 +638,7 @@
                   "x": 0,
                   "y": 56,
                   "width": 1132,
-                  "height": 169,
+                  "height": 189,
                   "component": "Gameplane/Capture Warning Banner",
                   "componentId": "1:4598",
                   "fills": [{"type": "SOLID", "color": "#F7B75026", "opacity": 0.15}],
@@ -657,7 +657,7 @@
                     "•  Player IP addresses and port numbers",
                     "•  Network timing and game protocol messages",
                     "•  For some games, in-band credentials (passwords, tokens, session keys)",
-                    "Captures are not redacted or sanitized. Access is restricted to administrators only. Captures are automatically deleted after the configured retention window (currently 24 hours).",
+                    "Captures are not redacted or sanitized. Access requires permission for the capture backend. Captures are automatically deleted after the configured retention window (currently 24 hours).",
                     "Dismiss"
                   ]
                 },
@@ -666,9 +666,9 @@
                   "name": "Empty Wrap",
                   "type": "FRAME",
                   "x": 0,
-                  "y": 245,
+                  "y": 265,
                   "width": 1132,
-                  "height": 369,
+                  "height": 349,
                   "layout": {
                     "mode": "HORIZONTAL",
                     "gap": 0,
@@ -685,7 +685,7 @@
                       "name": "Empty Card",
                       "type": "FRAME",
                       "x": 366,
-                      "y": 123.5,
+                      "y": 113.5,
                       "width": 400,
                       "height": 122,
                       "layout": {

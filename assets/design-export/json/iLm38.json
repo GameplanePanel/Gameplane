@@ -380,6 +380,20 @@
                                   "texts": ["Add from secret"]
                                 }
                               ]
+                            },
+                            {
+                              "name": "Use a Secret owned only by this server. Tunnel, backup, agent, registry and other service credentials are reserved.",
+                              "type": "TEXT",
+                              "x": 24,
+                              "y": 114,
+                              "width": 860,
+                              "height": 20,
+                              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                              "layoutAlignSelf": "STRETCH",
+                              "text": "Use a Secret owned only by this server. Tunnel, backup, agent, registry and other service credentials are reserved.",
+                              "font": ["Geist", 400, 12],
+                              "lineHeight": {"value": 20, "unit": "PIXELS"},
+                              "variables": {"fontFamily": "typography/font-sans"}
                             }
                           ]
                         },

@@ -597,7 +597,7 @@
     "name": "Screen/Server Detail — Capture (Empty)",
     "width": 1440,
     "height": 900,
-    "hash": "ff2dadcaf66782a1e6afd2755b53578ff22fcb5d9e2745216bcb5c8ab659f099"
+    "hash": "80937911d158962e97fbc4ba3a6c0da7defb0b736bb32e8635ebcc6f1568247f"
   },
   {
     "file": "xvlB6",
@@ -605,7 +605,7 @@
     "name": "Screen/Server Detail — Capture (Running)",
     "width": 1440,
     "height": 900,
-    "hash": "e5afe601079b49894e9e81cbd433f08c6acfbc99d708dff3121f55df84b0f87c"
+    "hash": "a34ff77ff5770aa398189dbd0679a423f47d23197d041d588597ca4adcccb499"
   },
   {
     "file": "m5kOm4",
@@ -613,7 +613,7 @@
     "name": "Screen/Server Detail — Capture (List)",
     "width": 1440,
     "height": 900,
-    "hash": "2b2cca4cabc3daadf454cfa57925ab0f7d90659d5b7cfb9cd2091ee5e7aa0518"
+    "hash": "0343815757cc2d84bc300bd14c7e63bfb57aad5d132859c44acaedf20c3c0e26"
   },
   {
     "file": "O08uaD",
@@ -621,7 +621,7 @@
     "name": "Screen/Server Detail — Capture — Start capture",
     "width": 1440,
     "height": 900,
-    "hash": "a0c4724b16804ef627f4190873f25a867764f25ef255f2d98aeb16c7324cd619"
+    "hash": "1fa5b67f1f19914cba4510e4c7b6a66f761f987f47f351700131137de718c368"
   },
   {
     "file": "b4eaUf",
@@ -629,7 +629,7 @@
     "name": "Screen/Server Detail — Capture — Start capture (Invalid filter)",
     "width": 1440,
     "height": 900,
-    "hash": "e64908c573cb00f5dc325779881bb165db97edde9692f305c0a00b78eb02e72b"
+    "hash": "85aad38337dd6740629dca025784b683fdf38b13bb2bc721394486db8dd60ef7"
   },
   {
     "file": "RodrS",
@@ -781,7 +781,7 @@
     "name": "Screen/Server Detail — Settings · Environment",
     "width": 1440,
     "height": 900,
-    "hash": "48f3121f47af5cca53bc634630250febc66b2ad26bec8eea4d78eaaf4dc9bcb7"
+    "hash": "0f272ad1a7e825b51f6000abdc4da6d7d35ed61eed2b6452c8b79f5bda041c04"
   },
   {
     "file": "QpEvu",
@@ -1020,8 +1020,8 @@
     "figId": "1:8497",
     "name": "States/Remote Capture — Access and capability",
     "width": 1160,
-    "height": 559,
-    "hash": "5de76f9fda108f742e4d3f398ef33681114889be085df28cd4eff489da542c24"
+    "height": 719,
+    "hash": "ddda2febde7f1a3bc3f02c4e096d406484f87275f56c001d14b47c743c9e3da7"
   },
   {
     "file": "SUtGZ",
@@ -1029,7 +1029,7 @@
     "name": "Screen/Mobile — Remote server Capture",
     "width": 375,
     "height": 900,
-    "hash": "113a8de3ff79f616c56066ec03c97e1572e2aeba96c4a834e84d31e689fd9c4f"
+    "hash": "63286772d6b7b2f218717c722e93927375bcd900856a8dce5035fce5ce35985c"
   },
   {
     "file": "C5Aoe",
@@ -3182,5 +3182,13 @@
     "width": 1120,
     "height": 710,
     "hash": "44da6d8eb04d3bdfbef4b70897efeadb8834da8e77c93a6014f56282fa9d3c46"
+  },
+  {
+    "file": "33399876-10",
+    "figId": "33399876:10",
+    "name": "Screen/Server Detail — Settings · Capture history while disabled",
+    "width": 1440,
+    "height": 900,
+    "hash": "228e835c4221c376d601eecfac34001966d43d0e00fd17a2a9f27f0aa7fa3f02"
   }
 ]
