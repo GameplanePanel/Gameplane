@@ -323,7 +323,12 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 		}
 		return base(check, a)
 	}
-	return b.Snapshot.Decide(rq, gates)
+	decision := b.Snapshot.Decide(rq, gates)
+	// Do not probe a Secret for a caller who cannot edit this field.
+	if decision.Status == access.Permitted && rq.Action == "settings.networking.edit" && rq.Selector.Field == "tunnel.enabled" && value == true && !tunnelReady(ctx, b) {
+		decision.Status = access.Unavailable
+	}
+	return decision
 }
 
 type previewRequest struct {

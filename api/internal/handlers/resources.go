@@ -630,19 +630,8 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 	}
 }
 
-// pruneTunnelProviderOnSpecChange is called by updateHandler once a GameServer
-// PUT has succeeded. The dashboard (web/src/routes/tabs/settings/Networking.tsx)
-// saves a tunnel credential and a spec.networking.tunnel.provider switch as
-// separate requests: tunnelCredsHandler.put keeps the still-active provider's
-// key alive for an in-flight pod while the new credential is written, but
-// nothing then prunes that superseded key once the spec switch itself lands
-// here. This closes that gap: when live and updated disagree on the tunnel
-// provider, every other provider's key is removed from the GameServer's
-// <name>-tunnel-auth Secret via pruneStaleTunnelProviderKeys (tunnelcreds.go),
-// which shares tunnelCredentialPatch with the credential PUT path.
-//
-// A prune failure never fails the spec update, which has already committed:
-// it is logged, and the next credential PUT cleans up any leftover key too.
+// Cleanup of old multi-provider Secrets is best effort after the spec
+// commits. A subsequent authorized rotation can also prune inactive keys.
 func pruneTunnelProviderOnSpecChange(ctx context.Context, k *kube.Client, ns, name string, live, updated *unstructured.Unstructured) {
 	if live == nil || updated == nil {
 		return

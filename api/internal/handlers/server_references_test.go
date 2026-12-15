@@ -95,8 +95,25 @@ func TestTunnelCredentialsRefuseDifferentOwnedSecret(t *testing.T) {
 	}
 }
 
+func savedFRP(t *testing.T, k *kube.Client, gs *unstructured.Unstructured) {
+	t.Helper()
+	if err := unstructured.SetNestedMap(gs.Object, disabledFRP(), "spec", "networking", "tunnel"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace()).Update(t.Context(), gs, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func disabledFRP() map[string]any {
+	return map[string]any{"provider": "frp", "enabled": false, "frp": map[string]any{
+		"serverAddr": "relay.example", "remotePorts": []any{map[string]any{"name": "game", "remotePort": int64(8443)}},
+	}}
+}
+
 func TestTunnelRotationDoesNotOverrideRemovalBlock(t *testing.T) {
 	rt, u, k, gs := inlineTestPlacement(t, "servers:read", "servers:write")
+	savedFRP(t, k, gs)
 	ns := gs.GetNamespace()
 	ctx := auth.WithUser(access.WithRuntime(t.Context(), rt), u)
 	if _, err := rt.Store.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
@@ -174,6 +191,7 @@ func TestTunnelWriteRechecksTheOriginalSession(t *testing.T) {
 	for _, change := range []string{"current", "logout", "password reset"} {
 		t.Run(change, func(t *testing.T) {
 			rt, actor, k, gs := inlineTestPlacement(t, "servers:read", "servers:write")
+			savedFRP(t, k, gs)
 			ctx := t.Context()
 			sessions := auth.NewSessionStore(rt.Store)
 			cookie, csrf, err := sessions.Create(ctx, actor.ID)
@@ -225,6 +243,7 @@ func TestTunnelWriteRechecksTheOriginalSession(t *testing.T) {
 
 func TestTunnelWriteRechecksAuthorityAfterBody(t *testing.T) {
 	f := aliasFixture(t)
+	_ = unstructured.SetNestedMap(f.src.Object, disabledFRP(), "spec", "networking", "tunnel")
 	f.persistSource(t)
 	r := chi.NewRouter()
 	r.Use(rbac.MiddlewareWithServerAccess(f.rt, nil))
@@ -319,6 +338,7 @@ func TestTunnelCredentialsCannotRepurposeEnvironmentSecret(t *testing.T) {
 		t.Run(condition, func(t *testing.T) {
 			f := aliasFixture(t)
 			sec := ownedTunnelAuthSecret(f.src.GetNamespace(), "arena", string(f.src.GetUID()), map[string]string{"token": "retained"})
+			_ = unstructured.SetNestedMap(f.src.Object, disabledFRP(), "spec", "networking", "tunnel")
 			_ = unstructured.SetNestedField(f.src.Object, sec.Name, "spec", "networking", "tunnel", "credentialsSecretRef", "name")
 			switch condition {
 			case "env":

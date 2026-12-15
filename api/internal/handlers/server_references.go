@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"reflect"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -23,6 +24,23 @@ func soleServerOwner(obj metav1.Object, name string, uid types.UID) bool {
 	refs := obj.GetOwnerReferences()
 	return len(refs) == 1 && refs[0].APIVersion == gameServerAPIVersion && refs[0].Kind == "GameServer" &&
 		refs[0].Name == name && refs[0].UID == uid
+}
+
+// A failed or missing credential must not prevent a user with disable
+// authority from stopping the tunnel. This never admits a reference, a
+// different recipient, or a copy to a different GameServer.
+func onlyDisablingTunnel(live, next *unstructured.Unstructured) bool {
+	if live == nil || live.GetUID() == "" || live.GetUID() != next.GetUID() || live.GetName() != next.GetName() || live.GetNamespace() != next.GetNamespace() {
+		return false
+	}
+	prior, _, err := unstructured.NestedMap(live.Object, "spec", "networking", "tunnel")
+	desired, _, errNext := unstructured.NestedMap(next.Object, "spec", "networking", "tunnel")
+	if err != nil || errNext != nil || prior["enabled"] != true || desired == nil || desired["enabled"] != false && desired["enabled"] != nil {
+		return false
+	}
+	delete(prior, "enabled")
+	delete(desired, "enabled")
+	return reflect.DeepEqual(prior, desired)
 }
 
 // An ordinary creation or clone has no server UID yet. A CSI restore instead
@@ -91,7 +109,7 @@ func validateServerReferences(ctx context.Context, k *kube.Client, ns string, de
 		}
 	}
 	ref, _, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "networking", "tunnel", "credentialsSecretRef")
-	if err != nil || ref != nil && !owned("secrets", ref, true) {
+	if err != nil || ref != nil && !onlyDisablingTunnel(owner, desired) && !owned("secrets", ref, true) {
 		return errors.New("tunnel credentials are not a permitted server-owned input")
 	}
 	return nil
