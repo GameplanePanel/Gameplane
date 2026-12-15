@@ -171,6 +171,10 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if !errors.Is(s.PrepareServing(ctx), db.ErrResetRequired) {
 		t.Fatal("partial activation served traffic")
 	}
+	afterSchema, err := reset.Inspect(ctx, s, cookie, input)
+	if err != nil || afterSchema.Digest != report.Digest {
+		t.Fatalf("migration changed the reviewed access fence: %v", err)
+	}
 	apply := func(store *db.Store, want bool) {
 		t.Helper()
 		changed, err := reset.Activate(ctx, store, cookie, input, f, f.BackupSHA256)

@@ -69,6 +69,12 @@ func fencedDigest(ctx context.Context, q db.Reader, migrated bool, report Report
 	}
 	queries["role_permissions"] = "SELECT role_name,permission FROM role_permissions"
 	queries["user_role_bindings"] = "SELECT user_id,role_name,cluster,namespace FROM user_role_bindings"
+	// Migration 029 replaces the table, including the text collation on
+	// PostgreSQL. Give pgx a distinct statement key after that change.
+	// Project every binding in both schemas so the fence stays identical.
+	if migrated {
+		queries["user_role_bindings"] += " AS access_bindings"
+	}
 	h := sha256.New()
 	encoder := json.NewEncoder(h)
 	if err := encoder.Encode(report); err != nil {

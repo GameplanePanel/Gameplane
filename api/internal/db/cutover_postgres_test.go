@@ -14,6 +14,10 @@ import (
 
 func TestPostgresAccessCutover(t *testing.T) {
 	store := db.NewAccessUpgradeSchema(t)
+	// Reuse the pgx statement cache across dry run, rollback and activation.
+	// Migration 029 rewrites user_role_bindings on the same connection.
+	store.DB.SetMaxOpenConns(1)
+	store.DB.SetMaxIdleConns(1)
 	service := os.Getenv("GAMEPLANE_TEST_POSTGRES_CONTAINER")
 	if service == "" {
 		t.Skip("CI database service container required for pg_dump / pg_restore rehearsal")
