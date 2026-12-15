@@ -669,6 +669,10 @@ func insertSFTPSession(ctx context.Context, ex db.Execer, session SFTPSession, d
 	return id, nil
 }
 
+const sftpLiveSessionSQL = `s.revoked_at IS NULL AND s.session_epoch=u.session_epoch AND ` + activeAccountSQL + `
+	AND (s.service_token_id IS NULL OR EXISTS(SELECT 1 FROM sftp_service_tokens t WHERE t.id=s.service_token_id
+	AND t.cluster=s.cluster AND t.registration_uid=s.registration_uid AND t.revoked_at IS NULL))`
+
 // LookupSFTPSession joins users and requires revoked_at IS NULL, session_epoch = users.session_epoch
 // and not expired. sql.ErrNoRows / errSessionExpired / errSessionInvalid like lookupMCPToken (mcptokens.go:294).
 func (s *SessionStore) LookupSFTPSession(ctx context.Context, digest string) (*User, SFTPSession, error) {
@@ -682,8 +686,7 @@ func (s *SessionStore) LookupSFTPSession(ctx context.Context, digest string) (*U
 		SELECT s.id, s.user_id, s.cluster, s.credential, s.session_epoch, s.expires_at,
 		       u.username,COALESCE(u.display_name,''),COALESCE(u.email,''),u.role,s.registration_uid
 		FROM sftp_sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.digest = ? AND s.revoked_at IS NULL AND s.session_epoch = u.session_epoch AND `+activeAccountSQL+`
-         AND (s.service_token_id IS NULL OR EXISTS(SELECT 1 FROM sftp_service_tokens t WHERE t.id=s.service_token_id AND t.cluster=s.cluster AND t.registration_uid=s.registration_uid AND t.revoked_at IS NULL))`,
+		WHERE s.digest = ? AND `+sftpLiveSessionSQL,
 		digest,
 	).Scan(&sess.ID, &sess.UserID, &sess.Cluster, &sess.Credential, &sess.SessionEpoch, &expires,
 		&u.Username, &u.DisplayName, &u.Email, &u.Role, &uid)
@@ -724,8 +727,26 @@ func (s *SessionStore) SlideSFTPSession(ctx context.Context, id int64, expires t
 	return nil
 }
 
-// CheckSFTPSessions returns the digests among digests (max 500) that are no longer valid for cluster:
-// missing, other cluster, revoked, expired or epoch-mismatched. Build the IN list with "?" repeated.
+// sftpDigestBatch appends only placeholders to a fixed query. Each digest
+// remains a bound parameter and callers cap each batch at 500 entries.
+func sftpDigestBatch(query string, digests []string, args ...any) (string, []any) {
+	var stmt strings.Builder
+	stmt.WriteString(query)
+	stmt.WriteString(" IN (")
+	for i, digest := range digests {
+		if i > 0 {
+			stmt.WriteByte(',')
+		}
+		stmt.WriteByte('?')
+		args = append(args, digest)
+	}
+	stmt.WriteByte(')')
+	return stmt.String(), args
+}
+
+// CheckSFTPSessions returns invalid digests in request order. Verify the
+// endpoint once and bound the time under the revocation lock to one batch
+// lookup and at most one update, even for 500 open connections.
 func (s *SessionStore) CheckSFTPSessions(ctx context.Context, cluster string, digests []string) ([]string, error) {
 	revoked := []string{}
 	if len(digests) == 0 {
@@ -736,68 +757,67 @@ func (s *SessionStore) CheckSFTPSessions(ctx context.Context, cluster string, di
 	}
 	uid, err := s.sftpGeneration(ctx, cluster)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve registration for sftp session checks: %w", err)
 	}
-	// One digest per query, all inside one transaction so the checks share a snapshot.
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("check sftp sessions: %w", err)
+		return nil, fmt.Errorf("begin sftp session checks: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := verifySFTPService(ctx, tx, cluster, uid); err != nil {
+		return nil, fmt.Errorf("authorize sftp session checks: %w", err)
+	}
+	live, err := liveSFTPSessions(ctx, tx, cluster, uid, digests)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now()
-	for _, d := range digests {
-		live, err := sftpSessionLive(ctx, tx, cluster, uid, d, now)
-		if err != nil {
-			return nil, err
+	renew := make([]string, 0, len(live))
+	for _, digest := range digests {
+		if now.Before(live[digest]) {
+			renew = append(renew, digest)
+		} else {
+			revoked = append(revoked, digest)
 		}
-		if !live {
-			revoked = append(revoked, d)
-			continue
-		}
-		// The endpoint asks about the tokens of open connections only, so a live session that is
-		// checked is kept alive: one long transfer must not outlive its session (FR-018).
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE sftp_sessions SET expires_at = ? WHERE digest = ? AND cluster = ? AND revoked_at IS NULL`,
-			time.Now().Add(sftpSessionTTL).UTC().Format(time.RFC3339), d, cluster); err != nil {
-			return nil, fmt.Errorf("check sftp sessions: slide: %w", err)
+	}
+	// Each live connection gets its full sliding lifetime (FR-018).
+	if len(renew) > 0 {
+		stmt, args := sftpDigestBatch(`UPDATE sftp_sessions SET expires_at=?
+			WHERE cluster=? AND registration_uid=? AND revoked_at IS NULL AND digest`,
+			renew, now.Add(sftpSessionTTL).UTC().Format(time.RFC3339), cluster, uid)
+		if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
+			return nil, fmt.Errorf("slide checked sftp sessions: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("check sftp sessions: commit: %w", err)
+		return nil, fmt.Errorf("commit sftp session checks: %w", err)
 	}
 	return revoked, nil
 }
 
-// sftpSessionLive reports whether digest names an unrevoked, unexpired session on cluster whose
-// user's session_epoch still matches.
-func sftpSessionLive(ctx context.Context, tx *sql.Tx, cluster, uid, digest string, now time.Time) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT s.expires_at
-		FROM sftp_sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.cluster = ? AND s.revoked_at IS NULL AND s.session_epoch = u.session_epoch
-		  AND s.registration_uid=? AND s.digest = ? AND `+activeAccountSQL+`
-         AND (s.service_token_id IS NULL OR EXISTS(SELECT 1 FROM sftp_service_tokens t WHERE t.id=s.service_token_id AND t.cluster=s.cluster AND t.registration_uid=s.registration_uid AND t.revoked_at IS NULL))`, cluster, uid, digest)
+func liveSFTPSessions(ctx context.Context, tx *sql.Tx, cluster, uid string, digests []string) (map[string]time.Time, error) {
+	stmt, args := sftpDigestBatch(`SELECT s.digest,s.expires_at FROM sftp_sessions s JOIN users u ON u.id=s.user_id
+		WHERE `+sftpLiveSessionSQL+` AND s.cluster=? AND s.registration_uid=? AND s.digest`, digests, cluster, uid)
+	rows, err := tx.QueryContext(ctx, stmt, args...)
 	if err != nil {
-		return false, fmt.Errorf("check sftp sessions: %w", err)
+		return nil, fmt.Errorf("query active sftp sessions: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	live := false
+	live := make(map[string]time.Time, len(digests))
 	for rows.Next() {
-		var expires string
-		if err := rows.Scan(&expires); err != nil {
-			return false, fmt.Errorf("scan sftp session: %w", err)
+		var digest, expires string
+		if err := rows.Scan(&digest, &expires); err != nil {
+			return nil, fmt.Errorf("scan active sftp session: %w", err)
 		}
-		exp, perr := parseSFTPTime(expires)
-		if perr != nil {
-			slog.Warn("sftp session expires_at parse", "err", perr)
+		exp, err := parseSFTPTime(expires)
+		if err != nil {
+			slog.Warn("sftp session expires_at parse", "err", err)
 			continue
 		}
-		if now.Before(exp) {
-			live = true
-		}
+		live[digest] = exp
 	}
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("iterate sftp sessions: %w", err)
+		return nil, fmt.Errorf("iterate active sftp sessions: %w", err)
 	}
 	return live, nil
 }

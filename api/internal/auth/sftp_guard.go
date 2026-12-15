@@ -23,6 +23,7 @@ type SFTPCaller struct {
 }
 
 type sftpCallerKey struct{}
+type sftpServiceDigestKey struct{}
 
 // WithSFTPCaller returns a context carrying the SFTP caller that made the request.
 func WithSFTPCaller(ctx context.Context, c SFTPCaller) context.Context {
@@ -172,7 +173,8 @@ func (s *SessionStore) SFTPServiceAuth(next http.Handler) http.Handler {
 			cluster string
 			err     error
 		)
-		if raw, ok := bearerSFTPService(req); ok {
+		raw, ok := bearerSFTPService(req)
+		if ok {
 			id, cluster, err = s.AuthenticateSFTPService(req.Context(), raw)
 		} else {
 			err = sql.ErrNoRows
@@ -192,10 +194,39 @@ func (s *SessionStore) SFTPServiceAuth(next http.Handler) http.Handler {
 			return
 		}
 		ctx := WithSFTPCaller(req.Context(), SFTPCaller{Cluster: cluster, ServiceTokenID: id})
+		ctx = context.WithValue(ctx, sftpServiceDigestKey{}, sessionDigest(raw))
 		SetSource(req.Context(), "sftp")
 		s.TouchSFTPServiceToken(ctx, id)
 		next.ServeHTTP(w, req.WithContext(ctx))
 	})
+}
+
+// verifySFTPService checks the credential that admitted the request under the
+// same writer lock as revocation. During rotation, either current service may
+// check or end sessions on this generation, regardless of which one issued them.
+func verifySFTPService(ctx context.Context, tx *sql.Tx, cluster, uid string) error {
+	caller, ok := SFTPCallerFromContext(ctx)
+	if _, mcp := MCPTokenFromContext(ctx); mcp || UserFromContext(ctx) != nil {
+		return ErrCredentialSessionChanged
+	}
+	if !ok {
+		// Direct store operations have no request principal.
+		return nil
+	}
+	digest, _ := ctx.Value(sftpServiceDigestKey{}).(string)
+	if digest == "" || caller.Cluster != cluster || caller.ServiceTokenID <= 0 || caller.SessionID != 0 {
+		return ErrCredentialSessionChanged
+	}
+	var one int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM sftp_service_tokens WHERE id=? AND digest=?
+		AND cluster=? AND registration_uid=? AND revoked_at IS NULL`, caller.ServiceTokenID, digest, cluster, uid).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrCredentialSessionChanged
+	}
+	if err != nil {
+		return fmt.Errorf("recheck sftp service credential: %w", err)
+	}
+	return nil
 }
 
 // SFTPSessionStream narrows isStream to requests made with an SFTP session token, for

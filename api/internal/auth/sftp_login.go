@@ -95,6 +95,9 @@ func (s *SessionStore) IssueSFTPLoginSession(ctx context.Context, v VerifiedSFTP
 		return "", time.Time{}, fmt.Errorf("begin sftp login issuance: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := verifySFTPService(ctx, tx, caller.Cluster, uid); err != nil {
+		return "", time.Time{}, fmt.Errorf("authorize sftp service for login: %w", err)
+	}
 	credential, err := v.currentCredential(ctx, tx)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("authorize sftp login issuance: %w", err)

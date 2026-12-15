@@ -220,7 +220,7 @@ func TestSFTPLogin_PasswordSuccessAndAudit(t *testing.T) {
 	}
 
 	rr := env.login(t, h, map[string]any{"username": name, "password": pw})
-	if rr.Code != http.StatusOK {
+	if rr.Code != http.StatusOK || rr.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("login status %d: %s", rr.Code, rr.Body.String())
 	}
 	var resp struct {
@@ -243,6 +243,39 @@ func TestSFTPLogin_PasswordSuccessAndAudit(t *testing.T) {
 	}
 	if source.String != "sftp" {
 		t.Fatalf("audit source %q, want sftp", source.String)
+	}
+}
+
+func TestSFTPLoginTaggedPanelEmailAndTargets(t *testing.T) {
+	env := newSFTPLoginEnv(t)
+	h := sftpLoginRouter(env)
+	const email = "alex+game+ops@example.org"
+	uid, pw := insertSFTPUser(t, env, email, "Alex Ops")
+	env.fake.items = []unstructured.Unstructured{sftpFakeServer(scope.DefaultNamespace, "survival", uid)}
+	for _, suffix := range []string{"", "+survival", "+" + scope.DefaultNamespace + "/survival"} {
+		rr := env.login(t, h, map[string]any{"username": email + suffix, "password": pw})
+		var result sftpLoginResp
+		if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil || rr.Code != 200 || result.User != email || result.SessionToken == "" {
+			t.Fatalf("tagged panel name with suffix %q: %d %v", suffix, rr.Code, err)
+		}
+		if suffix == "" {
+			if result.Target != nil {
+				t.Fatal("bare tagged address treated as a target login")
+			}
+		} else if result.Target == nil || result.Target.Namespace != scope.DefaultNamespace || result.Target.Server != "survival" {
+			t.Fatalf("wrong target for suffix %q: %+v", suffix, result.Target)
+		}
+	}
+	for _, suffix := range []string{"+", "+bad@target", "+missing"} {
+		rr := env.login(t, h, map[string]any{"username": email + suffix, "password": pw})
+		if rr.Code != http.StatusUnauthorized || sftpProblemID(t, rr) != "server.sftp.login_failed" {
+			t.Fatalf("malformed or missing target %q: %d", suffix, rr.Code)
+		}
+	}
+	for _, malformed := range []string{"name+tag@@example.org", "name+tag@example.org (guest)", "name+tag@bad..domain", "name+tag@"} {
+		if _, _, target := splitSFTPUsername(malformed); !target {
+			t.Fatalf("accepted malformed tagged email %q", malformed)
+		}
 	}
 }
 
@@ -305,7 +338,7 @@ func (f *changingSFTPInventory) ListServers(ctx context.Context, cluster, namesp
 // Target discovery sits between the credential check and session issuance.
 // Change the actual SQL state there to exercise that precise interleaving.
 func TestSFTPLoginRechecksCredentialsAfterTargetDiscovery(t *testing.T) {
-	for _, mode := range []string{"key", "password", "replace", "epoch", "suspended", "service token"} {
+	for _, mode := range []string{"key", "password", "replace", "epoch", "suspended", "service token", "service digest"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			env := newSFTPLoginEnv(t)
@@ -340,6 +373,8 @@ func TestSFTPLoginRechecksCredentialsAfterTargetDiscovery(t *testing.T) {
 					_, err = env.store.DB.ExecContext(ctx, "UPDATE users SET suspended=1 WHERE id=?", id)
 				case "service token":
 					err = env.sessions.RevokeSFTPServiceToken(ctx, scope.DefaultCluster, env.svcID)
+				case "service digest":
+					_, err = env.store.DB.ExecContext(ctx, "UPDATE sftp_service_tokens SET digest=? WHERE id=?", auth.SFTPTokenDigest("replacement"), env.svcID)
 				}
 				if err != nil {
 					t.Fatal(err)

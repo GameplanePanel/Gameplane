@@ -84,6 +84,13 @@ func TestSFTPSameNameRegistrationReplacement(t *testing.T) {
 	if invalid, err := s.CheckSFTPSessions(ctx, "west", []string{sessionDigest(issued)}); err != nil || len(invalid) != 1 {
 		t.Fatalf("active connection: %v %v", invalid, err)
 	}
+	if err := s.EndSFTPSessions(ctx, "west", []string{sessionDigest(issued)}); err != nil {
+		t.Fatal(err)
+	}
+	var active int
+	if err := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sftp_sessions WHERE digest=? AND registration_uid='first' AND revoked_at IS NULL`, sessionDigest(issued)).Scan(&active); err != nil || active != 1 {
+		t.Fatalf("replacement changed retired registration sessions: %d %v", active, err)
+	}
 	if _, _, err := s.IssueSFTPSessionForToken(ctx, user, "west", "password", 0, tok.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("mint through stale credential: %v", err)
 	}

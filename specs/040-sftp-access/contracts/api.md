@@ -4,14 +4,18 @@ All bodies are JSON. Errors use the existing `httperr` message envelope. Refusal
 
 ## Called by the SFTP server (bearer: SFTP service token `gpsftps_…`)
 
+Each request carries one JSON object of at most 1 MiB. Unknown fields, repeated fields and trailing values return 400. The API rechecks the same service credential and registration UID before issuing, extending or ending sessions. Both active service tokens can manage sessions on their own registration during rotation.
+
 ### `POST /sftp/v1/login`
 
 Request: `{"username": "alice" | "alice+survival" | "alice+mods/survival", "password": "…"}` or `{"username": "…", "publicKey": "<authorized_keys line>"}` (the SFTP server has already verified the client's signature for that key), plus `"remoteAddr": "203.0.113.7:51234"`.
 
-Response 200: `{"sessionToken": "gpsftp_…", "expiresAt": "…", "user": "alice", "target": null | {"namespace": "mods", "server": "survival"}}`.
+Response 200: `{"sessionToken": "gpsftp_…", "expiresAt": "…", "user": "alice", "target": null | {"namespace": "mods", "server": "survival", "uid": "…"}}`.
 Response 401: generic. Response 429: rate limited (same limiter keys as `/auth/login`: username and source address).
 
-The API splits `username` at the last `+` (R4). The part before it is matched, in order, against panel usernames, chosen SFTP usernames, and display names that are their account's default SFTP username (FR-005a), so SSO users need not type their email address. A target login also asks the file-access check (research R8) whether the user may list the target; failure is the same 401.
+The API splits `username` at the last `+` after the complete login name (R4, FR-005a). A valid bare email keeps any tags before the `@`. For example, `alice+ops@example.org` opens the server tree, `alice+ops@example.org+survival` selects the default namespace and `alice+ops@example.org+mods/survival` selects the `mods` namespace.
+
+The API checks the login name against panel usernames, chosen SFTP usernames and eligible default display names, in that order. A target login also requires the file-access check (research R8) to allow listing the target. Missing, malformed and inaccessible targets return the same generic 401.
 
 ### `POST /sftp/v1/sessions/check`
 
