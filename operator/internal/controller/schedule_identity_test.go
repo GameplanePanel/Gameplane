@@ -36,6 +36,10 @@ func TestInlineScheduleRefusesCollisions(t *testing.T) {
 		"wrong API":        func(b *gp.BackupSchedule) { b.OwnerReferences[0].APIVersion = "other/v1" },
 		"wrong owner name": func(b *gp.BackupSchedule) { b.OwnerReferences[0].Name = "other" },
 		"conflicting pin":  func(b *gp.BackupSchedule) { b.Annotations = map[string]string{accessServerUID: "foreign"} },
+		"shared": func(b *gp.BackupSchedule) {
+			b.OwnerReferences = append(b.OwnerReferences, metav1.OwnerReference{UID: "second", Name: "another"})
+		},
+		"passive reference": func(b *gp.BackupSchedule) { b.OwnerReferences[0].Controller = nil },
 		"deleting": func(b *gp.BackupSchedule) {
 			at := metav1.Now()
 			b.DeletionTimestamp = &at
@@ -103,6 +107,10 @@ func TestInlineScheduleMatchesOnlyTheCurrentPolicy(t *testing.T) {
 		func(b *gp.BackupSchedule) { b.Annotations[accessDestinationUID] = "old" },
 		func(b *gp.BackupSchedule) { delete(b.Annotations, accessDestinationUID) },
 		func(b *gp.BackupSchedule) { b.Spec.Suspend = true },
+		func(b *gp.BackupSchedule) { b.OwnerReferences[0].Controller = nil },
+		func(b *gp.BackupSchedule) {
+			b.OwnerReferences = append(b.OwnerReferences, metav1.OwnerReference{UID: "second", Name: "another"})
+		},
 		func(b *gp.BackupSchedule) { b.OwnerReferences[0].Name = "other" },
 	} {
 		stale := got.DeepCopy()

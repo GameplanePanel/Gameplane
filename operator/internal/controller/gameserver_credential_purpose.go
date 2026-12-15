@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 
 	corev1 "k8s.io/api/core/v1"
@@ -23,6 +24,40 @@ func hostKeySecret() string {
 
 func serviceSecret(sec *corev1.Secret) bool {
 	return sa.CredentialReserved(sec.Name, string(sec.Type), sec.Labels, hostKeySecret()) || sa.HasRCONGrant(sec.Annotations)
+}
+
+// Generated Secrets have predictable names. Never adopt a namesake or
+// repurpose a controller output that now has a second credential consumer.
+// CreateOrUpdate calls this guard for a blank object on create and again
+// with the observed version for any update. Cleanup uses the same predicate.
+func (r *GameServerReconciler) generatedSecretAllowed(gs *gp.GameServer, sec *corev1.Secret) bool {
+	if gs.UID == "" || gs.Name == "" || gs.Namespace == "" || gs.DeletionTimestamp != nil ||
+		sec.Namespace != gs.Namespace || sec.DeletionTimestamp != nil ||
+		sec.Namespace == r.AgentCASecretNamespace && sec.Name == r.AgentCASecretName ||
+		gs.Spec.BackupPolicy != nil && gs.Spec.BackupPolicy.RepoRef.Name == sec.Name ||
+		credentialForTunnel(gs, sec.Name) || usedInEnv(gs.Spec.Env, sec.Name) || sa.HasRCONGrant(sec.Annotations) {
+		return false
+	}
+	existing := sec.ResourceVersion != "" || sec.UID != "" || len(sec.OwnerReferences) != 0
+	if existing && !hasSoleController(sec, gs, "GameServer") {
+		return false
+	}
+	labels := sec.Labels
+	kind := corev1.SecretTypeOpaque
+	switch sec.Name {
+	case agentTLSSecretName(gs):
+		kind = corev1.SecretTypeTLS
+	case curseforgeKeySecretName(gs):
+		if existing && labels[curseforgeKeyCopyLabel] != "true" {
+			return false
+		}
+		labels = maps.Clone(labels)
+		delete(labels, curseforgeKeyCopyLabel)
+	case configSecretName(gs), filesSecretName(gs), rconSecretName(gs):
+	default:
+		return false
+	}
+	return (sec.Type == "" || sec.Type == kind) && !sa.CredentialReserved(sec.Name, "", labels, hostKeySecret())
 }
 
 func credentialForTunnel(gs *gp.GameServer, name string) bool {

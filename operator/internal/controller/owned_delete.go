@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -24,6 +25,9 @@ func (r *GameServerReconciler) deleteIfControlledBy(
 	}
 
 	if !hasSoleController(obj, gs, "GameServer") {
+		return nil
+	}
+	if sec, ok := obj.(*corev1.Secret); ok && !r.generatedSecretAllowed(gs, sec) {
 		return nil
 	}
 

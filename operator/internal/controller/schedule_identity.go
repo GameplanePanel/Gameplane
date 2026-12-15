@@ -26,9 +26,7 @@ func inlineScheduleSpec(gs *gp.GameServer) gp.BackupScheduleSpec {
 }
 
 func controlledSchedule(s *gp.BackupSchedule, gs *gp.GameServer) bool {
-	owner := metav1.GetControllerOf(s)
-	return owner != nil && owner.Kind == "GameServer" && owner.APIVersion == gp.GroupVersion.String() &&
-		owner.Name == gs.Name && gs.UID != "" && owner.UID == gs.UID && s.DeletionTimestamp == nil &&
+	return s.DeletionTimestamp == nil && hasSoleController(s, gs, "GameServer") &&
 		matchesAccessPin(s.Annotations, accessServerUID, gs)
 }
 
@@ -59,6 +57,11 @@ func currentSchedule(s *gp.BackupSchedule, gs *gp.GameServer) bool {
 	}
 	owner := metav1.GetControllerOf(s)
 	if owner == nil || owner.Kind != "GameServer" {
+		for _, ref := range s.OwnerReferences {
+			if ref.Kind == "GameServer" {
+				return false
+			}
+		}
 		return true
 	}
 	if !controlledSchedule(s, gs) {

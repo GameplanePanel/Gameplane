@@ -186,6 +186,9 @@ func (r *GameServerReconciler) upsertCurseForgeKeyCopy(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, sec *corev1.Secret, key []byte,
 ) error {
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sec, func() error {
+		if !r.generatedSecretAllowed(gs, sec) {
+			return errCredentialPurpose
+		}
 		sec.Type = corev1.SecretTypeOpaque
 		if sec.Labels == nil {
 			sec.Labels = map[string]string{}

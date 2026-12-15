@@ -371,6 +371,9 @@ func (r *GameServerReconciler) reconcileConfigSecret(
 		return r.deleteIfControlledBy(ctx, gs, sec)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sec, func() error {
+		if !r.generatedSecretAllowed(gs, sec) {
+			return errCredentialPurpose
+		}
 		sec.Type = corev1.SecretTypeOpaque
 		sec.Data = mc.secretData
 		return controllerutil.SetControllerReference(gs, sec, r.Scheme)
@@ -394,6 +397,9 @@ func (r *GameServerReconciler) reconcileFilesSecret(
 		return r.deleteIfControlledBy(ctx, gs, sec)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sec, func() error {
+		if !r.generatedSecretAllowed(gs, sec) {
+			return errCredentialPurpose
+		}
 		sec.Type = corev1.SecretTypeOpaque
 		sec.Data = make(map[string][]byte, len(mc.files))
 		for _, f := range mc.files {

@@ -198,7 +198,7 @@ func (r *GameServerReconciler) reconcileRCONSecret(
 		// to create Secrets (e.g. a backup destination named "<gs>-rcon") could
 		// otherwise choose the server's RCON password. Operator-created Secrets
 		// always carry the controller reference, so they stay reusable.
-		if sec.ResourceVersion != "" && !metav1.IsControlledBy(sec, gs) {
+		if !r.generatedSecretAllowed(gs, sec) {
 			return errRCONSecretNotOwned
 		}
 		sec.Type = corev1.SecretTypeOpaque
