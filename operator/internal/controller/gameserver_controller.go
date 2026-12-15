@@ -719,6 +719,9 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		logger.Error(err, "reconcile node placement")
 	}
 	if err := r.reconcileCapture(ctx, &gs); err != nil {
+		if apierrors.IsConflict(err) {
+			return requeueOnConflict(ctrl.Result{}, err)
+		}
 		logger.Error(err, "reconcile capture")
 		return ctrl.Result{}, err
 	}
@@ -2813,9 +2816,28 @@ func (r *GameServerReconciler) patchCaptureStatus(ctx context.Context, gs, base 
 		return nil
 	}
 	// Keep the caller's snapshot coherent with its already-derived idle state.
-	// A concurrent capture or a replacement server must win over stale status.
-	patch := client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
-	if err := r.Status().Patch(ctx, gs.DeepCopy(), patch); err != nil {
+	// A heartbeat, idle clock update or rollout annotation may have advanced
+	// resourceVersion. Rebase only this field once, never a stale observation
+	// about a different capture, server or generation.
+	write := func(from, to *gameplanev1alpha1.GameServer) error {
+		patch := client.MergeFromWithOptions(from, client.MergeFromWithOptimisticLock{})
+		return r.Status().Patch(ctx, to, patch)
+	}
+	err := write(base, gs.DeepCopy())
+	if apierrors.IsConflict(err) {
+		var current gameplanev1alpha1.GameServer
+		if readErr := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(base), &current); readErr != nil {
+			return fmt.Errorf("refresh %s for capture status: %w", gs.Name, readErr)
+		}
+		if current.UID != "" && current.UID == base.UID && current.DeletionTimestamp.IsZero() &&
+			current.Generation == base.Generation && apiequality.Semantic.DeepEqual(current.Spec.Capture, base.Spec.Capture) &&
+			apiequality.Semantic.DeepEqual(current.Status.Capture, base.Status.Capture) {
+			next := current.DeepCopy()
+			next.Status.Capture = gs.Status.Capture.DeepCopy()
+			err = write(&current, next)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("patch capture status for %s: %w", gs.Name, err)
 	}
 	return nil
