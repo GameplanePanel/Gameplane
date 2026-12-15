@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { makeClient, renderWithQuery } from "@/test/render";
@@ -70,24 +71,33 @@ describe("AppLayout", () => {
     [503, 3],
   ])("limits failed identity reads to the expected attempts after HTTP %i, then retries without flashing an error", async (status, attempts) => {
     const client = makeClient();
-    client.setQueryDefaults(["me"], { retryDelay: 0 });
+    // React Query pauses retries when the test document is unfocused.
+    focusManager.setFocused(true);
+    client.setQueryDefaults(["me"], { retryDelay: 0, networkMode: "always" });
     const calls = vi.fn();
+    let retrying = false;
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
     server.use(http.get("/users/me", async () => {
       calls();
-      if (calls.mock.calls.length <= attempts) return new HttpResponse(null, { status });
+      // Keep all automatic attempts in the failure phase. Otherwise a
+      // retry-count regression waits forever on the manual retry promise.
+      if (!retrying) return new HttpResponse(null, { status });
       await pending;
       return HttpResponse.json(makeUser());
     }));
     const view = renderWithQuery(<AppLayout />, { client });
     try {
-      const retry = await screen.findByRole("button", { name: "Try again" });
+      const retry = await screen.findByRole("button", { name: "Try again" }, {timeout: 2_000});
       expect(calls).toHaveBeenCalledTimes(attempts);
+      expect(client.getQueryState(["me"])?.fetchFailureCount).toBe(attempts);
       expect(screen.queryByTestId("outlet")).toBeNull();
-      await userEvent.click(retry);
-      await waitFor(() => expect(calls).toHaveBeenCalledTimes(attempts + 1));
-      expect(await screen.findByLabelText("Loading")).toHaveAttribute("aria-busy", "true");
+      retrying = true;
+      fireEvent.click(retry);
+      await waitFor(() => {
+        expect(calls).toHaveBeenCalledTimes(attempts + 1);
+        expect(screen.getByLabelText("Loading")).toHaveAttribute("aria-busy", "true");
+      }, {timeout: 1_000});
       expect(screen.queryByText("Can't reach the control plane")).toBeNull();
       release();
       await screen.findByTestId("outlet");
@@ -95,6 +105,7 @@ describe("AppLayout", () => {
       release();
       view.unmount();
       client.clear();
+      focusManager.setFocused(undefined);
     }
   });
 

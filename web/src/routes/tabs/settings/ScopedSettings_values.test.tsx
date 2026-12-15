@@ -167,19 +167,24 @@ it("locks a section reopened while its save is still in flight", async () => {
   });
   let finish!: () => void;
   responses.delayWrite = new Promise<void>(resolve => { finish = resolve; });
+  // The navigation order always opens General before Networking,
+  // regardless of the order in the API's availableActions list.
+  await userEvent.click(await screen.findByRole("tab", {name:"Networking"}));
   fireEvent.change(await screen.findByLabelText("Hostname"), {target: {value:"submitted.example"}});
   const save = screen.getByRole("button", {name:"Save changes"});
   await waitFor(() => expect(save).toBeEnabled());
   fireEvent.click(save);
-  await waitFor(() => expect(writes).toHaveLength(1));
-  await userEvent.click(screen.getByRole("tab", {name: "General"}));
-  expect(await screen.findByLabelText("Description")).toBeEnabled();
-  await userEvent.click(screen.getByRole("tab", {name: "Networking"}));
-  const hostname = await screen.findByLabelText("Hostname");
-  expect(hostname).toBeDisabled();
-  expect(screen.getByRole("button", {name: "Save changes"})).toBeDisabled();
-  await act(async () => { finish(); });
-  await waitFor(() => expect(hostname).toBeEnabled());
+  try {
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await userEvent.click(screen.getByRole("tab", {name: "General"}));
+    expect(await screen.findByLabelText("Description")).toBeEnabled();
+    await userEvent.click(screen.getByRole("tab", {name: "Networking"}));
+    expect(await screen.findByLabelText("Hostname")).toBeDisabled();
+    expect(screen.getByRole("button", {name: "Save changes"})).toBeDisabled();
+  } finally {
+    await act(async () => { finish(); });
+  }
+  await waitFor(() => expect(screen.getByLabelText("Hostname")).toBeEnabled());
   expect(writes).toHaveLength(1);
 });
 
