@@ -62,6 +62,8 @@ Every mutation needs effective permission to view what it changes. The view and 
 
 For a new child object, inspect its authorized parent collection before creation. For an existing object, inspect only the authorized projection. Never return a secret value to satisfy a view prerequisite. An admin Block of `server.view` withholds the UID from ordinary discovery, counts, direct reads and mutations, regardless of the other contributing grants. Close existing streams for that UID. Independent access to other UIDs and protected primary-panel-admin recovery still resolve normally.
 
+For [tunnel credentials](../../../docs/tunnels.md#save-the-provider-and-credentials), save the provider and relay before storing a key. Report only presence for the saved provider and availability of replacement and removal. Recheck the live server, provider and sole ownership before linking or rotating a key. A replacement grant alone cannot prune inactive keys. A provider or frp recipient change requires disabling the tunnel, removing the old credential and supplying a new one. Enabling requires a valid key. Permit disabling even with a missing key.
+
 For server deletion, data wipe and ownership transfer, evaluate `server.view` on the same live UID and the existing owner-or-target-admin authority before acting. An owner with a matching `server.view` Block cannot use any of the three routes, including by direct URL. Keep the ownership record. Removing that Block restores access only if the independent requirements still hold. A primary panel admin can inspect and remove the Block through the protected recovery path. A direct or inherited server Administrator role supplies no ownership authority.
 
 ### Player visibility and moderation

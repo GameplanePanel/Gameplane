@@ -13059,14 +13059,19 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Only configuration status is disclosed. */
+                /** @description Status for the saved provider and availability of each operation. No Secret names, key names or values. */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
+                            /** @description An owned managed Secret has the key for the saved provider. */
                             configured: boolean;
+                            /** @description The saved provider accepts a credential from this caller. */
+                            canReplace: boolean;
+                            /** @description The caller can clear the managed reference while the tunnel is disabled. */
+                            canRemove: boolean;
                         };
                     };
                 };
@@ -13088,7 +13093,7 @@ export interface paths {
         };
         /**
          * Replace credentials for one tunneling provider
-         * @description The provider in the request determines the required key. Staging a new provider preserves the active key. Inactive keys remain when the editor lacks removal authority. Do not send a masked value. The server must already exist and own the credential exclusively.
+         * @description Save the provider first, including the relay address for frp. The request must match that provider. Disable the tunnel and remove its credential before changing providers or frp recipients. Rotation keeps inactive keys unless the caller also has removal authority. Supply a fresh key. The panel refuses masked values and foreign or shared credentials.
          */
         put: {
             parameters: {

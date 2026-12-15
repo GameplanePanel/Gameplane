@@ -5229,22 +5229,25 @@ paths:
       summary: Check whether this server has a managed tunnel credential
       responses:
         '200':
-          description: "Only configuration status is disclosed."
+          description: "Status for the saved provider and availability of each operation. No Secret names, key names or values."
           content:
             application/json:
               schema:
                 type: object
-                required: [configured]
+                required: [configured, canReplace, canRemove]
                 properties:
-                  configured: { type: boolean }
+                  configured: { type: boolean, description: "An owned managed Secret has the key for the saved provider." }
+                  canReplace: { type: boolean, description: "The saved provider accepts a credential from this caller." }
+                  canRemove: { type: boolean, description: "The caller can clear the managed reference while the tunnel is disabled." }
         '403': { description: Cannot view tunnel credential status }
         '404': { description: Server unavailable or replaced }
     put:
       summary: Replace credentials for one tunneling provider
       description: >-
-        The provider in the request determines the required key. Staging a new provider preserves
-        the active key. Inactive keys remain when the editor lacks removal authority. Do not send
-        a masked value. The server must already exist and own the credential exclusively.
+        Save the provider first, including the relay address for frp. The request must match that
+        provider. Disable the tunnel and remove its credential before changing providers or frp
+        recipients. Rotation keeps inactive keys unless the caller also has removal authority.
+        Supply a fresh key. The panel refuses masked values and foreign or shared credentials.
       requestBody:
         required: true
         content:

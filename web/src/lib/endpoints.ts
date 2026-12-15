@@ -992,28 +992,6 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
       api<ModID[]>(withNS(`/servers/${name}/mods/ids`, ns), {
         method: "PUT", body: ids, headers: version ? { "If-Match": version } : undefined,
       }),
-    // Tunnel credentials management. PUT creates/updates the Secret and sets
-    // credentialsSecretRef on the tunnel config; GET returns configured status
-    // and which Secret holds it (never the value); DELETE clears the ref and
-    // removes the Secret.
-    setTunnelCredentials: (
-      name: string,
-      provider: "frp" | "tailscale" | "playit",
-      values: Record<string, string>,
-      ns?: string,
-      cluster?: string,
-    ) =>
-      api<void>(withNS(`/servers/${name}:tunnel-credentials`, ns), {
-        method: "PUT",
-        body: { provider, values },
-        cluster,
-      }),
-    getTunnelCredentials: (name: string, ns?: string) =>
-      api<{ configured: boolean; secretName: string; keys: string[] }>(
-        withNS(`/servers/${name}:tunnel-credentials`, ns),
-      ),
-    removeTunnelCredentials: (name: string, ns?: string) =>
-      api<void>(withNS(`/servers/${name}:tunnel-credentials`, ns), { method: "DELETE" }),
   };
 
   const Templates = {
