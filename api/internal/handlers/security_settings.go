@@ -2,18 +2,15 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -22,8 +19,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
-	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // The per-cluster "allow root overrides" switch (spec 030, OD-7 C). Its only
@@ -36,78 +32,6 @@ const (
 	// registration carries no spec.controlPlaneNamespace (OD-10 A).
 	defaultRemoteControlPlaneNamespace = "gameplane"
 )
-
-// securitySettingsNamespace returns the namespace of cluster cl's switch
-// ConfigMap. The home cluster uses the registry's control-plane namespace; a
-// remote cluster uses the namespace on its Cluster registration.
-func securitySettingsNamespace(ctx context.Context, reg *kube.Registry, cl string) (string, error) {
-	if cl == reg.DefaultID() {
-		ns := reg.ControlPlaneNamespace()
-		if ns == "" {
-			return "", errors.New("home control-plane namespace is not configured")
-		}
-		return ns, nil
-	}
-	// Clusters() is nil-safe; a nil store means registrations cannot be read.
-	store := reg.Management().Clusters()
-	if store == nil {
-		return "", errors.New("cluster registrations are unavailable")
-	}
-	registration, err := store.Get(ctx, cl, metav1.GetOptions{})
-	if err != nil {
-		return "", fmt.Errorf("read cluster %s registration: %w", cl, err)
-	}
-	ns, _, _ := unstructured.NestedString(registration.Object, "spec", "controlPlaneNamespace")
-	if ns == "" {
-		ns = defaultRemoteControlPlaneNamespace
-	}
-	return ns, nil
-}
-
-// securitySettingsClient returns the client of cluster cl.
-func securitySettingsClient(reg *kube.Registry, cl string) (*kube.Client, error) {
-	c, ok := reg.Get(cl)
-	if !ok || c == nil || c.Typed == nil {
-		return nil, fmt.Errorf("cluster %s has no client", cl)
-	}
-	return c, nil
-}
-
-// getSecuritySettingsConfigMap reads the switch ConfigMap of cluster cl. It
-// returns a nil ConfigMap (and no error) when the ConfigMap is not found.
-func getSecuritySettingsConfigMap(ctx context.Context, reg *kube.Registry, cl string) (*corev1.ConfigMap, string, error) {
-	ns, err := securitySettingsNamespace(ctx, reg, cl)
-	if err != nil {
-		return nil, "", err
-	}
-	c, err := securitySettingsClient(reg, cl)
-	if err != nil {
-		return nil, ns, err
-	}
-	cm, err := c.Typed.CoreV1().ConfigMaps(ns).Get(ctx, securitySettingsConfigMap, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil, ns, nil
-	}
-	if err != nil {
-		return nil, ns, fmt.Errorf("read %s/%s: %w", ns, securitySettingsConfigMap, err)
-	}
-	return cm, ns, nil
-}
-
-// securityRootAllowed reports whether cluster cl allows root overrides. Only
-// the exact value "true" is on. A missing ConfigMap, a missing key, any other
-// value and any read error all read as off, with the error returned so the
-// caller can refuse the request.
-func securityRootAllowed(ctx context.Context, reg *kube.Registry, cl string) (bool, error) {
-	cm, _, err := getSecuritySettingsConfigMap(ctx, reg, cl)
-	if err != nil {
-		return false, err
-	}
-	if cm == nil {
-		return false, nil
-	}
-	return cm.Data[securitySettingsKey] == "true", nil
-}
 
 // securitySettingsBody is the GET and PUT response (contracts/cluster-setting.md).
 type securitySettingsBody struct {
@@ -124,48 +48,8 @@ type rootRestartImpact struct {
 	Partial        bool `json:"partial"`
 }
 
-func rootSettingsResponse(req *http.Request, cl string, v, present bool) securitySettingsBody {
-	u := auth.UserFromContext(req.Context())
+func rootSettingsResponse(u *auth.User, cl string, v, present bool) securitySettingsBody {
 	return securitySettingsBody{Cluster: cl, AllowRootOverrides: v, Present: present, CanEnable: present && rbac.CanChangeRootPolicy(u, cl, true), CanDisable: present && rbac.CanChangeRootPolicy(u, cl, false)}
-}
-
-// Count the affected servers in the actor's visible inventory. A hidden UID
-// or security field contributes neither an identifier nor a count.
-func rootImpact(ctx context.Context, rt *access.Runtime, actor int64, cl string) rootRestartImpact {
-	var impact rootRestartImpact
-	for _, ns := range scope.AllowedNamespaces {
-		list, err := rt.Registry.ListServers(ctx, cl, ns)
-		if err != nil {
-			impact.Partial = true
-			continue
-		}
-		for i := range list {
-			server, err := rt.Inspect(ctx, cl, ns, &list[i])
-			if err != nil {
-				impact.Partial = true
-				continue
-			}
-			snap, err := access.Load(ctx, rt.Store, actor, server.Target)
-			if err != nil {
-				impact.Partial = true
-				continue
-			}
-			raw, _ := securityOverrideValue(&list[i])
-			fields, _ := raw.(map[string]any)
-			for _, field := range securityRootMembers {
-				value, has := fields[field]
-				if !has || !isRootSecuritySetting(field, value) {
-					continue
-				}
-				view := server.Request("settings.security.view", sa.Selector{Field: field}, access.Projection("settings.security.view"))
-				if snap.Decide(view, server.Gates(ctx)).Status == access.Permitted {
-					impact.VisibleServers++
-					break
-				}
-			}
-		}
-	}
-	return impact
 }
 
 // securitySettingsHandler serves GET and PUT /security-settings?cluster=<id>.
@@ -175,9 +59,7 @@ type securitySettingsHandler struct {
 }
 
 // MountSecuritySettings wires the per-cluster allow-root-overrides switch:
-// GET /security-settings (config:read) and PUT /security-settings
-// (config:manage). The cluster is chosen with ?cluster= as for
-// /backup-destinations.
+// Both routes require a policy read. Writes check the selected transition.
 func MountSecuritySettings(r chi.Router, reg *kube.Registry, auditor *audit.Auditor) {
 	h := securitySettingsHandler{reg: reg, auditor: auditor}
 	r.Route("/security-settings", func(r chi.Router) {
@@ -186,45 +68,40 @@ func MountSecuritySettings(r chi.Router, reg *kube.Registry, auditor *audit.Audi
 	})
 }
 
-// securitySettingsCluster resolves ?cluster= and writes the refusal when the
-// cluster is not known to the caller's registry.
-func securitySettingsCluster(w http.ResponseWriter, req *http.Request, reg *kube.Registry) (string, bool) {
-	if _, ok := resolveCluster(w, req, reg); !ok {
-		return "", false
-	}
-	return scope.RequestedCluster(req), true
-}
-
 func (h securitySettingsHandler) get(w http.ResponseWriter, req *http.Request) {
-	cl, ok := securitySettingsCluster(w, req, h.reg)
+	target, ok := securitySettingsTarget(w, req, h.reg)
 	if !ok {
 		return
 	}
-	cm, _, err := getSecuritySettingsConfigMap(req.Context(), h.reg, cl)
+	ctx := req.Context()
+	cm, err := target.configMap(ctx)
 	if err != nil {
 		httperr.WriteCode(w, req, http.StatusBadGateway, err)
 		return
 	}
-	if cm == nil {
-		writeJSON(w, rootSettingsResponse(req, cl, false, false))
-		return
-	}
-	resp := rootSettingsResponse(req, cl, cm.Data[securitySettingsKey] == "true", true)
-	if resp.AllowRootOverrides && req.URL.Query().Get("preview") == "disable" {
-		u := auth.UserFromContext(req.Context())
-		if rt := access.RuntimeFrom(req.Context()); rt != nil && u != nil {
-			impact := rootImpact(req.Context(), rt, u.ID, cl)
-			resp.RestartImpact = &impact
+	allowed := cm != nil && cm.Data[securitySettingsKey] == "true"
+	var restart *rootRestartImpact
+	if preview := req.URL.Query()["preview"]; allowed && len(preview) == 1 && preview[0] == "disable" {
+		if rt := access.RuntimeFrom(ctx); rt != nil {
+			impact := rootImpact(ctx, rt, auth.UserFromContext(ctx).ID, target)
+			restart = &impact
 		}
 	}
+	live := target.actor(ctx)
+	if live == nil {
+		accountDenied(w, req)
+		return
+	}
+	resp := rootSettingsResponse(live, target.id.Cluster, allowed, cm != nil)
+	resp.RestartImpact = restart
 	writeJSON(w, resp)
 }
 
 // decodeAllowRootOverrides accepts exactly the requested policy switch.
 func decodeAllowRootOverrides(body []byte) (bool, error) {
 	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return false, fmt.Errorf("body must be a JSON object: %w", err)
+	if !strictjson.Decode(body, &raw) {
+		return false, errors.New("body must be a JSON object with unique keys")
 	}
 	v, ok := raw[securitySettingsKey].(bool)
 	if !ok || len(raw) != 1 {
@@ -253,11 +130,11 @@ func onOff(v bool) string {
 // exist, an unchanged value writes nothing, a change writes the audit row
 // first, then updates the ConfigMap.
 func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
-	cl, ok := securitySettingsCluster(w, req, h.reg)
+	policy, ok := securitySettingsTarget(w, req, h.reg)
 	if !ok {
 		return
 	}
-	body, err := io.ReadAll(req.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 1<<20))
 	if err != nil {
 		httperr.WriteMessage(w, req, messages.New("server.config.read_body", nil))
 		return
@@ -271,14 +148,20 @@ func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusUnprocessableEntity, err)
 		return
 	}
-	if !rbac.CanChangeRootPolicy(auth.UserFromContext(req.Context()), cl, want) {
+	cl, ctx := policy.id.Cluster, req.Context()
+	if !rbac.CanChangeRootPolicy(policy.actor(ctx), cl, want) {
 		accountDenied(w, req)
 		return
 	}
 
-	cm, ns, err := getSecuritySettingsConfigMap(req.Context(), h.reg, cl)
+	cm, err := policy.configMap(ctx)
 	if err != nil {
 		httperr.WriteCode(w, req, http.StatusBadGateway, err)
+		return
+	}
+	live := policy.actor(ctx)
+	if !rbac.CanChangeRootPolicy(live, cl, want) {
+		accountDenied(w, req)
 		return
 	}
 	if cm == nil {
@@ -287,15 +170,7 @@ func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 	current := cm.Data[securitySettingsKey] == "true"
 	if current == want {
-		writeJSON(w, rootSettingsResponse(req, cl, current, true))
-		return
-	}
-
-	// Resolve the client before the flip row, so a row is never written for a
-	// change that cannot even be attempted.
-	c, err := securitySettingsClient(h.reg, cl)
-	if err != nil {
-		httperr.WriteCode(w, req, http.StatusBadGateway, err)
+		writeJSON(w, rootSettingsResponse(live, cl, current, true))
 		return
 	}
 
@@ -307,20 +182,31 @@ func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 	audit.MarkRecorded(req.Context())
 
+	live = policy.actor(ctx)
+	if !rbac.CanChangeRootPolicy(live, cl, want) {
+		h.failedFlip(ctx, target, http.StatusForbidden)
+		accountDenied(w, req)
+		return
+	}
 	updated := cm.DeepCopy()
 	if updated.Data == nil {
 		updated.Data = map[string]string{}
 	}
 	updated.Data[securitySettingsKey] = onOff(want)
-	if _, err := c.Typed.CoreV1().ConfigMaps(ns).Update(req.Context(), updated, metav1.UpdateOptions{}); err != nil {
-		// The change was attempted and not stored: record that too. If this row
-		// cannot be written the first row stands, the error is logged, and the
-		// reply does not change (contracts/audit-events.md, write order).
-		if werr := h.writeSecurityAudit(req.Context(), target, "security_save_failed", http.StatusBadGateway); werr != nil {
-			slog.Warn("security_save_failed audit row not written", "target", target, "err", werr)
-		}
-		httperr.WriteCode(w, req, http.StatusBadGateway, fmt.Errorf("update %s/%s: %w", ns, securitySettingsConfigMap, err))
+	if _, err := policy.client.Typed.CoreV1().ConfigMaps(policy.namespace).Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
+		h.failedFlip(ctx, target, http.StatusBadGateway)
+		httperr.WriteCode(w, req, http.StatusBadGateway, fmt.Errorf("update %s/%s: %w", policy.namespace, securitySettingsConfigMap, err))
 		return
 	}
-	writeJSON(w, rootSettingsResponse(req, cl, want, true))
+	writeJSON(w, rootSettingsResponse(live, cl, want, true))
+}
+
+// A failed save must be distinguishable from the synchronous intent row,
+// including when cancellation or revocation intervened during the audit.
+func (h securitySettingsHandler) failedFlip(ctx context.Context, target string, status int) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := h.writeSecurityAudit(cleanup, target, "security_save_failed", status); err != nil {
+		slog.Warn("security_save_failed audit row not written", "target", target, "err", err)
+	}
 }

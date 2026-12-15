@@ -21,8 +21,9 @@ func currentWorkloadActor(ctx context.Context, rt *access.Runtime, k *kube.Clien
 }
 
 type workloadReadCheck struct {
-	verify    func(scope.WorkloadIdentity, db.Reader) error
-	placement bool
+	verify     func(scope.WorkloadIdentity, db.Reader) error
+	placement  bool
+	rootPolicy bool
 }
 
 // Check other authorization rows in the same read-only snapshot.
@@ -94,6 +95,16 @@ func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client
 	// Either side can have a cluster-wide grant while the other side has a
 	// single namespace. Keep exactly their overlap on the requested workload.
 	user.Perms = map[string]map[string]map[string]struct{}{cl: {}}
+	// Only the local root switch also accepts the original panel config
+	// permissions. Never export those keys to a remote workload or token.
+	if check.rootPolicy && !mcp && cl == scope.DefaultCluster && ns == "*" {
+		user.Perms[cl]["*"] = map[string]struct{}{}
+		for _, key := range []string{"config:read", "config:manage"} {
+			if caller.Can(key, false, "", "") && actor.user.Can(key, false, "", "") {
+				user.Perms[cl]["*"][key] = struct{}{}
+			}
+		}
+	}
 	for _, group := range rbac.Catalog {
 		for _, permission := range group.Permissions {
 			key := permission.Key

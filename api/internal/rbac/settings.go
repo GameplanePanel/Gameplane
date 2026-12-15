@@ -28,7 +28,9 @@ func SectionAllowed(u *auth.User, section, effect string) bool {
 	return view && (can("config:manage") || can("config:"+section+":"+effect))
 }
 
-func canReadRootPolicy(u *auth.User, cluster string) bool {
+// CanReadRootPolicy checks the cluster-wide switch, including the historical
+// local config read. Workload field views are evaluated separately.
+func CanReadRootPolicy(u *auth.User, cluster string) bool {
 	return u.Can("security:rootOverrides:read", true, cluster, "") ||
 		(cluster == scope.DefaultCluster && u.Can("config:read", false, "", ""))
 }
@@ -39,7 +41,7 @@ func CanChangeRootPolicy(u *auth.User, cluster string, enable bool) bool {
 	if enable {
 		action = "security:rootOverrides:enable"
 	}
-	return canReadRootPolicy(u, cluster) && (u.Can(action, true, cluster, "") ||
+	return CanReadRootPolicy(u, cluster) && (u.Can(action, true, cluster, "") ||
 		(cluster == scope.DefaultCluster && u.Can("config:manage", false, "", "")))
 }
 
@@ -49,7 +51,7 @@ func settingsRoute(u *auth.User, r *http.Request) (matched, allowed bool) {
 	method := r.Method
 	if path == "/security-settings" {
 		cluster := scope.RequestedCluster(r)
-		return true, method == "GET" && canReadRootPolicy(u, cluster) || method == "PUT" && (CanChangeRootPolicy(u, cluster, false) || CanChangeRootPolicy(u, cluster, true))
+		return true, method == "GET" && CanReadRootPolicy(u, cluster) || method == "PUT" && (CanChangeRootPolicy(u, cluster, false) || CanChangeRootPolicy(u, cluster, true))
 	}
 	if len(p) < 2 || p[0] != "admin" {
 		return false, false
