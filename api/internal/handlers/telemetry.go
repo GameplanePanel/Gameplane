@@ -16,6 +16,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
 	"github.com/GameplanePanel/gameplane/telemetryschema"
 )
@@ -51,6 +52,7 @@ type TelemetrySettings struct {
 // errExtendedOff is returned when an install-ID reset is asked for while the
 // extended tier is off: there is no ID to reset.
 var errExtendedOff = errors.New("extended telemetry is off: there is no install id to reset")
+var errNoticeNotPending = errors.New("telemetry notice no longer pending")
 
 // MountTelemetry exposes the telemetry status at /admin/telemetry, the install
 // ID reset at /admin/telemetry/install-id and the first-login notice at
@@ -156,7 +158,12 @@ func (h *telemetryHandler) getTelemetry(w http.ResponseWriter, req *http.Request
 	if destSends(dest) {
 		resp.Destination.Host = nullString(dest.Host)
 	}
-	if !auth.UserFromContext(ctx).Can("config:read", false, "", "") {
+	actor := currentSettingsActor(ctx, nil)
+	if !rbac.SectionAllowed(actor, "telemetry", "read") {
+		accountDenied(w, req)
+		return
+	}
+	if !actor.Can("config:read", false, "", "") {
 		// Section readers can inspect consent and delivery health. The full
 		// report includes fleet counts, install identity and game inventory.
 		writeJSON(w, resp)
@@ -178,12 +185,23 @@ func (h *telemetryHandler) getTelemetry(w http.ResponseWriter, req *http.Request
 			httperr.Write(w, req, err)
 			return
 		}
-		resp.Preview = body
+		// Report collection can wait on multiple clusters. Project against
+		// current browser rights before disclosing any of their inventory.
+		actor = currentSettingsActor(ctx, nil)
+		if !rbac.SectionAllowed(actor, "telemetry", "read") {
+			accountDenied(w, req)
+			return
+		}
+		if actor.Can("config:read", false, "", "") {
+			resp.Preview = body
+		} else {
+			resp.InstallID = nil
+		}
 	}
 	writeJSON(w, resp)
 }
 
-// postInstallID serves POST /admin/telemetry/install-id (config:manage). It
+// postInstallID requires telemetry editing and the full config view. It
 // replaces the install ID, keeps the signing secret (so the new ID gets a new
 // key) and the schedule, and returns the new ID. It returns 409 when extended
 // is off or the operator disabled telemetry.
@@ -191,6 +209,9 @@ func (h *telemetryHandler) postInstallID(w http.ResponseWriter, req *http.Reques
 	ctx := req.Context()
 	var id string
 	err := inTx(ctx, h.db, func(tx *sql.Tx) error {
+		if !rbac.CanRotateInstallID(currentSettingsActor(ctx, tx)) {
+			return errSectionCredential
+		}
 		if h.settings.Dest.Kind == telemetry.KindDisabled {
 			return telemetry.ErrOperatorDisabled
 		}
@@ -214,6 +235,8 @@ func (h *telemetryHandler) postInstallID(w http.ResponseWriter, req *http.Reques
 		return db.UpdateTelemetryConsentTx(ctx, tx, st.ConsentSource, id, st.NextDueAt)
 	})
 	switch {
+	case errors.Is(err, errSectionCredential):
+		accountDenied(w, req)
 	case errors.Is(err, telemetry.ErrOperatorDisabled), errors.Is(err, errExtendedOff):
 		httperr.WriteCode(w, req, http.StatusConflict, err)
 	case err != nil:
@@ -235,24 +258,24 @@ type noticeResponse struct {
 	Fields      *noticeFields      `json:"fields,omitempty"`
 }
 
-// pending reports whether the notice is pending for u: u holds config:manage,
+// pending reports whether the notice is pending for u: u can edit telemetry,
 // a destination is in effect, no admin has made a choice yet (consent_source
 // is "default"), and u has not dismissed it.
-func (h *telemetryHandler) pending(ctx context.Context, u *auth.User) (bool, error) {
+func (h *telemetryHandler) pending(ctx context.Context, tx *sql.Tx, u *auth.User) (bool, error) {
 	if !rbac.SectionAllowed(u, "telemetry", "manage") {
 		return false, nil
 	}
 	if h.settings.Dest.Kind == telemetry.KindDisabled || h.settings.Dest.Kind == telemetry.KindNone {
 		return false, nil
 	}
-	st, err := h.db.GetTelemetryState(ctx)
+	st, err := db.GetTelemetryStateTx(ctx, tx)
 	if err != nil {
 		return false, err
 	}
 	if st.ConsentSource != db.TelemetryConsentDefault {
 		return false, nil
 	}
-	acked, err := h.db.HasNoticeAck(ctx, u.ID)
+	acked, err := db.HasNoticeAckIn(ctx, tx, u.ID)
 	if err != nil {
 		return false, err
 	}
@@ -260,9 +283,24 @@ func (h *telemetryHandler) pending(ctx context.Context, u *auth.User) (bool, err
 }
 
 func (h *telemetryHandler) getNotice(w http.ResponseWriter, req *http.Request) {
-	u := auth.UserFromContext(req.Context())
-	pending, err := h.pending(req.Context(), u)
+	ctx := req.Context()
+	tx, err := h.db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
 	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	u := currentSettingsActor(ctx, tx)
+	if !rbac.SectionAllowed(u, "telemetry", "read") {
+		accountDenied(w, req)
+		return
+	}
+	pending, err := h.pending(ctx, tx, u)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -287,7 +325,7 @@ func (h *telemetryHandler) postNotice(w http.ResponseWriter, req *http.Request) 
 	var body struct {
 		Action string `json:"action"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<10)).Decode(&body); err != nil {
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<10) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
@@ -297,23 +335,29 @@ func (h *telemetryHandler) postNotice(w http.ResponseWriter, req *http.Request) 
 		httperr.WriteMessage(w, req, messages.New("server.telemetry.invalid_notice_action", nil))
 		return
 	}
-	pending, err := h.pending(ctx, u)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	if !pending {
-		if body.Action == noticeSeen {
-			w.WriteHeader(http.StatusNoContent) // a no-op, not an error
-			return
+	// Serialize eligibility, acknowledgment and consent with Settings saves.
+	err := inTx(ctx, h.db, func(tx *sql.Tx) error {
+		editor := currentSectionEditor(ctx, tx, "telemetry")
+		if editor == nil {
+			return errSectionCredential
 		}
-		httperr.WriteMessage(w, req, messages.New("server.telemetry.notice_not_pending", nil))
-		return
-	}
-	err = inTx(ctx, h.db, func(tx *sql.Tx) error {
-		return h.apply(ctx, tx, u.ID, body.Action)
+		pending, err := h.pending(ctx, tx, editor)
+		if err != nil {
+			return err
+		}
+		if !pending {
+			if body.Action == noticeSeen {
+				return nil
+			}
+			return errNoticeNotPending
+		}
+		return h.apply(ctx, tx, editor.ID, body.Action)
 	})
 	switch {
+	case errors.Is(err, errSectionCredential):
+		accountDenied(w, req)
+	case errors.Is(err, errNoticeNotPending):
+		httperr.WriteMessage(w, req, messages.New("server.telemetry.notice_not_pending", nil))
 	case errors.Is(err, telemetry.ErrOperatorDisabled):
 		httperr.WriteCode(w, req, http.StatusConflict, err)
 	case err != nil:
@@ -353,7 +397,7 @@ func (h *telemetryHandler) apply(ctx context.Context, tx *sql.Tx, userID int64, 
 // SQLite store has one connection, so work that must commit together has to
 // share the transaction rather than reach for the store.
 func inTx(ctx context.Context, store *db.Store, fn func(tx *sql.Tx) error) error {
-	tx, err := store.DB.BeginTx(ctx, nil)
+	tx, err := store.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}

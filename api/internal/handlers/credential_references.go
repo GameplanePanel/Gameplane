@@ -12,7 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -164,28 +163,23 @@ func writeCredentialError(w http.ResponseWriter, req *http.Request, err error) {
 // settings save discards the receipts, and a subsequent credential write
 // invalidates the version the client must return.
 type credentialReview struct {
+	client   *kube.Client
 	before   string
 	versions map[string]string
 }
 
-func (h *configHandler) credentialStore(ctx context.Context) kube.SecretStore {
-	rt := access.RuntimeFrom(ctx)
-	if rt == nil || rt.Registry == nil || h.credentialsNS == "" {
+func (h *configHandler) credentialStore(review credentialReview) kube.SecretStore {
+	if h.credentialsNS == "" {
 		return nil
 	}
-	client := rt.Registry.Management()
-	if client == nil {
-		return nil
-	}
-	return client.Secrets(h.credentialsNS)
+	return review.client.Secrets(h.credentialsNS)
 }
 
-func (h *configHandler) cleanupReview(ctx context.Context, section string, body []byte) credentialReview {
-	var review credentialReview
-	if !rbac.SectionAllowed(auth.UserFromContext(ctx), section, "removeCredential") {
+func (h *configHandler) cleanupReview(ctx context.Context, section string, body []byte, review credentialReview, editor *auth.User) credentialReview {
+	if !rbac.SectionAllowed(editor, section, "removeCredential") {
 		return review
 	}
-	vault := h.credentialStore(ctx)
+	vault := h.credentialStore(review)
 	if vault == nil {
 		return review
 	}
@@ -208,7 +202,7 @@ func (h *configHandler) cleanupReview(ctx context.Context, section string, body 
 			continue
 		}
 		secret, err := vault.Get(ctx, row.ref, metav1.GetOptions{})
-		if err != nil || secret.Name != row.ref || secret.Namespace != h.credentialsNS ||
+		if err != nil || secret == nil || secret.DeletionTimestamp != nil || secret.Name != row.ref || secret.Namespace != h.credentialsNS ||
 			secret.Labels[features[section]] != "true" || secret.Labels[ManagedByLabel] != managedByValue {
 			continue
 		}

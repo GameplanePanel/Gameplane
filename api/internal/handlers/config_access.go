@@ -10,11 +10,13 @@ import (
 	"io"
 	"maps"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // Always project from a known schema. Older stored documents can contain
@@ -36,6 +38,23 @@ func sectionShape(section string) any {
 	default:
 		return nil
 	}
+}
+
+// Check before reconciling references. A map round-trip loses duplicate
+// fields, which can otherwise silently replace the reviewed value.
+func unambiguousSection(section string, body []byte) bool {
+	var doc map[string]json.RawMessage
+	if !utf8.Valid(body) || !strictjson.Decode(body, &doc) || doc == nil {
+		return false
+	}
+	if section == "telemetry" {
+		for _, value := range doc {
+			if string(value) == "null" {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func checkSectionShape(section string, body []byte) error {
@@ -112,7 +131,11 @@ func credentialFieldsValid(section string, row map[string]json.RawMessage) bool 
 	}
 	for key := range row {
 		switch key {
-		case "configRef", "credentialReferenceConfigured", "credentialReferenceManaged":
+		case "configRef":
+			if string(row[key]) == "null" {
+				return false
+			}
+		case "credentialReferenceConfigured", "credentialReferenceManaged":
 			continue
 		case "provider":
 			if section != "modRegistries" {
@@ -207,12 +230,16 @@ func reconcileSectionCredentials(u *auth.User, section string, old, body []byte)
 	return json.Marshal(doc)
 }
 
-func (h *configHandler) saveCredentialSection(ctx context.Context, u *auth.User, section string, body []byte, review *credentialReview) (json.RawMessage, error) {
+func (h *configHandler) saveCredentialSection(ctx context.Context, section string, body []byte, review *credentialReview) (json.RawMessage, error) {
 	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	u := currentSectionEditor(ctx, tx, section)
+	if u == nil || !currentCredentialTarget(ctx, review.client) {
+		return nil, errSectionCredential
+	}
 	var old []byte
 	err = tx.QueryRowContext(ctx, "SELECT value FROM config WHERE key=?", section).Scan(&old)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -240,5 +267,12 @@ func (h *configHandler) saveCredentialSection(ctx context.Context, u *auth.User,
 	if err != nil {
 		return nil, err
 	}
-	return canon, tx.Commit()
+	projected, err := sectionProjection(u, section, canon)
+	if err != nil {
+		return nil, err
+	}
+	if !currentCredentialTarget(ctx, review.client) {
+		return nil, errSectionCredential
+	}
+	return projected, tx.Commit()
 }

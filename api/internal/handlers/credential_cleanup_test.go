@@ -20,7 +20,20 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
 )
 
-func credentialRuntimeFixture(store *db.Store, home *kube.Client) func(http.Handler) http.Handler {
+func credentialRuntimeFixture(t *testing.T, store *db.Store, home *kube.Client) func(http.Handler) http.Handler {
+	t.Helper()
+	admin := &auth.User{ID: seedUser(t, store, "vault-admin", "admin", "")}
+	bindAccountActor(t, store, admin, "admin")
+	if admin.ID != auth.UserFromContext(settingsAdminContext(t.Context())).ID {
+		t.Fatal("credential fixture and request actor differ")
+	}
+	seedRole(t, store, "vault-operator", "config:modRegistries:read", "config:modRegistries:manage",
+		"config:modRegistries:replaceCredential", "config:modRegistries:removeCredential", "config:auth:read", "config:manage")
+	operator := &auth.User{ID: seedUser(t, store, "vault-operator", "vault-operator", "")}
+	bindAccountActor(t, store, operator, "vault-operator")
+	if operator.ID != testOperatorUser().ID {
+		t.Fatal("credential fixture and request operator differ")
+	}
 	reg := kube.NewRegistry("local")
 	reg.SetManagement(home)
 	rt := &access.Runtime{Registry: reg, Store: store}
@@ -43,7 +56,7 @@ func newCredentialFixture(t *testing.T) credentialFixture {
 	t.Helper()
 	store, home, _, _ := standaloneHandlerStore(t)
 	r := chi.NewRouter()
-	r.Use(credentialRuntimeFixture(store, home))
+	r.Use(credentialRuntimeFixture(t, store, home))
 	MountConfigWithTelemetry(r, store, nil, false, "", nil, TelemetrySettings{}, credentialTestNS)
 	MountNotifications(r, notify.New(store, home, credentialTestNS), home, credentialTestNS)
 	MountRegistrySecrets(r, home, credentialTestNS)

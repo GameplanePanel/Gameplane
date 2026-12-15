@@ -84,7 +84,6 @@ type configHandler struct {
 }
 
 func (h *configHandler) getAll(w http.ResponseWriter, req *http.Request) {
-	u := auth.UserFromContext(req.Context())
 	rows, err := h.db.DB.QueryContext(req.Context(),
 		`SELECT key, value FROM config`)
 	if err != nil {
@@ -93,7 +92,7 @@ func (h *configHandler) getAll(w http.ResponseWriter, req *http.Request) {
 	}
 	defer func() { _ = rows.Close() }()
 
-	out := map[string]json.RawMessage{}
+	stored := map[string]json.RawMessage{}
 	for rows.Next() {
 		var key, value string
 		if err := rows.Scan(&key, &value); err != nil {
@@ -103,18 +102,36 @@ func (h *configHandler) getAll(w http.ResponseWriter, req *http.Request) {
 		// Skip rows for sections we no longer recognize; the table
 		// allows arbitrary keys at the schema level but the API
 		// surface only ever exposes the validated set.
-		if _, ok := h.validators[key]; !ok || !rbac.SectionAllowed(u, key, "read") {
+		if _, ok := h.validators[key]; ok {
+			stored[key] = json.RawMessage(value)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	// Exhaust rows before opening another snapshot on the SQLite connection.
+	u := currentSettingsActor(req.Context(), nil)
+	out := map[string]json.RawMessage{}
+	visible := false
+	for key := range h.validators {
+		if !rbac.SectionAllowed(u, key, "read") {
 			continue
 		}
-		projected, err := sectionProjection(u, key, json.RawMessage(value))
+		visible = true
+		value, ok := stored[key]
+		if !ok {
+			continue
+		}
+		projected, err := sectionProjection(u, key, value)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
 		out[key] = projected
 	}
-	if err := rows.Err(); err != nil {
-		httperr.Write(w, req, err)
+	if !visible {
+		accountDenied(w, req)
 		return
 	}
 
@@ -140,6 +157,7 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 		accountDenied(w, req)
 		return
 	}
+	review := credentialReview{client: managementClient(req.Context())}
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
 		httperr.WriteMessage(w, req, messages.New("server.config.read_body", nil))
@@ -149,10 +167,20 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.empty_body", nil))
 		return
 	}
-	var review credentialReview
+	if !unambiguousSection(section, body) {
+		httperr.WriteCode(w, req, http.StatusUnprocessableEntity, errors.New("expected one unambiguous settings object"))
+		return
+	}
+	if section == "notifications" || section == "modRegistries" || section == "auth" {
+		u = currentSectionEditor(req.Context(), nil, section)
+		if u == nil || !currentCredentialTarget(req.Context(), review.client) {
+			accountDenied(w, req)
+			return
+		}
+	}
 	if section == "notifications" || section == "modRegistries" {
-		review = h.cleanupReview(req.Context(), section, body)
-		canon, err := h.saveCredentialSection(req.Context(), u, section, body, &review)
+		review = h.cleanupReview(req.Context(), section, body, review, u)
+		value, err := h.saveCredentialSection(req.Context(), section, body, &review)
 		var m *httperr.Message
 		var invalid invalidSection
 		switch {
@@ -165,11 +193,6 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 		case err != nil:
 			httperr.Write(w, req, err)
 		default:
-			value, err := sectionProjection(u, section, canon)
-			if err != nil {
-				httperr.Write(w, req, err)
-				return
-			}
 			review.response(w, section, value)
 		}
 		return
@@ -196,8 +219,12 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 	if section == "auth" {
 		auditEvents = h.detectAuthAuditEvents(req.Context(), canon)
-		review = h.cleanupReview(req.Context(), section, canon)
+		review = h.cleanupReview(req.Context(), section, canon, review, u)
 		if err := h.saveAuth(req.Context(), canon, &review); err != nil {
+			if errors.Is(err, errSectionCredential) {
+				accountDenied(w, req)
+				return
+			}
 			if errors.Is(err, db.ErrLastPrimaryAdmin) || errors.Is(err, db.ErrLastUsableManager) || errors.Is(err, errAuthRecipient) {
 				httperr.WriteCode(w, req, http.StatusConflict, err)
 				return
@@ -210,26 +237,15 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, err)
 			return
 		}
-	} else if section == "telemetry" {
-		// The telemetry section's post-save hook runs in the same
-		// transaction as the config write (see saveTelemetry).
-		if err := h.saveTelemetry(req.Context(), canon); err != nil {
-			if errors.Is(err, telemetry.ErrOperatorDisabled) {
-				httperr.WriteCode(w, req, http.StatusConflict, err)
-				return
-			}
+	} else if err := h.saveSettings(req.Context(), section, canon); err != nil {
+		switch {
+		case errors.Is(err, errSectionCredential):
+			accountDenied(w, req)
+		case errors.Is(err, telemetry.ErrOperatorDisabled):
+			httperr.WriteCode(w, req, http.StatusConflict, err)
+		default:
 			httperr.Write(w, req, err)
-			return
 		}
-	} else if _, err := h.db.DB.ExecContext(req.Context(),
-		`INSERT INTO config(key, value, updated_at)
-		 VALUES (?, ?, ?)
-		 ON CONFLICT(key) DO UPDATE SET
-		     value      = excluded.value,
-		     updated_at = excluded.updated_at`,
-		section, string(canon), db.NowTimestamp(),
-	); err != nil {
-		httperr.Write(w, req, err)
 		return
 	}
 
@@ -237,23 +253,30 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 	for _, evt := range auditEvents {
 		reason := fmt.Sprintf("oidc role mapping override set: role=%s groups=%s", evt.role, evt.groups)
 		// The configuration is committed. WriteSync reports any missing audit row.
-		_ = h.auditor.WriteSync(req.Context(), http.MethodPut, "/admin/config/auth", evt.role, reason, http.StatusOK)
+		if h.auditor != nil {
+			_ = h.auditor.WriteSync(req.Context(), http.MethodPut, "/admin/config/auth", evt.role, reason, http.StatusOK)
+		}
 	}
 
 	review.response(w, section, canon)
 }
 
-// saveTelemetry persists the validated telemetry section through
-// telemetry.ApplyConsent, so one transaction writes the config row, sets
-// consent_source to "admin", creates or clears the install ID and opens or
-// closes the report schedule. It returns telemetry.ErrOperatorDisabled when
-// the operator disabled telemetry at install time.
-func (h *configHandler) saveTelemetry(ctx context.Context, canon json.RawMessage) error {
-	var c telemetryCfg
-	if err := json.Unmarshal(canon, &c); err != nil {
-		return fmt.Errorf("decode telemetry config: %w", err)
-	}
+// General, language and consent writes share the live editor check.
+// ApplyConsent also updates the install ID and schedule in this transaction.
+func (h *configHandler) saveSettings(ctx context.Context, section string, canon json.RawMessage) error {
 	return inTx(ctx, h.db, func(tx *sql.Tx) error {
+		if currentSectionEditor(ctx, tx, section) == nil {
+			return errSectionCredential
+		}
+		if section != "telemetry" {
+			_, err := tx.ExecContext(ctx, `INSERT INTO config(key,value,updated_at) VALUES(?,?,?)
+				ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, section, string(canon), db.NowTimestamp())
+			return err
+		}
+		var c telemetryCfg
+		if err := json.Unmarshal(canon, &c); err != nil {
+			return fmt.Errorf("decode telemetry config: %w", err)
+		}
 		return telemetry.ApplyConsent(ctx, tx, h.telemetry.Dest, h.telemetry.Interval,
 			c.SendMetrics, c.Extended, db.TelemetryConsentAdmin)
 	})
@@ -282,6 +305,10 @@ func (h *configHandler) resetRoleMapping(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
+	if currentSectionEditor(req.Context(), tx, "auth") == nil {
+		accountDenied(w, req)
+		return
+	}
 	var authJSON string
 	err = tx.QueryRowContext(req.Context(),
 		`SELECT value FROM config WHERE key = 'auth'`).Scan(&authJSON)
@@ -360,7 +387,7 @@ func (h *configHandler) resetRoleMapping(w http.ResponseWriter, req *http.Reques
 		httperr.Write(w, req, err)
 		return
 	}
-	if hadOverride {
+	if hadOverride && h.auditor != nil {
 		reason := fmt.Sprintf("oidc role mapping override reset: role=%s", roleParam)
 		// The configuration is committed. WriteSync reports any missing audit row.
 		_ = h.auditor.WriteSync(req.Context(), http.MethodDelete, "/admin/config/auth/role-mappings/"+roleParam, roleParam, reason, http.StatusOK)
@@ -488,7 +515,7 @@ func formatGroupsForAudit(groups *[]string) string {
 // an SSO rule" check (roles.go del). A role deleted between the check and the
 // write would otherwise leave a saved rule that refuses its users at sign-in.
 func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage, review *credentialReview) error {
-	staged, err := h.stagedAuthCredentials(ctx, canon)
+	staged, err := h.stagedAuthCredentials(ctx, canon, *review)
 	if err != nil {
 		return err
 	}
@@ -497,6 +524,9 @@ func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage, rev
 		return fmt.Errorf("begin auth config save: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if currentSectionEditor(ctx, tx, "auth") == nil || !currentCredentialTarget(ctx, review.client) {
+		return errSectionCredential
+	}
 	// Role names are open-ended (any role, OD-7), so whether each rule and
 	// fallback names an existing role is checked against the database here,
 	// after the pure validator (research R-5).
@@ -527,6 +557,9 @@ func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage, rev
 	}
 	if err := h.db.PreserveManagement(ctx, tx, before); err != nil {
 		return err
+	}
+	if !currentCredentialTarget(ctx, review.client) {
+		return errSectionCredential
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit auth config: %w", err)

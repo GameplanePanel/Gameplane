@@ -46,16 +46,19 @@ func (c credentialEndpoint) feature() string {
 func (c credentialEndpoint) verifyReference(req *http.Request, unused bool, data map[string]string) error {
 	ctx := req.Context()
 	key := credentialName(c.section, c.key)
-	u := auth.UserFromContext(ctx)
+	u := currentSettingsActor(ctx, nil)
 	action := "replaceCredential"
 	if req.Method == http.MethodDelete {
 		action = "removeCredential"
 	}
-	if !rbac.SectionAllowed(u, c.section, action) {
+	if !rbac.SectionAllowed(u, c.section, action) || !currentCredentialTarget(ctx, c.k) {
 		return errSectionCredential
 	}
 	editor := rbac.SectionAllowed(u, c.section, "manage")
 	if c.section == "notifications" {
+		if c.notifier == nil {
+			return errSectionCredential
+		}
 		ok, err := c.notifier.CanManageSinkSecret(ctx, c.key, key, c.sinkKind, editor, unused)
 		if err != nil {
 			return err
@@ -147,6 +150,9 @@ func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, dat
 		err := c.verifyReference(req, conditions.unreferenced, data)
 		if errors.Is(err, errCredentialReference) && conditions.unreferenced {
 			return errCredentialPrecondition
+		}
+		if err == nil && !currentCredentialTarget(req.Context(), c.k) {
+			return errSectionCredential
 		}
 		return err
 	}

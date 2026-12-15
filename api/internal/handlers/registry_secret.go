@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
@@ -132,8 +134,9 @@ func curseforgeShareState(ctx context.Context, k *kube.Client, ns string) (share
 	if store == nil || ns == "" {
 		return false, false
 	}
-	sec, err := store.Get(ctx, registry.DefaultKeySecretName("curseforge"), metav1.GetOptions{})
-	if err != nil || sec.DeletionTimestamp != nil || sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
+	name := registry.DefaultKeySecretName("curseforge")
+	sec, err := store.Get(ctx, name, metav1.GetOptions{})
+	if err != nil || sec == nil || sec.Name != name || sec.Namespace != ns || sec.DeletionTimestamp != nil || sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
 		return false, false
 	}
 	return sec.Annotations[curseforgeShareAnnotation] == "true", true
@@ -141,6 +144,10 @@ func curseforgeShareState(ctx context.Context, k *kube.Client, ns string) (share
 
 func (h registrySecretHandler) getShare(w http.ResponseWriter, req *http.Request) {
 	share, managed := curseforgeShareState(req.Context(), h.k, h.ns)
+	if !currentCredentialTarget(req.Context(), h.k) || !rbac.CanReadRegistryShare(currentSettingsActor(req.Context(), nil)) {
+		accountDenied(w, req)
+		return
+	}
 	writeJSON(w, shareView{Share: share, ManagedKey: managed, KeySource: h.keySourceFor(managed)})
 }
 
@@ -156,14 +163,35 @@ func (h registrySecretHandler) putShare(w http.ResponseWriter, req *http.Request
 	store := h.k.Secrets(h.ns)
 	name := registry.DefaultKeySecretName("curseforge")
 	ctx := req.Context()
+	authorized := func() bool {
+		return currentCredentialTarget(ctx, h.k) && currentSectionEditor(ctx, nil, registry.ConfigSectionModRegistries) != nil
+	}
+	if store == nil || h.ns == "" || !authorized() {
+		accountDenied(w, req)
+		return
+	}
+	var attempted bool
+	var originalUID string
+	var originalKey [sha256.Size]byte
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		sec, err := store.Get(ctx, name, metav1.GetOptions{})
+		if !authorized() {
+			return errSectionCredential
+		}
 		if err != nil {
 			return err
 		}
-		if sec.DeletionTimestamp != nil || sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
+		if sec == nil || sec.Name != name || sec.Namespace != h.ns || sec.DeletionTimestamp != nil || sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
 			return errNoManagedKey
 		}
+		// Retry only metadata conflicts on the same credential. Sharing a
+		// replacement or rotated key needs a new, explicit request.
+		key := sha256.Sum256(sec.Data["apiKey"])
+		if attempted && (originalUID == "" || string(sec.UID) != originalUID || key != originalKey) {
+			return errCredentialReference
+		}
+		attempted, originalUID, originalKey = true, string(sec.UID), key
+		sec = sec.DeepCopy()
 		if want {
 			// Sharing is a provider policy edit with its own route permission.
 			// Allow disabling stale sharing after a reference change, but never

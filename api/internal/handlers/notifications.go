@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/netguard"
 )
@@ -34,8 +36,19 @@ func MountNotifications(r chi.Router, n *notify.Notifier, k *kube.Client, contro
 	h := notificationsHandler{k: k, ns: controlNS, notifier: n}
 	r.With(auth.NotifyTestLimiter.Middleware).
 		Post("/admin/notifications/sinks/{name}/test", func(w http.ResponseWriter, req *http.Request) {
-			err := n.DeliverTest(req.Context(), chi.URLParam(req, "name"))
+			authorize := func(ctx context.Context) error {
+				if !currentCredentialTarget(ctx, k) || !rbac.SectionAllowed(currentSettingsActor(ctx, nil), "notifications", "test") {
+					return errSectionCredential
+				}
+				return nil
+			}
+			err := authorize(req.Context())
+			if err == nil {
+				err = n.DeliverTestWhen(req.Context(), chi.URLParam(req, "name"), authorize)
+			}
 			switch {
+			case errors.Is(err, errSectionCredential):
+				accountDenied(w, req)
 			case err == nil:
 				writeJSON(w, map[string]any{"delivered": true})
 			case errors.Is(err, notify.ErrUnknownSink):

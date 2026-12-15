@@ -62,18 +62,22 @@ func upsertSecret(ctx context.Context, k *kube.Client, ns, name, featureLabel st
 		Type:       corev1.SecretTypeOpaque,
 		StringData: data,
 	}
-	created, err := k.Secrets(ns).Create(ctx, desired, metav1.CreateOptions{})
+	vault := k.Secrets(ns)
+	if vault == nil || ns == "" {
+		return nil, errNotManagedSecret
+	}
+	created, err := vault.Create(ctx, desired, metav1.CreateOptions{})
 	if !apierrors.IsAlreadyExists(err) {
 		return created, err
 	}
 	if opts.createOnly {
 		return nil, errCredentialPrecondition
 	}
-	existing, err := k.Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+	existing, err := vault.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
-	if existing.Labels[featureLabel] != "true" || existing.DeletionTimestamp != nil {
+	if existing == nil || existing.Name != name || existing.Namespace != ns || existing.Labels[featureLabel] != "true" || existing.DeletionTimestamp != nil {
 		return nil, errNotManagedSecret
 	}
 	if opts.prepare != nil {
@@ -94,7 +98,7 @@ func upsertSecret(ctx context.Context, k *kube.Client, ns, name, featureLabel st
 	for key, value := range data {
 		existing.StringData[key] = value
 	}
-	return k.Secrets(ns).Update(ctx, existing, metav1.UpdateOptions{})
+	return vault.Update(ctx, existing, metav1.UpdateOptions{})
 }
 
 // deleteManagedSecret deletes ns/name only when it carries BOTH the
@@ -107,11 +111,16 @@ func deleteManagedSecret(ctx context.Context, k *kube.Client, ns, name, featureL
 // Check mutable references again after the Secret lookup. UID and resource
 // version preconditions protect the Secret itself through the deletion.
 func deleteManagedSecretIf(ctx context.Context, k *kube.Client, ns, name, featureLabel string, check func(*corev1.Secret) error) error {
-	existing, err := k.Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+	vault := k.Secrets(ns)
+	if vault == nil || ns == "" {
+		return errNotManagedSecret
+	}
+	existing, err := vault.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
-	if existing.Labels[featureLabel] != "true" || existing.Labels[ManagedByLabel] != managedByValue {
+	if existing == nil || existing.Name != name || existing.Namespace != ns || existing.DeletionTimestamp != nil ||
+		existing.Labels[featureLabel] != "true" || existing.Labels[ManagedByLabel] != managedByValue {
 		return apierrors.NewNotFound(corev1.Resource("secrets"), name)
 	}
 	if check != nil {
@@ -119,5 +128,5 @@ func deleteManagedSecretIf(ctx context.Context, k *kube.Client, ns, name, featur
 			return err
 		}
 	}
-	return k.Secrets(ns).Delete(ctx, name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(existing)})
+	return vault.Delete(ctx, name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(existing)})
 }

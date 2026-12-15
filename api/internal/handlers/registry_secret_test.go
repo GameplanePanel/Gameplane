@@ -23,7 +23,7 @@ func registrySecretRouter(t *testing.T, secrets ...runtime.Object) (chi.Router, 
 	t.Helper()
 	r := chi.NewRouter()
 	k := &kube.Client{Typed: kubefake.NewClientset(secrets...)}
-	r.Use(settingsAdminFixture, credentialRuntimeFixture(newTestStore(t), k))
+	r.Use(settingsAdminFixture, credentialRuntimeFixture(t, newTestStore(t), k))
 	MountRegistrySecrets(r, k, notifNS)
 	return r, k
 }

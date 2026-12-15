@@ -92,12 +92,12 @@ func (b authBindings) remember(p authProvider) {
 // A newly referenced panel credential must agree with the issuer selected
 // during Add. Existing untracked orphans require a deliberate replacement.
 // Manual, feature-labelled GitOps Secrets retain their external lifecycle.
-func (h *configHandler) stagedAuthCredentials(ctx context.Context, canon []byte) (map[string]string, error) {
+func (h *configHandler) stagedAuthCredentials(ctx context.Context, canon []byte, review credentialReview) (map[string]string, error) {
 	staged := map[string]string{}
 	if h.credentialsNS == "" {
 		return staged, nil
 	}
-	vault := h.credentialStore(ctx)
+	vault := h.credentialStore(review)
 	if vault == nil {
 		return nil, errAuthRecipient
 	}
@@ -121,7 +121,7 @@ func (h *configHandler) stagedAuthCredentials(ctx context.Context, canon []byte)
 		if apierrors.IsNotFound(err) {
 			continue
 		}
-		if err != nil || sec.Name != row.ref || sec.Namespace != h.credentialsNS || sec.DeletionTimestamp != nil || sec.Labels[auth.ProviderSecretLabel] != "true" {
+		if err != nil || sec == nil || sec.Name != row.ref || sec.Namespace != h.credentialsNS || sec.DeletionTimestamp != nil || sec.Labels[auth.ProviderSecretLabel] != "true" {
 			return nil, errAuthRecipient
 		}
 		if recipient, supplied := secretField(sec, auth.ProviderRecipientKey); supplied {

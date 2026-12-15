@@ -45,6 +45,7 @@ func notifSinkSecret(name, url string) *corev1.Secret {
 
 func notifTestRouter(store *db.Store, secrets ...runtime.Object) chi.Router {
 	r := chi.NewRouter()
+	r.Use(settingsAdminFixture)
 	k := &kube.Client{Typed: kubefake.NewClientset(secrets...)}
 	MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
 	return r
@@ -68,6 +69,19 @@ func TestNotificationTestSendUnknownSink(t *testing.T) {
 	rr := doNotifTest(t, notifTestRouter(store), "nope", "10.10.0.1")
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestNotificationTestSendRefusesUnavailableCredentialStore(t *testing.T) {
+	store := newTestStore(t)
+	seedNotifSinks(t, store, `{"sinks":[{"name":"ops","kind":"webhook","configRef":"ops-vault"}]}`)
+	k := &kube.Client{}
+	router := chi.NewRouter()
+	router.Use(settingsAdminFixture)
+	MountNotifications(router, notify.New(store, k, notifNS), k, notifNS)
+	rr := doNotifTest(t, router, "ops", "10.10.30.1")
+	if rr.Code != http.StatusBadGateway || strings.Contains(rr.Body.String(), "ops-vault") {
+		t.Fatalf("missing Secret store = %d %s", rr.Code, rr.Body)
 	}
 }
 

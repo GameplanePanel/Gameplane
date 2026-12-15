@@ -28,6 +28,16 @@ func SectionAllowed(u *auth.User, section, effect string) bool {
 	return view && (can("config:manage") || can("config:"+section+":"+effect))
 }
 
+// CanRotateInstallID requires the same view as the ID returned by the reset.
+func CanRotateInstallID(u *auth.User) bool {
+	return u.Can("config:read", false, "", "") && SectionAllowed(u, "telemetry", "manage")
+}
+
+// CanReadRegistryShare preserves the historical redacted GET for config:manage.
+func CanReadRegistryShare(u *auth.User) bool {
+	return u.Can("config:manage", false, "", "") || u.Can("config:modRegistries:read", false, "", "")
+}
+
 // CanReadRootPolicy checks the cluster-wide switch, including the historical
 // local config read. Workload field views are evaluated separately.
 func CanReadRootPolicy(u *auth.User, cluster string) bool {
@@ -79,7 +89,10 @@ func settingsRoute(u *auth.User, r *http.Request) (matched, allowed bool) {
 		if method == "GET" && (len(p) == 2 || len(p) == 3 && p[2] == "notice") {
 			return true, SectionAllowed(u, "telemetry", "read")
 		}
-		if method == "POST" && len(p) == 3 && (p[2] == "install-id" || p[2] == "notice") {
+		if method == "POST" && len(p) == 3 && p[2] == "install-id" {
+			return true, CanRotateInstallID(u)
+		}
+		if method == "POST" && len(p) == 3 && p[2] == "notice" {
 			return true, SectionAllowed(u, "telemetry", "manage")
 		}
 	case "notifications":
@@ -97,8 +110,7 @@ func settingsRoute(u *auth.User, r *http.Request) (matched, allowed bool) {
 		}
 		if path == "/admin/registries/curseforge/share" {
 			if method == "GET" {
-				// This specific redacted GET historically belonged to config:manage.
-				return true, u.Can("config:manage", false, "", "") || u.Can("config:modRegistries:read", false, "", "")
+				return true, CanReadRegistryShare(u)
 			}
 			if method == "PUT" {
 				return true, SectionAllowed(u, "modRegistries", "manage")

@@ -89,11 +89,15 @@ func sinkMatches(s Sink, t EventType) bool {
 // sinkSecret fetches the sink's credential Secret from the credentials
 // namespace, refusing any Secret not labelled SinkSecretLabel=true.
 func (n *Notifier) sinkSecret(ctx context.Context, name string) (map[string][]byte, error) {
-	sec, err := n.k.Secrets(n.controlNS).Get(ctx, name, metav1.GetOptions{})
+	vault := n.k.Secrets(n.controlNS)
+	if vault == nil || n.controlNS == "" {
+		return nil, fmt.Errorf("notification credential store is unavailable")
+	}
+	sec, err := vault.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("get sink secret %s/%s: %w", n.controlNS, name, err)
 	}
-	if sec.Labels[SinkSecretLabel] != "true" {
+	if sec == nil || sec.Name != name || sec.Namespace != n.controlNS || sec.DeletionTimestamp != nil || sec.Labels[SinkSecretLabel] != "true" {
 		return nil, fmt.Errorf("secret %s/%s is not labelled %s=true", n.controlNS, name, SinkSecretLabel)
 	}
 	return sec.Data, nil

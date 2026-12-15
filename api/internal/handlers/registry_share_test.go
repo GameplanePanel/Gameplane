@@ -3,13 +3,17 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
@@ -24,7 +28,7 @@ func shareRouter(t *testing.T, secret *corev1.Secret) (http.Handler, *kube.Clien
 		}
 	}
 	r := chi.NewRouter()
-	r.Use(settingsAdminFixture, credentialRuntimeFixture(newTestStore(t), k))
+	r.Use(settingsAdminFixture, credentialRuntimeFixture(t, newTestStore(t), k))
 	MountRegistryShare(r, k, "gameplane-system")
 	return r, k
 }
@@ -72,5 +76,44 @@ func TestShare_NeedsManagedKey(t *testing.T) {
 	}
 	if rr := do(t, r, http.MethodPut, "/admin/registries/curseforge/share", "not an object"); rr.Code != http.StatusBadRequest {
 		t.Errorf("bad body = %d, want 400", rr.Code)
+	}
+}
+
+func TestSharingDoesNotRetryOnAnotherCredential(t *testing.T) {
+	for _, change := range []string{"same", "uid", "key"} {
+		t.Run(change, func(t *testing.T) {
+			sec := managedKeySecret()
+			sec.UID = "original"
+			r, k := shareRouter(t, sec)
+			client := k.Typed.(*k8sfake.Clientset)
+			attempts := 0
+			client.PrependReactor("get", "secrets", func(ktesting.Action) (bool, runtime.Object, error) {
+				current := sec.DeepCopy()
+				if attempts > 0 {
+					switch change {
+					case "uid":
+						current.UID = "replacement"
+					case "key":
+						current.Data["apiKey"] = []byte("rotated")
+					}
+				}
+				return true, current, nil
+			})
+			client.PrependReactor("update", "secrets", func(ktesting.Action) (bool, runtime.Object, error) {
+				attempts++
+				if attempts == 1 {
+					return true, nil, apierrors.NewConflict(corev1.Resource("secrets"), sec.Name, errors.New("concurrent update"))
+				}
+				return true, sec, nil
+			})
+			rr := do(t, r, "PUT", "/admin/registries/curseforge/share", map[string]bool{"share": true})
+			want, updates := 409, 1
+			if change == "same" {
+				want, updates = 200, 2
+			}
+			if rr.Code != want || attempts != updates {
+				t.Fatalf("response %d, updates %d, want %d and %d", rr.Code, attempts, want, updates)
+			}
+		})
 	}
 }
