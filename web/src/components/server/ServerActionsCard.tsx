@@ -97,7 +97,7 @@ function actionIcon(name?: string): LucideIcon {
   return (name && iconMap[name]) || Zap;
 }
 
-type RunStatus = { kind: "ok" | "err"; text: string; type?: "output" | "sent" };
+type RunStatus = { action: ServerActionDecl; kind: "ok" | "err"; text: string; type?: "output" | "sent" };
 
 // ServerActionsCard renders the module-declared operator actions
 // (spec.capabilities.actions) as buttons. Actions with parameters or a
@@ -131,7 +131,6 @@ export function ServerActionsCard({
   const { Servers } = resourceClient;
   const qc = useQueryClient();
   const access = useResourceAccess();
-  const canRun = access?.canControl === true;
   const [active, setActive] = useState<ServerActionDecl | null>(null);
   const [status, setStatus] = useState<RunStatus | null>(null);
 
@@ -147,9 +146,9 @@ export function ServerActionsCard({
   const needsModeration = candidates.some(a => a.moderation) && !!resourceTarget.uid &&
     (!gs || gs.status?.phase === "Running");
   const { verified, current } = useModerationCapabilities(resourceTarget, needsModeration);
-  const actionDecisions = useServerActionDecisions(resourceTarget, Object.fromEntries(candidates.map((action) => [
-    action.id, {...httpAction("actions.run", "POST /servers/{name}/actions/run"), selector:{actionId:action.id}},
-  ])));
+  const actionDecisions = useServerActionDecisions(resourceTarget, candidates.map(action => ({
+    [action.id]: {...httpAction("actions.run", "POST /servers/{name}/actions/run"), selector:{actionId:action.id}},
+  })));
   const mayRun = (id: string) => actionDecisions(id);
   const actions = candidates.filter(action => mayRun(action.id) &&
     (!action.moderation || verified?.[action.moderation] === true));
@@ -167,8 +166,9 @@ export function ServerActionsCard({
   const metrics = useQuery({
     queryKey: resourceKey(resourceTarget, "server-status", name, ns, access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.status(name, ns),
-    enabled: wantsStatus && hasRcon && hasServerAction(access, "metrics.view", true),
+    enabled: wantsStatus && hasRcon && hasServerAction(access, "metrics.view"),
     staleTime: 10_000,
+    gcTime: 0,
     retry: false,
   });
 
@@ -182,6 +182,7 @@ export function ServerActionsCard({
     unknown,
     { action: ServerActionDecl; params?: Record<string, string> }
   >({
+    gcTime: 0,
     mutationFn: (vars) => Servers.runAction(name, { id: vars.action.id, params: vars.params }, ns),
     onSuccess: (resp, vars) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
@@ -193,9 +194,10 @@ export function ServerActionsCard({
       // stdin action truly returns nothing because the output goes to the
       // Console stream.
       if (resolveTransport(vars.action, hasRcon) === "stdin") {
-        setStatus({ kind: "ok", type: "sent", text: intl.formatMessage({ id: "web.components.server.server_actions_card.action_sent", defaultMessage: "{name} sent", description: "Server actions card: status line after a fire-and-forget action is sent; {name} is the action name" }, { name: vars.action.displayName }) });
+        setStatus({ action:vars.action, kind: "ok", type: "sent", text: intl.formatMessage({ id: "web.components.server.server_actions_card.action_sent", defaultMessage: "{name} sent", description: "Server actions card: status line after a fire-and-forget action is sent; {name} is the action name" }, { name: vars.action.displayName }) });
       } else {
         setStatus({
+          action:vars.action,
           kind: "ok",
           type: "output",
           text: !vars.action.moderation && resp.raw ? truncate(resp.raw, 200) : intl.formatMessage({ id: "web.components.server.server_actions_card.action_ran", defaultMessage: "{name} ran", description: "Server actions card: status line after an action returns no output; {name} is the action name" }, { name: vars.action.displayName }),
@@ -203,13 +205,15 @@ export function ServerActionsCard({
       }
       return qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "server-status", name) });
     },
-    onError: (err) => {
+    onError: (err,vars) => {
       setActive(null);
-      setStatus({ kind: "err", text: errMsg(err, intl) });
+      setStatus({ action:vars.action, kind: "err", text: errMsg(err, intl) });
     },
   });
 
-  const selected = active && actions.find(a => a.id === active.id && JSON.stringify(a) === JSON.stringify(active));
+  const currentAction = (action:ServerActionDecl) => actions.find(a => a.id === action.id && JSON.stringify(a) === JSON.stringify(action));
+  if (status && !currentAction(status.action)) setStatus(null);
+  const selected = active && currentAction(active);
   if (active && (!selected || !mayRun(active.id) || !transportReady(active))) setActive(null);
 
   if (declared.length > 0 && actions.length === 0) return null;
@@ -222,8 +226,8 @@ export function ServerActionsCard({
     const running = phase === "Running";
     const canStop = running || asleep || phase === "Starting" || phase === "Pending";
     const canStart = (phase === "Stopped" || phase === "Suspended" || phase === "Failed") && !asleep;
-    const show = (verb: string) => hasServerAction(access, "power." + verb, true);
-    const openConsole = onOpenConsole && hasServerAction(access, "console.send", true);
+    const show = (verb: string) => hasServerAction(access, "power." + verb);
+    const openConsole = onOpenConsole && hasServerAction(access, "console.send");
     if (!show("restart") && !show("stop") && !(asleep && show("wake")) && !(canStart && show("start")) && !openConsole) return null;
     return (
       <Card className="border border-border bg-card p-0">
@@ -240,20 +244,20 @@ export function ServerActionsCard({
             icon={RotateCw}
             label={intl.formatMessage({ id: "web.components.server.server_actions_card.restart", defaultMessage: "Restart", description: "Server actions card: button that restarts the server; keep it short" })}
             onClick={() => lifecycle.mutate("restart")}
-            disabled={!hasServerAction(access, "power.restart", canRun) || !running || lifecycle.isPending}
+            disabled={!hasServerAction(access, "power.restart") || !running || lifecycle.isPending}
           />}
           {show("stop") && <LifecycleButton
             icon={Square}
             label={intl.formatMessage({ id: "web.components.server.server_actions_card.stop", defaultMessage: "Stop", description: "Server actions card: button that stops the running server; keep it short" })}
             onClick={() => lifecycle.mutate("stop")}
-            disabled={!hasServerAction(access, "power.stop", canRun) || !canStop || lifecycle.isPending}
+            disabled={!hasServerAction(access, "power.stop") || !canStop || lifecycle.isPending}
           />}
           {asleep && show("wake") && (
             <LifecycleButton
               icon={Sunrise}
               label={intl.formatMessage({ id: "web.components.server.server_actions_card.wake", defaultMessage: "Wake", description: "Server actions card: button that wakes a sleeping server; keep it short" })}
               onClick={() => lifecycle.mutate("wake")}
-              disabled={!hasServerAction(access, "power.wake", canRun) || lifecycle.isPending}
+              disabled={!hasServerAction(access, "power.wake") || lifecycle.isPending}
             />
           )}
           {canStart && show("start") && (
@@ -261,7 +265,7 @@ export function ServerActionsCard({
               icon={Play}
               label={intl.formatMessage({ id: "web.components.server.server_actions_card.start", defaultMessage: "Start", description: "Server actions card: button that starts a stopped server; keep it short" })}
               onClick={() => lifecycle.mutate("start")}
-              disabled={!hasServerAction(access, "power.start", canRun) || lifecycle.isPending}
+              disabled={!hasServerAction(access, "power.start") || lifecycle.isPending}
             />
           )}
           {openConsole && (

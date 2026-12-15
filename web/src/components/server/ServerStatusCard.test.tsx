@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
-import { renderWithQuery } from "@/test/render";
+import { act, screen, waitFor } from "@testing-library/react";
+import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
+import type { ReactElement } from "react";
+import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import { ServerStatusCard } from "./ServerStatusCard";
 import type { GameServer, GameTemplate, StatusReading } from "@/types";
+
+function renderWithQuery(ui: ReactElement, availableActions: string[] = ["metrics.view","players.count"]) {
+  return baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",cluster:"local",uid:"uid-1"}}
+    access={{availableActions,canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false}}>
+    {ui}
+  </ResourceTargetProvider>);
+}
 
 const fetchMock = vi.fn();
 
@@ -34,6 +43,24 @@ function tmpl(metrics: Array<{ id: string; displayName: string; unit?: string }>
 }
 
 describe("ServerStatusCard", () => {
+  it("withdraws a previous metric on denied refresh and never loads blocked metrics",async()=>{
+    let denied=false;
+    fetchMock.mockImplementation(async()=>denied?new Response(null,{status:403}):jsonRes([
+      {id:"seed",displayName:"World seed",value:"private-seed"},
+    ]));
+    const component=<ServerStatusCard name="s1" tmpl={tmpl([{id:"seed",displayName:"World seed"}])} running/>;
+    const {client,unmount}=renderWithQuery(component);
+    await screen.findByText("private-seed");
+    denied=true;
+    await act(async()=>{await client.refetchQueries();});
+    await waitFor(()=>expect(screen.queryByText("private-seed")).toBeNull());
+    unmount();
+    fetchMock.mockClear();
+    renderWithQuery(component,[]);
+    expect(screen.queryByText("World seed")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("renders nothing when no metrics are declared", () => {
     const { container } = renderWithQuery(
       <ServerStatusCard name="s1" tmpl={tmpl([])} running />,

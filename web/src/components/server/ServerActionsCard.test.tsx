@@ -1,7 +1,8 @@
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import type { ReactElement } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { ServerActionsCard } from "./ServerActionsCard";
@@ -76,18 +77,38 @@ function tmpl(actions: ServerActionDecl[]): GameTemplate {
 }
 
 describe("ServerActionsCard", () => {
+  it("retains typed parameters when an unrelated action changes and closes the editor on withdrawal",async()=>{
+    routeFetch("operator",[]);
+    const view = (availableActions:string[]) => <ResourceTargetProvider
+      target={{name:"s1",uid:"uid-1",namespace:"games",cluster:"local"}} access={{
+        availableActions, canControl:false,canWrite:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
+      }}>
+      <ServerActionsCard name="s1" tmpl={tmpl([{id:"broadcast",displayName:"Broadcast",
+        params:[{name:"message",type:"string",required:true}]}])}/>
+    </ResourceTargetProvider>;
+    const {client,rerender}=baseRenderWithQuery(view(["actions.run","logs.live"]));
+    fireEvent.click(await screen.findByRole("button",{name:/broadcast/i}));
+    const message=await screen.findByRole("textbox",{name:/message/i});
+    fireEvent.change(message,{target:{value:"still editing"}});
+    rerender(<QueryClientProvider client={client}>{view(["actions.run","settings.game.view"])}</QueryClientProvider>);
+    expect(screen.getByRole("textbox",{name:/message/i})).toHaveValue("still editing");
+    rerender(<QueryClientProvider client={client}>{view(["settings.game.view"])}</QueryClientProvider>);
+    await waitFor(()=>expect(screen.queryByRole("textbox",{name:/message/i})).toBeNull());
+    expect(screen.queryByRole("button",{name:/broadcast/i})).toBeNull();
+  });
   it("checks the selected named action independently from server control", async () => {
     const runs: RunCall[]=[];
+    let selected="save-world";
     fetchMock.mockImplementation(async (url: string, init?: RequestInit)=>{
       if(url.includes("/access/preview")){
         const body=JSON.parse(String(init?.body)) as {expectedUid:string;requests:{selector:{actionId:string}}[]};
         expect(body.expectedUid).toBe("uid-1");
-        return jsonRes(body.requests.map(({selector})=>({status:selector.actionId==="save-world"?"permitted":"denied"})));
+        return jsonRes(body.requests.map(({selector})=>({status:selector.actionId===selected?"permitted":"denied"})));
       }
-      if(url.includes("/actions/run")) {runs.push(JSON.parse(String(init?.body)));return jsonRes({ok:true});}
+      if(url.includes("/actions/run")) {runs.push(JSON.parse(String(init?.body)));return jsonRes({ok:true,raw:"protected output"});}
       throw new Error("unexpected request "+url);
     });
-    baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",uid:"uid-1",namespace:"games",cluster:"remote"}} access={{
+    const {client}=baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",uid:"uid-1",namespace:"games",cluster:"remote"}} access={{
       availableActions:["actions.run"],canControl:false,canWrite:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
     }}><ServerActionsCard name="s1" tmpl={tmpl([{id:"save-world",displayName:"Save world"},{id:"broadcast",displayName:"Broadcast"}])}/></ResourceTargetProvider>);
     const save=await screen.findByRole("button",{name:/save world/i});
@@ -95,6 +116,15 @@ describe("ServerActionsCard", () => {
     expect(screen.queryByRole("button",{name:/broadcast/i})).toBeNull();
     fireEvent.click(save);
     await waitFor(()=>expect(runs).toEqual([{id:"save-world"}]));
+    expect(await screen.findByText("protected output")).toBeVisible();
+    selected="broadcast";
+    await act(async()=>{await client.invalidateQueries();});
+    expect(await screen.findByRole("button",{name:/broadcast/i})).toBeEnabled();
+    expect(screen.queryByText("protected output")).toBeNull();
+    selected="save-world";
+    await act(async()=>{await client.invalidateQueries();});
+    expect(await screen.findByRole("button",{name:/save world/i})).toBeEnabled();
+    expect(screen.queryByText("protected output")).toBeNull();
   });
 
   it("renders nothing when no actions are declared", () => {

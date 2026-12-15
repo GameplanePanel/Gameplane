@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithQuery } from "@/test/render";
+import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
+import type { ReactElement } from "react";
+import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import { ServerEvents } from "./Events";
+
+function renderWithQuery(ui: ReactElement, availableActions: string[] = ["events.view"]) {
+  return baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",cluster:"local",uid:"uid-1"}}
+    access={{availableActions,canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false}}>
+    {ui}
+  </ResourceTargetProvider>);
+}
 
 const fetchMock = vi.fn();
 
@@ -23,6 +32,23 @@ function jsonRes(body: unknown): Response {
 }
 
 describe("ServerEvents", () => {
+  it("removes cached event messages on a failed refresh and requires a positive read",async()=>{
+    let denied=false;
+    fetchMock.mockImplementation(async()=> denied?new Response(null,{status:403}):jsonRes([
+      {id:"e1",time:"2026-01-01T00:00:00Z",type:"Normal",reason:"Created",message:"private event"},
+    ]));
+    const {client,unmount}=renderWithQuery(<ServerEvents name="s1"/>);
+    await screen.findByText("Created: private event");
+    denied=true;
+    await act(async()=>{await client.refetchQueries();});
+    await waitFor(()=>expect(screen.queryByText("Created: private event")).toBeNull());
+    unmount();
+    fetchMock.mockClear();
+    renderWithQuery(<ServerEvents name="s1"/>,[]);
+    expect(screen.queryByText("Recent events")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("renders all events by default", async () => {
     fetchMock.mockImplementation((path: string) => {
       if (String(path).includes("/events")) {

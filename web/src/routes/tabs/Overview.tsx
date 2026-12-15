@@ -1,4 +1,4 @@
-import { useResourceClient, useResourceTarget, resourceKey, hasServerAction, resourceCan, useResourceAccess } from "@/lib/resourceTarget";
+import { useResourceClient, useResourceTarget, resourceKey, hasServerAction, useResourceAccess } from "@/lib/resourceTarget";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, Cpu, HardDrive, MemoryStick, AlertCircle } from "lucide-react";
@@ -40,12 +40,11 @@ export function OverviewTab({
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
   const access = useResourceAccess();
-  const mayCount = hasServerAction(access, "players.count", true);
-  const mayRoster = hasServerAction(access, "players.roster", true);
+  const mayCount = hasServerAction(access, "players.count");
+  const mayRoster = hasServerAction(access, "players.roster");
   const maySeePlayers = mayCount || mayRoster;
   const showLive = maySeePlayers && !!name && gs?.status?.phase === "Running";
-  const legacyEvents = !access || access.isOwner || access.isCollaborator || resourceCan(access.permissions ?? [], "servers:read");
-  const maySeeEvents = hasServerAction(access, "events.view", legacyEvents);
+  const maySeeEvents = hasServerAction(access, "events.view");
   const snapshot = useQuery({
     queryKey: resourceKey(resourceTarget, "players", name, "overview", ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Players.snapshot(name, ns),
@@ -81,13 +80,11 @@ export function OverviewTab({
   const requestedStorage = gs?.spec.storage?.size;
   const diskPct = diskKnown && diskTotal ? (diskUsed / diskTotal) * 100 : 0;
 
-  // Player count is shown in the Players card (sidebar). null/undefined
-  // means "unknown" (RCON unavailable or a stale heartbeat the API
-  // blanked); fall back to 0 for the card's header.
-  const players =
-    typeof agent?.playersOnline === "number" && agent.playersOnline >= 0
-      ? (agent.playersOnline as number)
-      : 0;
+  // Use a single authorized count across both cards. A failed live read
+  // must not fall back to a previously projected agent heartbeat.
+  const roster = showLive && snapshot.isFetchedAfterMount && snapshot.isSuccess ? snapshot.data : undefined;
+  const count = showLive ? roster?.online : agent?.playersOnline;
+  const online = mayCount && typeof count === "number" && count >= 0 ? count : -1;
   const endpoints = status.endpoints ?? [];
   const primary = endpoints[0];
   const expose = gs.spec.networking?.expose;
@@ -248,7 +245,7 @@ export function OverviewTab({
                     <span className="truncate font-mono text-foreground" title={clusterEndpoint.host}>{clusterEndpoint.host}</span>
                     <button
                       className="rounded p-1 text-muted hover:bg-border hover:text-foreground"
-                      onClick={() => navigator.clipboard?.writeText(clusterEndpoint.host)}
+                      onClick={() => ignoreRejection(navigator.clipboard?.writeText(clusterEndpoint.host))}
                       title={intl.formatMessage({ id: "web.routes.tabs.overview.copy", defaultMessage: "Copy", description: "Overview tab: icon-only button tooltip that copies the address to the clipboard; keep it short" })}
                     >
                       <Copy className="h-3.5 w-3.5" />
@@ -265,13 +262,13 @@ export function OverviewTab({
           </Card>
 
           {maySeePlayers && <PlayersCard
-            roster={showLive && snapshot.isFetchedAfterMount && snapshot.isSuccess ? snapshot.data : undefined}
-            fallbackOnline={snapshot.isError ? -1 : players}
-            mayCount={mayCount} mayRoster={mayRoster}
-            identities={hasServerAction(access, "players.identityDetails", true)}
+            roster={roster}
+            online={online}
+            mayRoster={mayRoster}
+            identities={hasServerAction(access, "players.identityDetails")}
           />}
 
-          <ServerStatusCard name={name} ns={ns} tmpl={tmpl} running={running} gs={gs} />
+          <ServerStatusCard name={name} ns={ns} tmpl={tmpl} running={running} gs={gs} playerCount={online} />
 
           <ServerActionsCard name={name} tmpl={tmpl} gs={gs} ns={ns} onOpenConsole={onOpenConsole} />
         </div>
@@ -362,19 +359,16 @@ function EndpointRow({ label, children }: { label: string; children: ReactNode }
 
 function PlayersCard({
   roster,
-  fallbackOnline,
-  mayCount,
+  online,
   mayRoster,
   identities,
 }: {
   roster?: PlayersResp;
-  fallbackOnline: number;
-  mayCount: boolean;
+  online: number;
   mayRoster: boolean;
   identities: boolean;
 }) {
   const intl = useOptionalIntl();
-  const online = mayCount ? roster?.online ?? fallbackOnline : -1;
   // A negative online count is the agent's "unknown" sentinel (RCON
   // unavailable or a stale heartbeat) — render "—", matching the Players tab.
   const onlineUnknown = online < 0;

@@ -1,10 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithQuery } from "@/test/render";
-import { OverviewTab } from "./Overview";
+import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
+import type { ReactElement } from "react";
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { OverviewTab } from "./Overview";
 import type { GameServer, PlayersResp } from "@/types";
+
+function renderWithQuery(ui: ReactElement, availableActions: string[] = ["players.count","players.roster","events.view","metrics.view"]) {
+  return baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",cluster:"local",uid:"uid-1"}}
+    access={{availableActions,canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false}}>
+    {ui}
+  </ResourceTargetProvider>);
+}
 
 const fetchMock = vi.fn();
 
@@ -33,6 +41,15 @@ function jsonRes(body: unknown): Response {
 }
 
 describe("OverviewTab recent events", () => {
+  it("does not reuse an agent count or query blocked events when only basic identity is allowed", async () => {
+    fetchMock.mockResolvedValue(jsonRes([]));
+    renderWithQuery(<OverviewTab name="s1" gs={gs({agent:{playersOnline:931}})}/>,["server.view"]);
+    expect(screen.getByText("Game status")).toBeVisible();
+    expect(screen.queryByText("931")).toBeNull();
+    expect(screen.queryByText("Recent events")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("renders mapped Kubernetes events including a Warning", async () => {
     fetchMock.mockImplementation((path: string) => {
       if (String(path).includes("/events")) {
@@ -137,17 +154,19 @@ describe("OverviewTab players card", () => {
       online:87, players:["Alex"], entries:[{displayName:"Alex",steamId:"private-id",faction:"private-faction"}],
       capabilities:{},
     })));
-    const {client} = renderWithQuery(<ResourceTargetProvider target={{name:"s1",uid:"uid-1",cluster:"west",namespace:"games"}}
+    const {client} = baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",uid:"uid-1",cluster:"west",namespace:"games"}}
       access={{availableActions:[names?"players.roster":"players.count"],canControl:false,canWrite:false,
         canDelete:false,canConsole:false,isOwner:false,isCollaborator:false}}>
-      <OverviewTab name="s1" gs={gs()} />
+      <OverviewTab name="s1" gs={gs({agent:{playersOnline:998}})} />
     </ResourceTargetProvider>);
-    await screen.findByText(names ? "Alex" : "87");
+    expect(await screen.findAllByText(names ? "Alex" : "87")).toHaveLength(names ? 1 : 2);
     expect(screen.queryByText(names ? "87" : "Alex")).toBeNull();
     expect(screen.queryByText(/private-/)).toBeNull();
+    if (names) expect(screen.queryByText("998")).toBeNull();
     refused = true;
     await act(async()=>{ await client.invalidateQueries(); });
-    await waitFor(()=>expect(screen.queryByText(names ? "Alex" : "87")).toBeNull());
+    await waitFor(()=>expect(screen.queryAllByText(names ? "Alex" : "87")).toHaveLength(0));
+    expect(screen.queryByText("998")).toBeNull();
   });
 
   it("renders the readable roster without a count and does not fetch events", async () => {
@@ -157,7 +176,7 @@ describe("OverviewTab players card", () => {
       paths.push(path);
       return jsonRes({ players: ["Rowan"], capabilities: {} });
     });
-    renderWithQuery(
+    baseRenderWithQuery(
       <ResourceTargetProvider target={{ name: "s1", uid: "u1", namespace: "games", cluster: "remote" }}
         access={{ availableActions: ["players.roster"], canWrite: false, canControl: false, canDelete: false,
           canConsole: false, isOwner: false, isCollaborator: false }}>

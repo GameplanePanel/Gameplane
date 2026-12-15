@@ -1,4 +1,4 @@
-import { useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
+import { hasServerAction, useResourceAccess, useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card } from "@heroui/react";
@@ -7,7 +7,6 @@ import type { GameServer } from "@/types";
 import { EventList } from "@/components/server/EventList";
 import { mapServerEvent, type NormalizedServerEvent } from "@/lib/events";
 import { useOptionalIntl } from "@/lib/i18n/format";
-import { APIError } from "@/lib/api";
 
 type FilterType = "all" | "info" | "warnings";
 
@@ -25,6 +24,7 @@ export function ServerEvents({
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
+  const mayRead = hasServerAction(useResourceAccess(), "events.view");
   const [filter, setFilter] = useState<FilterType>("all");
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -34,19 +34,16 @@ export function ServerEvents({
   const { data: rawEvents, error } = useQuery({
     queryKey: resourceKey(resourceTarget, "events", name, ns),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.events(name, ns),
-    enabled: !!name,
+    enabled: !!name && mayRead,
+    gcTime: 0,
     refetchInterval: gs?.status?.phase === "Running" ? 30_000 : 5_000,
     retry: false,
   });
 
-  // ⚡ Bolt: Memoize raw events mapping to prevent unnecessary array recreation
-  // Expected impact: Eliminates O(N) mapping on every render cycle when polling
   const events: NormalizedServerEvent[] = useMemo(() => {
     return (Array.isArray(rawEvents) ? rawEvents : []).map(mapServerEvent);
   }, [rawEvents]);
 
-  // ⚡ Bolt: Memoize filtered events to prevent unnecessary array recreation
-  // Expected impact: Eliminates O(N) filtering when only filter changes or on general renders
   const filteredEvents = useMemo(() => {
     return events.filter((e) => {
       if (filter === "all") return true;
@@ -56,7 +53,7 @@ export function ServerEvents({
     });
   }, [events, filter]);
 
-  if (error instanceof APIError && [401, 403, 404, 409].includes(error.status)) return null;
+  if (!mayRead || error) return null;
 
   return (
     <section ref={panel} id="server-events" aria-labelledby="server-events-title">

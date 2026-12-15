@@ -26,35 +26,37 @@ export function ServerStatusCard({
   tmpl,
   running,
   gs,
+  playerCount,
 }: {
   name: string;
   ns?: string;
   tmpl?: GameTemplate;
   running: boolean;
   gs?: GameServer;
+  playerCount?: number;
 }) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
   const access = useResourceAccess();
   const metrics = tmpl?.spec.capabilities?.status?.metrics ?? [];
-  const show = hasServerAction(access,"metrics.view",true) && metrics.length > 0 && rconAvailable(tmpl);
+  const show = hasServerAction(access,"metrics.view") && metrics.length > 0 && rconAvailable(tmpl);
 
-  const { data: readings } = useQuery({
+  const query = useQuery({
     queryKey: resourceKey(resourceTarget, "server-status", name, ns,access?.availableActions),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.status(name, ns),
     enabled: show && running,
     refetchInterval: 10_000,
+    gcTime: 0,
     retry: false,
   });
 
   if (!show) {
     if (!gs) return null;
     const status = gs.status ?? {};
-    const players =
-      typeof status.agent?.playersOnline === "number" && status.agent.playersOnline >= 0
-        ? String(status.agent.playersOnline)
-        : "—";
+    const count = playerCount ?? status.agent?.playersOnline;
+    const players = hasServerAction(access,"players.count") && typeof count === "number" && count >= 0
+      ? String(count) : "—";
     return (
       <Card className="border border-border bg-card p-0">
         <div className="flex items-center justify-between px-6 pt-5 pb-3">
@@ -76,7 +78,8 @@ export function ServerStatusCard({
     );
   }
 
-  const byId = new Map((readings ?? []).map((r) => [r.id, r]));
+  const readings = running && query.isSuccess && Array.isArray(query.data) ? query.data : [];
+  const byId = new Map(readings.map(r => [r.id, r]));
 
   return (
     <Card className="border border-border bg-card p-0">
