@@ -14312,8 +14312,8 @@
     "description": "Users: message in the delete dialog shown when you try to delete your own account"
   },
   "web.server.content.managed_hint": {
-    "defaultMessage": "Utilisez Mods ou Modpacks pour modifier ce paramètre.",
-    "description": "Use the content controls for an environment field managed by mods or modpacks"
+    "defaultMessage": "Le serveur renseigne cette valeur au démarrage.",
+    "description": "The workload supplies this value from the content selection"
   },
   "web.server.content.pending_removal": {
     "defaultMessage": "Suppression en attente",

@@ -39,7 +39,7 @@ export function ManagedContentField({ label, canRemove, removing, disabled, onRe
         {removing
           ? intl.formatMessage({ id: "web.server.content.undo_hint", defaultMessage: "Removed when you save. Undo to keep the stored value.", description: "Status of a pending removal of a content override" })
           : canRemove ? managed
-          : intl.formatMessage({ id: "web.server.content.managed_hint", defaultMessage: "Use Mods or Modpacks to change this setting.", description: "Use the content controls for an environment field managed by mods or modpacks" })}
+          : intl.formatMessage({ id: "web.server.content.managed_hint", defaultMessage: "The server fills in this value when it starts.", description: "The workload supplies this value from the content selection" })}
       </p>
     </div>
   );

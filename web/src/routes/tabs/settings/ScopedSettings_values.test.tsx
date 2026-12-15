@@ -6,7 +6,10 @@ import { renderWithQuery } from "@/test/render";
 import { SettingsTab } from "../Settings";
 
 const target = { name: "arena", cluster: "remote", namespace: "games", uid: "arena-uid" };
-type Control = { kind: string; label?: string; choices?: string[]; editable: boolean };
+type Control = {
+  kind: string; label?: string; choices?: string[]; editable: boolean;
+  contentControl?: string; removalOnly?: boolean;
+};
 type View = {
   fields: Record<string, unknown>;
   controls: Record<string, Control>;
@@ -96,6 +99,65 @@ const control = (kind: string, label: string, choices?: string[]): Control => ({
   label,
   choices,
   editable: true,
+});
+
+it("only clears an authorized stored override, and does not reveal its value to the form or preview", async () => {
+  const views: Record<string, View> = {
+    game: {
+      fields: { MODS:"old-mods", PACK:"private-reference", FUTURE:"other-token" },
+      controls: {
+        MODS:{...control("string","Workshop"),contentControl:"mods",removalOnly:true},
+        PACK:{...control("string","Pack"),contentControl:"modpack",editable:false},
+        FUTURE:{...control("string","Unknown rule"),contentControl:"future"},
+      },
+    },
+  };
+  const {writes,previews,refetch} = mount(views);
+  const workshop = await screen.findByLabelText("Workshop");
+  expect(workshop).toBeDisabled();
+  expect(workshop).toHaveValue("Stored value");
+  expect(screen.getByLabelText("Unknown rule")).toBeDisabled();
+  expect(screen.getByLabelText("Pack")).toHaveValue("Managed through Mods or Modpacks.");
+  expect(document.body.innerHTML).not.toMatch(/private-reference|old-mods|other-token/);
+  const save = screen.getByRole("button",{name:"Save changes"});
+  await userEvent.click(screen.getByRole("button",{name:"Remove"}));
+  await waitFor(()=>expect(save).toBeEnabled());
+  expect(workshop).toHaveValue("Pending removal");
+  expect(previews.at(-1)).toMatchObject({action:"settings.game.edit",value:null});
+  expect(JSON.stringify(previews)).not.toContain("old-mods");
+  await userEvent.click(screen.getByRole("button",{name:"Undo"}));
+  expect(save).toBeDisabled();
+  await userEvent.click(screen.getByRole("button",{name:"Remove"}));
+  await waitFor(()=>expect(save).toBeEnabled());
+  await userEvent.click(save);
+  await waitFor(()=>expect(writes[0]?.body?.fields).toEqual({MODS:null}));
+  await waitFor(()=>expect(save).toBeDisabled());
+  await userEvent.click(screen.getByRole("button",{name:"Remove"}));
+  views.game.controls.MODS = {...views.game.controls.MODS,editable:false,removalOnly:false};
+  await refetch("game","42");
+  await waitFor(()=>expect(screen.queryByRole("button",{name:"Undo"})).toBeNull());
+  expect(save).toBeDisabled();
+});
+
+it("validates launch arguments before preview and never reinterprets them as a managed ID list", async () => {
+  const views: Record<string, View> = {
+    environment:{fields:{START:"-server"},controls:{START:{...control("string","Launch"),contentControl:"appendMods"}}},
+  };
+  const {previews,refetch} = mount(views);
+  const input = await screen.findByLabelText("Launch");
+  const save = screen.getByRole("button",{name:"Save changes"});
+  fireEvent.change(input,{target:{value:"-mO_d.S=42"}});
+  expect(save).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent(/plain launch arguments/i);
+  fireEvent.change(input,{target:{value:"-server -debug"}});
+  await waitFor(()=>expect(save).toBeEnabled());
+  expect(previews).toContainEqual(expect.objectContaining({value:"-server -debug"}));
+  expect(JSON.stringify(previews)).not.toContain("-mO_d.S");
+  views.environment.controls.START = {...views.environment.controls.START,contentControl:"mods",removalOnly:true};
+  await refetch("environment","42");
+  await waitFor(()=>expect(save).toBeDisabled());
+  expect(screen.queryByDisplayValue("-server -debug")).toBeNull();
+  expect(screen.queryByRole("button",{name:"Remove"})).toBeNull();
 });
 
 it("withdraws a pending field edit when the field disappears on refresh", async () => {
@@ -288,6 +350,19 @@ it("cancels an erased password replacement while saving an unrelated field", asy
   await waitFor(() => expect(save).toBeEnabled());
   await userEvent.click(save);
   await waitFor(() => expect(writes[0]?.body?.fields).toEqual({ PLAYERS: "12" }));
+});
+
+it("previews the UTF-8 length of a replacement without the actual password", async () => {
+  const { previews, writes } = mount({
+    game:{fields:{TOKEN:"__gameplane_redacted__"},controls:{TOKEN:control("password","Join password")}},
+  });
+  const value = "café☕";
+  fireEvent.change(await screen.findByLabelText("Join password"),{target:{value}});
+  const save = screen.getByRole("button",{name:"Save changes"});
+  await waitFor(()=>expect(save).toBeEnabled());
+  expect(previews.at(-1)?.value).toBe("xxxxxxxx");
+  await userEvent.click(save);
+  await waitFor(()=>expect(writes[0]?.body?.fields).toEqual({TOKEN:value}));
 });
 
 it("preserves module string and enum types and keeps password replacements out of preview cache keys", async () => {

@@ -4439,7 +4439,7 @@
   "web.routes.users.users_rbac": "0c6ed78342e6",
   "web.routes.users.you": "bb0347a468d9",
   "web.routes.users.you_can_t_delete_your_own_account": "89bdbfc74ea8",
-  "web.server.content.managed_hint": "90be6027caeb",
+  "web.server.content.managed_hint": "a9a08bc0f6ea",
   "web.server.content.pending_removal": "cdc6f69c7ad5",
   "web.server.content.remove": "c3812fc4acb8",
   "web.server.content.stored": "614dd40fa2c9",

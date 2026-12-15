@@ -17760,8 +17760,8 @@
     "description": "Users: message in the delete dialog shown when you try to delete your own account"
   },
   "web.server.content.managed_hint": {
-    "defaultMessage": "Use Mods or Modpacks to change this setting.",
-    "description": "Use the content controls for an environment field managed by mods or modpacks"
+    "defaultMessage": "The server fills in this value when it starts.",
+    "description": "The workload supplies this value from the content selection"
   },
   "web.server.content.pending_removal": {
     "defaultMessage": "Pending removal",

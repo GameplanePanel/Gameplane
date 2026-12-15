@@ -8,6 +8,8 @@ import { useMediaQuery } from "@/lib/media";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
 import { httpAction, useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
 import { CONFIG_REDACTED_MARKER } from "@/lib/validation";
+import { ManagedContentField } from "@/components/server/ManagedContentField";
+import { plainLaunchArguments, type ContentControl } from "@/lib/contentConfig";
 import { ScopedTunnelCredentials } from "./ScopedTunnelCredentials";
 
 const messages = defineMessages({
@@ -66,6 +68,15 @@ interface Control {
   label?: string;
   choices?: string[];
   editable: boolean;
+  contentControl?: ContentControl;
+  removalOnly?: boolean;
+}
+function editableControl(control?: Control, base?: Control): control is Control {
+  if (!control?.editable || !base?.editable || control.kind !== base.kind ||
+    control.contentControl !== base.contentControl || !!control.removalOnly !== !!base.removalOnly ||
+    JSON.stringify(control.choices) !== JSON.stringify(base.choices)) return false;
+  return control.contentControl === undefined || control.contentControl === "appendMods" ||
+    (control.removalOnly === true && ["mods", "modpack", "protected"].includes(control.contentControl));
 }
 interface Section {
   uid: string;
@@ -210,14 +221,14 @@ function FieldEditor({
     const ctrl = data?.controls?.[key];
     // Do not reinterpret an earlier password as ordinary text if the live
     // template changes. That would put the secret in a preview and cache key.
-    if (!ctrl?.editable || !data || !Object.hasOwn(data.fields, key) ||
-        baseline?.controls?.[key]?.kind !== ctrl.kind) {
+    if (!editableControl(ctrl, baseline?.controls?.[key]) || !data || !Object.hasOwn(data.fields, key) ||
+        (ctrl.removalOnly && text !== "")) {
       valid = false;
       stale = true;
       continue;
     }
     const parsed = parseInput(text, ctrl.kind);
-    if (!parsed.valid) {
+    if (!parsed.valid || (ctrl.contentControl === "appendMods" && !plainLaunchArguments(text))) {
       valid = false;
       continue;
     }
@@ -226,7 +237,7 @@ function FieldEditor({
     // effective password schema validates length; the PUT rechecks the secret.
     const previewValue =
       ctrl.kind === "password" && typeof parsed.value === "string"
-        ? "x".repeat(Array.from(parsed.value).length)
+        ? "x".repeat(new TextEncoder().encode(parsed.value).length)
         : parsed.value;
     requests[key] = {
       ...httpAction("settings." + section + ".edit", "PUT /servers/{name}/settings/" + section),
@@ -259,11 +270,13 @@ function FieldEditor({
   if (query.isPending) return <p role="status">{intl.formatMessage(messages.loading)}</p>;
   if (!data || !baseline) return <p role="alert">{intl.formatMessage(messages.denied)}</p>;
   const change = (key: string, text: string, useDefault = false) => {
-    if (saving || !data.controls?.[key]?.editable || baseline.controls?.[key]?.kind !== data.controls[key].kind) return;
+    const control = data.controls?.[key];
+    if (saving || !editableControl(control, baseline.controls?.[key])) return;
     save.reset();
     const edits = { ...draft?.edits };
     const original = baseline.fields[key];
-    if (text === displayInput(original, data.controls?.[key]?.kind ?? "string") &&
+    if (control.removalOnly && useDefault) edits[key] = "";
+    else if (control.removalOnly || text === displayInput(original, control.kind) &&
       !(useDefault && original === CONFIG_REDACTED_MARKER))
       delete edits[key];
     else edits[key] = text;
@@ -293,7 +306,13 @@ function FieldEditor({
                 .replaceAll(".", " · ")
                 .replace(/([a-z])([A-Z])/g, "$1 $2")
                 .replace(/^./, (c) => c.toUpperCase()));
-        const editable = control?.editable && baseline.controls?.[key]?.kind === kind;
+        const editable = editableControl(control,baseline.controls?.[key]);
+        if (control?.removalOnly || (control?.contentControl && control.contentControl !== "appendMods")) {
+          return <ManagedContentField key={key} label={label}
+            canRemove={editable && control.removalOnly}
+            removing={editable && draft?.edits[key] === ""}
+            onRemove={() => change(key,"",true)} onUndo={() => change(key,"")} disabled={saving}/>;
+        }
         const text = (editable ? draft?.edits[key] : undefined) ?? displayInput(val, kind);
         const disabled = !editable || saving;
         const options = kind === "boolean" ? ["true", "false"] : control?.choices;
@@ -345,6 +364,11 @@ function FieldEditor({
                 />
               )}
             </label>
+            {editable && control.contentControl === "appendMods" && draft?.edits[key] !== undefined && !plainLaunchArguments(text) && (
+              <p className="text-xs text-danger" role="alert">
+                {intl.formatMessage({ id: "web.lib.validation.launch_arguments", defaultMessage: "Use plain launch arguments without mod flags.", description: "Configuration field shared with the template's appended mod list" })}
+              </p>
+            )}
             {!disabled && (kind === "security-id" || val === CONFIG_REDACTED_MARKER) && (
               <div className="flex gap-2">
                 {kind === "security-id" && (
@@ -382,7 +406,7 @@ function FieldEditor({
             : intl.formatMessage(messages.denied)}
         </p>
       )}
-      {(draft || Object.values(data.controls ?? {}).some((control) => control.editable)) && (
+      {(draft || Object.entries(data.controls ?? {}).some(([key,control]) => editableControl(control,baseline.controls?.[key]))) && (
         <div className="flex gap-2">
           <Button
             size="sm"

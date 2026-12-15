@@ -1,10 +1,36 @@
 import { http, HttpResponse } from "msw";
 import type { FleetIssue, FleetItem, FleetResult } from "@/lib/fleet";
-import type { GameServer, User } from "@/types";
+import type { GameServer, GameTemplate, User } from "@/types";
+import { can } from "@/lib/auth";
+import { controlledTemplate } from "@/lib/contentConfig";
 import { makeBackup, makeClusterStats, makeClusterView, makeDestination, makeRestore, makeSchedule, makeServer, makeTemplate } from "./factories";
 import { fixtureActions } from "./serverActions";
 
 type Resource = { metadata: { name: string; namespace?: string; uid?: string; annotations?: Record<string, string> } };
+
+// The built-in fixtures grant all selectors for a permitted key. Tests for
+// narrower selectors return the explicit placement response under review.
+function placement(user:User, cluster:string, namespace:string, templates:GameTemplate[]) {
+  const granted = (key:string) => can(user,key,namespace,cluster);
+  const templatesLimited = !granted("templates:read");
+  if (!templates.length || !(granted("servers:write") || granted("servers:create")) ||
+    (templatesLimited && !granted("templates:use"))) return [];
+  const securityFields = granted("servers:security") ? ["runAsUser","runAsGroup","fsGroup","volumeOwnershipCheck"] : [];
+  const visible = templatesLimited ? templates.map(template=>{
+    const {metadata,spec} = controlledTemplate(template,false);
+    const {game,displayName,description,version,icon,ports,resources} = spec;
+    const configSchema = spec.configSchema?.map(f => ({
+      name:f.name,displayName:f.displayName,description:f.description,type:f.type,required:f.required,
+      enum:f.enum,min:f.min,max:f.max,contentControl:f.contentControl,
+      default:f.type === "password" ? undefined : f.default,
+    }));
+    return {metadata:{name:metadata.name,uid:metadata.uid},spec:{
+      game,displayName,description,version,icon,ports,resources,configSchema,
+      versions:spec.versions?.map(({id,displayName,loader})=>({id,displayName,loader})),
+    }};
+  }) : templates;
+  return [{cluster, namespace, templatesLimited, securityFields, templates:visible}];
+}
 
 // Adapt the existing single-site fixtures (including screenshot datasets and
 // per-test overrides) to the new response envelope. Cross-site regressions
@@ -83,10 +109,9 @@ export const fleetHandlers = [
       const remoteSite = longNodes ? "remote-location-with-a-long-registered-cluster-identifier" : "remote-demo";
       const sites = ["local", remoteSite].filter((site) => !url.searchParams.has("cluster") || site === cluster);
       const scopes = sites.map((site) => ({ cluster: site, namespace: "gameplane-games" }));
-      const items = sites.map((site) => {
+      const items = kind === "placements" ? sites.flatMap(site=>placement(user,site,"gameplane-games",[makeTemplate()])) : sites.map((site) => {
         if (kind === "inventory") return { cluster: site, name: site, stats: makeClusterStats(), view: makeClusterView({ name: site, ready: 1, total: 1,
           nodes: [{ name: longNodes ? `${site}-control-plane-with-a-long-unique-node-identifier` : site === "local" ? "gp-demo-central-control-plane" : "gp-demo-remote-control-plane", status: "Ready", cpu: { used: site === "local" ? 1 : 3, capacity: 4 }, memory: { used: 1024, capacity: 4096 } }] }) };
-        if (kind === "placements") return { cluster: site, namespace: "gameplane-games", templatesLimited:false, templates: [makeTemplate()] };
         const target = { cluster: site, namespace: "gameplane-games", name: kind === "servers" ? "smoke-same" : `smoke-${kind}`, uid: `${site}-${kind}-uid` };
         const resource = kind === "backups" ? makeBackup({ metadata: { name: target.name, namespace: target.namespace }, spec: { serverRef: { name: "smoke-same" } } })
           : kind === "schedules" ? makeSchedule({ metadata: { name: target.name, namespace: target.namespace } })
@@ -100,8 +125,9 @@ export const fleetHandlers = [
       const namespacesResponse = await fixture(request, scoped("/namespaces"));
       const namespaces = namespacesResponse.ok ? (await namespacesResponse.json() as { namespaces: string[] }).namespaces : [];
       const templatesResponse = await fixture(request, scoped("/templates"));
-      const templates = templatesResponse.ok ? (await templatesResponse.json() as { items: unknown[] }).items : [];
-      const items = namespaces.filter((namespace) => has(permissions(namespace), "servers:write")).map((namespace) => ({ cluster, namespace, templatesLimited:false, templates }));
+      const templates = templatesResponse.ok ? (await templatesResponse.json() as { items: GameTemplate[] }).items : [];
+      const items = namespaces.filter(ns => !selectedNamespace || ns === selectedNamespace)
+        .flatMap(namespace => placement(user,cluster,namespace,templates));
       return HttpResponse.json({ items, scopes: items.map(({ cluster: site, namespace }) => ({ cluster: site, namespace })), partial: false, issues: [], totalReturned: items.length });
     }
     if (kind === "inventory") {

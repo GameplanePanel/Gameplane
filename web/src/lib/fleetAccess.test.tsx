@@ -4,9 +4,35 @@ import { http, HttpResponse } from "msw";
 import { makeServer, makeTemplate, makeUser } from "@/test/factories";
 import { renderWithQuery } from "@/test/render";
 import { server } from "@/test/server";
-import { useFleetGameCodes, useFleetPlacements, useFleetServerSelection, useFleetServers } from "./fleet";
+import { Fleet, useFleetGameCodes, useFleetPlacements, useFleetServerSelection, useFleetServers } from "./fleet";
 
 const selection = new Set(["games","other"]);
+
+it("limits mock placements to creation and template grants on the same target",async ()=>{
+  const template = makeTemplate({spec:{
+    configSchema:[{name:"selection",envName:"MOD_LIST",type:"string",default:"hidden"}],
+    capabilities:{mods:{idList:{env:"MOD_LIST"}}},
+  }});
+  server.use(
+    http.get("/users/me",()=>HttpResponse.json(makeUser({role:"delegate",permissionsByCluster:{
+      local:{games:["servers:create","templates:use"], other:["servers:create"]},
+      west:{"*":["templates:read"],games:["servers:write","servers:security"]},
+    }}))),
+    http.get("/namespaces",()=>HttpResponse.json({namespaces:["games","other"]})),
+    http.get("/templates",()=>HttpResponse.json({items:[template]})),
+  );
+  const scoped = await Fleet.placements();
+  expect(scoped.items).toHaveLength(1);
+  expect(scoped.items[0]).toMatchObject({cluster:"local",namespace:"games",templatesLimited:true,securityFields:[]});
+  const spec = scoped.items[0].templates[0].spec;
+  expect(spec.configSchema?.[0]).toMatchObject({name:"selection",contentControl:"mods"});
+  expect(JSON.stringify(spec)).not.toMatch(/MOD_LIST|hidden/);
+  const full = await Fleet.placements({cluster:"west"});
+  expect(full.items).toHaveLength(1);
+  expect(full.items[0]).toMatchObject({cluster:"west",templatesLimited:false});
+  expect(full.items[0].securityFields).toContain("runAsUser");
+});
+
 function Probe() {
   const fleet = useFleetServers();
   const byNamespace = useFleetServerSelection("local",selection);
