@@ -1,4 +1,4 @@
-// Module bundle upload surface (admin-only via RBAC):
+// Module bundle upload surface (source duties via RBAC):
 //
 //   - POST   /modules/sources/{name}/upload            — store a bundle
 //   - DELETE /modules/sources/{name}/upload/{module}   — remove a bundle
@@ -26,7 +26,6 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -89,8 +88,8 @@ type uploadResponse struct {
 
 func (h modulesHandler) uploadBundle(w http.ResponseWriter, req *http.Request) {
 	srcName := chi.URLParam(req, "name")
-	if err := h.requireUploadSource(req, srcName); err != nil {
-		writeUploadSourceErr(w, req, err)
+	src, ok := h.uploadSource(w, req, srcName)
+	if !ok {
 		return
 	}
 
@@ -111,57 +110,34 @@ func (h modulesHandler) uploadBundle(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if !sourceAllowsPackage(src, meta.Name) {
+		http.Error(w, "module is not permitted by this source", http.StatusForbidden)
+		return
+	}
 	if req.URL.Query().Get("dryRun") == "true" {
 		writeJSON(w, uploadResponse{Module: *meta, DryRun: true})
 		return
 	}
 
-	cmName := "module-upload-" + meta.Name
-	cm := &corev1.ConfigMap{
-		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      cmName,
-			Namespace: h.namespace,
-			Labels: map[string]string{
-				labelModuleUpload:     "true",
-				labelUploadModuleName: meta.Name,
-			},
-		},
-		BinaryData: files,
+	if !h.writeUploadedPackage(w, req, src, meta.Name, files) {
+		return
 	}
-	cms := h.k.Typed.CoreV1().ConfigMaps(h.namespace)
-	if _, err := cms.Create(req.Context(), cm, metav1.CreateOptions{}); err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			httperr.Write(w, req, err)
-			return
-		}
-		existing, err := cms.Get(req.Context(), cmName, metav1.GetOptions{})
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		// Refuse to clobber a ConfigMap that isn't an upload bundle.
-		if existing.Labels[labelModuleUpload] != "true" {
-			httperr.WriteCode(w, req, http.StatusConflict,
-				fmt.Errorf("configmap %q exists and is not a module upload", cmName))
-			return
-		}
-		existing.Labels[labelUploadModuleName] = meta.Name
-		existing.BinaryData = files
-		existing.Data = nil
-		if _, err := cms.Update(req.Context(), existing, metav1.UpdateOptions{}); err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-	}
-	writeJSONCreated(w, uploadResponse{Module: *meta, ConfigMap: cmName})
+	writeJSONCreated(w, uploadResponse{Module: *meta, ConfigMap: "module-upload-" + meta.Name})
 }
 
 func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 	srcName := chi.URLParam(req, "name")
 	moduleName := chi.URLParam(req, "module")
-	if err := h.requireUploadSource(req, srcName); err != nil {
-		writeUploadSourceErr(w, req, err)
+	if !dnsLabelRE.MatchString(moduleName) || len(moduleName) > 63 {
+		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid module name"))
+		return
+	}
+	source, ok := h.uploadSource(w, req, srcName)
+	if !ok {
+		return
+	}
+	if !sourceAllowsPackage(source, moduleName) {
+		http.Error(w, "module is not permitted by this source", http.StatusForbidden)
 		return
 	}
 
@@ -172,10 +148,28 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
+	uploads, err := h.k.Dynamic.Resource(kube.GVRModuleSource).List(req.Context(), metav1.ListOptions{})
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	// Upload-type sources index the same labeled ConfigMaps. Removing
+	// a package through any alias would also strand those installations.
+	shared := map[string]bool{srcName: true}
+	for i := range uploads.Items {
+		src := &uploads.Items[i]
+		if strAt(src, "spec", "type") == "upload" {
+			shared[src.GetName()] = true
+		}
+	}
 	for i := range mods.Items {
 		name, _, _ := unstructured.NestedString(mods.Items[i].Object, "spec", "name")
 		src, _, _ := unstructured.NestedString(mods.Items[i].Object, "spec", "source", "name")
-		if name == moduleName && src == srcName {
+		if name == moduleName && shared[src] {
+			if !canReadInstallations(req) {
+				httperr.WriteCode(w, req, http.StatusConflict, errors.New("module is still installed"))
+				return
+			}
 			httperr.WriteCode(w, req, http.StatusConflict,
 				fmt.Errorf("module %q is installed as %q; uninstall it before removing the upload",
 					moduleName, mods.Items[i].GetName()))
@@ -197,7 +191,16 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	for i := range list.Items {
-		if err := cms.Delete(req.Context(), list.Items[i].Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		if !uploadMatches(&list.Items[i], moduleName) {
+			httperr.WriteCode(w, req, http.StatusConflict, errors.New("upload does not match the selected package"))
+			return
+		}
+	}
+	if !h.currentUploadSource(w, req, source, moduleName) {
+		return
+	}
+	for i := range list.Items {
+		if err := cms.Delete(req.Context(), list.Items[i].Name, moduleDeleteOptions(&list.Items[i])); err != nil && !apierrors.IsNotFound(err) {
 			httperr.Write(w, req, err)
 			return
 		}
@@ -205,33 +208,19 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// errNotUploadSource marks the named-source-has-wrong-type condition;
-// the handlers surface it as a 409 with the safe message intact.
-var errNotUploadSource = errors.New("uploads need an upload-type source")
-
-// requireUploadSource confirms the named ModuleSource exists and is
-// upload-typed.
-func (h modulesHandler) requireUploadSource(req *http.Request, name string) error {
+func (h modulesHandler) uploadSource(w http.ResponseWriter, req *http.Request, name string) (*unstructured.Unstructured, bool) {
 	src, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Get(req.Context(), name, metav1.GetOptions{})
 	if err != nil {
-		return err
+		httperr.Write(w, req, err)
+		return nil, false
 	}
-	typ, _, _ := unstructured.NestedString(src.Object, "spec", "type")
-	if typ != "upload" {
-		return fmt.Errorf("source %q is type %q: %w", name, typ, errNotUploadSource)
+	if strAt(src, "spec", "type") != "upload" || src.GetDeletionTimestamp() != nil {
+		httperr.WriteCode(w, req, http.StatusConflict, errors.New("uploads need an active upload-type source"))
+		return nil, false
 	}
-	return nil
+	return src, true
 }
 
-func writeUploadSourceErr(w http.ResponseWriter, req *http.Request, err error) {
-	if errors.Is(err, errNotUploadSource) {
-		httperr.WriteCode(w, req, http.StatusConflict, err)
-		return
-	}
-	httperr.Write(w, req, err)
-}
-
-// parseUploadedBundle extracts and validates one module bundle.
 func parseUploadedBundle(body []byte) (map[string][]byte, *uploadedMetadata, error) {
 	extracted, err := extractUploadArchive(body)
 	if err != nil {
@@ -383,6 +372,13 @@ func (br *budgetReader) Read(p []byte) (int, error) {
 // takes the archive past its budget.
 func extractUploadArchive(body []byte) (map[string][]byte, error) {
 	out := map[string][]byte{}
+	duplicate := false
+	finish := func() (map[string][]byte, error) {
+		if duplicate {
+			return nil, errors.New("archive contains duplicate paths")
+		}
+		return out, nil
+	}
 	remaining := int64(maxUploadExtractedBytes)
 	add := func(name string, r io.Reader) error {
 		p := path.Clean(strings.ReplaceAll(name, `\`, "/"))
@@ -407,6 +403,9 @@ func extractUploadArchive(body []byte) (map[string][]byte, error) {
 			return fmt.Errorf("archive expands past the %d KiB total limit", maxUploadExtractedBytes>>10)
 		}
 		remaining -= int64(len(data))
+		if _, exists := out[p]; exists {
+			duplicate = true
+		}
 		out[p] = data
 		return nil
 	}
@@ -423,7 +422,7 @@ func extractUploadArchive(body []byte) (map[string][]byte, error) {
 		for {
 			hdr, err := tr.Next()
 			if errors.Is(err, io.EOF) {
-				return out, nil
+				return finish()
 			}
 			if errors.Is(err, errUploadTooLarge) {
 				return nil, err
@@ -457,7 +456,7 @@ func extractUploadArchive(body []byte) (map[string][]byte, error) {
 				return nil, err
 			}
 		}
-		return out, nil
+		return finish()
 	default:
 		return nil, errors.New("unsupported bundle format (upload a .tar.gz or .zip)")
 	}

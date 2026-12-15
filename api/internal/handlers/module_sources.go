@@ -1,4 +1,4 @@
-// ModuleSource management surface (admin-only via RBAC):
+// ModuleSource management surface (source duties via RBAC):
 //
 //   - POST   /modules/sources         — create a ModuleSource
 //   - PUT    /modules/sources/{name}  — replace its spec
@@ -11,10 +11,11 @@
 package handlers
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -98,6 +99,13 @@ func (in *sourceRequest) validate() error {
 		}
 		if in.OCI.URL == "" || len(in.OCI.Modules) == 0 {
 			return errors.New("oci sources need url and at least one module")
+		}
+		// Registry references are joined with path.Join by the fetcher.
+		// A module name must never escape the approved repository prefix.
+		for _, m := range in.OCI.Modules {
+			if m.Name == "." || !fs.ValidPath(m.Name) || strings.ContainsAny(m.Name, `\?#%:@`) {
+				return errors.New("invalid OCI module name")
+			}
 		}
 	case "git":
 		if in.Git == nil {
@@ -236,8 +244,7 @@ func verifyMap(v *verifySourceSpec) map[string]any {
 
 func (h modulesHandler) createSource(w http.ResponseWriter, req *http.Request) {
 	var in sourceRequest
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		httperr.WriteCode(w, req, http.StatusBadRequest, err)
+	if !decodeAccessRequest(w, req, &in) {
 		return
 	}
 	if !dnsLabelRE.MatchString(in.Name) {
@@ -249,11 +256,15 @@ func (h modulesHandler) createSource(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, err)
 		return
 	}
+	spec := in.spec()
+	if !h.acceptSource(w, req, nil, spec) {
+		return
+	}
 	desired := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "ModuleSource",
 		"metadata":   map[string]any{"name": in.Name},
-		"spec":       in.spec(),
+		"spec":       spec,
 	}}
 	created, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Create(req.Context(), desired, metav1.CreateOptions{})
 	if err != nil {
@@ -266,8 +277,7 @@ func (h modulesHandler) createSource(w http.ResponseWriter, req *http.Request) {
 func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
 	var in sourceRequest
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		httperr.WriteCode(w, req, http.StatusBadRequest, err)
+	if !decodeAccessRequest(w, req, &in) {
 		return
 	}
 	if err := in.validate(); err != nil {
@@ -279,7 +289,11 @@ func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	existing.Object["spec"] = in.spec()
+	spec := in.spec()
+	if !h.acceptSource(w, req, existing, spec) {
+		return
+	}
+	existing.Object["spec"] = spec
 	updated, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Update(req.Context(), existing, metav1.UpdateOptions{})
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -290,6 +304,11 @@ func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
 
 func (h modulesHandler) deleteSource(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
+	src, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Get(req.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	// Installed Modules resolve versions and pull bundles through their
 	// source; deleting it would strand them. Mirror the module-uninstall
 	// blocker UX with a 409.
@@ -306,11 +325,15 @@ func (h modulesHandler) deleteSource(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if len(users) > 0 {
+		if !canReadInstallations(req) {
+			httperr.WriteCode(w, req, http.StatusConflict, errors.New("source is still in use"))
+			return
+		}
 		httperr.WriteCode(w, req, http.StatusConflict,
 			errors.New("source \""+name+"\" is still used by installed module(s): "+joinNames(users)))
 		return
 	}
-	if err := h.k.Dynamic.Resource(kube.GVRModuleSource).Delete(req.Context(), name, metav1.DeleteOptions{}); err != nil {
+	if err := h.k.Dynamic.Resource(kube.GVRModuleSource).Delete(req.Context(), name, moduleDeleteOptions(src)); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}

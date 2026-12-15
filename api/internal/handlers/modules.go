@@ -28,10 +28,10 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -71,8 +71,10 @@ type modulesHandler struct {
 // SourceRef names one ModuleSource offering a catalog entry, with its
 // type so the UI can badge where the module comes from.
 type SourceRef struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name          string   `json:"name"`
+	Type          string   `json:"type"`
+	Versions      []string `json:"versions"`
+	LatestVersion string   `json:"latestVersion,omitempty"`
 }
 
 // CatalogEntry is one row in the merged catalog response.
@@ -127,7 +129,8 @@ type catalogResponse struct {
 }
 
 type sourceListResponse struct {
-	Items []*unstructured.Unstructured `json:"items"`
+	Items             []*unstructured.Unstructured `json:"items"`
+	CanLinkCredential bool                         `json:"canLinkCredential"`
 }
 
 type installRequest struct {
@@ -153,6 +156,7 @@ func (h modulesHandler) listSources(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	out := sourceListResponse{Items: make([]*unstructured.Unstructured, 0, len(list.Items))}
+	out.CanLinkCredential = auth.UserFromContext(req.Context()).IsPrimaryAdmin()
 	for i := range list.Items {
 		out.Items = append(out.Items, publicModuleSource(&list.Items[i]))
 	}
@@ -183,8 +187,7 @@ func (h modulesHandler) getInstalled(w http.ResponseWriter, req *http.Request) {
 
 func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 	var in installRequest
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		httperr.Write(w, req, err)
+	if !decodeAccessRequest(w, req, &in) {
 		return
 	}
 	if in.Source == "" || in.Module == "" {
@@ -232,8 +235,7 @@ func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 func (h modulesHandler) upgrade(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
 	var in upgradeRequest
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		httperr.Write(w, req, err)
+	if !decodeAccessRequest(w, req, &in) {
 		return
 	}
 	patch := map[string]any{"spec": map[string]any{"version": in.Version}}
@@ -263,18 +265,23 @@ func (h modulesHandler) upgrade(w http.ResponseWriter, req *http.Request) {
 
 func (h modulesHandler) uninstall(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
+	mod, err := h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	// Surface the in-use blocker (set by the operator's finalizer) as a
 	// 409 so the UI can render a useful error. Otherwise the Delete call
 	// would succeed (DeletionTimestamp set) and the user would never be
 	// told the resource is stuck on a finalizer.
-	if blocker, err := h.uninstallBlocker(req, name); err == nil && blocker != "" {
-		if u := auth.UserFromContext(req.Context()); u != nil && !u.Can("servers:read", true, scope.RequestedCluster(req), "") {
-			blocker = "the module is still in use"
-		}
+	if blocker, err := h.uninstallBlocker(req, mod); err != nil {
+		httperr.Write(w, req, err)
+		return
+	} else if blocker != "" {
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New(blocker))
 		return
 	}
-	if err := h.k.Dynamic.Resource(kube.GVRModule).Delete(req.Context(), name, metav1.DeleteOptions{}); err != nil {
+	if err := h.k.Dynamic.Resource(kube.GVRModule).Delete(req.Context(), name, moduleDeleteOptions(mod)); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
@@ -285,18 +292,14 @@ func (h modulesHandler) uninstall(w http.ResponseWriter, req *http.Request) {
 // blocking its template's removal — typically a GameServer references
 // the GameTemplate. The operator surfaces this on Module.status.lastError
 // + Conditions[type=Ready].
-func (h modulesHandler) uninstallBlocker(req *http.Request, name string) (string, error) {
-	mod, err := h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		return "", err
-	}
+func (h modulesHandler) uninstallBlocker(req *http.Request, mod *unstructured.Unstructured) (string, error) {
 	// We only refuse early when the Module has already been observed to
 	// be in-use AND a delete is being initiated; checking Phase=Failed
 	// reason=InUse would be authoritative once a delete is in flight,
 	// but pre-delete we use Status.AppliedTemplate + GameServer scan.
 	tmpl, _, _ := unstructured.NestedString(mod.Object, "status", "appliedTemplate")
 	if tmpl == "" {
-		tmpl = name
+		tmpl = mod.GetName()
 	}
 	servers, err := h.k.Dynamic.Resource(kube.GVRs["servers"]).List(req.Context(), metav1.ListOptions{})
 	if err != nil {
@@ -307,6 +310,15 @@ func (h modulesHandler) uninstallBlocker(req *http.Request, name string) (string
 		ref, _, _ := unstructured.NestedString(servers.Items[i].Object, "spec", "templateRef", "name")
 		if ref == tmpl {
 			ns := servers.Items[i].GetNamespace()
+			if u := auth.UserFromContext(req.Context()); u != nil && !u.IsPrimaryAdmin() {
+				rt := access.RuntimeFrom(req.Context())
+				if rt == nil {
+					return "the module is still in use", nil
+				}
+				if _, visible := evaluateServer(req.Context(), rt, u.ID, scope.RequestedCluster(req), ns, &servers.Items[i]); !visible {
+					return "the module is still in use", nil
+				}
+			}
 			users = append(users, ns+"/"+servers.Items[i].GetName())
 		}
 	}
@@ -357,7 +369,7 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	mods := &unstructured.UnstructuredList{}
-	if u := auth.UserFromContext(req.Context()); u == nil || rbac.InfrastructureAllowed(u, scope.RequestedCluster(req), "", "modules:installed:read", "modules:read") {
+	if canReadInstallations(req) {
 		mods, err = h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
 		if err != nil {
 			httperr.Write(w, req, err)
@@ -368,20 +380,8 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 	merged := map[string]*CatalogEntry{}
 	for i := range sources.Items {
 		src := &sources.Items[i]
-		srcType, _, _ := unstructured.NestedString(src.Object, "spec", "type")
-		if srcType == "" {
-			srcType = "oci"
-		}
-		entries, _, _ := unstructured.NestedSlice(src.Object, "status", "modules")
-		for _, raw := range entries {
-			m, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
+		for _, m := range sourcePackages(src) {
 			name, _ := m["name"].(string)
-			if name == "" {
-				continue
-			}
 			e, ok := merged[name]
 			if !ok {
 				e = &CatalogEntry{Name: name}
@@ -401,16 +401,12 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 			if ic, _ := m["icon"].(string); ic != "" && e.Icon == "" {
 				e.Icon = ic
 			}
-			e.Sources = appendUniqueSource(e.Sources, SourceRef{Name: src.GetName(), Type: srcType})
-			vers, _, _ := unstructured.NestedStringSlice(m, "versions")
-			e.Versions = mergeVersions(e.Versions, vers)
-			if lv, _ := m["latestVersion"].(string); lv != "" {
-				if e.LatestVersion == "" || semverDescending(lv, e.LatestVersion) {
-					e.LatestVersion = lv
-					if d, _ := m["digest"].(string); d != "" {
-						e.Digest = d
-					}
-				}
+			offering := moduleOffering(src, m)
+			e.Sources = appendUniqueSource(e.Sources, offering)
+			e.Versions = mergeVersions(e.Versions, offering.Versions)
+			if lv := offering.LatestVersion; lv != "" && (e.LatestVersion == "" || semverDescending(lv, e.LatestVersion)) {
+				e.LatestVersion = lv
+				e.Digest, _ = m["digest"].(string)
 			}
 		}
 	}
@@ -421,10 +417,6 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 		srcName, _, _ := unstructured.NestedString(mod.Object, "spec", "source", "name")
 		appliedVersion, _, _ := unstructured.NestedString(mod.Object, "status", "appliedVersion")
 		phase, _, _ := unstructured.NestedString(mod.Object, "status", "phase")
-		lastError, _, _ := unstructured.NestedString(mod.Object, "status", "lastError")
-		if u := auth.UserFromContext(req.Context()); u != nil && !u.Can("modules:read", true, scope.RequestedCluster(req), "") {
-			lastError = ""
-		}
 		appliedDigest, _, _ := unstructured.NestedString(mod.Object, "status", "appliedDigest")
 		verifiedDigest, _, _ := unstructured.NestedString(mod.Object, "status", "verifiedDigest")
 		verifyPolicy, _, _ := unstructured.NestedString(mod.Object, "status", "verifyPolicy")
@@ -449,7 +441,8 @@ func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 		e.InstalledFrom = srcName
 		e.ModuleName = mod.GetName()
 		e.Phase = phase
-		e.LastError = lastError
+		// Free-text errors can contain upstream URLs or server names.
+		// The machine-readable reason is safe to return across scopes.
 		e.AppliedDigest = appliedDigest
 		e.VerifiedDigest = verifiedDigest
 		e.VerifyPolicy = verifyPolicy
@@ -490,7 +483,9 @@ func mergeVersions(a, b []string) []string {
 		seen[v] = struct{}{}
 	}
 	for _, v := range b {
-		seen[v] = struct{}{}
+		if v != "" {
+			seen[v] = struct{}{}
+		}
 	}
 	out := make([]string, 0, len(seen))
 	for v := range seen {
