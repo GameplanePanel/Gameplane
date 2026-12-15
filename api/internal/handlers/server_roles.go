@@ -88,7 +88,17 @@ func (h serverRolesHandler) library(w http.ResponseWriter, r *http.Request) {
 // Reject repeated keys, including different spellings that encoding/json would
 // merge into a single struct field, before interpreting the intended change.
 func decodeAccessRequest(w http.ResponseWriter, r *http.Request, v any) bool {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if !strictJSONBody(w, r, v, 1<<20) {
+		httperr.WriteMessage(w, r, messages.New("server.bad_request", nil))
+		return false
+	}
+	return true
+}
+
+// strictJSONBody reads one bounded value with no ambiguous field aliases.
+// The caller retains the endpoint's existing localized failure response.
+func strictJSONBody(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err == nil && strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) {
 		dec := json.NewDecoder(bytes.NewReader(raw))
 		dec.DisallowUnknownFields()
@@ -96,7 +106,6 @@ func decodeAccessRequest(w http.ResponseWriter, r *http.Request, v any) bool {
 			return true
 		}
 	}
-	httperr.WriteMessage(w, r, messages.New("server.bad_request", nil))
 	return false
 }
 

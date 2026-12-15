@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -146,7 +150,10 @@ func TestTunnelCredentialPinsAndBodyCannotBeAmbiguous(t *testing.T) {
 			}
 		}
 	}
-	for _, raw := range []string{body + body, body + string(bytes.Repeat([]byte(" "), 1<<16))} {
+	for _, raw := range []string{body + body, body + string(bytes.Repeat([]byte(" "), 1<<16)),
+		`{"provider":"tailscale","Provider":"frp","values":{"token":"fresh"}}`,
+		`{"provider":"frp","values":{"token":"a","token":"fresh"}}`,
+		`{"provider":"frp","values":{"token":"__gameplane_redacted__"}}`} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPut, path, bytes.NewBufferString(raw)))
 		if w.Code != 400 {
@@ -156,5 +163,143 @@ func TestTunnelCredentialPinsAndBodyCannotBeAmbiguous(t *testing.T) {
 	secrets, err := k.Typed.CoreV1().Secrets(gs.GetNamespace()).List(t.Context(), metav1.ListOptions{})
 	if err != nil || len(secrets.Items) != 0 {
 		t.Fatal("invalid request wrote secrets", err)
+	}
+}
+
+func serverEnvFromSecret(name string) map[string]any {
+	return map[string]any{"name": "CUSTOM", "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": name, "key": "login"}}}
+}
+
+func TestTunnelWriteRechecksAuthorityAfterBody(t *testing.T) {
+	f := aliasFixture(t)
+	f.persistSource(t)
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(f.rt, nil))
+	MountTunnelCredentials(r, f.rt.Registry)
+	ctx := auth.WithUser(t.Context(), f.u)
+	body := &ownerRequestReader{reader: strings.NewReader(`{"provider":"frp","values":{"token":"replacement"}}`), before: func() {
+		if err := blockContentAction(ctx, f.rt, f.u.ID, "tunnelCredentials.replace"); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/servers/arena:tunnel-credentials", body)
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+	if body.before != nil || rr.Code != 403 {
+		t.Fatalf("revocation %d %s", rr.Code, rr.Body)
+	}
+	if _, err := f.k.Typed.CoreV1().Secrets(f.src.GetNamespace()).Get(ctx, "arena-tunnel-auth", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("unexpected credential creation %v", err)
+	}
+}
+
+func TestGenericEnvironmentChecksActualSecretPurpose(t *testing.T) {
+	t.Setenv("GAMEPLANE_SFTP_HOST_KEY_SECRET", "custom-host-key")
+	for _, scenario := range []string{"app", "custom-host-key", "gameplane-sftp-service-token", "arena-config", "arena-agent-tls", "arena-curseforge-key", "arena-tunnel-auth", "current-tunnel", "provider", "rcon", "ssh", "label", "unchanged", "move", "change-key", "dual", "duplicate-source"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := aliasFixture(t)
+			name := scenario
+			var secretType string
+			var labels map[string]string
+			switch scenario {
+			case "app":
+				secretType = "kubernetes.io/basic-auth"
+			case "current-tunnel":
+				_ = unstructured.SetNestedField(f.src.Object, name, "spec", "networking", "tunnel", "credentialsSecretRef", "name")
+			case "provider":
+				providers, _, _ := unstructured.NestedSlice(f.tmpl.Object, "spec", "capabilities", "mods", "registry", "providers")
+				providers[0].(map[string]any)["credentialsSecretRef"] = map[string]any{"name": name}
+				_ = unstructured.SetNestedSlice(f.tmpl.Object, providers, "spec", "capabilities", "mods", "registry", "providers")
+			case "rcon":
+				_ = unstructured.SetNestedField(f.tmpl.Object, name, "spec", "rcon", "passwordSecretRef", "name")
+			case "ssh":
+				secretType = "kubernetes.io/ssh-auth"
+			case "label":
+				labels = map[string]string{"gameplane.local/cluster-kubeconfig": "remote"}
+			case "unchanged", "move", "change-key", "dual":
+				name = "arena-tunnel-auth"
+				old := []any{serverEnvFromSecret(name)}
+				_ = unstructured.SetNestedSlice(f.src.Object, old, "spec", "env")
+				if scenario == "dual" {
+					_ = unstructured.SetNestedField(f.src.Object, name, "spec", "networking", "tunnel", "credentialsSecretRef", "name")
+				}
+			}
+			if _, err := f.k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), f.tmpl, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			f.persistSource(t)
+			secret := ownedServerInput("Secret", name, f.src)
+			secret.Object["type"] = secretType
+			secret.SetLabels(labels)
+			gvr := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+			if _, err := f.k.Dynamic.Resource(gvr).Namespace(f.src.GetNamespace()).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			next := f.src.DeepCopy()
+			entry := serverEnvFromSecret(name)
+			env := []any{entry}
+			switch scenario {
+			case "move":
+				env = []any{map[string]any{"name": "FIRST", "value": "example"}, entry}
+			case "change-key":
+				_ = unstructured.SetNestedField(entry, "token", "valueFrom", "secretKeyRef", "key")
+			case "duplicate-source":
+				_ = unstructured.SetNestedField(entry, "metadata.name", "valueFrom", "fieldRef", "fieldPath")
+			case "dual":
+				_ = unstructured.SetNestedField(next.Object, true, "spec", "networking", "tunnel", "enabled")
+			}
+			_ = unstructured.SetNestedSlice(next.Object, env, "spec", "env")
+			next.SetLabels(map[string]string{"group": "reviewed"})
+			want := 403
+			if scenario == "app" || scenario == "unchanged" {
+				want = 200
+			}
+			if rr := doWithUser(t, f.router, "PUT", "/servers/arena", next, f.u); rr.Code != want {
+				t.Fatalf("write %d, want %d %s", rr.Code, want, rr.Body)
+			}
+		})
+	}
+}
+
+func TestTunnelCredentialsCannotRepurposeEnvironmentSecret(t *testing.T) {
+	for _, condition := range []string{"env", "gateway", "rcon"} {
+		t.Run(condition, func(t *testing.T) {
+			f := aliasFixture(t)
+			sec := ownedTunnelAuthSecret(f.src.GetNamespace(), "arena", string(f.src.GetUID()), map[string]string{"token": "retained"})
+			_ = unstructured.SetNestedField(f.src.Object, sec.Name, "spec", "networking", "tunnel", "credentialsSecretRef", "name")
+			switch condition {
+			case "env":
+				_ = unstructured.SetNestedSlice(f.src.Object, []any{serverEnvFromSecret(sec.Name)}, "spec", "env")
+			case "gateway":
+				sec.Labels = map[string]string{clusterGatewayLabel: "true"}
+			case "rcon":
+				_ = unstructured.SetNestedField(f.tmpl.Object, sec.Name, "spec", "rcon", "passwordSecretRef", "name")
+				if _, err := f.k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), f.tmpl, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.persistSource(t)
+			secrets := f.k.Typed.CoreV1().Secrets(f.src.GetNamespace())
+			if _, err := secrets.Create(t.Context(), sec, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			r := chi.NewRouter()
+			r.Use(rbac.MiddlewareWithServerAccess(f.rt, nil))
+			MountTunnelCredentials(r, f.rt.Registry)
+			for _, method := range []string{"GET", "PUT", "DELETE"} {
+				rr := doWithUser(t, r, method, "/servers/arena:tunnel-credentials", putReq{Provider: "frp", Values: map[string]string{"token": "changed"}}, f.u)
+				if method == "GET" {
+					if rr.Code != 200 || !bytes.Contains(rr.Body.Bytes(), []byte(`"configured":false`)) {
+						t.Fatalf("presence %d %s", rr.Code, rr.Body)
+					}
+				} else if rr.Code < 400 {
+					t.Fatalf("allowed %s on alias", method)
+				}
+			}
+			got, err := secrets.Get(t.Context(), sec.Name, metav1.GetOptions{})
+			if err != nil || string(got.Data["token"]) != "retained" || got.StringData["token"] != "" {
+				t.Fatal("service credential changed", err)
+			}
+		})
 	}
 }

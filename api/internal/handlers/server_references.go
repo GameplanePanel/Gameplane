@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -28,9 +29,14 @@ func soleServerOwner(obj metav1.Object, name string, uid types.UID) bool {
 // inputs to new, independently owned Secrets and ConfigMaps on the target.
 func validateServerReferences(ctx context.Context, k *kube.Client, ns string, desired, owner *unstructured.Unstructured) error {
 	destination := strAt(desired, "spec", "backupPolicy", "repoRef", "name")
-	type reference struct{ resource, name string }
+	strict := access.RuntimeFrom(ctx) != nil
+	var uses *serverCredentialUse
+	type reference struct {
+		resource, name string
+		tunnel         bool
+	}
 	checked := map[reference]bool{}
-	owned := func(resource string, input any) bool {
+	owned := func(resource string, input any, tunnel bool) bool {
 		ref, ok := input.(map[string]any)
 		name, _ := ref["name"].(string)
 		if !ok || len(validation.IsDNS1123Subdomain(name)) != 0 ||
@@ -39,7 +45,7 @@ func validateServerReferences(ctx context.Context, k *kube.Client, ns string, de
 			return false
 		}
 		gvr := schema.GroupVersionResource{Version: "v1", Resource: resource}
-		id := reference{resource, name}
+		id := reference{resource, name, tunnel}
 		if checked[id] {
 			return true
 		}
@@ -47,6 +53,19 @@ func validateServerReferences(ctx context.Context, k *kube.Client, ns string, de
 		if err != nil || obj == nil || obj.GetName() != name || obj.GetNamespace() != ns ||
 			!soleServerOwner(obj, owner.GetName(), owner.GetUID()) || resource == "secrets" && obj.GetLabels()[destinationLabel] == "true" {
 			return false
+		}
+		if strict && resource == "secrets" {
+			if uses == nil {
+				found, valid := serverCredentialUses(ctx, k, owner, desired)
+				if !valid && !found.unchanged {
+					return false
+				}
+				uses = &found
+			}
+			typ, _, typeErr := unstructured.NestedString(obj.Object, "type")
+			if !uses.unchanged && (typeErr != nil || serviceCredential(name, typ, obj.GetLabels()) || !uses.available(owner.GetName(), name, tunnel)) {
+				return false
+			}
 		}
 		checked[id] = true
 		return true
@@ -64,13 +83,14 @@ func validateServerReferences(ctx context.Context, k *kube.Client, ns string, de
 			continue
 		}
 		from, ok := item["valueFrom"].(map[string]any)
-		if !ok || (from["secretKeyRef"] != nil && !owned("secrets", from["secretKeyRef"])) ||
-			(from["configMapKeyRef"] != nil && !owned("configmaps", from["configMapKeyRef"])) {
+		if !ok || strict && (len(from) != 1 || item["value"] != nil && item["value"] != "") ||
+			(from["secretKeyRef"] != nil && !owned("secrets", from["secretKeyRef"], false)) ||
+			(from["configMapKeyRef"] != nil && !owned("configmaps", from["configMapKeyRef"], false)) {
 			return errors.New("environment reference is not a permitted server-owned input")
 		}
 	}
 	ref, _, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "networking", "tunnel", "credentialsSecretRef")
-	if err != nil || ref != nil && !owned("secrets", ref) {
+	if err != nil || ref != nil && !owned("secrets", ref, true) {
 		return errors.New("tunnel credentials are not a permitted server-owned input")
 	}
 	return nil

@@ -79,7 +79,7 @@ func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 	MountServerSettings(r, rt.Registry, nil)
 	backup := admissionBackup(t, k, gs, "volume-snapshot")
 	for _, kind := range []string{"Secret", "ConfigMap"} {
-		for _, name := range []string{"good", "stale", "approved"} {
+		for _, name := range []string{"good", "good-tunnel", "stale", "approved", "gameplane-sftp-service-token", "arena-agent-tls"} {
 			ref := ownedServerInput(kind, name, gs)
 			if name == "stale" {
 				owners := ref.GetOwnerReferences()
@@ -96,12 +96,15 @@ func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 		label, secret, config, tunnel string
 		allow                         bool
 	}{
-		{"live", "good", "good", "good", true},
-		{"stale-secret", "stale", "good", "good", false},
-		{"stale-config", "good", "stale", "good", false},
+		{"live", "good", "good", "good-tunnel", true},
+		{"stale-secret", "stale", "good", "good-tunnel", false},
+		{"stale-config", "good", "stale", "good-tunnel", false},
 		{"stale-tunnel", "good", "good", "stale", false},
-		{"repo-env", "approved", "good", "good", false},
+		{"repo-env", "approved", "good", "good-tunnel", false},
 		{"repo-tunnel", "good", "good", "approved", false},
+		{"dual-link", "good", "good", "good", false},
+		{"agent-env", "arena-agent-tls", "good", "good-tunnel", false},
+		{"sftp-tunnel", "good", "good", "gameplane-sftp-service-token", false},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			src := gs.DeepCopy()
