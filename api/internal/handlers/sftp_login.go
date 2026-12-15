@@ -234,7 +234,7 @@ func sftpSessionBatch(w http.ResponseWriter, req *http.Request) (string, []strin
 	return caller.Cluster, body.SessionTokens, true
 }
 
-func sftpBatchError(w http.ResponseWriter, req *http.Request, err error) {
+func sftpSessionError(w http.ResponseWriter, req *http.Request, err error) {
 	if errors.Is(err, auth.ErrCredentialSessionChanged) {
 		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 		return
@@ -268,7 +268,7 @@ func (h *sftpLoginHandler) check(w http.ResponseWriter, req *http.Request) {
 
 	missing, err := h.sessions.CheckSFTPSessions(req.Context(), cluster, digests)
 	if err != nil {
-		sftpBatchError(w, req, err)
+		sftpSessionError(w, req, err)
 		return
 	}
 	for _, d := range missing {
@@ -293,7 +293,7 @@ func (h *sftpLoginHandler) end(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if err := h.sessions.EndSFTPSessions(req.Context(), cluster, digests); err != nil {
-		sftpBatchError(w, req, err)
+		sftpSessionError(w, req, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -339,6 +339,11 @@ func (h *sftpServersHandler) list(w http.ResponseWriter, req *http.Request) {
 		}
 		items = append(items, sftpServerItem{UID: ref.UID, Namespace: ref.Namespace, Server: ref.Name, Write: write})
 	}
+	if err := auth.RevalidateSFTPDiscovery(ctx); err != nil {
+		sftpSessionError(w, req, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, map[string]any{"items": items})
 }
 

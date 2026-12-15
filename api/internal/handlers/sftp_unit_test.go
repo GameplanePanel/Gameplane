@@ -196,18 +196,17 @@ func sftpUnitGet(t *testing.T, h http.Handler, path string) *httptest.ResponseRe
 }
 
 func TestSFTPServersUnit_List(t *testing.T) {
-	fake := &sftpFakeServers{items: []unstructured.Unstructured{
-		sftpFakeServer(scope.DefaultNamespace, "mine", 7),
-		sftpFakeServer(scope.DefaultNamespace, "theirs", 8),
-	}}
-	files := rbac.NewFileAccess(fake, fake)
-	user := &auth.User{ID: 7, Username: "seven", Role: "viewer"}
+	env := newSFTPLoginEnv(t)
+	name, id := env.seedUser(t, "x")
+	fake, files := env.fake, env.files
+	fake.items = []unstructured.Unstructured{
+		sftpFakeServer(scope.DefaultNamespace, "mine", id),
+		sftpFakeServer(scope.DefaultNamespace, "theirs", id+1),
+	}
+	user := &auth.User{ID: id, Username: name, Role: "viewer"}
 	caller := auth.SFTPCaller{Cluster: scope.DefaultCluster, SessionID: 3}
 
-	ok := sftpServersRouter(files, func(ctx context.Context) context.Context {
-		return auth.WithUser(auth.WithSFTPCaller(ctx, caller), user)
-	})
-	rr := sftpUnitGet(t, ok, "/sftp/v1/servers")
+	rr := env.listServers(t, env.serverToken(t, id))
 	var out struct {
 		Items []sftpServerItem `json:"items"`
 	}
@@ -231,6 +230,9 @@ func TestSFTPServersUnit_List(t *testing.T) {
 		}, http.StatusForbidden, "server.forbidden"},
 		"no user": {files, func(ctx context.Context) context.Context { return auth.WithSFTPCaller(ctx, caller) },
 			http.StatusUnauthorized, "server.common.unauthenticated"},
+		"unverified session": {files, func(ctx context.Context) context.Context {
+			return auth.WithUser(auth.WithSFTPCaller(ctx, caller), user)
+		}, http.StatusUnauthorized, "server.common.unauthenticated"},
 		"unknown cluster": {rbac.NewFileAccess(nil, nil), func(ctx context.Context) context.Context {
 			return auth.WithUser(auth.WithSFTPCaller(ctx, caller), user)
 		}, http.StatusBadRequest, ""},

@@ -24,6 +24,7 @@ type SFTPCaller struct {
 
 type sftpCallerKey struct{}
 type sftpServiceDigestKey struct{}
+type sftpDiscoveryKey struct{}
 
 // WithSFTPCaller returns a context carrying the SFTP caller that made the request.
 func WithSFTPCaller(ctx context.Context, c SFTPCaller) context.Context {
@@ -133,11 +134,47 @@ func (s *SessionStore) serveSFTPSession(w http.ResponseWriter, req *http.Request
 	}
 	ctx := WithUser(req.Context(), u)
 	ctx = WithSFTPCaller(ctx, SFTPCaller{Cluster: sess.Cluster, SessionID: sess.ID})
+	if req.Method == http.MethodGet && req.URL.Path == "/sftp/v1/servers" {
+		digest := sessionDigest(raw)
+		ctx = context.WithValue(ctx, sftpDiscoveryKey{}, func(check context.Context) error {
+			return s.checkSFTPDiscovery(check, sess, digest)
+		})
+	}
 	SetActor(req.Context(), u.Username)
 	SetSource(req.Context(), "sftp")
 	s.TouchSFTPCredential(ctx, sess.UserID, sess.Credential)
 	s.slideSFTPSession(ctx, sess.ID)
 	next.ServeHTTP(w, req.WithContext(ctx))
+}
+
+// RevalidateSFTPDiscovery checks the original session at response time. A
+// caller identifier alone is insufficient proof of an authenticated request.
+func RevalidateSFTPDiscovery(ctx context.Context) error {
+	check, ok := ctx.Value(sftpDiscoveryKey{}).(func(context.Context) error)
+	if !ok || ctx.Err() != nil {
+		return ErrCredentialSessionChanged
+	}
+	return check(ctx)
+}
+
+func (s *SessionStore) checkSFTPDiscovery(ctx context.Context, session SFTPSession, digest string) error {
+	user := UserFromContext(ctx)
+	caller, ok := SFTPCallerFromContext(ctx)
+	if !ok || user == nil || user.ID != session.UserID || caller.Cluster != session.Cluster || caller.SessionID != session.ID {
+		return ErrCredentialSessionChanged
+	}
+	// Resolve the registration first. Read session, service and account
+	// validity together after all Kubernetes work, once for the whole list.
+	uid, err := s.sftpGeneration(ctx, session.Cluster)
+	if err != nil {
+		return ErrCredentialSessionChanged
+	}
+	row := s.db.DB.QueryRowContext(ctx, `SELECT s.expires_at
+		FROM sftp_sessions s JOIN users u ON u.id=s.user_id
+		WHERE s.id=? AND s.digest=? AND s.user_id=? AND s.credential=? AND s.session_epoch=?
+		AND s.cluster=? AND s.registration_uid=? AND u.role=? AND `+sftpLiveSessionSQL,
+		session.ID, digest, user.ID, session.Credential, session.SessionEpoch, session.Cluster, uid, user.Role)
+	return checkCredentialExpiration(row)
 }
 
 // SFTPSessionGuard limits SFTP session-token requests to sftpSessionRoutes and pins them to the
