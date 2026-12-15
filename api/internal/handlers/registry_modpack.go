@@ -141,17 +141,8 @@ func detailedPackView(b access.Binding) bool {
 // through the agent (GET only; POST/DELETE skip the agent round trip).
 func (h *registryHandler) modpackViewFor(req *http.Request, target *modTarget, gs *unstructured.Unstructured, withMissing bool) modpackView {
 	view := modpackView{MissingFiles: []modpackMissingFile{}}
-	spec, hasSpec, _ := unstructured.NestedMap(gs.Object, "spec", "modpack")
 	st, _, _ := unstructured.NestedMap(gs.Object, "status", "modpack")
-	applied, hasApplied, _ := unstructured.NestedMap(st, "applied")
-	removing := gs.GetAnnotations()[modpackRemoveAnnotation] != ""
-
-	switch {
-	case hasSpec:
-		view.Active = activeFrom(spec, false)
-	case hasApplied && removing:
-		view.Active = activeFrom(applied, true)
-	}
+	view.Active = currentModpack(gs)
 	view.Phase = modpackPhase(gs)
 	if b, scoped := access.ServerFrom(req.Context()); scoped && !detailedPackView(b) {
 		return view
@@ -223,13 +214,13 @@ func modpackChangeInProgress(gs *unstructured.Unstructured) bool {
 }
 
 // currentModpack is the pack the server has now: spec.modpack, else the
-// applied pack of a removal still pending. Nil when none.
+// applied pack the operator still renders. Only an explicit removal is pending.
 func currentModpack(gs *unstructured.Unstructured) *modpackActive {
 	if spec, ok, _ := unstructured.NestedMap(gs.Object, "spec", "modpack"); ok {
 		return activeFrom(spec, false)
 	}
 	if applied, ok, _ := unstructured.NestedMap(gs.Object, "status", "modpack", "applied"); ok {
-		return activeFrom(applied, true)
+		return activeFrom(applied, gs.GetAnnotations()[modpackRemoveAnnotation] != "")
 	}
 	return nil
 }

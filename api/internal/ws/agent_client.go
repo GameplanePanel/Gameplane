@@ -77,7 +77,7 @@ func (c *AgentClient) GetJSONForCluster(ctx context.Context, cluster, name, name
 	if _, bound := access.ServerFrom(ctx); bound && path != gatewayprotocol.ScopedMods {
 		return errors.New("invalid scoped manifest route")
 	}
-	resp, cancel, err := c.get(ctx, cluster, name, namespace, path, "", "application/json")
+	resp, cancel, err := c.get(ctx, cluster, agentTarget{name: name, namespace: namespace}, path, "", "application/json")
 	if err != nil {
 		return err
 	}
@@ -105,8 +105,21 @@ var ErrAgentFileNotFound = errors.New("agent file not found")
 // file is cut, not an error). A missing file is ErrAgentFileNotFound; any other
 // failure (no pod, agent unreachable, 4xx/5xx) is a wrapped error.
 func (c *AgentClient) ReadFileForCluster(ctx context.Context, cluster, name, namespace, path string, limit int64) ([]byte, error) {
+	return c.readFile(ctx, cluster, agentTarget{name: name, namespace: namespace}, path, limit)
+}
+
+// ReadFileForUID binds a background adoption read to the exact object that
+// supplied the legacy configuration, even without a browser grant.
+func (c *AgentClient) ReadFileForUID(ctx context.Context, cluster, name, namespace, uid, path string, limit int64) ([]byte, error) {
+	if uid == "" {
+		return nil, rbac.ErrServerIdentityChanged
+	}
+	return c.readFile(ctx, cluster, agentTarget{name: name, namespace: namespace, uid: uid}, path, limit)
+}
+
+func (c *AgentClient) readFile(ctx context.Context, cluster string, target agentTarget, path string, limit int64) ([]byte, error) {
 	query := url.Values{"path": {path}}.Encode()
-	resp, cancel, err := c.get(ctx, cluster, name, namespace, "/files/read", query, "*/*")
+	resp, cancel, err := c.get(ctx, cluster, target, "/files/read", query, "*/*")
 	if err != nil {
 		return nil, err
 	}
@@ -164,11 +177,9 @@ func currentReadPolicy(ctx context.Context, path string) (string, error) {
 	return (sa.FilePolicy{UID: t.UID, Allow: map[string][]sa.Selector{"files.read": {{Path: entry, Mode: "exact"}}}}).Encode()
 }
 
-// get resolves the target and transport (the former body of GetJSONForCluster,
-// unchanged) and performs one GET. The caller must call the returned cancel
+// get resolves the target and performs one GET. The caller must cancel
 // after it has finished with the response body.
-func (c *AgentClient) get(ctx context.Context, cluster, name, namespace, path, rawQuery, accept string) (*http.Response, context.CancelFunc, error) {
-	target := agentTarget{name: name, namespace: namespace}
+func (c *AgentClient) get(ctx context.Context, cluster string, target agentTarget, path, rawQuery, accept string) (*http.Response, context.CancelFunc, error) {
 	if err := target.validate(); err != nil {
 		return nil, nil, err
 	}
@@ -192,7 +203,10 @@ func (c *AgentClient) get(ctx context.Context, cluster, name, namespace, path, r
 	} else if bound, ok := rbac.BoundServerIdentity(ctx); ok {
 		// Legacy clients lack a registry, but can still enforce the exact
 		// ownership grant at the receiving agent's UID route.
-		if err := rbac.ValidateServerIdentity(ctx, scope.DefaultCluster, namespace, name, bound.UID); err != nil {
+		if target.uid != "" && target.uid != bound.UID {
+			return nil, nil, rbac.ErrServerIdentityChanged
+		}
+		if err := rbac.ValidateServerIdentity(ctx, scope.DefaultCluster, target.namespace, target.name, bound.UID); err != nil {
 			return nil, nil, err
 		}
 		target.uid = bound.UID

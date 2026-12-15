@@ -145,3 +145,27 @@ func TestScopedModpackReadsSendFilePolicyAndRecheckBeforeReturning(t *testing.T)
 		}
 	}
 }
+
+func TestAdoptionManifestReadRefusesReplacedAgent(t *testing.T) {
+	_, _, _, reg := newGameRouteFixture(t, map[string]any{}, `[]`)
+	var calls atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/v1/targets/gs-uid/files/read" {
+			t.Errorf("wrong adoption path %s", r.URL)
+		}
+		_, _ = w.Write([]byte("valid"))
+	}))
+	defer srv.Close()
+	c := testAgentClient(srv)
+	c.gateway = &agentGatewayResolver{registry: reg}
+	for _, uid := range []string{"previous", "", "gs-uid"} {
+		data, err := c.ReadFileForUID(t.Context(), "local", "alpha", scope.DefaultNamespace, uid, "manifest", 1024)
+		if (err == nil) != (uid == "gs-uid") || (string(data) == "valid") != (uid == "gs-uid") {
+			t.Fatalf("uid %q got %q %v", uid, data, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("%d requests", calls.Load())
+	}
+}

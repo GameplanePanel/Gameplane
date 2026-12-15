@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"reflect"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // modpackAdoptedAnnotation mirrors v1alpha1.ModpackAdoptedAnnotation.
@@ -29,7 +32,7 @@ type adoptPlan struct {
 
 // legacyModpackPlan returns the adoption plan for a legacy server, or false.
 func legacyModpackPlan(gs, tmpl *unstructured.Unstructured) (adoptPlan, bool) {
-	if tmpl == nil {
+	if tmpl == nil || tmpl.GetDeletionTimestamp() != nil || gs == nil || gs.GetUID() == "" || gs.GetDeletionTimestamp() != nil {
 		return adoptPlan{}, false
 	}
 	if _, has, _ := unstructured.NestedMap(gs.Object, "spec", "modpack"); has {
@@ -51,7 +54,7 @@ func legacyModpackPlan(gs, tmpl *unstructured.Unstructured) (adoptPlan, bool) {
 			if name, _ := m["name"].(string); name != p.modpacks.refEnv {
 				continue
 			}
-			if value, _ := m["value"].(string); modpackProjectRe.MatchString(value) {
+			if value, _ := m["value"].(string); validProjectID(value) && modpackProjectRe.MatchString(value) {
 				return adoptPlan{provider: p.provider, project: value, versionFile: p.modpacks.adoptVersionFile}, true
 			}
 		}
@@ -66,8 +69,16 @@ func readAdoptedVersion(ctx context.Context, files AgentFileReader, cluster stri
 	if files == nil || f == nil || !serverHasPod(gs) {
 		return ""
 	}
-	data, err := files.ReadFileForCluster(ctx, cluster, gs.GetName(), gs.GetNamespace(), f.path, adoptFileCap)
-	if err != nil {
+	var data []byte
+	var err error
+	if pinned, ok := files.(interface {
+		ReadFileForUID(context.Context, string, string, string, string, string, int64) ([]byte, error)
+	}); ok {
+		data, err = pinned.ReadFileForUID(ctx, cluster, gs.GetName(), gs.GetNamespace(), string(gs.GetUID()), f.path, adoptFileCap+1)
+	} else {
+		data, err = files.ReadFileForCluster(ctx, cluster, gs.GetName(), gs.GetNamespace(), f.path, adoptFileCap+1)
+	}
+	if err != nil || len(data) > adoptFileCap || !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(data))) {
 		return ""
 	}
 	var doc map[string]any
@@ -75,7 +86,7 @@ func readAdoptedVersion(ctx context.Context, files AgentFileReader, cluster stri
 		return ""
 	}
 	v, _ := doc[f.field].(string)
-	if v == "" || !modpackVersionRe.MatchString(v) {
+	if !validProjectID(v) || !modpackVersionRe.MatchString(v) {
 		return ""
 	}
 	return v
@@ -99,11 +110,19 @@ func adoptLegacyModpack(ctx context.Context, k *kube.Client, cluster string, fil
 		if err != nil {
 			return err
 		}
-		if gs.GetUID() != "" && cur.GetUID() != gs.GetUID() {
+		if cur.GetUID() != gs.GetUID() || cur.GetDeletionTimestamp() != nil {
 			return apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), gs.GetName())
 		}
-		if _, still := legacyModpackPlan(cur, tmpl); !still {
-			out = cur
+		out = cur
+		if !sameModState(gs, cur) || gs.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation] != cur.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation] {
+			return nil
+		}
+		effective, err := k.EffectiveGameTemplate(ctx, cur)
+		if err != nil {
+			return err
+		}
+		check, still := legacyModpackPlan(cur, effective)
+		if !still || !reflect.DeepEqual(check, plan) || tmpl.GetUID() != effective.GetUID() || !reflect.DeepEqual(tmpl.Object["spec"], effective.Object["spec"]) {
 			return nil
 		}
 		spec := map[string]any{"provider": plan.provider, "project": plan.project}
@@ -158,7 +177,6 @@ func RunModpackAdoptSweep(ctx context.Context, clients *kube.Registry, files Age
 }
 
 func sweepModpackAdoption(ctx context.Context, k *kube.Client, cluster string, files AgentFileReader, logger *slog.Logger) {
-	templates := map[string]*unstructured.Unstructured{}
 	adopted, failed := 0, 0
 	for _, ns := range scope.AllowedNamespaces {
 		list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(ctx, metav1.ListOptions{})
@@ -175,16 +193,15 @@ func sweepModpackAdoption(ctx context.Context, k *kube.Client, cluster string, f
 			if name == "" {
 				continue
 			}
-			tmpl, seen := templates[name]
-			if !seen {
-				tmpl, err = k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, name, metav1.GetOptions{})
-				if err != nil {
-					tmpl = nil
-					if !apierrors.IsNotFound(err) {
-						logger.Warn("modpack adoption sweep: get template", "cluster", cluster, "template", name, "err", err)
-					}
+			if _, present, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "env"); !present {
+				continue
+			}
+			tmpl, err := k.EffectiveGameTemplate(ctx, gs)
+			if err != nil {
+				if !apierrors.IsNotFound(err) {
+					logger.Warn("modpack adoption sweep: get template", "cluster", cluster, "template", name, "err", err)
 				}
-				templates[name] = tmpl
+				continue
 			}
 			_, did, err := adoptLegacyModpack(ctx, k, cluster, files, gs, tmpl)
 			switch {
