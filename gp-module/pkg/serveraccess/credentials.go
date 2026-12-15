@@ -8,13 +8,13 @@ import (
 // CredentialReserved identifies infrastructure Secrets that cannot become
 // ordinary workload inputs, even with matching owner metadata. Older labels
 // can hold the consumer name. A basic-auth Secret can be an app's own login.
-func CredentialReserved(name, secretType string, labels map[string]string, extraNames ...string) bool {
+func CredentialReserved(name, typ string, labels map[string]string, extraNames ...string) bool {
 	switch name {
 	case "gameplane-sftp-host-key", "gameplane-sftp-service-token", "gameplane-agent-ca", "gameplane-agent-client",
 		"gameplane-tls", "gameplane-audit-syslog-bridge-token", "gameplane-dns-hub-tls":
 		return true
 	}
-	if secretType != "kubernetes.io/basic-auth" && (strings.HasPrefix(secretType, "kubernetes.io/") || strings.HasPrefix(secretType, "bootstrap.kubernetes.io/")) {
+	if typ != "kubernetes.io/basic-auth" && (strings.HasPrefix(typ, "kubernetes.io/") || strings.HasPrefix(typ, "bootstrap.kubernetes.io/")) {
 		return true
 	}
 	for _, key := range []string{"cluster-kubeconfig", "notification-sink", "auth-provider", "mod-registry",
