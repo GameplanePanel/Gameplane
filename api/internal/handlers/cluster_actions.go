@@ -201,16 +201,29 @@ func randToken(n int) (string, error) {
 	return string(b), nil
 }
 
-// caCertHash returns the "sha256:<hex>" hash of the cluster CA's public
-// key (the format kubeadm's --discovery-token-ca-cert-hash expects).
-func caCertHash(cfg *rest.Config) (string, error) {
+// A client using system trust need not declare a CA. If configured,
+// resolve it before issuing any credential and never drop it on error.
+func clusterCA(cfg *rest.Config) ([]byte, error) {
 	pemBytes := cfg.CAData
 	if len(pemBytes) == 0 && cfg.CAFile != "" {
 		b, err := os.ReadFile(cfg.CAFile)
 		if err != nil {
-			return "", fmt.Errorf("read CA file: %w", err)
+			return nil, fmt.Errorf("read CA file: %w", err)
 		}
 		pemBytes = b
+	}
+	if (len(pemBytes) != 0 || cfg.CAFile != "") && !x509.NewCertPool().AppendCertsFromPEM(pemBytes) {
+		return nil, errors.New("invalid cluster CA certificate")
+	}
+	return pemBytes, nil
+}
+
+// caCertHash returns the "sha256:<hex>" hash of the cluster CA's public
+// key (the format kubeadm's --discovery-token-ca-cert-hash expects).
+func caCertHash(cfg *rest.Config) (string, error) {
+	pemBytes, err := clusterCA(cfg)
+	if err != nil {
+		return "", err
 	}
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
@@ -231,6 +244,15 @@ func (h *clusterActions) kubeconfig(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if h.notEnabled(w, req) {
+		return
+	}
+	if !h.issuanceAllowed(req.Context()) {
+		http.NotFound(w, req)
+		return
+	}
+	caPEM, err := clusterCA(h.k.Config)
+	if err != nil {
+		httperr.Write(w, req, err)
 		return
 	}
 	u := auth.UserFromContext(req.Context())
@@ -272,10 +294,6 @@ func (h *clusterActions) kubeconfig(w http.ResponseWriter, req *http.Request) {
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 
-	caPEM := h.k.Config.CAData
-	if len(caPEM) == 0 && h.k.Config.CAFile != "" {
-		caPEM, _ = os.ReadFile(h.k.Config.CAFile)
-	}
 	kubeconfig := renderKubeconfig(h.apiServerHost(), caPEM, certPEM, keyPEM, username)
 
 	if !h.issuanceAllowed(req.Context()) {

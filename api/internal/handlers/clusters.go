@@ -151,28 +151,15 @@ func (h clustersHandler) checkRegistrationCredential(ctx context.Context, cluste
 	if store == nil || !h.managementCurrent(ctx) {
 		return false, errors.New("management store unavailable")
 	}
-	opts := metav1.ListOptions{Limit: 200}
-	seen := map[string]bool{}
-	for {
-		page, err := store.List(ctx, opts)
-		if err != nil || page == nil {
-			slog.Warn("cannot verify registration credential references", "cluster", cluster)
-			return false, errors.New("registration credential verification failed")
-		}
-		for i := range page.Items {
-			current := &page.Items[i]
-			if create && current.GetName() == cluster || !kube.RegistrationExcludesCredential(current, name) {
-				return false, nil
-			}
-		}
-		opts.Continue = page.GetContinue()
-		if opts.Continue == "" {
-			break
-		}
-		if seen[opts.Continue] {
-			return false, errors.New("registration credential verification did not progress")
-		}
-		seen[opts.Continue] = true
+	available, err := walkRegistrations(ctx, store, func(current *unstructured.Unstructured) bool {
+		return (!create || current.GetName() != cluster) && kube.RegistrationExcludesCredential(current, name)
+	})
+	if err != nil {
+		slog.Warn("cannot verify registration credential references", "cluster", cluster)
+		return false, errors.New("registration credential verification failed")
+	}
+	if !available {
+		return false, nil
 	}
 	// The original name can be reused during enumeration.
 	current, err := store.Get(ctx, cluster, metav1.GetOptions{})

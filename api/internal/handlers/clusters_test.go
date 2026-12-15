@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -349,7 +348,9 @@ func TestMountClusters_DeleteSuccess(t *testing.T) {
 			"kubeconfig": []byte("fake"),
 		},
 	}
-	_, _ = k.Typed.CoreV1().Secrets("gameplane-system").Create(context.Background(), secret, metav1.CreateOptions{})
+	if _, err := k.Typed.CoreV1().Secrets("gameplane-system").Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 
 	r := mountClustersRouter(k, reg)
 
@@ -357,6 +358,9 @@ func TestMountClusters_DeleteSuccess(t *testing.T) {
 
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("delete remote: expected 204, got %d %s", rr.Code, rr.Body)
+	}
+	if _, err := k.Typed.CoreV1().Secrets("gameplane-system").Get(t.Context(), secret.Name, metav1.GetOptions{}); err != nil {
+		t.Fatal("removal touched an unmarked Secret", err)
 	}
 }
 

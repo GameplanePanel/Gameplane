@@ -246,7 +246,7 @@ func mockAPIServer(t *testing.T, nodes []corev1.Node, metrics http.HandlerFunc) 
 			Items:    nodes,
 		}
 		if err := json.NewEncoder(w).Encode(list); err != nil {
-			t.Fatalf("encode node list: %v", err)
+			t.Errorf("encode node list: %v", err)
 		}
 	})
 	if metrics != nil {

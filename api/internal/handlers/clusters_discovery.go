@@ -11,6 +11,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,6 +22,49 @@ import (
 type discoveredRegistration struct {
 	name, uid string
 	remote    *unstructured.Unstructured
+}
+
+// Discovery and credential cleanup must agree on the full set of live
+// references. An empty intermediate page can still have a continuation.
+func walkRegistrations(ctx context.Context, storage kube.ClusterStore, visit func(*unstructured.Unstructured) bool) (bool, error) {
+	opts := metav1.ListOptions{Limit: 200}
+	tokens, names := map[string]bool{}, map[string]bool{}
+	var revision string
+	for {
+		page, err := storage.List(ctx, opts)
+		if err != nil {
+			if opts.Continue != "" && apierrors.IsNotFound(err) {
+				return false, errors.New("registration inventory changed")
+			}
+			return false, err
+		}
+		if page == nil || unfinishedPage(page) {
+			return false, errors.New("registration inventory incomplete")
+		}
+		if opts.Continue == "" {
+			revision = page.GetResourceVersion()
+		} else if page.GetResourceVersion() != revision {
+			return false, errors.New("registration inventory changed")
+		}
+		for i := range page.Items {
+			row := &page.Items[i]
+			if names[row.GetName()] {
+				return false, errors.New("duplicate registration identity")
+			}
+			names[row.GetName()] = true
+			if !visit(row) {
+				return false, nil
+			}
+		}
+		opts.Continue = page.GetContinue()
+		if opts.Continue == "" {
+			return true, nil
+		}
+		if tokens[opts.Continue] {
+			return false, errors.New("registration inventory did not progress")
+		}
+		tokens[opts.Continue] = true
+	}
 }
 
 // Enumerate persisted registrations, including disconnected ones. A missing
@@ -47,26 +91,23 @@ func (h clustersHandler) registrations(ctx context.Context, rt *access.Runtime) 
 	if storage == nil {
 		return nil, errors.New("registration storage unavailable")
 	}
-	registrations, err := storage.List(ctx, metav1.ListOptions{})
+	var remote []discoveredRegistration
+	_, err := walkRegistrations(ctx, storage, func(row *unstructured.Unstructured) bool {
+		name, uid := row.GetName(), string(row.GetUID())
+		if name == local || name == "" || name == "*" || row.GetNamespace() != "" || row.GetDeletionTimestamp() != nil || rt != nil && (uid == "" || uid == rbac.RegistrationCollection) {
+			return true
+		}
+		remote = append(remote, discoveredRegistration{name, uid, row})
+		return true
+	})
 	if apierrors.IsNotFound(err) {
 		return out, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list cluster registrations: %w", err)
 	}
-	if registrations == nil {
-		return nil, errors.New("registration inventory unavailable")
-	}
-	sort.Slice(registrations.Items, func(i, j int) bool { return registrations.Items[i].GetName() < registrations.Items[j].GetName() })
-	for i := range registrations.Items {
-		row := &registrations.Items[i]
-		name, uid := row.GetName(), string(row.GetUID())
-		if name == local || name == "" || name == "*" || row.GetNamespace() != "" || row.GetDeletionTimestamp() != nil || rt != nil && (uid == "" || uid == rbac.RegistrationCollection) {
-			continue
-		}
-		out = append(out, discoveredRegistration{name, uid, row})
-	}
-	return out, nil
+	sort.Slice(remote, func(i, j int) bool { return remote[i].name < remote[j].name })
+	return append(out, remote...), nil
 }
 
 type discoveryPolicy struct {
