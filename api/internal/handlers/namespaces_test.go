@@ -19,6 +19,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -348,5 +349,48 @@ func TestNamespacedDiscoveryRechecksFleetAuthority(t *testing.T) {
 	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(t.Context(), server, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	check([]string{ns})
+}
+
+func TestInventoryDiscoveryRequiresLiveHTTPVisibility(t *testing.T) {
+	const ns = scope.DefaultNamespace
+	withAllowedNamespaces(t, []string{ns, "empty"})
+	store, reg := newTestStore(t), bindingTestRegistry()
+	seedRole(t, store, "inventory", "servers:inventory")
+	caller := &auth.User{ID: seedUser(t, store, "reader", "inventory", "")}
+	bindAccountActor(t, store, caller, "inventory")
+	rt := &access.Runtime{Store: store, Registry: reg}
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountNamespaces(r, reg)
+	check := func(want []string) {
+		t.Helper()
+		rr := doNamespaces(t, r, caller, "")
+		if got := decodeNamespaces(t, rr); rr.Code != 200 || !slices.Equal(got, want) {
+			t.Fatalf("namespaces %d %v want %v", rr.Code, got, want)
+		}
+	}
+	check(nil)
+	k, _ := reg.Get("local")
+	resource := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	gs := fleetObject("GameServer", ns, "arena", "server-uid")
+	if _, err := resource.Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{ns})
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('view',?,'local','local-generation',?,?,'arena','server-uid','server.view','[]')`, caller.ID, ns, "uid-"+ns); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+	if err := resource.Delete(t.Context(), gs.GetName(), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	gs.SetUID("replacement")
+	if _, err := resource.Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// The old UID's Block cannot hide a new server when this independent
+	// namespace-wide HTTP permission still applies.
 	check([]string{ns})
 }
