@@ -139,20 +139,30 @@ func TestSFTPEndUnit_StoreRejectsOversizeDirectly(t *testing.T) {
 func TestSFTPServiceRequestHasOneUnambiguousBody(t *testing.T) {
 	env := newSFTPLoginEnv(t)
 	h := sftpLoginRouter(env)
+	_, id := env.seedUser(t, "x")
+	live := env.serverToken(t, id)
 	for _, tc := range []struct{ path, body string }{
 		{"login", `{"username":"one","userName":"two","password":"x","remoteAddr":"192.0.2.1:4022"}`},
 		{"login", `{"username":"one","password":"x","unexpected":true}`},
 		{"login", `null`},
+		{"login", `{"username":"one","password":"x","publicKey":null}`},
+		{"login", `{"username":"one","password":null,"publicKey":"key"}`},
+		{"login", `{"username":"one","password":"x","remoteAddr":null}`},
 		{"sessions/check", `{"sessionTokens":[],"SessionTokens":[]}`},
 		{"sessions/check", `{"sessionTokens":[],"cluster":"other"}`},
 		{"sessions/check", `{}`},
+		{"sessions/check", `{"sessionTokens":[null]}`},
 		{"sessions/end", `{"sessionTokens":[]} {}`},
 		{"sessions/end", `{"sessionTokens":null}`},
+		{"sessions/end", `{"sessionTokens":["` + live + `",null]}`},
 		{"sessions/end", `{"sessionTokens":[]}` + strings.Repeat(" ", 1<<20)},
 	} {
 		if rr := sftpUnitRawPost(t, env, h, "/sftp/v1/"+tc.path, tc.body); rr.Code != 400 || sftpProblemID(t, rr) != "server.common.invalid_json" {
 			t.Fatalf("%s accepted ambiguous service request: %d", tc.path, rr.Code)
 		}
+	}
+	if sftpEndRevokedAt(t, env, live).Valid {
+		t.Fatal("invalid batch revoked its valid token")
 	}
 }
 

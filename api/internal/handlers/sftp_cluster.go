@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/net/idna"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -26,6 +29,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 // SFTPClusterMount wires the per-cluster SFTP endpoint routes (spec 040, US4). A nil Sessions skips them.
@@ -106,7 +110,7 @@ func localSFTPFingerprint(k *kube.Client, ns, secretName string) func(ctx contex
 		if err != nil {
 			return "", fmt.Errorf("read sftp host key secret: %w", err)
 		}
-		if secret == nil || secret.DeletionTimestamp != nil {
+		if secret == nil || secret.GetName() != secretName || secret.GetNamespace() != ns || secret.DeletionTimestamp != nil {
 			return "", nil
 		}
 		data := secret.Data[sftpHostKeyDataKey]
@@ -148,32 +152,32 @@ func clusterExists(defaultID string, k *kube.Client) func(ctx context.Context, n
 // userinfo or scheme.
 func validSFTPAddress(addr string) bool {
 	if addr == "" || len(addr) > 255 || strings.ContainsAny(addr, "/\\@?#") ||
-		strings.ContainsFunc(addr, unicode.IsSpace) || strings.ContainsFunc(addr, unicode.IsControl) {
+		strings.ContainsFunc(addr, func(r rune) bool { return unicode.IsSpace(r) || unicode.In(r, unicode.Cc, unicode.Cf) }) {
 		return false
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		// A bracketed IPv6 literal without a port; any other colon means a bare IPv6 address, which needs brackets.
 		if strings.HasPrefix(addr, "[") && strings.HasSuffix(addr, "]") {
-			ip, err := netip.ParseAddr(addr[1 : len(addr)-1])
-			return err == nil && ip.Is6()
+			host = addr[1 : len(addr)-1]
+		} else if strings.ContainsAny(addr, ":[]") {
+			return false
+		} else {
+			host = addr
 		}
-		if strings.ContainsAny(addr, ":[]") {
+	} else {
+		n, convErr := strconv.ParseUint(port, 10, 16)
+		if convErr != nil || n == 0 {
 			return false
 		}
-		return true
-	}
-	if host == "" || port == "" {
-		return false
 	}
 	if strings.HasPrefix(addr, "[") {
 		ip, err := netip.ParseAddr(host)
-		if err != nil || !ip.Is6() {
-			return false
-		}
+		return err == nil && ip.Is6() && ip.Zone() == ""
 	}
-	n, convErr := strconv.ParseUint(port, 10, 16)
-	return convErr == nil && n > 0
+	// Validate international hostnames without rewriting the display
+	// spelling. Permit an absolute name's single trailing root dot.
+	ascii, err := idna.Lookup.ToASCII(host)
+	return err == nil && dnsName(strings.TrimSuffix(ascii, "."))
 }
 
 // splitSFTPAddress splits a validated host, host:port or [v6]:port address. Without a port, defaultPort applies.
@@ -196,10 +200,13 @@ func LocalSFTPEndpointSource(m SFTPClusterMount, defaultCluster string) SFTPEndp
 			return SFTPEndpoint{}, false
 		}
 		if !validSFTPAddress(m.PublicAddress) {
-			slog.Warn("sftp: publicAddress is not host or host:port, endpoint not shown", "address", m.PublicAddress)
+			slog.Warn("sftp: invalid publicAddress, endpoint not shown")
 			return SFTPEndpoint{}, false
 		}
 		host, port := splitSFTPAddress(m.PublicAddress, m.Port)
+		if port < 1 || port > 65535 {
+			return SFTPEndpoint{}, false
+		}
 		fp, err := fingerprint(ctx)
 		if err != nil {
 			slog.Warn("sftp: host key fingerprint unavailable, endpoint shown without it", "err", err)
@@ -292,6 +299,9 @@ func (h *sftpClusterHandler) endpoint(ctx context.Context, cluster string) (stri
 		fp, err := h.d.localFingerprint(ctx)
 		if err != nil {
 			return "", "", err
+		}
+		if !validSFTPAddress(h.d.localAddress) {
+			return "", fp, nil
 		}
 		return h.d.localAddress, fp, nil
 	}
@@ -417,11 +427,23 @@ func sftpRegistrationWriteFailed(w http.ResponseWriter, req *http.Request, err e
 	return true
 }
 
+// The dashboard sends no token body. Clients using an empty JSON object
+// can do so, but a null or an additional field cannot choose a target.
+func validSFTPTokenBody(w http.ResponseWriter, req *http.Request) bool {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 1<<20))
+	var empty *struct{}
+	if err != nil || len(bytes.Trim(raw, " \t\r\n")) != 0 && (!strictjson.Decode(raw, &empty) || empty == nil) {
+		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
+		return false
+	}
+	return true
+}
+
 // createToken mints a service token for a cluster. The token is returned once. Two active tokens per cluster
 // at most, so rotation is create, roll the endpoint, then revoke the old one.
 func (h *sftpClusterHandler) createToken(w http.ResponseWriter, req *http.Request) {
 	name, ok := h.cluster(w, req, "sftp:tokens:read", "sftp:tokens:issue")
-	if !ok {
+	if !ok || !validSFTPTokenBody(w, req) {
 		return
 	}
 	tok, raw, err := h.d.sessions.CreateSFTPServiceToken(req.Context(), name)
@@ -439,7 +461,7 @@ func (h *sftpClusterHandler) createToken(w http.ResponseWriter, req *http.Reques
 // revokeToken revokes one active service token of a cluster. Tokens of other clusters are not found.
 func (h *sftpClusterHandler) revokeToken(w http.ResponseWriter, req *http.Request) {
 	name, ok := h.cluster(w, req, "sftp:tokens:read", "sftp:tokens:revoke")
-	if !ok {
+	if !ok || !validSFTPTokenBody(w, req) {
 		return
 	}
 	id, ok := parseIDParam(w, req, "id")

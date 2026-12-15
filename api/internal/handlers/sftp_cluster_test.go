@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -135,6 +136,43 @@ func TestSFTPClusterUnit_CreateListRevoke(t *testing.T) {
 // idPath renders a token id for a path.
 func idPath(id int64) string {
 	return strconv.FormatInt(id, 10)
+}
+
+func TestMalformedSFTPAddressIsNotLogged(t *testing.T) {
+	var logs strings.Builder
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(original)
+	source := LocalSFTPEndpointSource(SFTPClusterMount{Enabled: true, PublicAddress: "user:sensitive@files.example.com", Port: 2222}, "local")
+	if _, shown := source(t.Context(), "local"); shown || logs.Len() == 0 || strings.Contains(logs.String(), "sensitive") {
+		t.Fatal("invalid public address must produce a generic warning without values")
+	}
+}
+
+func TestSFTPTokenMutationsRejectAmbiguousBodies(t *testing.T) {
+	env := newSFTPClusterTestEnv(t, "")
+	const path = "/clusters/remote-a/sftp-token"
+	issue := env.do(t, http.MethodPost, path, "{}", false)
+	if issue.Code != http.StatusCreated {
+		t.Fatalf("empty object: status %d", issue.Code)
+	}
+	created := sftpClusterTestDecode[sftpTokenCreated](t, issue)
+	revoke := path + "/" + idPath(created.ID)
+	for _, body := range []string{"null", "[]", "{", "{} {}", "{}!", `{"cluster":"remote-b"}`, `{"token":null}`, "{}" + strings.Repeat(" ", 1<<20)} {
+		for _, op := range []struct{ method, path string }{{http.MethodPost, path}, {http.MethodDelete, revoke}} {
+			rr := env.do(t, op.method, op.path, body, false)
+			if rr.Code != http.StatusBadRequest || sftpProblemID(t, rr) != "server.common.invalid_json" {
+				t.Fatalf("unexpected %s token status %d", op.method, rr.Code)
+			}
+		}
+	}
+	view := sftpClusterTestDecode[sftpClusterView](t, env.do(t, http.MethodGet, "/clusters/remote-a/sftp", "", false))
+	if len(view.Tokens) != 1 || view.Tokens[0].ID != created.ID {
+		t.Fatal("invalid request changed the active token set")
+	}
+	if rr := env.do(t, http.MethodDelete, revoke, " \t{}", false); rr.Code != http.StatusNoContent {
+		t.Fatalf("empty revoke: status %d", rr.Code)
+	}
 }
 
 func TestSFTPClusterUnit_TokenLimit(t *testing.T) {
@@ -325,8 +363,11 @@ func TestSFTPClusterUnit_SFTPSessionAndMissingCallerRefused(t *testing.T) {
 
 func TestSFTPClusterUnit_ValidSFTPAddress(t *testing.T) {
 	ok := []string{"files.example.com", "files.example.com:2222", "203.0.113.7:30222", "[2001:db8::1]:2222", "[2001:db8::1]"}
+	maxHost := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("b", 61)
+	ok = append(ok, maxHost+":1", "LOCALHOST:65535", "Bücher.example.:022", "example.", "[::1]:1")
 	bad := []string{"", " ", "a b", "http://x", "x/y", "user@x", "x?y", ":2222", "x:0", "x:65536", "x:port", "2001:db8::1", "[::1]:x"}
 	bad = append(bad, "files.example:", "files.example:+22", "files.\nexample", "files\rhost", "files\u00a0host", "host\x00name", "[host]:22", "[host]", "[127.0.0.1]", "[::1]:", "[broken", "host]")
+	bad = append(bad, maxHost+":11", "-flag", "host-.test", "bad..domain", ".", "host..", "bad_name:2222", "host;other", "$(command)", "files|other:22", "files%20host", strings.Repeat("a", 64)+".test", "files\u200bhost", "[fe80::1%eth0]", "[fe80::1%eth0]:22")
 	for _, a := range ok {
 		if !validSFTPAddress(a) {
 			t.Errorf("address %q should be valid", a)
@@ -339,6 +380,40 @@ func TestSFTPClusterUnit_ValidSFTPAddress(t *testing.T) {
 	}
 	if validSFTPAddress(strings.Repeat("a", 256)) {
 		t.Error("an address over 255 characters should be invalid")
+	}
+}
+
+func TestSFTPEndpointValidationPreservesExistingAddress(t *testing.T) {
+	env := newSFTPClusterTestEnv(t, "bad;address:22")
+	ctx := t.Context()
+	_, err := env.sessions.SetSFTPClusterEndpoint(ctx, auth.SFTPClusterEndpoint{Cluster: "remote-a", Address: "legacy_name", HostKeyFingerprint: sftpClusterTestFP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/clusters/remote-a/sftp"
+	raw, err := json.Marshal(sftpEndpointReq{Address: "bad;address:22", HostKeyFingerprint: sftpClusterTestFP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := env.do(t, http.MethodPut, path, string(raw), false); rec.Code != 400 || sftpProblemID(t, rec) != "server.sftp.endpoint_invalid" {
+		t.Fatalf("invalid endpoint accepted %d %s", rec.Code, rec.Body)
+	}
+	view := sftpClusterTestDecode[sftpClusterView](t, env.do(t, http.MethodGet, path, "", false))
+	if view.Address == nil || *view.Address != "legacy_name" {
+		t.Fatal("an existing stored display address changed")
+	}
+	local := sftpClusterTestDecode[sftpClusterView](t, env.do(t, http.MethodGet, "/clusters/"+scope.DefaultCluster+"/sftp", "", false))
+	if local.Address != nil || local.HostKeyFingerprint == nil {
+		t.Fatalf("unexpected local view %+v", local)
+	}
+	for _, m := range []SFTPClusterMount{
+		{Enabled: true, PublicAddress: "-flag", Port: 22},
+		{Enabled: true, PublicAddress: "files", Port: 0},
+		{Enabled: true, PublicAddress: "files", Port: 65536},
+	} {
+		if _, ok := LocalSFTPEndpointSource(m, scope.DefaultCluster)(ctx, scope.DefaultCluster); ok {
+			t.Fatalf("invalid personal endpoint offered %+v", m)
+		}
 	}
 }
 

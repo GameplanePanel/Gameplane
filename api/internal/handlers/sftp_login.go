@@ -23,6 +23,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 const (
@@ -89,8 +90,8 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 		return
 	}
-	var body *sftpLoginReq
-	if !strictJSONBody(w, req, &body, 1<<20) || body == nil {
+	var body sftpLoginReq
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
@@ -223,7 +224,7 @@ func sftpSessionBatch(w http.ResponseWriter, req *http.Request) (string, []strin
 	var body struct {
 		SessionTokens []string `json:"sessionTokens"`
 	}
-	if !strictJSONBody(w, req, &body, 1<<20) || body.SessionTokens == nil {
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<20) || body.SessionTokens == nil {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return "", nil, false
 	}
