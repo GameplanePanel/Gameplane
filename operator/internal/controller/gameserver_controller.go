@@ -3099,9 +3099,7 @@ func ownedServerInput(obj metav1.Object, gs *gameplanev1alpha1.GameServer) bool 
 		gs.DeletionTimestamp != nil || obj.GetDeletionTimestamp() != nil || obj.GetNamespace() != gs.Namespace {
 		return false
 	}
-	refs := obj.GetOwnerReferences()
-	return len(refs) == 1 && refs[0].APIVersion == gameplanev1alpha1.GroupVersion.String() &&
-		refs[0].Kind == "GameServer" && refs[0].Name == gs.Name && refs[0].UID == gs.UID
+	return hasSoleOwner(obj, gs, "GameServer")
 }
 
 func isServerOwnedSecret(sec *corev1.Secret, gs *gameplanev1alpha1.GameServer) bool {

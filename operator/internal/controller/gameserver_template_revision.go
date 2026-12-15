@@ -65,7 +65,7 @@ func loadTemplateSnapshot(ctx context.Context, reader client.Reader, gs *gamepla
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: templateSnapshotName(gs, revision)}, &cm); err != nil {
 		return nil, fmt.Errorf("read pinned template snapshot: %w", err)
 	}
-	if !metav1.IsControlledBy(&cm, gs) || cm.Immutable == nil || !*cm.Immutable || !cm.DeletionTimestamp.IsZero() {
+	if !immutableRecord(&cm, gs, "GameServer") || cm.Name != templateSnapshotName(gs, revision) {
 		return nil, fmt.Errorf("template snapshot is foreign, mutable or deleting")
 	}
 	var tmpl gameplanev1alpha1.GameTemplate
@@ -86,18 +86,20 @@ func loadTemplateSnapshot(ctx context.Context, reader client.Reader, gs *gamepla
 // Existing pre-upgrade operations may not have a pin yet. Once a pin exists,
 // absence/corruption must fail closed rather than silently reading latest.
 func effectiveGameTemplate(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer) (*gameplanev1alpha1.GameTemplate, error) {
-	if revision := gs.Annotations[effectiveTemplateAnnotation]; revision != "" {
+	if revision, pinned := gs.Annotations[effectiveTemplateAnnotation]; pinned {
 		return loadTemplateSnapshot(ctx, reader, gs, revision)
 	}
 	var tmpl gameplanev1alpha1.GameTemplate
-	err := reader.Get(ctx, client.ObjectKey{Name: gs.Spec.TemplateRef.Name}, &tmpl)
-	return &tmpl, err
+	if err := reader.Get(ctx, client.ObjectKey{Name: gs.Spec.TemplateRef.Name}, &tmpl); err != nil {
+		return nil, err
+	}
+	if tmpl.Name != gs.Spec.TemplateRef.Name || tmpl.Namespace != "" || tmpl.DeletionTimestamp != nil {
+		return nil, fmt.Errorf("catalog template is foreign or deleting")
+	}
+	return &tmpl, nil
 }
 
 func (r *GameServerReconciler) saveTemplateSnapshot(ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (string, error) {
-	if tmpl.Annotations[provenance.ProofAnnotation] == provenance.PendingProof {
-		return "", fmt.Errorf("waiting for verified module origin for template %q", tmpl.Name)
-	}
 	data, revision, err := templateSnapshot(tmpl)
 	if err != nil {
 		return "", err
@@ -106,7 +108,9 @@ func (r *GameServerReconciler) saveTemplateSnapshot(ctx context.Context, gs *gam
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: templateSnapshotName(gs, revision), Namespace: gs.Namespace, Labels: map[string]string{templateSnapshotLabel: string(gs.UID)}}, Immutable: &immutable, Data: map[string]string{templateSnapshotKey: string(data)}}
 	// Origin is independent of the workload revision. Recording verification
 	// metadata must never roll a running game. The snapshot's data is immutable.
-	writeSnapshotOrigin(tmpl, cm.Data)
+	if err := writeSnapshotOrigin(tmpl, cm.Data); err != nil {
+		return "", err
+	}
 	if err := controllerutil.SetControllerReference(gs, cm, r.Scheme); err != nil {
 		return "", err
 	}
@@ -117,13 +121,22 @@ func (r *GameServerReconciler) saveTemplateSnapshot(ctx context.Context, gs *gam
 	return revision, err
 }
 
-func writeSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]string) {
+func writeSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]string) error {
 	data["access-template-uid"] = string(tmpl.UID)
-	if owner := metav1.GetControllerOf(tmpl); owner != nil && owner.Kind == "Module" && owner.APIVersion == gameplanev1alpha1.GroupVersion.String() {
+	proof, declared := tmpl.Annotations[provenance.ProofAnnotation]
+	owner := metav1.GetControllerOf(tmpl)
+	if owner != nil && len(tmpl.OwnerReferences) == 1 && owner.Kind == "Module" &&
+		owner.APIVersion == gameplanev1alpha1.GroupVersion.String() && owner.Name != "" && owner.UID != "" {
 		data["access-module-uid"] = string(owner.UID)
 		data["access-module-name"] = owner.Name
-		data["access-proof"] = tmpl.Annotations[provenance.ProofAnnotation]
 	}
+	if declared {
+		if proof == "" || proof == provenance.PendingProof || tmpl.UID == "" || data["access-module-uid"] == "" {
+			return fmt.Errorf("waiting for verified module origin for template %q", tmpl.Name)
+		}
+		data["access-proof"] = proof
+	}
+	return nil
 }
 
 func readSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]string) {
@@ -136,7 +149,12 @@ func readSnapshotOrigin(tmpl *gameplanev1alpha1.GameTemplate, data map[string]st
 			name = tmpl.Name
 		}
 		tmpl.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(&metav1.ObjectMeta{Name: name, UID: types.UID(uid)}, gameplanev1alpha1.GroupVersion.WithKind("Module"))}
-		tmpl.Annotations = map[string]string{provenance.ProofAnnotation: data["access-proof"]}
+	}
+	// Pre-upgrade unsigned module snapshots can carry an empty data key.
+	// Keep any non-empty claim even when the owner is missing so it cannot
+	// be reissued as an unsigned template by a restore or rollout.
+	if proof := data["access-proof"]; proof != "" {
+		tmpl.Annotations = map[string]string{provenance.ProofAnnotation: proof}
 	}
 }
 
@@ -675,7 +693,7 @@ func (r *GameServerReconciler) pruneTemplateSnapshots(ctx context.Context, gs *g
 	pin := gs.Annotations[effectiveTemplateAnnotation]
 	for i := range snapshots.Items {
 		cm := &snapshots.Items[i]
-		if !metav1.IsControlledBy(cm, gs) || (validTemplateRevision(pin) && cm.Name == templateSnapshotName(gs, pin)) {
+		if !immutableRecord(cm, gs, "GameServer") || (validTemplateRevision(pin) && cm.Name == templateSnapshotName(gs, pin)) {
 			continue
 		}
 		if err := r.Delete(ctx, cm, client.Preconditions{UID: &cm.UID, ResourceVersion: &cm.ResourceVersion}); client.IgnoreNotFound(err) != nil {

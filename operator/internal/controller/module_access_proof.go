@@ -16,6 +16,9 @@ import (
 )
 
 func (r *ModuleReconciler) recordAccessProof(ctx context.Context, mod *gp.Module, tmpl *gp.GameTemplate, identity, bundle string) error {
+	if !ownedBy(tmpl, mod) || tmpl.UID == "" || tmpl.DeletionTimestamp != nil || identity == "" || bundle == "" {
+		return fmt.Errorf("incomplete verified module identity")
+	}
 	spec, err := provenance.SpecDigest(tmpl.Spec)
 	if err != nil {
 		return fmt.Errorf("digest effective template: %w", err)
@@ -35,10 +38,10 @@ func (r *ModuleReconciler) recordAccessProof(ctx context.Context, mod *gp.Module
 			return fmt.Errorf("record verified module origin: %w", err)
 		}
 		var existing corev1.ConfigMap
-		if err := r.Get(ctx, client.ObjectKeyFromObject(record), &existing); err != nil {
+		if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(record), &existing); err != nil {
 			return fmt.Errorf("read existing access proof: %w", err)
 		}
-		if existing.Immutable == nil || !*existing.Immutable || !metav1.IsControlledBy(&existing, mod) || existing.Data["proof.json"] != string(raw) || existing.DeletionTimestamp != nil {
+		if !immutableRecord(&existing, mod, "Module") || existing.Name != record.Name || existing.Namespace != record.Namespace || existing.Data["proof.json"] != string(raw) {
 			return fmt.Errorf("existing access proof does not match verified module")
 		}
 	}

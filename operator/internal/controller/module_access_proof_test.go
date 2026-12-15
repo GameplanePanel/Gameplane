@@ -8,6 +8,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
 	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -70,6 +71,23 @@ func TestVerifiedModuleSnapshotWaitsForProof(t *testing.T) {
 		got, err := loadTemplateSnapshot(ctx, r.Client, gs, revision)
 		if err != nil || got.Annotations[provenance.ProofAnnotation] != proof {
 			t.Fatalf("snapshot lost verified origin %s: %v", proof, err)
+		}
+		// A cached valid proof cannot cover a foreign live record.
+		cm.OwnerReferences[0].APIVersion = "unrelated.example/v1"
+		installer.APIReader = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(&cm).Build()
+		if err := installer.recordAccessProof(ctx, mod, installed, record.Identity, record.Bundle); err == nil {
+			t.Fatal("reattached proof from a foreign controller")
+		}
+		installer.APIReader = nil
+		invalid := installed.DeepCopy()
+		invalid.Annotations[provenance.ProofAnnotation] = ""
+		if _, err := r.saveTemplateSnapshot(ctx, gs, invalid); err == nil {
+			t.Fatal("silently treated empty proof as unsigned")
+		}
+		invalid = installed.DeepCopy()
+		invalid.OwnerReferences = nil
+		if _, err := r.saveTemplateSnapshot(ctx, gs, invalid); err == nil {
+			t.Fatal("silently stripped a proof lacking an owner")
 		}
 	}
 }

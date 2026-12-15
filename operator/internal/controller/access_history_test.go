@@ -3,6 +3,7 @@ package controller
 import (
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -44,17 +45,34 @@ func TestAccessHistoryAcrossUnobservedRollback(t *testing.T) {
 	changed := commit(original, during)
 	returned := commit(during, original)
 	key := first.Active["start"]
-	page, err := r.readHistoryPage(ctx, gs, returned.Pages[key[:2]])
+	page, err := r.readHistoryPage(ctx, gs, returned.Pages[key[:2]], key[:2])
 	if err != nil || page[key] == "" || first.Active["start"] != returned.Active["start"] || first.Active["start"] == changed.Active["start"] {
 		t.Fatalf("lost first departure marker: page=%v err=%v", page, err)
 	}
 	untouched := first.Active["see"]
-	page, err = r.readHistoryPage(ctx, gs, returned.Pages[untouched[:2]])
+	page, err = r.readHistoryPage(ctx, gs, returned.Pages[untouched[:2]], untouched[:2])
 	if err != nil || page[untouched] != "" {
 		t.Fatalf("unchanged view acquired departure: page=%v err=%v", page, err)
 	}
-	alias := &gp.GameServer{ObjectMeta: metav1.ObjectMeta{UID: "another"}}
-	if _, err := r.readHistoryPage(ctx, alias, returned.Pages[key[:2]]); err == nil {
+	alias := gs.DeepCopy()
+	alias.UID = "another"
+	if _, err := r.readHistoryPage(ctx, alias, returned.Pages[key[:2]], key[:2]); err == nil {
 		t.Fatal("replacement accepted another target's history")
+	}
+	head := returned.Pages[key[:2]]
+	var record corev1.ConfigMap
+	if err := r.Get(ctx, client.ObjectKey{Name: head, Namespace: gs.Namespace}, &record); err != nil {
+		t.Fatal(err)
+	}
+	record.OwnerReferences = append(record.OwnerReferences, metav1.OwnerReference{APIVersion: "v1", Kind: "Secret", UID: "another", Name: "shared"})
+	if err := r.Update(ctx, &record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.readHistoryPage(ctx, gs, head, key[:2]); err == nil {
+		t.Fatal("accepted a shared history page")
+	}
+	gs.Annotations[sa.HistoryAnnotation] = ""
+	if _, err := r.recordAccessTransition(ctx, gs, original, during); err == nil {
+		t.Fatal("explicitly empty history reset departure evidence")
 	}
 }

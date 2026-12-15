@@ -40,7 +40,7 @@ func (r *RestoreReconciler) planRestoredTemplate(ctx context.Context, rs *gamepl
 		}
 	}
 	if found {
-		if !metav1.IsControlledBy(&existing, rs) || existing.Immutable == nil || !*existing.Immutable || !existing.DeletionTimestamp.IsZero() {
+		if !immutableRecord(&existing, rs, "Restore") || existing.Name != name {
 			return fmt.Errorf("restore template plan is foreign or mutable")
 		}
 		if reviewed {
@@ -59,7 +59,9 @@ func (r *RestoreReconciler) planRestoredTemplate(ctx context.Context, rs *gamepl
 		}
 		immutable := true
 		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: rs.Namespace, Annotations: map[string]string{templateRevisionAnnotation: revision}}, Immutable: &immutable, Data: map[string]string{templateSnapshotKey: string(data)}}
-		writeSnapshotOrigin(tmpl, cm.Data)
+		if err := writeSnapshotOrigin(tmpl, cm.Data); err != nil {
+			return err
+		}
 		if err := controllerutil.SetControllerReference(rs, cm, r.Scheme); err != nil {
 			return err
 		}
@@ -76,7 +78,7 @@ func (r *RestoreReconciler) copyRestoredTemplate(ctx context.Context, rs *gamepl
 	if err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: target.Namespace, Name: target.Annotations[restoreTemplateAnnotation]}, &cm); err != nil {
 		return err
 	}
-	if !metav1.IsControlledBy(&cm, rs) || cm.Immutable == nil || !*cm.Immutable || !cm.DeletionTimestamp.IsZero() {
+	if !immutableRecord(&cm, rs, "Restore") || cm.Name != target.Annotations[restoreTemplateAnnotation] {
 		return fmt.Errorf("restore template plan is foreign, mutable or deleting")
 	}
 	var tmpl gameplanev1alpha1.GameTemplate

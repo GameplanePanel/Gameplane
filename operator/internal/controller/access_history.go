@@ -43,31 +43,28 @@ func activeDefinitions(gs *gp.GameServer, tmpl *gp.GameTemplate) map[string]stri
 	return current
 }
 
-func (r *GameServerReconciler) readHistoryPage(ctx context.Context, gs *gp.GameServer, name string) (map[string]string, error) {
-	entries := map[string]string{}
+func (r *GameServerReconciler) readHistoryPage(ctx context.Context, gs *gp.GameServer, name, shard string) (map[string]string, error) {
 	if name == "" {
-		return entries, nil
+		return map[string]string{}, nil
 	}
 	var cm corev1.ConfigMap
 	if err := r.wipeReader().Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: name}, &cm); err != nil {
 		return nil, err
 	}
-	raw := cm.Data["departures"]
-	if !metav1.IsControlledBy(&cm, gs) || cm.Immutable == nil || !*cm.Immutable || cm.DeletionTimestamp != nil ||
-		sa.HistoryPageName(string(gs.UID), raw) != name {
+	if !immutableRecord(&cm, gs, "GameServer") || cm.Name != name {
 		return nil, fmt.Errorf("invalid server access history page")
 	}
-	if err := json.Unmarshal([]byte(raw), &entries); err != nil || entries == nil {
-		return nil, fmt.Errorf("invalid server access history entries")
-	}
-	return entries, nil
+	return sa.ReadHistoryPage(string(gs.UID), name, cm.Data["departures"], shard)
 }
 
 // Write new pages first and publish their heads with the effective revision in
 // the caller's resource-versioned update. A canceled or conflicted update
 // cannot publish a departure. Old heads remain valid for in-flight readers.
 func (r *GameServerReconciler) recordAccessTransition(ctx context.Context, gs *gp.GameServer, previous, next *gp.GameTemplate) (bool, error) {
-	raw := gs.Annotations[sa.HistoryAnnotation]
+	raw, present := gs.Annotations[sa.HistoryAnnotation]
+	if present && raw == "" {
+		return false, fmt.Errorf("empty access history")
+	}
 	history, err := sa.ReadHistory(raw)
 	if err != nil {
 		return false, err
@@ -89,7 +86,7 @@ func (r *GameServerReconciler) recordAccessTransition(ctx context.Context, gs *g
 		}
 		shard := old[:2]
 		if changed[shard] == nil {
-			changed[shard], err = r.readHistoryPage(ctx, gs, history.Pages[shard])
+			changed[shard], err = r.readHistoryPage(ctx, gs, history.Pages[shard], shard)
 			if err != nil {
 				return false, err
 			}
@@ -114,7 +111,7 @@ func (r *GameServerReconciler) recordAccessTransition(ctx context.Context, gs *g
 			if !apierrors.IsAlreadyExists(err) {
 				return false, err
 			}
-			if _, err := r.readHistoryPage(ctx, gs, name); err != nil {
+			if _, err := r.readHistoryPage(ctx, gs, name, shard); err != nil {
 				return false, err
 			}
 		}
