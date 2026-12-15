@@ -494,8 +494,8 @@ func (r *GameServerReconciler) driveModpackBackup(
 	return true, nil // Pending/Running/unset: keep waiting; the Backup watch wakes us
 }
 
-// modpackBackupRepo returns the name of the namespace's backup destination
-// Secret (first by name), or "" when there is none.
+// Panel requests can only use the reviewed live destination. Unpinned GitOps
+// requests keep their first-by-name selection and skip if no destination exists.
 func (r *GameServerReconciler) modpackBackupRepo(ctx context.Context, gs *gameplanev1alpha1.GameServer) (string, error) {
 	name, hasName := gs.Annotations[modpackBackupDestinationName]
 	uid, hasUID := gs.Annotations[modpackBackupDestinationUID]
@@ -503,11 +503,11 @@ func (r *GameServerReconciler) modpackBackupRepo(ctx context.Context, gs *gamepl
 		if name == "" || uid == "" || gs.UID == "" {
 			return "", fmt.Errorf("incomplete authorized modpack backup destination")
 		}
-		var secret corev1.Secret
-		if err := r.wipeReader().Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: name}, &secret); err != nil {
+		ok, err := readApprovedDestination(ctx, r.wipeReader(), gs.Namespace, &gameplanev1alpha1.SecretKeySelector{Name: name}, map[string]string{accessDestinationUID: uid})
+		if err != nil {
 			return "", err
 		}
-		if string(secret.UID) != uid || secret.DeletionTimestamp != nil || secret.Labels[backupDestinationLabel] != "true" {
+		if !ok {
 			return "", fmt.Errorf("authorized modpack backup destination changed")
 		}
 		return name, nil
@@ -529,14 +529,30 @@ func (r *GameServerReconciler) modpackBackupRepo(ctx context.Context, gs *gamepl
 }
 
 func modpackBackupMatches(gs *gameplanev1alpha1.GameServer, b *gameplanev1alpha1.Backup) bool {
-	if b.DeletionTimestamp != nil || b.Spec.ServerRef.Name != gs.Name || b.Annotations[modpackRequestAnnotation] != modpackRequestID(gs) {
+	if b.DeletionTimestamp != nil || gs.DeletionTimestamp != nil || b.Namespace != gs.Namespace ||
+		b.Labels[modpackBackupLabel] != "true" || b.Spec.ServerRef.Name != gs.Name || gs.UID == "" ||
+		b.Spec.RepoRef == nil || b.Spec.RepoRef.Name == "" || b.Spec.RepoRef.Key != "repo" ||
+		(b.Spec.Strategy != "" && b.Spec.Strategy != "restic-snapshot") {
 		return false
 	}
-	if uid, pinned := gs.Annotations[modpackBackupDestinationUID]; pinned {
-		return uid != "" && b.Annotations[accessDestinationUID] == uid && gs.UID != "" && b.Annotations[accessServerUID] == string(gs.UID) &&
-			b.Spec.RepoRef != nil && b.Spec.RepoRef.Name == gs.Annotations[modpackBackupDestinationName]
+	requestID, recorded := b.Annotations[modpackRequestAnnotation]
+	if requestID != modpackRequestID(gs) || !matchesAccessPin(b.Annotations, accessServerUID, gs) {
+		return false
 	}
-	return matchesAccessPin(b.Annotations, accessServerUID, gs)
+	captured := b.Status.CaptureManifest
+	if captured != nil && captured.ServerUID != string(gs.UID) {
+		return false
+	}
+	name, hasName := gs.Annotations[modpackBackupDestinationName]
+	uid, hasUID := gs.Annotations[modpackBackupDestinationUID]
+	_, pinned := b.Annotations[accessDestinationUID]
+	if hasName || hasUID || pinned {
+		return recorded && name == b.Spec.RepoRef.Name && uid != "" && b.Annotations[accessDestinationUID] == uid &&
+			b.Annotations[accessServerUID] == string(gs.UID)
+	}
+	// A name alone cannot tie a surviving backup to this incarnation of a
+	// server. A matching manifest also identifies pre-cutover captures.
+	return b.Annotations[accessServerUID] != "" || captured != nil
 }
 
 // createModpackBackup creates (or finds) the Backup for the current change and
@@ -590,7 +606,7 @@ func (r *GameServerReconciler) createModpackBackup(
 	if err := r.Create(ctx, b); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			if err := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(b), &existing); err != nil {
-				return "", err
+				return "", fmt.Errorf("verify concurrent modpack backup %s/%s: %w", gs.Namespace, name, err)
 			}
 			if !modpackBackupMatches(gs, &existing) {
 				return "", fmt.Errorf("modpack backup %s belongs to another request", name)

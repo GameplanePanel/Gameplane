@@ -53,6 +53,7 @@ func TestModpackBackupRetainsReviewedDestination(t *testing.T) {
 	r, gs, _ := revisionFixture(t)
 	ctx := t.Context()
 	selected := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "selected", Namespace: gs.Namespace, UID: "selected-uid", Labels: map[string]string{backupDestinationLabel: "true"}}}
+	selected.Data = map[string][]byte{"repo": []byte("s3:example/repo"), "password": []byte("sample")}
 	first := selected.DeepCopy()
 	first.Name, first.UID = "aaa", "other-uid"
 	for _, obj := range []*corev1.Secret{selected, first} {
@@ -78,12 +79,58 @@ func TestModpackBackupRetainsReviewedDestination(t *testing.T) {
 	if modpackBackupMatches(recreated, &job) {
 		t.Fatal("backup request followed a reused server name")
 	}
+	for _, pin := range []string{modpackBackupDestinationName, modpackBackupDestinationUID} {
+		partial := gs.DeepCopy()
+		delete(partial.Annotations, pin)
+		if _, err := r.modpackBackupRepo(ctx, partial); err == nil || modpackBackupMatches(partial, &job) {
+			t.Fatalf("worker accepted a partial approval missing %s", pin)
+		}
+	}
+	for reason, mutate := range map[string]func(*gp.Backup){
+		"namespace":       func(b *gp.Backup) { b.Namespace = "other" },
+		"label":           func(b *gp.Backup) { delete(b.Labels, modpackBackupLabel) },
+		"request":         func(b *gp.Backup) { delete(b.Annotations, modpackRequestAnnotation) },
+		"destination":     func(b *gp.Backup) { b.Spec.RepoRef.Name = first.Name },
+		"destination UID": func(b *gp.Backup) { b.Annotations[accessDestinationUID] = string(first.UID) },
+		"repository key":  func(b *gp.Backup) { b.Spec.RepoRef.Key = "password" },
+		"capture":         func(b *gp.Backup) { b.Status.CaptureManifest = &gp.BackupCaptureManifest{ServerUID: "other"} },
+		"strategy":        func(b *gp.Backup) { b.Spec.Strategy = "volume-snapshot" },
+	} {
+		changed := job.DeepCopy()
+		mutate(changed)
+		if modpackBackupMatches(gs, changed) {
+			t.Errorf("accepted change to %s", reason)
+		}
+	}
+	delete(selected.Data, "password")
+	if err := r.Update(ctx, selected); err != nil {
+		t.Fatal(err)
+	}
+	if name, err := r.modpackBackupRepo(ctx, gs); err == nil || name != "" {
+		t.Fatalf("used another destination or one without credentials: %q %v", name, err)
+	}
+	selected.Data = first.Data
 	selected.Labels = nil
 	if err := r.Update(ctx, selected); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.modpackBackupRepo(ctx, gs); err == nil {
 		t.Fatal("worker silently rerouted a retired backup destination")
+	}
+}
+
+func TestLegacyModpackBackupRequiresSourceEvidence(t *testing.T) {
+	_, gs, _ := revisionFixture(t)
+	b := &gp.Backup{
+		ObjectMeta: metav1.ObjectMeta{Namespace: gs.Namespace, Labels: map[string]string{modpackBackupLabel: "true"}},
+		Spec:       gp.BackupSpec{ServerRef: gp.LocalObjectRef{Name: gs.Name}, RepoRef: &gp.SecretKeySelector{Name: "dest", Key: "repo"}},
+	}
+	if modpackBackupMatches(gs, b) {
+		t.Fatal("reused an unpinned backup on server name alone")
+	}
+	b.Status.CaptureManifest = &gp.BackupCaptureManifest{ServerUID: string(gs.UID)}
+	if !modpackBackupMatches(gs, b) {
+		t.Fatal("a pre-cutover capture still identifies the server")
 	}
 }
 
