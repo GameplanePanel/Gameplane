@@ -14,7 +14,28 @@ They are folded into this file when a version is released; see
 
 A pre-v1 release that adds custom game versions (spec 050) and refreshes
 the official game modules: Factorio servers now run the current Stable
-2.1.25, so up-to-date clients can join again. Nothing in it is breaking.
+2.1.25, so up-to-date clients can join again. Nothing changes for installs
+on the default `oci` module source; the one breaking upgrade note only
+affects installs that set `defaultModuleSource.type: git`.
+
+### Upgrade Notes
+
+- **Breaking: default git module source moves to the v0.6.3 module tag:** the
+  chart's `defaultModuleSource.git.ref` now points at the module repository's
+  `v0.6.3` tag instead of `v0.6.0`. This only affects installs that set
+  `defaultModuleSource.type: git`; the default `oci` source is unaffected. A
+  git source serves one version per module, so these modules change version:
+  7-days-to-die 2.1.0, ark-survival-evolved 2.0.3, beammp 1.0.1, cs2 1.2.0,
+  dayz 1.1.2, enshrouded 1.1.0, euro-truck-simulator-2 1.0.1, factorio 1.1.3,
+  farming-simulator-25 1.0.1, fivem 1.0.1, garrys-mod 2.0.3, minecraft-java
+  2.16.0, minecraft-proxy 1.1.1, mount-and-blade-2-bannerlord 1.1.2,
+  nuclear-option 1.1.2, palworld 1.5.0, rust 1.1.1, satisfactory 1.1.2, squad
+  1.1.2, terraria 2.2.4, the-isle 1.1.2, tmodloader 1.0.3 and valheim 2.4.1.
+  The source only serves the version at its ref, so after the chart upgrade
+  an installed Module of these games shows `Failed` with `VersionUnavailable`
+  until you repin it to the new version, which clears it. Repinning first
+  does not help, because the old ref does not serve the new version. Repin
+  right after `helm upgrade`, or move to the `oci` source.
 
 ### Added
 
@@ -26,8 +47,8 @@ the official game modules: Factorio servers now run the current Stable
   `GameTemplate.spec.customVersion` field, and servers record the choice in
   `GameServer.spec.customVersion`; Gameplane does not check that the typed
   version exists. Module authors: see "Custom version" in
-  [docs/module-authoring.md](docs/module-authoring.md). Minecraft Java gets
-  it from module minecraft-java 2.15.0 (PR #1271).
+  [docs/module-authoring.md](https://github.com/GameplanePanel/Gameplane/blob/v0.6.3/docs/module-authoring.md).
+  Minecraft Java gets it from module minecraft-java 2.15.0 (PR #1271).
 
 ### Changed
 
