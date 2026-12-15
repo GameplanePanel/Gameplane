@@ -110,4 +110,5 @@ func TestPostgresManagementPersistence(t *testing.T) {
 	if err != nil || len(registrations.Items) != 0 {
 		t.Fatalf("deleted registrations remain: %v", err)
 	}
+	checkOrphanReferences(t, reopened)
 }

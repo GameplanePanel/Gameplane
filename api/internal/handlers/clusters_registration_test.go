@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -11,6 +13,57 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+func TestRegistrationCannotPopulateAnotherClustersMissingCredential(t *testing.T) {
+	for _, backend := range []string{"kubernetes", "standalone"} {
+		for _, ref := range []string{"kubeconfig", "gateway", "independent"} {
+			t.Run(backend+"/"+ref, func(t *testing.T) {
+				var f *registrationDispatch
+				if backend == "standalone" {
+					store, _, reg, _ := standaloneHandlerStore(t)
+					f = mountedRegistration(t, store, reg)
+				} else {
+					f = kubernetesRegistration(t)
+				}
+				const private = "unrelated-private-registration"
+				name := clusterKubeconfigSecretName("candidate")
+				spec := map[string]any{"kubeconfigSecret": map[string]any{"name": "independent-secret"}}
+				switch ref {
+				case "kubeconfig":
+					spec["kubeconfigSecret"] = map[string]any{"name": name}
+				case "gateway":
+					spec["agentGateway"] = map[string]any{"tlsSecretRef": map[string]any{"name": name}}
+				}
+				ctx := t.Context()
+				existing, err := f.home.Clusters().Create(ctx, newCluster(private, spec, nil), metav1.CreateOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(clusterCreateReq{Name: "candidate", Kubeconfig: standaloneTestKubeconfig})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec := f.request(t, http.MethodPost, "/clusters", string(raw))
+				if strings.Contains(rec.Body.String(), private) || strings.Contains(rec.Body.String(), name) || strings.Contains(rec.Body.String(), "secret-standalone-registration-token") {
+					t.Fatal("private credential or registration data returned")
+				}
+				after, err := f.home.Clusters().Get(ctx, private, metav1.GetOptions{})
+				if err != nil || after.GetUID() != existing.GetUID() || after.GetResourceVersion() != existing.GetResourceVersion() {
+					t.Fatalf("changed the other registration: %v", err)
+				}
+				_, readSecret := f.home.Secrets(standaloneTestNamespace).Get(ctx, name, metav1.GetOptions{})
+				_, readCluster := f.home.Clusters().Get(ctx, "candidate", metav1.GetOptions{})
+				if ref == "independent" {
+					if rec.Code != http.StatusCreated || readSecret != nil || readCluster != nil {
+						t.Fatalf("independent registration got %d, secret=%v cluster=%v", rec.Code, readSecret, readCluster)
+					}
+				} else if rec.Code != http.StatusConflict || !apierrors.IsNotFound(readSecret) || !apierrors.IsNotFound(readCluster) {
+					t.Fatalf("occupied reference got %d, secret=%v cluster=%v", rec.Code, readSecret, readCluster)
+				}
+			})
+		}
+	}
+}
 
 func TestStandaloneRegistrationRecoversOwnedMatchingOrphanThroughRoute(t *testing.T) {
 	store, home, reg, _ := standaloneHandlerStore(t)

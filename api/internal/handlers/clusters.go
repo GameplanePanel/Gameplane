@@ -140,20 +140,16 @@ func (h clustersHandler) registrationMatches(ctx context.Context, name string, o
 // A replacement or another registration can reference a fixed-name Secret
 // through either field. Unreadable or incomplete evidence preserves it.
 func (h clustersHandler) credentialDetached(ctx context.Context, cluster, name string) bool {
+	ok, err := h.checkRegistrationCredential(ctx, cluster, name, false)
+	return err == nil && ok
+}
+
+// A create also requires the registration itself to be absent. Cleanup can
+// follow a successful rotation, so it only requires the old name to be unused.
+func (h clustersHandler) checkRegistrationCredential(ctx context.Context, cluster, name string, create bool) (bool, error) {
 	store := h.k.Clusters()
 	if store == nil || !h.managementCurrent(ctx) {
-		return false
-	}
-	detached := func(obj *unstructured.Unstructured) bool {
-		if obj == nil || obj.GetName() == "" || obj.GetNamespace() != "" {
-			return false
-		}
-		kc, _, err := unstructured.NestedString(obj.Object, "spec", "kubeconfigSecret", "name")
-		if err != nil || kc == name {
-			return false
-		}
-		gateway, _, err := unstructured.NestedString(obj.Object, "spec", "agentGateway", "tlsSecretRef", "name")
-		return err == nil && gateway != name
+		return false, errors.New("management store unavailable")
 	}
 	opts := metav1.ListOptions{Limit: 200}
 	seen := map[string]bool{}
@@ -161,11 +157,12 @@ func (h clustersHandler) credentialDetached(ctx context.Context, cluster, name s
 		page, err := store.List(ctx, opts)
 		if err != nil || page == nil {
 			slog.Warn("cannot verify registration credential references", "cluster", cluster)
-			return false
+			return false, errors.New("registration credential verification failed")
 		}
 		for i := range page.Items {
-			if !detached(&page.Items[i]) {
-				return false
+			current := &page.Items[i]
+			if create && current.GetName() == cluster || !kube.RegistrationExcludesCredential(current, name) {
+				return false, nil
 			}
 		}
 		opts.Continue = page.GetContinue()
@@ -173,14 +170,22 @@ func (h clustersHandler) credentialDetached(ctx context.Context, cluster, name s
 			break
 		}
 		if seen[opts.Continue] {
-			return false
+			return false, errors.New("registration credential verification did not progress")
 		}
 		seen[opts.Continue] = true
 	}
 	// The original name can be reused during enumeration.
 	current, err := store.Get(ctx, cluster, metav1.GetOptions{})
-	return h.managementCurrent(ctx) && (apierrors.IsNotFound(err) ||
-		err == nil && detached(current) && current.GetName() == cluster)
+	if !h.managementCurrent(ctx) {
+		return false, errors.New("management store changed")
+	}
+	if apierrors.IsNotFound(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !create && kube.RegistrationExcludesCredential(current, name) && current.GetName() == cluster, nil
 }
 
 // clusterRegistryView is the public projection of a remote cluster. Never includes kubeconfig data.
@@ -461,15 +466,15 @@ func (h clustersHandler) registerKubernetesCluster(ctx context.Context, secret *
 	// A registration can outlive its fixed-name Secret. Never repair it by
 	// accident under create authority. Replacement is a separate duty.
 	name := registration.GetName()
-	_, readErr := h.k.Clusters().Get(ctx, name, metav1.GetOptions{})
+	available, readErr := h.checkRegistrationCredential(ctx, name, secret.Name, true)
 	if !h.canRegister(ctx) {
 		return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name)
 	}
-	if readErr == nil {
-		return apierrors.NewAlreadyExists(kube.GVRCluster.GroupResource(), name)
-	}
-	if !apierrors.IsNotFound(readErr) {
+	if readErr != nil {
 		return readErr
+	}
+	if !available {
+		return apierrors.NewAlreadyExists(kube.GVRCluster.GroupResource(), name)
 	}
 	created, err := h.k.Secrets(h.namespace).Create(ctx, secret, metav1.CreateOptions{})
 	if err != nil {
