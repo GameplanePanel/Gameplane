@@ -35,10 +35,14 @@ export interface DestinationReference {
 
 // Old endpoints returned bare names. They cannot establish the identity of a
 // destination selected for an operation, even when there is only one option.
-export function destinationReferences(rows: readonly Partial<DestinationReference>[]) {
-  const refs = rows.filter((row):row is DestinationReference =>
-    typeof row?.name === "string" && !!row.name && typeof row.uid === "string" && !!row.uid);
-  if (refs.length !== rows.length || new Set(refs.map(row => row.name)).size !== refs.length) return undefined;
+export function destinationReferences(rows: unknown) {
+  if (!Array.isArray(rows)) return undefined;
+  const valid = (value:unknown):value is string => typeof value === "string" && value.length > 0 && !/\s/.test(value);
+  const refs = rows.filter((row:unknown):row is DestinationReference =>
+    row !== null && typeof row === "object" && "name" in row && valid(row.name) &&
+    "uid" in row && valid(row.uid) && (!("approved" in row) || typeof row.approved === "boolean"));
+  if (refs.length !== rows.length || new Set(refs.map(row => row.name)).size !== refs.length ||
+      new Set(refs.map(row => row.uid)).size !== refs.length || refs.filter(row => row.approved).length > 1) return undefined;
   return refs;
 }
 

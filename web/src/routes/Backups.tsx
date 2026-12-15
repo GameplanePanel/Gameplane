@@ -154,8 +154,7 @@ function BackupsTabPanel({ location, onLocationChange, locations, servers }: Loc
   const restoring = restoringBackup && current(restoringBackup);
   if (restoringBackup && (!restoring || !canRestoreBackup(restoring,servers) || !backupReady(restoring))) setRestoringBackup(null);
   const downloading = downloadingBackup && current(downloadingBackup);
-  if (downloadingBackup && (!downloading || !fleetBackupMatches(downloading) || !isDownloadableBackup(downloading) ||
-    (downloadingBackup.canDownload === true && !downloading.canDownload))) setDownloadingBackup(null);
+  if (downloadingBackup && (!downloading || !canDownloadFleetBackup(downloading))) setDownloadingBackup(null);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((b) => {
@@ -241,23 +240,28 @@ function BackupsTabPanel({ location, onLocationChange, locations, servers }: Loc
         onClose={() => setRestoringBackup(null)}
       />
       <BackupDetailDrawer
+        key={selected && targetKey(selected.fleetTarget)}
         name={selected?.metadata.name ?? null}
         restoreEligible={!!selected && canRestoreBackup(selected,servers)}
         source={selected?.accessTarget}
-        target={selectedBackup?.fleetTarget}
-        permissions={selectedBackup?.fleetPermissions}
+        target={selected?.fleetTarget}
+        permissions={selected?.fleetPermissions}
         onClose={() => setSelectedBackup(null)}
         onRestore={(b) => {
           if (selectedBackup) setRestoringBackup({ ...b, fleetTarget: selectedBackup.fleetTarget, fleetPermissions: selectedBackup.fleetPermissions });
           setSelectedBackup(null);
         }}
-        onDownload={(b) => {
-          if (selectedBackup) setDownloadingBackup({ ...b, fleetTarget: selectedBackup.fleetTarget, fleetPermissions: selectedBackup.fleetPermissions });
+        onDownload={selected && canDownloadFleetBackup(selected) ? (b) => {
+          if (sameBackup(b,selected)) setDownloadingBackup(selected);
           setSelectedBackup(null);
-        }}
+        } : undefined}
       />
     </div>
   );
+}
+
+function canDownloadFleetBackup(backup:Located<Backup>) {
+  return backup.canDownload === true && fleetBackupMatches(backup) && isDownloadableBackup(backup);
 }
 
 function RestoresTabPanel({ location, onLocationChange, locations, servers }: LocationFilterProps) {

@@ -30,11 +30,12 @@ describe("BackupsPage", () => {
   it("opens a projected backup without fleet reads and previews actions on the source UID", async () => {
     const target = { cluster: "remote", namespace: "games", name: "nightly", uid: "backup-uid" };
     const accessTarget = { name: "alpha", uid: "server-uid" };
-    const resource = makeBackup({ metadata: target, accessTarget, canDownload: false });
+    const resource = makeBackup({ metadata: target, accessTarget });
+    let canDownload = true;
     const checked = vi.fn();
     server.use(
       http.get("/fleet/backups", () => HttpResponse.json({
-        items: [{ target, resource, permissions: [] }], partial: false, issues: [], totalReturned: 1,
+        items: [{ target, resource:{...resource,canDownload}, permissions: [] }], partial: false, issues: [], totalReturned: 1,
       })),
       http.get("/backups/nightly", () => HttpResponse.json(resource)),
       http.post("/servers/alpha/access/preview", async ({ request }) => {
@@ -43,13 +44,23 @@ describe("BackupsPage", () => {
         return HttpResponse.json(body.requests.map(({ action }) => ({ status: action === "backups.download" ? "permitted" : "denied" })));
       }),
     );
-    renderWithQuery(<BackupsPage />);
+    const {client} = renderWithQuery(<BackupsPage />);
     await userEvent.click(await screen.findByText("nightly"));
     const drawer = await screen.findByRole("dialog", { name: /Backup details/i });
     expect(await within(drawer).findByRole("button", { name: "Download" })).toBeEnabled();
     expect(within(drawer).queryByRole("button", { name: "Delete" })).toBeNull();
     expect(within(drawer).queryByRole("button", { name: "Restore" })).toBeNull();
     expect(checked).toHaveBeenCalledWith("server-uid", "remote");
+    await userEvent.click(within(drawer).getByRole("button",{name:"Download"}));
+    expect(await screen.findByRole("dialog",{name:/Download backup/i})).toBeInTheDocument();
+    canDownload = false;
+    await act(() => client.invalidateQueries({queryKey:["fleet","backups"]}));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button",{name:"Download"})).toBeNull();
+    await userEvent.click(await screen.findByText("nightly"));
+    const reopened = await screen.findByRole("dialog", {name:/Backup details/i});
+    await within(reopened).findByText("Succeeded");
+    expect(within(reopened).queryByRole("button",{name:"Download"})).toBeNull();
   });
 
   it("renders the Backups tab and loads rows", async () => {
