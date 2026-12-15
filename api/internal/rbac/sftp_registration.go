@@ -44,15 +44,15 @@ func CurrentSFTPDuties(ctx context.Context, cluster string) (func(string) bool, 
 	if !ok || bound.cluster != cluster || rt.Registry == nil {
 		return deny, nil
 	}
-	uid, err := rt.Registry.RegistrationUID(ctx, cluster)
-	if err != nil || uid == "" || uid != bound.uid {
-		return deny, nil
+	if uid, err := rt.Registry.RegistrationUID(ctx, cluster); err == nil && uid != "" && uid == bound.uid {
+		policy, err := ReadClusterSFTPPolicy(ctx, rt, auth.UserFromContext(ctx))
+		if err != nil {
+			return deny, fmt.Errorf("recheck SFTP registration view: %w", err)
+		}
+		return func(key string) bool { return admitted(key) && policy.Allows(cluster, uid, key) }, nil
 	}
-	policy, err := ReadClusterSFTPPolicy(ctx, rt, auth.UserFromContext(ctx))
-	if err != nil {
-		return deny, fmt.Errorf("recheck SFTP registration view: %w", err)
-	}
-	return func(key string) bool { return admitted(key) && policy.Allows(cluster, uid, key) }, nil
+	// An unavailable registration must remain indistinguishable from a missing one.
+	return deny, nil
 }
 
 func sftpManagementRoute(method, path string) (cluster string, required []string) {

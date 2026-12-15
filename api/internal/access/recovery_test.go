@@ -92,8 +92,14 @@ func TestFailedRestoreSnapshotRequiresFleetReaderAndMissingDestination(t *testin
 	assert := func(want bool) Snapshot {
 		t.Helper()
 		snap, ok := rt.FailedRestoreSnapshot(ctx, alex, a.Cluster, a.Namespace, restore)
-		if ok != want || !ok && snap.UserID != 0 || ok && (snap.Target.UID != a.UID || !snap.SameAuthority(f.snap(a))) {
+		if ok != want || !ok && snap.UserID != 0 {
 			t.Fatalf("failed restore snapshot: got %+v, ok=%v, want %v", snap, ok, want)
+		}
+		if ok {
+			current, err := Load(ctx, f.replica, alex, a)
+			if err != nil || snap.Target.UID != a.UID || !snap.SameAuthority(current) {
+				t.Fatalf("snapshot disagrees with current authority: %+v, %v", snap, err)
+			}
 		}
 		return snap
 	}
@@ -110,8 +116,9 @@ func TestFailedRestoreSnapshotRequiresFleetReaderAndMissingDestination(t *testin
 	f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
 		VALUES('revoke',?,'local','registration-a',?,'namespace-a',?,?,'restores.view','[]')`, alex, a.Namespace, a.Name, a.UID)
 	assert(false)
-	if before.SameAuthority(f.snap(a)) {
-		t.Fatal("new Block did not invalidate the fleet review")
+	after, err := Load(ctx, f.replica, alex, a)
+	if err != nil || before.SameAuthority(after) {
+		t.Fatalf("new Block did not invalidate the fleet review: %v", err)
 	}
 	f.exec("DELETE FROM access_blocks")
 	restore.Object["status"] = map[string]any{"phase": "Running"}

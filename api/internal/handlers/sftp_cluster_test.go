@@ -404,6 +404,11 @@ func TestClusterSFTPMetadataRechecksAfterSlowFingerprint(t *testing.T) {
 	if revoked, unknown := get("local", 404), get("absent", 404); revoked != unknown || strings.Contains(revoked, sftpClusterTestFP) || !strings.Contains(revoked, "server.not_found") {
 		t.Fatalf("revoked and missing responses differ: %s vs %s", revoked, unknown)
 	}
+	missing := get("absent", 404)
+	change = func(context.Context) { reg.Default().Typed = nil }
+	if unavailable := get("local", 404); unavailable != missing || strings.Contains(unavailable, sftpClusterTestFP) {
+		t.Fatalf("failed registration recheck disclosed the endpoint: %s", unavailable)
+	}
 }
 
 func TestSFTPClusterReplacementAfterAdmission(t *testing.T) {
