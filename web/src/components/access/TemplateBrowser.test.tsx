@@ -13,7 +13,7 @@ const games = [
 ];
 const noPolicy = {
   candidate:{identity:"verified",permissions:[],roles:[],baseRoleAdditions:[],baseRoleRecommendations:[]},
-  policy:{permissions:{},declared:{},activatedRecommendations:{},roles:{}},
+  templateUid:"uid-arena", policy:{identity:"verified",permissions:{},declared:{},activatedRecommendations:{},roles:{}},
 };
 
 it("lists installed games without reviewing their policies and opens only the selected game", async () => {
@@ -58,4 +58,21 @@ it("does not open a template that has disappeared from its linked cluster", asyn
   renderWithQuery(<TemplateReview location={{cluster:"us",template:"retired-game"}}/>);
   expect(await screen.findByText("This game template is no longer installed in North America.")).toBeVisible();
   expect(reviews).not.toHaveBeenCalled();
+});
+
+it("disambiguates identical labels and pins an installed revision by id", async () => {
+  const reads: string[] = [];
+  server.use(
+    http.get("/clusters",() => HttpResponse.json({items:clusters.map(site => ({...site,displayName:"Region"}))})),
+    http.get("/templates",() => HttpResponse.json({items:games.map(t => ({...t,spec:{...t.spec,displayName:"Same game"}}))})),
+    http.get("/access/templates/:game",({request}) => {
+      reads.push(new URL(request.url).searchParams.get("expectedTemplateUid") ?? "");
+      return HttpResponse.json(noPolicy);
+    }),
+  );
+  renderWithQuery(<TemplateReview />);
+  await userEvent.click(await screen.findByRole("button",{name:/Same game \(arena\).*View roles/}));
+  expect(await screen.findByText("No access requested")).toBeVisible();
+  expect(screen.getByRole("button",{name:/Region \(eu\)/})).toBeVisible();
+  expect(reads).toEqual(["uid-arena"]);
 });

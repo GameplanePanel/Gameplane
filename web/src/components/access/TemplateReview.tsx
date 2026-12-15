@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card } from "@heroui/react";
 import { ArrowLeft, ChevronRight, Gamepad2 } from "lucide-react";
-import { defineMessages, type MessageDescriptor } from "react-intl";
+import { defineMessage, defineMessages, type MessageDescriptor } from "react-intl";
 import { KnownResourceField } from "./KnownResourceField";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
@@ -12,8 +12,10 @@ import { Clusters, Namespaces, Servers, Templates } from "@/lib/endpoints";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 
-import { TemplateAccessDecision, type Candidate, type Policy, type Proposal } from "./TemplateAccessDecision";
-import { TemplateImpact, confirmation, type TemplateImpactData } from "./TemplateImpact";
+import { TemplateAccessDecision, type Proposal } from "./TemplateAccessDecision";
+import { TemplateImpact, confirmation } from "./TemplateImpact";
+import { policyRead, refusedPolicyRead, usePolicyAdmin } from "./policyQueries";
+import { distinctNames, matchesInstallation, matchesPublication, templatePath, type Installation, type TemplateImpactData, type TemplateSelection } from "./templatePublication";
 export type TemplateBrowseLocation = {cluster?: string; template?: string};
 
 const browserCopy = defineMessages({
@@ -37,25 +39,36 @@ const browserCopy = defineMessages({
 const browseLabels: Record<keyof typeof browserCopy, MessageDescriptor> = browserCopy;
 export const gameTemplateRolesLabel = browserCopy.title;
 
-export function TemplateReview({location, onNavigate}: {
+interface BrowserProps {
   location?: TemplateBrowseLocation;
   onNavigate?: (next: TemplateBrowseLocation) => void;
-}) {
+}
+
+export function TemplateReview(props: BrowserProps) {
+  const admin = usePolicyAdmin();
+  if (!admin) return null;
+  return <TemplateBrowser key={admin.id} {...props} reviewerId={admin.id}/>;
+}
+
+function TemplateBrowser({location, onNavigate, reviewerId}: BrowserProps & {reviewerId:number}) {
   const intl = useOptionalIntl();
   const activeCluster = useCurrentCluster();
   const [local, setLocal] = useState<TemplateBrowseLocation>({});
   const selected = location ?? local;
   const choose = onNavigate ?? setLocal;
-  const registry = useQuery({queryKey:["clusters"],queryFn:Clusters.list});
-  const clusters = (registry.data?.items ?? []).map(item => ({id:item.name,name:item.displayName || item.name}));
+  const registry = useQuery({queryKey:["clusters"],queryFn:Clusters.list,...policyRead()});
+  const choices = (registry.isError ? [] : registry.data?.items ?? []).map(item => ({id:item.name,name:item.displayName || item.name}));
+  const clusterName = distinctNames(choices);
+  const clusters = choices.map(({id,name}) => ({id,name:clusterName(id,name)}));
   const cluster = selected.cluster ? clusters.find(item => item.id === selected.cluster)
     : clusters.find(item => item.id === activeCluster) ?? clusters[0];
   const templates = useQuery({
     queryKey:["templates",cluster?.id],queryFn:({signal}) => Templates.list(cluster!.id,signal),
-    enabled:!!cluster && !registry.isError,retry:false,
+    ...policyRead(!!cluster),
   });
-  const games = [...(templates.data?.items ?? [])].sort((a,b) =>
+  const games = [...(templates.isError ? [] : templates.data?.items ?? [])].sort((a,b) =>
     (a.spec.displayName || a.metadata.name).localeCompare(b.spec.displayName || b.metadata.name,intl.locale) || a.metadata.name.localeCompare(b.metadata.name));
+  const gameName = distinctNames(games.map(t => ({id:t.metadata.name,name:t.spec.displayName || t.metadata.name})));
   const game = games.find(item => item.metadata.name === selected.template);
   const returnToGames = () => choose({cluster:cluster?.id});
   const pending = registry.isPending || (cluster && templates.isPending);
@@ -64,7 +77,7 @@ export function TemplateReview({location, onNavigate}: {
     {selected.template && <Button size="sm" variant="ghost" onPress={returnToGames}><ArrowLeft aria-hidden size={15}/>{intl.formatMessage(browseLabels.back)}</Button>}
     <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
       <div className="min-w-0 flex-1">
-        <h2 className="wrap-anywhere text-xl font-semibold">{game?.spec.displayName || game?.metadata.name || intl.formatMessage(browseLabels.title)}</h2>
+        <h2 className="wrap-anywhere text-xl font-semibold">{game ? gameName(game.metadata.name,game.spec.displayName || game.metadata.name) : intl.formatMessage(browseLabels.title)}</h2>
         {game && cluster ? <p className="mt-1 wrap-anywhere text-sm text-muted">{cluster.name}</p>
           : <p className="mt-1 max-w-prose text-sm text-muted">{intl.formatMessage(browseLabels.hint)}</p>}
       </div>
@@ -78,13 +91,14 @@ export function TemplateReview({location, onNavigate}: {
       : !clusters.length ? <p role="status" className="text-sm text-muted">{intl.formatMessage(browseLabels.noClusters)}</p>
       : !cluster ? <p role="status" className="text-sm text-muted">{intl.formatMessage(browseLabels.missingCluster)}</p>
       : selected.template && !game ? <p role="status" className="text-sm text-muted">{intl.formatMessage(browseLabels.missing,{cluster:cluster.name})}</p>
+      : game && !game.metadata.uid ? <ErrorCard message={intl.formatMessage(missingInstallation)} onRetry={() => void templates.refetch()}/>
       : game ? <GameRoleDetails key={JSON.stringify([cluster.id,game.metadata.name,game.metadata.uid,game.metadata.generation])}
-          cluster={cluster.id} game={game.metadata.name} name={game.spec.displayName || game.metadata.name} />
+          cluster={cluster.id} game={game.metadata.name} name={gameName(game.metadata.name,game.spec.displayName || game.metadata.name)} templateUid={game.metadata.uid!} reviewerId={reviewerId} />
       : <Card className="min-w-0 gap-0 p-4 sm:p-5">
         <h3 className="mb-2 text-base font-semibold">{intl.formatMessage(browseLabels.installed)}</h3>
         {games.length ? <ul className="divide-y divide-border">{games.map(template => {
           const id = template.metadata.name;
-          const label = template.spec.displayName || id;
+          const label = gameName(id,template.spec.displayName || id);
           const roles = template.spec.serverAccess?.roles ?? [];
           const permissions = template.spec.serverAccess?.permissions ?? [];
           const summary = roles.length ? intl.formatMessage(browseLabels.offersRoles,{
@@ -106,40 +120,43 @@ export function TemplateReview({location, onNavigate}: {
   </section>;
 }
 
-function GameRoleDetails({cluster, game, name}: {cluster: string; game: string; name: string}) {
+function GameRoleDetails({cluster, game, name, templateUid, reviewerId}: {
+  cluster:string; game:string; name:string; templateUid:string; reviewerId:number;
+}) {
   const intl = useOptionalIntl();
   const [advanced,setAdvanced] = useState(false);
   const [namespace,setNamespace] = useState("");
-  const [server,setServer] = useState("");
+  const [selected,setSelected] = useState<{name:string; uid:string}>();
   const namespaces = useQuery({
-    queryKey:["namespaces",cluster],queryFn:({signal}) => Namespaces.list(cluster,signal),enabled:advanced,retry:false,
+    queryKey:["namespaces",cluster],queryFn:({signal}) => Namespaces.list(cluster,signal),...policyRead(advanced),
   });
-  const namespaceOptions = (namespaces.data?.namespaces ?? []).map(id => ({id,name:id}));
+  const namespaceOptions = (namespaces.isError ? [] : namespaces.data?.namespaces ?? []).map(id => ({id,name:id}));
   const knownNamespace = !namespaces.isError && namespaceOptions.some(item => item.id === namespace);
   const servers = useQuery({
     queryKey:["template-access-servers",cluster,namespace],queryFn:({signal}) => Servers.list(namespace,cluster,signal),
-    enabled:advanced && knownNamespace,retry:false,
+    ...policyRead(advanced && knownNamespace),
   });
-  const matching = (servers.data?.items ?? []).filter(item => item.spec.templateRef?.name === game);
-  const knownServer = !servers.isError && matching.find(item => item.metadata.name === server);
+  const matching = (servers.isError ? [] : servers.data?.items ?? []).filter(item => item.spec.templateRef?.name === game && item.metadata.uid);
+  const knownServer = matching.find(item => item.metadata.name === selected?.name && item.metadata.uid === selected.uid);
   const showRevision = advanced && knownNamespace && !!knownServer;
-  const query = new URLSearchParams({cluster});
-  if (showRevision) {query.set("namespace",namespace);query.set("server",server);}
-  const path = "/access/templates/" + encodeURIComponent(game) + "?" + query;
+  const installation = {cluster,template:game,templateUid};
   const serverOptions = matching.map(item => ({id:item.metadata.name,name:item.metadata.name}));
   return <div className="min-w-0 space-y-3">
-    {!advanced && <ReviewProposal key={path} path={path} label={name} installation={{cluster,template:game}}/>}
+    {!advanced && <ReviewProposal label={name} installation={installation} reviewerId={reviewerId}/>}
     <details className="rounded-lg border border-border bg-surface px-3 py-2" onToggle={event => {
       const open = event.currentTarget.open;setAdvanced(open);
-      if (!open) {setNamespace("");setServer("");}
+      if (!open) {setNamespace("");setSelected(undefined);}
     }}>
       <summary className="cursor-pointer text-sm font-medium">{intl.formatMessage(browseLabels.advanced)}</summary>
       {advanced && <div className="mt-3 space-y-2">
         <div className="grid gap-3 sm:grid-cols-2">
           <KnownResourceField label={intl.formatMessage(m.namespace)} value={knownNamespace ? namespace : ""} options={namespaceOptions}
-            disabled={namespaces.isError || !namespaceOptions.length} onChange={id => {setNamespace(id);setServer("");}}/>
-          <KnownResourceField label={intl.formatMessage(browseLabels.server)} value={showRevision ? server : ""} options={serverOptions}
-            disabled={!knownNamespace || servers.isError || !serverOptions.length} onChange={setServer}/>
+            disabled={namespaces.isError || !namespaceOptions.length} onChange={id => {setNamespace(id);setSelected(undefined);}}/>
+          <KnownResourceField label={intl.formatMessage(browseLabels.server)} value={showRevision ? knownServer.metadata.name : ""} options={serverOptions}
+            disabled={!knownNamespace || servers.isError || !serverOptions.length} onChange={id => {
+              const uid = matching.find(item => item.metadata.name === id)?.metadata.uid;
+              if (uid) setSelected({name:id,uid});
+            }}/>
         </div>
         {namespaces.isError ? <ErrorCard message={namespaces.error.message} onRetry={() => void namespaces.refetch()}/>
           : namespaces.isPending ? <p role="status" className="text-sm text-muted">{intl.formatMessage(m.loading)}</p>
@@ -149,62 +166,84 @@ function GameRoleDetails({cluster, game, name}: {cluster: string; game: string; 
             : !serverOptions.length && <p role="status" className="text-sm text-muted">{intl.formatMessage(browseLabels.noServers)}</p>)}
       </div>}
     </details>
-    {showRevision && <ReviewProposal key={JSON.stringify([path,knownServer && knownServer.metadata.uid])} path={path} installation={{cluster,template:game,server,namespace}}
-      label={[name,namespace,server].join(" / ")}/>}
+    {showRevision && <ReviewProposal key={JSON.stringify([namespace,knownServer.metadata.uid])} reviewerId={reviewerId}
+      installation={{...installation,server:knownServer.metadata.name,serverUid:knownServer.metadata.uid,namespace}}
+      label={[name,namespace,knownServer.metadata.name].join(" / ")}/>}
   </div>;
 }
-function ReviewProposal({path, label, installation}: {
-  path:string; label:string; installation?:{cluster:string; template:string; namespace?:string; server?:string};
-}) {
-  const intl = useOptionalIntl();
-  const qc = useQueryClient();
-  const [selected, setSelected] = useState<Proposal>();
-  const data = useQuery({
-    queryKey:["access","template",path], retry:false,
-    queryFn:({signal}) => api<{candidate:Candidate; policy:Policy}>(path, {cluster:"local", signal}),
-  });
-  const preview = useMutation({
-    mutationFn:(body:Proposal) => api<TemplateImpactData>(path.replace("?", "/preview?"), {method:"POST",cluster:"local",body}),
-  });
-  const save = useMutation({
-    mutationFn:(body:Proposal & {preview:string}) => api(path, {method:"PUT",cluster:"local",body}),
-    onSuccess:async () => {
-      await qc.invalidateQueries({queryKey:["access"]});
-      preview.reset();
-      setSelected(undefined);
-    },
-  });
-  const choose = (proposal:Proposal) => {
-    save.reset();
-    setSelected(proposal);
-    preview.mutate(proposal);
-  };
-  if (data.error) {
-    const message = data.error instanceof APIError && data.error.status === 409 ? intl.formatMessage({
+
+const missingInstallation = defineMessage({
       id:"web.access.template_impact.unverified",defaultMessage:"The panel could not verify this game template. Check its installation before enabling roles.",description:"The selected installation could not supply a verified role declaration",
-    }) : data.error.message;
+    });
+
+function ReviewProposal({label, installation, reviewerId}: {label:string; installation:Installation; reviewerId:number}) {
+  const intl = useOptionalIntl();
+  const [saved, setSaved] = useState(false);
+  const path = templatePath(installation);
+  const data = useQuery({
+    queryKey:["access","template",reviewerId,path], ...policyRead(),
+    queryFn:({signal}) => api<TemplateSelection>(path, {cluster:"local", signal}),
+  });
+  if (data.error || (data.data && !matchesInstallation(installation,data.data))) {
+    const message = !data.error || data.error instanceof APIError && data.error.status === 409 ? intl.formatMessage(missingInstallation) : data.error.message;
     return <ErrorCard message={message} onRetry={() => void data.refetch()}/>;
   }
   if (!data.data) return <LoadingCard message={intl.formatMessage(m.loading)}/>;
-  if (!selected) return <>
-    {save.isSuccess && <p role="status" className="rounded-lg bg-success/10 px-3 py-2 text-sm">{intl.formatMessage({
+  return <>
+    {saved && <p role="status" className="rounded-lg bg-success/10 px-3 py-2 text-sm">{intl.formatMessage({
       id:"web.access.template_impact.saved",defaultMessage:"Decision saved.",description:"Confirmation that a reviewed template change was applied",
     })}</p>}
-    <TemplateAccessDecision candidate={data.data.candidate} policy={data.data.policy} onPreview={choose} installation={installation}/>
+    <PublicationDecision key={hashKey([path,data.data])} data={data.data} installation={installation} label={label} setSaved={setSaved}/>
   </>;
+}
+
+// The key above binds the entire interaction to the reviewed revision. A
+// delayed result can never become the confirmation for a newer declaration.
+function PublicationDecision({data, installation, label, setSaved}: {
+  data:TemplateSelection; installation:Installation; label:string; setSaved:(value:boolean) => void;
+}) {
+  const intl = useOptionalIntl();
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({queryKey:["access","template"]});
+  const preview = useMutation({
+    mutationFn:(body:Proposal) => api<TemplateImpactData>(templatePath(installation,data.templateUid,true), {method:"POST",cluster:"local",body}),
+    onSuccess:(review, proposal) => {
+      if (!matchesPublication(data,proposal,review)) return refresh();
+    },
+    onError:() => refresh(),
+  });
+  const save = useMutation({
+    mutationFn:(body:Proposal & {preview:string}) => api(templatePath(installation,data.templateUid), {method:"PUT",cluster:"local",body}),
+    onError:() => refresh(),
+    onSuccess:async () => {
+      setSaved(true);
+      preview.reset();
+      await qc.invalidateQueries({queryKey:["access"]});
+    },
+  });
+  const choose = (proposal:Proposal) => {
+    if (save.isPending || preview.isPending) return;
+    setSaved(false);
+    save.reset();
+    preview.mutate(proposal);
+  };
+  const selected = preview.variables;
+  if (!selected && save.isPending) return <LoadingCard message={intl.formatMessage(m.loading)}/>;
+  if (!selected) return <TemplateAccessDecision candidate={data.candidate} policy={data.policy} onPreview={choose} installation={installation}/>;
   const busy = preview.isPending || save.isPending;
-  const current = !save.error && !preview.isError && preview.data?.preview ? preview.data : undefined;
   const error = save.error ?? preview.error;
-  const retryMessage = save.error instanceof APIError && save.error.status === 409 ? intl.formatMessage({
+  if (refusedPolicyRead(error)) return <ErrorCard message={error!.message} onRetry={() => {preview.reset(); save.reset(); void refresh();}}/>;
+  const current = !error && preview.data && matchesPublication(data,selected,preview.data) ? preview.data : undefined;
+  const retryMessage = (error instanceof APIError && error.status === 409) || (preview.isSuccess && !error && !current) ? intl.formatMessage({
     id:"web.access.template_impact.stale",defaultMessage:"Access changed while you were reviewing it. Refresh the preview to see the latest changes.",description:"A fresh impact review is required after a conflicting change",
   }) : error?.message;
   const removing = selected.operation.startsWith("withdraw");
   return <section className="min-w-0 space-y-3" aria-label={label}>
     {preview.isPending && <LoadingCard message={intl.formatMessage(m.loading)}/>}
-    {current && <TemplateImpact selection={selected} candidate={data.data.candidate} impact={current}/>}
+    {current && <TemplateImpact selection={selected} candidate={data.candidate} impact={current}/>}
     {retryMessage && <div role="alert"><ErrorCard message={retryMessage}/></div>}
     <div className="flex flex-wrap justify-end gap-2">
-      <Button size="sm" variant="ghost" isDisabled={save.isPending} onPress={() => {preview.reset();setSelected(undefined);}}>
+      <Button size="sm" variant="ghost" isDisabled={save.isPending} onPress={() => preview.reset()}>
         {intl.formatMessage(m.cancel)}
       </Button>
       <Button size="sm" variant={current && removing ? "danger" : "primary"} isDisabled={busy} onPress={() => {

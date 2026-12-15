@@ -9,6 +9,7 @@ import type { Grant, Selector } from "@/lib/serverAccess";
 import { accessMessages as m } from "./accessMessages";
 import { actionLabel, grantLabel } from "./actionLabels";
 import { GrantEffects } from "./GrantEffects";
+import { distinctNames, type Installation } from "./templatePublication";
 
 export interface Proposal {
   operation: "approve" | "reject" | "withdraw" | "reapprove" | "publish-permission" | "publish-role"
@@ -41,6 +42,7 @@ export interface Candidate {
   baseRoleRecommendations: BaseContribution[];
 }
 export interface Policy {
+  identity: string;
   permissions: Record<string, { definition: string; grant: Grant; epoch: number }>;
   declared: Record<string, string[]>;
   activatedRecommendations: Record<string, string[]>;
@@ -119,16 +121,15 @@ function Actions({ids, resolve}: {ids: string[]; resolve: (id: string) => string
   </ul>;
 }
 
-interface Installation {cluster: string; template: string; namespace?: string; server?: string}
-
 function MatchingServers({installation}: {installation: Installation}) {
   const intl = useOptionalIntl();
   const query = useFleetServers({cluster:installation.cluster,namespace:installation.namespace});
   if (query.isError) return <p role="alert" className="text-sm">{intl.formatMessage(labels.serverError)}</p>;
   if (!query.data) return <p role="status" className="text-sm text-muted">{intl.formatMessage(m.loading)}</p>;
-  const servers = query.data.items.filter(({resource,target}) => resource?.spec?.templateRef?.name === installation.template &&
+  const servers = query.data.items.filter(({resource,target,access}) => access?.canViewMembers === true &&
+    resource?.spec?.templateRef?.name === installation.template &&
     target.cluster === installation.cluster && target.uid && (!installation.namespace || installation.namespace === target.namespace)
-    && (!installation.server || installation.server === target.name));
+    && (!installation.server || installation.server === target.name && installation.serverUid === target.uid));
   return <>
     {servers.length ? <ul className="mt-2 space-y-1">{servers.map(({target}) =>
       <li key={JSON.stringify([target.cluster,target.namespace,target.uid])}>
@@ -161,6 +162,7 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
   const definitions = new Map((candidate.permissions ?? []).map(p => [p.id, p]));
   const requestedRoles = new Map((candidate.roles ?? []).map(r => [r.id, r]));
   const publishedRoles = new Map(Object.entries(policy.roles ?? {}).map(([key, role]) => [role.id ?? key, role]));
+  const roleName = distinctNames([...requestedRoles, ...publishedRoles].map(([id,role]) => ({id,name:role.displayName})));
   const published = new Map(Object.entries(policy.permissions ?? {}));
   const declared = policy.declared ?? {};
   const recommendations = policy.activatedRecommendations ?? {};
@@ -263,11 +265,11 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
           const matches = !!role && publishedRoleMatches(role) && isReady;
           return <article key={id} className="min-w-0 space-y-3 rounded-lg border border-border p-3">
             <div className="flex flex-wrap items-center gap-2"><Shield size={16} aria-hidden className="text-accent" />
-              <h5 className="wrap-anywhere font-semibold">{role?.displayName ?? active?.displayName ?? id}</h5>
+              <h5 className="wrap-anywhere font-semibold">{roleName(id,role?.displayName ?? active?.displayName ?? id)}</h5>
               <StateBadge state={!role ? "removed" : !active ? "requested" : matches ? "published" : "changed"} />
             </div>
             {role && active && role.displayName !== active.displayName && <p className="text-sm text-muted">
-              {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(labels.current),detail:active.displayName})}
+              {intl.formatMessage(m.labelDetail, {label:intl.formatMessage(labels.current),detail:roleName(id,active.displayName)})}
             </p>}
             {showPermissionLists(role?.permissions, active?.permissions)}
             {!role && <p className="text-xs text-muted">{intl.formatMessage(labels.removedRole)}</p>}
@@ -286,7 +288,7 @@ export function TemplateAccessDecision({candidate, policy, onPreview, installati
       <summary className="cursor-pointer text-sm font-semibold">{intl.formatMessage(labels.advanced)}</summary>
       {advanced && <div className="mt-3 space-y-3">
         {[...requestedRoles].map(([id, role]) => <div key={id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <div className="min-w-0"><strong className="text-sm">{role.displayName}</strong>
+          <div className="min-w-0"><strong className="text-sm">{roleName(id,role.displayName)}</strong>
             {!permissionsReady(role.permissions) && <p className="text-xs text-muted">{intl.formatMessage(labels.needsPermissions)}</p>}</div>
           <Button size="sm" variant="outline" isDisabled={!permissionsReady(role.permissions)} onPress={() => onPreview({operation:"publish-role",id})}>{intl.formatMessage(labels.publishRole)}</Button>
         </div>)}

@@ -2,8 +2,9 @@ import { MapPin, Server, TriangleAlert, Users } from "lucide-react";
 import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
-import { DecisionChanges, type Change } from "./DecisionChanges";
-import { activeSubject, policyServerKey, type PolicyTarget } from "@/lib/serverAccess";
+import { DecisionChanges } from "./DecisionChanges";
+import { policyServerKey } from "@/lib/serverAccess";
+import { accessChanged, changedTargets, distinctNames, type TemplateImpactData } from "./templatePublication";
 import { PolicySubject } from "./PolicySubject";
 import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
 import { type Candidate, type Policy, type Proposal, templateBaseRoleLabel, templateGrantLabel } from "./TemplateAccessDecision";
@@ -49,32 +50,25 @@ const verbs = defineMessages({
 });
 export const confirmation: Record<Proposal["operation"], MessageDescriptor> = verbs;
 
-export interface TemplateImpactData {
-  installations?: {cluster: string; template: string; uid: string}[];
-  matchingServers?: {cluster: string; namespace: string; server: string; uid: string}[];
-  preview: string;
-  before: Policy;
-  after: Policy;
-  targets: PolicyTarget[];
-  usernames?: Record<string, string>;
-  partial: boolean;
-  future: boolean;
-}
-
 function permissionName(intl: IntlShape, policy: Policy, id: string) {
   const grant = policy.permissions?.[id]?.grant;
   if (!grant) return id;
   return templateGrantLabel(intl, grant);
 }
 
+function policyRoleNames(...policies: Policy[]) {
+  return distinctNames(policies.flatMap(policy => Object.entries(policy.roles ?? {}).map(([key,role]) => ({id:role.id ?? key, name:role.displayName}))));
+}
+
 function PolicySummary({policy}: {policy: Policy}) {
   const intl = useOptionalIntl();
+  const roleName = policyRoleNames(policy);
   const names = (ids: string[]) => intl.formatList(ids.map(id => permissionName(intl, policy, id)));
   const roleGroups = (values: Record<string, string[]>) => Object.entries(values ?? {}).map(([role, ids]) =>
     intl.formatMessage(m.labelDetail, {label:templateBaseRoleLabel(intl, role), detail:names(ids)}));
   const groups = [
-    {label:labels.roles, items:Object.values(policy.roles ?? {}).map(role =>
-      intl.formatMessage(m.labelDetail, {label:role.displayName, detail:names(role.permissions)}))},
+    {label:labels.roles, items:Object.entries(policy.roles ?? {}).map(([key, role]) =>
+      intl.formatMessage(m.labelDetail, {label:roleName(role.id ?? key,role.displayName), detail:names(role.permissions)}))},
     {label:labels.builtIn, items:roleGroups(policy.declared)},
     {label:labels.optional, items:roleGroups(policy.activatedRecommendations)},
     {label:m.actions, items:Object.keys(policy.permissions ?? {}).map(id => permissionName(intl, policy, id))},
@@ -87,13 +81,14 @@ function PolicySummary({policy}: {policy: Policy}) {
 }
 
 function roleChanges(intl: IntlShape, before: Policy, after: Policy) {
+  const roleName = policyRoleNames(before,after);
   const entries = (policy: Policy) => {
     const list = new Map<string, {label:string; permissions:string; actions:string[]}>();
     const add = (key: string, label: string, ids: string[]) => {
       const permissions = [...ids].sort().map(id => [id, policy.permissions?.[id]?.definition, policy.permissions?.[id]?.epoch]);
       list.set(key,{label, permissions:JSON.stringify(permissions), actions:ids.map(id => permissionName(intl, policy, id))});
     };
-    for (const [key, role] of Object.entries(policy.roles ?? {})) add("role/" + key, role.displayName, role.permissions);
+    for (const [key, role] of Object.entries(policy.roles ?? {})) add("role/" + key, roleName(role.id ?? key,role.displayName), role.permissions);
     for (const [key, ids] of Object.entries(policy.declared ?? {})) add("base/" + key, intl.formatMessage(labels.extras, {role:templateBaseRoleLabel(intl, key)}), ids);
     for (const [key, ids] of Object.entries(policy.activatedRecommendations ?? {})) add("optional/" + key, intl.formatMessage(labels.suggested, {role:templateBaseRoleLabel(intl, key)}), ids);
     return list;
@@ -107,18 +102,17 @@ function roleChanges(intl: IntlShape, before: Policy, after: Policy) {
   });
 }
 
-const accessChanged = (change: Change) => (change.before.status === "permitted") !== (change.after.status === "permitted");
-
 export function TemplateImpact({impact, candidate, selection}: {impact: TemplateImpactData; candidate: Candidate; selection: Proposal}) {
   const intl = useOptionalIntl();
-  const targets = impact.targets.filter(t => activeSubject(t) && t.decisions.some(accessChanged));
+  const targets = changedTargets(impact.targets);
   const totals = [
     {label:labels.people, count:new Set(targets.map(t => t.userId)).size, Icon:Users},
     {label:labels.servers, count:new Set(targets.map(policyServerKey)).size, Icon:Server},
   ];
   const changes = roleChanges(intl, impact.before, impact.after);
+  const role = candidate.roles?.find(r => r.id === selection.id);
   const subject = selection.base ? templateBaseRoleLabel(intl, selection.base) : selection.operation === "publish-role"
-    ? candidate.roles?.find(r => r.id === selection.id)?.displayName : selection.id && permissionName(intl, impact.after, selection.id);
+    ? role && role.displayName + " (" + role.id + ")" : selection.id && permissionName(intl, impact.after, selection.id) + " (" + selection.id + ")";
   const verb = intl.formatMessage(confirmation[selection.operation]);
   const subtitle = subject ? intl.formatMessage(m.labelDetail,{label:verb,detail:subject}) : verb;
   return <ImpactPanel title={intl.formatMessage(labels.review)} subtitle={subtitle}>
@@ -170,7 +164,7 @@ export function TemplateImpact({impact, candidate, selection}: {impact: Template
       })}</p>}
     </details>
     <details className="text-xs text-muted"><summary className="w-fit cursor-pointer">{intl.formatMessage(labels.exact)}</summary>
-      <pre className="mt-2 max-h-64 overflow-auto">{JSON.stringify({identity:candidate.identity, installations:impact.installations,
+      <pre className="mt-2 max-h-64 overflow-auto">{JSON.stringify({candidate, selection, templateUid:impact.templateUid, serverUid:impact.serverUid, installations:impact.installations,
         matchingServers:impact.matchingServers, before:impact.before, after:impact.after}, null, 2)}</pre>
     </details>
   </ImpactPanel>;
