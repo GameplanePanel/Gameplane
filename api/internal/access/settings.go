@@ -69,11 +69,9 @@ func (s Server) ConfigInput(section, id string) (kind, label string, choices []s
 }
 
 // SecretSetting identifies write-only module keys for redacted projections.
-// A provider API key stays secret even if a module presents it as an enum.
 func (s Server) SecretSetting(id string) bool {
-	field := s.configField("game", id)
-	rules, valid := sa.ModConfigurationAliases(s.templateSpec)
-	return field == nil || field["type"] == "password" || !valid || rules[id].Credential()
+	_, keys, valid := sa.TemplatePasswords(s.templateSpec)
+	return !valid || keys[id] || s.configField("game", id) == nil
 }
 
 // WithSettingResources validates a mixed update against the proposed memory

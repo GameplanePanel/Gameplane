@@ -121,28 +121,28 @@ func (b Binding) WithControlHints(ctx context.Context, tmpl *unstructured.Unstru
 // An effective template is read-only. Key aliases can be populated in the
 // schema, base environment, selected versions or a pack provider's env list.
 func redactEffectiveCredentials(out *unstructured.Unstructured) {
+	out.SetManagedFields(nil)
 	unstructured.RemoveNestedField(out.Object, "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
 	spec, _ := out.Object["spec"].(map[string]any)
-	rules, valid := sa.ModConfigurationAliases(spec)
+	secretEnv, secretFields, valid := sa.TemplatePasswords(spec)
 	schema, _ := spec["configSchema"].([]any)
 	for _, raw := range schema {
 		field, _ := raw.(map[string]any)
 		delete(field, "contentControl")
 		name, _ := field["name"].(string)
-		if field != nil && (!valid || field["type"] == "password" || rules[name].Credential()) {
+		if field != nil && (!valid || secretFields[name]) {
 			field["type"] = "password"
 			delete(field, "default")
 			delete(field, "enum")
 			delete(field, "placeholder")
 		}
 	}
-	aliases, valid := sa.ModEnvironmentAliases(spec)
 	redact := func(row map[string]any) {
 		env, _ := row["env"].([]any)
 		for _, raw := range env {
 			v, _ := raw.(map[string]any)
 			name, _ := v["name"].(string)
-			if !valid || aliases[name].Credential() {
+			if !valid || secretEnv[name] {
 				delete(v, "value")
 				delete(v, "valueFrom")
 			}

@@ -134,6 +134,23 @@ func TestPlacementTemplateMarksContentOverridesWithoutEnvironmentDetails(t *test
 	}
 }
 
+func TestPlacementTemplateHidesConsolePasswordDefaults(t *testing.T) {
+	tmpl := fleetObject("GameTemplate", "", "game", "template-uid")
+	alias := map[string]any{"name": "console-access", "envName": "ADMIN_KEY", "type": "enum", "default": "sensitive", "enum": []any{"sensitive"}, "placeholder": "sensitive"}
+	tmpl.Object["spec"] = map[string]any{
+		"rcon": map[string]any{"passwordEnv": "ADMIN_KEY"},
+		"configSchema": []any{alias, map[string]any{"name": "ADMIN_KEY", "default": "sensitive"}, map[string]any{"name": "other", "type": "string", "default": "unchanged"},
+			map[string]any{"name": "token", "type": "password", "default": "sensitive"},
+			map[string]any{"name": "tokenAlias", "envName": "token", "default": "sensitive"}},
+	}
+	view := placementTemplate(*tmpl)
+	raw, err := json.Marshal(view.Object)
+	if err != nil || bytes.Contains(raw, []byte("sensitive")) || bytes.Count(raw, []byte(`"type":"password"`)) != 4 ||
+		!bytes.Contains(raw, []byte("unchanged")) || bytes.Contains(raw, []byte("contentControl")) || alias["type"] != "enum" {
+		t.Fatalf("console password in placement or lost ordinary fields: %s %v", raw, err)
+	}
+}
+
 func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 	store := newTestStore(t)
 	reg := bindingTestRegistry()

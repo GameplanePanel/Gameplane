@@ -276,6 +276,7 @@ func checkProvisionTemplate(req *http.Request, k *kube.Client, ns string, obj *u
 func placementTemplate(obj unstructured.Unstructured) unstructured.Unstructured {
 	source, _ := obj.Object["spec"].(map[string]any)
 	rules, valid := sa.ModConfigurationAliases(source)
+	_, credentials, verified := sa.TemplatePasswords(source)
 	spec := map[string]any{}
 	for _, key := range []string{"displayName", "game", "description", "categories", "version", "icon", "ports", "resources", "storage"} {
 		if v, found, _ := unstructured.NestedFieldCopy(obj.Object, "spec", key); found {
@@ -313,7 +314,7 @@ func placementTemplate(obj unstructured.Unstructured) unstructured.Unstructured 
 				} else if control := rule.Control(); control != "" {
 					row["contentControl"] = control
 				}
-				if !valid || item["type"] == "password" || rule.Credential() {
+				if !valid || !verified || credentials[name] {
 					row["type"] = "password"
 					delete(row, "enum")
 					delete(row, "placeholder")

@@ -1,5 +1,7 @@
 package serveraccess
 
+import "maps"
+
 type schemaBinding struct {
 	env      string
 	password bool
@@ -62,6 +64,36 @@ func PasswordAliases(spec map[string]any) (env, keys map[string]bool, valid bool
 	}
 	for key, binding := range bindings {
 		if env[binding.env] {
+			keys[key] = true
+		}
+	}
+	return env, keys, true
+}
+
+// TemplatePasswords returns the combined environment and schema aliases for
+// typed passwords, console passwords and modpack provider credentials.
+func TemplatePasswords(spec map[string]any) (env, keys map[string]bool, valid bool) {
+	env, keys, valid = PasswordAliases(spec)
+	if !valid {
+		return nil, nil, false
+	}
+	rcon, consoleKeys, consoleValid := RCONAliases(spec)
+	rules, schemaValid := ModConfigurationAliases(spec)
+	aliases, envValid := ModEnvironmentAliases(spec)
+	if !consoleValid || !schemaValid || !envValid {
+		return nil, nil, false
+	}
+	if rcon != "" {
+		env[rcon] = true
+	}
+	maps.Copy(keys, consoleKeys)
+	for name, alias := range aliases {
+		if alias.Credential() {
+			env[name] = true
+		}
+	}
+	for key, rule := range rules {
+		if rule.Credential() {
 			keys[key] = true
 		}
 	}

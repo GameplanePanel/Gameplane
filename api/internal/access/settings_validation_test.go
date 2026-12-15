@@ -106,3 +106,74 @@ func TestCredentialAliasesAreWriteOnlyInSettingsAndEffectiveTemplate(t *testing.
 		t.Fatal("projection modified the stored template")
 	}
 }
+
+func TestConsolePasswordAliasesHiddenAcrossEffectiveSettings(t *testing.T) {
+	const private = "sensitive-console-data"
+	env := []any{
+		map[string]any{"name": "AUTH", "value": private},
+		map[string]any{"name": "AUTH", "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": private}}},
+		map[string]any{"name": "ordinary", "value": "unchanged"},
+	}
+	schema := []any{
+		map[string]any{"name": "AUTH", "default": private},
+		map[string]any{"name": "alias", "envName": "AUTH", "type": "enum", "enum": []any{private}, "placeholder": private},
+		map[string]any{"name": "file", "envName": "AUTH", "target": "file", "type": "string", "default": "unchanged"},
+	}
+	pack := map[string]any{"provider": "ftb", "modpacks": map[string]any{"env": env}}
+	spec := map[string]any{
+		"configSchema": schema, "rcon": map[string]any{"passwordEnv": "AUTH"},
+		"env": env, "versions": []any{map[string]any{"env": env}},
+		"capabilities": map[string]any{"mods": map[string]any{"registry": map[string]any{"providers": []any{pack}}}},
+	}
+	s := Server{Target: Target{Template: "game"}, templateSpec: spec}
+	for _, section := range []string{"game", "environment"} {
+		for _, key := range []string{"AUTH", "alias"} {
+			kind, _, choices := s.ConfigInput(section, key)
+			if kind != "password" || len(choices) != 0 || !s.SecretSetting(key) {
+				t.Fatalf("%s.%s exposed a console password", section, key)
+			}
+		}
+	}
+	if s.SecretSetting("file") {
+		t.Fatal("file-only setting cannot supply the console password")
+	}
+	tmpl := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
+	view := (Binding{Server: s}).WithControlHints(t.Context(), tmpl)
+	encoded, err := json.Marshal(view.Object)
+	if err != nil || strings.Contains(string(encoded), private) || strings.Count(string(encoded), "unchanged") != 4 ||
+		strings.Count(string(encoded), `"type":"password"`) != 2 {
+		t.Fatalf("console password projection failed: %s %v", encoded, err)
+	}
+	if schema[0].(map[string]any)["default"] != private || env[0].(map[string]any)["value"] != private {
+		t.Fatal("projection mutated the source")
+	}
+	spec["rcon"] = map[string]any{"passwordEnv": true}
+	view = (Binding{Server: s}).WithControlHints(t.Context(), tmpl)
+	encoded, err = json.Marshal(view.Object)
+	if err != nil || strings.Contains(string(encoded), private) || !s.SecretSetting("file") {
+		t.Fatal("malformed console credential reference exposed settings")
+	}
+}
+
+func TestPasswordFieldsProtectSharedVariablesAndRelatedDefaults(t *testing.T) {
+	const private = "sensitive-field-value"
+	schema := []any{
+		map[string]any{"name": "also", "envName": "TOKEN", "default": private, "type": "string"},
+		map[string]any{"name": "original", "envName": "TOKEN", "type": "password", "default": private},
+		map[string]any{"name": "file", "target": "file", "type": "password", "default": private},
+	}
+	spec := map[string]any{"configSchema": schema, "env": []any{
+		map[string]any{"name": "TOKEN", "value": private},
+		map[string]any{"name": "original", "value": "keep"},
+		map[string]any{"name": "file", "value": "keep"},
+	}}
+	s := Server{templateSpec: spec}
+	if !s.SecretSetting("also") || !s.SecretSetting("file") {
+		t.Fatal("password alias or file password treated as ordinary")
+	}
+	view := (Binding{Server: s}).WithControlHints(t.Context(), &unstructured.Unstructured{Object: map[string]any{"spec": spec}})
+	encoded, err := json.Marshal(view.Object)
+	if err != nil || strings.Contains(string(encoded), private) || strings.Count(string(encoded), "keep") != 2 {
+		t.Fatalf("credential alias projection: %s %v", encoded, err)
+	}
+}

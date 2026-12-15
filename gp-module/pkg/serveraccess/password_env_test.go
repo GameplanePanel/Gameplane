@@ -41,3 +41,33 @@ func TestPasswordAliasesRejectMalformedOrAmbiguousSchemas(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplatePasswordsIncludeConsoleProviderAndTypedCredentials(t *testing.T) {
+	pack := map[string]any{"refEnv": "SOURCE", "apiKeyEnv": "PROVIDER"}
+	mods := map[string]any{"registry": map[string]any{"providers": []any{map[string]any{"modpacks": pack}}}}
+	spec := map[string]any{
+		"capabilities": map[string]any{"mods": mods},
+		"rcon":         map[string]any{"passwordEnv": "ADMIN"},
+		"configSchema": []any{
+			map[string]any{"name": "login", "type": "password", "envName": "LOGIN"},
+			map[string]any{"name": "extra", "envName": "LOGIN"},
+			map[string]any{"name": "ADMIN"},
+			map[string]any{"name": "provider", "envName": "PROVIDER"},
+			map[string]any{"name": "source", "envName": "SOURCE"},
+			map[string]any{"name": "file", "target": "file", "envName": "ADMIN"},
+		},
+	}
+	env, keys, valid := TemplatePasswords(spec)
+	if !valid || !reflect.DeepEqual(env, map[string]bool{"ADMIN": true, "PROVIDER": true, "LOGIN": true}) ||
+		!reflect.DeepEqual(keys, map[string]bool{"login": true, "extra": true, "ADMIN": true, "provider": true}) {
+		t.Fatalf("credential projection: %#v %#v valid=%v", env, keys, valid)
+	}
+	for _, name := range []string{"capabilities", "rcon", "configSchema"} {
+		value := spec[name]
+		spec[name] = false
+		if variables, fields, ok := TemplatePasswords(spec); ok || variables != nil || fields != nil {
+			t.Fatalf("partial credential projection for invalid %s", name)
+		}
+		spec[name] = value
+	}
+}
