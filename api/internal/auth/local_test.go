@@ -57,6 +57,52 @@ func TestLogin_RejectsNonJSONContentType(t *testing.T) {
 	}
 }
 
+func TestLoginRequiresOneJSONMediaType(t *testing.T) {
+	s := newAuthDB(t)
+	seedUser(t, s, "media-review", "right-password", "viewer")
+	if _, err := s.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace, binding_kind)
+		VALUES (1, 'viewer', 'local', '*', 'primary')`); err != nil {
+		t.Fatal(err)
+	}
+	login := NewLocal(s).HandleLogin(NewSessionStore(s), nil)
+	call := func(user string, headers ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := `{"username":"` + user + `","password":"right-password"}`
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/auth/login", strings.NewReader(body))
+		for _, v := range headers {
+			req.Header.Add("Content-Type", v)
+		}
+		rr := httptest.NewRecorder()
+		login.ServeHTTP(rr, req)
+		return rr
+	}
+	want := call("unknown", "text/plain")
+	for _, headers := range [][]string{
+		nil, {""}, {"application/jsonp"}, {"application/json-patch+json"},
+		{"application/json", "text/plain"}, {"text/plain", "application/json"},
+		{"application/json", "application/json"}, {"application/json, text/plain"},
+		{"application/json; charset"}, {`application/json; charset="`},
+		{`application/json; charset=""`}, {"application/json; charset=iso-8859-1"},
+		{"application/json; charset=utf-8; CHARSET=utf-16"},
+	} {
+		for _, user := range []string{"media-review", "unknown"} {
+			got := call(user, headers...)
+			if got.Code != http.StatusUnsupportedMediaType || got.Body.String() != want.Body.String() || len(got.Header().Values("Set-Cookie")) != 0 {
+				t.Fatalf("headers %q did not produce the generic media-type error: %d", headers, got.Code)
+			}
+		}
+	}
+	var count int
+	if err := s.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM sessions").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("sessions persisted for unsupported content types: %d, err=%v", count, err)
+	}
+	for _, header := range []string{"APPLICATION/JSON", `application/JSON; CHARSET="UTF-8"`, "application/json; charset=utf8", `application/json; profile="a;b"; charset=utf-8`} {
+		if got := call("media-review", header); got.Code != http.StatusOK || len(got.Header().Values("Set-Cookie")) == 0 {
+			t.Fatalf("valid login headers %q: %d", header, got.Code)
+		}
+	}
+}
+
 func TestLogin_BadJSON(t *testing.T) {
 	s := newAuthDB(t)
 	rr := httptest.NewRecorder()

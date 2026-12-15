@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -122,6 +123,19 @@ type loginResp struct {
 	CSRF string   `json:"csrf"`
 }
 
+func loginJSONContentType(h http.Header) bool {
+	values := h.Values("Content-Type")
+	if len(values) != 1 {
+		return false
+	}
+	mediaType, params, err := mime.ParseMediaType(values[0])
+	if err != nil || mediaType != "application/json" {
+		return false
+	}
+	charset, present := params["charset"]
+	return !present || strings.EqualFold(charset, "utf-8") || strings.EqualFold(charset, "utf8")
+}
+
 // HandleLogin serves POST /auth/login. reg gates the whole method: when
 // the admin has disabled the local provider, every request gets the same
 // neutral 403 before any credential is read — the branch is
@@ -143,8 +157,7 @@ func (l *Local) HandleLogin(sessions *SessionStore, reg *Registry) http.HandlerF
 		// Cookie but not application/json (without CORS preflight), so
 		// rejecting non-JSON here is cheap defense-in-depth on top of
 		// the CSRF token check on the mutation path.
-		ct := req.Header.Get("Content-Type")
-		if !strings.HasPrefix(ct, "application/json") {
+		if !loginJSONContentType(req.Header) {
 			httperr.WriteCode(w, req, http.StatusUnsupportedMediaType, errors.New("expected application/json"))
 			return
 		}
