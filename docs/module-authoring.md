@@ -617,6 +617,39 @@ dashboard — the app no longer hardcodes a per-game palette, so a new
 game shows the right color without any frontend change. Omit it for a
 neutral default.
 
+### Server permissions (`spec.serverAccess`)
+
+Use [the permission catalog](../specs/039-per-server-access/contracts/permission-catalog.md#gametemplate-roles)
+to propose a named command, a setting, a metric or a file operation. The
+catalog includes a CS2 example. Give each permission a stable local ID.
+Reference that ID in `baseRoleAdditions` to propose a grant for everyone
+with a particular base role. Put optional suggestions in
+`baseRoleRecommendations`. Use `roles` to offer a named bundle that a
+membership manager can assign separately.
+
+Run `gp-module validate` against the module directory. A selector for
+`actions.run` needs exactly one command ID in `capabilities.actions`.
+A `metrics.view` selector needs a unique `capabilities.status.metrics`
+ID in `field`. Use the key from `configSchema[].name` for a setting,
+including one exported under another `envName`. A field with `target: file`
+is available through Game configuration only. Every command needs a review
+of its in-game effects. Grant moderation through the matching player action.
+
+Choose a literal data-relative path with `mode: exact` or `mode: subtree`.
+An entire subtree includes files rendered into it by `configFiles`, so
+choose a narrower path that excludes them. For Operator, keep maintenance
+grants away from the data root, mod and plugin directories for every loader,
+startup files, passwords and mod-controlled inputs. Document how the game
+uses each file or setting in your module README.
+
+A primary panel administrator previews and approves the declarations.
+Only the bases you list receive additions. An optional recommendation needs
+its own activation. Test a rollout with an existing server on its previous
+revision. The panel compares the implementation in use on each server.
+Changing a provider policy, backing field, command or loader path can suspend
+the corresponding grants until a fresh review. Rolling back a change leaves
+the suspension in place.
+
 ### Version catalog (`spec.versions`)
 
 `spec.versions` declares the selectable game versions/flavors. The "New
@@ -800,9 +833,11 @@ writing or revising a module:
   version flows to servers that never overrode it.
 - `password` values are write-only in the dashboard: the API never returns a
   stored password, and the form shows an empty "Unchanged" input.
-- `min`/`max` (int) and `minLength`/`maxLength` (string, password) are
-  checked in the form for early feedback; the operator re-checks them and is
-  authoritative.
+- Integer bounds are inclusive. For strings and passwords, `minLength`
+  and `maxLength` count UTF-8 bytes. Removing an override restores the
+  template default. A required field must still resolve to a value.
+  The operator uses Go's `strconv.ParseBool` for booleans. Prefer
+  `"true"` and `"false"` in module examples.
 - **Removing or renaming a field orphans it.** A server that stored a value
   for the old name keeps that key in `spec.config`, and the operator rejects
   unknown keys: the server reports `invalid config: unknown config keys ...`
@@ -1942,9 +1977,26 @@ Env-mode providers can also declare these `modpacks` fields (all optional):
 | `adoptVersionFile` | `{ path, field }`: JSON file and top-level field where the image records the installed pack version (`.modrinth-modpack-manifest.json`, `versionId`). Lets Gameplane adopt servers that already run an unpinned pack and pin them to that version. |
 | `installMarkers` | Files relative to the data mount in which the image records a finished install without checking that the mods are still there (`.ftb-installed` for itzg FTBA). The mods live on their own volume per version and loader, so removing a pack or changing the server version leaves these files next to an empty mods folder and the image would skip the install. Before each start with the pack applied, the operator deletes the listed files when the mods mount is empty (`lost+found` and its own wipe markers do not count), and the image installs the pack again. Max 4 entries, each max 128 characters, no absolute path, no `..`. Omit for installers that check their files themselves (mc-image-helper for Modrinth and CurseForge). |
 
-Provider-level `modpacksOnly: true` hides the provider from the Mods tab and offers it only in Modpacks (FTB has packs but no single-mod listing). `provider: ftb` is a keyless, modpack-only registry; pair it with `modpacksOnly: true`, `refEnv: FTB_MODPACK_ID`, `versionEnv: FTB_MODPACK_VERSION_ID`, `installMarkers: [.ftb-installed]` and `env: [{ name: TYPE, value: FTBA }]` on the itzg image.
+Use `modpacksOnly: true` for a provider such as FTB that offers packs
+through the game image. The dashboard lists it under Modpacks. The API
+rejects individual installs and updates for that provider. A provider
+declaring `modpacks` without `refEnv` still installs individual dependencies
+through the ordinary mod workflow. The FTB example below uses the itzg
+image and `installMarkers: [.ftb-installed]`.
 
 The operator strips every env name declared in any provider's `modpacks` block (`refEnv`, `versionEnv`, `apiKeyEnv`, `env[].name`) from the merged env and renders only the active pack's set, so a module never needs to guard against two packs. The active pack lives in `GameServer.spec.modpack`, not `spec.env`.
+
+Reserve `idList.env`, `refEnv`, `versionEnv`, `apiKeyEnv` and pack
+`env[].name` for the corresponding content controls. This also applies to
+configuration keys mapped to those names through `envName`. The panel hides
+a provider key even when a legacy field has `type: string`. Leave credentials
+out of defaults and examples. Use the dedicated provider Secret.
+
+For an ID list in append mode, the exact format ` -mods={{ids}}` allows a
+separate, plain launch argument value. Keep mod flags, quoting, substitutions
+and escapes out of that value. Use Mods to change the IDs. Migrate old raw
+overrides before cloning or restoring a server. A copy must pass the
+destination's current content and placement checks.
 
 ```yaml
 - provider: curseforge
