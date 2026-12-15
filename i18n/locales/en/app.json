@@ -1011,6 +1011,10 @@
     "defaultMessage": "conflict, retry",
     "description": "API error when a concurrent write changed the resource; the caller should re-read and retry."
   },
+  "server.content.legacy_override": {
+    "defaultMessage": "Use the Mods or Modpacks controls. Ask a Kubernetes administrator to migrate legacy content overrides before copying or changing this selection.",
+    "description": "A legacy setting would install or remove content outside the protected Mods or Modpacks workflow."
+  },
   "server.dns.credentials_invalid": {
     "defaultMessage": "{detail}",
     "description": "API error from the DNS zones API (handlers/dns_zones.go): the credentials do not match the provider's keys; detail names the missing or unknown key, never a value."
@@ -10103,9 +10107,17 @@
     "defaultMessage": "Must be at most {max} characters.",
     "description": "Config field validation: text longer than the maximum length; {max} is the maximum number of characters"
   },
+  "web.lib.validation.content_managed": {
+    "defaultMessage": "Managed through Mods or Modpacks.",
+    "description": "A template configuration field controlled through the content actions"
+  },
   "web.lib.validation.label_problem": {
     "defaultMessage": "{label}: {problem}",
     "description": "Config field validation: prefixes a value problem with the field name; {label} is the field's display name and {problem} is the problem sentence"
+  },
+  "web.lib.validation.launch_arguments": {
+    "defaultMessage": "Use plain launch arguments without mod flags.",
+    "description": "Configuration field shared with the template's appended mod list"
   },
   "web.lib.validation.one_of": {
     "defaultMessage": "{label} must be one of: {options}",
@@ -12039,10 +12051,6 @@
     "defaultMessage": "View Servers in {name}",
     "description": "Clusters: accessible label of the View Servers button; {name} is the cluster display name"
   },
-  "web.routes.create_server.add_port_mapping": {
-    "defaultMessage": "Add port mapping",
-    "description": "Create server: button that adds a new empty tunnel port mapping row to the list; keep it short"
-  },
   "web.routes.create_server.address_pool": {
     "defaultMessage": "Address pool",
     "description": "Create server: field label for the load balancer address pool the server draws its address from"
@@ -12087,10 +12095,6 @@
     "defaultMessage": "{cluster} / {namespace}",
     "description": "Create server: cluster choice label; {cluster} is the cluster name and {namespace} the namespace"
   },
-  "web.routes.create_server.comma_or_space_separated": {
-    "defaultMessage": "Comma or space separated.",
-    "description": "Create server: hint under the Tailscale tags field saying the tags can be separated by commas or spaces"
-  },
   "web.routes.create_server.continue_to_stepindex": {
     "defaultMessage": "Continue to {stepIndex}",
     "description": "Create server: label of the button that moves to the next wizard step; {stepIndex} is the next step name"
@@ -12107,21 +12111,9 @@
     "defaultMessage": "Creating…",
     "description": "Create server: label of the final footer button while the server is being created, shown with a spinner; keep it short"
   },
-  "web.routes.create_server.credentials": {
-    "defaultMessage": "Credentials *",
-    "description": "Create server: field label for the tunnel credentials; the asterisk marks the field as required"
-  },
   "web.routes.create_server.default": {
     "defaultMessage": "Default",
     "description": "Create server: small badge on a version card marking the default version; keep it short"
-  },
-  "web.routes.create_server.default_7000_must_be_between_1_and_65535": {
-    "defaultMessage": "Default 7000. Must be between 1 and 65535.",
-    "description": "Create server: hint under the frp server port field giving the default port 7000 and the allowed range from 1 to 65535"
-  },
-  "web.routes.create_server.delete": {
-    "defaultMessage": "Delete",
-    "description": "Create server: icon-only button that removes one tunnel port mapping row; read by screen readers; keep it short"
   },
   "web.routes.create_server.description": {
     "defaultMessage": "Description",
@@ -12135,10 +12127,6 @@
     "defaultMessage": "Edit",
     "description": "Create server: review step button that opens the matching wizard step so that section can be changed; keep it short"
   },
-  "web.routes.create_server.enable_tunnel": {
-    "defaultMessage": "Enable tunnel",
-    "description": "Create server: checkbox label that turns on a tunnel for reaching the server from outside the cluster"
-  },
   "web.routes.create_server.error_api_rejected": {
     "defaultMessage": "The API rejected the request.",
     "description": "Create server: fallback error body when the API returned no body"
@@ -12150,10 +12138,6 @@
   "web.routes.create_server.error_create_failed_status": {
     "defaultMessage": "Create failed ({status})",
     "description": "Create server: error title for an API error; {status} is the HTTP status code"
-  },
-  "web.routes.create_server.error_credential_save_failed": {
-    "defaultMessage": "Server created but credential save failed: {detail}. The server exists with tunnel enabled. You can set the credential from the server's Networking settings.",
-    "description": "Create server: error shown when the server was created but saving its tunnel credential failed; {detail} is the underlying error text"
   },
   "web.routes.create_server.error_name_taken_body": {
     "defaultMessage": "Pick a different name, or open the existing server. Names must be unique inside the namespace.",
@@ -12203,22 +12187,6 @@
     "defaultMessage": "Finding available clusters…",
     "description": "Create server: loading text shown while the list of server clusters is being fetched"
   },
-  "web.routes.create_server.frp_server_port_placeholder": {
-    "defaultMessage": "7000",
-    "description": "Create server: placeholder of the frp server port input, an example port number"
-  },
-  "web.routes.create_server.frp_token_hint": {
-    "defaultMessage": "Your frp authentication token",
-    "description": "Create server: help text under the credential input when frp is selected"
-  },
-  "web.routes.create_server.frp_token_placeholder": {
-    "defaultMessage": "frp token",
-    "description": "Create server: placeholder of the credential input when frp is selected"
-  },
-  "web.routes.create_server.game_port": {
-    "defaultMessage": "game-port",
-    "description": "Create server: example placeholder in a tunnel port mapping's port name field; an example value, not a default"
-  },
   "web.routes.create_server.hardcore_survival_realm_with_curated": {
     "defaultMessage": "Hardcore survival realm with curated mods. Invite only.",
     "description": "Create server: example placeholder shown in the description box before the user types; an example text, not a default"
@@ -12251,10 +12219,6 @@
     "defaultMessage": "Clusters unavailable",
     "description": "Create server: title of the error card shown when the list of authorized server clusters fails to load"
   },
-  "web.routes.create_server.map_at_least_one_port_name_to_a_remote": {
-    "defaultMessage": "Map at least one port name to a remote port (1–65535).",
-    "description": "Create server: hint under the port mappings editor saying at least one port name must map to a remote port from 1 to 65535"
-  },
   "web.routes.create_server.max_maxcpu_largest_node": {
     "defaultMessage": "Max {maxCpu} (largest node)",
     "description": "Create server: hint under the CPU field; {maxCpu} is the largest CPU count one node can provide"
@@ -12283,25 +12247,9 @@
     "defaultMessage": "Mounted at /data (RWO PVC).",
     "description": "Create server: hint under the storage field saying the storage is mounted at /data as a RWO PVC; PVC is a technical term, usually left untranslated"
   },
-  "web.routes.create_server.my_game_server": {
-    "defaultMessage": "my-game-server",
-    "description": "Create server: example placeholder in the playit tunnel name field; an example value, not a default"
-  },
-  "web.routes.create_server.my_server": {
-    "defaultMessage": "my-server",
-    "description": "Create server: example placeholder in the Tailscale hostname field; an example value, not a default"
-  },
-  "web.routes.create_server.my_tunnel_secret": {
-    "defaultMessage": "my-tunnel-secret",
-    "description": "Create server: example placeholder in the existing Secret name field; an example name, not a default"
-  },
   "web.routes.create_server.name_of_a_load_balancer_address_pool": {
     "defaultMessage": "Name of a load-balancer address pool configured by your cluster admin, plus an optional specific address to request. Applies only when Expose is set to LoadBalancer — ignored otherwise.",
     "description": "Create server: hint under the address pool and requested address fields; they apply only when Expose is LoadBalancer and are ignored otherwise"
-  },
-  "web.routes.create_server.name_of_a_pre_existing_kubernetes": {
-    "defaultMessage": "Name of a pre-existing Kubernetes Secret. Leave empty to create a new one from the credentials above.",
-    "description": "Create server: hint under the existing Secret name field saying to leave it empty to create a new secret from the credentials above"
   },
   "web.routes.create_server.new_game_server": {
     "defaultMessage": "New game server",
@@ -12355,10 +12303,6 @@
     "defaultMessage": "Only the reserved amount counts when the server is placed on a node, so more servers fit; it can use more, up to the limit, when the node has room (Burstable QoS).",
     "description": "Create server: hint under the reserve-less switch; Burstable QoS is a Kubernetes technical term"
   },
-  "web.routes.create_server.or_use_existing_secret_gitops": {
-    "defaultMessage": "Or use existing Secret (GitOps)",
-    "description": "Create server: field label for an option to reuse an existing Kubernetes Secret for the tunnel credentials instead of entering them"
-  },
   "web.routes.create_server.persistent_storage": {
     "defaultMessage": "Persistent storage",
     "description": "Create server: field label for the storage size reserved for the server's data"
@@ -12375,49 +12319,13 @@
     "defaultMessage": "Pin a NodePort or override the Service port for a named template port.",
     "description": "Create server: hint under the port overrides editor explaining that overrides pin a NodePort or change the Service port for a template port"
   },
-  "web.routes.create_server.playit_secret_key_hint": {
-    "defaultMessage": "Your playit.gg secret key",
-    "description": "Create server: help text under the credential input when playit.gg is selected"
-  },
-  "web.routes.create_server.playit_secret_key_placeholder": {
-    "defaultMessage": "playit secret key",
-    "description": "Create server: placeholder of the credential input when playit.gg is selected"
-  },
   "web.routes.create_server.pool_us_west": {
     "defaultMessage": "pool-us-west",
     "description": "Create server: example placeholder in the address pool name field; an example name, not a default"
   },
-  "web.routes.create_server.port_mappings": {
-    "defaultMessage": "Port mappings *",
-    "description": "Create server: field label for the list of frp port mappings; the asterisk marks it required"
-  },
-  "web.routes.create_server.port_name": {
-    "defaultMessage": "Port name",
-    "description": "Create server: small field label for the port name in a tunnel port mapping row"
-  },
   "web.routes.create_server.port_overrides_optional": {
     "defaultMessage": "Port overrides (optional)",
     "description": "Create server: field label for optional port overrides that pin a NodePort or change the Service port for a named template port; NodePort is a technical term"
-  },
-  "web.routes.create_server.provider_frp": {
-    "defaultMessage": "frp",
-    "description": "Create server: name of the frp tunnel provider option"
-  },
-  "web.routes.create_server.provider_playit": {
-    "defaultMessage": "playit.gg",
-    "description": "Create server: name of the playit.gg tunnel provider option"
-  },
-  "web.routes.create_server.provider_tailscale": {
-    "defaultMessage": "Tailscale",
-    "description": "Create server: name of the Tailscale tunnel provider option"
-  },
-  "web.routes.create_server.relay_example_com": {
-    "defaultMessage": "relay.example.com",
-    "description": "Create server: example placeholder in the frp server address field; an example host, not a default"
-  },
-  "web.routes.create_server.remote_port": {
-    "defaultMessage": "Remote port",
-    "description": "Create server: small field label for the remote port number in a tunnel port mapping row"
   },
   "web.routes.create_server.requested_address": {
     "defaultMessage": "Requested address",
@@ -12455,25 +12363,9 @@
     "defaultMessage": "Reserved CPU",
     "description": "Create server: review row label for the CPU reserved for the server (the Kubernetes request), shown when the reserve-less switch is on"
   },
-  "web.routes.create_server.review_credentials_configured": {
-    "defaultMessage": "✓ Configured",
-    "description": "Create server: review value shown when tunnel credentials were entered"
-  },
-  "web.routes.create_server.review_credentials_secret": {
-    "defaultMessage": "Secret: {name}",
-    "description": "Create server: review value naming the existing tunnel Secret; {name} is the Secret name"
-  },
   "web.routes.create_server.review_expose": {
     "defaultMessage": "Expose",
     "description": "Create server: review row label for how the server is exposed"
-  },
-  "web.routes.create_server.review_frp_port_mappings": {
-    "defaultMessage": "frp port mappings",
-    "description": "Create server: review row label for the frp remote port mappings"
-  },
-  "web.routes.create_server.review_frp_server": {
-    "defaultMessage": "frp server",
-    "description": "Create server: review row label for the frp server address"
   },
   "web.routes.create_server.review_hostname": {
     "defaultMessage": "Hostname",
@@ -12507,10 +12399,6 @@
     "defaultMessage": "Placement",
     "description": "Create server: review row label for the node placement option"
   },
-  "web.routes.create_server.review_playit_tunnel_name": {
-    "defaultMessage": "playit tunnel name",
-    "description": "Create server: review row label for the playit.gg tunnel name"
-  },
   "web.routes.create_server.review_port_overrides": {
     "defaultMessage": "Port overrides",
     "description": "Create server: review row label for the port override names"
@@ -12519,25 +12407,9 @@
     "defaultMessage": "Storage",
     "description": "Create server: review row label for the storage size"
   },
-  "web.routes.create_server.review_tailscale_hostname": {
-    "defaultMessage": "Tailscale hostname",
-    "description": "Create server: review row label for the Tailscale hostname"
-  },
-  "web.routes.create_server.review_tailscale_tags": {
-    "defaultMessage": "Tailscale tags",
-    "description": "Create server: review row label for the Tailscale tags"
-  },
   "web.routes.create_server.review_template": {
     "defaultMessage": "Template",
     "description": "Create server: review section title and row label for the chosen game template"
-  },
-  "web.routes.create_server.review_tunnel_credentials": {
-    "defaultMessage": "Tunnel credentials",
-    "description": "Create server: review row label for the tunnel credentials"
-  },
-  "web.routes.create_server.review_tunnel_provider": {
-    "defaultMessage": "Tunnel provider",
-    "description": "Create server: review row label for the tunnel provider"
   },
   "web.routes.create_server.review_version": {
     "defaultMessage": "Version",
@@ -12551,17 +12423,9 @@
     "defaultMessage": "Search templates",
     "description": "Create server: accessible label of the template search box, read by screen readers; the box shows a placeholder instead"
   },
-  "web.routes.create_server.server_address": {
-    "defaultMessage": "Server address *",
-    "description": "Create server: field label for the frp relay server address; the asterisk marks it required; frp is a technical term, usually left untranslated"
-  },
   "web.routes.create_server.server_name": {
     "defaultMessage": "Server name",
     "description": "Create server: field label for the name of the new server; the name is used as the pod name and subdomain"
-  },
-  "web.routes.create_server.server_port": {
-    "defaultMessage": "Server port",
-    "description": "Create server: field label for the port of the frp relay server"
   },
   "web.routes.create_server.some_locations_are_unavailable": {
     "defaultMessage": "Some clusters are unavailable. Available clusters are shown.",
@@ -12595,26 +12459,6 @@
     "defaultMessage": "Version",
     "description": "Create server: name of the version wizard step in the step bar"
   },
-  "web.routes.create_server.tag_game_tag_public": {
-    "defaultMessage": "tag:game,tag:public",
-    "description": "Create server: example placeholder in the Tailscale tags field showing the tag format; an example value, not a default"
-  },
-  "web.routes.create_server.tags_optional": {
-    "defaultMessage": "Tags (optional)",
-    "description": "Create server: field label for optional Tailscale tags; Tailscale is a technical term, usually left untranslated"
-  },
-  "web.routes.create_server.tailscale_access_is_tailnet_private": {
-    "defaultMessage": "Tailscale access is tailnet-private only and not reachable from the internet.",
-    "description": "Create server: warning note in the Tailscale section saying access stays private to the tailnet and cannot be reached from the internet; Tailscale is a technical term"
-  },
-  "web.routes.create_server.tailscale_auth_key_placeholder": {
-    "defaultMessage": "Tailscale auth key",
-    "description": "Create server: placeholder of the credential input when Tailscale is selected"
-  },
-  "web.routes.create_server.tailscale_token_hint": {
-    "defaultMessage": "Tailscale OAuth token (usually ts_{id}={secret})",
-    "description": "Create server: help text under the credential input when Tailscale is selected; {id} is the key id and {secret} the secret, shown as <id> and <secret>"
-  },
   "web.routes.create_server.template": {
     "defaultMessage": "Template:",
     "description": "Create server: label before the template name in the YAML preview header; shows a dash when no template is chosen yet"
@@ -12631,17 +12475,9 @@
     "defaultMessage": "The selected cluster is unavailable or no reachable cluster permits creation. Restore its access or return to the server list to choose an available cluster.",
     "description": "Create server: explanation under the no-cluster title; tells the user to restore access to the cluster or go back to the server list"
   },
-  "web.routes.create_server.tunnel_name_optional": {
-    "defaultMessage": "Tunnel name (optional)",
-    "description": "Create server: field label for the optional playit tunnel name; playit is a technical term, usually left untranslated"
-  },
-  "web.routes.create_server.tunnel_port_placeholder": {
-    "defaultMessage": "25565",
-    "description": "Create server: placeholder of the tunnel remote port input, an example port number"
-  },
-  "web.routes.create_server.tunnel_provider": {
-    "defaultMessage": "Tunnel provider",
-    "description": "Create server: field label above the choice of tunnel provider, shown when the tunnel is enabled"
+  "web.routes.create_server.tunnel_after_creation": {
+    "defaultMessage": "Configure tunnel credentials in Networking settings after creation.",
+    "description": "New game server: a server must exist before its own tunnel credentials can be assigned"
   },
   "web.routes.create_server.unable_to_load_authorized_server": {
     "defaultMessage": "Unable to load authorized server clusters.",
@@ -12663,14 +12499,6 @@
     "defaultMessage": "CPU can't exceed {cores} cores — no single node has more",
     "description": "Create server: validation message shown when the CPU limit is above the largest node; {cores} is the core count of the largest node"
   },
-  "web.routes.create_server.validation_frp_port_mapping": {
-    "defaultMessage": "frp requires at least one complete port mapping",
-    "description": "Create server: validation message shown when frp has no complete port mapping"
-  },
-  "web.routes.create_server.validation_frp_server_address": {
-    "defaultMessage": "frp requires a server address",
-    "description": "Create server: validation message shown when frp is selected without a server address"
-  },
   "web.routes.create_server.validation_memory_over_node": {
     "defaultMessage": "Memory can't exceed {gib} GiB — no single node has more",
     "description": "Create server: validation message shown when the memory limit is above the largest node; {gib} is the memory of the largest node in GiB"
@@ -12687,21 +12515,9 @@
     "defaultMessage": "Pick a game template to continue",
     "description": "Create server: validation message shown when the template step has no template picked"
   },
-  "web.routes.create_server.validation_port_range": {
-    "defaultMessage": "Port numbers must be between 1 and 65535",
-    "description": "Create server: validation message shown when a frp remote port is outside 1-65535"
-  },
-  "web.routes.create_server.validation_server_port_range": {
-    "defaultMessage": "Server port must be between 1 and 65535",
-    "description": "Create server: validation message shown when the frp server port is outside 1-65535"
-  },
   "web.routes.create_server.validation_storage_quantity": {
     "defaultMessage": "Storage must be a Kubernetes quantity (e.g. 50Gi)",
     "description": "Create server: validation message shown when the storage size is not a valid Kubernetes quantity"
-  },
-  "web.routes.create_server.validation_tunnel_credentials": {
-    "defaultMessage": "Tunnel requires credentials (enter value or existing secret name)",
-    "description": "Create server: validation message shown when the tunnel is enabled without credentials or a secret name"
   },
   "web.routes.create_server.vversion": {
     "defaultMessage": "v{version}",
@@ -17942,6 +17758,30 @@
   "web.routes.users.you_can_t_delete_your_own_account": {
     "defaultMessage": "You can't delete your own account.",
     "description": "Users: message in the delete dialog shown when you try to delete your own account"
+  },
+  "web.server.content.managed_hint": {
+    "defaultMessage": "Use Mods or Modpacks to change this setting.",
+    "description": "Use the content controls for an environment field managed by mods or modpacks"
+  },
+  "web.server.content.pending_removal": {
+    "defaultMessage": "Pending removal",
+    "description": "An existing content override will be removed after saving"
+  },
+  "web.server.content.remove": {
+    "defaultMessage": "Remove",
+    "description": "Remove a stored content override when the form is saved"
+  },
+  "web.server.content.stored": {
+    "defaultMessage": "Stored value",
+    "description": "A content override exists but is hidden"
+  },
+  "web.server.content.undo": {
+    "defaultMessage": "Undo",
+    "description": "Restore a pending removal of a content override"
+  },
+  "web.server.content.undo_hint": {
+    "defaultMessage": "Removed when you save. Undo to keep the stored value.",
+    "description": "Status of a pending removal of a content override"
   },
   "web.settings.compact_language_menu": {
     "defaultMessage": "Language options",

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { makeUser } from "@/test/factories";
 import { renderWithQuery } from "@/test/render";
 import type { GameTemplate } from "@/types";
 
@@ -29,7 +30,7 @@ afterEach(() => {
 
 function jsonRes(status: number, body: unknown): Response {
   const list = body as { items?: GameTemplate[] };
-  if (Array.isArray(list?.items)) body = { items: [{ cluster: "local", namespace: "gameplane-games", templates: list.items }], partial: false, issues: [], totalReturned: 1 };
+  if (Array.isArray(list?.items)) body = { items: [{ cluster: "local", namespace: "gameplane-games", templatesLimited:false, templates: list.items }], partial: false, issues: [], totalReturned: 1 };
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
@@ -41,6 +42,7 @@ function jsonRes(status: number, body: unknown): Response {
 // helper in CreateServer.test.tsx.
 function routeFetch(opts: { templates?: GameTemplate[]; create?: Response } = {}) {
   fetchMock.mockImplementation((url: string, init?: FetchInit) => {
+    if (url.includes("/users/me")) return Promise.resolve(jsonRes(200, makeUser()));
     if (url.includes("/cluster")) return Promise.resolve(jsonRes(200, { nodes: [] }));
     if ((init?.method ?? "GET") === "POST") {
       return Promise.resolve(opts.create ?? jsonRes(201, { metadata: { name: "lb-test" } }));
@@ -161,9 +163,7 @@ describe("CreateServerWizard configure step extras", () => {
     fireEvent.change(screen.getByPlaceholderText("mc-hardcore"), {
       target: { value: "gpu-test" },
     });
-    // Find and click the GPU button
-    const gpuBtn = screen.getAllByRole("button").find((b) => b.textContent?.includes("GPU"));
-    if (gpuBtn) fireEvent.click(gpuBtn);
+    fireEvent.click(await screen.findByRole("button", { name: /GPU/i }));
     fireEvent.click(screen.getByRole("button", { name: /Continue to Network/i }));
     fireEvent.click(screen.getByRole("button", { name: /Continue to Review/i }));
     fireEvent.click(screen.getByRole("button", { name: /Create server/i }));
@@ -171,9 +171,7 @@ describe("CreateServerWizard configure step extras", () => {
     await waitFor(() => expect(navigate).toHaveBeenCalled());
     const postCall = fetchMock.mock.calls.find((c) => (c[1] as FetchInit).method === "POST")!;
     const body = JSON.parse((postCall[1] as FetchInit).body as string);
-    if (body.spec.nodeSelector) {
-      expect(body.spec.nodeSelector["gameplane.local/gpu"]).toBe("true");
-    }
+    expect(body.spec.nodeSelector).toEqual({ "gameplane.local/gpu": "true" });
   });
 
   it("renders 403 error when user lacks permission", async () => {

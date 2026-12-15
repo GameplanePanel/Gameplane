@@ -3,6 +3,8 @@ import { useCallback, useMemo } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { defineMessages } from "react-intl";
 import { api } from "@/lib/api";
+import { can, useMe } from "@/lib/auth";
+import { isAuthorizationError } from "@/lib/backupReadOptions";
 import { Templates } from "@/lib/endpoints";
 import { assignGameCodesForTemplates } from "@/lib/gameIcon";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -55,7 +57,13 @@ export interface FleetInventory {
   stats: ClusterStats;
 }
 
-export interface FleetPlacement { cluster: string; namespace: string; templates: GameTemplate[] }
+export interface FleetPlacement {
+  cluster: string;
+  namespace: string;
+  templates: GameTemplate[];
+  templatesLimited?: boolean;
+  securityFields?: string[];
+}
 
 export interface FleetFilter { cluster?: string; namespace?: string }
 
@@ -96,8 +104,9 @@ export const Fleet = {
 };
 
 export function useFleetServers(filter: FleetFilter = {}) {
-  return useQuery({ queryKey: ["fleet", "servers", filter.cluster ?? "", filter.namespace ?? ""],
+  const query = useQuery({ queryKey: ["fleet", "servers", filter.cluster ?? "", filter.namespace ?? ""],
     queryFn: ({ signal }) => Fleet.servers(filter, signal), refetchInterval: 5_000 });
+  return query.isError ? { ...query, data: undefined } : query;
 }
 
 const MESSAGES = defineMessages({
@@ -120,8 +129,10 @@ export function useFleetServerSelection(cluster: string, namespaces: Set<string>
   const issues: FleetIssue[] = [];
   let partial = false;
   for (const [index, result] of results.entries()) {
-    for (const item of result.data?.items ?? []) items.set(targetKey(item.target), item);
-    issues.push(...result.data?.issues ?? []);
+    if (result.isSuccess) {
+      for (const item of result.data.items) items.set(targetKey(item.target), item);
+      issues.push(...result.data.issues ?? []);
+    }
     if (result.error) issues.push({ cluster, namespace: selected[index], code: "unavailable", message: intl.formatMessage(MESSAGES.results_unavailable) });
     partial ||= result.data?.partial === true || !!result.error;
   }
@@ -205,8 +216,13 @@ export function inventoryTotals(items: FleetInventory[]) {
   };
 }
 
-export function useFleetPlacements() {
-  return useQuery({ queryKey: ["fleet", "placements"], queryFn: ({ signal }) => Fleet.placements({}, signal), staleTime: 30_000 });
+export function useFleetPlacements(keepWizardDraft = false) {
+  const query = useQuery({ queryKey: ["fleet", "placements"], queryFn: ({ signal }) => Fleet.placements({}, signal),
+    staleTime: 30_000, refetchInterval: 30_000 });
+  // The wizard must not drop active inputs when a temporary refresh fails.
+  // Its submit button stays locked until the next successful read.
+  return query.isError && (!keepWizardDraft || isAuthorizationError(query.error))
+    ? { ...query, data: undefined } : query;
 }
 
 export function templateKey(cluster: string, name: string): string {
@@ -214,14 +230,18 @@ export function templateKey(cluster: string, name: string): string {
 }
 
 export function useFleetGameCodes(items: FleetItem<GameServer>[] = []) {
-  const clusters = [...new Set(items.map((item) => item.target.cluster))].sort();
+  const me = useMe(10_000);
+  const clusters = [...new Set(items.map((item) => item.target.cluster))]
+    .filter(cluster => me.isSuccess && can(me.data, "templates:read", "*", cluster)).sort();
   const queries = useQueries({ queries: clusters.map((cluster) => ({
-    queryKey: ["templates", cluster], queryFn: ({ signal }: { signal: AbortSignal }) => Templates.list(cluster, signal), staleTime: 30_000,
+    queryKey: ["templates", cluster], queryFn: ({ signal }: { signal: AbortSignal }) => Templates.list(cluster, signal),
+    staleTime: 30_000, refetchInterval: 30_000,
   })) });
   const gameCodes = new Map<string, string>();
   const byName = new Map<string, GameTemplate>();
   const templatesByCluster = new Map<string, GameTemplate[]>();
   for (const [index, query] of queries.entries()) {
+    if (!query.isSuccess) continue;
     const templates = query.data?.items ?? [];
     templatesByCluster.set(clusters[index], templates);
     for (const [name, code] of assignGameCodesForTemplates(templates)) gameCodes.set(templateKey(clusters[index], name), code);

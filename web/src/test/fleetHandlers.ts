@@ -86,7 +86,7 @@ export const fleetHandlers = [
       const items = sites.map((site) => {
         if (kind === "inventory") return { cluster: site, name: site, stats: makeClusterStats(), view: makeClusterView({ name: site, ready: 1, total: 1,
           nodes: [{ name: longNodes ? `${site}-control-plane-with-a-long-unique-node-identifier` : site === "local" ? "gp-demo-central-control-plane" : "gp-demo-remote-control-plane", status: "Ready", cpu: { used: site === "local" ? 1 : 3, capacity: 4 }, memory: { used: 1024, capacity: 4096 } }] }) };
-        if (kind === "placements") return { cluster: site, namespace: "gameplane-games", templates: [makeTemplate()] };
+        if (kind === "placements") return { cluster: site, namespace: "gameplane-games", templatesLimited:false, templates: [makeTemplate()] };
         const target = { cluster: site, namespace: "gameplane-games", name: kind === "servers" ? "smoke-same" : `smoke-${kind}`, uid: `${site}-${kind}-uid` };
         const resource = kind === "backups" ? makeBackup({ metadata: { name: target.name, namespace: target.namespace }, spec: { serverRef: { name: "smoke-same" } } })
           : kind === "schedules" ? makeSchedule({ metadata: { name: target.name, namespace: target.namespace } })
@@ -101,7 +101,7 @@ export const fleetHandlers = [
       const namespaces = namespacesResponse.ok ? (await namespacesResponse.json() as { namespaces: string[] }).namespaces : [];
       const templatesResponse = await fixture(request, scoped("/templates"));
       const templates = templatesResponse.ok ? (await templatesResponse.json() as { items: unknown[] }).items : [];
-      const items = namespaces.filter((namespace) => has(permissions(namespace), "servers:write")).map((namespace) => ({ cluster, namespace, templates }));
+      const items = namespaces.filter((namespace) => has(permissions(namespace), "servers:write")).map((namespace) => ({ cluster, namespace, templatesLimited:false, templates }));
       return HttpResponse.json({ items, scopes: items.map(({ cluster: site, namespace }) => ({ cluster: site, namespace })), partial: false, issues: [], totalReturned: items.length });
     }
     if (kind === "inventory") {

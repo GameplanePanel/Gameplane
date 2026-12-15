@@ -122,6 +122,8 @@ export interface ModpackDecl {
   // Effective-template responses disclose the workflow without exposing environment variables.
   mode?: "env" | "deps";
   refEnv?: string;
+  versionEnv?: string;
+  apiKeyEnv?: string;
   env?: { name: string; value?: string }[];
 }
 
@@ -193,9 +195,8 @@ export interface CurseForgeShare {
 // lists) rather than the agent dropping files into a mods directory. Its
 // presence on a template is the dashboard's signal to render the
 // id-managed mods editor instead of the file-based install/list UI.
-// Mirrors ModIDListSpec (operator/api/v1alpha1/gametemplate_types.go); the
-// dashboard only needs to know this exists, not env/separator/format/mode
-// (those drive the operator's projection, not the UI).
+// The dashboard uses env, format and mode to protect custom configuration
+// fields shared with the operator's projection of the mod list.
 export interface ModIDListDecl {
   env: string;
   separator?: string;
@@ -422,6 +423,9 @@ export interface GameTemplate {
       target?: "env" | "file";
       // Env var the value is exported as instead of name (target "env").
       envName?: string;
+      // Authoritative only for a limited placement response. Full templates
+      // derive this from the environment written by the content controls.
+      contentControl?: "mods" | "modpack" | "appendMods" | "protected";
       autoFromMemoryLimit?: { percent: number };
       applyOnRestart?: boolean;
       // Bounds mirror the CRD ConfigField: min/max apply to int fields,

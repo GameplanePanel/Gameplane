@@ -2,6 +2,7 @@ import { defineMessages, type IntlShape } from "react-intl";
 
 import { englishIntl } from "@/lib/i18n/format";
 import type { GameTemplate } from "@/types";
+import { plainLaunchArguments } from "./contentConfig";
 
 // Descriptors with placeholders are passed inline to formatMessage (typed values);
 // descriptors without placeholders live in defineMessages.
@@ -126,12 +127,25 @@ export function validateConfig(
   schema: ConfigField[],
   values: Record<string, string>,
   intl: IntlShape = englishIntl,
+  stored?: Record<string, string>,
 ): ConfigError[] {
   const errors: ConfigError[] = [];
   for (const field of schema) {
     const raw = values[field.name];
     const provided = raw ?? field.default ?? "";
     const label = field.displayName ?? field.name;
+    if (field.contentControl) {
+      // An unchanged legacy selection must survive unrelated edits. A missing
+      // key inherits the template's own default, even when that default is private.
+      if (raw === undefined || raw === stored?.[field.name]) continue;
+      if (field.contentControl !== "appendMods" || !plainLaunchArguments(raw)) {
+        const text = field.contentControl === "appendMods"
+          ? intl.formatMessage({ id: "web.lib.validation.launch_arguments", defaultMessage: "Use plain launch arguments without mod flags.", description: "Configuration field shared with the template's appended mod list" })
+          : intl.formatMessage({ id: "web.lib.validation.content_managed", defaultMessage: "Managed through Mods or Modpacks.", description: "A template configuration field controlled through the content actions" });
+        errors.push({ name: field.name, message: text, text });
+        continue;
+      }
+    }
     if (field.required && provided === "") {
       const message = intl.formatMessage({
         id: "web.lib.validation.required",
