@@ -1367,7 +1367,12 @@ export interface paths {
         put: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement. */
+                    "X-Gameplane-Registration-Version"?: components["parameters"]["SftpRegistrationVersion"];
+                    /** @description Opaque endpointVersion from the SFTP view. Supply with the registration version to prevent stale edits. */
+                    "X-Gameplane-Endpoint-Version"?: components["parameters"]["SftpEndpointVersion"];
+                };
                 path: {
                     name: string;
                 };
@@ -1402,6 +1407,13 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Registration or endpoint changed, or invalid version header */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         post?: never;
@@ -1429,7 +1441,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement. */
+                    "X-Gameplane-Registration-Version"?: components["parameters"]["SftpRegistrationVersion"];
+                };
                 path: {
                     name: string;
                 };
@@ -1450,6 +1465,13 @@ export interface paths {
                 };
                 /** @description Invalid request body */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed or invalid version header */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1483,7 +1505,10 @@ export interface paths {
         delete: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement. */
+                    "X-Gameplane-Registration-Version"?: components["parameters"]["SftpRegistrationVersion"];
+                };
                 path: {
                     name: string;
                     id: string;
@@ -1501,6 +1526,13 @@ export interface paths {
                 };
                 /** @description Invalid request body or token ID */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed or invalid version header */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -14324,6 +14356,10 @@ export interface components {
         SftpRegistrationView: {
             cluster: string;
             local: boolean;
+            /** @description Opaque identity of the current registration, including for token-only readers. */
+            registrationVersion?: string;
+            /** @description Version of the address and fingerprint together. Present only for endpoint readers, even before configuration. */
+            endpointVersion?: string;
             /** @description Present for endpoint readers. */
             address?: string | null;
             /** @description Present for endpoint readers. */
@@ -15044,6 +15080,10 @@ export interface components {
         ExpectedTemplateServerUID: string;
         /** @description The GameServer UID selected in the indicated registration and namespace. */
         ServerUID: string;
+        /** @description Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement. */
+        SftpRegistrationVersion: string;
+        /** @description Opaque endpointVersion from the SFTP view. Supply with the registration version to prevent stale edits. */
+        SftpEndpointVersion: string;
         /** @description UID of the selected source Backup. Must agree with any expectedUID. */
         BackupUID: string;
         /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */

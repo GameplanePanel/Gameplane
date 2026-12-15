@@ -30,6 +30,16 @@ components:
       in: header
       description: "The GameServer UID selected in the indicated registration and namespace."
       schema: { type: string, minLength: 1 }
+    SftpRegistrationVersion:
+      name: X-Gameplane-Registration-Version
+      in: header
+      description: "Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement."
+      schema: { type: string, minLength: 1 }
+    SftpEndpointVersion:
+      name: X-Gameplane-Endpoint-Version
+      in: header
+      description: "Opaque endpointVersion from the SFTP view. Supply with the registration version to prevent stale edits."
+      schema: { type: string, minLength: 1 }
     BackupUID:
       name: X-Gameplane-Backup-UID
       in: header
@@ -133,6 +143,12 @@ components:
       properties:
         cluster: { type: string }
         local: { type: boolean }
+        registrationVersion:
+          type: string
+          description: "Opaque identity of the current registration, including for token-only readers."
+        endpointVersion:
+          type: string
+          description: "Version of the address and fingerprint together. Present only for endpoint readers, even before configuration."
         address:
           type: [string, "null"]
           description: Present for endpoint readers.
@@ -1616,6 +1632,9 @@ paths:
               schema: { "$ref": "#/components/schemas/SftpRegistrationView" }
     put:
       summary: "Update the registration's SFTP endpoint"
+      parameters:
+        - { "$ref": "#/components/parameters/SftpRegistrationVersion" }
+        - { "$ref": "#/components/parameters/SftpEndpointVersion" }
       requestBody:
         required: true
         content:
@@ -1642,6 +1661,7 @@ paths:
             "application/json":
               schema: { type: "object", additionalProperties: true }
         "400": { description: "Invalid address, fingerprint or request, or attempted edit of a local endpoint" }
+        "409": { description: "Registration or endpoint changed, or invalid version header" }
   '/clusters/{name}/sftp-token':
     parameters:
       -
@@ -1652,8 +1672,11 @@ paths:
     post:
       summary: "Issue an SFTP service token for this registration"
       description: "Omit the request body or send one empty object. Other JSON values and trailing content are rejected."
+      parameters:
+        - { "$ref": "#/components/parameters/SftpRegistrationVersion" }
       responses:
         "400": { description: Invalid request body }
+        "409": { description: "Registration changed or invalid version header" }
         "201":
           description: "Token metadata and one-time plaintext credential"
           content:
@@ -1674,9 +1697,12 @@ paths:
     delete:
       summary: "Revoke a registration's SFTP service token"
       description: "Omit the request body or send one empty object. Other JSON values and trailing content are rejected."
+      parameters:
+        - { "$ref": "#/components/parameters/SftpRegistrationVersion" }
       responses:
         "400": { description: Invalid request body or token ID }
         "204": { description: "Token revoked" }
+        "409": { description: "Registration changed or invalid version header" }
   '/restores:upload':
     post:
       summary: "Stage an archive for a verified destination"
