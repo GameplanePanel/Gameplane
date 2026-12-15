@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -774,10 +775,17 @@ func decode(r io.ReadCloser) (*unstructured.Unstructured, error) {
 	defer func() { _ = r.Close() }()
 	data, err := io.ReadAll(io.LimitReader(r, maxBodyBytes+1))
 	if err != nil {
+		var oversized *http.MaxBytesError
+		if errors.As(err, &oversized) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, apierrors.NewBadRequest("invalid resource body")
+		}
 		return nil, fmt.Errorf("read resource: %w", err)
 	}
 	if len(data) > maxBodyBytes {
-		return nil, errors.New("resource exceeds request size limit")
+		return nil, apierrors.NewBadRequest("resource exceeds request size limit")
+	}
+	if !utf8.Valid(data) {
+		return nil, apierrors.NewBadRequest("resource must be UTF-8 JSON")
 	}
 	// Match the dynamic client's integer representation. Decoding Kubernetes
 	// generations and retention values as floats can lose identity or turn an
@@ -785,13 +793,13 @@ func decode(r io.ReadCloser) (*unstructured.Unstructured, error) {
 	var raw map[string]any
 	problems, err := kubejson.UnmarshalStrict(data, &raw, kubejson.DisallowDuplicateFields)
 	if err != nil {
-		return nil, fmt.Errorf("decode resource: %w", err)
+		return nil, apierrors.NewBadRequest("invalid resource JSON")
 	}
 	if len(problems) != 0 {
 		return nil, apierrors.NewBadRequest("a resource field was supplied more than once")
 	}
 	if raw == nil {
-		return nil, errors.New("a resource object is required")
+		return nil, apierrors.NewBadRequest("a resource object is required")
 	}
 	// GetAnnotations and GetLabels silently return nil for a malformed
 	// entry. Reject it before normalizing protected keys or comparing

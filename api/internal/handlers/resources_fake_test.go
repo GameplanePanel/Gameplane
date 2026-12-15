@@ -70,9 +70,14 @@ func TestResources_NamespacedCRUD(t *testing.T) {
 func TestResources_DecodeBadJSON(t *testing.T) {
 	k := fakeKubeClient()
 	r := mountResourcesRouter(k)
-	rr := doRaw(t, r, "POST", "/servers/", "not json")
-	if rr.Code == 200 {
-		t.Fatal("bad json should not create")
+	for _, body := range []string{"not json", "null", `[]`, `{}{}`, "{\"metadata\":{\"name\":\"\xff\"}}"} {
+		rr := doRaw(t, r, "POST", "/servers/", body)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("malformed resource = %d %s, want 400", rr.Code, rr.Body)
+		}
+	}
+	if kubeClientCalls(t, k) != 0 {
+		t.Fatal("malformed resource reached Kubernetes")
 	}
 }
 
@@ -179,14 +184,21 @@ func TestResourceDecoderRejectsAmbiguousCredentialInputs(t *testing.T) {
 }
 
 func TestDecode_OversizeRejected(t *testing.T) {
-	// >1MiB body is rejected by io.LimitReader inside decode().
-	huge := strings.Repeat("a", (1<<20)+10)
-	body := `{"apiVersion":"gameplane.local/v1alpha1","kind":"GameServer","metadata":{"name":"x"},"spec":{"junk":"` + huge + `"}}`
+	// A valid JSON prefix followed only by whitespace still counts in full.
+	const payload = `{"apiVersion":"gameplane.local/v1alpha1","kind":"GameServer","metadata":{"name":"alpha"},"spec":{"templateRef":{"name":"minecraft"}}}`
+	body := payload + strings.Repeat(" ", maxBodyBytes-len(payload))
 	k := fakeKubeClient()
 	r := mountResourcesRouter(k)
-	rr := doRaw(t, r, "POST", "/servers/", body)
-	if rr.Code == 200 {
-		t.Fatal("oversize body should not create")
+	for _, oversized := range []string{body + " ", `{"spec":{"junk":"` + strings.Repeat("a", maxBodyBytes) + `"}}`} {
+		if rr := doRaw(t, r, "POST", "/servers/", oversized); rr.Code != http.StatusBadRequest {
+			t.Fatalf("oversize = %d, want 400", rr.Code)
+		}
+	}
+	if kubeClientCalls(t, k) != 0 {
+		t.Fatal("oversize body reached Kubernetes")
+	}
+	if rr := doRaw(t, r, "POST", "/servers/", body); rr.Code != http.StatusCreated {
+		t.Fatalf("exactly at the limit = %d %s, want 201", rr.Code, rr.Body)
 	}
 }
 

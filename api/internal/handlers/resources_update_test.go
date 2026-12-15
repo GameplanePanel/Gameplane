@@ -96,8 +96,8 @@ func TestResources_Update_BadJSON(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
 	r := mountResourcesRouter(k)
 	rr := doRaw(t, r, "PUT", "/servers/alpha", "not json")
-	if rr.Code < 400 {
-		t.Fatalf("put bad json: got %d, want a client/server error", rr.Code)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("put bad json: got %d, want 400", rr.Code)
 	}
 }
 

@@ -13,21 +13,25 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
-func remoteBindingFixture(t *testing.T) (http.Handler, *db.Store, *auth.SessionStore, int64) {
+func remoteBindingFixture(t *testing.T) (http.Handler, *db.Store, *auth.SessionStore, int64, *kube.Registry) {
 	t.Helper()
 	store := newTestStore(t)
 	id := seedUser(t, store, "remote-reader", "viewer", "")
 	if err := store.SetClusterRoleBinding(t.Context(), nil, id, "local", "viewer"); err != nil {
 		t.Fatal(err)
 	}
-	r, sessions := bindingTestRouter(t, store, bindingTestAdmin(t, store), bindingTestRegistry())
-	return r, store, sessions, id
+	reg := bindingTestRegistry()
+	r, sessions := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
+	return r, store, sessions, id, reg
 }
 
 func remoteBindingRequest(t *testing.T, r http.Handler, method, path string, body any) *httptest.ResponseRecorder {
@@ -43,7 +47,11 @@ func rawBindingRequest(t *testing.T, r http.Handler, method, path string, body a
 	t.Helper()
 	encoded, err := json.Marshal(body)
 	if err != nil {
-		t.Fatal(err)
+		// The role-change race calls this helper from worker goroutines.
+		t.Errorf("encode binding request: %v", err)
+		rec := httptest.NewRecorder()
+		rec.WriteHeader(http.StatusInternalServerError)
+		return rec
 	}
 	req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(encoded))
 	rr := httptest.NewRecorder()
@@ -74,18 +82,17 @@ func loadedBindingUser(t *testing.T, sessions *auth.SessionStore, id int64) *aut
 }
 
 func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
-	r, store, sessions, id := remoteBindingFixture(t)
+	r, store, sessions, id, reg := remoteBindingFixture(t)
 	createRemoteRole(t, r, "cluster-reader", []string{"cluster:read", "servers:read"})
 	path := "/users/" + strconv.FormatInt(id, 10) + "/bindings"
 	token, _, err := sessions.Create(t.Context(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := clusterTestRegistry(fakeKubeClient())
-	reg.Set("remote", inventoryClient("remote-node", "v1.31.2", "7Gi"))
+	reg.SetWithUID("remote", "remote-generation", inventoryClient("remote-node", "v1.31.2", "7Gi"))
 	readRouter := chi.NewRouter()
 	readRouter.Use(sessions.Authenticate)
-	readRouter.Use(rbac.Middleware(reg))
+	readRouter.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil))
 	MountCluster(readRouter, reg, store, "test", false, "")
 	readInventory := func(want int) {
 		t.Helper()
@@ -95,6 +102,9 @@ func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
 		readRouter.ServeHTTP(reply, req)
 		if reply.Code != want {
 			t.Fatalf("existing session inventory status=%d want=%d body=%s", reply.Code, want, reply.Body)
+		}
+		if want == 200 && !strings.Contains(reply.Body.String(), "remote-node") {
+			t.Fatalf("expected inventory of the selected registration, got %s", reply.Body)
 		}
 	}
 	readInventory(http.StatusForbidden)
@@ -138,10 +148,34 @@ func TestRemoteBindings_GrantAndRevokePreservePrimaryRole(t *testing.T) {
 	if err := store.DB.QueryRowContext(t.Context(), `SELECT role FROM users WHERE id = ?`, id).Scan(&primary); err != nil || primary != "viewer" {
 		t.Fatalf("primary=%s err=%v", primary, err)
 	}
+
+	// A reissued grant belongs to the previous registration. Keep both the
+	// browser and the cluster name unchanged while replacing that registration.
+	rr = remoteBindingRequest(t, r, http.MethodPost, path, addBindingReq{RoleName: "cluster-reader", Namespace: "*", Cluster: "remote"})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("regrant: %d %s", rr.Code, rr.Body)
+	}
+	readInventory(http.StatusOK)
+	registrations := reg.Management().Clusters()
+	if err := registrations.Delete(t.Context(), "remote", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	replacement := newCluster("remote", nil, nil)
+	replacement.SetUID("replacement")
+	if _, err := registrations.Create(t.Context(), replacement, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	client := inventoryClient("replacement-node", "v1.32.1", "8Gi")
+	reg.SetWithUID("remote", replacement.GetUID(), client)
+	calls := kubeClientCalls(t, client)
+	readInventory(http.StatusForbidden)
+	if kubeClientCalls(t, client) != calls {
+		t.Fatal("a predecessor grant queried the replacement inventory")
+	}
 }
 
 func TestRemoteBindings_RejectGlobalRolesAndNonRemoteTargets(t *testing.T) {
-	r, store, sessions, id := remoteBindingFixture(t)
+	r, store, sessions, id, _ := remoteBindingFixture(t)
 	createRemoteRole(t, r, "cluster-reader", []string{"cluster:read"})
 	for _, permission := range []string{"users:manage", "roles:manage", "config:manage", "cluster:manage"} {
 		resource, _, _ := strings.Cut(permission, ":")
@@ -177,7 +211,7 @@ func TestRemoteBindings_RejectGlobalRolesAndNonRemoteTargets(t *testing.T) {
 }
 
 func TestRemoteBindings_ModuleAndTemplateRoleGrantsStayOnSelectedCluster(t *testing.T) {
-	r, _, sessions, id := remoteBindingFixture(t)
+	r, _, sessions, id, _ := remoteBindingFixture(t)
 	permissions := []string{"modules:read", "modules:manage", "templates:read", "templates:write"}
 	before := loadedBindingUser(t, sessions, id)
 	createRemoteRole(t, r, "remote-catalog", permissions)
@@ -236,7 +270,7 @@ func TestRemoteBindings_ModuleAndTemplateRoleGrantsStayOnSelectedCluster(t *test
 }
 
 func TestRemoteBindings_RoleEditsCannotWidenButCanRevoke(t *testing.T) {
-	r, _, sessions, id := remoteBindingFixture(t)
+	r, _, sessions, id, _ := remoteBindingFixture(t)
 	createRemoteRole(t, r, "cluster-reader", []string{"cluster:read", "servers:read"})
 	path := "/users/" + strconv.FormatInt(id, 10) + "/bindings"
 	rr := remoteBindingRequest(t, r, http.MethodPost, path, addBindingReq{RoleName: "cluster-reader", Namespace: "*", Cluster: "remote"})
@@ -278,7 +312,7 @@ func TestRemoteBindings_RoleEditsCannotWidenButCanRevoke(t *testing.T) {
 func TestRemoteBindings_ConcurrentRoleChangesCannotEscalate(t *testing.T) {
 	for _, action := range []string{"widen", "delete-recreate"} {
 		t.Run(action, func(t *testing.T) {
-			r, _, sessions, id := remoteBindingFixture(t)
+			r, _, sessions, id, _ := remoteBindingFixture(t)
 			for iteration := range 8 {
 				role := fmt.Sprintf("reader-%d", iteration)
 				createRemoteRole(t, r, role, []string{"cluster:read"})
