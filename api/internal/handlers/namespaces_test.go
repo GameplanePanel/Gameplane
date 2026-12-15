@@ -252,7 +252,7 @@ func TestNamespaceDiscoveryOnlyConfirmsVisibleServers(t *testing.T) {
 	listed.SetAnnotations(map[string]string{"gameplane.local/owner-id": strconv.FormatInt(owner.ID, 10)})
 	current := listed.DeepCopy()
 	var pages, gets []string
-	var repeatTail bool
+	var repeatTail, cycle bool
 	dyn.PrependReactor("list", "gameservers", func(action ktesting.Action) (bool, runtime.Object, error) {
 		opts := action.(interface{ GetListOptions() metav1.ListOptions }).GetListOptions()
 		if opts.Limit <= 0 {
@@ -271,6 +271,9 @@ func TestNamespaceDiscoveryOnlyConfirmsVisibleServers(t *testing.T) {
 			if repeatTail {
 				page.SetContinue("tail")
 				repeatTail = false
+			} else if cycle {
+				page.SetContinue("second")
+				cycle = false
 			}
 		default:
 			t.Fatalf("unexpected continuation %q", opts.Continue)
@@ -310,4 +313,40 @@ func TestNamespaceDiscoveryOnlyConfirmsVisibleServers(t *testing.T) {
 	check(nil, []string{"", "second", "tail"}, nil)
 	repeatTail = true
 	check(nil, []string{"", "second", "tail"}, nil)
+	cycle = true
+	check(nil, []string{"", "second", "tail"}, nil)
+}
+
+func TestNamespacedDiscoveryRechecksFleetAuthority(t *testing.T) {
+	const ns = scope.DefaultNamespace
+	withAllowedNamespaces(t, []string{ns})
+	store, reg := newTestStore(t), bindingTestRegistry()
+	seedRole(t, store, "discovery-reader", "servers:read")
+	id := seedUser(t, store, "reader", "discovery-reader", "")
+	pgBind(t, store, id, "discovery-reader")
+	caller := loadedBindingUser(t, auth.NewSessionStore(store), id)
+	rt := &access.Runtime{Store: store, Registry: reg}
+	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		listNamespacesHandler(reg)(w, r.WithContext(access.WithRuntime(r.Context(), rt)))
+	})
+	check := func(want []string) {
+		t.Helper()
+		rr := doNamespaces(t, router, caller, "")
+		if got := decodeNamespaces(t, rr); rr.Code != http.StatusOK || !slices.Equal(got, want) {
+			t.Fatalf("HTTP %d namespaces %v, want %v", rr.Code, got, want)
+		}
+	}
+	check([]string{ns})
+	if _, err := store.DB.ExecContext(t.Context(), "DELETE FROM role_permissions WHERE role_name='discovery-reader'"); err != nil {
+		t.Fatal(err)
+	}
+	// A request authenticated before the change cannot borrow that old grant.
+	check(nil)
+	k, _ := reg.Get("local")
+	server := fleetObject("GameServer", ns, "assigned", "current")
+	server.SetAnnotations(map[string]string{"gameplane.local/owner-id": strconv.FormatInt(id, 10)})
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(t.Context(), server, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{ns})
 }

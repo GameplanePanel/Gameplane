@@ -59,9 +59,18 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		caller := auth.UserFromContext(req.Context())
 		rt := access.RuntimeFrom(req.Context())
 		var watchScope scope.WorkloadIdentity
-		if rt != nil && caller != nil {
-			// An unverified watch scope cannot authorize a later tombstone.
-			watchScope, _ = reg.ResolveWorkloadScope(req.Context(), clusterID, ns)
+		if k == nil || k.Dynamic == nil {
+			workloadError(w, req, errScopeChanged)
+			return
+		}
+		if rt != nil {
+			watchScope, err = reg.ResolveWorkloadScope(req.Context(), clusterID, ns)
+			current, found := reg.Get(clusterID)
+			if err != nil || !watchScope.Verified() || !found || current != k || rt.Registry != reg ||
+				rt.Store == nil || caller == nil || caller.ID <= 0 || !rbac.EventScopeMatches(req.Context(), watchScope) {
+				workloadError(w, req, errScopeChanged)
+				return
+			}
 		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -104,7 +113,7 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 				list, listErr = ri.Namespace(ns).List(ctx, metav1.ListOptions{Limit: 1})
 			}
 			watchOpts := metav1.ListOptions{}
-			if listErr == nil {
+			if listErr == nil && list != nil {
 				watchOpts.ResourceVersion = list.GetResourceVersion()
 			}
 			var watcher watch.Interface
@@ -113,7 +122,7 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			} else {
 				watcher, err = ri.Namespace(ns).Watch(ctx, watchOpts)
 			}
-			if err != nil {
+			if err != nil || watcher == nil {
 				continue
 			}
 			wg.Add(1)
@@ -128,11 +137,11 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 						if !ok {
 							return
 						}
-						if ev.Type == "" {
+						if ev.Type != watch.Added && ev.Type != watch.Modified && ev.Type != watch.Deleted {
 							continue
 						}
 						u, ok := ev.Object.(*unstructured.Unstructured)
-						if !ok {
+						if !ok || u == nil || rt != nil && !validWatchObject(u, path, ns) {
 							continue
 						}
 						select {
@@ -148,13 +157,16 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		// loop below terminates cleanly.
 		go func() { wg.Wait(); close(events) }()
 
+		// Opening multiple upstream watches can outlast the original credential.
+		// A queued frame must pass a fresh check before the first flush too.
+		if !auth.RevalidateStreamSession(ctx) {
+			return
+		}
 		op := sa.Operation{Transport: "SSE", Name: "GET /events"}
 		for event := range events {
 			u := event.object
 			projected := rt != nil && (event.kind == "servers" || access.RecoveryKind(event.kind) != "")
 			switch {
-			case projected && caller == nil:
-				continue
 			case projected && event.typ == watch.Deleted:
 				if !rt.CanViewDeletedEvent(ctx, k, watchScope, caller.ID, event.kind, u, op) {
 					continue
@@ -166,13 +178,15 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 				u = tombstone
 			case projected && event.kind == "servers":
 				b, ok := evaluateServer(ctx, rt, caller.ID, clusterID, ns, u)
-				if !ok || b.Snapshot.Decide(access.Request{Action: "server.view", Operation: op}, b.Server.Gates(ctx)).Status != access.Permitted {
+				if !ok || b.Server.Target.RegistrationUID != watchScope.RegistrationUID || b.Server.Target.NamespaceUID != watchScope.NamespaceUID ||
+					b.Snapshot.Decide(access.Request{Action: "server.view", Operation: op}, b.Server.Gates(ctx)).Status != access.Permitted {
 					continue
 				}
 				u = projectCurrentServer(ctx, b, newConfigRuleCache(k))
 			case projected:
 				current, err := k.Dynamic.Resource(kube.GVRs[event.kind]).Namespace(ns).Get(ctx, u.GetName(), metav1.GetOptions{})
-				if err != nil || current.GetUID() != u.GetUID() || current.GetResourceVersion() != u.GetResourceVersion() {
+				if err != nil || !validWatchObject(current, event.kind, ns) || current.GetName() != u.GetName() ||
+					current.GetUID() != u.GetUID() || current.GetResourceVersion() != u.GetResourceVersion() {
 					continue
 				}
 				view, visible := projectRecovery(ctx, rt, caller.ID, clusterID, ns, event.kind, current, op)
@@ -180,6 +194,11 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 					continue
 				}
 				u = view
+			case rt != nil:
+				actor, err := currentWorkloadActor(ctx, rt, k, clusterID, "*")
+				if err != nil || event.kind != "templates" || !canReadKind(actor, event.kind, clusterID, ns) {
+					return
+				}
 			case event.kind == "servers":
 				u = u.DeepCopy()
 				newConfigRuleCache(k).redact(ctx, u)
@@ -188,6 +207,13 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			if mErr != nil {
 				continue
 			}
+			if rt != nil {
+				live, err := reg.ResolveWorkloadScope(ctx, clusterID, ns)
+				current, found := reg.Get(clusterID)
+				if err != nil || live != watchScope || !found || current != k || !auth.RevalidateStreamSession(ctx) {
+					return
+				}
+			}
 			if _, werr := fmt.Fprintf(w, "data: %s\n\n", b); werr != nil {
 				cancel() // client gone → stop the watchers
 				break
@@ -195,6 +221,29 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			flusher.Flush()
 		}
 	}
+}
+
+func validWatchObject(obj *unstructured.Unstructured, path, ns string) bool {
+	if obj == nil || obj.GetName() == "" || obj.GetUID() == "" || obj.GetResourceVersion() == "" ||
+		obj.GetAPIVersion() != gameServerAPIVersion {
+		return false
+	}
+	kind := ""
+	switch path {
+	case "servers":
+		kind = "GameServer"
+	case "templates":
+		kind, ns = "GameTemplate", ""
+	case "backups":
+		kind = "Backup"
+	case "schedules":
+		kind = "BackupSchedule"
+	case "restores":
+		kind = "Restore"
+	default:
+		return false
+	}
+	return obj.GetKind() == kind && obj.GetNamespace() == ns
 }
 
 // canReadKind reports whether u may read the resource kind served at

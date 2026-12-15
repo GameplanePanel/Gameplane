@@ -50,11 +50,13 @@ func TestEvents_DeletedObjectProjection(t *testing.T) {
 			store := newTestStore(t)
 			caller := seedUser(t, store, "subscriber", assignedServersOnly, "")
 			server := fleetObject("GameServer", ns, "world", "server-uid")
+			server.SetResourceVersion("1")
 			reused := fleetObject("GameServer", ns, "reused", "replacement-uid")
 			obj := server
 			k := fleetTestClient(server, reused)
 			if tc.path != "servers" {
 				obj = fleetObject(tc.kind, ns, "nightly", "child-uid")
+				obj.SetResourceVersion("1")
 				obj.SetAnnotations(map[string]string{access.RecoveryServerUID: string(server.GetUID())})
 				obj.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": server.GetName()}}
 				k = fleetTestClient(server, reused, obj)
@@ -71,7 +73,7 @@ func TestEvents_DeletedObjectProjection(t *testing.T) {
 				}
 			}
 
-			fw := watch.NewFakeWithChanSize(4, false)
+			fw := watch.NewFakeWithChanSize(7, false)
 			if tc.revoke {
 				fw.Add(obj)
 			}
@@ -93,6 +95,13 @@ func TestEvents_DeletedObjectProjection(t *testing.T) {
 			otherNamespace := deleted.DeepCopy()
 			otherNamespace.SetNamespace("other")
 			fw.Delete(otherNamespace)
+			wrongKind := deleted.DeepCopy()
+			wrongKind.SetKind("GameTemplate")
+			fw.Delete(wrongKind)
+			malformed := deleted.DeepCopy()
+			malformed.SetAPIVersion("")
+			fw.Delete(malformed)
+			fw.Error(deleted)
 			fw.Stop()
 			gvr := kube.GVRs[tc.path]
 			k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependWatchReactor("*", func(a clienttesting.Action) (bool, watch.Interface, error) {
@@ -121,7 +130,7 @@ func TestEvents_DeletedObjectProjection(t *testing.T) {
 			}
 			eventsHandler(reg)(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/events", nil))
 			body := w.Body.String()
-			if tc.revoke && strings.Count(body, `"eventType":"ADDED"`) != 1 {
+			if strings.Contains(body, `"eventType":"ERROR"`) || tc.revoke && strings.Count(body, `"eventType":"ADDED"`) != 1 {
 				t.Fatalf("expected one live projection before revocation: %s", body)
 			}
 			deletes := 0

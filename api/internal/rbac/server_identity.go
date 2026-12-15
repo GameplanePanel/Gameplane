@@ -43,6 +43,10 @@ func bindServerGrant(ctx context.Context, fetch ServerFetcher, cluster, ns, name
 // A namespace-wide SQL permission needs no additional Kubernetes lookup.
 func StreamGrantValidator(fetch ServerFetcher) func(context.Context, int64) bool {
 	return func(ctx context.Context, userID int64) bool {
+		if watch, ok := ctx.Value(eventScopeKey{}).(eventScope); ok {
+			live, err := watch.registry.ResolveWorkloadScope(ctx, watch.id.Cluster, watch.id.Namespace)
+			return err == nil && watch.matches(live)
+		}
 		if binding, ok := access.ServerFrom(ctx); ok {
 			return binding.Revalidate != nil && binding.Revalidate(ctx, userID)
 		}

@@ -39,6 +39,19 @@ func visibleServerNamespace(ctx context.Context, u *auth.User, cl, ns string) bo
 	return rt != nil && u != nil && rt.VisibleServerInNamespace(ctx, u.ID, cl, ns)
 }
 
+func canListServers(ctx context.Context, reg *kube.Registry, u *auth.User, perm, cl, ns string) bool {
+	if !u.Can(perm, rbac.Namespaced(perm), cl, ns) {
+		return false
+	}
+	rt := access.RuntimeFrom(ctx)
+	if rt == nil {
+		return true
+	}
+	k, _ := reg.Get(cl)
+	current, err := currentWorkloadActor(ctx, rt, k, cl, ns)
+	return err == nil && current.Can(perm, rbac.Namespaced(perm), cl, ns)
+}
+
 func visibleServerCluster(ctx context.Context, u *auth.User, cl string) bool {
 	if u.CanDiscoverCluster(cl) {
 		return true
@@ -67,7 +80,7 @@ func listNamespacesHandler(reg *kube.Registry) http.HandlerFunc {
 		}
 		allowed := make([]string, 0, len(scope.AllowedNamespaces))
 		for _, ns := range scope.AllowedNamespaces {
-			if u.Can(perm, rbac.Namespaced(perm), cl, ns) || visibleServerNamespace(req.Context(), u, cl, ns) {
+			if canListServers(req.Context(), reg, u, perm, cl, ns) || visibleServerNamespace(req.Context(), u, cl, ns) {
 				allowed = append(allowed, ns)
 			}
 		}

@@ -36,6 +36,10 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				httperr.WriteMessage(w, r, messages.New("server.common.unauthenticated", nil))
 				return
 			}
+			if !scope.ValidTargetQuery(r) {
+				httperr.WriteMessage(w, r, messages.New("server.bad_request", nil))
+				return
+			}
 			if matched, allowed := settingsRoute(u, r); matched {
 				if !allowed {
 					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
@@ -61,7 +65,11 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				next.ServeHTTP(w, r)
 				return
 			}
-			if r.Method == "GET" && (r.URL.Path == "/servers" || r.URL.Path == "/servers/" || r.URL.Path == "/events") {
+			if r.Method == "GET" && r.URL.Path == "/events" {
+				dispatchEvents(w, r, next, rt.Registry)
+				return
+			}
+			if r.Method == "GET" && (r.URL.Path == "/servers" || r.URL.Path == "/servers/") {
 				next.ServeHTTP(w, r)
 				return
 			}

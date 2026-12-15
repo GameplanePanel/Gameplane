@@ -190,6 +190,7 @@ func (rt Runtime) VisibleServerInNamespace(ctx context.Context, actor int64, clu
 	}
 	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(namespace)
 	opts := metav1.ListOptions{Limit: 200}
+	visited := make(map[string]bool)
 	for {
 		list, err := servers.List(ctx, opts)
 		if err != nil || list == nil {
@@ -220,9 +221,10 @@ func (rt Runtime) VisibleServerInNamespace(ctx context.Context, actor int64, clu
 			}
 		}
 		next := list.GetContinue()
-		if next == "" || next == opts.Continue {
+		if next == "" || visited[next] {
 			return false
 		}
+		visited[next] = true
 		opts.Continue = next
 	}
 }
