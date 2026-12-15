@@ -16,7 +16,7 @@ import (
 // because the shipped SQLite DSN runs with foreign keys off. Deleting an
 // unknown id is a no-op.
 func (s *Store) DeleteUser(ctx context.Context, userID int64) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, err := s.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("delete user: begin: %w", err)
 	}
@@ -39,11 +39,16 @@ func (s *Store) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID int64) erro
 		revokedAt, userID); err != nil {
 		return fmt.Errorf("delete user: revoke share links: %w", err)
 	}
+	// Keep the pending account disabled and its reviewed assignments intact.
+	// Without an original issuer, only a primary admin can renew the link.
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM member_account_invitations WHERE user_id = ? OR issuer_id = ?`, userID, userID); err != nil {
-		return fmt.Errorf("delete user: remove member invitations: %w", err)
+		`UPDATE member_account_invitations SET issuer_id=NULLIF(issuer_id,?), token_issuer_id=NULL,
+			token_hash=NULL, expires_at=0, attempted_at=0, delivered=0
+			WHERE issuer_id=? OR token_issuer_id=?`, userID, userID, userID); err != nil {
+		return fmt.Errorf("delete user: invalidate issued setup links: %w", err)
 	}
 	for _, stmt := range []string{
+		`DELETE FROM member_account_invitations WHERE user_id = ?`,
 		`DELETE FROM oidc_links WHERE user_id = ?`,
 		`DELETE FROM user_preferences WHERE user_id = ?`,
 		`DELETE FROM sessions WHERE user_id = ?`,

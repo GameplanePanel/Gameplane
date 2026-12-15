@@ -19,7 +19,12 @@ import (
 
 func seedConfigRow(t *testing.T, s *db.Store, key, blob string) {
 	t.Helper()
-	_, err := s.DB.ExecContext(context.Background(),
+	seedConfigRowContext(t.Context(), t, s, key, blob)
+}
+
+func seedConfigRowContext(ctx context.Context, t *testing.T, s *db.Store, key, blob string) {
+	t.Helper()
+	_, err := s.DB.ExecContext(ctx,
 		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, blob, db.NowTimestamp())
 	if err != nil {
@@ -322,8 +327,8 @@ func TestRegistryRevalidatesIssuerAndRolePolicyDuringCallback(t *testing.T) {
 	// The provider can also be disabled after a valid role decision commits
 	// but before session issuance obtains the management lock.
 	seedConfigRow(t, store, "auth", authRow(admin))
-	client.AttachAuditWriteSyncFunc(func(context.Context, string, string, string, string, int) error {
-		seedConfigRow(t, store, "auth", authRow(disabled))
+	client.AttachAuditWriteSyncFunc(func(ctx context.Context, _, _, _, _ string, _ int) error {
+		seedConfigRowContext(ctx, t, store, "auth", authRow(disabled))
 		return nil
 	})
 	login(http.StatusForbidden, 1, 0)
@@ -344,8 +349,8 @@ func TestHelmPolicyChangedAfterRoleDecisionRefusesSession(t *testing.T) {
 	}
 	_ = NewRegistry(store, nil, client, "", base)
 	client.SetProviderName(HelmProviderName)
-	client.AttachAuditWriteSyncFunc(func(context.Context, string, string, string, string, int) error {
-		seedConfigRow(t, store, "auth", `{"providers":[{"name":"local","kind":"local","enabled":true}],"helmOverride":{"roleRules":[{"group":"operators","role":"viewer"}]}}`)
+	client.AttachAuditWriteSyncFunc(func(ctx context.Context, _, _, _, _ string, _ int) error {
+		seedConfigRowContext(ctx, t, store, "auth", `{"providers":[{"name":"local","kind":"local","enabled":true}],"helmOverride":{"roleRules":[{"group":"operators","role":"viewer"}]}}`)
 		return nil
 	})
 	if rr := callbackViaIDP(t, client, NewSessionStore(store), idp.nonce); rr.Code != http.StatusForbidden {

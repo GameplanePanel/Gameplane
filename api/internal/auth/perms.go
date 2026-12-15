@@ -57,7 +57,7 @@ func loadPrimaryPerms(ctx context.Context, q db.Reader, userID int64, previewRea
 		JOIN users u ON u.id = b.user_id AND u.role = b.role_name
 		JOIN roles r ON r.name = b.role_name
 		JOIN role_permissions rp ON rp.role_name = b.role_name
-		WHERE b.user_id = ? AND ((`+credentialAccount+`) OR ?) AND b.binding_kind = 'primary'
+		WHERE b.user_id = ? AND ((`+activeAccountSQL+`) OR ?) AND b.binding_kind = 'primary'
 		  AND b.cluster = 'local' AND b.namespace = '*'`, userID, previewReactivation)
 	if err != nil {
 		return nil, fmt.Errorf("load permissions for user %d: %w", userID, err)

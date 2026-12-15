@@ -137,13 +137,14 @@ func TestDeleteUser_RemovesUserBlocksAndPreviewReceipts(t *testing.T) {
 	}
 }
 
-func TestDeleteUser_RemovesReceivedAndIssuedMemberInvitations(t *testing.T) {
+func TestDeleteUser_RemovesReceivedAndInvalidatesIssuedMemberInvitations(t *testing.T) {
 	ctx := t.Context()
 	s := newShareLinksStore(t)
 	gone := insertTestUser(t, s, "deleted-member")
 	recipient := insertTestUser(t, s, "recipient")
 	issuer := insertTestUser(t, s, "issuer")
 	unrelated := insertTestUser(t, s, "unrelated-member")
+	renewed := insertTestUser(t, s, "renewed-account")
 
 	invitations := []struct{ recipient, issuer int64 }{
 		{recipient: gone, issuer: issuer},
@@ -157,21 +158,36 @@ func TestDeleteUser_RemovesReceivedAndIssuedMemberInvitations(t *testing.T) {
 			t.Fatalf("seed invitation: %v", err)
 		}
 	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO member_account_invitations
+		(user_id, issuer_id, registration_uid, namespace_uid, server_uid, email, session_epoch, primary_role, targets, token_issuer_id)
+		VALUES (?, ?, '', '', '', '', 0, 'viewer', '[]', ?)`, renewed, issuer, gone); err != nil {
+		t.Fatalf("seed general invitation renewed by deleted account: %v", err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE member_account_invitations
+		SET token_hash='digest-'||user_id,expires_at=4102444800,attempted_at=31,delivered=1`); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.DeleteUser(ctx, gone); err != nil {
 		t.Fatalf("DeleteUser: %v", err)
 	}
 
 	var affected int
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
-		WHERE user_id = ? OR issuer_id = ?`, gone, gone).Scan(&affected); err != nil {
+		WHERE user_id = ? OR issuer_id = ? OR token_issuer_id = ?`, gone, gone, gone).Scan(&affected); err != nil {
 		t.Fatalf("count invitations linked to deleted user: %v", err)
 	}
 	if affected != 0 {
 		t.Errorf("invitations linked to deleted user = %d, want 0", affected)
 	}
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
+		WHERE ((user_id=? AND issuer_id IS NULL) OR (user_id=? AND issuer_id=?))
+		AND token_hash IS NULL AND expires_at=0 AND attempted_at=0 AND delivered=0 AND token_issuer_id IS NULL`,
+		recipient, renewed, issuer).Scan(&affected); err != nil || affected != 2 {
+		t.Fatalf("pending invitation records retained = %d, want 2: %v", affected, err)
+	}
 	var kept int
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_account_invitations
-		WHERE user_id = ? AND issuer_id = ?`, unrelated, issuer).Scan(&kept); err != nil {
+		WHERE user_id = ? AND issuer_id = ? AND token_hash IS NOT NULL AND delivered=1 AND expires_at=4102444800`, unrelated, issuer).Scan(&kept); err != nil {
 		t.Fatalf("count unrelated invitation: %v", err)
 	}
 	if kept != 1 {

@@ -49,8 +49,8 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	}
 	newLogin := func(name, role string) login {
 		t.Helper()
-		id := seedUser(t, store, name, role, "strong-inviter-password")
-		pgBind(t, store, id, role)
+		id := seedUserContext(ctx, t, store, name, role, "strong-inviter-password")
+		pgBindContext(ctx, t, store, id, role)
 		cookie, csrf, err := sessions.Create(ctx, id)
 		if err != nil {
 			t.Fatal(err)
@@ -317,4 +317,47 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	replace("remote-uid")
 	accept(token, http.StatusNoContent)
 	accept(token, http.StatusForbidden)
+
+	// Removing an inviter must not activate the recipient or let another
+	// delegate renew the link. A primary administrator rechecks all access.
+	actor = lead
+	orphan := created(call("POST", "/users", createUserReq{Username: "pending-orphan", Role: "account-reader"}, http.StatusOK), "manual")
+	stale := tokenFor(orphan)
+	var issuer int64
+	if err := store.DB.QueryRowContext(ctx, "SELECT issuer_id FROM member_account_invitations WHERE user_id=?", orphan.UserID).Scan(&issuer); err != nil {
+		t.Fatal(err)
+	}
+	actor = admin
+	call("DELETE", "/users/"+strconv.FormatInt(issuer, 10), nil, http.StatusNoContent)
+	accept(stale, http.StatusForbidden)
+	var kept bool
+	if err := store.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM member_account_invitations i JOIN users u ON i.user_id=u.id
+		WHERE i.user_id=? AND i.issuer_id IS NULL AND i.token_hash IS NULL AND i.token_issuer_id IS NULL AND i.expires_at=0
+		AND i.targets='[]' AND i.primary_role='account-reader' AND u.pw_hash IS NULL AND u.role=i.primary_role)`, orphan.UserID).Scan(&kept); err != nil || !kept {
+		t.Fatalf("issuer deletion lost pending state or retained a credential: %v", err)
+	}
+	if grants, err := auth.LoadPrimaryPerms(ctx, store.DB, orphan.UserID); err != nil || len(grants) != 0 {
+		t.Fatalf("pending recipient gained authority after issuer deletion: %v", err)
+	}
+	orphanPath := "/users/" + strconv.FormatInt(orphan.UserID, 10) + "/profile"
+	actor = peer
+	renew(orphan.UserID, http.StatusForbidden)
+	if bytes.Contains(call("GET", orphanPath, nil, http.StatusOK), []byte("enrollment")) {
+		t.Fatal("unrelated delegate discovered orphaned delivery options")
+	}
+	actor = admin
+	if !bytes.Contains(call("GET", orphanPath, nil, http.StatusOK), []byte(`"enrollment":"manual"`)) {
+		t.Fatal("primary administrator cannot discover pending recovery")
+	}
+	exec(`INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
+		VALUES (?,'reg','ns','extra','local',?,'extra','[{"action":"server.view"}]')`, orphan.UserID, ns)
+	renew(orphan.UserID, http.StatusForbidden)
+	exec("DELETE FROM server_access_memberships WHERE user_id=?", orphan.UserID)
+	rescued := tokenFor(renew(orphan.UserID, http.StatusOK))
+	accept(stale, http.StatusForbidden)
+	accept(rescued, http.StatusNoContent)
+	accept(rescued, http.StatusForbidden)
+	if grants, err := auth.LoadPrimaryPerms(ctx, store.DB, orphan.UserID); err != nil || !(&auth.User{Perms: grants}).Can("users:lookup", false, "local", "") {
+		t.Fatalf("activated account lost the reviewed role: %v", err)
+	}
 }

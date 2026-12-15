@@ -81,7 +81,7 @@ func TestBoundDownloadRechecksActorAndCaptureIdentity(t *testing.T) {
 				t.Fatal("replacement capture authorized at handoff or revalidation")
 			}
 			// A new credential check also rejects a changed fleet permission.
-			pgBind(t, store, user, "viewer")
+			pgBindContext(ctx, t, store, user, "viewer")
 			if auth.RevalidateStreamSession(ctx) {
 				t.Fatal("revoked download authority remained active")
 			}

@@ -59,11 +59,11 @@ func accountEnrollmentHints(ctx context.Context, store *db.Store, q db.Reader, a
 	if !enabled {
 		return nil, nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT i.user_id,i.issuer_id,i.email,i.primary_role
+	rows, err := q.QueryContext(ctx, `SELECT i.user_id,COALESCE(i.issuer_id,0),i.email,i.primary_role
 		FROM member_account_invitations i JOIN users u ON u.id=i.user_id
 		WHERE i.targets IS NOT NULL AND (i.user_id=? OR ?) AND (i.issuer_id=? OR ?)
 		AND NOT EXISTS(SELECT 1 FROM user_role_bindings b WHERE b.user_id=u.id AND b.binding_kind='workload')
-		AND `+pendingAccountCredential, subject, subject == 0, actor.ID, actor.IsPrimaryAdmin())
+		AND `+pendingAccountSQL, subject, subject == 0, actor.ID, actor.IsPrimaryAdmin())
 	if err != nil {
 		return nil, fmt.Errorf("read account setup options: %w", err)
 	}
@@ -135,12 +135,12 @@ type pendingSetup struct {
 }
 
 func readPendingSetup(ctx context.Context, q db.Reader, subject int64, digest string) (pendingSetup, error) {
-	const selectPending = `SELECT i.user_id,i.issuer_id,COALESCE(i.token_issuer_id,i.issuer_id),u.username,i.email,i.primary_role,
+	const selectPending = `SELECT i.user_id,COALESCE(i.issuer_id,0),COALESCE(i.token_issuer_id,i.issuer_id,0),u.username,i.email,i.primary_role,
 		COALESCE(m.cluster,''),i.registration_uid,COALESCE(m.namespace,''),i.namespace_uid,COALESCE(m.server_name,''),i.server_uid,i.targets
 		FROM member_account_invitations i JOIN users u ON u.id=i.user_id
 		LEFT JOIN server_access_memberships m ON i.targets IS NULL AND m.user_id=i.user_id AND m.registration_uid=i.registration_uid
 			AND m.namespace_uid=i.namespace_uid AND m.server_uid=i.server_uid
-		WHERE ` + pendingAccountCredential
+		WHERE ` + pendingAccountSQL
 	var row *sql.Row
 	if digest == "" {
 		row = q.QueryRowContext(ctx, selectPending+" AND i.user_id=?", subject)
@@ -187,7 +187,7 @@ func (p pendingSetup) resolve(ctx context.Context, rt *access.Runtime) ([]access
 }
 
 func (p pendingSetup) panelAllowed(ctx context.Context, q db.Reader, actor *auth.User) (bool, error) {
-	if actor == nil || actor.ID == p.subject || actor.ID != p.issuer && !actor.IsPrimaryAdmin() ||
+	if actor == nil || actor.ID <= 0 || actor.ID == p.subject || actor.ID != p.issuer && !actor.IsPrimaryAdmin() ||
 		!manualAccountDuties(actor, p.role, false) || p.email == "" && !panelCan(actor, "users:create", "users:manage") {
 		return false, nil
 	}

@@ -83,7 +83,7 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = tx.Rollback() }()
 	user := auth.UserFromContext(ctx)
 	canInvitePanelAccounts := user != nil && panelCan(user, "users:lookup", "users:read") && panelCan(user, "users:invite", "users:manage")
-	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,CASE WHEN ? AND (i.issuer_id=? OR ?) AND i.user_id IS NOT NULL AND `+pendingMemberCredential+`
+	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,CASE WHEN ? AND (i.issuer_id=? OR ?) AND i.user_id IS NOT NULL AND `+pendingMemberSQL+`
 		THEN CASE WHEN i.email='' THEN 'manual' ELSE 'email' END ELSE '' END,
 		EXISTS(SELECT 1 FROM access_reset_review WHERE subject_id=u.id AND `+pendingMemberReviewScope+`)
 		FROM server_access_memberships m JOIN users u ON u.id=m.user_id LEFT JOIN member_account_invitations i ON i.user_id=m.user_id AND i.registration_uid=m.registration_uid

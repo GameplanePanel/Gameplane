@@ -185,7 +185,7 @@ func TestRoleEditCannotLeaveOnlyPendingManagers(t *testing.T) {
 		defer func() { _ = tx.Rollback() }()
 		w := httptest.NewRecorder()
 		h := roleHandler{db: store}
-		if !h.replaceRolePermissions(w, pgGuardRequest(t, pgPrimaryAdmin()), tx, "active", []string{"servers:read"}, nil) {
+		if !h.replaceRolePermissions(w, pgGuardRequestContext(ctx, pgPrimaryAdmin()), tx, "active", []string{"servers:read"}, nil) {
 			return w.Code
 		}
 		if err := tx.Commit(); err != nil {

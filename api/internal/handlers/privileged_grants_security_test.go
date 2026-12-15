@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -35,10 +36,15 @@ func pgPrimaryAdmin() *auth.User {
 // pgBind installs a primary role and matching protected binding.
 func pgBind(t *testing.T, store *db.Store, userID int64, role string) {
 	t.Helper()
-	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET role=? WHERE id=?", role, userID); err != nil {
+	pgBindContext(t.Context(), t, store, userID, role)
+}
+
+func pgBindContext(ctx context.Context, t *testing.T, store *db.Store, userID int64, role string) {
+	t.Helper()
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET role=? WHERE id=?", role, userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetClusterRoleBinding(t.Context(), nil, userID, scope.DefaultCluster, role); err != nil {
+	if err := store.SetClusterRoleBinding(ctx, nil, userID, scope.DefaultCluster, role); err != nil {
 		t.Fatalf("bind %s to %d: %v", role, userID, err)
 	}
 }
@@ -46,7 +52,11 @@ func pgBind(t *testing.T, store *db.Store, userID int64, role string) {
 // pgGuardRequest returns a request carrying caller in its context.
 func pgGuardRequest(t *testing.T, caller *auth.User) *http.Request {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/guard", nil)
+	return pgGuardRequestContext(t.Context(), caller)
+}
+
+func pgGuardRequestContext(ctx context.Context, caller *auth.User) *http.Request {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/guard", nil)
 	if caller != nil {
 		req = req.WithContext(auth.WithUser(req.Context(), caller))
 	}

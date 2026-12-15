@@ -409,6 +409,33 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	for _, userID := range []int64{id, 9001} {
 		call(r, path+"/preview", target.UID, map[string]any{"operation": "invite", "userId": userID, "grants": body["grants"]}, 403)
 	}
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES ('member-inviter','users:lookup'),('member-inviter','users:create')"); err != nil {
+		t.Fatal(err)
+	}
+	body["newAccount"] = newMemberAccount{Role: assignedServersOnly}
+	body["subject"] = "orphan-player"
+	preview()
+	orphan := confirm(200)
+	stale := strings.TrimPrefix(orphan.SetupURL, link)
+	if orphan.UserID == 0 || len(stale) != 43 {
+		t.Fatal("expected a usable original setup link")
+	}
+	if err := store.DeleteUser(ctx, lead); err != nil {
+		t.Fatal(err)
+	}
+	accept(stale, http.StatusForbidden)
+	count("SELECT COUNT(*) FROM member_account_invitations WHERE user_id=? AND issuer_id IS NULL AND token_hash IS NULL", orphan.UserID, 1)
+	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=? AND server_uid='arena-uid'", orphan.UserID, 1)
+	renewPath = path + "/" + strconv.FormatInt(orphan.UserID, 10) + "/invitation"
+	actor = admin
+	rescued := strings.TrimPrefix(renew().SetupURL, link)
+	if len(rescued) != 43 || rescued == stale {
+		t.Fatal("primary-admin renewal lost the original recipient or reused the old token")
+	}
+	accept(stale, http.StatusForbidden)
+	accept(rescued, http.StatusNoContent)
+	accept(rescued, http.StatusForbidden)
+	count("SELECT COUNT(*) FROM member_account_invitations WHERE user_id=?", orphan.UserID, 0)
 }
 
 func TestMemberEnrollmentRequiresHTTPS(t *testing.T) {

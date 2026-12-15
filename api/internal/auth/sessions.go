@@ -101,7 +101,7 @@ func insertBrowserSession(ctx context.Context, ex db.Execer, userID int64, epoch
 	session = randomToken()
 	csrf = randomToken()
 	query := `INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch)
-		SELECT ?,id,?,?,session_epoch FROM users u WHERE u.id=? AND ` + credentialAccount
+		SELECT ?,id,?,?,session_epoch FROM users u WHERE u.id=? AND ` + activeAccountSQL
 	args := []any{sessionDigest(session), csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), userID}
 	if epoch != nil {
 		query += " AND u.session_epoch=?"
@@ -396,7 +396,7 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 	err := s.db.DB.QueryRowContext(ctx, `
 		SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, s.csrf_token, s.expires_at, s.session_epoch
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token = ? AND s.session_epoch = u.session_epoch AND `+credentialAccount, digest,
+		WHERE s.token = ? AND s.session_epoch = u.session_epoch AND `+activeAccountSQL, digest,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires, &u.sessionEpoch)
 	if err != nil {
 		return nil, "", err

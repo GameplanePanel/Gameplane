@@ -96,15 +96,18 @@ type memberEnrollment struct {
 
 // A setup link belongs only to the unclaimed account and exact primary
 // assignment created with it. An existing, unrelated pending account cannot
-// qualify through a matching name or email.
-const pendingAccountCredential = `u.email=i.email AND u.session_epoch=i.session_epoch
+// qualify through a matching name or email. Only deletion sets issuer_id
+// to NULL. The caller must then require a current primary admin for renewal,
+// and acceptance independently rechecks the actor that issued the new link.
+const pendingAccountSQL = `u.email=i.email AND u.session_epoch=i.session_epoch
 	AND u.role=i.primary_role AND u.role_source='manual' AND u.suspended=0 AND COALESCE(u.pw_hash,'')=''
 	AND EXISTS(SELECT 1 FROM user_role_bindings b WHERE b.user_id=u.id AND b.role_name=u.role
 		AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*')
 	AND NOT EXISTS(SELECT 1 FROM oidc_links l WHERE l.user_id=u.id)
-	AND EXISTS(SELECT 1 FROM users issuer WHERE issuer.id=i.issuer_id AND issuer.suspended=0)`
+	AND (i.issuer_id IS NULL OR EXISTS(SELECT 1 FROM users issuer WHERE issuer.id=i.issuer_id AND issuer.suspended=0
+		AND NOT EXISTS(SELECT 1 FROM member_account_invitations pending WHERE pending.user_id=issuer.id)))`
 
-const pendingMemberCredential = pendingAccountCredential + ` AND i.targets IS NULL AND u.role=?`
+const pendingMemberSQL = pendingAccountSQL + ` AND i.targets IS NULL AND u.role=?`
 
 // The provider can be disabled between the initial check and taking the
 // user-management lock. Issue and redeem only under the committed policy.
@@ -186,7 +189,7 @@ func (h membershipHandler) createMemberAccount(w http.ResponseWriter, r *http.Re
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch)
 		SELECT id,?,?,?,?,?,session_epoch FROM users WHERE id=?`, actorID, t.RegistrationUID, t.NamespaceUID, t.UID, email, created.ID); err != nil {
-		writeAccessError(w, r, err)
+		writeAccessError(w, r, fmt.Errorf("record server invitation: %w", err))
 		return memberEnrollment{}, false
 	}
 	return h.issueMemberSetup(w, r, tx, t, created.ID, email, cfg)
@@ -219,7 +222,7 @@ func (h membershipHandler) issueMemberSetup(w http.ResponseWriter, r *http.Reque
 	var delivered int
 	err := tx.QueryRowContext(ctx, `SELECT i.attempted_at,i.expires_at,i.delivered FROM member_account_invitations i JOIN users u ON u.id=i.user_id
 		WHERE i.user_id=? AND (i.issuer_id=? OR ?) AND i.registration_uid=? AND i.namespace_uid=? AND i.server_uid=? AND i.email=? AND
-		((i.targets IS NULL AND i.primary_role=? AND i.server_uid<>'') OR (i.targets IS NOT NULL AND i.server_uid='')) AND `+pendingAccountCredential,
+		((i.targets IS NULL AND i.primary_role=? AND i.server_uid<>'') OR (i.targets IS NOT NULL AND i.server_uid='')) AND `+pendingAccountSQL,
 		subject, actor.ID, actor.IsPrimaryAdmin(), t.RegistrationUID, t.NamespaceUID, t.UID, email, assignedServersOnly).Scan(&attemptedAt, &expiresAt, &delivered)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, accountDenied(w, r)

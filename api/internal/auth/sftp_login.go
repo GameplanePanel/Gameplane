@@ -37,7 +37,7 @@ func (s *SessionStore) VerifySFTPLogin(ctx context.Context, username, password, 
 			return nil, VerifiedSFTPLogin{}, fmt.Errorf("parse sftp login key: %w", err)
 		}
 		err = s.db.DB.QueryRowContext(ctx, `SELECT u.id,u.session_epoch,k.id FROM users u
-			JOIN sftp_ssh_keys k ON k.user_id=u.id WHERE u.username=? AND k.fingerprint=? AND `+credentialAccount,
+			JOIN sftp_ssh_keys k ON k.user_id=u.id WHERE u.username=? AND k.fingerprint=? AND `+activeAccountSQL,
 			username, fingerprint).Scan(&verified.userID, &verified.epoch, &verified.keyID)
 		if err != nil {
 			return nil, VerifiedSFTPLogin{}, fmt.Errorf("read sftp login key: %w", err)
@@ -60,7 +60,7 @@ func (v VerifiedSFTPLogin) currentCredential(ctx context.Context, tx *sql.Tx) (s
 	if v.keyID != 0 {
 		var one int
 		err := tx.QueryRowContext(ctx, `SELECT 1 FROM users u JOIN sftp_ssh_keys k ON k.user_id=u.id
-			WHERE u.id=? AND u.session_epoch=? AND k.id=? AND k.fingerprint=? AND `+credentialAccount,
+			WHERE u.id=? AND u.session_epoch=? AND k.id=? AND k.fingerprint=? AND `+activeAccountSQL,
 			v.userID, v.epoch, v.keyID, v.marker).Scan(&one)
 		if err != nil {
 			return "", fmt.Errorf("recheck sftp login key: %w", err)
@@ -69,7 +69,7 @@ func (v VerifiedSFTPLogin) currentCredential(ctx context.Context, tx *sql.Tx) (s
 	}
 	var hash string
 	err := tx.QueryRowContext(ctx, `SELECT p.hash FROM users u JOIN sftp_passwords p ON p.user_id=u.id
-		WHERE u.id=? AND u.session_epoch=? AND `+credentialAccount, v.userID, v.epoch).Scan(&hash)
+		WHERE u.id=? AND u.session_epoch=? AND `+activeAccountSQL, v.userID, v.epoch).Scan(&hash)
 	if err != nil {
 		return "", fmt.Errorf("recheck sftp login password: %w", err)
 	}

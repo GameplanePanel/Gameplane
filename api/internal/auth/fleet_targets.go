@@ -27,7 +27,7 @@ func SelectedFleetTargets(ctx context.Context, q db.Reader, userID int64, target
 	if target.Cluster == scope.DefaultCluster {
 		rows, err := q.QueryContext(ctx, `SELECT COALESCE(t.target_uid,'') FROM users u JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role
    JOIN role_permissions p ON p.role_name=u.role LEFT JOIN workload_permission_targets t ON t.role_name=p.role_name AND t.permission=p.permission
-   WHERE u.id=? AND `+credentialAccount+` AND p.permission=? AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*'`, userID, key)
+   WHERE u.id=? AND `+activeAccountSQL+` AND p.permission=? AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*'`, userID, key)
 		if err != nil {
 			return nil, fmt.Errorf("read primary fleet target selections: %w", err)
 		}

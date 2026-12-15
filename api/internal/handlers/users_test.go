@@ -47,17 +47,22 @@ func newUsersServer(t *testing.T, caller *auth.User) (*httptest.Server, *db.Stor
 
 func seedUser(t *testing.T, store *db.Store, username, role, password string) int64 {
 	t.Helper()
+	return seedUserContext(t.Context(), t, store, username, role, password)
+}
+
+func seedUserContext(ctx context.Context, t *testing.T, store *db.Store, username, role, password string) int64 {
+	t.Helper()
 	auth.SetFastHashParams(t)
 	var hash any
 	if password != "" {
-		h, err := auth.HashPassword(t.Context(), password)
+		h, err := auth.HashPassword(ctx, password)
 		if err != nil {
 			t.Fatalf("hash: %v", err)
 		}
 		hash = h
 	}
 	var id int64
-	err := store.DB.QueryRowContext(t.Context(),
+	err := store.DB.QueryRowContext(ctx,
 		`INSERT INTO users(username, display_name, email, role, pw_hash) VALUES (?,?,?,?,?) RETURNING id`,
 		username, username, username+"@example.com", role, hash).Scan(&id)
 	if err != nil {

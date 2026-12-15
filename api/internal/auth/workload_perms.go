@@ -45,7 +45,7 @@ func readWorkloadGrants(ctx context.Context, q db.Reader, userID int64, previewR
 		LEFT JOIN role_permissions p ON p.role_name = r.name
 		LEFT JOIN workload_permission_targets t ON t.role_name=p.role_name AND t.permission=p.permission
 		LEFT JOIN workload_role_scopes s ON s.role_name = r.name
-		WHERE b.user_id = ? AND ((`+credentialAccount+`) OR ?) AND b.binding_kind = 'workload'
+		WHERE b.user_id = ? AND ((`+activeAccountSQL+`) OR ?) AND b.binding_kind = 'workload'
 		  AND (s.role_name IS NULL OR (s.cluster = b.cluster AND s.registration_uid = b.registration_uid
 		       AND (s.namespace = '*' OR (s.namespace = b.namespace AND s.namespace_uid = b.namespace_uid))))
 		ORDER BY b.cluster, b.namespace, b.registration_uid, b.namespace_uid, b.role_name,p.permission,t.target_uid`, userID, previewReactivation)
