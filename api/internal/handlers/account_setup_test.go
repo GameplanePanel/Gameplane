@@ -222,11 +222,11 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	// Neither a missing relay nor a failed delivery may expose someone
 	// else's credential to the inviter. Failed email remains retryable.
 	t.Setenv("GAMEPLANE_INVITE_SMTP_FROM", "panel@example.test")
-	t.Setenv("GAMEPLANE_INVITE_SMTP_PORT", "0")
+	t.Setenv("GAMEPLANE_INVITE_SMTP_PORT", "587")
 	t.Setenv("GAMEPLANE_INVITE_SMTP_TLS", "starttls")
 	account = createUserReq{Username: "new-email", Role: assignedServersOnly, Email: "new@example.test"}
 	call("POST", "/users", account, http.StatusForbidden)
-	t.Setenv("GAMEPLANE_INVITE_SMTP_HOST", "127.0.0.1")
+	t.Setenv("GAMEPLANE_INVITE_SMTP_HOST", "0.0.0.0") // rejected by the network guard
 	// A manual invitation can wait for local setup. It must have no token
 	// until configuration permits initial credential issuance and an
 	// authorized reviewer actually requests a new link.

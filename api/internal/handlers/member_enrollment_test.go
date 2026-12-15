@@ -244,9 +244,9 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	count("SELECT COUNT(*) FROM server_access_memberships WHERE user_id=?", raced, 0)
 
 	// An email-only inviter can provision a pending account and safely retry
-	// delivery. A connection refused by a loopback relay sends no real mail.
-	t.Setenv("GAMEPLANE_INVITE_SMTP_HOST", "127.0.0.1")
-	t.Setenv("GAMEPLANE_INVITE_SMTP_PORT", "0")
+	// The network guard rejects the unspecified address before dialing.
+	t.Setenv("GAMEPLANE_INVITE_SMTP_HOST", "0.0.0.0")
+	t.Setenv("GAMEPLANE_INVITE_SMTP_PORT", "587")
 	t.Setenv("GAMEPLANE_INVITE_SMTP_FROM", "panel@example.test")
 	t.Setenv("GAMEPLANE_INVITE_SMTP_TLS", "none")
 	actor = lead
@@ -438,9 +438,47 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	count("SELECT COUNT(*) FROM member_account_invitations WHERE user_id=?", orphan.UserID, 0)
 }
 
-func TestMemberEnrollmentRequiresHTTPS(t *testing.T) {
-	t.Setenv("GAMEPLANE_INVITE_PUBLIC_URL", "http://127.0.0.1:8080")
-	if cfg := memberEnrollmentConfig(); cfg.loginURL != "" || cfg.smtp != nil {
-		t.Fatal("unencrypted enrollment transport enabled")
+func TestMemberEnrollmentTransport(t *testing.T) {
+	const origin = "GAMEPLANE_INVITE_PUBLIC_URL"
+	const prefix = "GAMEPLANE_INVITE_SMTP_"
+	for _, field := range []string{"USERNAME", "PASSWORD", "PORT", "TLS"} {
+		t.Setenv(prefix+field, "")
+	}
+	t.Setenv(prefix+"HOST", "mail.example.org")
+	t.Setenv(prefix+"FROM", "sender@example.org")
+	for _, raw := range []string{"", "http://127.0.0.1:8080", "https://user@panel", "https://panel:",
+		"https://panel:0", "https://panel:65536", "https://panel?", "https://panel#", "https://panel#token",
+		"https://panel/login", "https://panel/%2f", "https://panel%2f", "https://[invalid]", "https://[::1]:99999"} {
+		t.Setenv(origin, raw)
+		if cfg := memberEnrollmentConfig(); cfg.loginURL != "" || cfg.smtp != nil {
+			t.Errorf("invalid origin enabled setup: %q", raw)
+		}
+	}
+	for _, base := range []string{"https://panel.example.org", "https://[2001:db8::1]:8443", "https://localhost:65535"} {
+		t.Setenv(origin, base+"/")
+		if cfg := memberEnrollmentConfig(); cfg.loginURL != base+"/login" || cfg.smtp == nil {
+			t.Errorf("valid origin lost setup: %q", base)
+		}
+	}
+	for field, invalid := range map[string][]string{
+		"HOST": {"", "smtp.example.org:25", "mail/path"}, "PORT": {"0", "65536", "smtp", "-1"},
+		"TLS": {"none", "plain"}, "USERNAME": {"alone"}, "PASSWORD": {"alone"},
+		"FROM": {"", "sender@example.org,other@example.org"},
+	} {
+		t.Run(field, func(t *testing.T) {
+			for _, value := range invalid {
+				t.Setenv(prefix+field, value)
+				if cfg := memberEnrollmentConfig(); cfg.smtp != nil || cfg.loginURL == "" {
+					t.Error("invalid relay must disable only email")
+				}
+			}
+		})
+	}
+	t.Setenv(prefix+"TLS", "implicit")
+	t.Setenv(prefix+"PORT", "465")
+	t.Setenv(prefix+"USERNAME", "relay")
+	t.Setenv(prefix+"PASSWORD", "example")
+	if cfg := memberEnrollmentConfig(); cfg.smtp == nil {
+		t.Fatal("valid authenticated TLS relay unavailable")
 	}
 }

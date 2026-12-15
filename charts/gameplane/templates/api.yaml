@@ -513,6 +513,23 @@ spec:
             - name: SSL_CERT_DIR
               value: "/etc/ssl/certs:/etc/gameplane/trusted-ca"
             {{- end }}
+            {{- with .Values.api.invitations }}
+            {{- with .publicURL }}
+            - name: GAMEPLANE_INVITE_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .smtpSecretName }}
+            {{- $relay := . }}
+            {{- range $key := list "host" "from" "port" "tls" "username" "password" }}
+            - name: GAMEPLANE_INVITE_SMTP_{{ upper $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $relay | quote }}
+                  key: {{ $key | quote }}
+                  optional: {{ not (has $key (list "host" "from")) }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.api.oidc.enabled }}
             - name: GAMEPLANE_OIDC_CLIENT_SECRET
               valueFrom:

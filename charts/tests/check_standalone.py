@@ -80,6 +80,44 @@ def check_maintenance_permissions(objects, active):
 
 
 
+def check_invitations():
+    """Pass a public origin and only the intended Secret keys to the API."""
+    origin = "https://panel.example.org:8443/"
+    relay = "mail.invites"
+    for standalone in (False, True):
+        def settings(invites):
+            objects = render({"operator": {"enabled": not standalone},
+                              "api": {"standalone": standalone, "invitations": invites}})
+            env = {}
+            for obj in objects:
+                for container in obj.get("spec", {}).get("template", {}).get("spec", {}).get("containers", []):
+                    for item in container.get("env", []):
+                        if item["name"].startswith("GAMEPLANE_INVITE_"):
+                            assert container["name"] == "api" and obj["metadata"]["name"] == "gameplane-api"
+                            assert item["name"] not in env
+                            env[item["name"]] = item
+            return env
+
+        assert settings({}) == {}
+        config = {"publicURL": origin}
+        expected = {"GAMEPLANE_INVITE_PUBLIC_URL": {"name": "GAMEPLANE_INVITE_PUBLIC_URL", "value": origin}}
+        assert settings(config) == expected
+        for key in ("host", "from", "port", "tls", "username", "password"):
+            name = "GAMEPLANE_INVITE_SMTP_" + key.upper()
+            ref = {"name": relay, "key": key, "optional": key not in ("host", "from")}
+            expected[name] = {"name": name, "valueFrom": {"secretKeyRef": ref}}
+        assert settings({**config, "smtpSecretName": relay}) == expected
+        assert settings({"publicURL": "https://[2001:db8::1]"})["GAMEPLANE_INVITE_PUBLIC_URL"]["value"] == "https://[2001:db8::1]"
+
+    for invalid in ("http://panel", "https://user@panel", "https://panel/login", "https://panel?",
+                    "https://panel#token", "https://panel:0", "https://panel:65536", "https://", True):
+        render({"api": {"invitations": {"publicURL": invalid}}}, failure="api.invitations.publicURL")
+    render({"api": {"invitations": {"smtpSecretName": relay}}}, failure="requires api.invitations.publicURL")
+    render({"api": {"invitations": {**config, "smtpSecretName": "other/secret"}}}, failure="api.invitations.smtpSecretName")
+    render({"api": {"invitations": {**config, "password": "ignored"}}}, failure="Store SMTP settings in a Secret")
+
+
+
 def check_api_availability():
     """Singleton upgrades and explicit native PostgreSQL HA."""
     for upgrade in (False, True):
@@ -212,6 +250,7 @@ def check_native_permissions():
 def main():
     """Check deployment roles, standalone key custody, and source/archive CRDs."""
     check_api_availability()
+    check_invitations()
     check_native_permissions()
     defaults = render(include_crds=True)
     assert_hook_crds(defaults)

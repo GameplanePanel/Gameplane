@@ -59,44 +59,45 @@ the dashboard on an ordinary remote HTTP origin will not work.
 Run exactly one `gameplane-api` container. Do not scale it through Compose or
 start another API process against the same database, including PostgreSQL.
 
-### Member invitations
+### Account and server invitations
 
-In a server's **Access** tab, select **Invite member** and enter a username.
-Inviting an existing account requires `users:lookup` or `users:read` alongside
-the server invitation permission. Panel directory readers can also choose a
-matching account as they type. Creating a new account additionally requires
-`users:invite` or `users:manage`.
-**Preview impact** shows the proposed access. **Confirm change** creates the
-new **Assigned servers only** account, if applicable, and grants the reviewed
-access to that server in the same transaction. Canceling the preview leaves
-the account directory and email delivery untouched.
+Use **Users & RBAC → Invite user** to choose a primary panel role and optionally add server assignments. Select **Assigned servers only** (`@assigned-servers-only`) for a user who should receive access entirely through assignments. Choosing a different primary role also requires permission to read and assign that role.
 
-To enable password setup, enable local sign-in and set
-`GAMEPLANE_INVITE_PUBLIC_URL` on `gameplane-api` to the public HTTPS dashboard
-origin, such as `https://panel.example.org`. Give every API replica the same
-configuration. The API disables setup links and logs a startup warning if the
-configured origin uses HTTP.
+In a server's **Access** tab, **Invite member** looks for an existing username by default. Creating an account requires checking **Create account with Assigned servers only**. API clients must supply `newAccount.role` explicitly. A misspelled username cannot create an account on its own. Preview the impact, then confirm to save the account and the reviewed assignments together. Canceling a preview creates no account and sends no email.
 
-| API environment variable | Purpose |
-| --- | --- |
-| `GAMEPLANE_INVITE_SMTP_HOST` | SMTP relay for invitation mail |
-| `GAMEPLANE_INVITE_SMTP_FROM` | Sender's email address |
-| `GAMEPLANE_INVITE_SMTP_PORT` | SMTP port, default 587 |
-| `GAMEPLANE_INVITE_SMTP_TLS` | `starttls` (default) or `implicit`. The API disables invitation mail and logs a startup warning if the configured mode cannot use TLS. |
-| `GAMEPLANE_INVITE_SMTP_USERNAME`, `GAMEPLANE_INVITE_SMTP_PASSWORD` | Optional relay credentials. Supply these through deployment secrets. |
+Inviting an existing account requires `users:lookup` or `users:read` and the server invitation permission. Creating a passwordless account also requires `users:invite` or `users:manage`. Inviting with a password requires `users:create` or `users:manage`. Password resets can only replace an existing password.
 
-With email configured, an inviter can enter an address. After confirmation,
-Gameplane sends the recipient a one-time link to choose a password. An inviter with
-`users:create` or `users:manage` can leave the email blank and share the link
-privately. Without either delivery method, the account stays pending. An
-authorized administrator can open **Account setup** on the direct member to
-issue a link later.
+#### Enabling setup links
 
-Links expire after one hour. To replace an expired link, use **Account setup**
-on the originating server. The original inviter or a primary administrator
-must still have the relevant account and server permissions. Renewals use the
-original delivery method and email. Once the password is set, the member signs
-in with their username.
+Enable local sign-in and configure the same public HTTPS dashboard origin on every API replica. The origin can include a port. Leave out the login path, user information, query and fragment. In Helm, use these values for both standalone and combined deployments.
+
+```yaml
+api:
+  invitations:
+    publicURL: "https://panel.example.org"
+    smtpSecretName: "gameplane-invitation-mail"
+```
+
+For manual setup links only, omit `smtpSecretName`. For email, create the Secret separately in the release namespace and restart the API after changing it. The chart references only the listed keys. Keep credentials out of Helm values and version control. For a deployment without Helm, use the equivalent environment variables.
+
+| Secret key | API environment variable | Purpose |
+| --- | --- | --- |
+| Configured separately | `GAMEPLANE_INVITE_PUBLIC_URL` | Public HTTPS origin, equivalent to `api.invitations.publicURL` |
+| `host` | `GAMEPLANE_INVITE_SMTP_HOST` | Required relay hostname or IP without port |
+| `from` | `GAMEPLANE_INVITE_SMTP_FROM` | Required sender email address |
+| `port` | `GAMEPLANE_INVITE_SMTP_PORT` | Port from 1 through 65535, default 587 |
+| `tls` | `GAMEPLANE_INVITE_SMTP_TLS` | `starttls` (default) or `implicit` |
+| `username`, `password` | `GAMEPLANE_INVITE_SMTP_USERNAME`, `GAMEPLANE_INVITE_SMTP_PASSWORD` | Optional relay credentials. Set both or neither. |
+
+A missing origin or disabled local provider leaves manual invitations pending. An invalid relay configuration disables email delivery. Check API startup warnings. With email configured, enter the recipient's address to send a one-time setup link after confirmation. The inviter never receives the emailed credential. For manual delivery, leave the email blank. An inviter with `users:create` or `users:manage` can copy a setup link and share it privately.
+
+#### Renewal and first sign-in
+
+Links expire after one hour. Use **Account setup** on the account or the originating server to retry a failed delivery or renew an expired link. A replacement invalidates the previous link. Renewal keeps the original delivery method and recipient. The original inviter or a primary administrator must still be allowed to grant the account's current access. Deleting the original inviter leaves the account pending for primary-administrator review.
+
+Activation checks the account, issuer and server assignments again. A suspended account, a replaced server or an extra assignment can prevent setup. Review those changes before renewing. Once the recipient sets a password, they sign in with their username.
+
+### First administrator
 
 Create the first administrator using the same database volume. This Bash example
 reads the password without including it in shell history or process arguments:

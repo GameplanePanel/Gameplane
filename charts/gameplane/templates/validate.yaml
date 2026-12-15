@@ -173,6 +173,36 @@
 {{- fail "api.standalone cannot host gateway.enabled; install the gateway in the remote game cluster" }}
 {{- end }}
 {{- end }}
+{{- if hasKey .Values.api "invitations" }}
+{{- $invites := .Values.api.invitations }}
+{{- if not (kindIs "map" $invites) }}
+{{- fail "api.invitations must contain only publicURL and smtpSecretName" }}
+{{- end }}
+{{- range $key, $value := $invites }}
+{{- if not (has $key (list "publicURL" "smtpSecretName")) }}
+{{- fail "api.invitations accepts only publicURL and smtpSecretName. Store SMTP settings in a Secret." }}
+{{- end }}
+{{- if not (kindIs "string" $value) }}
+{{- fail (printf "api.invitations.%s must be a string" $key) }}
+{{- end }}
+{{- end }}
+{{- $origin := $invites.publicURL | default "" }}
+{{- $relay := $invites.smtpSecretName | default "" }}
+{{- if $origin }}
+{{- $label := "[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?" }}
+{{- $pattern := printf "^https://(%s([.]%s)*[.]?|[[][a-f0-9:.]+[]])(:[0-9]{1,5})?/?$" $label $label }}
+{{- $port := regexFind ":[0-9]+$" (trimSuffix "/" $origin) | trimPrefix ":" }}
+{{- if or (not (regexMatch $pattern (lower $origin))) (and $port (or (eq (atoi $port) 0) (gt (atoi $port) 65535))) }}
+{{- fail "api.invitations.publicURL must be an HTTPS dashboard origin without credentials, path, query or fragment" }}
+{{- end }}
+{{- end }}
+{{- if and $relay (not $origin) }}
+{{- fail "api.invitations.smtpSecretName requires api.invitations.publicURL" }}
+{{- end }}
+{{- if and $relay (or (gt (len $relay) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $relay))) }}
+{{- fail "api.invitations.smtpSecretName must be a valid Secret name" }}
+{{- end }}
+{{- end }}
 {{- /* URLs that carry credentials must be https (plain HTTP removed, no opt-in). */}}
 {{- $oidcIssuer := .Values.api.oidc.issuer | default "" | toString }}
 {{- if and .Values.api.oidc.enabled $oidcIssuer (not (hasPrefix "https://" (lower $oidcIssuer))) }}

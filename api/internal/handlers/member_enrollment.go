@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -40,8 +41,11 @@ type enrollmentConfig struct {
 
 func memberEnrollmentConfig() enrollmentConfig {
 	var c enrollmentConfig
-	u, err := url.Parse(os.Getenv("GAMEPLANE_INVITE_PUBLIC_URL"))
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+	raw := os.Getenv("GAMEPLANE_INVITE_PUBLIC_URL")
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || strings.ContainsAny(raw, "?#%") ||
+		strings.HasSuffix(u.Host, ":") || !inviteHost(u.Hostname()) || !invitePort(u.Port()) ||
+		strings.HasPrefix(u.Host, "[") != strings.Contains(u.Hostname(), ":") || (u.Path != "" && u.Path != "/") {
 		return c
 	}
 	u.Path = "/login"
@@ -50,12 +54,28 @@ func memberEnrollmentConfig() enrollmentConfig {
 	for _, field := range []string{"host", "port", "from", "username", "password", "tls"} {
 		config[field] = []byte(os.Getenv("GAMEPLANE_INVITE_SMTP_" + strings.ToUpper(field)))
 	}
-	mode := string(config["tls"])
-	if len(config["host"]) > 0 && bareEmail(string(config["from"])) &&
-		inviteSMTPUsesTLS(mode) {
+	// Never fall back to anonymous delivery on a partial credential rotation.
+	if inviteHost(string(config["host"])) && invitePort(string(config["port"])) &&
+		bareEmail(string(config["from"])) && (len(config["username"]) == 0) == (len(config["password"]) == 0) &&
+		inviteSMTPUsesTLS(string(config["tls"])) {
 		c.smtp = config
 	}
 	return c
+}
+
+func inviteHost(host string) bool {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Zone() == ""
+	}
+	return validDNSHostName(host) && !strings.Contains(host, "_")
+}
+
+func invitePort(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	port, err := strconv.ParseUint(raw, 10, 16)
+	return err == nil && port != 0 && len(raw) <= 5
 }
 
 func inviteSMTPUsesTLS(mode string) bool {
@@ -64,14 +84,12 @@ func inviteSMTPUsesTLS(mode string) bool {
 
 // WarnInsecureMemberInvitations reports unsafe invitation transport at startup.
 func WarnInsecureMemberInvitations() {
-	if raw := os.Getenv("GAMEPLANE_INVITE_PUBLIC_URL"); raw != "" {
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme != "https" {
-			slog.Warn("member setup links disabled: GAMEPLANE_INVITE_PUBLIC_URL requires HTTPS")
-		}
+	cfg := memberEnrollmentConfig()
+	if os.Getenv("GAMEPLANE_INVITE_PUBLIC_URL") != "" && cfg.loginURL == "" {
+		slog.Warn("member setup links disabled: GAMEPLANE_INVITE_PUBLIC_URL requires an HTTPS dashboard origin")
 	}
-	if os.Getenv("GAMEPLANE_INVITE_SMTP_HOST") != "" && !inviteSMTPUsesTLS(os.Getenv("GAMEPLANE_INVITE_SMTP_TLS")) {
-		slog.Warn("member invitation email disabled: GAMEPLANE_INVITE_SMTP_TLS requires starttls or implicit TLS")
+	if os.Getenv("GAMEPLANE_INVITE_SMTP_HOST") != "" && cfg.smtp == nil {
+		slog.Warn("member invitation email disabled: verify the setup origin, SMTP host, port, sender, both credentials and starttls or implicit TLS")
 	}
 }
 

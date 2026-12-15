@@ -560,6 +560,15 @@ api:
   trustedCA:
     configMapName: ""
 
+  # Passwordless account and server invitations. Leave the HTTPS dashboard
+  # origin empty to keep manual invitations pending without setup links.
+  invitations:
+    publicURL: ""
+    # Optional Secret in the release namespace. Required keys are host and
+    # from. Optional keys are port, tls and a matching username/password pair.
+    # Set these in the Secret only. Restart the API after rotating its values.
+    smtpSecretName: ""
+
   oidc:
     enabled: false
     # Must be an https:// URL: an http:// issuer fails the render (and the API
