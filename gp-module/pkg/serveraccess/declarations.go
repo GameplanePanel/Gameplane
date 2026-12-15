@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 )
 
@@ -47,6 +48,30 @@ func TemplateRoleID(identity, localID string) string {
 	return "template-" + hex.EncodeToString(sum[:])
 }
 
+// Loader map keys are IDs. Only the display label on a loader is cosmetic.
+// Preserve the source object, including its nested loader definitions.
+func contentImplementation(caps map[string]any) any {
+	mods, ok := caps["mods"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	loaders, ok := mods["loaders"].(map[string]any)
+	if !ok {
+		return mods
+	}
+	copyMods := maps.Clone(mods)
+	entries := maps.Clone(loaders)
+	for id, raw := range loaders {
+		if m, ok := raw.(map[string]any); ok {
+			item := maps.Clone(m)
+			delete(item, "displayName")
+			entries[id] = item
+		}
+	}
+	copyMods["loaders"] = entries
+	return copyMods
+}
+
 // TemplateCandidate binds a structurally validated declaration to the runtime
 // inputs of this target. A version, installation name or display label alone
 // cannot qualify a permission.
@@ -63,6 +88,7 @@ func TemplateCandidate(identity string, spec map[string]any, image, dataRoot str
 		return c, fmt.Errorf("decode declarations: %w", err)
 	}
 	c.Identity = identity
+	controls, validControls := ModConfigurationAliases(spec)
 	for i := range c.Permissions {
 		p := &c.Permissions[i]
 		a, known := Lookup(p.Action)
@@ -90,10 +116,30 @@ func TemplateCandidate(identity string, spec map[string]any, image, dataRoot str
 				status, _ := caps["status"].(map[string]any)
 				meaning["implementation"] = definitionEntry(status["metrics"], "id", p.Selector.Field)
 			case strings.HasPrefix(p.Action, "settings.game.") || strings.HasPrefix(p.Action, "settings.environment."):
-				meaning["implementation"] = definitionEntry(spec["configSchema"], "name", p.Selector.Field)
-			case strings.HasPrefix(p.Action, "files."):
+				field, _ := definitionEntry(spec["configSchema"], "name", p.Selector.Field).(map[string]any)
+				if field == nil {
+					return c, fmt.Errorf("missing or ambiguous config field for %s", p.ID)
+				}
+				if target := field["target"]; strings.HasPrefix(p.Action, "settings.environment.") && target != nil && target != "" && target != "env" {
+					return c, fmt.Errorf("invalid environment target for %s", p.ID)
+				}
+				meaning["implementation"] = field
+				if !validControls {
+					return c, fmt.Errorf("invalid content mapping for %s", p.ID)
+				}
+				rule := controls[p.Selector.Field]
+				if control := rule.Control(); control != "" {
+					meaning["contentControl"] = control
+				}
+				if rule.Credential() {
+					meaning["credential"] = true
+				}
+			case strings.HasPrefix(p.Action, "files."), strings.HasPrefix(p.Action, "content."):
 				meaning["storage"] = spec["storage"]
-				meaning["loaders"] = caps["mods"]
+				meaning["loaders"] = contentImplementation(caps)
+				if strings.HasPrefix(p.Action, "content.") && meaning["loaders"] == nil {
+					return c, fmt.Errorf("missing content capability for %s", p.ID)
+				}
 			case strings.HasPrefix(p.Action, "players.") || strings.HasPrefix(p.Action, "allowlist."):
 				meaning["implementation"] = caps["players"]
 			}

@@ -3,6 +3,7 @@ package validator
 import (
 	"bytes"
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 
@@ -104,7 +105,7 @@ func validateServerAccess(root *yaml.Node) []Finding {
 			case seen[base.BaseRole]:
 				problem(field, fmt.Errorf("duplicate base role %q", base.BaseRole))
 			default:
-				if err := validateLocalRefs(base.Permissions, perms, base.BaseRole); err != nil {
+				if err := validateLocalRefs(root, base.Permissions, perms, base.BaseRole); err != nil {
 					problem(field, err)
 				}
 			}
@@ -120,7 +121,7 @@ func validateServerAccess(root *yaml.Node) []Finding {
 		case roles[r.ID]:
 			problem(field, fmt.Errorf("duplicate role %q", r.ID))
 		default:
-			if err := validateLocalRefs(r.Permissions, perms, ""); err != nil {
+			if err := validateLocalRefs(root, r.Permissions, perms, ""); err != nil {
 				problem(field, err)
 			}
 		}
@@ -139,7 +140,7 @@ func ValidateAccessSpec(spec map[string]any) ([]Finding, error) {
 	return validateServerAccess(&n), nil
 }
 
-func validateLocalRefs(refs []string, perms map[string]localPermission, base string) error {
+func validateLocalRefs(root *yaml.Node, refs []string, perms map[string]localPermission, base string) error {
 	if len(refs) == 0 || len(refs) > 256 {
 		return fmt.Errorf("permission references cannot be empty or exceed 256 entries")
 	}
@@ -154,6 +155,11 @@ func validateLocalRefs(refs []string, perms map[string]localPermission, base str
 		}
 		if base != "" && !fitsBase(base, p.Action) {
 			return fmt.Errorf("%s exceeds the duties of %s", ref, base)
+		}
+		if base == "operator" && p.Selector != nil {
+			if err := routineMaintenance(root, p); err != nil {
+				return fmt.Errorf("%s exceeds the duties of %s: %w", ref, base, err)
+			}
 		}
 		seen[ref] = true
 	}
@@ -176,6 +182,63 @@ func fitsBase(base, action string) bool {
 		return base == "operator"
 	}
 	return false
+}
+
+func (s localSelector) includes(name string) bool {
+	return name == s.Path || s.Mode == "subtree" && (s.Path == "." || strings.HasPrefix(name, s.Path+"/"))
+}
+
+// Routine maintenance excludes credentials and every declared loader, even
+// when the currently selected version uses a different plugin directory.
+func routineMaintenance(root *yaml.Node, p localPermission) error {
+	s := p.Selector
+	if strings.HasPrefix(p.Action, "settings.game.") {
+		field := templateEntry(root, "spec.configSchema", "name", s.Field)
+		if kind := common.FindNode(field, "type"); kind != nil && kind.Value == "password" {
+			return fmt.Errorf("password field %q is protected", s.Field)
+		}
+		if mods := common.FindNode(root, "spec.capabilities.mods"); mods != nil {
+			if target := common.FindNode(field, "target"); target != nil && target.Value == "file" {
+				return nil
+			}
+			var config map[string]any
+			if err := mods.Decode(&config); err != nil {
+				return fmt.Errorf("decode content controls: %w", err)
+			}
+			env := s.Field
+			if alias := common.FindNode(field, "envName"); alias != nil && alias.Value != "" {
+				env = alias.Value
+			}
+			names, ok := serveraccess.ModEnvironmentAliases(map[string]any{"capabilities": map[string]any{"mods": config}})
+			if !ok || names[env] != 0 {
+				return fmt.Errorf("field %q overlaps a content control", s.Field)
+			}
+		}
+	}
+	if !strings.HasPrefix(p.Action, "files.") {
+		return nil
+	}
+	if s.Path == "." {
+		return fmt.Errorf("the data root is not a routine path")
+	}
+	mods := common.FindNode(root, "spec.capabilities.mods")
+	loaders := []*yaml.Node{mods}
+	if m := common.FindNode(mods, "loaders"); m != nil {
+		for i := 1; i < len(m.Content); i += 2 {
+			loaders = append(loaders, m.Content[i])
+		}
+	}
+	for _, loader := range loaders {
+		dir := common.FindNode(loader, "path")
+		if dir == nil || dir.Value == "" {
+			continue
+		}
+		name := path.Clean(dir.Value)
+		if name == "." || s.includes(name) || strings.HasPrefix(s.Path, name+"/") {
+			return fmt.Errorf("path selector overlaps loader %q", name)
+		}
+	}
+	return nil
 }
 
 func validateLocalPermission(root *yaml.Node, p localPermission) error {
@@ -208,16 +271,26 @@ func validateLocalPermission(root *yaml.Node, p localPermission) error {
 			return fmt.Errorf("named action %q is missing or ambiguous", s.ActionID)
 		}
 		return checkCanonicalCommand(n)
-	case strings.HasPrefix(p.Action, "settings.game."):
-		if templateEntry(root, "spec.configSchema", "name", s.Field) == nil {
+	case p.Action == "metrics.view":
+		n := templateEntry(root, "spec.capabilities.status.metrics", "id", s.Field)
+		if n == nil {
+			return fmt.Errorf("metric %q is missing or ambiguous", s.Field)
+		}
+		return checkCanonicalCommand(n)
+	case strings.HasPrefix(p.Action, "settings.game.") || strings.HasPrefix(p.Action, "settings.environment."):
+		field := templateEntry(root, "spec.configSchema", "name", s.Field)
+		if field == nil {
 			return fmt.Errorf("config key %q is missing or ambiguous", s.Field)
+		}
+		if target := common.FindNode(field, "target"); strings.HasPrefix(p.Action, "settings.environment.") && target != nil && target.Value != "env" && target.Value != "" {
+			return fmt.Errorf("config key %q does not target the environment", s.Field)
 		}
 	case a.SelectorKind == serveraccess.PathSelector:
 		configs := common.FindNode(root, "spec.configFiles")
 		if configs != nil {
 			for _, file := range configs.Content {
 				f := common.FindNode(file, "path")
-				if f != nil && (f.Value == s.Path || s.Mode == "subtree" && strings.HasPrefix(f.Value, s.Path+"/")) {
+				if f != nil && s.includes(path.Clean(f.Value)) {
 					return fmt.Errorf("path selector includes managed config %q", f.Value)
 				}
 			}

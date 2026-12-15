@@ -63,3 +63,71 @@ func TestEffectiveDeclarationSemantics(t *testing.T) {
 		t.Fatal(c, err)
 	}
 }
+
+func TestContentPermissionMeaningIncludesTheReviewedProvider(t *testing.T) {
+	loader := map[string]any{"path": "plugins", "displayName": "Plugins"}
+	provider := map[string]any{"provider": "modrinth", "modpacks": map[string]any{"refEnv": "PACK"}}
+	mods := map[string]any{"registry": map[string]any{"providers": []any{provider}}, "loaders": map[string]any{"paper": loader}}
+	spec := map[string]any{
+		"serverAccess": map[string]any{"permissions": []any{
+			map[string]any{"id": "pack", "action": "content.packInstall"},
+			map[string]any{"id": "motd", "action": "files.read", "selector": map[string]any{"path": "motd", "mode": "exact"}},
+			map[string]any{"id": "see", "action": "server.view"},
+		}},
+		"capabilities": map[string]any{"mods": mods},
+	}
+	build := func() []PermissionDefinition {
+		t.Helper()
+		c, err := TemplateCandidate("verified", spec, "image", "/data")
+		if err != nil || len(c.Permissions) != 3 {
+			t.Fatalf("build content: %v %v", c, err)
+		}
+		return c.Permissions
+	}
+	first := build()
+	loader["displayName"] = "Extensions"
+	renamed := build()
+	if first[0].Definition != renamed[0].Definition || first[1].Definition != renamed[1].Definition || loader["displayName"] != "Extensions" {
+		t.Fatal("loader presentation changed access or mutated the input")
+	}
+	provider["modpacksOnly"] = true
+	changed := build()
+	if changed[0].Definition == first[0].Definition || changed[2].Definition != first[2].Definition {
+		t.Fatal("provider policy change must suspend only the affected permissions")
+	}
+	if raw, _ := json.Marshal(changed); strings.Contains(string(raw), "PACK") {
+		t.Fatal("provider details exposed in the preview")
+	}
+}
+
+func TestEnvironmentPermissionCannotSelectRenderedFile(t *testing.T) {
+	spec := map[string]any{
+		"serverAccess": map[string]any{"permissions": []any{map[string]any{"id": "setting", "action": "settings.environment.edit", "selector": map[string]any{"field": "setting"}}}},
+		"configSchema": []any{map[string]any{"name": "setting", "target": "file"}},
+	}
+	if _, err := TemplateCandidate("verified", spec, "image", "/data"); err == nil {
+		t.Fatal("file-only setting approved as environment")
+	}
+}
+
+func TestFieldDefinitionDistinguishesCredentialAliases(t *testing.T) {
+	pack := map[string]any{"refEnv": "PACK"}
+	spec := map[string]any{
+		"serverAccess": map[string]any{"permissions": []any{map[string]any{"id": "setting", "action": "settings.game.edit", "selector": map[string]any{"field": "option"}}}},
+		"configSchema": []any{map[string]any{"name": "option", "envName": "OPTION"}},
+		"capabilities": map[string]any{"mods": map[string]any{"idList": map[string]any{"env": "OPTION", "mode": "append", "format": "({{ids}})"}, "registry": map[string]any{"providers": []any{map[string]any{"provider": "curseforge", "modpacks": pack}}}}},
+	}
+	build := func() string {
+		t.Helper()
+		c, err := TemplateCandidate("verified", spec, "image", "/data")
+		if err != nil || len(c.Permissions) != 1 {
+			t.Fatalf("build field: %v %v", c, err)
+		}
+		return c.Permissions[0].Definition
+	}
+	before := build()
+	pack["apiKeyEnv"] = "OPTION"
+	if build() == before {
+		t.Fatal("a protected append field became a credential without invalidating the approval")
+	}
+}
