@@ -10,6 +10,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -25,7 +26,7 @@ type cloneRefusal struct {
 func (f *cloneRefusal) write(w http.ResponseWriter, r *http.Request, auditor *audit.Auditor, name string) {
 	switch f.stage {
 	case "content":
-		http.Error(w, migrateContent, http.StatusForbidden)
+		httperr.WriteMessage(w, r, messages.New("server.content.legacy_override", nil))
 	case "placement":
 		workloadError(w, r, f.err)
 	case "config":

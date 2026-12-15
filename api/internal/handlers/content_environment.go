@@ -2,17 +2,18 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"maps"
 	"net/http"
 	"reflect"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
-
-const migrateContent = "Use the Mods or Modpacks controls. Ask a Kubernetes administrator to migrate legacy content overrides before copying or changing this selection."
 
 type contentEnvironment struct {
 	raw    map[string]sa.ContentAlias
@@ -116,10 +117,31 @@ func safeInitialEnvironment(tmpl, obj *unstructured.Unstructured) bool {
 	return ok && envErr == nil && configErr == nil && valid && raw == 0 && e.configured(config) == 0
 }
 
+// A provider key is a panel credential even if an older config exposed it
+// through an ordinary environment input. Neither a service credential nor
+// an old request snapshot can authorize a new link or its removal.
+func canChangeRegistryKey(ctx context.Context, effect string) bool {
+	caller := auth.UserFromContext(ctx)
+	rt := access.RuntimeFrom(ctx)
+	if !isPanelSession(ctx) || !rbac.SectionAllowed(caller, "modRegistries", effect) || rt == nil || rt.Store == nil {
+		return false
+	}
+	tx, err := rt.Store.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
+	if err != nil {
+		return false
+	}
+	defer func() { _ = tx.Rollback() }()
+	current, err := currentScopeActor(ctx, tx, caller.ID, nil)
+	return err == nil && rbac.SectionAllowed(current.user, "modRegistries", effect) && tx.Commit() == nil
+}
+
 // A legacy removal has independent content and restart effects. If removing
 // the override could also activate a hidden structured selection, its own
 // catalog and installation checks cannot be bypassed via settings.
 func permitLegacyRemoval(ctx context.Context, b access.Binding, kind sa.ContentAlias) bool {
+	if kind.Credential() && !canChangeRegistryKey(ctx, "removeCredential") {
+		return false
+	}
 	obj := b.Server.Object
 	for _, step := range []struct {
 		kind   sa.ContentAlias
@@ -160,19 +182,6 @@ func contentSettingAllowed(ctx context.Context, b access.Binding, field string, 
 	env, _, err := unstructured.NestedSlice(b.Server.Object.Object, "spec", "env")
 	effects, valid := e.rawEffects(env)
 	return err == nil && valid && effects&rule.Alias == 0 && permitLegacyRemoval(ctx, b, rule.Alias)
-}
-
-func contentSettingEditable(ctx context.Context, b access.Binding, field string) bool {
-	e, ok := contentEnvironmentFor(b.Server.ContentTemplate())
-	if !ok {
-		return false
-	}
-	rule := e.config[field]
-	if rule.Alias == 0 {
-		return true
-	}
-	prev, _, err := unstructured.NestedFieldNoCopy(b.Server.Object.Object, "spec", "config", field)
-	return err == nil && (rule.Control() == "appendMods" || !rule.Allows(prev)) && contentSettingAllowed(ctx, b, field, nil)
 }
 
 // Keep unrelated settings round trips working. Changing a raw alias,

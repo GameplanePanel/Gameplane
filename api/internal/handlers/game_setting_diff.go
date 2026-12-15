@@ -10,6 +10,7 @@ import (
 )
 
 func gameFieldDiff(r *http.Request, b access.Binding, before, after, desired *unstructured.Unstructured) bool {
+	b.Server = b.Server.WithSettingResources(desired)
 	old, _, err := unstructured.NestedMap(before.Object, "spec", "config")
 	if err != nil {
 		return false

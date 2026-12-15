@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -28,6 +29,27 @@ func TestInitialContentRejectsChangedAliasesAndTemplateDuringLookup(t *testing.T
 	if f.catalog.onLookup != nil {
 		t.Fatal("test did not reach the registry")
 	}
+}
+
+func TestContentOverrideRefusalExplainsMigration(t *testing.T) {
+	f := newInitialContentFixture(t)
+	f.setContentSchema(t, false)
+	_ = unstructured.SetNestedField(f.src.Object, "old-list", "spec", "config", "LAUNCH")
+	f.persistSource(t)
+	respond := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Accept", "application/problem+json")
+		f.router.ServeHTTP(w, r)
+	})
+	for path, body := range map[string]any{
+		"/servers/arena:clone": map[string]any{"newName": "copy"},
+		"/servers":             map[string]any{"metadata": map[string]any{"name": "copy"}, "spec": f.src.Object["spec"]},
+	} {
+		rr := doWithUser(t, respond, "POST", path, body, f.u)
+		if rr.Code != 403 || !strings.Contains(rr.Body.String(), "server.content.legacy_override") || !strings.Contains(rr.Body.String(), "Kubernetes administrator") || strings.Contains(rr.Body.String(), "old-list") {
+			t.Fatalf("legacy content at %s returned %d %s", path, rr.Code, rr.Body)
+		}
+	}
+	f.requireCopy(t, false)
 }
 
 func TestPackKeyCheckUsesEffectiveImage(t *testing.T) {

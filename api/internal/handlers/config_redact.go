@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ const configRedactedMarker = "__gameplane_redacted__"
 type configRules struct {
 	failClosed bool
 	password   map[string]bool
+	secretEnv  map[string]bool
 	required   map[string]bool
 	ordinary   map[string]bool
 }
@@ -34,26 +36,36 @@ func (r configRules) redacts(key string) bool { return r.failClosed || r.passwor
 // rulesFromTemplate extracts the password-type fields of tmpl.spec.configSchema.
 // A malformed schema fails closed.
 func rulesFromTemplate(tmpl *unstructured.Unstructured) configRules {
-	rules := configRules{password: map[string]bool{}, required: map[string]bool{}, ordinary: map[string]bool{}}
+	env, valid := contentEnvironmentFor(tmpl)
+	if !valid {
+		return configRules{failClosed: true}
+	}
+	rules := configRules{password: map[string]bool{}, required: map[string]bool{}, ordinary: map[string]bool{}, secretEnv: map[string]bool{}}
+	for name, alias := range env.raw {
+		if alias.Credential() {
+			rules.secretEnv[name] = true
+		}
+	}
 	fields, _, err := unstructured.NestedSlice(tmpl.Object, "spec", "configSchema")
 	if err != nil {
 		return configRules{failClosed: true}
 	}
 	for _, f := range fields {
 		m, ok := f.(map[string]any)
-		if !ok {
-			continue
-		}
 		name, _ := m["name"].(string)
+		if !ok || name == "" {
+			return configRules{failClosed: true}
+		}
 		switch m["type"] {
 		case "string", "int", "bool", "enum":
 			rules.ordinary[name] = !rules.password[name]
 		case "password":
 			delete(rules.ordinary, name)
 		}
-		if name == "" || m["type"] != "password" {
+		if m["type"] != "password" && !env.config[name].Credential() {
 			continue
 		}
+		delete(rules.ordinary, name)
 		rules.password[name] = true
 		if req, _ := m["required"].(bool); req {
 			rules.required[name] = true
@@ -136,6 +148,13 @@ func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructu
 		}
 	}
 	gs.SetManagedFields(nil)
+	env, hasEnv, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "env")
+	if hasEnv {
+		rows, ok := env.([]any)
+		if !ok || !maskEnvCredentials(rows, c.rulesFor(ctx, gs)) {
+			unstructured.RemoveNestedField(gs.Object, "spec", "env")
+		}
+	}
 	raw, found, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "config")
 	if !found || raw == nil {
 		return
@@ -158,6 +177,56 @@ func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructu
 		}
 		cfg[key] = configRedactedMarker
 	}
+}
+
+// Keep write-only literals out of generic resources, fleet views and watch
+// frames. A failed template lookup cannot distinguish an ordinary variable
+// from a provider key, even on a server without any spec.config entries.
+func maskEnvCredentials(rows []any, rules configRules) bool {
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		name, _ := row["name"].(string)
+		if name == "" {
+			return false
+		}
+		if value, present := row["value"]; present && value != "" && (rules.failClosed || rules.secretEnv[name]) {
+			row["value"] = configRedactedMarker
+		}
+	}
+	return true
+}
+
+// Unlike config keys, environment entries can repeat and their order
+// affects expansion. A marker preserves only its original exact entry.
+func restoreRedactedEnv(desired, live *unstructured.Unstructured) bool {
+	in, _, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "env")
+	if err != nil {
+		return false
+	}
+	var prior []any
+	if live != nil {
+		prior, _, _ = unstructured.NestedSlice(live.Object, "spec", "env")
+	}
+	rows, _ := in.([]any)
+	for i, raw := range rows {
+		row, _ := raw.(map[string]any)
+		if row["value"] != configRedactedMarker {
+			continue
+		}
+		if i >= len(prior) {
+			return false
+		}
+		previous, _ := prior[i].(map[string]any)
+		value, exists := previous["value"]
+		if !exists {
+			return false
+		}
+		row["value"] = value
+		if !reflect.DeepEqual(row, previous) {
+			return false
+		}
+	}
+	return true
 }
 
 // redactList redacts every item of list in place.

@@ -335,8 +335,8 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			}
 			stampOwner(obj, req)
 			stripRedactedConfig(obj)
-			if !prepareContentEnvironment(req.Context(), k, obj, nil, false) {
-				http.Error(w, migrateContent, http.StatusForbidden)
+			if !restoreRedactedEnv(obj, nil) || !prepareContentEnvironment(req.Context(), k, obj, nil, false) {
+				httperr.WriteMessage(w, req, messages.New("server.content.legacy_override", nil))
 				return
 			}
 		}
@@ -462,6 +462,10 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			// arrive as the redaction marker: keep the stored value for those.
 			cfgRules = newConfigRuleCache(k)
 			writeRules := restoreRedactedConfig(req.Context(), cfgRules, obj, live)
+			if !restoreRedactedEnv(obj, live) {
+				httperr.WriteMessage(w, req, messages.New("server.content.legacy_override", nil))
+				return
+			}
 			if bound, active := access.ServerFrom(req.Context()); active {
 				if live == nil || live.GetDeletionTimestamp() != nil || string(live.GetUID()) != bound.Server.Target.UID ||
 					obj.GetUID() != "" && obj.GetUID() != live.GetUID() ||

@@ -5,13 +5,16 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 type settingControl struct {
-	Kind     string   `json:"kind"`
-	Label    string   `json:"label,omitempty"`
-	Choices  []string `json:"choices,omitempty"`
-	Editable bool     `json:"editable"`
+	Kind           string   `json:"kind"`
+	Label          string   `json:"label,omitempty"`
+	Choices        []string `json:"choices,omitempty"`
+	Editable       bool     `json:"editable"`
+	ContentControl string   `json:"contentControl,omitempty"`
+	RemovalOnly    bool     `json:"removalOnly,omitempty"`
 }
 
 // describeSetting exposes editor metadata only after the precise field view
@@ -25,6 +28,7 @@ func describeSetting(r *http.Request, b access.Binding, section, field string, s
 		switch {
 		case secret || kind == "password":
 			c.Kind = "password"
+			c.Choices = nil
 		case kind == "bool":
 			c.Choices = []string{"true", "false"}
 		case kind == "int":
@@ -53,8 +57,24 @@ func describeSetting(r *http.Request, b access.Binding, section, field string, s
 		c.Editable = settingDecision(r, b, rq, nil).Status == access.Permitted
 		return c
 	}
-	if (section == "game" || section == "environment") && (b.Snapshot.SettingBlocked(b.Server, field, true) || !contentSettingEditable(r.Context(), b, field)) {
-		return c
+	if section == "game" || section == "environment" {
+		env, valid := contentEnvironmentFor(b.Server.ContentTemplate())
+		rule := env.config[field]
+		c.ContentControl = rule.Control()
+		if !valid || b.Snapshot.SettingBlocked(b.Server, field, true) {
+			return c
+		}
+		if c.ContentControl != "" {
+			if c.ContentControl != "appendMods" {
+				prev, _, err := unstructured.NestedFieldNoCopy(b.Server.Object.Object, "spec", "config", field)
+				c.RemovalOnly = err == nil && !rule.Allows(prev) && settingDecision(r, b, rq, nil).Status == access.Permitted
+				c.Editable = c.RemovalOnly
+				return c
+			}
+			if !contentSettingAllowed(r.Context(), b, field, nil) {
+				return c
+			}
+		}
 	}
 	if section == "version" && !contentSelectionSafe(b, sa.PackAlias|sa.IDAlias) {
 		return c
