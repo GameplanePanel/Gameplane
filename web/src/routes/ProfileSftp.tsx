@@ -5,6 +5,8 @@
 // once in PasswordShownOnceDialog and never cached.
 
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import type { User } from "@/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card } from "@heroui/react";
 import { Copy, KeyRound, Plus, Trash2 } from "lucide-react";
@@ -17,7 +19,7 @@ import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { errorTextIntl } from "@/lib/errors";
 import { formatRelative } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
-import { getSftpSelf, deleteSftpKey, revokeSftpPassword, type SftpKey, type SftpPasswordInfo, type SftpSelf } from "@/lib/api";
+import { APIError, getSftpSelf, deleteSftpKey, revokeSftpPassword, type SftpKey, type SftpPasswordInfo, type SftpSelf } from "@/lib/api";
 
 const SFTP_QUERY_KEY = ["users", "me", "sftp"] as const;
 
@@ -30,23 +32,39 @@ function copyText(text: string) {
 }
 
 export function ProfileSftpPage() {
-  const intl = useOptionalIntl();
-  const qc = useQueryClient();
-  const { data: me } = useMe();
-
-  const { data, error, isPending } = useQuery<SftpSelf>({
-    queryKey: SFTP_QUERY_KEY,
+  const identity = useMe();
+  const me = identity.error ? undefined : identity.data;
+  const {data, error} = useQuery({
+    queryKey: [...SFTP_QUERY_KEY, me?.id, me?.username],
     queryFn: getSftpSelf,
+    enabled: !!me, retry: false, gcTime: 0, refetchInterval: 30_000,
   });
+  if (!me) return null;
+  const mismatch = !!data && data.username !== me.username;
+  const denied = mismatch || (error instanceof APIError && [401,403,404].includes(error.status));
+  return <SelfSftp key={JSON.stringify([me.id, me.username, denied])} me={me} mismatch={mismatch}
+    data={mismatch || error ? undefined : data} error={error}/>;
+}
+
+function SelfSftp({me, mismatch, data, error}: {me:User; mismatch:boolean; data?:SftpSelf; error:unknown}) {
+  const intl = useOptionalIntl();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
 
   const [addingKey, setAddingKey] = useState(false);
   const [removingKey, setRemovingKey] = useState<SftpKey | null>(null);
   const [generating, setGenerating] = useState(false);
-  const [revoking, setRevoking] = useState(false);
+  const [revoking, setRevoking] = useState<SftpPasswordInfo | null>(null);
   const [changingName, setChangingName] = useState(false);
   const [shown, setShown] = useState<{ password: string; length: number } | null>(null);
 
-  const refresh = () => void qc.invalidateQueries({ queryKey: SFTP_QUERY_KEY });
+  const refresh = () => void qc.invalidateQueries({ queryKey: [...SFTP_QUERY_KEY, me.id, me.username] });
+  if (removingKey && !data?.keys.some(key => key.id === removingKey.id && key.fingerprint === removingKey.fingerprint)) {
+    setRemovingKey(null);
+  }
+  if (revoking && (revoking.createdAt !== data?.password?.createdAt || revoking.length !== data?.password?.length)) {
+    setRevoking(null);
+  }
 
   const removeKey = useMutation({
     mutationFn: (id: number) => deleteSftpKey(id),
@@ -58,7 +76,7 @@ export function ProfileSftpPage() {
   const revoke = useMutation({
     mutationFn: () => revokeSftpPassword(),
     onSuccess: () => {
-      setRevoking(false);
+      setRevoking(null);
       refresh();
     },
   });
@@ -77,15 +95,15 @@ export function ProfileSftpPage() {
           active="sftp"
           {...adminSettingsNav(me)}
           showThemeSources={can(me, THEMES_MANAGE_PERM)}
-          onSelect={() => undefined}
+          onSelect={(key) => void navigate({to:"/admin", search:{section:key}})}
         />
 
         <div className="space-y-6">
-          {error ? (
+          {error || mismatch ? (
             <Card role="alert" className="p-6 text-sm text-danger">
               {errorTextIntl(intl, error, intl.formatMessage({ id: "web.routes.profile_sftp.load_failed", defaultMessage: "Could not load your SFTP access.", description: "SFTP page: error shown when the credentials cannot be loaded" }))}
             </Card>
-          ) : isPending || !data ? (
+          ) : !data ? (
             <Card className="p-6 text-sm text-muted">
               {intl.formatMessage({ id: "web.routes.profile_sftp.loading", defaultMessage: "Loading SFTP access…", description: "SFTP page: loading text shown while the credentials are fetched" })}
             </Card>
@@ -100,7 +118,7 @@ export function ProfileSftpPage() {
               <PasswordCard
                 password={data.password}
                 onGenerate={() => setGenerating(true)}
-                onRevoke={() => setRevoking(true)}
+                onRevoke={() => setRevoking(data.password)}
               />
             </>
           )}
@@ -148,15 +166,15 @@ export function ProfileSftpPage() {
         }}
       />
 
-      <PasswordShownOnceDialog
-        password={shown?.password ?? null}
-        length={shown?.length ?? 0}
+      {shown && <PasswordShownOnceDialog
+        password={shown.password}
+        length={shown.length}
         onDone={() => setShown(null)}
-      />
+      />}
 
       <ConfirmDialog
-        open={revoking}
-        onOpenChange={(o) => !o && setRevoking(false)}
+        open={revoking !== null}
+        onOpenChange={(o) => !o && setRevoking(null)}
         title={intl.formatMessage({ id: "web.routes.profile_sftp.revoke_password_question", defaultMessage: "Revoke SFTP password?", description: "SFTP page: title of the confirm dialog that revokes the password" })}
         description={intl.formatMessage({ id: "web.routes.profile_sftp.revoke_password_description", defaultMessage: "The password stops working at once and cannot be used again. Open SFTP sessions that use it end within one minute.", description: "SFTP page: explains what revoking the password does" })}
         confirmLabel={intl.formatMessage({ id: "web.routes.profile_sftp.revoke", defaultMessage: "Revoke", description: "SFTP page: button that revokes the SFTP password; keep it short" })}
@@ -216,7 +234,7 @@ function AddressCard({ data, onChangeName }: { data: SftpSelf; onChangeName: () 
         </div>
         <p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.profile_sftp.username_help", defaultMessage: "Defaults to your display name. Your panel username ({username}) always works too.", description: "SFTP page: explains the default SFTP username; {username} is the panel username" }, { username: data.username })}</p>
         <ul className="space-y-2 text-sm">
-          <li><code className="font-mono">{data.loginName}</code> <span className="text-muted">{intl.formatMessage({ id: "web.routes.profile_sftp.username_all_servers", defaultMessage: "Lists every server you can read, one folder each", description: "SFTP page: explains the plain username form" })}</span></li>
+          <li><code className="font-mono">{data.loginName}</code> <span className="text-muted">{intl.formatMessage({ id: "web.routes.profile_sftp.username_all_servers", defaultMessage: "One folder per server you can access over SFTP", description: "SFTP page: explains the plain username form" })}</span></li>
           <li><code className="font-mono">{intl.formatMessage({ id: "web.routes.profile_sftp.username_server_form", defaultMessage: "{username}+'<'server'>'", description: "SFTP page: the user+server username form; <server> is a placeholder the user replaces with a server name" }, { username: data.loginName })}</code> <span className="text-muted">{intl.formatMessage({ id: "web.routes.profile_sftp.username_one_server", defaultMessage: "Opens straight in the files of that server", description: "SFTP page: explains the user+server username form" })}</span></li>
           <li><code className="font-mono">{intl.formatMessage({ id: "web.routes.profile_sftp.username_namespace_form", defaultMessage: "{username}+mods/'<'server'>'", description: "SFTP page: the user+namespace/server username form; mods is an example namespace, <server> a placeholder" }, { username: data.loginName })}</code> <span className="text-muted">{intl.formatMessage({ id: "web.routes.profile_sftp.username_namespace", defaultMessage: "Opens a server in another namespace (mods)", description: "SFTP page: explains the user+namespace/server username form; mods is an example namespace name" })}</span></li>
         </ul>

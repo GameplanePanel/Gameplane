@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { makeUser } from "@/test/factories";
+import { APIError } from "@/lib/api";
+import { QueryClientProvider } from "@tanstack/react-query";
 
 const navigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
@@ -24,9 +26,10 @@ vi.mock("@/lib/api", async (orig) => ({
 }));
 
 const canMock = vi.fn(() => false);
+let currentUser = makeUser({ id:1,username:"root",role:"viewer" });
 vi.mock("@/lib/auth", async (orig) => ({
   ...(await orig<typeof import("@/lib/auth")>()),
-  useMe: () => ({ data: makeUser({ id: 1, username: "root", role: "viewer" }), error: null, isLoading: false }),
+  useMe: () => ({ data: currentUser, error: null, isLoading: false }),
   can: (...args: unknown[]) => canMock(...(args as [])),
 }));
 
@@ -49,6 +52,7 @@ const expiredToken = { ...activeToken, id: 2, name: "old-token", prefix: "gpmcp_
 const revokedToken = { ...activeToken, id: 3, name: "test", prefix: "gpmcp_c4b2", revokedAt: "2026-11-10T10:00:00Z" };
 
 beforeEach(() => {
+  currentUser = makeUser({ id:1,username:"root",role:"viewer" });
   listMcpTokens.mockResolvedValue({ items: [activeToken, expiredToken, revokedToken] });
   createMcpToken.mockResolvedValue({ ...activeToken, id: 9, name: "claude-desktop", prefix: "gpmcp_Zm9v", token: SECRET });
   revokeMcpToken.mockResolvedValue(undefined);
@@ -90,9 +94,53 @@ describe("McpTokensPage list", () => {
     expect(current).toHaveTextContent("MCP tokens");
     expect(screen.queryByRole("button", { name: "General" })).not.toBeInTheDocument();
   });
+
+  it("withdraws a confirmation if the token was revoked while the dialog was open", async () => {
+    const {client} = renderWithQuery(<McpTokensPage />);
+    await userEvent.click(await screen.findByRole("button",{name:"Revoke token claude-desktop"}));
+    await screen.findByRole("alertdialog");
+    listMcpTokens.mockResolvedValue({items:[{...activeToken, revokedAt:"2026-12-14T00:00:00Z"}]});
+    await act(async () => { await client.refetchQueries({queryKey:["mcp-tokens"]}); });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByText("Revoked")).toBeVisible();
+    expect(revokeMcpToken).not.toHaveBeenCalled();
+  });
 });
 
 describe("McpTokensPage create flow", () => {
+  it.each(["denied","account"])("drops the one-time token on %s change and never shows it on recovery", async (reason) => {
+    const user = userEvent.setup();
+    const {client,rerender} = renderWithQuery(<McpTokensPage />);
+    await screen.findByText("claude-desktop");
+    await user.click(screen.getByRole("button", {name:"Create token"}));
+    await user.type(screen.getByLabelText("Name"),"new-token");
+    await user.click(screen.getByRole("button", {name:"Create"}));
+    await screen.findByRole("heading",{name:"Token created"});
+    expect(document.body.textContent).toContain(SECRET);
+    await waitFor(() => expect(client.isFetching({queryKey:["mcp-tokens"]})).toBe(0));
+    const actor = currentUser;
+    if (reason === "denied") {
+      listMcpTokens.mockRejectedValue(new APIError(403,"forbidden"));
+      await act(async () => { await client.refetchQueries({queryKey:["mcp-tokens"]}); });
+      await waitFor(() => expect(document.body.textContent).not.toContain(SECRET));
+      await screen.findByRole("alert");
+      expect(screen.queryByRole("button",{name:"Create token"})).toBeNull();
+    } else {
+      currentUser = makeUser({id:2,username:"other",role:"viewer"});
+      listMcpTokens.mockResolvedValue({items:[]});
+      rerender(<QueryClientProvider client={client}><McpTokensPage /></QueryClientProvider>);
+      await screen.findByText("No MCP tokens yet");
+    }
+    expect(screen.queryByText("claude-desktop")).toBeNull();
+    expect(document.body.textContent).not.toContain(SECRET);
+    currentUser = actor;
+    listMcpTokens.mockResolvedValue({items:[activeToken]});
+    rerender(<QueryClientProvider client={client}><McpTokensPage /></QueryClientProvider>);
+    await act(async () => { await client.refetchQueries({queryKey:["mcp-tokens"]}); });
+    await screen.findByText("claude-desktop");
+    expect(document.body.textContent).not.toContain(SECRET);
+  });
+
   it("creates a token, shows the secret once and drops it on Done", async () => {
     const user = userEvent.setup();
     renderWithQuery(<McpTokensPage />);

@@ -31,7 +31,9 @@ import { defineMessages } from "react-intl";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SettingsNav } from "@/components/ui/SettingsNav";
+import type { User } from "@/types";
 import {
+  APIError,
   createMcpToken,
   listMcpTokens,
   revokeMcpToken,
@@ -150,9 +152,24 @@ function StateBadge({ label }: { label: string }) {
 }
 
 export function McpTokensPage() {
+  const identity = useMe();
+  const me = identity.error ? undefined : identity.data;
+  const list = useQuery({
+    queryKey: ["mcp-tokens", me?.id, me?.username],
+    queryFn: listMcpTokens,
+    enabled: !!me, retry: false, gcTime: 0, refetchInterval: 30_000,
+  });
+  if (!me) return null;
+  const denied = list.error instanceof APIError && [401,403,404].includes(list.error.status);
+  return <PersonalTokens key={JSON.stringify([me.id, me.username, denied])} me={me}
+    tokens={list.isSuccess ? list.data.items : []} loaded={list.isSuccess} error={list.error}/>;
+}
+
+function PersonalTokens({me, tokens, loaded, error}: {
+  me:User; tokens:McpToken[]; loaded:boolean; error:Error | null;
+}) {
   const intl = useOptionalIntl();
   const fmt = useFormat();
-  const { data: me } = useMe();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
@@ -161,11 +178,12 @@ export function McpTokensPage() {
   const [created, setCreated] = useState<CreatedMcpToken | null>(null);
   const [revoking, setRevoking] = useState<McpToken | null>(null);
 
-  const list = useQuery({ queryKey: ["mcp-tokens"], queryFn: listMcpTokens });
-  const tokens = list.data?.items ?? [];
   // Advances once a minute so a token that expires while the page is open turns Expired.
   // Lazy init and the interval callback keep render pure (react-hooks/purity).
   const [now, setNow] = useState(() => Date.now());
+  if (revoking && !tokens.some(t => t.id === revoking.id && t.prefix === revoking.prefix && tokenState(t,now) === "active")) {
+    setRevoking(null);
+  }
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(id);
@@ -176,7 +194,7 @@ export function McpTokensPage() {
     // gcTime 0 drops the cached mutation (and the token it holds) once nothing uses it.
     gcTime: 0,
     onSuccess: (token) => {
-      void qc.invalidateQueries({ queryKey: ["mcp-tokens"] });
+      void qc.invalidateQueries({ queryKey: ["mcp-tokens", me.id, me.username] });
       setCreateOpen(false);
       setName("");
       setDays(DEFAULT_LIFETIME);
@@ -189,7 +207,7 @@ export function McpTokensPage() {
   const revoke = useMutation({
     mutationFn: (id: number) => revokeMcpToken(id),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["mcp-tokens"] });
+      void qc.invalidateQueries({ queryKey: ["mcp-tokens", me.id, me.username] });
       setRevoking(null);
     },
   });
@@ -221,20 +239,20 @@ export function McpTokensPage() {
         />
 
         <div className="space-y-4">
-          <div>
+          {loaded && <div>
             <Button onPress={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" />
               {intl.formatMessage(messages.createToken)}
             </Button>
-          </div>
+          </div>}
 
-          {list.error && (
+          {error && (
             <p role="alert" className="text-sm text-danger">
-              {errorTextIntl(intl, list.error, intl.formatMessage(messages.loadFailed))}
+              {errorTextIntl(intl, error, intl.formatMessage(messages.loadFailed))}
             </p>
           )}
 
-          {list.isSuccess && tokens.length === 0 ? (
+          {loaded && tokens.length === 0 ? (
             <Card>
               <Card.Content className="space-y-2">
                 <div className="text-sm font-medium">{intl.formatMessage(messages.emptyTitle)}</div>

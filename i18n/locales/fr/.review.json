@@ -3340,7 +3340,7 @@
   "web.routes.profile_sftp.ssh_keys": "f9a7470ae1d8",
   "web.routes.profile_sftp.use_these_settings": "86d1578d578c",
   "web.routes.profile_sftp.username": "e3b89e9d33f8",
-  "web.routes.profile_sftp.username_all_servers": "2f0fd42f8648",
+  "web.routes.profile_sftp.username_all_servers": "59c44aaa46ac",
   "web.routes.profile_sftp.username_custom": "494ca78f7374",
   "web.routes.profile_sftp.username_default": "21b111cbfe6e",
   "web.routes.profile_sftp.username_help": "62fb410912b5",

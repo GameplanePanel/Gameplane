@@ -13364,7 +13364,7 @@
     "description": "SFTP page: heading of the username forms"
   },
   "web.routes.profile_sftp.username_all_servers": {
-    "defaultMessage": "Lists every server you can read, one folder each",
+    "defaultMessage": "One folder per server you can access over SFTP",
     "description": "SFTP page: explains the plain username form"
   },
   "web.routes.profile_sftp.username_custom": {

@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { makeUser } from "@/test/factories";
 
+const navigate = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigate,
   Link: ({ children, to, ...rest }: { children: ReactNode; to: string } & Record<string, unknown>) => (
     <a href={to} {...rest}>{children}</a>
   ),
@@ -50,7 +51,8 @@ function useSelf(body: ReturnType<typeof selfBody>) {
 }
 
 beforeEach(() => {
-  server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ role: "viewer" }))));
+  navigate.mockReset();
+  server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ role: "viewer", username:"alice" }))));
 });
 
 afterEach(() => {
@@ -58,6 +60,54 @@ afterEach(() => {
 });
 
 describe("ProfileSftpPage", () => {
+  it("opens an authorized server section from the settings navigation", async () => {
+    server.use(http.get("/users/me", () => HttpResponse.json(makeUser({ username:"alice" }))));
+    useSelf(selfBody());
+    renderWithQuery(<ProfileSftpPage />);
+    await userEvent.click(await screen.findByRole("button",{name:"Authentication"}));
+    expect(navigate).toHaveBeenCalledWith({to:"/admin",search:{section:"auth"}});
+  });
+
+  it.each(["account","denied"])("drops a one-time password and prior keys on %s change", async (reason) => {
+    const user = userEvent.setup();
+    useSelf(selfBody());
+    server.use(http.post("/users/me/sftp/password", () => HttpResponse.json({length:32,password:"alice-secret"})));
+    const {client} = renderWithQuery(<ProfileSftpPage />);
+    await user.click(await screen.findByRole("button", {name:"Regenerate"}));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button",{name:"Generate"}));
+    await screen.findByText("alice-secret");
+    await waitFor(() => expect(client.isFetching({queryKey:["users","me","sftp"]})).toBe(0));
+    if (reason === "account") {
+      // An out-of-order response can still describe the previous account.
+      await act(() => client.setQueryData(["me"],makeUser({id:2,role:"viewer",username:"bob"})));
+    } else {
+      server.use(http.get("/users/me/sftp", () => new HttpResponse("forbidden",{status:403})));
+      await act(async () => { await client.refetchQueries({queryKey:["users","me","sftp"]}); });
+    }
+    await waitFor(() => expect(screen.queryByTestId("sftp-password-value")).toBeNull());
+    await screen.findByRole("alert");
+    expect(screen.queryByText("laptop")).toBeNull();
+    expect(screen.queryByRole("button",{name:"Revoke"})).toBeNull();
+    useSelf(selfBody());
+    await act(async () => {
+      client.setQueryData(["me"],makeUser({role:"viewer",username:"alice"}));
+      await client.refetchQueries({queryKey:["users","me","sftp"]});
+    });
+    await screen.findByText("laptop");
+    expect(screen.queryByText("alice-secret")).toBeNull();
+  });
+
+  it("discards a pending revocation if another password replaces the reviewed one", async () => {
+    useSelf(selfBody());
+    const {client} = renderWithQuery(<ProfileSftpPage />);
+    await userEvent.click(await screen.findByRole("button",{name:"Revoke"}));
+    await screen.findByRole("alertdialog");
+    useSelf(selfBody({password:{...passwordSet,createdAt:"2026-11-01T12:21:00Z"}}));
+    await act(async () => { await client.refetchQueries({queryKey:["users","me","sftp"]}); });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByRole("button",{name:"Revoke"})).toBeEnabled();
+  });
+
   it("discards an unsaved key and registers only the reviewed public key and name", async () => {
     const user = userEvent.setup();
     let keys: (typeof laptopKey)[] = [];
@@ -124,6 +174,14 @@ describe("ProfileSftpPage", () => {
     expect(copy).toHaveBeenLastCalledWith("example-generated-once");
     await user.click(dialog.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("example-generated-once")).toBeNull());
+    // A new reveal must not imply that its password was already copied.
+    server.use(http.post("/users/me/sftp/password", () => HttpResponse.json({length:32,password:"next-generated-value"})));
+    await user.click(screen.getByRole("button",{name:"Regenerate"}));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button",{name:"Generate"}));
+    await screen.findByText("next-generated-value");
+    expect(screen.getByRole("button",{name:"Copy"})).toBeEnabled();
+    expect(screen.queryByRole("button",{name:"Copied"})).toBeNull();
+    expect(copy).toHaveBeenLastCalledWith("example-generated-once");
   });
 
   it("keeps the existing password when generation or revocation is cancelled", async () => {
@@ -146,6 +204,7 @@ describe("ProfileSftpPage", () => {
     expect(await screen.findByText("sftp.gameplane.example")).toBeInTheDocument();
     expect(screen.getByText("2222")).toBeInTheDocument();
     expect(screen.getByText("alice+<server>")).toBeInTheDocument();
+    expect(screen.getByText("One folder per server you can access over SFTP")).toBeVisible();
     expect(screen.getByText("laptop")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Regenerate/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Revoke/ })).toBeInTheDocument();
