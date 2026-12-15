@@ -9,14 +9,29 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // PlayerReference binds a current player identity to the selecting account,
 // operation and verified workload. PostgreSQL replicas use the shared key.
 func PlayerReference(ctx context.Context, user int64, target [3]string, action, identity string, expiry int64) string {
+	if user <= 0 || ctx.Err() != nil {
+		return ""
+	}
+	// A missing UID must never turn the signature into a name-based grant.
+	// JSON substitutes the same replacement character for invalid UTF-8,
+	// so require a lossless identity before computing the MAC.
+	for _, field := range []string{target[0], target[1], target[2], action, identity} {
+		if strings.TrimSpace(field) == "" || !utf8.ValidString(field) {
+			return ""
+		}
+	}
 	key := loginDeviceKey
 	if state, _ := ctx.Value(runtimeKey{}).(*sharedAuth); state != nil {
 		key = state.deviceKey
+	}
+	if len(key) != sha256.Size {
+		return ""
 	}
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte("gameplane-player-reference-v1\x00"))
