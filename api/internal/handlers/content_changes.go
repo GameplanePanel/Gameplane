@@ -31,16 +31,33 @@ func (p packDestination) stamp(server *unstructured.Unstructured) {
 	server.SetAnnotations(a)
 }
 
+func canRequestPack(ctx context.Context, b access.Binding, id string, op sa.Operation) bool {
+	restart := []access.Request{{Action: "power.restart", Operation: access.Projection("power.restart")}}
+	return contentSelectionSafe(b, sa.PackAlias) && access.ContentDecision(ctx, b, id, op, true, restart).Status == access.Permitted
+}
+
+// The scoped status view can offer the backup option only for a pack
+// change available on this exact server. The final provider, version and
+// requested effects still need approval when the user submits the change.
+func canOfferPackBackup(ctx context.Context, b access.Binding) bool {
+	if modpackChangeInProgress(b.Server.Object) {
+		return false
+	}
+	change := sa.Operation{Transport: "HTTP", Name: "POST /servers/{name}/modpack"}
+	if currentModpack(b.Server.Object) == nil {
+		return canRequestPack(ctx, b, "content.packInstall", change)
+	}
+	remove := sa.Operation{Transport: "HTTP", Name: "DELETE /servers/{name}/modpack"}
+	return canRequestPack(ctx, b, "content.packReplace", change) || canRequestPack(ctx, b, "content.packRemove", remove)
+}
+
 func (h *registryHandler) admitPack(req *http.Request, t *modTarget, id string, backup bool, op sa.Operation) (packDestination, bool) {
 	var destination packDestination
 	b, bound := access.ServerFrom(req.Context())
 	if !bound {
 		return destination, true
 	}
-	if !contentSelectionSafe(b, sa.PackAlias) {
-		return destination, false
-	}
-	if access.ContentDecision(req.Context(), b, id, op, true, []access.Request{{Action: "power.restart", Operation: access.Projection("power.restart")}}).Status != access.Permitted {
+	if !canRequestPack(req.Context(), b, id, op) {
 		return destination, false
 	}
 	if !backup {

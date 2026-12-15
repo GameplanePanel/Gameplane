@@ -124,9 +124,17 @@ func (h *registryHandler) getModpack(w http.ResponseWriter, req *http.Request) {
 	}
 	view := h.modpackViewFor(req, target, gs, true)
 	if initial, bound := access.ServerFrom(req.Context()); bound {
+		if view.BackupDestination != "" {
+			name, uid := recoveryPointDestination(req.Context(), target.k, initial)
+			if view.BackupDestination != name || view.BackupDestinationUID != "" && view.BackupDestinationUID != uid {
+				http.Error(w, "backup destination changed", http.StatusForbidden)
+				return
+			}
+		}
 		live, ok := target.currentBinding(req.Context())
 		if !ok || detailedPackView(initial) && !detailedPackView(live) ||
-			view.BackupDestinationUID != "" && !canUsePackDestination(req.Context(), live, view.BackupDestination) {
+			view.BackupDestinationUID != "" && (!canUsePackDestination(req.Context(), live, view.BackupDestination) ||
+				!detailedPackView(initial) && !canOfferPackBackup(req.Context(), live)) {
 			http.Error(w, "content access changed", http.StatusForbidden)
 			return
 		}
@@ -146,21 +154,28 @@ func (h *registryHandler) modpackViewFor(req *http.Request, target *modTarget, g
 	st, _, _ := unstructured.NestedMap(gs.Object, "status", "modpack")
 	view.Active = currentModpack(gs)
 	view.Phase = modpackPhase(gs)
-	if b, scoped := access.ServerFrom(req.Context()); scoped && !detailedPackView(b) {
-		return view
+	if b, scoped := access.ServerFrom(req.Context()); scoped {
+		detailed := detailedPackView(b)
+		if !detailed && (!withMissing || !canOfferPackBackup(req.Context(), b)) {
+			return view
+		}
+		name, uid := recoveryPointDestination(req.Context(), target.k, b)
+		if uid != "" && canUsePackDestination(req.Context(), b, name) {
+			view.BackupDestinationUID = uid
+		}
+		if !detailed {
+			if view.BackupDestinationUID != "" {
+				view.BackupDestination, view.BackupAvailable = name, true
+			}
+			return view
+		}
+		view.BackupDestination = name
+	} else {
+		view.BackupDestination = h.backupDestinationName(req, target)
 	}
 	view.Message, _, _ = unstructured.NestedString(st, "message")
 	view.BackupName, _, _ = unstructured.NestedString(st, "backupName")
 	view.KeyShared, _, _ = unstructured.NestedBool(st, "keyShared")
-	if b, scoped := access.ServerFrom(req.Context()); scoped {
-		name, uid := recoveryPointDestination(req.Context(), target.k, b)
-		view.BackupDestination = name
-		if uid != "" && canUsePackDestination(req.Context(), b, name) {
-			view.BackupDestinationUID = uid
-		}
-	} else {
-		view.BackupDestination = h.backupDestinationName(req, target)
-	}
 	view.BackupAvailable = view.BackupDestination != ""
 	if withMissing {
 		h.fillMissingFiles(req, target, gs, &view)

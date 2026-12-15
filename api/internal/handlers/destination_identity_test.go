@@ -13,6 +13,9 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func destinationFixture(t *testing.T) *initialContentFixture {
@@ -297,5 +300,85 @@ func TestPackStatusWithholdsDestinationAfterBackupViewBlock(t *testing.T) {
 	if strings.Contains(view, "approved") || strings.Contains(view, "backupDestination") ||
 		!strings.Contains(view, `"backupAvailable":false`) {
 		t.Fatal(view)
+	}
+}
+
+func TestScopedPackBackupOffersOnlyApprovedDestination(t *testing.T) {
+	for _, tc := range []struct {
+		scenario string
+		blocks   []string
+		allowed  bool
+	}{
+		{"install", nil, true},
+		{"remove", []string{"content.packReplace"}, true},
+		{"backup", []string{"backups.create"}, false},
+		{"restart", []string{"power.restart"}, false},
+		{"install-blocked", []string{"content.packInstall"}, false},
+		{"remove-blocked", []string{"content.packReplace", "content.packRemove"}, false},
+		{"replaced", nil, false},
+		{"unavailable", nil, false},
+		{"during-response", nil, false},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			f := destinationFixture(t)
+			ctx := t.Context()
+			for _, action := range append([]string{"logs.history"}, tc.blocks...) {
+				if err := blockContentAction(ctx, f.rt, f.u.ID, action); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// No fleet repository management. The second repository is a
+			// usable default but must never replace the explicit selection.
+			if _, err := f.rt.Store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission LIKE 'destinations:%'"); err != nil {
+				t.Fatal(err)
+			}
+			_ = unstructured.SetNestedMap(f.src.Object, policyForDestination("approved"), "spec", "backupPolicy")
+			_ = unstructured.SetNestedField(f.src.Object, "uid-approved", "metadata", "annotations", access.RecoveryDestinationUID)
+			_ = unstructured.SetNestedMap(f.src.Object, map[string]any{"backupName": "hidden-history", "message": "sensitive details"}, "status", "modpack")
+			if strings.HasPrefix(tc.scenario, "remove") {
+				pack := map[string]any{"provider": "modrinth", "project": "installed", "version": "v1"}
+				_ = unstructured.SetNestedMap(f.src.Object, pack, "spec", "modpack")
+				_ = unstructured.SetNestedMap(f.src.Object, pack, "status", "modpack", "applied")
+			}
+			f.persistSource(t)
+			repo := prepareRepository(t, f.k, "approved")
+			status := 200
+			switch tc.scenario {
+			case "replaced", "during-response":
+				if tc.scenario == "during-response" {
+					status = 403
+				}
+				calls := 0
+				f.k.Typed.(*fake.Clientset).PrependReactor("get", "secrets", func(a ktesting.Action) (bool, runtime.Object, error) {
+					if a.(ktesting.GetAction).GetName() != "approved" {
+						return false, nil, nil
+					}
+					calls++
+					if calls > 1 || tc.scenario == "replaced" {
+						repo.UID = "replacement"
+					}
+					return true, repo.DeepCopy(), nil
+				})
+			case "unavailable":
+				if err := f.k.Typed.CoreV1().Secrets(f.src.GetNamespace()).Delete(ctx, "approved", metav1.DeleteOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			body := f.destinationRequest(t, "GET", "/servers/arena/modpack", nil, status)
+			for _, hidden := range []string{"other", "replacement", "hidden-history", "sensitive details"} {
+				if strings.Contains(body, hidden) {
+					t.Fatalf("exposed protected data %s", body)
+				}
+			}
+			if status != 200 {
+				return
+			}
+			var got modpackView
+			if json.Unmarshal([]byte(body), &got) != nil || got.BackupAvailable != tc.allowed ||
+				tc.allowed && (got.BackupDestination != "approved" || got.BackupDestinationUID != "uid-approved") ||
+				!tc.allowed && strings.Contains(body, "backupDestination") {
+				t.Fatalf("unexpected scoped pack response %s", body)
+			}
+		})
 	}
 }
