@@ -128,3 +128,33 @@ func TestWorkloadScopeRejectsStaleCredentialReferenceAndWrongNames(t *testing.T)
 		t.Fatal("accepted incorrect workload registration")
 	}
 }
+
+func TestRegistrationIdentityRejectsReplacedBackend(t *testing.T) {
+	for _, cl := range []string{"local", "remote"} {
+		for _, operation := range []string{"registration", "scope"} {
+			t.Run(cl+"/"+operation, func(t *testing.T) {
+				reg := NewRegistry(scope.DefaultCluster)
+				dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+				typed := kubefake.NewClientset()
+				reg.Set(scope.DefaultCluster, &Client{Typed: typed, Dynamic: dyn})
+				reg.SetWithUID("remote", "registration", &Client{Typed: kubefake.NewClientset()})
+				typed.PrependReactor("get", "namespaces", func(ktesting.Action) (bool, runtime.Object, error) {
+					reg.Set(scope.DefaultCluster, &Client{Typed: kubefake.NewClientset()})
+					return true, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "original"}}, nil
+				})
+				dyn.PrependReactor("get", "clusters", func(ktesting.Action) (bool, runtime.Object, error) {
+					reg.SetManagement(&Client{Dynamic: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())})
+					row := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "remote", "uid": "registration"}}}
+					return true, row, nil
+				})
+				if operation == "registration" {
+					if uid, err := reg.RegistrationUID(t.Context(), cl); uid != "" || err == nil {
+						t.Fatalf("accepted identity %q from replaced backend", uid)
+					}
+				} else if id, err := reg.ResolveWorkloadScope(t.Context(), cl, "*"); err == nil || id.Verified() {
+					t.Fatalf("accepted scope %+v from replaced backend", id)
+				}
+			})
+		}
+	}
+}

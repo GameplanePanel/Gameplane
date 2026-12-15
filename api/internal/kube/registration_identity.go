@@ -11,16 +11,25 @@ import (
 // An offline remote can still rotate its connection or SFTP service credentials.
 func (r *Registry) RegistrationUID(ctx context.Context, cluster string) (string, error) {
 	if cluster == r.DefaultID() {
-		home := r.Default()
+		start := r.workloadClient(cluster)
+		home := start.client
 		if home == nil || home.Typed == nil {
 			return "", errors.New("local registration unavailable")
 		}
-		return workloadNamespaceUID(ctx, home, metav1.NamespaceSystem)
+		uid, err := workloadNamespaceUID(ctx, home, metav1.NamespaceSystem)
+		if err != nil {
+			return "", err
+		}
+		if ctx.Err() != nil || r.workloadClient(cluster) != start {
+			return "", errors.New("local registration changed")
+		}
+		return uid, nil
 	}
 	if cluster == "" || cluster == "*" {
 		return "", errors.New("invalid registration")
 	}
-	registrations := r.Management().Clusters()
+	home := r.Management()
+	registrations := home.Clusters()
 	if registrations == nil {
 		return "", errors.New("registration storage unavailable")
 	}
@@ -28,7 +37,7 @@ func (r *Registry) RegistrationUID(ctx context.Context, cluster string) (string,
 	if err != nil {
 		return "", err
 	}
-	if cr == nil || cr.GetName() != cluster || cr.GetNamespace() != "" || cr.GetUID() == "" || cr.GetDeletionTimestamp() != nil {
+	if ctx.Err() != nil || r.Management() != home || cr == nil || cr.GetName() != cluster || cr.GetNamespace() != "" || cr.GetUID() == "" || cr.GetDeletionTimestamp() != nil {
 		return "", errors.New("inactive registration")
 	}
 	return string(cr.GetUID()), nil

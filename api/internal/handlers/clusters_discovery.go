@@ -15,7 +15,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -27,44 +26,7 @@ type discoveredRegistration struct {
 // Discovery and credential cleanup must agree on the full set of live
 // references. An empty intermediate page can still have a continuation.
 func walkRegistrations(ctx context.Context, storage kube.ClusterStore, visit func(*unstructured.Unstructured) bool) (bool, error) {
-	opts := metav1.ListOptions{Limit: 200}
-	tokens, names := map[string]bool{}, map[string]bool{}
-	var revision string
-	for {
-		page, err := storage.List(ctx, opts)
-		if err != nil {
-			if opts.Continue != "" && apierrors.IsNotFound(err) {
-				return false, errors.New("registration inventory changed")
-			}
-			return false, err
-		}
-		if page == nil || unfinishedPage(page) {
-			return false, errors.New("registration inventory incomplete")
-		}
-		if opts.Continue == "" {
-			revision = page.GetResourceVersion()
-		} else if page.GetResourceVersion() != revision {
-			return false, errors.New("registration inventory changed")
-		}
-		for i := range page.Items {
-			row := &page.Items[i]
-			if names[row.GetName()] {
-				return false, errors.New("duplicate registration identity")
-			}
-			names[row.GetName()] = true
-			if !visit(row) {
-				return false, nil
-			}
-		}
-		opts.Continue = page.GetContinue()
-		if opts.Continue == "" {
-			return true, nil
-		}
-		if tokens[opts.Continue] {
-			return false, errors.New("registration inventory did not progress")
-		}
-		tokens[opts.Continue] = true
-	}
+	return kube.WalkInventory(ctx, "", 200, storage.List, visit)
 }
 
 // Enumerate persisted registrations, including disconnected ones. A missing

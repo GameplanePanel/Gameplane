@@ -22,16 +22,14 @@ func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace 
 	if namespace != "*" && !scope.Allowed(namespace) {
 		return target, scope.ErrForbiddenNamespace
 	}
-	r.mu.RLock()
-	client, uid := r.clients[cluster], r.uids[cluster]
-	credentials, tracked := r.identities[cluster]
-	r.mu.RUnlock()
+	start := r.workloadClient(cluster)
+	client, uid := start.client, start.uid
 	if client == nil || client.Typed == nil {
 		return target, scope.ErrForbiddenCluster
 	}
 	target = scope.WorkloadIdentity{Cluster: cluster, Namespace: namespace}
 	if cluster == r.DefaultID() {
-		if r.Management().IsStandalone() {
+		if start.management.IsStandalone() {
 			return scope.WorkloadIdentity{}, scope.ErrForbiddenCluster
 		}
 		localUID, err := workloadNamespaceUID(ctx, client, metav1.NamespaceSystem)
@@ -40,7 +38,7 @@ func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace 
 		}
 		target.RegistrationUID = localUID
 	} else {
-		registrations := r.Management().Clusters()
+		registrations := start.management.Clusters()
 		if registrations == nil || uid == "" {
 			return scope.WorkloadIdentity{}, scope.ErrForbiddenCluster
 		}
@@ -49,7 +47,7 @@ func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace 
 			return scope.WorkloadIdentity{}, fmt.Errorf("verify cluster registration: %w", err)
 		}
 		if registration == nil || registration.GetName() != cluster || registration.GetNamespace() != "" || registration.GetDeletionTimestamp() != nil || registration.GetUID() != uid ||
-			tracked && registrationCredentials(registration) != credentials {
+			start.tracked && registrationCredentials(registration) != start.credentials {
 			return scope.WorkloadIdentity{}, scope.ErrForbiddenCluster
 		}
 		target.RegistrationUID = string(uid)
@@ -62,11 +60,10 @@ func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace 
 		target.NamespaceUID = namespaceUID
 	}
 	// A concurrent removal or replacement invalidates what we just read.
-	r.mu.RLock()
-	latest, stillTracked := r.identities[cluster]
-	current := r.clients[cluster] == client && r.uids[cluster] == uid && tracked == stillTracked && latest == credentials
-	r.mu.RUnlock()
-	if !current {
+	if err := ctx.Err(); err != nil {
+		return scope.WorkloadIdentity{}, err
+	}
+	if r.workloadClient(cluster) != start {
 		return scope.WorkloadIdentity{}, scope.ErrForbiddenCluster
 	}
 	return target, nil
