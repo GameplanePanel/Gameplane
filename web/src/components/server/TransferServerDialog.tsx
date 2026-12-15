@@ -68,12 +68,19 @@ function LiveTransfer(props:TransferProps) {
   });
   const review=source.isSuccess && identity.isSuccess ? reviewFor(identity.data,source.data,target,access) : undefined;
   const key=JSON.stringify(review);
+  // Opening the dialog starts both reads. Keep the same Cancel button under
+  // the pointer while the first result arrives. Only a previous verified
+  // review can have a selected recipient or pending transfer to discard.
+  const [session,setSession]=useState({key, generation:0});
+  if (session.key !== key) {
+    setSession({key, generation:session.generation + (session.key === undefined ? 0 : 1)});
+  }
   const recheck=async()=>{
     const [actor,server]=await Promise.all([identity.refetch(),source.refetch()]);
     return actor.isSuccess && server.isSuccess &&
       key === JSON.stringify(reviewFor(actor.data,server.data,target,access));
   };
-  return <TransferForm key={key ?? "unavailable"} {...props} review={review} recheck={recheck}
+  return <TransferForm key={session.generation} {...props} review={review} recheck={recheck}
     failed={!review && !source.isPending && !identity.isPending} />;
 }
 

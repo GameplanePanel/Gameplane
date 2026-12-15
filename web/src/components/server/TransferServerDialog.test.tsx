@@ -323,6 +323,8 @@ describe("TransferServerDialog", () => {
 
   it("calls onOpenChange when Cancel is clicked", async () => {
     const onOpenChange = vi.fn();
+    let resolveSource!: (server: typeof mockServer) => void;
+    mockGetServer.mockReturnValueOnce(new Promise<typeof mockServer>(resolve => { resolveSource = resolve; }));
 
     renderWithQuery(
       <TransferServerDialog
@@ -332,12 +334,15 @@ describe("TransferServerDialog", () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    expect(cancel).toBeEnabled();
+    expect(submit()).toBeDisabled();
+    await act(async () => { resolveSource(mockServer); });
+    await screen.findByText("Select a user…");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBe(cancel);
+    await userEvent.click(cancel);
     expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(mockTransfer).not.toHaveBeenCalled();
   });
 
   it("displays error when users list fails", async () => {
