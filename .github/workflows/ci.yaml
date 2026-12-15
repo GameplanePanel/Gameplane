@@ -1014,8 +1014,9 @@ jobs:
       - name: per-file coverage of secrets_managed.go (spec 013 G-19)
         # The threshold gate checks package totals only. Print this one file's
         # statement coverage from the merged profile so coverage-gaps.md can
-        # cite a measured figure.
-        if: matrix.module == 'api' && matrix.arch == 'amd64' && env.GO_PACKAGES != ''
+        # cite a measured figure. A package-level run that leaves out
+        # ./internal/handlers has no profile lines for the file, so it skips.
+        if: matrix.module == 'api' && matrix.arch == 'amd64' && (env.GO_PACKAGES == './...' || contains(env.GO_PACKAGES, './internal/handlers'))
         run: |
           awk '$1 ~ /\/internal\/handlers\/secrets_managed\.go:/ { total += $2; if ($3 > 0) covered += $2; else { split($1, pos, ":"); missed = missed " " pos[2] } }
                END { if (total == 0) { print "secrets_managed.go not found in profile"; exit 1 }
