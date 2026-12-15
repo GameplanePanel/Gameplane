@@ -183,6 +183,78 @@ func TestPackCatalogDutyOnPreviewDirectAndFullSettings(t *testing.T) {
 	}
 }
 
+// A pack install can be applying as the user edits the separate ID list.
+// A transition after route admission, or between the GET and UPDATE, must
+// preserve the operator's progress and every independently authorized input.
+func TestScopedIDsDuringPackReconciliation(t *testing.T) {
+	for _, change := range []string{"read", "write", "conflict", "spec", "pin", "owner", "pack"} {
+		t.Run(change, func(t *testing.T) {
+			rt, user, k, gs := contentTestPlacement(t)
+			client := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+			res := kube.GVRs["servers"]
+			_ = unstructured.SetNestedMap(gs.Object, map[string]any{"provider": "modrinth", "project": "pack", "version": "v1"}, "spec", "modpack")
+			if err := client.Tracker().Update(res, gs, gs.GetNamespace()); err != nil {
+				t.Fatal(err)
+			}
+			live := gs.DeepCopy()
+			_ = unstructured.SetNestedField(live.Object, "Applying", "status", "modpack", "phase")
+			switch change {
+			case "spec":
+				_ = unstructured.SetNestedField(live.Object, "other", "spec", "modpack", "project")
+			case "pin":
+				live.SetAnnotations(map[string]string{access.RecoveryDestinationUID: ""})
+			case "owner":
+				live.SetAnnotations(map[string]string{ownerIDAnnotation: "99999"})
+			}
+			advance := func() {
+				if err := client.Tracker().Update(res, live, live.GetNamespace()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			updates := 0
+			client.PrependReactor("update", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
+				updates++
+				if updates == 1 && change == "conflict" {
+					advance()
+					return true, nil, apierrors.NewConflict(res.GroupResource(), gs.GetName(), errors.New("pack status changed"))
+				}
+				return false, nil, nil
+			})
+			r := chi.NewRouter()
+			r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+			r.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					if change != "conflict" {
+						advance()
+					}
+					next.ServeHTTP(w, req)
+				})
+			})
+			MountModIDsWithRegistry(r, rt.Registry)
+			MountRegistryWithRegistry(r, rt.Registry, fakeSet{p: &fakeProvider{}})
+			method, path, want, writes := "PUT", "/servers/arena/mods/ids", 403, 0
+			switch change {
+			case "read":
+				method, want = "GET", 200
+			case "write":
+				want, writes = 200, 1
+			case "conflict":
+				want, writes = 200, 2
+			case "pack":
+				method, path = "DELETE", "/servers/arena/modpack"
+			}
+			rr := doWithUser(t, r, method, path, []ModID{{ID: "new"}}, user)
+			if rr.Code != want || updates != writes {
+				t.Fatalf("status %d, writes %d, body %s", rr.Code, updates, rr.Body)
+			}
+			got, err := k.GetServer(t.Context(), gs.GetNamespace(), gs.GetName())
+			if err != nil || strAt(got, "status", "modpack", "phase") != "Applying" || (len(readModIDs(got)) == 1) != (writes > 0) {
+				t.Fatalf("concurrent pack state lost: %v %v", got, err)
+			}
+		})
+	}
+}
+
 func TestScopedIDWriteConflictRechecksEveryAction(t *testing.T) {
 	rt, user, k, gs := contentTestPlacement(t)
 	writeModIDs(gs, []ModID{{ID: "retained"}, {ID: "removed"}})

@@ -32,12 +32,13 @@ type modTarget struct {
 	server    *unstructured.Unstructured
 	template  *unstructured.Unstructured
 	approve   func(context.Context, access.Binding) bool
+	idsOnly   bool
 }
 
 // A controller may publish unrelated status while an upstream call runs.
 // Preserve that status on a retry, but never rebase an install onto a
 // different pack, owner, backup approval or content policy.
-func sameModState(original, current *unstructured.Unstructured) bool {
+func sameModInputs(original, current *unstructured.Unstructured) bool {
 	if original == nil || current == nil || current.GetDeletionTimestamp() != nil ||
 		original.GetNamespace() != current.GetNamespace() || original.GetName() != current.GetName() ||
 		original.GetUID() != current.GetUID() || !reflect.DeepEqual(original.Object["spec"], current.Object["spec"]) {
@@ -45,13 +46,31 @@ func sameModState(original, current *unstructured.Unstructured) bool {
 	}
 	a, b := original.GetAnnotations(), current.GetAnnotations()
 	for _, key := range []string{ownerIDAnnotation, modpackRemoveAnnotation, modpackAdoptedAnnotation, packDestinationName, packDestinationUID, access.RecoveryDestinationUID} {
-		if a[key] != b[key] {
+		old, present := a[key]
+		next, found := b[key]
+		if present != found || old != next {
 			return false
 		}
+	}
+	return true
+}
+
+func sameModState(original, current *unstructured.Unstructured) bool {
+	if !sameModInputs(original, current) {
+		return false
 	}
 	before, _, firstErr := unstructured.NestedFieldNoCopy(original.Object, "status", "modpack")
 	after, _, lastErr := unstructured.NestedFieldNoCopy(current.Object, "status", "modpack")
 	return firstErr == nil && lastErr == nil && reflect.DeepEqual(before, after)
+}
+
+// Only the independent ID-list routes may ignore the progress of an
+// asynchronous pack change. A pack edit or adoption depends on that state.
+func (t *modTarget) sameState(original, current *unstructured.Unstructured) bool {
+	if t.idsOnly {
+		return sameModInputs(original, current)
+	}
+	return sameModState(original, current)
 }
 
 func (t *modTarget) currentBinding(ctx context.Context) (access.Binding, bool) {
@@ -65,13 +84,13 @@ func (t *modTarget) currentBinding(ctx context.Context) (access.Binding, bool) {
 	}
 	key := prior.Server.Target
 	client, found := rt.Registry.Get(t.cluster)
-	if !found || client != t.k || !sameModState(prior.Server.Object, t.server) {
+	if !found || client != t.k || !t.sameState(prior.Server.Object, t.server) {
 		return access.Binding{}, false
 	}
 	live, err := rt.RecoveryBinding(ctx, prior.Snapshot.UserID, t.cluster, t.namespace, t.server.GetName(), key.UID)
 	return live, err == nil && key.RegistrationUID == live.Server.Target.RegistrationUID &&
 		key.NamespaceUID == live.Server.Target.NamespaceUID && prior.Server.SameContentPolicy(live.Server) &&
-		sameModState(t.server, live.Server.Object)
+		t.sameState(t.server, live.Server.Object)
 }
 
 func (t *modTarget) stillReadable(w http.ResponseWriter, req *http.Request) bool {
@@ -112,7 +131,7 @@ func updateModTarget(ctx context.Context, target *modTarget, apply func(*unstruc
 			if original.GetUID() == "" || fresh.GetUID() != original.GetUID() || fresh.GetDeletionTimestamp() != nil {
 				return false, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), original.GetName())
 			}
-			if !sameModState(original, fresh) {
+			if !target.sameState(original, fresh) {
 				return false, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), original.GetName(), errors.New("server configuration or ownership changed"))
 			}
 			if _, bound := access.ServerFrom(ctx); !bound && fresh.GetAnnotations()[collaboratorsAnnotation] != original.GetAnnotations()[collaboratorsAnnotation] {
@@ -152,6 +171,10 @@ func updateModTarget(ctx context.Context, target *modTarget, apply func(*unstruc
 }
 
 func loadModTarget(w http.ResponseWriter, req *http.Request, clients *kube.Registry, local *kube.Client) (*modTarget, bool) {
+	return resolveModTarget(w, req, clients, local, false)
+}
+
+func resolveModTarget(w http.ResponseWriter, req *http.Request, clients *kube.Registry, local *kube.Client, idsOnly bool) (*modTarget, bool) {
 	query, parseErr := url.ParseQuery(req.URL.RawQuery)
 	if parseErr != nil || len(query["provider"]) > 1 || len(query["backupFirst"]) > 1 || len(query["type"]) > 1 {
 		http.Error(w, "invalid content selection", http.StatusBadRequest)
@@ -194,7 +217,7 @@ func loadModTarget(w http.ResponseWriter, req *http.Request, clients *kube.Regis
 		http.NotFound(w, req)
 		return nil, false
 	}
-	target := &modTarget{cluster: cluster, k: k, namespace: ns, server: gs}
+	target := &modTarget{cluster: cluster, k: k, namespace: ns, server: gs, idsOnly: idsOnly}
 	if !target.stillReadable(w, req) {
 		return nil, false
 	}

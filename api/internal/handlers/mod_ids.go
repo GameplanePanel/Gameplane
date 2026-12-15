@@ -83,7 +83,7 @@ type modIDsHandler struct {
 }
 
 func (h *modIDsHandler) get(w http.ResponseWriter, req *http.Request) {
-	target, ok := loadModTarget(w, req, h.clients, h.k)
+	target, ok := resolveModTarget(w, req, h.clients, h.k, true)
 	if !ok {
 		return
 	}
@@ -120,7 +120,7 @@ func writeIDList(w http.ResponseWriter, req *http.Request, target *modTarget, gs
 }
 
 func (h *modIDsHandler) put(w http.ResponseWriter, req *http.Request) {
-	target, ok := loadModTarget(w, req, h.clients, h.k)
+	target, ok := resolveModTarget(w, req, h.clients, h.k, true)
 	if !ok {
 		return
 	}
