@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button, Card, Chip, Input } from "@heroui/react";
 import { api, APIError } from "@/lib/api";
+import { dutyLabel } from "./dutyLabels";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
@@ -184,7 +185,8 @@ export function ScopeRoleForm({
             <legend>{intl.formatMessage(m.duties)}</legend>
             {unavailable.length > 0 && <div role="status" className="mb-2 rounded-md border border-warning p-3 text-sm">
               <p>{intl.formatMessage({id:"web.access.scope_choices_denied",defaultMessage:"The cluster connection can’t read the choices for {permissions}. Other permissions are available.",description:"Some selected-target inventories were refused by the cluster credential"}, {
-                permissions: intl.formatList(unavailable.map(key => dutyLabels?.find(duty => duty.key === key)?.label ?? key)),
+                permissions: intl.formatList(unavailable.map(key =>
+                  dutyLabel(intl,"option",key,dutyLabels?.find(duty=>duty.key===key)?.label ?? key))),
               })}</p>
               <Button size="sm" variant="ghost" onPress={onReloadOptions}>{intl.formatMessage({ id: "web.components.ui.error_card.retry", defaultMessage: "Retry", description: "Error card: button that retries the failed request; keep it short" })}</Button>
             </div>}

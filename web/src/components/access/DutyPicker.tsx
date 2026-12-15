@@ -1,6 +1,7 @@
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { PermissionGroup } from "@/types";
 import { AccessCheckbox } from "./AccessCheckbox";
+import { dutyLabel } from "./dutyLabels";
 import { PermissionPicker, toggleChoices } from "./PermissionPicker";
 
 function words(segment: string) {
@@ -41,7 +42,8 @@ export function DutyPicker({groups, permissions, disabled, onChange}: {
   }
   const descendants = new Map<string, string[]>();
   const choices = groups.flatMap(group => {
-    const labels = new Map(group.permissions.map(p => [p.key, p.label]));
+    const groupName = dutyLabel(intl, "group", group.resource, group.label);
+    const labels = new Map(group.permissions.map(p => [p.key, dutyLabel(intl, "option", p.key, p.label)]));
     for (const {key, broad} of group.permissions) {
       if (broad) continue;
       const children = group.permissions.filter(p => p.key.startsWith(key + ":"));
@@ -51,10 +53,10 @@ export function DutyPicker({groups, permissions, disabled, onChange}: {
       const parts = permission.key.split(":");
       const subgroups = parts.slice(1, -1).map((part, i) => {
         const parent = parts.slice(0, i + 2).join(":");
-        return labels.get(parent) ?? words(part);
+        return labels.get(parent) ?? dutyLabel(intl, "section", part, words(part));
       });
-      return {id: permission.key, label: permission.label, groups: permission.broad
-        ? [broadTitle, group.label] : [group.label, ...subgroups], permission};
+      return {id: permission.key, label: labels.get(permission.key)!, groups: permission.broad
+        ? [broadTitle, groupName] : [groupName, ...subgroups], permission};
     });
   }).sort((a, b) => Number(!!a.permission.broad) - Number(!!b.permission.broad));
   function toggle(keys: string[], checked: boolean, wholeGroup = false) {

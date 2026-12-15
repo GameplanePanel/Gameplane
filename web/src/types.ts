@@ -1460,6 +1460,8 @@ export interface DNSZone {
 // A named set of catalog permissions.
 export interface Role {
   transferable?: boolean;
+  editable?: boolean;
+  deletable?: boolean;
   selections?: Record<string,string[]>;
   name: string;
   description: string;

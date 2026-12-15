@@ -56,10 +56,11 @@ vi.mock("@/lib/auth", async (orig) => ({
 
 const ROLE_DEFS = [
   { name: "admin", description: "Full access.", builtin: true, permissions: ["*"] },
-  { name: "operator", description: "Manage servers.", builtin: true, permissions: ["servers:read", "servers:write"] },
-  { name: "viewer", description: "Read-only.", builtin: true, permissions: ["servers:read"] },
+  { name: "operator", description: "Manage servers.", builtin: true, permissions: ["servers:read", "servers:write"], editable:true, transferable:true },
+  { name: "viewer", description: "Read-only.", builtin: true, permissions: ["servers:read"], editable:true, transferable:true },
 ];
 const CATALOG = {
+  grantableKeys: ["servers:read","servers:write"],
   groups: [
     {
       resource: "servers",
@@ -123,11 +124,13 @@ afterEach(() => {
 describe("UsersPage", () => {
   it.each(["roles:create", "roles:edit", "roles:delete"])("exposes only the panel authoring operation granted by %s", async (duty) => {
     useMeMock.mockReturnValue({data: {...ME, role:"role-author",permissions:{"*":["roles:read",duty,"servers:read"]}}});
-    rolesList.mockResolvedValue([...ROLE_DEFS, {name:"ordinary",description:"",builtin:false,permissions:["servers:read"]}]);
+    rolesList.mockResolvedValue([...ROLE_DEFS, {name:"ordinary",description:"",builtin:false,permissions:["servers:read"],transferable:true,editable:true,deletable:true}]);
+    catalog.mockResolvedValue({...CATALOG,grantableKeys:["servers:read"]});
     const user=userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("tab", {name:/^Panel Roles/}));
     expect(await screen.findByText("ordinary")).toBeInTheDocument();
+    await screen.findByRole("button",{name: duty==="roles:create" ? "New role" : duty==="roles:edit" ? "Edit" : "Delete"});
     for (const [permission,label] of [["roles:create","New role"],["roles:edit","Edit"],["roles:delete","Delete"]]) {
       const buttons=screen.queryAllByRole("button",{name:label});
       expect(buttons).toHaveLength(permission===duty ? 1 : 0);
@@ -876,7 +879,7 @@ describe("UsersPage roles tab extended", () => {
     // an unscoped findByRole match is ambiguous — scope to the operator
     // card specifically. HeroUI v3's Card uses data-slot="card", not Tailwind classes.
     const operatorCard = (await screen.findByText("operator")).closest('[data-slot="card"]');
-    const editBtn = within(operatorCard as HTMLElement).getByRole("button", { name: /Edit/ });
+    const editBtn = await within(operatorCard as HTMLElement).findByRole("button", { name: /Edit/ });
     await user.click(editBtn);
     const descInput = await screen.findByDisplayValue("Manage servers.");
     await user.clear(descInput);

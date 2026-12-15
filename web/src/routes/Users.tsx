@@ -54,7 +54,7 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { RoleEditorModal } from "@/components/ui/RoleEditorModal";
+import { PanelRoles } from "@/components/access/PanelRoles";
 import { ASSIGNED_SERVERS_ONLY, isPanelRoleDefinition, panelRoleLabel } from "@/lib/panelRole";
 import {ServerRoleLibrary} from "@/components/access/ServerRoleLibrary";
 import {PersonAccess} from "@/components/access/PersonAccess";
@@ -459,7 +459,7 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
 
           {can(me, "*") && <Tabs.Panel id="library"><LibraryTools current={current} choose={choose}/></Tabs.Panel>}
           {readRoles && <Tabs.Panel id="roles">
-            <RolesTab />
+            <PanelRoles me={me} roles={roleQuery.data} readError={roleQuery.error} />
           </Tabs.Panel>}
 
           <Tabs.Panel id="service">
@@ -782,152 +782,6 @@ function LibraryTools({current, choose}: {current: UsersLocation; choose: (next:
       <Tabs.Panel id="templates"><TemplateReview location={current} onNavigate={next => choose({...next,tab:"template-roles"})}/></Tabs.Panel>
       <Tabs.Panel id="blocks"><Blocks /></Tabs.Panel>
     </Tabs>
-  );
-}
-
-function RolesTab() {
-  const intl = useOptionalIntl();
-  const qc = useQueryClient();
-  const { data: me } = useMe();
-  const { data: roles = [] } = useRolesQuery();
-  const { data: catalog } = useQuery({
-    queryKey: ["permission-catalog"],
-    queryFn: () => RolesAPI.catalog(),
-  });
-  const canManage = can(me, "roles:manage");
-  const canAuthor = (duty: string) => can(me, "roles:read") && (canManage || can(me, duty));
-  const [editing, setEditing] = useState<Role | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [deleting, setDeleting] = useState<Role | null>(null);
-
-  const refresh = () => void qc.invalidateQueries({ queryKey: ["roles"] });
-  const canConvey = (key: string) => can(me, "*") || (can(me, key) && !["*", "users:manage", "roles:manage", "config:manage", "cluster:manage"].includes(key));
-  const groups = (catalog?.groups ?? []).map(group => ({...group, permissions: group.permissions.filter(permission => canConvey(permission.key))})).filter(group => group.permissions.length>0);
-
-  return (
-    <div className="space-y-4">
-      <div className="flex justify-end">
-        {canAuthor("roles:create") && (
-          <Button onPress={() => setCreating(true)} variant="primary">
-            <Plus className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.users.new_role", defaultMessage: "New role", description: "Users: button that opens the dialog to create a new role; keep it short" })}</Button>
-        )}
-      </div>
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {roles.filter(isPanelRoleDefinition).map((r) => (
-          <Card key={r.name} className="flex flex-col gap-2 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-sm">{panelRoleLabel(intl, r.name)}</span>
-              {r.builtin && (
-                <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] uppercase text-foreground/70">{intl.formatMessage({ id: "web.routes.users.built_in", defaultMessage: "built-in", description: "Users: small badge marking a built-in role; keep it short" })}</span>
-              )}
-            </div>
-            <p className="min-h-8 text-xs text-foreground/60">{r.description || intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</p>
-            <div className="text-[11px] text-foreground/60">
-              {r.permissions.includes("*")
-                ? intl.formatMessage({ id: "web.routes.users.all_permissions", defaultMessage: "all permissions", description: "Users: role card summary when the role grants every permission" })
-                : intl.formatMessage({ id: "web.routes.users.permission_count", defaultMessage: "{count, plural, one {{count} permission} other {{count} permissions}}", description: "Users: role card summary of the number of permissions; {count} is the number of permissions" }, { count: r.permissions.length })}
-            </div>
-            {canTransferPanelRole(me,r) && (canAuthor("roles:edit") || canAuthor("roles:delete")) && (
-              <div className="flex gap-2 pt-1">
-                {canAuthor("roles:edit") && (!r.builtin || canManage) && r.name !== "admin" && (
-                  <Button variant="ghost" className="h-7 px-2 text-xs" onPress={() => setEditing(r)}>
-                    <Pencil className="h-3.5 w-3.5" /> {intl.formatMessage({ id: "web.routes.users.edit", defaultMessage: "Edit", description: "Users: button that opens the edit dialog for a role other than admin; keep it short" })}</Button>
-                )}
-                {!r.builtin && canAuthor("roles:delete") && (
-                  <Button
-                    variant="ghost"
-                    className="h-7 px-2 text-xs text-danger"
-                    onPress={() => setDeleting(r)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> {intl.formatMessage({ id: "web.routes.users.delete", defaultMessage: "Delete", description: "Users: button that opens the delete dialog for a role; keep it short" })}</Button>
-                )}
-              </div>
-            )}
-          </Card>
-        ))}
-      </div>
-
-      {(creating || editing) && (
-        <RoleEditorModal
-          open
-          onOpenChange={(open) => {
-            if (!open) {
-              setCreating(false);
-              setEditing(null);
-            }
-          }}
-          role={editing}
-          groups={groups}
-          onSaved={() => {
-            refresh();
-            setCreating(false);
-            setEditing(null);
-          }}
-        />
-      )}
-      {deleting && (
-        <DeleteRoleDialog
-          role={deleting}
-          onClose={() => setDeleting(null)}
-          onDeleted={() => {
-            refresh();
-            setDeleting(null);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-function DeleteRoleDialog({
-  role,
-  onClose,
-  onDeleted,
-}: {
-  role: Role;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  const intl = useOptionalIntl();
-  const remove = useMutation({
-    mutationFn: () => RolesAPI.remove(role.name),
-    onSuccess: onDeleted,
-  });
-
-  return (
-    <AlertDialog isOpen onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogBackdrop isDismissable={!remove.isPending} isKeyboardDismissDisabled={remove.isPending}>
-        <AlertDialogContainer>
-          <Modal>
-            <ModalDialog role="alertdialog" className="max-w-md">
-              <ModalHeader>
-                <ModalHeading>{intl.formatMessage({ id: "web.routes.users.delete_role_name", defaultMessage: "Delete role {name}?", description: "Users: sentence with name in ModalHeading" }, { name: role.name })}</ModalHeading>
-              </ModalHeader>
-              <ModalBody>
-                <div className="space-y-2">
-                  <p className="text-sm">{intl.formatMessage({ id: "web.routes.users.this_can_t_be_undone_roles_assigned_to", defaultMessage: "This can't be undone. Roles assigned to a user can't be deleted.", description: "Users: text in the delete role dialog: this cannot be undone, and roles still assigned to a user cannot be deleted" })}</p>
-                  <ErrorLine error={remove.error} />
-                </div>
-              </ModalBody>
-              <ModalFooter className="flex items-center justify-end gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onPress={onClose}
-                  isDisabled={remove.isPending}
-                >{intl.formatMessage({ id: "web.routes.users.cancel", defaultMessage: "Cancel", description: "Users: button that closes a dialog without making changes; keep it short" })}</Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  isDisabled={remove.isPending}
-                  onPress={() => remove.mutate()}
-                >{intl.formatMessage({ id: "web.routes.users.delete_role", defaultMessage: "Delete role", description: "Users: confirm button of the delete role dialog; keep it short" })}</Button>
-              </ModalFooter>
-            </ModalDialog>
-          </Modal>
-        </AlertDialogContainer>
-      </AlertDialogBackdrop>
-    </AlertDialog>
   );
 }
 

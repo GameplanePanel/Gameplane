@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { useMutation,useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import { CredentialImpact, type IssuanceEffect } from "@/components/access/CredentialImpact";
+import { api, APIError } from "@/lib/api";
+import { CredentialImpact } from "@/components/access/CredentialImpact";
+import { issuanceChanged, matchesIssuance, type IssuanceReview } from "@/components/access/panelIssuance";
+import { useScopePreview } from "@/components/access/useScopePreview";
+import { AccessCheckbox } from "@/components/access/AccessCheckbox";
 import { accessMessages } from "@/components/access/accessMessages";
 import { DutyPicker } from "@/components/access/DutyPicker";
 import {
@@ -31,6 +34,7 @@ export interface RoleEditorModalProps {
   onOpenChange: (open: boolean) => void;
   role: Role | null;
   groups: PermissionGroup[];
+  unavailable?: Error | null;
   onSaved?: () => void;
 }
 
@@ -39,6 +43,7 @@ export function RoleEditorModal({
   onOpenChange,
   role,
   groups,
+  unavailable,
   onSaved,
 }: RoleEditorModalProps) {
   const intl = useOptionalIntl();
@@ -50,19 +55,48 @@ export function RoleEditorModal({
   );
 
   const [choices,setChoices]=useState<Record<string,string[]>>(role?.selections??{});
-  const targeted=Array.from(selectedPerms).filter(k=>selectedTargetKeys.has(k));
-  const options=useQuery({queryKey:["roles","target-options",...targeted],queryFn:()=>api<TargetOptions>("/roles/permissions/options?"+new URLSearchParams(targeted.map(k=>["key",k])).toString(),{cluster:"local"}),enabled:open&&targeted.length>0});
+  const targeted=Array.from(selectedPerms).filter(k=>selectedTargetKeys.has(k)).sort();
+  const options=useQuery({
+    queryKey:["roles","target-options",...targeted],
+    queryFn:()=>api<TargetOptions>("/roles/permissions/options?"+new URLSearchParams(
+      targeted.map(k=>["key",k])).toString(),{cluster:"local"}),
+    enabled: query => open && targeted.length > 0 && !unavailable &&
+      !(query.state.error instanceof APIError && [401,403].includes(query.state.error.status)),
+    refetchInterval:10_000, retry:false,
+  });
   const permissions = Array.from(selectedPerms);
   const selected = Object.fromEntries(Object.entries(choices).filter(([key]) => selectedPerms.has(key)));
   const proposal = { name, operation: creating ? "create" : "edit", permissions, selections: selected };
-  const needsPreview = [...permissions, ...(role?.permissions ?? [])].some(key =>
-    ["cluster:manage", "cluster:joinNode", "cluster:issueKubeconfig", "sftp:tokens:issue"].includes(key));
-  const preview = useMutation({
-    mutationFn: (draft: typeof proposal) => api<{credentials: IssuanceEffect[];preview:string}>("/roles/permissions/issuance-preview", {method:"POST",cluster:"local",body:draft}),
+  const needsPreview = issuanceChanged(role, proposal);
+  const duties = groups.flatMap(group=>group.permissions);
+  const withdrawn = permissions.filter(key => !duties.some(duty=>duty.key===key) && !role?.permissions.includes(key));
+  const live = options.isError ? undefined : options.data;
+  const option = (key:string, id:string) => live?.[key]?.find(item=>item.id===id);
+  const legacySecurity = role?.permissions.includes("servers:security") && !role.selections?.["servers:security"]?.length;
+  const nameValid = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(name);
+  const ready = open && !unavailable && nameValid && !withdrawn.length && targeted.every(key =>
+    !!live && (choices[key]?.length ? choices[key].every(id=>option(key,id) || role?.selections?.[key]?.includes(id))
+      : key === "servers:security" && legacySecurity));
+  const authority = JSON.stringify([
+    ready, role, proposal,
+    permissions.map(key=>duties.find(duty=>duty.key===key)),
+    targeted.map(key=>choices[key]?.map(id=>option(key,id))),
+  ]);
+  const preview = useScopePreview(authority, async () => {
+    if (!ready || !needsPreview) throw new Error(intl.formatMessage(accessMessages.denied));
+    const impact = await api<IssuanceReview>("/roles/permissions/issuance-preview", {
+      method:"POST", cluster:"local", body:proposal,
+    });
+    if (!matchesIssuance(impact, role, proposal)) throw new Error(intl.formatMessage({
+      id:"web.access.scope_review_changed", defaultMessage:"The role or assignments changed. Check the latest details and preview again.",
+      description:"The returned scoped role proposal or affected account count no longer matches the editor.",
+    }));
+    return impact;
   });
-  const reviewed = JSON.stringify(proposal) === JSON.stringify(preview.variables) ? preview.data : undefined;
+  const reviewed = ready && needsPreview ? preview.data : undefined;
   const save = useMutation({
     mutationFn: () => {
+      if (!ready || (needsPreview && !reviewed)) throw new Error(intl.formatMessage(accessMessages.denied));
       const body = {description,permissions,...(Object.keys(selected).length?{selections:selected}:{}),...(reviewed ? {issuancePreview:reviewed.preview} : {})};
       return role ? Roles.update(role.name,body) : Roles.create({name,...body});
     },
@@ -73,9 +107,7 @@ export function RoleEditorModal({
     },
   });
 
-  const nameValid = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(name);
-  const legacySecurity=role?.permissions.includes("servers:security")&&!role.selections?.["servers:security"]?.length;
-  const submitDisabled = (creating && !nameValid) || save.isPending || targeted.some(k=>!choices[k]?.length&&!(k==="servers:security"&&legacySecurity));
+  const locked = !!unavailable || save.isPending || preview.isPending;
 
   return (
     <Modal isOpen={open} onOpenChange={onOpenChange} key={role?.name ?? "new"}>
@@ -89,6 +121,7 @@ export function RoleEditorModal({
 
             <ModalBody className="gap-3">
 
+            {unavailable && <ErrorBanner err={unavailable}/>}
             {save.error && <ErrorBanner err={save.error} onDismiss={() => save.reset()} />}
 
             {preview.error && <ErrorBanner err={preview.error} onDismiss={() => preview.reset()} />}
@@ -98,6 +131,7 @@ export function RoleEditorModal({
                 <Label htmlFor="role-name" className="text-xs">{intl.formatMessage({ id: "web.components.ui.role_editor_modal.name", defaultMessage: "Name", description: "Role editor dialog: label above the role name field; shown only when creating a new role, not when editing" })}</Label>
                 <Input
                   id="role-name"
+                  disabled={locked}
                   autoFocus
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -110,20 +144,35 @@ export function RoleEditorModal({
               <Label htmlFor="role-description" className="text-xs">{intl.formatMessage({ id: "web.components.ui.role_editor_modal.description", defaultMessage: "Description", description: "Role editor dialog: label above the optional description field for the role" })}</Label>
               <Input
                 id="role-description"
+                disabled={locked}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={intl.formatMessage({ id: "web.components.ui.role_editor_modal.manage_game_servers_backups_templates", defaultMessage: "Manage game servers, backups, templates, and schedules.", description: "Role editor dialog: example value shown inside the empty role description field, hinting what a role can cover" })}
               />
             </div>
 
-            <DutyPicker groups={groups} permissions={permissions} disabled={save.isPending}
+            <DutyPicker groups={groups} permissions={permissions} disabled={locked}
               onChange={keys => setSelectedPerms(new Set(keys))} />
-            {options.error&&<p role="alert">{options.error.message}</p>}
-            {targeted.map(k=><fieldset key={k} className="space-y-1"><legend className="font-mono text-xs">{k}</legend>
+            {withdrawn.map(key=><AccessCheckbox key={key} selected disabled={locked}
+              description={intl.formatMessage(accessMessages.selectionUnavailable)}
+              onChange={()=>setSelectedPerms(new Set(permissions.filter(k=>k!==key)))}>{key}</AccessCheckbox>)}
+            {options.error && <>
+              <ErrorBanner err={options.error}/>
+              <Button size="sm" variant="ghost" onPress={()=>void options.refetch()}>
+                {intl.formatMessage({ id: "web.components.ui.error_card.retry", defaultMessage: "Retry", description: "Error card: button that retries the failed request; keep it short" })}
+              </Button>
+            </>}
+            {targeted.map(k=><fieldset key={k} disabled={locked} className="space-y-1"><legend className="font-mono text-xs">{k}</legend>
               {legacySecurity&&k==="servers:security"&&!choices[k]?.length&&<p className="text-xs text-muted">{intl.formatMessage({id:"web.access.legacy_security_fields",defaultMessage:"Existing grant covers all security fields.",description:"A historical broad security permission retained by this role"})}</p>}
-              {Array.from(new Set([...(choices[k]??[]),...(options.data?.[k]??[]).map(v=>v.id)])).map(uid=>{
-                const item=options.data?.[k]?.find(v=>v.id===uid);
-                return <label key={uid} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={(choices[k]??[]).includes(uid)} onChange={ev=>setChoices({...choices,[k]:ev.target.checked?[...(choices[k]??[]),uid]:(choices[k]??[]).filter(v=>v!==uid)})}/>{[item?.namespace,item?.name,uid].filter(Boolean).join(" / ")}</label>;
+              {live && !live[k]?.length && !choices[k]?.length &&
+                <p className="text-sm text-muted">{intl.formatMessage(accessMessages.selectionUnavailable)}</p>}
+              {Array.from(new Set([...(choices[k]??[]),...(live?.[k]??[]).map(v=>v.id)])).map(uid=>{
+                const item=option(k,uid);
+                return <AccessCheckbox key={uid} selected={(choices[k]??[]).includes(uid)} disabled={locked || !live}
+                  description={item || !live ? undefined : intl.formatMessage(accessMessages.selectionUnavailable)}
+                  onChange={checked=>setChoices({...choices,[k]:checked?[...(choices[k]??[]),uid]:(choices[k]??[]).filter(v=>v!==uid)})}>
+                  {[item?.namespace,item?.name,uid].filter(Boolean).join(" / ")}
+                </AccessCheckbox>;
               })}</fieldset>)}
             </>}
           </ModalBody>
@@ -140,8 +189,8 @@ export function RoleEditorModal({
               size="sm"
               variant="primary"
               className="h-9 px-4"
-              isDisabled={submitDisabled || preview.isPending}
-              onPress={() => { if (needsPreview && !reviewed) { save.reset(); preview.mutate(proposal); } else { save.mutate(); } }}
+              isDisabled={!ready || locked}
+              onPress={() => { if (needsPreview && !reviewed) { save.reset(); preview.mutate(); } else { save.mutate(); } }}
             >
               {save.isPending
                 ? intl.formatMessage({ id: "web.components.ui.role_editor_modal.saving", defaultMessage: "Saving…", description: "Role editor modal: save button label while the role is being saved" })

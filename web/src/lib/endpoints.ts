@@ -292,6 +292,7 @@ export const Users = {
 };
 
 export interface RoleWrite {
+  issuancePreview?: string;
   selections?: Record<string,string[]>;
   name?: string;
   description?: string;
@@ -300,7 +301,7 @@ export interface RoleWrite {
 
 export const Roles = {
   list: () => api<Role[]>("/roles"),
-  catalog: () => api<{ groups: PermissionGroup[] }>("/roles/permissions"),
+  catalog: () => api<{ groups: PermissionGroup[]; grantableKeys: string[] }>("/roles/permissions"),
   create: (body: RoleWrite & { name: string }) =>
     api<Role>("/roles", { method: "POST", body }),
   update: (name: string, body: Omit<RoleWrite, "name">) =>

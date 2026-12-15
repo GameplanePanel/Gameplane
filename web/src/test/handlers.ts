@@ -691,13 +691,13 @@ export const handlers = [
         permissions: ["*"],
       },
       {
-        name: "operator",
+        name: "operator", transferable: true, editable: true, deletable: false,
         description: "Manage game servers, backups, templates, and schedules.",
         builtin: true,
         permissions: ["servers:read", "servers:write"],
       },
       {
-        name: "viewer",
+        name: "viewer", transferable: true, editable: true, deletable: false,
         description: "Read-only access across the control panel.",
         builtin: true,
         permissions: ["servers:read"],
@@ -706,6 +706,7 @@ export const handlers = [
   ),
   http.get("/roles/permissions", () =>
     HttpResponse.json({
+      grantableKeys: ["servers:read","servers:write","captures:manage","users:manage"],
       groups: [
         {
           resource: "servers",
@@ -1653,13 +1654,13 @@ export function buildScreenshotHandlers() {
           permissions: ["*"],
         },
         {
-          name: "operator",
+          name: "operator", transferable: true, editable: true, deletable: false,
           description: "Manage game servers, backups, templates, and schedules.",
           builtin: true,
           permissions: ["servers:inventory", "servers:create"],
         },
         {
-          name: "viewer",
+          name: "viewer", transferable: true, editable: true, deletable: false,
           description: "Read-only access across the control panel.",
           builtin: true,
           permissions: ["servers:read"],
@@ -1668,6 +1669,7 @@ export function buildScreenshotHandlers() {
     ),
     http.get("/roles/permissions", () =>
       HttpResponse.json({
+        grantableKeys: ["servers:inventory","servers:create","servers:read","servers:write","captures:manage","users:lookup","users:manage"],
         groups: [
           {
             resource: "servers",

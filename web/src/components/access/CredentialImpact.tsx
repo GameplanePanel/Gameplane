@@ -11,7 +11,7 @@ interface Contribution {
 export interface IssuanceEffect {
   duty: string;
   viewDuty: string;
-  scope: {cluster: string; registrationUid: string};
+  scope: {cluster: string; registrationUid: string; namespace?: string};
   before: Contribution;
   after: Contribution;
   lifetimeHours?: number;
@@ -21,14 +21,14 @@ export function CredentialImpact({effects}: {effects: IssuanceEffect[]}) {
   const intl = useOptionalIntl();
   return <section className="space-y-3">
     <h4 className="font-semibold">{intl.formatMessage({id:"web.access.credential_impact", defaultMessage:"Credential issuance by this role",description:"Before and after credential issuance rights provided by the edited role or assignment"})}</h4>
-    {effects.map(effect=><article className="space-y-1 border-t border-border pt-2 text-sm" key={effect.duty}>
+    {effects.map(effect=><article className="space-y-1 border-t border-border pt-2 text-sm" key={JSON.stringify([effect.scope.cluster,effect.scope.registrationUid,effect.duty])}>
       <strong>{effect.duty}</strong>
       <p className="font-mono text-xs">{[effect.scope.cluster,effect.scope.registrationUid].filter(Boolean).join(" / ")}</p>
       {(["before","after"] as const).map(phase=>{
         const grant=effect[phase];
-        const status=grant.selected ? grant.view ? "granted" : "missing" : "absent";
+        const status=grant.selected ? grant.view ? "granted" : "missing" : grant.view ? "view" : "absent";
         return <div key={phase}>
-          <p>{intl.formatMessage({id:"web.access.credential_grant",defaultMessage:"{phase} · {status, select, granted {Issuance and its required view are granted} missing {Issuance selected; requires {view}} other {Issuance unavailable from this role}}",description:"Credential impact from the current or proposed role and its matching view prerequisite"}, {phase:intl.formatMessage(m[phase]),status,view:effect.viewDuty})}</p>
+          <p>{intl.formatMessage({id:"web.access.credential_grant",defaultMessage:"{phase} · {status, select, granted {Issuance and its required view are granted} missing {Issuance selected; requires {view}} view {Required view {view} is granted. Another role can supply the issuance permission.} other {Issuance unavailable from this role}}",description:"Credential impact from the current or proposed role and its matching view prerequisite"}, {phase:intl.formatMessage(m[phase]),status,view:effect.viewDuty})}</p>
           {!!grant.selections?.length && <p className="font-mono text-xs">{[effect.duty,...grant.selections].join(" / ")}</p>}
           {!!grant.viewSelections?.length && <p className="font-mono text-xs">{[effect.viewDuty,...grant.viewSelections].join(" / ")}</p>}
           {grant.broad && effect.duty==="sftp:tokens:issue" && <p>{intl.formatMessage({id:"web.access.credential_historical_scope",defaultMessage:"The cluster management grant permits issuance on every registered cluster.",description:"Trust scope of the historical cluster:manage service-token permission"})}</p>}

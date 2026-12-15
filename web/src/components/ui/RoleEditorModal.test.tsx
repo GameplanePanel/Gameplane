@@ -155,14 +155,14 @@ describe("RoleEditorModal", () => {
   it("requires a current credential-impact preview when removing a local issuer", async () => {
     const user = userEvent.setup(), key="cluster:joinNode", uid="registered-local";
     const seen=vi.fn();
-    const grant={selected:true,view:true,selections:[uid],viewSelections:[uid]};
+    const grant={selected:true,view:false,selections:[uid]};
     server.use(
       http.get("/roles/permissions/options",()=>HttpResponse.json({[key]:[{id:uid,name:"Local"}]})),
       http.post("/roles/permissions/issuance-preview",async({request})=>{
         seen(await request.json());
         return HttpResponse.json({preview:"reviewed-policy",credentials:[
-          {duty:key,viewDuty:"cluster:registrations:read",scope:{cluster:"local",registrationUid:uid},before:grant,after:{selected:false,view:true},lifetimeHours:24},
-          {duty:"cluster:issueKubeconfig",viewDuty:"cluster:registrations:read",scope:{cluster:"local",registrationUid:uid},before:{selected:false,view:true},after:{selected:false,view:true},lifetimeHours:1},
+          {duty:key,viewDuty:"cluster:registrations:read",scope:{cluster:"local",registrationUid:uid},before:grant,after:{selected:false,view:false},lifetimeHours:24},
+          {duty:"cluster:issueKubeconfig",viewDuty:"cluster:registrations:read",scope:{cluster:"local",registrationUid:uid},before:{selected:false,view:false},after:{selected:false,view:false},lifetimeHours:1},
           {duty:"sftp:tokens:issue",viewDuty:"sftp:tokens:read",scope:{cluster:"local",registrationUid:uid},before:{selected:false,view:false},after:{selected:false,view:false}}
         ]});
       }),
@@ -174,7 +174,7 @@ describe("RoleEditorModal", () => {
     expect(screen.getByText(/1 hour/)).toBeInTheDocument();
     expect(screen.getByText(/until separately revoked/)).toBeInTheDocument();
     expect(screen.getAllByText(/local \/ registered-local/)).toHaveLength(3);
-    expect(screen.getByText(/Before.*Issuance and its required view are granted/)).toBeInTheDocument();
+    expect(screen.getByText(/Before.*requires cluster:registrations:read/)).toBeInTheDocument();
     expect(screen.getAllByText(/After.*Issuance unavailable/)).toHaveLength(3);
     expect(seen).toHaveBeenCalledWith(expect.objectContaining({name:"node-issuer",operation:"edit",permissions:[],selections:{}}));
     expect(Roles.update).not.toHaveBeenCalled();

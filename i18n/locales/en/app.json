@@ -2216,7 +2216,7 @@
     "description": "Open the protected Block editor"
   },
   "web.access.credential_grant": {
-    "defaultMessage": "{phase} · {status, select, granted {Issuance and its required view are granted} missing {Issuance selected; requires {view}} other {Issuance unavailable from this role}}",
+    "defaultMessage": "{phase} · {status, select, granted {Issuance and its required view are granted} missing {Issuance selected; requires {view}} view {Required view {view} is granted. Another role can supply the issuance permission.} other {Issuance unavailable from this role}}",
     "description": "Credential impact from the current or proposed role and its matching view prerequisite"
   },
   "web.access.credential_historical_scope": {
@@ -2302,6 +2302,662 @@
   "web.access.duties": {
     "defaultMessage": "Infrastructure permissions",
     "description": "Fleet duties within a workload scope"
+  },
+  "web.access.duty.group.audit": {
+    "defaultMessage": "Audit log",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.backups": {
+    "defaultMessage": "Backups",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.bindings": {
+    "defaultMessage": "Scope assignments",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.captures": {
+    "defaultMessage": "Network captures",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.cluster": {
+    "defaultMessage": "Cluster",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.config": {
+    "defaultMessage": "Global settings",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.destinations": {
+    "defaultMessage": "Backup destinations",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.module_sources": {
+    "defaultMessage": "Module sources",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.modules": {
+    "defaultMessage": "Modules",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.roles": {
+    "defaultMessage": "Roles",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.schedules": {
+    "defaultMessage": "Backup schedules",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.scope_roles": {
+    "defaultMessage": "Scoped roles",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.servers": {
+    "defaultMessage": "Game servers",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.sftp": {
+    "defaultMessage": "Cluster SFTP service",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.templates": {
+    "defaultMessage": "Game templates",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.themes": {
+    "defaultMessage": "Themes",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.user_sftp": {
+    "defaultMessage": "Account SFTP credentials",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.group.users": {
+    "defaultMessage": "Users",
+    "description": "Resource group in the role permission picker"
+  },
+  "web.access.duty.option.audit.read": {
+    "defaultMessage": "View the audit log",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.audit.scope.read": {
+    "defaultMessage": "View audit events in an authorized workload scope",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.backups.read": {
+    "defaultMessage": "View backups and restores",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.backups.restore": {
+    "defaultMessage": "Restore from a backup",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.backups.write": {
+    "defaultMessage": "Create and delete backups",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.bindings.assign": {
+    "defaultMessage": "Assign a scoped role",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.bindings.read": {
+    "defaultMessage": "View scope assignments",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.bindings.revoke": {
+    "defaultMessage": "Revoke a scoped role assignment",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.manage": {
+    "defaultMessage": "Enable, start, stop, download, and delete packet captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.node.delete": {
+    "defaultMessage": "Delete node captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.node.disable": {
+    "defaultMessage": "Disable node captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.node.download": {
+    "defaultMessage": "Download node captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.node.enable": {
+    "defaultMessage": "Enable node captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.node.read": {
+    "defaultMessage": "Read node captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.node.start": {
+    "defaultMessage": "Start node captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.node.stop": {
+    "defaultMessage": "Stop node captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.server.delete": {
+    "defaultMessage": "Delete server captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.server.disable": {
+    "defaultMessage": "Disable server captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.server.download": {
+    "defaultMessage": "Download server captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.server.enable": {
+    "defaultMessage": "Enable server captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.server.read": {
+    "defaultMessage": "Read server captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.server.start": {
+    "defaultMessage": "Start server captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.captures.server.stop": {
+    "defaultMessage": "Stop server captures",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.configure_gateway": {
+    "defaultMessage": "Configure a registered gateway",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.health.read": {
+    "defaultMessage": "View cluster status and version",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.issue_kubeconfig": {
+    "defaultMessage": "Issue a local read kubeconfig",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.join_node": {
+    "defaultMessage": "Issue a local node join command",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.manage": {
+    "defaultMessage": "Manage registrations, node joins, kubeconfigs and SFTP service tokens",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.nodes.read": {
+    "defaultMessage": "View cluster nodes",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.read": {
+    "defaultMessage": "View nodes, version, and storage",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.register": {
+    "defaultMessage": "Register a workload cluster",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.registrations.read": {
+    "defaultMessage": "View selected registrations",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.remove": {
+    "defaultMessage": "Remove a selected registration",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.replace_kubeconfig": {
+    "defaultMessage": "Replace a selected registration credential",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.storage.read": {
+    "defaultMessage": "View cluster storage",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.cluster.usage.read": {
+    "defaultMessage": "View aggregate capacity and usage",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.auth.read": {
+    "defaultMessage": "View redacted sign-in settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.general.manage": {
+    "defaultMessage": "Change general settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.general.read": {
+    "defaultMessage": "View general settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.i18n.manage": {
+    "defaultMessage": "Change language settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.i18n.read": {
+    "defaultMessage": "View language settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.manage": {
+    "defaultMessage": "Change global settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.mod_registries.manage": {
+    "defaultMessage": "Change mod registry settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.mod_registries.read": {
+    "defaultMessage": "View mod registry settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.mod_registries.remove_credential": {
+    "defaultMessage": "Remove a mod registry credential",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.mod_registries.replace_credential": {
+    "defaultMessage": "Replace a mod registry credential",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.notifications.manage": {
+    "defaultMessage": "Change notification settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.notifications.read": {
+    "defaultMessage": "View notification settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.notifications.remove_credential": {
+    "defaultMessage": "Remove a notification credential",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.notifications.replace_credential": {
+    "defaultMessage": "Replace a notification credential",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.notifications.test": {
+    "defaultMessage": "Send a test notification",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.read": {
+    "defaultMessage": "View global settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.telemetry.manage": {
+    "defaultMessage": "Change telemetry settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.config.telemetry.read": {
+    "defaultMessage": "View telemetry settings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.destinations.create": {
+    "defaultMessage": "Create a backup destination",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.destinations.delete": {
+    "defaultMessage": "Delete a backup destination",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.destinations.edit": {
+    "defaultMessage": "Edit a backup destination",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.destinations.manage": {
+    "defaultMessage": "Create, edit, and delete backup destinations",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.destinations.read": {
+    "defaultMessage": "View backup destinations",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.destinations.replace_credential": {
+    "defaultMessage": "Replace a backup destination credential",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.destinations.use": {
+    "defaultMessage": "Use a selected backup destination",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.module_sources.create": {
+    "defaultMessage": "Create a module source",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.module_sources.delete": {
+    "defaultMessage": "Delete a module source",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.module_sources.edit": {
+    "defaultMessage": "Edit a module source",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.module_sources.read": {
+    "defaultMessage": "View trusted module sources",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.module_sources.remove_upload": {
+    "defaultMessage": "Remove an uploaded module bundle",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.module_sources.upload": {
+    "defaultMessage": "Upload a module bundle",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.modules.author": {
+    "defaultMessage": "Author a module draft",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.modules.catalog.read": {
+    "defaultMessage": "Read the module catalog",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.modules.install": {
+    "defaultMessage": "Install a module",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.modules.installed.read": {
+    "defaultMessage": "View installed modules",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.modules.manage": {
+    "defaultMessage": "Install, upgrade, and uninstall modules and sources",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.modules.read": {
+    "defaultMessage": "View the module catalog and sources",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.modules.uninstall": {
+    "defaultMessage": "Uninstall a module",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.modules.upgrade": {
+    "defaultMessage": "Upgrade an installed module",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.roles.create": {
+    "defaultMessage": "Create ordinary panel roles",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.roles.delete": {
+    "defaultMessage": "Delete unused ordinary panel roles",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.roles.edit": {
+    "defaultMessage": "Edit ordinary panel roles",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.roles.manage": {
+    "defaultMessage": "Create, edit, and delete roles",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.roles.read": {
+    "defaultMessage": "View roles and the permission catalog",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.schedules.read": {
+    "defaultMessage": "View schedules",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.schedules.write": {
+    "defaultMessage": "Create, edit, and delete schedules",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.scope_roles.create": {
+    "defaultMessage": "Create a scoped role",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.scope_roles.delete": {
+    "defaultMessage": "Delete an unused scoped role",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.scope_roles.edit": {
+    "defaultMessage": "Edit a scoped role",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.scope_roles.read": {
+    "defaultMessage": "View scoped role definitions",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.security.root_overrides.disable": {
+    "defaultMessage": "Disable root overrides on the cluster",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.security.root_overrides.enable": {
+    "defaultMessage": "Enable root overrides on the cluster",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.security.root_overrides.read": {
+    "defaultMessage": "View the cluster root override policy",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.servers.console": {
+    "defaultMessage": "Use the live console (RCON / PTY)",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.servers.create": {
+    "defaultMessage": "Create a server from a permitted template",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.servers.inventory": {
+    "defaultMessage": "View server inventory",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.servers.read": {
+    "defaultMessage": "View servers, logs, players, and files",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.servers.security": {
+    "defaultMessage": "Set or change a server's security overrides (run-as user and group, filesystem group, volume ownership check)",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.servers.write": {
+    "defaultMessage": "Create, edit, and control servers (owner-only actions need the server's owner or an admin)",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.sftp.endpoint.edit": {
+    "defaultMessage": "Configure the SFTP endpoint",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.sftp.endpoint.read": {
+    "defaultMessage": "View the SFTP endpoint",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.sftp.tokens.issue": {
+    "defaultMessage": "Issue an SFTP service token",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.sftp.tokens.read": {
+    "defaultMessage": "View service-token metadata",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.sftp.tokens.revoke": {
+    "defaultMessage": "Revoke an SFTP service token",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.templates.admin": {
+    "defaultMessage": "Authorize template creation and changes to workload configuration",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.templates.create": {
+    "defaultMessage": "Create a template",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.templates.delete": {
+    "defaultMessage": "Delete a template",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.templates.edit": {
+    "defaultMessage": "Edit an existing template",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.templates.read": {
+    "defaultMessage": "View templates",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.templates.use": {
+    "defaultMessage": "Use a selected template",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.templates.write": {
+    "defaultMessage": "Create, edit, and delete templates",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.themes.manage": {
+    "defaultMessage": "Manage theme sources",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.user_sftp.read": {
+    "defaultMessage": "View another account's SFTP credential status",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.user_sftp.revoke_key": {
+    "defaultMessage": "Revoke an account's SFTP key",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.user_sftp.revoke_password": {
+    "defaultMessage": "Revoke an account's SFTP password",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.user_tokens.read": {
+    "defaultMessage": "View account token metadata",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.user_tokens.revoke": {
+    "defaultMessage": "Revoke one account token",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.assign_role": {
+    "defaultMessage": "Change an account's primary panel role",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.create": {
+    "defaultMessage": "Create an account with an initial password",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.delete": {
+    "defaultMessage": "Delete a visible account",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.disable": {
+    "defaultMessage": "Suspend a visible account",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.edit": {
+    "defaultMessage": "Update an account's contact details",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.enable": {
+    "defaultMessage": "Reactivate a visible account",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.invite": {
+    "defaultMessage": "Invite an account without a local password",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.list": {
+    "defaultMessage": "List account identities",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.lookup": {
+    "defaultMessage": "Select an account by exact username",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.manage": {
+    "defaultMessage": "Create, edit, and delete users and their role bindings",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.profile.read": {
+    "defaultMessage": "View an account's profile and suspension status",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.read": {
+    "defaultMessage": "View users",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.option.users.reset_password": {
+    "defaultMessage": "Reset a local account password",
+    "description": "Permission in the panel and workload role editors"
+  },
+  "web.access.duty.section.auth": {
+    "defaultMessage": "Sign-in",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.catalog": {
+    "defaultMessage": "Catalog",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.endpoint": {
+    "defaultMessage": "Endpoint",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.general": {
+    "defaultMessage": "General",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.health": {
+    "defaultMessage": "Health",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.i18n": {
+    "defaultMessage": "Language",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.installed": {
+    "defaultMessage": "Installed",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.mod_registries": {
+    "defaultMessage": "Mod registries",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.node": {
+    "defaultMessage": "Node",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.nodes": {
+    "defaultMessage": "Nodes",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.notifications": {
+    "defaultMessage": "Notifications",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.profile": {
+    "defaultMessage": "Profile",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.registrations": {
+    "defaultMessage": "Registrations",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.root_overrides": {
+    "defaultMessage": "Root overrides",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.scope": {
+    "defaultMessage": "Scope",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.server": {
+    "defaultMessage": "Server",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.storage": {
+    "defaultMessage": "Storage",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.telemetry": {
+    "defaultMessage": "Telemetry",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.tokens": {
+    "defaultMessage": "Tokens",
+    "description": "Subgroup in the role permission picker"
+  },
+  "web.access.duty.section.usage": {
+    "defaultMessage": "Usage",
+    "description": "Subgroup in the role permission picker"
   },
   "web.access.edit": {
     "defaultMessage": "Edit",
