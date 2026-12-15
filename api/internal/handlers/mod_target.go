@@ -64,13 +64,33 @@ func sameModState(original, current *unstructured.Unstructured) bool {
 	return firstErr == nil && lastErr == nil && reflect.DeepEqual(before, after)
 }
 
-// Only the independent ID-list routes may ignore the progress of an
-// asynchronous pack change. A pack edit or adoption depends on that state.
+// ID-list requests may overlap progress on an unchanged, explicitly selected
+// pack. A new applied-only state or a different target isn't that selection.
+// Pack edits and adoption always depend on the complete observed state.
 func (t *modTarget) sameState(original, current *unstructured.Unstructured) bool {
-	if t.idsOnly {
-		return sameModInputs(original, current)
+	if unchanged := sameModState(original, current); !t.idsOnly || unchanged {
+		return unchanged
 	}
-	return sameModState(original, current)
+	if !sameModInputs(original, current) || original.GetAnnotations()[modpackRemoveAnnotation] != "" {
+		return false
+	}
+	spec, ok, err := unstructured.NestedMap(original.Object, "spec", "modpack")
+	if err != nil || !ok || strAt(original, "spec", "modpack", "provider") == "" || strAt(original, "spec", "modpack", "project") == "" {
+		return false
+	}
+	status, found, err := unstructured.NestedMap(current.Object, "status", "modpack")
+	if err != nil || !found {
+		return false
+	}
+	if id, _, err := unstructured.NestedString(status, "requestId"); err != nil || id != "" && id != currentModpackRequestID(original) {
+		return false
+	}
+	if next, exists, err := unstructured.NestedMap(status, "target"); err != nil || exists && !samePack(spec, next, true) {
+		return false
+	}
+	applied, exists, err := unstructured.NestedMap(status, "applied")
+	previous, _, priorErr := unstructured.NestedMap(original.Object, "status", "modpack", "applied")
+	return err == nil && priorErr == nil && (reflect.DeepEqual(previous, applied) || samePack(spec, applied, exists))
 }
 
 func (t *modTarget) currentBinding(ctx context.Context) (access.Binding, bool) {

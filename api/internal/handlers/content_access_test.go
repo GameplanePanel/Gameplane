@@ -187,12 +187,15 @@ func TestPackCatalogDutyOnPreviewDirectAndFullSettings(t *testing.T) {
 // A transition after route admission, or between the GET and UPDATE, must
 // preserve the operator's progress and every independently authorized input.
 func TestScopedIDsDuringPackReconciliation(t *testing.T) {
-	for _, change := range []string{"read", "write", "conflict", "spec", "pin", "owner", "pack"} {
+	for _, change := range []string{"read", "write", "conflict", "spec", "pin", "owner", "pack", "applied", "different-applied", "different-target", "different-request", "no-selection"} {
 		t.Run(change, func(t *testing.T) {
 			rt, user, k, gs := contentTestPlacement(t)
 			client := k.Dynamic.(*dynamicfake.FakeDynamicClient)
 			res := kube.GVRs["servers"]
 			_ = unstructured.SetNestedMap(gs.Object, map[string]any{"provider": "modrinth", "project": "pack", "version": "v1"}, "spec", "modpack")
+			if change == "no-selection" {
+				unstructured.RemoveNestedField(gs.Object, "spec", "modpack")
+			}
 			if err := client.Tracker().Update(res, gs, gs.GetNamespace()); err != nil {
 				t.Fatal(err)
 			}
@@ -201,6 +204,18 @@ func TestScopedIDsDuringPackReconciliation(t *testing.T) {
 			switch change {
 			case "spec":
 				_ = unstructured.SetNestedField(live.Object, "other", "spec", "modpack", "project")
+			case "applied", "different-applied", "different-target":
+				selection, _, _ := unstructured.NestedMap(gs.Object, "spec", "modpack")
+				if change != "applied" {
+					selection["version"] = "other"
+				}
+				key := "applied"
+				if change == "different-target" {
+					key = "target"
+				}
+				_ = unstructured.SetNestedMap(live.Object, selection, "status", "modpack", key)
+			case "different-request":
+				_ = unstructured.SetNestedField(live.Object, "other", "status", "modpack", "requestId")
 			case "pin":
 				live.SetAnnotations(map[string]string{access.RecoveryDestinationUID: ""})
 			case "owner":
@@ -236,7 +251,7 @@ func TestScopedIDsDuringPackReconciliation(t *testing.T) {
 			switch change {
 			case "read":
 				method, want = "GET", 200
-			case "write":
+			case "write", "applied":
 				want, writes = 200, 1
 			case "conflict":
 				want, writes = 200, 2
