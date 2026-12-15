@@ -3056,7 +3056,14 @@ func gameContainerSecurityContextResolved(runAsUser, runAsGroup *int64) *corev1.
 // gs.Name and gs.UID. Referencing unowned Secrets or ConfigMaps (such as restic credentials,
 // auth provider secrets, or other servers' secrets/configmaps) is refused.
 func (r *GameServerReconciler) validateServerEnvSources(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
-	for _, ev := range gs.Spec.Env {
+	return r.validateEnvSources(ctx, gs, nil, gs.Spec.Env)
+}
+
+func (r *GameServerReconciler) validateEnvSources(ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, env []corev1.EnvVar) error {
+	if err := checkInputPurpose(gs, tmpl, env); err != nil {
+		return err
+	}
+	for _, ev := range env {
 		if ev.ValueFrom == nil {
 			continue
 		}
@@ -3097,12 +3104,7 @@ func (r *GameServerReconciler) validateTemplateEnvSources(
 	if ver != nil {
 		env = append(env, ver.Env...)
 	}
-	if err := checkInputPurpose(gs, tmpl, env); err != nil {
-		return err
-	}
-	probe := gs.DeepCopy()
-	probe.Spec.Env = env
-	if err := r.validateServerEnvSources(ctx, probe); err != nil {
+	if err := r.validateEnvSources(ctx, gs, tmpl, env); err != nil {
 		return fmt.Errorf("template %s env: %w", tmpl.Name, err)
 	}
 	return nil

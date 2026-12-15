@@ -201,6 +201,12 @@ func TestTemplateInputsCannotRepurposeServiceSecrets(t *testing.T) {
 			if err := r.validateTemplateEnvSources(t.Context(), gs, tmpl, ver); (err == nil) != (state == "app") {
 				t.Fatalf("env validation: %v", err)
 			}
+			tmpl.Spec.Env = nil
+			ver.Env = nil
+			gs.Spec.Env = []corev1.EnvVar{serverCredentialInput(sec.Name)}
+			if err := r.workloadCredentials(t.Context(), gs, tmpl, ver); (err == nil) != (state == "app") {
+				t.Fatalf("direct input validation: %v", err)
+			}
 		})
 	}
 }

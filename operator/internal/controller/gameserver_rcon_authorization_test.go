@@ -24,6 +24,7 @@ func TestExternalRCONNeedsSecretGrant(t *testing.T) {
 	}{
 		{name: "ownerless destination"},
 		{name: "different server", foreignOwner: true},
+		{name: "matching grant on another server's credential", uid: "server-uid", key: "password", foreignOwner: true},
 		{name: "previous server identity", uid: "old-uid", key: "password"},
 		{name: "different key", uid: "server-uid", key: "account"},
 	} {
@@ -47,6 +48,46 @@ func TestExternalRCONNeedsSecretGrant(t *testing.T) {
 			var sts appsv1.StatefulSet
 			if err := r.Get(t.Context(), client.ObjectKeyFromObject(gs), &sts); !apierrors.IsNotFound(err) {
 				t.Fatalf("unexpected StatefulSet lookup after refusal: %v", err)
+			}
+		})
+	}
+}
+
+func TestExternalRCONRechecksCredentialPurpose(t *testing.T) {
+	for _, mode := range []string{"shared", "generated", "foreign", "other-owned", "typed", "service", "alias", "basic"} {
+		t.Run(mode, func(t *testing.T) {
+			r, gs, _ := revisionFixture(t)
+			sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "console", Namespace: gs.Namespace, Annotations: map[string]string{"gameplane.local/rcon-server-" + string(gs.UID): "password"}}}
+			ref := *metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))
+			switch mode {
+			case "generated", "foreign":
+				sec.Name = rconSecretName(gs)
+				if mode == "foreign" {
+					ref.UID = "old"
+				}
+				sec.OwnerReferences = []metav1.OwnerReference{ref}
+			case "other-owned":
+				sec.OwnerReferences = []metav1.OwnerReference{ref}
+			case "typed":
+				sec.Type = corev1.SecretTypeServiceAccountToken
+			case "basic":
+				sec.Type = corev1.SecretTypeBasicAuth
+			case "service":
+				sec.Labels = map[string]string{"gameplane.local/auth-provider": "external"}
+			case "alias":
+				gs.Spec.Env = []corev1.EnvVar{serverCredentialInput(sec.Name)}
+			}
+			if err := r.Create(t.Context(), sec); err != nil {
+				t.Fatal(err)
+			}
+			want := mode == "shared" || mode == "generated" || mode == "basic"
+			err := r.reconcileExternalRCON(t.Context(), gs, resolvedRCON{external: true, secretName: sec.Name, secretKey: "password"})
+			if (want && err != nil) || (!want && !errors.Is(err, errExternalRCONNotGranted)) {
+				t.Fatalf("authorized=%t err=%v", want, err)
+			}
+			var current corev1.Secret
+			if err := r.Get(t.Context(), client.ObjectKeyFromObject(sec), &current); err != nil || current.ResourceVersion != sec.ResourceVersion {
+				t.Fatalf("reference mutated: %v", err)
 			}
 		})
 	}

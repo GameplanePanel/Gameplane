@@ -15,7 +15,7 @@ import (
 	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
-var errCredentialPurpose = errors.New("Secret is reserved for a different purpose")
+var errCredentialPurpose = errors.New("secret is reserved for a different purpose")
 
 func hostKeySecret() string {
 	return os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET")
@@ -116,7 +116,7 @@ func (r *GameServerReconciler) validatePortalCredentials(ctx context.Context, gs
 // An input refusal must still let an owned workload stop or park. Keep
 // these checks together with the external console grant in the stop path.
 func (r *GameServerReconciler) workloadCredentials(ctx context.Context, gs *gp.GameServer, tmpl *gp.GameTemplate, ver *gp.GameVersion) error {
-	if err := r.validateServerEnvSources(ctx, gs); err != nil {
+	if err := r.validateEnvSources(ctx, gs, tmpl, gs.Spec.Env); err != nil {
 		return err
 	}
 	if err := r.validateTemplateEnvSources(ctx, gs, tmpl, ver); err != nil {
