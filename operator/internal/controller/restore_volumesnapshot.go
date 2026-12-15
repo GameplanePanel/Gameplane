@@ -138,6 +138,15 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		return r.fail(ctx, rs, "authorized CSI source server was replaced")
 	}
 
+	if _, reviewed := rs.Annotations[accessSourceServerUID]; reviewed {
+		if rs.Annotations[accessSnapshotUID] == "" || rs.Annotations[accessBackupUID] == "" || !matchesAccessPin(rs.Annotations, accessBackupUID, src) {
+			return r.fail(ctx, rs, "authorized snapshot source changed")
+		}
+		if err := validateBackupSnapshotSource(ctx, r.apiReader(), rs.Namespace, rs.Status.SnapshotID, rs.Annotations); err != nil {
+			return r.failOrRequeue(ctx, rs, err)
+		}
+	}
+
 	created := &gameplanev1alpha1.GameServer{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      rs.Spec.ServerRef.Name,

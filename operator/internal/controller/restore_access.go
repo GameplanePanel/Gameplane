@@ -36,6 +36,12 @@ func prepareSnapshotCopy(rs *gp.Restore, created *gp.GameServer) error {
 	if created.Annotations == nil {
 		created.Annotations = make(map[string]string)
 	}
+	for _, key := range []string{accessSnapshotUID, accessBackupUID} {
+		if rs.Annotations[key] == "" {
+			return fmt.Errorf("missing snapshot approval: %w", errRefNotOwned)
+		}
+		created.Annotations[key] = rs.Annotations[key]
+	}
 	created.Annotations["gameplane.local/owner-id"] = raw
 	if name := rs.Annotations[accessCreatorName]; name != "" {
 		created.Annotations["gameplane.local/owner"] = name
@@ -84,6 +90,11 @@ func (r *RestoreReconciler) snapshotCopyRefs(ctx context.Context, restored *gp.G
 func (r *RestoreReconciler) checkSnapshotPlan(ctx context.Context, rs *gp.Restore, gs *gp.GameServer) error {
 	if _, reviewed := rs.Annotations[accessSourceServerUID]; !reviewed {
 		return nil
+	}
+	for _, key := range []string{accessSnapshotUID, accessBackupUID} {
+		if gs.Annotations[key] == "" || gs.Annotations[key] != rs.Annotations[key] {
+			return fmt.Errorf("snapshot approval changed: %w", errRefNotOwned)
+		}
 	}
 	uid, pinned := rs.Annotations[accessDestinationUID]
 	actual, present := gs.Annotations[accessDestinationUID]

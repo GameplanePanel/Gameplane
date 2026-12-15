@@ -340,7 +340,12 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		if user == nil || user.ID != actor || !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", src.Server.Target.UID) || !copySettingsVisible(ctx, src, src.Server.Object, true) {
 			return false
 		}
-		_, err := k.GetServer(ctx, ns, target)
+		uid, _, err := activeSnapshot(ctx, k, ns, strAt(backup, "status", "snapshotID"), backup)
+		if err != nil || strAt(backup, "status", "volumeSnapshotContentName") == "" {
+			return false
+		}
+		stampRecovery(obj, snapshotUIDAnnotation, uid)
+		_, err = k.GetServer(ctx, ns, target)
 		if !apierrors.IsNotFound(err) {
 			return false
 		}

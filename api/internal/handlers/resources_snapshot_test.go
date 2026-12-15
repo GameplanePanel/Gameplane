@@ -31,6 +31,7 @@ func snapshotSourceObjects() (*unstructured.Unstructured, *unstructured.Unstruct
 	backup := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1", "kind": "Backup",
 		"metadata": map[string]any{"namespace": "gameplane-games", "name": "world-backup", "uid": "backup-original"},
+		"spec":     map[string]any{"strategy": "volume-snapshot"},
 		"status":   map[string]any{"phase": "Succeeded", "snapshotID": "saved-world"},
 	}}
 	snapshot := &unstructured.Unstructured{Object: map[string]any{
@@ -167,6 +168,13 @@ func TestResources_SnapshotSourceRejectsUnfinishedOrAbortedCapture(t *testing.T)
 		}},
 		{"wrong snapshot", func(_, b *unstructured.Unstructured) {
 			b.Object["status"] = map[string]any{"phase": "Succeeded", "snapshotID": "another-capture"}
+		}},
+		{"wrong strategy", func(_, b *unstructured.Unstructured) {
+			b.Object["spec"] = map[string]any{"strategy": "restic-snapshot"}
+		}},
+		{"wrong bound content", func(s, b *unstructured.Unstructured) {
+			_ = unstructured.SetNestedField(b.Object, "original", "status", "volumeSnapshotContentName")
+			_ = unstructured.SetNestedField(s.Object, "other", "status", "boundVolumeSnapshotContentName")
 		}},
 		{"not ready", func(s, _ *unstructured.Unstructured) { s.Object["status"] = map[string]any{"readyToUse": false} }},
 		{"unknown readiness", func(s, _ *unstructured.Unstructured) { delete(s.Object, "status") }},

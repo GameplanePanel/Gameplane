@@ -94,61 +94,72 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 		unstructured.RemoveNestedField(desired.Object, "metadata", "annotations", snapshotUIDAnnotation)
 		return nil
 	}
+	uid, backup, err := activeSnapshot(ctx, k, namespace, name, nil)
+	if err != nil {
+		return err
+	}
+	// A direct selection requires the same source views and permissions as a
+	// new-server Restore. A caller must not be able to probe another workload.
+	if rt != nil {
+		src, allowed := storedRestoreSource(ctx, rt, user.ID, cluster, namespace, backup)
+		if !allowed || !recoveryAllowed(ctx, src, "restores.createNew", recoveryOp("POST", "/restores"), nil) {
+			return errSnapshotNotAvailable
+		}
+	}
+	stampRecovery(desired, snapshotUIDAnnotation, uid)
+	stampRecovery(desired, access.RecoveryBackupUID, string(backup.GetUID()))
+	return nil
+}
+
+var errSnapshotNotAvailable = errors.New("snapshot recovery is not permitted or the snapshot is unavailable")
+
+// Resolve both halves of a CSI capture. When /restores has already loaded
+// and authorized the Backup, the snapshot must belong to that exact object.
+// Never disclose whether a rejected name belongs to a different workload.
+func activeSnapshot(ctx context.Context, k *kube.Client, namespace, name string, backup *unstructured.Unstructured) (string, *unstructured.Unstructured, error) {
+	if len(validation.IsDNS1123Subdomain(name)) != 0 {
+		return "", nil, errSnapshotNotAvailable
+	}
 	snapshot, err := k.Dynamic.Resource(volumeSnapshotGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return errors.New("data source VolumeSnapshot does not exist in the selected namespace")
-		}
-		return fmt.Errorf("%w: read VolumeSnapshot: %w", errSnapshotSourceUnavailable, err)
+		return "", nil, snapshotReadError(err)
 	}
-	if snapshot.GetDeletionTimestamp() != nil || snapshot.GetNamespace() != namespace || snapshot.GetName() != name || snapshot.GetUID() == "" {
-		return errors.New("data source VolumeSnapshot is unavailable")
-	}
+	ready, _, _ := unstructured.NestedBool(snapshot.Object, "status", "readyToUse")
 	owner := metav1.GetControllerOf(snapshot)
-	if owner == nil || len(snapshot.GetOwnerReferences()) != 1 || owner.APIVersion != "gameplane.local/v1alpha1" || owner.Kind != "Backup" || owner.Name == "" || owner.UID == "" {
-		return errors.New("data source VolumeSnapshot must be controlled by a Backup in the same namespace")
+	if snapshot.GetDeletionTimestamp() != nil || snapshot.GetNamespace() != namespace || snapshot.GetName() != name || snapshot.GetUID() == "" ||
+		!ready || snapshot.GetAnnotations()["backup.gameplane.local/snapshot-aborted"] == "true" ||
+		owner == nil || len(snapshot.GetOwnerReferences()) != 1 || owner.APIVersion != "gameplane.local/v1alpha1" ||
+		owner.Kind != "Backup" || len(validation.IsDNS1123Subdomain(owner.Name)) != 0 || owner.UID == "" {
+		return "", nil, errSnapshotNotAvailable
 	}
-	backup, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(namespace).Get(ctx, owner.Name, metav1.GetOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return errors.New("data source VolumeSnapshot has no live Backup owner in the selected namespace")
+	if backup == nil {
+		backup, err = k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(namespace).Get(ctx, owner.Name, metav1.GetOptions{})
+		if err != nil {
+			return "", nil, snapshotReadError(err)
 		}
-		return fmt.Errorf("%w: read Backup: %w", errSnapshotSourceUnavailable, err)
 	}
-	if backup.GetUID() != owner.UID || backup.GetNamespace() != namespace || backup.GetName() != owner.Name || !currentBackupInputs(ctx, k, backup) {
-		return errors.New("data source VolumeSnapshot does not belong to the current Backup UID")
+	if backup.GetUID() != owner.UID || backup.GetNamespace() != namespace || backup.GetName() != owner.Name ||
+		strAt(backup, "spec", "strategy") != "volume-snapshot" || !currentBackupInputs(ctx, k, backup) ||
+		strAt(backup, "status", "phase") != backupPhaseSucceeded || strAt(backup, "status", "snapshotID") != name {
+		return "", nil, errSnapshotNotAvailable
+	}
+	if content := strAt(backup, "status", "volumeSnapshotContentName"); content != "" && content != strAt(snapshot, "status", "boundVolumeSnapshotContentName") {
+		return "", nil, errSnapshotNotAvailable
 	}
 	if raw, present := backup.GetAnnotations()["backup.gameplane.local/snapshot-identity"]; present {
 		var identity struct {
 			UID string `json:"uid"`
 		}
 		if json.Unmarshal([]byte(raw), &identity) != nil || identity.UID != string(snapshot.GetUID()) {
-			return errors.New("data source VolumeSnapshot identity changed")
+			return "", nil, errSnapshotNotAvailable
 		}
 	}
-	// Supplying a snapshot directly on a server must honor the same source
-	// UID, views and Blocks as recovering a new server through /restores.
-	if rt != nil {
-		source, allowed := storedRestoreSource(ctx, rt, user.ID, cluster, namespace, backup)
-		if !allowed || strAt(backup, "spec", "strategy") != "volume-snapshot" ||
-			!recoveryAllowed(ctx, source, "restores.createNew", recoveryOp("POST", "/restores"), nil) {
-			return errors.New("snapshot recovery is not permitted on the source server")
-		}
+	return string(snapshot.GetUID()), backup, nil
+}
+
+func snapshotReadError(err error) error {
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) {
+		return errSnapshotNotAvailable
 	}
-	// A failed or cancelled CSI capture may remain while the storage driver
-	// reclaims it. Late readyToUse must not turn that capture into a restore
-	// source after the original game has resumed saving.
-	const aborted = "backup.gameplane.local/snapshot-aborted"
-	if snapshot.GetAnnotations()[aborted] == "true" {
-		return errors.New("data source VolumeSnapshot capture was aborted")
-	}
-	phase, _, _ := unstructured.NestedString(backup.Object, "status", "phase")
-	snapshotID, _, _ := unstructured.NestedString(backup.Object, "status", "snapshotID")
-	ready, _, _ := unstructured.NestedBool(snapshot.Object, "status", "readyToUse")
-	if phase != "Succeeded" || snapshotID != snapshot.GetName() || !ready {
-		return errors.New("data source VolumeSnapshot must be a completed, ready Backup capture")
-	}
-	stampRecovery(desired, snapshotUIDAnnotation, string(snapshot.GetUID()))
-	stampRecovery(desired, access.RecoveryBackupUID, string(backup.GetUID()))
-	return nil
+	return fmt.Errorf("%w: %w", errSnapshotSourceUnavailable, err)
 }

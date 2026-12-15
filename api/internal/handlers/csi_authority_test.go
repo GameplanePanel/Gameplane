@@ -29,6 +29,7 @@ func checkScopedCSIRecovery(t *testing.T, store *db.Store, k *kube.Client, user 
 	if err := unstructured.SetNestedField(backup.Object, source.GetName(), "spec", "serverRef", "name"); err != nil {
 		t.Fatal(err)
 	}
+	snapshot := seedAdmissionSnapshot(t, k, backup)
 	if _, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Create(ctx, backup, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func checkScopedCSIRecovery(t *testing.T, store *db.Store, k *kube.Client, user 
 			t.Fatal(err)
 		}
 		pins := created.GetAnnotations()
-		if pins[access.RecoverySourceUID] != string(source.GetUID()) || pins[access.RecoveryBackupUID] != string(backup.GetUID()) || pins["gameplane.local/access-source-generation"] != "4" || pins["gameplane.local/access-template-uid"] != "selected-uid" || pins["gameplane.local/access-template-generation"] != "7" {
+		if pins[snapshotUIDAnnotation] != string(snapshot.GetUID()) || pins[access.RecoverySourceUID] != string(source.GetUID()) || pins[access.RecoveryBackupUID] != string(backup.GetUID()) || pins["gameplane.local/access-source-generation"] != "4" || pins["gameplane.local/access-template-uid"] != "selected-uid" || pins["gameplane.local/access-template-generation"] != "7" {
 			t.Fatalf("CSI pins: %v", pins)
 		}
 		if value, present := pins["gameplane.local/access-template-revision"]; !present || value != "" {
@@ -89,6 +90,15 @@ func checkScopedCSIRecovery(t *testing.T, store *db.Store, k *kube.Client, user 
 		again := propose(source.GetName()+"-recover-again", source.GetName()+"-new-again")
 		preview(again, "restores.createNew", access.Permitted)
 		post("/restores", again, http.StatusCreated)
+		// The reviewed Backup still exists. A replacement CSI object must not
+		// acquire the permission granted to its predecessor, even with identical labels.
+		snapshot.SetUID("other-snapshot")
+		if _, err := k.Dynamic.Resource(volumeSnapshotGVR).Namespace(ns).Update(ctx, snapshot, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		replaced := propose(source.GetName()+"-replaced", source.GetName()+"-after-replacement")
+		preview(replaced, "restores.createNew", access.Unavailable)
+		post("/restores", replaced, http.StatusForbidden)
 		if _, err := servers.Update(ctx, source, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}

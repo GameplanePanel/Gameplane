@@ -19,6 +19,35 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+// Register a bound snapshot whose controller is the exact approved Backup.
+func seedAdmissionSnapshot(t *testing.T, k *kube.Client, backup *unstructured.Unstructured) *unstructured.Unstructured {
+	t.Helper()
+	snapshot, _ := snapshotSourceObjects()
+	snapshot.SetNamespace(backup.GetNamespace())
+	snapshot.SetName(backup.GetName() + "-capture")
+	snapshot.SetUID(backup.GetUID() + "-snapshot")
+	owners := snapshot.GetOwnerReferences()
+	owners[0].Name, owners[0].UID = backup.GetName(), backup.GetUID()
+	snapshot.SetOwnerReferences(owners)
+	const content = "bound-content"
+	if err := unstructured.SetNestedField(snapshot.Object, content, "status", "boundVolumeSnapshotContentName"); err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedField(backup.Object, content, "status", "volumeSnapshotContentName"); err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedField(backup.Object, snapshot.GetName(), "status", "snapshotID"); err != nil {
+		t.Fatal(err)
+	}
+	ann := backup.GetAnnotations()
+	ann["backup.gameplane.local/snapshot-identity"] = `{"uid":"` + string(snapshot.GetUID()) + `"}`
+	backup.SetAnnotations(ann)
+	if _, err := k.Dynamic.Resource(volumeSnapshotGVR).Namespace(snapshot.GetNamespace()).Create(t.Context(), snapshot, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
 func admissionBackup(t *testing.T, k *kube.Client, gs *unstructured.Unstructured, strategy string) *unstructured.Unstructured {
 	t.Helper()
 	backup := newBackupFixture("saved", "Succeeded", strategy)
@@ -27,6 +56,9 @@ func admissionBackup(t *testing.T, k *kube.Client, gs *unstructured.Unstructured
 	backup.SetAnnotations(map[string]string{access.RecoveryServerUID: string(gs.GetUID())})
 	if err := unstructured.SetNestedField(backup.Object, gs.GetName(), "spec", "serverRef", "name"); err != nil {
 		t.Fatal(err)
+	}
+	if strategy == "volume-snapshot" {
+		seedAdmissionSnapshot(t, k, backup)
 	}
 	if _, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(gs.GetNamespace()).Create(t.Context(), backup, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -107,7 +139,7 @@ func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 				t.Fatal(err)
 			}
 			ann := saved.GetAnnotations()
-			if ann[access.RecoveryDestinationUID] != "uid-approved" || ann["gameplane.local/access-creator-id"] != strconv.FormatInt(user.ID, 10) || ann["gameplane.local/access-creator-name"] != user.Username || ann[ownerIDAnnotation] != "" {
+			if ann[snapshotUIDAnnotation] != string(backup.GetUID())+"-snapshot" || ann[access.RecoveryDestinationUID] != "uid-approved" || ann["gameplane.local/access-creator-id"] != strconv.FormatInt(user.ID, 10) || ann["gameplane.local/access-creator-name"] != user.Username || ann[ownerIDAnnotation] != "" {
 				t.Fatalf("unexpected restore pins %v", ann)
 			}
 			saved.SetUID("restore-id")

@@ -928,11 +928,7 @@ func (r *GameServerReconciler) reconcilePVC(
 			// size is >= the snapshot's restoreSize by construction (the
 			// snapshot came from a PVC of that size).
 			if gs.Spec.Storage != nil && gs.Spec.Storage.DataSource != nil {
-				reader := r.APIReader
-				if reader == nil {
-					reader = r.Client
-				}
-				if err := validateBackupSnapshotSource(ctx, reader, gs.Namespace, gs.Spec.Storage.DataSource.Name); err != nil {
+				if err := validateBackupSnapshotSource(ctx, r.wipeReader(), gs.Namespace, gs.Spec.Storage.DataSource.Name, gs.Annotations); err != nil {
 					return err
 				}
 				apiGroup := "snapshot.storage.k8s.io"

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	snapshotv1 "github.com/kubernetes-csi/external-snapshotter/client/v8/apis/volumesnapshot/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,10 +17,13 @@ import (
 )
 
 func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
-	for _, state := range []string{"valid", "no policy", "missing approval", "changed destination", "repository as environment", "extra approval", "invalid source", "missing creator", "invalid creator"} {
+	for _, state := range []string{"valid", "no policy", "missing approval", "changed destination", "repository as environment", "extra approval", "invalid source", "missing snapshot UID", "replaced snapshot", "changed backup", "missing creator", "invalid creator"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
 			scheme := scrapeScheme(t)
+			if err := snapshotv1.AddToScheme(scheme); err != nil {
+				t.Fatal(err)
+			}
 			gs := inlineServer()
 			gs.Annotations[accessDestinationUID] = "old-source-pin"
 			gs.Annotations["gameplane.local/owner-id"] = "889"
@@ -36,9 +40,14 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 				Spec:       gp.BackupSpec{ServerRef: gp.LocalObjectRef{Name: gs.Name}, Strategy: "volume-snapshot"},
 				Status:     gp.BackupStatus{Phase: gp.BackupPhaseSucceeded, SnapshotID: "snapshot", VolumeSnapshotContentName: "content"},
 			}
+			snapshot := &snapshotv1.VolumeSnapshot{
+				ObjectMeta: metav1.ObjectMeta{Name: "snapshot", Namespace: provNS, UID: "snapshot-uid",
+					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(backup, gp.GroupVersion.WithKind("Backup"))}},
+				Status: &snapshotv1.VolumeSnapshotStatus{ReadyToUse: ptrTo(true), BoundVolumeSnapshotContentName: ptrTo("content")},
+			}
 			rs := &gp.Restore{
 				ObjectMeta: metav1.ObjectMeta{Name: "new-restore", Namespace: provNS, UID: "restore-id", Annotations: map[string]string{
-					accessBackupUID: "backup-uid", accessSourceServerUID: string(gs.UID), accessSourceGeneration: "3", accessTemplateRevision: "",
+					accessSnapshotUID: "snapshot-uid", accessBackupUID: "backup-uid", accessSourceServerUID: string(gs.UID), accessSourceGeneration: "3", accessTemplateRevision: "",
 					accessTemplateUID: "tmpl-uid", accessTemplateGeneration: "2", accessDestinationUID: "dest-uid",
 					accessCreatorID: "145", accessCreatorName: "restorer",
 				}},
@@ -46,6 +55,12 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 				Status: gp.RestoreStatus{SnapshotID: "snapshot", Phase: gp.RestorePhaseRunning},
 			}
 			switch state {
+			case "missing snapshot UID":
+				delete(rs.Annotations, accessSnapshotUID)
+			case "replaced snapshot":
+				snapshot.UID = "new"
+			case "changed backup":
+				rs.Annotations[accessBackupUID] = "old"
 			case "missing creator":
 				delete(rs.Annotations, accessCreatorID)
 			case "invalid creator":
@@ -67,7 +82,7 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 					LocalObjectReference: corev1.LocalObjectReference{Name: secret.Name}, Key: "password",
 				}}}}
 			}
-			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(gs, tmpl, backup, rs, secret).WithStatusSubresource(rs, gs, backup).
+			cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(gs, tmpl, backup, rs, secret, snapshot).WithStatusSubresource(rs, gs, backup).
 				WithInterceptorFuncs(interceptor.Funcs{Create: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 					if server, ok := obj.(*gp.GameServer); ok {
 						server.UID = "fresh-server-uid"
@@ -97,6 +112,9 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 				got.Annotations["gameplane.local/collaborators"] != "" || got.Annotations[accessSourceServerUID] != "" ||
 				got.Annotations[accessCreatorID] != "" || got.Annotations[accessCreatorName] != "" {
 				t.Fatalf("snapshot ownership did not start with its creator: %+v", got.Annotations)
+			}
+			if got.Annotations[accessSnapshotUID] != string(snapshot.UID) || got.Annotations[accessBackupUID] != string(backup.UID) {
+				t.Fatalf("restored server lost snapshot identity: %v", got.Annotations)
 			}
 			if capture == nil || capture.Enabled || capture.NodeDiagnostic || capture.RetentionSeconds == nil || *capture.RetentionSeconds != ttl {
 				t.Fatalf("incorrect capture settings: %+v", capture)
@@ -161,7 +179,8 @@ func TestSnapshotPlanTiedToRestoredReferences(t *testing.T) {
 		LocalObjectReference: corev1.LocalObjectReference{Name: dst}, Key: "token",
 	}}}}
 	r := &RestoreReconciler{}
-	rs := &gp.Restore{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{accessSourceServerUID: "source"}}}
+	rs := &gp.Restore{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{accessSourceServerUID: "source", accessBackupUID: "backup", accessSnapshotUID: "snapshot"}}}
+	target.Annotations = map[string]string{accessSnapshotUID: "snapshot", accessBackupUID: "backup"}
 	for _, plan := range []string{"", "{", "null", "[]", `[{"kind":"ConfigMap","origName":"game-env","copyName":"` + dst + `"}]`,
 		`[{"kind":"Secret","origName":"foreign","copyName":"` + dst + `"}]`,
 		`[{"kind":"Secret","origName":"game-env","copyName":"other"}]`} {
@@ -174,6 +193,11 @@ func TestSnapshotPlanTiedToRestoredReferences(t *testing.T) {
 	if err := r.checkSnapshotPlan(ctx, rs, target); err != nil {
 		t.Fatal(err)
 	}
+	target.Annotations[accessSnapshotUID] = "changed"
+	if err := r.checkSnapshotPlan(ctx, rs, target); !errors.Is(err, errRefNotOwned) {
+		t.Fatalf("accepted changed snapshot: %v", err)
+	}
+	target.Annotations[accessSnapshotUID] = "snapshot"
 	rs.Annotations[accessDestinationUID] = "added"
 	if err := r.checkSnapshotPlan(ctx, rs, target); !errors.Is(err, errRefNotOwned) {
 		t.Fatalf("unexpected added destination: %v", err)
