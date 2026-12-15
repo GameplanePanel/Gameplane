@@ -325,19 +325,26 @@ export const Auth = {
   locale: () => api<{ defaultLanguage: string }>("/auth/locale"),
 };
 
+// Deleting a saved credential explicitly and cleaning up a detached one
+// are different operations. Only the latter carries the config PUT's tag.
+function deleteCredential(path: string, cleanupVersion?: string) {
+  if (cleanupVersion === undefined) return api<void>(path, { method: "DELETE" });
+  return api<void>(path + "?unreferenced=true", {
+    method: "DELETE", headers: { "If-Match": cleanupVersion },
+  });
+}
+
 // Managed clientSecret Secrets behind dashboard-added identity providers
 // (Admin Settings → Authentication). Mirrors the notification-sink
 // secret flow: PUT the value, reference the returned name as configRef.
 export const AuthProviders = {
-  putSecret: (name: string, body: { clientSecret: string }) =>
+  putSecret: (name: string, body: { clientSecret: string }, createOnly = false) =>
     api<{ name: string; keys: string[] }>(
       `/admin/auth/providers/${encodeURIComponent(name)}/secret`,
-      { method: "PUT", body },
+      { method: "PUT", body, headers: createOnly ? { "If-None-Match": "*" } : undefined },
     ),
-  deleteSecret: (name: string) =>
-    api<void>(`/admin/auth/providers/${encodeURIComponent(name)}/secret`, {
-      method: "DELETE",
-    }),
+  deleteSecret: (name: string, cleanupVersion: string) =>
+    deleteCredential(`/admin/auth/providers/${encodeURIComponent(name)}/secret`, cleanupVersion),
 };
 
 export interface AuditExportFilter {
@@ -399,17 +406,15 @@ export const Notifications = {
   // Writes the sink's credential Secret (API-managed, labelled); returns
   // the Secret name to use as the sink's configRef. Values are never
   // echoed back.
-  putSecret: (name: string, body: SinkSecretBody) =>
+  putSecret: (name: string, body: SinkSecretBody, createOnly = false) =>
     api<{ name: string; keys: string[] }>(
       `/admin/notifications/sinks/${encodeURIComponent(name)}/secret`,
-      { method: "PUT", body },
+      { method: "PUT", body, headers: createOnly ? { "If-None-Match": "*" } : undefined },
     ),
   // Best-effort removal of the API-managed Secret; user-created Secrets
   // are refused server-side.
-  deleteSecret: (name: string) =>
-    api<void>(`/admin/notifications/sinks/${encodeURIComponent(name)}/secret`, {
-      method: "DELETE",
-    }),
+  deleteSecret: (name: string, cleanupVersion?: string) =>
+    deleteCredential(`/admin/notifications/sinks/${encodeURIComponent(name)}/secret`, cleanupVersion),
 };
 
 // Managed apiKey Secrets behind keyed mod-registry providers (curseforge,
@@ -423,10 +428,8 @@ export const ModRegistries = {
       `/admin/registries/${encodeURIComponent(provider)}/secret`,
       { method: "PUT", body: { apiKey } },
     ),
-  deleteSecret: (provider: KeyedRegistryProvider) =>
-    api<void>(`/admin/registries/${encodeURIComponent(provider)}/secret`, {
-      method: "DELETE",
-    }),
+  deleteSecret: (provider: KeyedRegistryProvider, cleanupVersion?: string) =>
+    deleteCredential(`/admin/registries/${encodeURIComponent(provider)}/secret`, cleanupVersion),
   // Whether game servers may use the managed CurseForge key (409
   // server.registry.share_needs_managed_key when no managed key is stored).
   getShare: () => api<CurseForgeShare>("/admin/registries/curseforge/share"),

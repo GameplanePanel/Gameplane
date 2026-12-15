@@ -119,6 +119,32 @@ export function canOpenUsers(me: User | undefined) {
     ["roles:manage", "roles:create", "roles:edit", "roles:delete"].some((key) => can(me, key)));
 }
 
+const configSections = ["general", "auth", "notifications", "telemetry", "i18n", "modRegistries"] as const;
+type ConfigSection = typeof configSections[number];
+
+/** Keep direct links and section actions aligned with rbac.SectionAllowed. */
+export function canUseConfigSection(
+  me: User | undefined,
+  section: ConfigSection,
+  effect: "read" | "manage" | "test" | "replaceCredential" | "removeCredential" = "read",
+) {
+  if (!can(me, "config:read") && !can(me, `config:${section}:read`)) return false;
+  if (effect === "read") return true;
+  if (section === "auth") return can(me, "*");
+  return can(me, "config:manage") || can(me, `config:${section}:${effect}`);
+}
+
+export function canOpenAdminSettings(me: User | undefined) {
+  return configSections.some((section) => canUseConfigSection(me, section));
+}
+
+export function adminSettingsNav(me: User | undefined) {
+  return {
+    showAdminSections: can(me, "config:read") && can(me, "config:manage"),
+    showDnsZones: can(me, "*"),
+  };
+}
+
 /** Older registries omit accessScopes. Use the caller's declared scopes in
  * that case, including grants attached to the wildcard cluster. */
 export function readableAccessScopes(me: User | undefined, cluster: string, registryScopes?: string[]) {

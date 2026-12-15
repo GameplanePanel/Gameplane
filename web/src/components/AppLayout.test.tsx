@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
-import { renderWithQuery } from "@/test/render";
+import { makeClient, renderWithQuery } from "@/test/render";
 import { makeServer, makeUser } from "@/test/factories";
 import { setCurrentCluster } from "@/lib/cluster";
 import {
@@ -65,6 +65,39 @@ async function sidebarRoot() {
 }
 
 describe("AppLayout", () => {
+  it.each([
+    [403, 1],
+    [503, 3],
+  ])("limits failed identity reads to the expected attempts after HTTP %i, then retries without flashing an error", async (status, attempts) => {
+    const client = makeClient();
+    client.setQueryDefaults(["me"], { retryDelay: 0 });
+    const calls = vi.fn();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    server.use(http.get("/users/me", async () => {
+      calls();
+      if (calls.mock.calls.length <= attempts) return new HttpResponse(null, { status });
+      await pending;
+      return HttpResponse.json(makeUser());
+    }));
+    const view = renderWithQuery(<AppLayout />, { client });
+    try {
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      expect(calls).toHaveBeenCalledTimes(attempts);
+      expect(screen.queryByTestId("outlet")).toBeNull();
+      await userEvent.click(retry);
+      await waitFor(() => expect(calls).toHaveBeenCalledTimes(attempts + 1));
+      expect(await screen.findByLabelText("Loading")).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByText("Can't reach the control plane")).toBeNull();
+      release();
+      await screen.findByTestId("outlet");
+    } finally {
+      release();
+      view.unmount();
+      client.clear();
+    }
+  });
+
   it("shows only a generic upgrade notice and dismisses it locally for the affected person", async () => {
     const member = makeUser({id:802,role:"viewer",accessResetNotice:true});
     const writes = vi.fn();

@@ -39,15 +39,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-interface FetchInit {
-  method?: string;
-  body?: BodyInit;
-}
-
-function last(): { url: string; init: FetchInit } {
+function last(): { url: string; init: RequestInit } {
   const c = fetchMock.mock.calls.at(-1);
   expect(c).toBeDefined();
-  return { url: c![0] as string, init: (c![1] ?? {}) as FetchInit };
+  return { url: c![0] as string, init: (c![1] ?? {}) as RequestInit };
 }
 
 // Asserts the most recent fetch hit `url` with `method` (GET when omitted).
@@ -439,9 +434,10 @@ describe("AuthProviders and Notifications secrets", () => {
     expect(last().init.method).toBe("PUT");
   });
 
-  it("AuthProviders.deleteSecret encodes provider name", async () => {
-    await AuthProviders.deleteSecret("oidc@example");
-    expect(last().url).toContain("/admin/auth/providers/oidc%40example/secret");
+  it("AuthProviders.deleteSecret encodes the provider and sends a conditional cleanup", async () => {
+    await AuthProviders.deleteSecret("oidc@example", '"version-1"');
+    expect(last().url).toContain("/admin/auth/providers/oidc%40example/secret?unreferenced=true");
+    expect(new Headers(last().init.headers).get("If-Match")).toBe('"version-1"');
     expect(last().init.method).toBe("DELETE");
   });
 
@@ -453,7 +449,8 @@ describe("AuthProviders and Notifications secrets", () => {
 
   it("Notifications.deleteSecret encodes sink name", async () => {
     await Notifications.deleteSecret("discord-alerts");
-    expect(last().url).toContain("/admin/notifications/sinks/discord-alerts/secret");
+    expect(last().url).toBe("/admin/notifications/sinks/discord-alerts/secret");
+    expect(new Headers(last().init.headers).has("If-Match")).toBe(false);
     expect(last().init.method).toBe("DELETE");
   });
 

@@ -735,6 +735,10 @@
     "defaultMessage": "The schedule is a valid cron expression.",
     "description": "ScheduleValid condition for a good schedule."
   },
+  "condition.schedulevalid.destinationunavailable": {
+    "defaultMessage": "The approved backup destination is missing, has changed or is incomplete.",
+    "description": "BackupSchedule condition when the approved repository is no longer usable."
+  },
   "condition.schedulevalid.targetreplaced": {
     "defaultMessage": "The server authorized for this schedule is no longer present.",
     "description": "A schedule cannot target another server created under the same name."
@@ -9883,6 +9887,10 @@
     "defaultMessage": "Could not refresh configuration. Retry the refresh before saving.",
     "description": "Admin settings: error shown when the config could not be re-fetched before a save"
   },
+  "web.routes.admin_settings.credential_cleanup_failed": {
+    "defaultMessage": "Settings were saved, but a credential could not be removed. Ask an administrator to check the stored credentials.",
+    "description": "A configuration change succeeded, but it was unsafe or impossible to delete an unreferenced credential."
+  },
   "web.routes.admin_settings.data_handling_statement": {
     "defaultMessage": "Data-handling statement",
     "description": "Admin settings: link to the telemetry data-handling statement, which opens in a new tab; keep it short"
@@ -10291,6 +10299,10 @@
     "defaultMessage": "Provider kind",
     "description": "Admin settings: accessible name of the provider kind dropdown; its options are generic OIDC, Google and GitHub"
   },
+  "web.routes.admin_settings.provider_rotation": {
+    "defaultMessage": "Keep one provider enabled. For a new issuer or client, choose a new name. Verify sign-in before removing the old provider.",
+    "description": "Safe OIDC rotation requires a new provider name and a separate managed credential."
+  },
   "web.routes.admin_settings.provider_secret_suffix": {
     "defaultMessage": "· {ref}",
     "description": "Admin settings: Secret reference shown after the provider type when no issuer is set; {ref} is the Secret name"
@@ -10430,6 +10442,10 @@
   "web.routes.admin_settings.scopes_optional": {
     "defaultMessage": "Scopes (optional)",
     "description": "Admin settings: label of the optional field for extra OAuth scopes"
+  },
+  "web.routes.admin_settings.secret_name_conflict": {
+    "defaultMessage": "The new credential could not be linked safely. Choose a different name.",
+    "description": "Adding a provider or notification sink would reuse a stored credential or the server returned a different reference."
   },
   "web.routes.admin_settings.send_basic_usage_metrics": {
     "defaultMessage": "Send basic usage metrics",

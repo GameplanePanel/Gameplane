@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { APIError } from "@/lib/api";
 import { Clusters, Auth } from "@/lib/endpoints";
-import { useMe, can, canOpenUsers } from "@/lib/auth";
+import { useMe, can, canOpenAdminSettings, canOpenUsers, canUseConfigSection } from "@/lib/auth";
 import { useInstallation } from "@/lib/useInstallation";
 import type { User } from "@/types";
 import { useEffect, useState } from "react";
@@ -194,7 +194,7 @@ export function AppLayout() {
   // on logout. The stored stylesheet itself is never deleted.
   useEffect(() => () => unmountCustomCssOverlay(), []);
 
-  if (showSkeleton || (error instanceof APIError && error.status === 401)) return <AppLoadingSkeleton />;
+  if (isLoading || showSkeleton || (error instanceof APIError && error.status === 401)) return <AppLoadingSkeleton />;
   if (!me || (error instanceof APIError && error.status === 403))
     return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
 
@@ -242,7 +242,7 @@ export function AppLayout() {
         ...(can(me, "*")
           ? [{ to: "/admin/logs", label: intl.formatMessage({ id: "web.components.app_layout.system_logs", defaultMessage: "System logs", description: "Sidebar: navigation link to system logs" }), icon: Terminal }]
           : []),
-        ...(["config:manage","config:read","config:general:read","config:i18n:read","config:notifications:read","config:telemetry:read","config:modRegistries:read","config:auth:read"].some(key=>can(me,key))
+        ...(canOpenAdminSettings(me)
           ? [{ to: "/admin", label: intl.formatMessage({ id: "web.components.app_layout.settings", defaultMessage: "Settings", description: "Sidebar: navigation link to admin settings" }), icon: Settings }]
           : []),
       ],
@@ -306,7 +306,7 @@ export function AppLayout() {
       >
         {/* First-login telemetry notice (spec 022 FR-004): admins only; the
             API also answers {pending:false} to callers without config:manage. */}
-        {can(me, "config:manage") && <TelemetryNotice onOpenSettings={openTelemetrySettings} />}
+        {canUseConfigSection(me, "telemetry", "manage") && <TelemetryNotice onOpenSettings={openTelemetrySettings} />}
         {me.accessResetNotice && <AccessResetNotice key={me.id} account={me.id} />}
         {centralManagement && (
           <div role="note" className="border-b border-border bg-surface px-4 py-3 text-sm text-muted sm:px-6">

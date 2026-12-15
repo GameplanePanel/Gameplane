@@ -178,7 +178,7 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
     };
     return (
       <MemberEditor
-        key={[uid, editing.operation, editing.member?.userId].join("/")}
+        key={JSON.stringify([uid, editing.operation, editing.member?.userId, editing.member?.username, editing.member?.assignment])}
         {...editing}
         base={base}
         request={request}

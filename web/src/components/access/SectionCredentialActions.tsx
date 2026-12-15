@@ -2,14 +2,16 @@ import { useState } from "react";
 import { Button, Card, Input } from "@heroui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { defineMessages } from "react-intl";
-import { can, useMe } from "@/lib/auth";
+import { canUseConfigSection, useMe } from "@/lib/auth";
 import {
   ModRegistries,
   Notifications,
   type SinkSecretBody,
 } from "@/lib/endpoints";
 import {
+  hasManagedRegistryReference,
   hasManagedSinkReference,
+  isCredentialURL,
   type ModRegistryEntry,
   type NotifSink,
   type NotificationsCfg,
@@ -105,43 +107,53 @@ function fields(target: Target): Field[] {
   if ("registry" in target) return ["apiKey"];
   if (target.sink.kind === "smtp")
     return ["host", "port", "username", "password", "from", "to", "tls"];
-  if (target.sink.kind === "webhook") return ["url", "authorization"];
-  return target.sink.kind === "ntfy" ? ["url", "token"] : ["url"];
+  return target.sink.kind === "ntfy" ? ["url", "token"] : ["url", "authorization"];
+}
+
+function validReplacement(target: Target, draft: Partial<Record<Field, string>>) {
+  if ("registry" in target) return !!draft.apiKey?.trim();
+  if (target.sink.kind !== "smtp") return isCredentialURL(draft.url ?? "");
+  return !!draft.host?.trim() && !!draft.from?.trim() && !!draft.to?.trim() &&
+    ["", "starttls", "implicit", "none"].includes(draft.tls ?? "");
 }
 
 export function SectionCredentialActions({
   notifications,
   registries,
+  testInSection = false,
 }: {
   notifications?: NotificationsCfg;
   registries?: ModRegistriesCfg;
+  testInSection?: boolean;
 }) {
   return (
     <>
       {notifications?.sinks.map((s) => (
-        <TargetActions key={s.name} target={{ name: s.name, sink: s }} />
+        <TargetActions key={s.name} target={{ name: s.name, sink: s }}
+          managed={hasManagedSinkReference(s, notifications.sinks)} testInSection={testInSection} />
       ))}
       {registries?.registries.map((r) => (
         <TargetActions
           key={r.provider}
           target={{ name: r.provider, registry: r }}
+          managed={hasManagedRegistryReference(r, registries.registries)}
         />
       ))}
     </>
   );
 }
 
-function TargetActions({ target }: { target: Target }) {
-  const { data: me } = useMe();
+function TargetActions({ target, managed, testInSection }: { target: Target; managed: boolean; testInSection?: boolean }) {
+  const { data: me, error } = useMe();
+  if (!me || error) return null;
   const section = "sink" in target ? "notifications" : "modRegistries";
-  const able = (action: string) => can(me, "config:" + section + ":" + action);
-  const managed = "registry" in target || hasManagedSinkReference(target.sink);
-  const replace = managed && able("replaceCredential");
-  const remove = managed && able("removeCredential");
-  const test = "sink" in target && Boolean(target.sink.configRef || target.sink.credentialReferenceConfigured) && able("test");
+  const replace = managed && canUseConfigSection(me, section, "replaceCredential");
+  const remove = managed && canUseConfigSection(me, section, "removeCredential");
+  const test = !testInSection && "sink" in target && Boolean(target.sink.configRef || target.sink.credentialReferenceConfigured) &&
+    canUseConfigSection(me, section, "test");
   if (!replace && !remove && !test) return null;
   const kind = "sink" in target ? target.sink.kind : target.registry.provider;
-  return <CredentialForm key={[kind, replace, remove, test].join("/")} target={target} replace={replace} remove={remove} test={test} />;
+  return <CredentialForm key={[me.id, kind, replace, remove, test].join("/")} target={target} replace={replace} remove={remove} test={test} />;
 }
 
 function CredentialForm({ target, replace, remove, test }: {
@@ -155,6 +167,7 @@ function CredentialForm({ target, replace, remove, test }: {
   const [form, setForm] = useState<"replace" | "remove">(),
     [draft, setDraft] = useState<Partial<Record<Field, string>>>({});
   const mutation = useMutation({
+    gcTime: 0,
     mutationFn: async (op: "replace" | "remove" | "test") => {
       if ("sink" in target) {
         if (op === "test") {
@@ -188,6 +201,7 @@ function CredentialForm({ target, replace, remove, test }: {
     setDraft({});
     setForm(op);
   };
+  const canConfirm = !mutation.isPending && (form === "remove" ? remove : replace && validReplacement(target, draft));
   return (
     <Card className="space-y-2 p-4">
       <strong>{target.name}</strong>
@@ -230,7 +244,7 @@ function CredentialForm({ target, replace, remove, test }: {
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
-            mutation.mutate(form);
+            if (canConfirm) mutation.mutate(form);
           }}
         >
           {form === "replace" ? (
@@ -250,6 +264,7 @@ function CredentialForm({ target, replace, remove, test }: {
                       : "text"
                   }
                   autoComplete="off"
+                  disabled={mutation.isPending}
                   value={draft[k] ?? ""}
                   required={["host", "from", "to", "url", "apiKey"].includes(k)}
                   onChange={(e) => setDraft({ ...draft, [k]: e.target.value })}
@@ -270,7 +285,7 @@ function CredentialForm({ target, replace, remove, test }: {
             >
               {intl.formatMessage(accessMessages.cancel)}
             </Button>
-            <Button type="submit" size="sm" isDisabled={mutation.isPending}>
+            <Button type="submit" size="sm" isDisabled={!canConfirm}>
               {intl.formatMessage(accessMessages.confirm)}
             </Button>
           </div>

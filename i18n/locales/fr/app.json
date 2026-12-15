@@ -587,6 +587,10 @@
     "defaultMessage": "La planification est une expression cron valide.",
     "description": "ScheduleValid condition for a good schedule."
   },
+  "condition.schedulevalid.destinationunavailable": {
+    "defaultMessage": "La destination de sauvegarde approuvée est absente, a changé ou est incomplète.",
+    "description": "BackupSchedule condition when the approved repository is no longer usable."
+  },
   "condition.schedulevalid.targetreplaced": {
     "defaultMessage": "Le serveur autorisé pour cette planification n’existe plus.",
     "description": "A schedule cannot target another server created under the same name."
@@ -6799,6 +6803,10 @@
     "defaultMessage": "Impossible d'actualiser la configuration. Réessayez l'actualisation avant d'enregistrer.",
     "description": "Admin settings: error shown when the config could not be re-fetched before a save"
   },
+  "web.routes.admin_settings.credential_cleanup_failed": {
+    "defaultMessage": "Les paramètres ont été enregistrés, mais un identifiant n’a pas pu être supprimé. Demandez à un administrateur de vérifier les identifiants enregistrés.",
+    "description": "A configuration change succeeded, but it was unsafe or impossible to delete an unreferenced credential."
+  },
   "web.routes.admin_settings.data_handling_statement": {
     "defaultMessage": "Déclaration de traitement des données",
     "description": "Admin settings: link to the telemetry data-handling statement, which opens in a new tab; keep it short"
@@ -7187,6 +7195,10 @@
     "defaultMessage": "Type de fournisseur",
     "description": "Admin settings: accessible name of the provider kind dropdown; its options are generic OIDC, Google and GitHub"
   },
+  "web.routes.admin_settings.provider_rotation": {
+    "defaultMessage": "Gardez un fournisseur activé. Pour changer d’émetteur ou de client, choisissez un nouveau nom. Vérifiez que la connexion fonctionne avant de supprimer l’ancien fournisseur.",
+    "description": "Safe OIDC rotation requires a new provider name and a separate managed credential."
+  },
   "web.routes.admin_settings.provider_secret_suffix": {
     "defaultMessage": "· {ref}",
     "description": "Admin settings: Secret reference shown after the provider type when no issuer is set; {ref} is the Secret name"
@@ -7290,6 +7302,10 @@
   "web.routes.admin_settings.scopes_optional": {
     "defaultMessage": "Étendues (facultatif)",
     "description": "Admin settings: label of the optional field for extra OAuth scopes"
+  },
+  "web.routes.admin_settings.secret_name_conflict": {
+    "defaultMessage": "Impossible d’associer le nouvel identifiant en toute sécurité. Choisissez un autre nom.",
+    "description": "Adding a provider or notification sink would reuse a stored credential or the server returned a different reference."
   },
   "web.routes.admin_settings.send_basic_usage_metrics": {
     "defaultMessage": "Envoyer les métriques d'utilisation de base",

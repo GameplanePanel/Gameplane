@@ -334,7 +334,7 @@ describe("AdminSettingsPage", () => {
       }),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Telemetry/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Telemetry/i }));
     // The Switch component renders role="switch" (a <button>), not a
     // native checkbox input; assert via aria-checked, matching
     // switch.test.tsx's own convention for this component. There are two
@@ -359,7 +359,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Updates/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Updates/i }));
     expect(await screen.findByText("stable")).toBeInTheDocument();
   });
 
@@ -373,7 +373,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /About/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /About/i }));
     expect(await screen.findByText("v0.2.0-beta.7")).toBeInTheDocument();
     expect(screen.getByText("v1.28.0")).toBeInTheDocument();
   });
@@ -397,7 +397,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Notifications/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Notifications/i }));
     expect(await screen.findByText("discord-alerts")).toBeInTheDocument();
   });
 
@@ -422,7 +422,7 @@ describe("AdminSettingsPage", () => {
       http.put("/admin/config/notifications", updateHandler),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Notifications/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Notifications/i }));
     const toggle = await screen.findByLabelText(/Disable sink test-sink/i);
     await userEvent.click(toggle);
     await userEvent.click(screen.getByRole("button", { name: /Save changes/i }));
@@ -449,7 +449,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Notifications/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Notifications/i }));
     const toggle = await screen.findByLabelText(/Disable sink test-sink/i);
     await userEvent.click(toggle);
     const testBtn = screen.getByRole("button", { name: /Send test/i });
@@ -480,7 +480,7 @@ describe("AdminSettingsPage", () => {
       http.post("/notifications/test-sink:test", testHandler),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Notifications/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Notifications/i }));
     const testBtn = await screen.findByRole("button", { name: /Send test/i });
     await userEvent.click(testBtn);
     await waitFor(() =>
@@ -507,7 +507,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Notifications/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Notifications/i }));
     expect(await screen.findByText(/\+2/)).toBeInTheDocument();
   });
 
@@ -520,7 +520,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Mod registries/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Mod registries/i }));
     expect(await screen.findByText(/CurseForge/i)).toBeInTheDocument();
     expect(screen.getByText(/Steam Workshop/i)).toBeInTheDocument();
     expect(screen.getByText(/Nexus Mods/i)).toBeInTheDocument();
@@ -539,7 +539,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Mod registries/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Mod registries/i }));
     expect(await screen.findByText("Configured")).toBeInTheDocument();
   });
 
@@ -559,7 +559,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     const enabledBtn = await screen.findByRole("button", { name: /Enabled/i });
     expect(enabledBtn).toBeDisabled();
   });
@@ -586,7 +586,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     const enabledBtn = await screen.findByRole("button", { name: /Enabled/i });
     expect(enabledBtn).not.toBeDisabled();
   });
@@ -607,7 +607,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     expect(
       await screen.findByText(/At least one identity provider must stay enabled/i),
     ).toBeInTheDocument();
@@ -641,7 +641,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     const helmCardHeading = await screen.findByText("Helm-seeded OIDC provider");
     // The heading's immediate ancestor div only wraps the title/subtitle
     // block (see SectionCard) — walk up to the enclosing Card so the query
@@ -686,7 +686,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     const heading = await screen.findByText("Helm-seeded OIDC provider");
     const helmCard = heading.closest<HTMLElement>('[data-slot="card"]')!;
     expect(
@@ -720,7 +720,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     expect(await screen.findByText("Helm-configured admin mapping")).toBeInTheDocument();
     expect(
       screen.getByText(/^Rule 1 above grants admin through Helm values/),
@@ -751,7 +751,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     expect(await screen.findByText("old-claim")).toBeInTheDocument();
 
     // Replace with new config. Use server.use() rather than
@@ -820,7 +820,7 @@ describe("AdminSettingsPage", () => {
       http.put("/admin/config/auth", saveHandler),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // Open the override card and add a rule: group + admin role.
     await userEvent.click(await screen.findByRole("button", { name: "Override" }));
@@ -884,7 +884,7 @@ describe("AdminSettingsPage", () => {
       http.put("/admin/config/auth", saveHandler),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // Reset removes the whole override in the draft; the next section save writes it.
     await userEvent.click(await screen.findByRole("button", { name: "Reset to Helm default" }));
@@ -926,7 +926,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // The empty-list override [] means "nobody signs in as viewer via OIDC"
     // even though Helm seeded it with ["gameplane-members"]. The dashboard
@@ -977,7 +977,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // Initially admin should show "Overridden in dashboard"
     expect(
@@ -1019,7 +1019,7 @@ describe("AdminSettingsPage", () => {
       http.put("/admin/config/auth", () => new HttpResponse(null, { status: 204 })),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // Add a rule that grants admin, then save the override.
     await userEvent.click(await screen.findByRole("button", { name: "Override" }));
@@ -1077,7 +1077,7 @@ describe("AdminSettingsPage", () => {
       http.put("/admin/config/auth", saveHandler),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // Add a rule that grants admin, then save: the confirmation opens on save.
     await userEvent.click(await screen.findByRole("button", { name: "Override" }));
@@ -1127,7 +1127,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // Add a rule that grants admin, then save: the confirmation opens on save.
     await userEvent.click(await screen.findByRole("button", { name: "Override" }));
@@ -1164,7 +1164,7 @@ describe("AdminSettingsPage", () => {
       ),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // Find the Add provider button
     const addBtn = await screen.findByRole("button", { name: "Add provider" });
@@ -1214,7 +1214,7 @@ describe("AdminSettingsPage", () => {
     const addHandler = vi.fn(() => new HttpResponse(null, { status: 204 }));
     const secretHandler = vi.fn(() =>
       HttpResponse.json({
-        name: "test-provider-secret",
+        name: "gameplane-auth-test-provider", keys: ["clientSecret"],
       }),
     );
     server.use(
@@ -1235,7 +1235,7 @@ describe("AdminSettingsPage", () => {
       http.put("/admin/config/auth", addHandler),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // Find the Add provider button
     const addBtn = await screen.findByRole("button", { name: "Add provider" });
@@ -1284,7 +1284,7 @@ describe("AdminSettingsPage", () => {
   it("T051: provider with admin groups is added after confirmation", async () => {
     const secretHandler = vi.fn(() =>
       HttpResponse.json({
-        name: "test-provider-secret",
+        name: "gameplane-auth-test-provider", keys: ["clientSecret"],
       }),
     );
     server.use(
@@ -1304,7 +1304,7 @@ describe("AdminSettingsPage", () => {
       http.put("/admin/auth/providers/test-provider/secret", secretHandler),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
 
     // Find and click the Add provider button
     const addBtn = await screen.findByRole("button", { name: "Add provider" });
@@ -1387,7 +1387,7 @@ describe("AdminSettingsPage draft and managed Secret lifecycle", () => {
       }),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     await userEvent.click(await screen.findByRole("button", { name: /Reset to Helm default/ }));
 
     // The card shows the Helm value without a reload.
@@ -1416,7 +1416,7 @@ describe("AdminSettingsPage draft and managed Secret lifecycle", () => {
       http.get("/auth/providers", () => HttpResponse.json({ providers: [] })),
     );
     renderWithQuery(<AdminSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Authentication/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Authentication/i }));
     server.use(http.put("/admin/config/auth", () => HttpResponse.text("save refused", { status: 500 })));
     await userEvent.click(await screen.findByRole("button", { name: "Reset to Helm default" }));
     await userEvent.click(screen.getByRole("button", { name: /^Save changes$/i }));
@@ -1452,7 +1452,7 @@ describe("AdminSettingsPage draft and managed Secret lifecycle", () => {
       }),
       http.put("/admin/config/notifications", () => {
         calls.push("config");
-        return new HttpResponse(null, { status: 204 });
+        return HttpResponse.json({section: "notifications", value: {sinks: []}, cleanupVersions: {"team-alerts": '"sink"'}});
       }),
     );
     renderWithQuery(<AdminSettingsPage />);

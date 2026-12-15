@@ -277,6 +277,8 @@ export const Captures = makeCaptures(api, (path) => withClusterParam(path));
 export interface ConfigUpdateResponse {
   section: string;
   value: Record<string, unknown>;
+  /** Opaque, quoted entity tags for managed credentials orphaned by this exact update. */
+  cleanupVersions?: Record<string, string>;
 }
 
 export const Config = {

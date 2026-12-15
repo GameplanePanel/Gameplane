@@ -12,9 +12,10 @@ function mount(
   section: "modRegistries" | "notifications",
   duties: string[],
   kind: SinkKind = "webhook",
-  reference: Pick<NotifSink, "configRef" | "credentialReferenceConfigured" | "credentialReferenceManaged"> = {
-    configRef: "gameplane-notify-ops",
-  },
+  reference: Pick<NotifSink, "configRef" | "credentialReferenceConfigured" | "credentialReferenceManaged"> =
+    section === "notifications" ? { configRef: "gameplane-notify-ops" } : {
+      credentialReferenceConfigured: true, credentialReferenceManaged: true,
+    },
 ) {
   const writes: Write[] = [];
   let failNext = false;
@@ -26,7 +27,7 @@ function mount(
         return Response.json(
           makeUser({
             role: "user",
-            permissions: { "*": duties.map((duty) => "config:" + section + ":" + duty) },
+            permissions: { "*": ["read", ...duties].map((duty) => "config:" + section + ":" + duty) },
           }),
         );
       writes.push({
@@ -47,7 +48,7 @@ function mount(
       <SectionCredentialActions notifications={{ sinks: [sink] }} />
     ) : (
       <SectionCredentialActions
-        registries={{ registries: [{ provider: "curseforge", configRef: "internal-reference" }] }}
+        registries={{ registries: [{ provider: "curseforge", ...reference }] }}
       />
     ),
   );
@@ -87,6 +88,28 @@ it("allows both actions on a managed sink without receiving the reference name",
   expect(await screen.findByRole("button", { name: "Replace credential" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove credential" })).toBeVisible();
   expect(screen.queryByText("gameplane-notify-ops")).toBeNull();
+});
+
+it.each([
+  { configRef: "internal-reference" },
+  { credentialReferenceConfigured: true, credentialReferenceManaged: false },
+  { credentialReferenceConfigured: true },
+])("hides changes to external or unverified registry keys", async (reference) => {
+  const { writes, setDuties } = mount("modRegistries", ["replaceCredential", "removeCredential"], "webhook", reference);
+  await setDuties(["replaceCredential", "removeCredential"]);
+  expect(screen.queryByRole("button", { name: "Replace credential" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove credential" })).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("keeps an invalid endpoint from being submitted by mouse or Enter", async () => {
+  const { writes } = mount("notifications", ["replaceCredential"]);
+  await userEvent.click(await screen.findByRole("button", { name: "Replace credential" }));
+  const url = screen.getByLabelText("Endpoint URL");
+  fireEvent.change(url, { target: { value: "http://sink.example/path" } });
+  expect(screen.getByRole("button", { name: "Confirm change" })).toBeDisabled();
+  fireEvent.submit(url.closest("form")!);
+  expect(writes).toEqual([]);
 });
 
 it("forgets an unsubmitted credential when replacement is withdrawn while testing remains available", async () => {
@@ -164,8 +187,8 @@ it.each([
   },
   {
     kind: "discord",
-    fields: { "Endpoint URL": "https://sink.example/chat" },
-    expected: { url: "https://sink.example/chat" },
+    fields: { "Endpoint URL": "https://sink.example/chat", "Authorization header": "Bearer new" },
+    expected: { url: "https://sink.example/chat", authorization: "Bearer new" },
   },
   {
     kind: "smtp",

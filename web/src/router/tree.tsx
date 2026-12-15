@@ -3,7 +3,7 @@ import {
 } from "@tanstack/react-router";
 import { AppLayout } from "@/components/AppLayout";
 import { RequirePermission } from "@/components/RequireRole";
-import { canOpenUsers } from "@/lib/auth";
+import { canOpenAdminSettings, canOpenUsers } from "@/lib/auth";
 import { LoginPage } from "@/routes/Login";
 import { SharePage } from "@/routes/Share";
 import { DashboardPage } from "@/routes/Dashboard";
@@ -169,7 +169,7 @@ const adminRoute = new Route({
     section: typeof search.section === "string" ? search.section : undefined,
   }),
   component: () => (
-    <RequirePermission perm={["config:manage","config:read","config:general:read","config:i18n:read","config:notifications:read","config:telemetry:read","config:modRegistries:read","config:auth:read"]}>
+    <RequirePermission perm={canOpenAdminSettings}>
       <AdminSettingsPage />
     </RequirePermission>
   ),

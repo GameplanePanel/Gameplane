@@ -83,6 +83,7 @@ describe("AdminSettings notifications", () => {
     let saved: NotificationsCfg | undefined;
     server.use(
       http.put("/admin/notifications/sinks/:name/secret", async ({ params, request }) => {
+        expect(request.headers.get("If-None-Match")).toBe("*");
         calls.push("secret");
         secretBody = (await request.json()) as Record<string, string>;
         return HttpResponse.json({ name: `gameplane-notify-${String(params.name)}`, keys: ["url", "authorization"] });
@@ -199,7 +200,12 @@ describe("AdminSettings notifications", () => {
       ],
     });
     server.use(
-      http.delete("/admin/notifications/sinks/:name/secret", ({ params }) => {
+      http.put("/admin/config/notifications", () => HttpResponse.json({
+        section: "notifications", value: {sinks: []}, cleanupVersions: {"team-alerts": '"team-v4"'},
+      })),
+      http.delete("/admin/notifications/sinks/:name/secret", ({ params, request }) => {
+        expect(new URL(request.url).search).toBe("?unreferenced=true");
+        expect(request.headers.get("If-Match")).toBe('"team-v4"');
         deleted = String(params.name);
         return new HttpResponse(null, { status: 204 });
       }),
