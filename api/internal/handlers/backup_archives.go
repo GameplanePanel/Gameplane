@@ -172,6 +172,11 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 	}
 	auditPath := fmt.Sprintf("/backups/%s:download", name)
 	target := fmt.Sprintf("%s:%s", name, format)
+	selected, _, ok := recoverySelection(req, true)
+	if !ok || len(req.URL.Query()["format"]) > 1 {
+		h.refuseCode(w, req, auditPath, target, "bad_request", http.StatusBadRequest, errors.New("invalid archive selection"))
+		return
+	}
 
 	if format != backupArchiveFormatTarGz && format != backupArchiveFormatZip {
 		h.refuseCode(w, req, auditPath, target, "invalid_format", http.StatusBadRequest, errors.New("format must be tar.gz or zip"))
@@ -183,7 +188,7 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
 		return
 	}
-	if src == nil || src.backup.DeletionTimestamp != nil || !grantArchive(req, k, "backups", name, string(src.backup.UID), "backups.download") {
+	if src == nil || selected != "" && selected != string(src.backup.UID) || src.backup.DeletionTimestamp != nil || !grantArchive(req, k, "backups", name, string(src.backup.UID), "backups.download") {
 		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
@@ -209,6 +214,10 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 	// The intent row is written before the export exists. A later failure
 	// appends a correction row with the real outcome.
 	if !h.auditOrFail(w, req, auditPath, target, "", http.StatusOK) {
+		return
+	}
+	if !ws.StreamAuthorized(req.Context()) {
+		h.archiveRevoked(w, req, auditPath, target)
 		return
 	}
 

@@ -287,7 +287,7 @@ func TestBackupDownloadLocalStreamsArchiveAndAudits(t *testing.T) {
 		return u
 	}
 
-	rr := do(t, newBackupTestRouter(h), http.MethodGet, "/backups/b1:download?format=tar.gz", nil)
+	rr := do(t, newBackupTestRouter(h), http.MethodGet, "/backups/b1:download?format=tar.gz&expectedUID=backup-uid-1", nil)
 	if rr.Code != http.StatusOK || rr.Body.String() != "ARCHIVE" {
 		t.Fatalf("status %d body %q; want 200 ARCHIVE", rr.Code, rr.Body)
 	}

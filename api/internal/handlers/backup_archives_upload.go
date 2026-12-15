@@ -148,6 +148,10 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 		h.refuseMessage(w, req, auditPath, target, "too_large", messages.New("server.restore.upload.too_large", nil))
 		return
 	}
+	if _, _, ok := recoverySelection(req, false); !ok || len(q["server"]) > 1 || len(q["fileName"]) > 1 || len(q["format"]) > 1 || len(q["template"]) > 1 {
+		h.refuseMessage(w, req, auditPath, target, "bad_request", messages.New("server.restore.upload.bad_request", map[string]any{"message": "invalid archive selection"}))
+		return
+	}
 	if reason := validateUploadRequest(server, format, fileName, template); reason != "" {
 		h.refuseMessage(w, req, auditPath, target, "bad_request", messages.New("server.restore.upload.bad_request", map[string]any{"message": reason}))
 		return
@@ -162,7 +166,7 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
 		return
 	}
-	if !grantArchive(req, k, "servers", server, string(gs.UID), "restores.upload") {
+	if gs == nil || !recoveryIdentityMatches(req, "X-Gameplane-Server-UID", string(gs.UID)) || !grantArchive(req, k, "servers", server, string(gs.UID), "restores.upload") {
 		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
@@ -183,6 +187,10 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 	// The intent row is written before the Restore exists. A later failure
 	// appends a correction row with the real outcome.
 	if !h.auditOrFail(w, req, auditPath, target, "", http.StatusAccepted) {
+		return
+	}
+	if !ws.StreamAuthorized(req.Context()) {
+		h.archiveRevoked(w, req, auditPath, target)
 		return
 	}
 	restoreName, restoreUID, err := kube.CreateUploadRestore(req.Context(), k.Dynamic, ns, server, fileName, format, req.ContentLength, template, string(gs.UID))
@@ -233,7 +241,7 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 	delivered = true
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(map[string]string{"restore": restoreName})
+	_ = json.NewEncoder(w).Encode(map[string]string{"restore": restoreName, "restoreUid": string(restoreUID)})
 }
 
 // validateUploadRequest returns the reason the upload's query values are

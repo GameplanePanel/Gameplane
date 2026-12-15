@@ -171,13 +171,6 @@ func preserveScheduleInputs(obj, live *unstructured.Unstructured) {
 	}
 }
 
-// A scoped dashboard submission carries the identities selected in its preview.
-// A changed target or backup requires a fresh selection before any write.
-func recoveryIdentityMatches(r *http.Request, header, uid string) bool {
-	values := r.Header.Values(header)
-	return len(values) == 0 || (uid != "" && len(values) == 1 && values[0] == uid)
-}
-
 // The GameServer owns the desired state of an inline policy. Check the
 // persisted owner, including legacy schedules without admission annotations.
 func serverOwnedSchedule(obj *unstructured.Unstructured) bool {
@@ -440,11 +433,11 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 func childDelete(r *http.Request, k *kube.Client, kind, ns, name string) (*unstructured.Unstructured, bool) {
 	rt := access.RuntimeFrom(r.Context())
 	u := auth.UserFromContext(r.Context())
-	if rt == nil || u == nil || (kind != "backups" && kind != "schedules") {
+	if rt == nil || u == nil || k == nil || k.Dynamic == nil || (kind != "backups" && kind != "schedules") {
 		return nil, false
 	}
 	obj, err := k.Dynamic.Resource(kube.GVRs[kind]).Namespace(ns).Get(r.Context(), name, metav1.GetOptions{})
-	if err != nil || kind == "schedules" && serverOwnedSchedule(obj) {
+	if err != nil || obj == nil || obj.GetName() != name || obj.GetNamespace() != ns || obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil || kind == "schedules" && serverOwnedSchedule(obj) {
 		return nil, false
 	}
 	b, err := rt.ChildBinding(r.Context(), u.ID, scope.RequestedCluster(r), ns, kind, obj)
@@ -460,17 +453,21 @@ func grantArchive(r *http.Request, k *kube.Client, kind, name, uid, action strin
 	}
 	u := auth.UserFromContext(r.Context())
 	ns, err := scope.Resolve(r)
-	if err != nil || u == nil {
+	if err != nil || u == nil || k == nil || k.Dynamic == nil || rt.Registry == nil || uid == "" {
 		return false
 	}
 	ctx := r.Context()
 	cl := scope.RequestedCluster(r)
+	current, ok := rt.Registry.Get(cl)
+	if !ok || current != k {
+		return false
+	}
 	var b access.Binding
 	if kind == "servers" {
 		b, err = rt.RecoveryBinding(ctx, u.ID, cl, ns, name, uid)
 	} else {
 		obj, getErr := k.Dynamic.Resource(kube.GVRs[kind]).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
-		if getErr != nil || uid == "" || obj.GetName() != name || string(obj.GetUID()) != uid {
+		if getErr != nil || obj == nil || obj.GetNamespace() != ns || obj.GetDeletionTimestamp() != nil || obj.GetName() != name || string(obj.GetUID()) != uid {
 			return false
 		}
 		b, err = rt.ChildBinding(ctx, u.ID, cl, ns, kind, obj)
@@ -478,7 +475,8 @@ func grantArchive(r *http.Request, k *kube.Client, kind, name, uid, action strin
 			return false
 		}
 	}
-	return err == nil && recoveryIdentityMatches(r, "X-Gameplane-Server-UID", b.Server.Target.UID) && recoveryAllowed(ctx, b, action, access.Projection(action), nil)
+	current, ok = rt.Registry.Get(cl)
+	return err == nil && ok && current == k && recoveryIdentityMatches(r, "X-Gameplane-Server-UID", b.Server.Target.UID) && recoveryAllowed(ctx, b, action, access.Projection(action), nil)
 }
 
 // A schedule can be reassigned without changing its UID. Resolve current

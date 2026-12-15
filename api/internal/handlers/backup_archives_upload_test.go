@@ -328,8 +328,9 @@ func TestRestoreUploadLocalHappyPathStreamsAndAccepts(t *testing.T) {
 	}
 	var out struct {
 		Restore string `json:"restore"`
+		UID     string `json:"restoreUid"`
 	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil || out.Restore != testRestoreName {
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil || out.Restore != testRestoreName || out.UID != testRestoreUID {
 		t.Fatalf("body %q, want restore %s", rr.Body, testRestoreName)
 	}
 	if gotPath != "/upload/"+testRestoreUID {
