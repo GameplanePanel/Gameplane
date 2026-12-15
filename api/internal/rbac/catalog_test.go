@@ -78,6 +78,9 @@ func TestEditorCatalogBroadGrants(t *testing.T) {
 	}
 	for _, group := range EditorCatalog {
 		for _, p := range group.Permissions {
+			if p.Key == "cluster:manage" && p.Label != "Manage registrations, node joins, kubeconfigs and SFTP service tokens" {
+				t.Errorf("cluster manager label omits credential effects: %s", p.Label)
+			}
 			if narrow, ok := want[p.Key]; ok {
 				if !p.Broad || !slices.Contains(p.Overlaps, narrow) {
 					t.Errorf("%s should identify overlap with %s", p.Key, narrow)

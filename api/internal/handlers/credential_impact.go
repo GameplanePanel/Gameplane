@@ -123,11 +123,11 @@ func reviewedPanelRole(role *workloadRole) *workloadRole {
 	if role == nil {
 		return nil
 	}
-	copy := &workloadRole{Permissions: dedupSorted(role.Permissions), Selections: panelChoiceSet{}}
+	reviewed := &workloadRole{Permissions: dedupSorted(role.Permissions), Selections: panelChoiceSet{}}
 	for key, values := range role.Selections {
-		copy.Selections[key] = dedupSorted(values)
+		reviewed.Selections[key] = dedupSorted(values)
 	}
-	return copy
+	return reviewed
 }
 
 // reviewIssuance runs after the actor, all shared placements and selected

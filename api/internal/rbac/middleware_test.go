@@ -40,7 +40,7 @@ func TestMiddlewareRejectsAmbiguousTargetsBeforeDispatch(t *testing.T) {
 	for _, mw := range []func(http.Handler) http.Handler{
 		Middleware(reg), MiddlewareWithServerAccess(&access.Runtime{Registry: reg}, nil),
 	} {
-		next := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		})
 		for _, test := range []struct {

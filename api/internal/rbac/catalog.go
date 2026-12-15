@@ -140,7 +140,7 @@ var Catalog = []PermGroup{
 		{Key: "security:rootOverrides:enable", Label: "Enable root overrides on the cluster"},
 		{Key: "security:rootOverrides:disable", Label: "Disable root overrides on the cluster"},
 		{Key: "cluster:read", Label: "View nodes, version, and storage", Namespaced: false},
-		{Key: "cluster:manage", Label: "Add nodes and mint kubeconfig", Namespaced: false},
+		{Key: "cluster:manage", Label: "Manage registrations, node joins, kubeconfigs and SFTP service tokens", Namespaced: false},
 	}},
 	{Resource: "users", Label: "Users", Permissions: []Permission{
 		{Key: "users:read", Label: "View users", Namespaced: false},

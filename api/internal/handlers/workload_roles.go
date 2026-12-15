@@ -226,7 +226,7 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 	}
 	if previewOnly {
 		for _, assigned := range assignments {
-			change.Assignees = append(change.Assignees, reviewedAssignee{UserID: assigned.UserID, Scope: assigned.Scope})
+			change.Assignees = append(change.Assignees, reviewedAssignee(assigned))
 		}
 		writeJSON(w, change)
 		return
