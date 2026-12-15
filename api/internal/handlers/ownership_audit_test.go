@@ -64,9 +64,12 @@ func TestOwnerPatchesRecheckBeforeDispatch(t *testing.T) {
 	r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, nil))
 	MountOwnership(r, reg, store, auditor)
 	MountLifecycle(r, reg)
+	revokeActivity := false
 	r.Get("/servers/{name}/activity", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := store.DB.ExecContext(r.Context(), "DELETE FROM sessions WHERE user_id=?", owner); err != nil {
-			t.Fatal(err)
+		if revokeActivity {
+			if _, err := store.DB.ExecContext(r.Context(), "DELETE FROM sessions WHERE user_id=?", owner); err != nil {
+				t.Fatal(err)
+			}
 		}
 		serverActivity(w, r)
 	})
@@ -133,13 +136,25 @@ func TestOwnerPatchesRecheckBeforeDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/servers/arena/activity", nil)
-	req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
-	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, req)
+	activity := func(want int) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/servers/arena/activity", nil)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		if rr.Code != want {
+			t.Fatalf("activity returned %d %s, want %d", rr.Code, rr.Body, want)
+		}
+	}
+	activity(http.StatusForbidden) // Ownership alone does not include the activity log.
+	exec(`INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+		VALUES(?,'local',?,'arena','local-generation',?,'arena-uid','[{"action":"activity.view"}]')`, owner, ns, "uid-"+ns)
+	activity(http.StatusOK)
+	revokeActivity = true
+	activity(http.StatusNotFound)
 	var live int
-	if err := store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE user_id=?", owner).Scan(&live); err != nil || live != 0 || rr.Code != http.StatusNotFound {
-		t.Fatalf("activity did not recheck session after dispatch: %d, %d active, %v", rr.Code, live, err)
+	if err := store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE user_id=?", owner).Scan(&live); err != nil || live != 0 {
+		t.Fatalf("activity did not reach revocation after dispatch: %d active, %v", live, err)
 	}
 }
 
