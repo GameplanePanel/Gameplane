@@ -202,6 +202,8 @@ func TestCredentialsRecheckAfterVaultRead(t *testing.T) {
 		swap               bool
 	}{
 		{"PUT", route + "secret", `{"kind":"webhook","url":"https://other.example/path"}`, false},
+		{"PUT", route + "secret", `{"kind":"webhook","url":"https://other.example/path"}`, true},
+		{"DELETE", route + "secret", "", false},
 		{"DELETE", route + "secret", "", true},
 		{"POST", route + "test", "", false},
 		{"PUT", "/admin/config/notifications", `{"sinks":[]}`, true},

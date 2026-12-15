@@ -143,6 +143,7 @@ func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, dat
 		writeCredentialError(w, req, err)
 		return
 	}
+	ctx := req.Context()
 	check := func(existing *corev1.Secret) error {
 		if existing != nil && conditions.match != "" && credentialVersion(existing) != conditions.match {
 			return errCredentialPrecondition
@@ -151,7 +152,7 @@ func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, dat
 		if errors.Is(err, errCredentialReference) && conditions.unreferenced {
 			return errCredentialPrecondition
 		}
-		if err == nil && !currentCredentialTarget(req.Context(), c.k) {
+		if err == nil && !currentCredentialTarget(ctx, c.k) {
 			return errSectionCredential
 		}
 		return err
@@ -162,7 +163,7 @@ func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, dat
 	}
 	name := credentialName(c.section, c.key)
 	if req.Method == http.MethodDelete {
-		if err := deleteManagedSecretIf(req.Context(), c.k, c.ns, name, c.feature(), check); err != nil {
+		if err := deleteManagedSecretIf(ctx, c.k, c.ns, name, c.feature(), check); err != nil {
 			writeCredentialError(w, req, err)
 			return
 		}
@@ -183,7 +184,7 @@ func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, dat
 		}
 		return nil
 	}}
-	saved, err := upsertSecret(req.Context(), c.k, c.ns, name, c.feature(), data, opts)
+	saved, err := upsertSecret(ctx, c.k, c.ns, name, c.feature(), data, opts)
 	if err != nil {
 		writeCredentialError(w, req, err)
 		return
