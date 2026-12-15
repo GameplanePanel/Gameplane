@@ -51,6 +51,7 @@ func IsPrimaryPanelAdmin(ctx context.Context, q Reader, id int64) (bool, error) 
 		JOIN user_role_bindings b ON u.id=b.user_id AND u.role=b.role_name
 		JOIN roles r ON u.role=r.name JOIN role_permissions p ON p.role_name=r.name
 		WHERE u.id=? AND u.suspended=0 AND u.role='admin' AND r.builtin=1 AND p.permission='*'
+		AND NOT EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)
 		AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*'`, id).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("verify primary administrator: %w", err)

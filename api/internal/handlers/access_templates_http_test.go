@@ -12,7 +12,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -194,10 +197,30 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	if !foundDormant {
 		t.Fatal("missing suspended member's reactivation impact")
 	}
+	dormantToken := preview.Preview
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO member_account_invitations
+		(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,targets)
+		VALUES (?,?,'','','','',0,'[]')`, member, admin); err != nil {
+		t.Fatal(err)
+	}
+	preview.Targets = nil
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	pending := 0
+	for _, target := range preview.Targets {
+		if target.UserID == member && target.Suspended && target.PendingSetup && len(target.Decisions) > 0 {
+			pending++
+		}
+	}
+	if pending != 2 || preview.Preview == dormantToken {
+		t.Fatalf("missing pending reactivation or unchanged confirmation: %+v", preview)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "DELETE FROM member_account_invitations WHERE user_id=?", member); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=0 WHERE id=?", member); err != nil {
 		t.Fatal(err)
 	}
-	dormantToken := preview.Preview
+	preview.Targets = nil
 	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
 	if preview.Preview == dormantToken {
 		t.Fatal("suspension status must be part of the reviewed impact")
@@ -267,6 +290,30 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	if _, err := templates.Update(t.Context(), installed, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	delete(change, "preview")
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	change["preview"] = preview.Preview
+	// An assignment can change while the server x account impact is being
+	// evaluated, independently of access_reset_state.revision. The final
+	// inventory and SQL rechecks must run without holding a writer open.
+	reads := 0
+	local.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) {
+		reads++
+		if store.DB.Stats().InUse != 0 {
+			t.Fatal("cluster lookup held a policy transaction")
+		}
+		if reads == 2 {
+			if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET role_source='sso' WHERE id=?", member); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return false, nil, nil
+	})
+	call(adminToken, adminCSRF, "PUT", path, change, 409, nil)
+	if reads < 2 {
+		t.Fatal("confirmation did not recheck the workload inventory")
+	}
+	call(adminToken, adminCSRF, "PUT", path, change, 409, nil)
 	delete(change, "preview")
 	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
 	change["preview"] = preview.Preview

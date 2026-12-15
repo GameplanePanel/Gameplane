@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 
 	"github.com/go-chi/chi/v5"
@@ -102,43 +103,34 @@ func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {
 		if _, ok := protectedAccessWriter(w, r, h.store.DB); !ok {
 			return
 		}
-		var servers []access.Server
-		partial := false
-		if body.Operation == "edit" || body.Operation == "retire" {
-			rt := access.RuntimeFrom(ctx)
-			if rt != nil {
-				servers, partial = policyInventory(ctx, rt, "")
-			} else {
-				partial = true
+		inventory := func() ([]access.Server, bool) {
+			if body.Operation != "edit" && body.Operation != "retire" {
+				return nil, false
 			}
+			rt := access.RuntimeFrom(ctx)
+			if rt == nil {
+				return nil, true
+			}
+			return policyInventory(ctx, rt, "")
 		}
-		tx, err := h.store.BeginUserManagement(ctx)
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		defer func() { _ = tx.Rollback() }()
-		user, ok := protectedAccessWriter(w, r, tx)
+		servers, partial := inventory()
+		review, ok := h.beginPolicyReview(w, r, servers)
 		if !ok {
 			return
 		}
+		defer func() { _ = review.reader.Rollback() }()
 		id := chi.URLParam(r, "id")
-		impact, err := db.PreviewServerRole(ctx, tx, id, body.ServerRoleChange)
+		impact, err := db.PreviewServerRole(ctx, review.reader, id, body.ServerRoleChange)
 		if err != nil {
 			writeAccessError(w, r, err)
 			return
 		}
-		var revision int64
-		if err := tx.QueryRowContext(ctx, "SELECT revision FROM access_reset_state WHERE active=1 AND id=1").Scan(&revision); err != nil {
-			writeAccessError(w, r, err)
-			return
-		}
-		effective, err := roleDecisionImpact(ctx, tx, impact, servers, partial)
+		effective, err := roleDecisionImpact(ctx, review.reader, impact, servers, partial)
 		if err != nil {
 			writeAccessError(w, r, err)
 			return
 		}
-		token, err := policyDigest([]any{user.ID, revision, id, body.Operation, effective})
+		token, err := review.digest(id, body.Operation, effective, partial)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
@@ -151,11 +143,28 @@ func (h serverRolesHandler) change(previewOnly bool) http.HandlerFunc {
 			writeAccessError(w, r, db.ErrAccessConflict)
 			return
 		}
-		if err := db.WriteServerRole(ctx, tx, impact); err != nil {
+		tx, ok := h.confirmPolicyReview(w, r, review, func() ([]access.Server, bool) {
+			live, incomplete := inventory()
+			return live, incomplete == partial
+		})
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		current, err := db.PreviewServerRole(ctx, tx, id, body.ServerRoleChange)
+		if err != nil {
 			writeAccessError(w, r, err)
 			return
 		}
-		if err := commitPolicyChange(r, tx, h.auditor, user, id, http.StatusOK, body.Operation, token,
+		if !reflect.DeepEqual(current, impact) {
+			writeAccessError(w, r, db.ErrAccessConflict)
+			return
+		}
+		if err := db.WriteServerRole(ctx, tx, current); err != nil {
+			writeAccessError(w, r, err)
+			return
+		}
+		if err := commitPolicyChange(r, tx, h.auditor, review.user, id, http.StatusOK, body.Operation, token,
 			map[string]any{"impact": effective}); err != nil {
 			httperr.Write(w, r, err)
 			return
@@ -190,23 +199,27 @@ func roleDecisionImpact(ctx context.Context, q db.Reader, impact db.ServerRoleIm
 	subjects = slices.Compact(subjects)
 	coveredServers := make(map[[3]string]bool)
 	coveredAssignees := make(map[int64]bool)
+	people, err := policySubjectsByID(ctx, q)
+	if err != nil {
+		return out, err
+	}
 	for _, server := range servers {
 		for _, id := range subjects {
-			before, err := access.LoadIn(ctx, q, id, server.Target)
+			person, ok := people[id]
+			if !ok || impact.Before == nil {
+				continue
+			}
+			covered, changes, err := access.PreviewRoleImpact(ctx, q, id, server.Target, impact.Before.ID, impact.After, server.Gates(ctx))
 			if err != nil {
 				return out, err
 			}
-			if impact.Before == nil || !before.HasServerRole(impact.Before.ID) {
+			if !covered {
 				continue
 			}
 			targetID := server.Target
 			coveredServers[[3]string{targetID.RegistrationUID, targetID.NamespaceUID, targetID.UID}] = true
 			coveredAssignees[id] = true
-			after, err := access.PreviewRole(ctx, q, id, server.Target, impact.After)
-			if err != nil {
-				return out, err
-			}
-			target := policyDelta(ctx, server, id, before, after)
+			target := person.target(server, changes)
 			if len(target.Decisions) > 0 {
 				out.Targets = append(out.Targets, target)
 			}

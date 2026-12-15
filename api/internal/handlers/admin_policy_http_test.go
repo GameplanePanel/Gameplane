@@ -38,7 +38,7 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	}
 	signin := func(name, role string) login {
 		t.Helper()
-		id := seedUser(t, store, name, role, "active-account-password")
+		id := seedUserContext(ctx, t, store, name, role, "active-account-password")
 		if err := store.SetClusterRoleBinding(ctx, nil, id, "local", role); err != nil {
 			t.Fatal(err)
 		}
@@ -187,12 +187,40 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	call(first, reader, "GET", "/servers/survival", nil, 200)
 	call(second, reader, "POST", "/servers/survival:restart", nil, 403)
 	edit := map[string]any{"operation": "edit", "name": "Match observer", "grants": []any{grant("server.view"), grant("power.restart")}}
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET suspended=1 WHERE id=?", reader.id); err != nil {
+		t.Fatal(err)
+	}
+	var dormant struct{ Impact roleImpact }
+	diff := preview(role, edit)
+	if err := json.Unmarshal([]byte(diff), &dormant); err != nil || len(dormant.Impact.Targets) != 1 ||
+		!dormant.Impact.Targets[0].Suspended || dormant.Impact.Targets[0].UserID != reader.id ||
+		dormant.Impact.CoveredAssignees.Count == nil || *dormant.Impact.CoveredAssignees.Count != 1 || !strings.Contains(diff, "power.restart") {
+		t.Fatalf("missing dormant role change: %s (%v)", diff, err)
+	}
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET suspended=0 WHERE id=?", reader.id); err != nil {
+		t.Fatal(err)
+	}
+	call(second, admin, "PUT", role, edit, 409)
 	if diff := preview(role, edit); !strings.Contains(diff, "uid-a") || !strings.Contains(diff, "power.restart") || strings.Contains(diff, "uid-b") {
 		t.Fatalf("unexpected impact %s", diff)
 	}
 	block := "/access/blocks/owner-hidden"
 	rule := map[string]any{"operation": "create", "rule": map[string]any{"subjectUser": owner.id, "action": "server.view", "cluster": "local", "namespace": ns, "server": "survival"}}
 	call(first, owner, "POST", block+"/preview", rule, 403)
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET suspended=1 WHERE id=?", owner.id); err != nil {
+		t.Fatal(err)
+	}
+	var dormantBlock struct{ Impact blockImpact }
+	diff = preview(block, rule)
+	if err := json.Unmarshal([]byte(diff), &dormantBlock); err != nil || len(dormantBlock.Impact.Targets) != 1 ||
+		!dormantBlock.Impact.Targets[0].Suspended || dormantBlock.Impact.Targets[0].RegistrationUID != "cluster" ||
+		dormantBlock.Impact.Targets[0].UserID != owner.id || dormantBlock.Impact.Targets[0].UID != "uid-a" {
+		t.Fatalf("missing dormant Block change: %s (%v)", diff, err)
+	}
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET suspended=0 WHERE id=?", owner.id); err != nil {
+		t.Fatal(err)
+	}
+	call(second, admin, "PUT", block, rule, 409)
 	if diff := preview(block, rule); !strings.Contains(diff, "uid-a") {
 		t.Fatalf("Block omitted the target: %s", diff)
 	}

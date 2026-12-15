@@ -43,16 +43,11 @@ type blockRequest struct {
 	Preview   string            `json:"preview,omitempty"`
 }
 type blockImpact struct {
-	Before  *access.BlockRule   `json:"before"`
-	After   *access.BlockRule   `json:"after"`
-	Targets []blockTargetImpact `json:"targets"`
-	Partial bool                `json:"partial"`
-	Future  bool                `json:"future"`
-}
-type blockTargetImpact struct {
-	UID    string          `json:"uid"`
-	UserID int64           `json:"userId"`
-	Change []access.Change `json:"decisions"`
+	Before  *access.BlockRule `json:"before"`
+	After   *access.BlockRule `json:"after"`
+	Targets []policyTarget    `json:"targets"`
+	Partial bool              `json:"partial"`
+	Future  bool              `json:"future"`
 }
 
 func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
@@ -96,7 +91,7 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 			writeAccessError(w, r, db.ErrAccessChange)
 			return
 		}
-		impact := blockImpact{Before: before, After: body.Rule, Targets: []blockTargetImpact{}}
+		impact := blockImpact{Before: before, After: body.Rule, Targets: []policyTarget{}}
 		target := body.Rule
 		if target == nil {
 			target = before
@@ -128,17 +123,12 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 			writeAccessError(w, r, db.ErrAccessConflict)
 			return
 		}
-		tx, err := h.store.BeginUserManagement(ctx)
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		defer func() { _ = tx.Rollback() }()
-		user, ok := protectedAccessWriter(w, r, tx)
+		review, ok := h.beginPolicyReview(w, r, servers)
 		if !ok {
 			return
 		}
-		current, err := access.Blocks(ctx, tx)
+		defer func() { _ = review.reader.Rollback() }()
+		current, err := access.Blocks(ctx, review.reader)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
@@ -150,9 +140,9 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 		if body.Rule != nil {
 			var n int
 			if target.SubjectUser > 0 {
-				err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE id=?", target.SubjectUser).Scan(&n)
+				err = review.reader.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE id=?", target.SubjectUser).Scan(&n)
 			} else {
-				err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM server_access_roles WHERE id=? AND "+db.ServerRoleOnTarget,
+				err = review.reader.QueryRowContext(ctx, "SELECT COUNT(*) FROM server_access_roles WHERE id=? AND "+db.ServerRoleOnTarget,
 					target.SubjectRole, target.RegistrationUID, target.NamespaceUID, target.ServerUID).Scan(&n)
 			}
 			if err != nil {
@@ -164,47 +154,33 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 				return
 			}
 		}
-		subjects, err := blockSubjects(ctx, tx, before, body.Rule)
+		subjects, err := blockSubjects(ctx, review.reader, before, body.Rule)
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		people, err := policySubjectsByID(ctx, review.reader)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
 		for _, server := range servers {
 			for _, subject := range subjects {
-				old, err := access.LoadIn(ctx, tx, subject, server.Target)
+				person, ok := people[subject]
+				if !ok {
+					continue
+				}
+				all, err := access.PreviewBlockImpact(ctx, review.reader, subject, server.Target, id, body.Rule, server.Gates(ctx))
 				if err != nil {
 					httperr.Write(w, r, err)
 					return
 				}
-				next := old.WithBlock(id, body.Rule)
-				requests := access.PreviewRequests(old, next)
-				for _, b := range []*access.BlockRule{before, body.Rule} {
-					if b != nil {
-						for _, sel := range b.Selectors {
-							if sel.Mode == "subtree" {
-								sel.Mode = "exact"
-							}
-							requests = append(requests, access.Request{Action: b.Action, Selector: sel, Operation: access.Projection(b.Action)})
-						}
-					}
-				}
-				var affected []access.Change
-				for _, change := range access.Preview(old, next, requests, server.Gates(ctx)) {
-					if !reflect.DeepEqual(change.Before, change.After) {
-						affected = append(affected, change)
-					}
-				}
-				if len(affected) > 0 {
-					impact.Targets = append(impact.Targets, blockTargetImpact{server.Target.UID, subject, affected})
+				if affected := person.target(server, all); len(affected.Decisions) > 0 {
+					impact.Targets = append(impact.Targets, affected)
 				}
 			}
 		}
-		var rev int64
-		if err := tx.QueryRowContext(ctx, "SELECT revision FROM access_reset_state WHERE id=1 AND active=1").Scan(&rev); err != nil {
-			writeAccessError(w, r, err)
-			return
-		}
-		token, err := policyDigest([]any{user.ID, rev, body.Operation, impact})
+		token, err := review.digest(body.Operation, impact)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
@@ -217,11 +193,20 @@ func (h serverRolesHandler) blockChange(previewOnly bool) http.HandlerFunc {
 			writeAccessError(w, r, db.ErrAccessConflict)
 			return
 		}
+		tx, ok := h.confirmPolicyReview(w, r, review, func() ([]access.Server, bool) {
+			current := *target
+			live, incomplete, err := blockInventory(ctx, rt, &current, body.Rule != nil)
+			return live, err == nil && incomplete == partial && reflect.DeepEqual(current, *target)
+		})
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
 		if err := saveBlock(ctx, tx, id, body.Rule); err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
-		if err := commitPolicyChange(r, tx, h.auditor, user, id, http.StatusNoContent, body.Operation, token,
+		if err := commitPolicyChange(r, tx, h.auditor, review.user, id, http.StatusNoContent, body.Operation, token,
 			map[string]any{"impact": impact}); err != nil {
 			httperr.Write(w, r, err)
 			return
@@ -274,8 +259,8 @@ func blockInventory(ctx context.Context, rt *access.Runtime, b *access.BlockRule
 	out := []access.Server{}
 	partial := err != nil
 	for i := range items {
-		s, err := rt.Inspect(ctx, b.Cluster, b.Namespace, &items[i])
-		if err != nil {
+		s, err := rt.CurrentInventory(ctx, b.Cluster, b.Namespace, &items[i])
+		if err != nil || s.Target.RegistrationUID != scope.RegistrationUID || s.Target.NamespaceUID != scope.NamespaceUID {
 			partial = true
 			continue
 		}
@@ -299,20 +284,20 @@ func blockSubjects(ctx context.Context, tx *sql.Tx, rules ...*access.BlockRule) 
 			UNION SELECT b.user_id FROM user_role_bindings b JOIN workload_role_inheritance i ON b.role_name=i.role_name
 			WHERE i.server_role_id=? AND b.binding_kind='workload'`, b.SubjectRole, b.SubjectRole)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("load Block subjects: %w", err)
 		}
 		for rows.Next() {
 			var id int64
 			if err := rows.Scan(&id); err != nil {
 				_ = rows.Close()
-				return nil, err
+				return nil, fmt.Errorf("scan Block subject: %w", err)
 			}
 			ids = append(ids, id)
 		}
 		err = rows.Err()
 		_ = rows.Close()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("iterate Block subjects: %w", err)
 		}
 	}
 	slices.Sort(ids)
@@ -326,13 +311,15 @@ func saveBlock(ctx context.Context, tx *sql.Tx, id string, b *access.BlockRule) 
 	if b != nil {
 		selectors, err := json.Marshal(b.Selectors)
 		if err != nil {
-			return err
+			return fmt.Errorf("encode Block selectors: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,subject_role,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
 			VALUES (?,NULLIF(?,0),NULLIF(?,''),?,?,?,?,?,?,?,?)`, id, b.SubjectUser, b.SubjectRole, b.Cluster, b.RegistrationUID, b.Namespace, b.NamespaceUID, b.Server, b.ServerUID, b.Action, string(selectors)); err != nil {
 			return fmt.Errorf("store access Block: %w", err)
 		}
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1")
-	return err
+	if _, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1"); err != nil {
+		return fmt.Errorf("advance Block revision: %w", err)
+	}
+	return nil
 }

@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -38,7 +37,14 @@ type policyTarget struct {
 	UID             string          `json:"uid"`
 	UserID          int64           `json:"userId"`
 	Suspended       bool            `json:"suspended,omitempty"`
+	PendingSetup    bool            `json:"pendingSetup,omitempty"`
 	Decisions       []access.Change `json:"decisions"`
+}
+
+func (t policyTarget) activePermissionChange() bool {
+	return !t.Suspended && !t.PendingSetup && slices.ContainsFunc(t.Decisions, func(c access.Change) bool {
+		return (c.Before.Status == access.Permitted) != (c.After.Status == access.Permitted)
+	})
 }
 
 type templateInstallation struct {
@@ -149,26 +155,47 @@ type policySubject struct {
 	id        int64
 	username  string
 	suspended int
+	pending   bool
 }
 
 func policySubjects(ctx context.Context, q db.Reader) ([]policySubject, error) {
-	rows, err := q.QueryContext(ctx, "SELECT id,username,suspended FROM users ORDER BY id")
+	rows, err := q.QueryContext(ctx, `SELECT u.id,u.username,u.suspended,
+		EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)
+		FROM users u ORDER BY u.id`)
 	if err != nil {
-		return nil, fmt.Errorf("load publication subjects: %w", err)
+		return nil, fmt.Errorf("load policy subjects: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var users []policySubject
 	for rows.Next() {
 		var user policySubject
-		if err := rows.Scan(&user.id, &user.username, &user.suspended); err != nil {
-			return nil, fmt.Errorf("scan publication subject: %w", err)
+		if err := rows.Scan(&user.id, &user.username, &user.suspended, &user.pending); err != nil {
+			return nil, fmt.Errorf("scan policy subject: %w", err)
 		}
 		users = append(users, user)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate publication subjects: %w", err)
+		return nil, fmt.Errorf("iterate policy subjects: %w", err)
 	}
 	return users, nil
+}
+
+func policySubjectsByID(ctx context.Context, q db.Reader) (map[int64]policySubject, error) {
+	users, err := policySubjects(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]policySubject, len(users))
+	for _, person := range users {
+		out[person.id] = person
+	}
+	return out, nil
+}
+
+func (p policySubject) target(s access.Server, changes []access.Change) policyTarget {
+	out := changedDecisions(s, p.id, changes)
+	out.Suspended, out.PendingSetup = p.suspended != 0, p.pending
+	return out
 }
 
 func policyDelta(ctx context.Context, s access.Server, id int64, before, after access.Snapshot) policyTarget {
@@ -227,44 +254,22 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 		}
 		servers, partial := policyInventory(ctx, rt, candidate.Identity)
 		installs, unknownInstalls := matchingInstallations(ctx, rt, candidate.Identity)
-		partial = partial || unknownInstalls
-		// A preview only needs a stable read snapshot. Confirmation recomputes
-		// the digest inside the management transaction before applying it.
-		var tx *sql.Tx
-		if mode == "preview" {
-			opts := &sql.TxOptions{ReadOnly: true}
-			if h.store.Driver == "postgres" {
-				opts.Isolation = sql.LevelRepeatableRead
-			}
-			tx, err = h.store.DB.BeginTx(ctx, opts)
-		} else {
-			tx, err = h.store.BeginUserManagement(ctx)
-		}
-		if err != nil {
-			httperr.Write(w, r, err)
-			return
-		}
-		defer func() { _ = tx.Rollback() }()
-		user, ok := protectedAccessWriter(w, r, tx)
+		review, ok := h.beginPolicyReview(w, r, servers)
 		if !ok {
 			return
 		}
-		var revision int64
-		if err := tx.QueryRowContext(ctx, "SELECT revision FROM access_reset_state WHERE id=1 AND active=1").Scan(&revision); err != nil {
-			writeAccessError(w, r, err)
-			return
-		}
-		before, err := access.ReadPublication(ctx, tx, candidate.Identity)
+		defer func() { _ = review.reader.Rollback() }()
+		before, err := access.ReadPublication(ctx, review.reader, candidate.Identity)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
-		after, err := before.Propose(candidate, body.PublicationChange, revision+1)
+		after, err := before.Propose(candidate, body.PublicationChange, review.revision+1)
 		if err != nil {
 			writeAccessError(w, r, err)
 			return
 		}
-		users, err := policySubjects(ctx, tx)
+		users, err := policySubjects(ctx, review.reader)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
@@ -277,32 +282,32 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 		for _, s := range servers {
 			observed = append(observed, s.Target)
 			matching = append(matching, templateMatch{s.Target.Cluster, s.Target.Namespace, s.Target.Name, s.Target.UID})
-			beforeCount := len(targets)
+			activeChange := false
 			for _, person := range users {
 				id := person.id
-				all, err := access.PreviewPublicationImpact(ctx, tx, id, s.Target, after, s.Gates(ctx))
+				all, err := access.PreviewPublicationImpact(ctx, review.reader, id, s.Target, after, s.Gates(ctx))
 				if err != nil {
 					httperr.Write(w, r, err)
 					return
 				}
-				change := changedDecisions(s, id, all)
-				change.Suspended = person.suspended != 0
+				change := person.target(s, all)
 				if len(change.Decisions) > 0 {
 					targets = append(targets, change)
 					usernames[id] = person.username
+					activeChange = activeChange || change.activePermissionChange()
 				}
 			}
-			if len(targets) != beforeCount {
+			if activeChange {
 				affected++
 			}
 		}
-		token, err := policyDigest([]any{user.ID, candidate, revision, before, after, observed, installs, targets, partial, body.PublicationChange})
+		token, err := review.digest(candidate, before, after, installs, targets, partial, unknownInstalls, body.PublicationChange)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
 		if mode == "preview" {
-			writeJSON(w, map[string]any{"before": before, "after": after, "targets": targets, "partial": partial, "future": true, "preview": token,
+			writeJSON(w, map[string]any{"before": before, "after": after, "targets": targets, "partial": partial || unknownInstalls, "future": true, "preview": token,
 				"installations": installs, "matchingServers": matching, "affectedServerCount": affected, "usernames": usernames})
 			return
 		}
@@ -310,6 +315,17 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			writeAccessError(w, r, db.ErrAccessConflict)
 			return
 		}
+		tx, ok := h.confirmPolicyReview(w, r, review, func() ([]access.Server, bool) {
+			live, incomplete := policyInventory(ctx, rt, candidate.Identity)
+			current, unknown := matchingInstallations(ctx, rt, candidate.Identity)
+			selected, err := rt.ReviewCandidate(ctx, cl, ns, chi.URLParam(r, "template"), r.URL.Query().Get("server"))
+			return live, err == nil && reflect.DeepEqual(selected, candidate) && slices.Equal(current, installs) &&
+				incomplete == partial && unknown == unknownInstalls
+		})
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
 		if err := access.SavePublication(ctx, tx, after); err != nil {
 			writeAccessError(w, r, err)
 			return
@@ -318,9 +334,9 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			writeAccessError(w, r, err)
 			return
 		}
-		if err := commitPolicyChange(r, tx, h.auditor, user, candidate.Identity, http.StatusNoContent, mode, token, map[string]any{
-			"reviewerId": user.ID, "decision": body.PublicationChange, "before": before, "after": after,
-			"installations": installs, "changes": targets, "partial": partial,
+		if err := commitPolicyChange(r, tx, h.auditor, review.user, candidate.Identity, http.StatusNoContent, mode, token, map[string]any{
+			"reviewerId": review.user.ID, "decision": body.PublicationChange, "before": before, "after": after,
+			"installations": installs, "changes": targets, "partial": partial || unknownInstalls,
 		}); err != nil {
 			httperr.Write(w, r, err)
 			return

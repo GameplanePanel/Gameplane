@@ -39,14 +39,17 @@ func Blocks(ctx context.Context, q db.Reader) ([]BlockRule, error) {
 		var b BlockRule
 		var raw string
 		if err := rows.Scan(&b.ID, &b.SubjectUser, &b.SubjectRole, &b.Cluster, &b.RegistrationUID, &b.Namespace, &b.NamespaceUID, &b.Server, &b.ServerUID, &b.Action, &raw); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan access Block: %w", err)
 		}
 		if err := json.Unmarshal([]byte(raw), &b.Selectors); err != nil {
 			return nil, fmt.Errorf("decode Block selectors: %w", err)
 		}
 		out = append(out, b)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate access Blocks: %w", err)
+	}
+	return out, nil
 }
 
 // WithBlock replaces a single rule in memory for a before/after preview.
