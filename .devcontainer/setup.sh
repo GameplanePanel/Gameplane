@@ -30,6 +30,18 @@ die() { printf "\n\033[1;31m[devcontainer] ERROR:\033[0m %s\n" "$*" >&2; exit 1;
 fetch() {
 	curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 20 -o "$1" "$2"
 }
+# retry runs a command up to four times: the Go module proxy and checksum
+# database sometimes drop a stream (seen: sum.golang.org "stream error ...
+# INTERNAL_ERROR"), which fails go mod download and go install.
+retry() {
+	local attempt
+	for attempt in 1 2 3; do
+		"$@" && return 0
+		log "attempt ${attempt}/4 failed: $*; retrying in $((attempt * 15))s"
+		sleep $((attempt * 15))
+	done
+	"$@"
+}
 
 if [ "$#" -ne 1 ]; then
 	echo "usage: setup.sh <setup.env>" >&2
@@ -149,7 +161,7 @@ step_golangci_lint() {
 		return 0
 	fi
 	log "installing golangci-lint ${GOLANGCI_LINT_VERSION}"
-	GOBIN="$bin_dir" go install \
+	GOBIN="$bin_dir" retry go install \
 		"github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
 }
 
@@ -162,7 +174,7 @@ step_envtest() {
 	bin="$bin_dir/setup-envtest"
 	if [ ! -x "$bin" ]; then
 		log "installing setup-envtest ${SETUP_ENVTEST_VERSION}"
-		GOBIN="$bin_dir" go install \
+		GOBIN="$bin_dir" retry go install \
 			"sigs.k8s.io/controller-runtime/tools/setup-envtest@${SETUP_ENVTEST_VERSION}"
 	fi
 	log "fetching envtest binaries for K8s ${ENVTEST_K8S_VERSION}"
@@ -176,7 +188,7 @@ step_go_mod_download() {
 	local m
 	for m in $GO_MODULES; do
 		log "go mod download ($m)"
-		( cd "$m" && go mod download )
+		retry go -C "$m" mod download
 	done
 }
 
