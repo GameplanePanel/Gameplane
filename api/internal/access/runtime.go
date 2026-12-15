@@ -205,20 +205,26 @@ func (rt Runtime) CurrentInventory(ctx context.Context, cluster, namespace strin
 // VisibleServerInNamespace scans a consistent, paginated LIST. Only a
 // candidate that would disclose the namespace needs a fresh server GET.
 func (rt Runtime) VisibleServerInNamespace(ctx context.Context, actor int64, cluster, namespace string) bool {
-	return rt.findVisibleServer(ctx, actor, cluster, namespace, Snapshot.canViewServer) != ""
+	return rt.DiscoveryTarget(ctx, actor, cluster, namespace).UID != ""
 }
 
-func (rt Runtime) findVisibleServer(ctx context.Context, actor int64, cluster, namespace string, visible func(Snapshot, context.Context, Server) bool) string {
+// DiscoveryTarget returns one verified candidate for a final SQL visibility
+// check after other namespaces and registrations have been enumerated.
+func (rt Runtime) DiscoveryTarget(ctx context.Context, actor int64, cluster, namespace string) Target {
+	return rt.findVisibleServer(ctx, actor, cluster, namespace, Snapshot.canViewServer)
+}
+
+func (rt Runtime) findVisibleServer(ctx context.Context, actor int64, cluster, namespace string, visible func(Snapshot, context.Context, Server) bool) Target {
 	if rt.Registry == nil || rt.Store == nil {
-		return ""
+		return Target{}
 	}
 	id, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
 	if err != nil {
-		return ""
+		return Target{}
 	}
 	k, ok := rt.Registry.Get(cluster)
 	if !ok || k == nil || k.Dynamic == nil {
-		return ""
+		return Target{}
 	}
 	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(namespace)
 	opts := metav1.ListOptions{Limit: 200}
@@ -226,12 +232,12 @@ func (rt Runtime) findVisibleServer(ctx context.Context, actor int64, cluster, n
 	for {
 		list, err := servers.List(ctx, opts)
 		if err != nil || list == nil {
-			return ""
+			return Target{}
 		}
 		again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
 		current, ok := rt.Registry.Get(cluster)
 		if err != nil || again != id || !ok || current != k {
-			return ""
+			return Target{}
 		}
 		for i := range list.Items {
 			obj := &list.Items[i]
@@ -249,12 +255,12 @@ func (rt Runtime) findVisibleServer(ctx context.Context, actor int64, cluster, n
 				continue
 			}
 			if currentSnapshot, err := Load(ctx, rt.Store, actor, current.Target); err == nil && visible(currentSnapshot, ctx, current) {
-				return current.Target.Name
+				return current.Target
 			}
 		}
 		next := list.GetContinue()
 		if next == "" || visited[next] {
-			return ""
+			return Target{}
 		}
 		visited[next] = true
 		opts.Continue = next

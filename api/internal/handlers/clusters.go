@@ -8,11 +8,9 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"sort"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -110,6 +108,37 @@ type clustersHandler struct {
 	namespace string
 }
 
+func (h clustersHandler) managementCurrent(ctx context.Context) bool {
+	rt := access.RuntimeFrom(ctx)
+	return ctx.Err() == nil && (rt == nil || h.reg != nil && h.reg == rt.Registry && h.reg.Management() == h.k)
+}
+
+func (h clustersHandler) canRegister(ctx context.Context) bool {
+	return h.managementCurrent(ctx) && rbac.RegistrationMatches(ctx, "", rbac.RegistrationCollection)
+}
+
+// Each compare-and-swap retries against a new object. Verify both the original
+// generation and current actor before issuing any credential or object write.
+func (h clustersHandler) registrationMatches(ctx context.Context, name string, obj *unstructured.Unstructured) bool {
+	return obj != nil && obj.GetName() == name && obj.GetNamespace() == "" && obj.GetDeletionTimestamp() == nil &&
+		h.managementCurrent(ctx) && rbac.RegistrationMatches(ctx, name, string(obj.GetUID()))
+}
+
+// An ambiguous write or a replacement registration may still refer to this
+// Secret. Preserve it unless we can demonstrate the pointer was detached.
+func (h clustersHandler) credentialDetached(ctx context.Context, cluster, name string, path ...string) bool {
+	current, err := h.k.Clusters().Get(ctx, cluster, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return true
+	}
+	if err != nil || current == nil || current.GetName() != cluster || current.GetNamespace() != "" {
+		slog.Warn("cannot verify credential reference during cleanup", "cluster", cluster)
+		return false
+	}
+	ref, _, err := unstructured.NestedString(current.Object, append([]string{"spec"}, path...)...)
+	return err == nil && ref != name
+}
+
 // clusterRegistryView is the public projection of a remote cluster. Never includes kubeconfig data.
 type clusterRegistryView struct {
 	AccessScopes        []string              `json:"accessScopes"`
@@ -181,125 +210,97 @@ func readableAccessScopes(u *auth.User, cluster string) []string {
 }
 
 func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
-	u := auth.UserFromContext(req.Context())
-	if u == nil {
+	ctx := req.Context()
+	caller := auth.UserFromContext(ctx)
+	if caller == nil {
 		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 		return
 	}
+	rt := access.RuntimeFrom(ctx)
+	rows, err := h.registrations(ctx, rt)
+	var p discoveryPolicy
+	if err == nil {
+		p, err = h.discovery(ctx, rt, caller, rows)
+	}
+	if errors.Is(err, errScopeDenied) {
+		accountDenied(w, req)
+		return
+	}
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	out := clustersListResp{Items: make([]clusterRegistryView, 0)}
-	local := h.reg.DefaultID()
-	var policy rbac.RegistrationPolicy
-	rt := access.RuntimeFrom(req.Context())
-	if rt != nil {
-		var err error
-		policy, err = rbac.ReadRegistrationPolicy(req.Context(), rt.Store.DB, u.ID)
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		out.CanRegister = policy.Allows("cluster:register", rbac.RegistrationCollection)
-	} else {
-		out.CanRegister = u.Can("cluster:manage", false, "", "")
-	}
-	localInventory := u.InventoryOn(local)
-	localView := clusterRegistryView{Name: local, CanViewInventory: localInventory.Nodes, CanViewHealth: localInventory.Health, AccessScopes: readableAccessScopes(u, local)}
-	sftpPolicy, err := rbac.ReadClusterSFTPPolicy(req.Context(), rt, u)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	if rt != nil {
-		if uid, err := h.reg.RegistrationUID(req.Context(), local); err == nil {
-			localView.CanReadSFTP = sftpPolicy.CanRead(local, uid)
-			if policy.Allows("cluster:registrations:read", uid) {
-				localView.RegistrationUID = uid
-			}
+	_, token := auth.MCPTokenFromContext(ctx)
+	if h.k != nil && !token {
+		out.CanRegister = p.registrations.Allows("cluster:register", rbac.RegistrationCollection)
+		if rt == nil {
+			out.CanRegister = p.user.Can("cluster:manage", false, "", "")
 		}
 	}
-	localView.RegistrationActions = registrationActions(policy, localView.RegistrationUID, true)
-	if h.reg.Default() != nil && (localView.CanReadSFTP || localView.RegistrationUID != "" || visibleServerCluster(req.Context(), u, local)) {
-		if rt == nil || localView.RegistrationUID != "" || localInventory.Health {
-			localView.Phase = "Healthy"
-		}
-		out.Items = append(out.Items, localView)
-	}
-	if h.k == nil {
-		writeJSON(w, out)
-		return
-	}
-	// Persisted registrations remain discoverable when a kubeconfig cannot
-	// load; the client registry alone would silently drop those clusters.
-	registrations, err := h.k.Clusters().List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		// Older single-cluster installations may not have the optional CRD.
-		// Only that absence may degrade to local discovery; permission and
-		// transport failures must remain visible instead of hiding remotes.
-		if apierrors.IsNotFound(err) {
-			writeJSON(w, out)
-			return
-		}
-		httperr.Write(w, req, err)
-		return
-	}
-	sort.Slice(registrations.Items, func(i, j int) bool {
-		return registrations.Items[i].GetName() < registrations.Items[j].GetName()
-	})
-	for _, registration := range registrations.Items {
-		id := registration.GetName()
-		registryRead := registration.GetUID() != "" && policy.Allows("cluster:registrations:read", string(registration.GetUID()))
-		if id == local || registration.GetDeletionTimestamp() != nil {
+	for _, row := range rows {
+		if !p.visible(row) {
 			continue
 		}
-		sftpRead := sftpPolicy.CanRead(id, string(registration.GetUID()))
-		if !sftpRead && !registryRead && !visibleServerCluster(req.Context(), u, id) {
-			continue
+		inventory := p.user.InventoryOn(row.name)
+		registryRead := p.registrations.Allows("cluster:registrations:read", row.uid)
+		item := clusterRegistryView{
+			Name: row.name, CanViewInventory: inventory.Nodes, CanViewHealth: inventory.Health,
+			AccessScopes: []string{}, RegistrationActions: registrationActions(p.registrations, row.uid, row.remote == nil),
+			CanReadSFTP: p.sftp.CanRead(row.name, row.uid),
 		}
-		inventory := u.InventoryOn(id)
-		item := clusterRegistryView{Name: id, CanViewInventory: inventory.Nodes, CanViewHealth: inventory.Health, AccessScopes: readableAccessScopes(u, id)}
-		item.CanReadSFTP = sftpRead
-		item.RegistrationActions = registrationActions(policy, string(registration.GetUID()), false)
-		item.DisplayName, _, _ = unstructured.NestedString(registration.Object, "spec", "displayName")
+		if !token {
+			item.AccessScopes = readableAccessScopes(p.user, row.name)
+		}
 		if registryRead {
-			item.RegistrationUID = string(registration.GetUID())
-			ref, _, _ := unstructured.NestedString(registration.Object, "spec", "kubeconfigSecret", "name")
-			item.Credentials = &registrationPresence{Kubeconfig: ref != "", Gateway: gatewayCredentialName(&registration) != ""}
+			item.RegistrationUID = row.uid
 		}
-		if rt != nil && !inventory.Health && !registryRead {
-			// Navigation for an assigned server reveals the cluster label alone.
-			out.Items = append(out.Items, item)
-			continue
+		if row.remote == nil {
+			if rt == nil || registryRead || inventory.Health {
+				item.Phase = "Healthy"
+			}
+		} else {
+			h.projectRegistration(&item, row.remote, inventory, registryRead, rt != nil)
 		}
+		out.Items = append(out.Items, item)
+	}
+	writeJSON(w, out)
+}
+
+func (h clustersHandler) projectRegistration(item *clusterRegistryView, registration *unstructured.Unstructured, inventory auth.ClusterInventory, registryRead, scoped bool) {
+	item.DisplayName, _, _ = unstructured.NestedString(registration.Object, "spec", "displayName")
+	if registryRead {
+		ref, _, _ := unstructured.NestedString(registration.Object, "spec", "kubeconfigSecret", "name")
+		item.Credentials = &registrationPresence{Kubeconfig: ref != "", Gateway: gatewayCredentialName(registration) != ""}
+	}
+	if scoped && !inventory.Health && !registryRead {
+		return
+	}
+	if !scoped || inventory.Full {
 		item.ControlPlaneNamespace, _, _ = unstructured.NestedString(registration.Object, "spec", "controlPlaneNamespace")
 		if item.ControlPlaneNamespace == "" {
 			item.ControlPlaneNamespace = defaultClusterControlPlaneNamespace
 		}
-		item.Phase, _, _ = unstructured.NestedString(registration.Object, "status", "phase")
-		if rt != nil && !inventory.Full {
-			item.ControlPlaneNamespace = ""
-		}
-		if inventory.Full {
-			item.Message, _, _ = unstructured.NestedString(registration.Object, "status", "message")
-		}
-		if inventory.Health {
-			item.ServerVersion, _, _ = unstructured.NestedString(registration.Object, "status", "serverVersion")
-			item.LastCheckTime, _, _ = unstructured.NestedString(registration.Object, "status", "lastCheckTime")
-		}
-		if client, ok := h.reg.Get(id); !ok || client == nil || client.Typed == nil {
-			item.Phase = "Unhealthy"
-			if inventory.Health {
-				item.Message = "Cluster connection is unavailable"
-			}
-		}
-		out.Items = append(out.Items, item)
 	}
-
-	writeJSON(w, out)
+	item.Phase, _, _ = unstructured.NestedString(registration.Object, "status", "phase")
+	if inventory.Full {
+		item.Message, _, _ = unstructured.NestedString(registration.Object, "status", "message")
+	}
+	if inventory.Health {
+		item.ServerVersion, _, _ = unstructured.NestedString(registration.Object, "status", "serverVersion")
+		item.LastCheckTime, _, _ = unstructured.NestedString(registration.Object, "status", "lastCheckTime")
+	}
+	if client, ok := h.reg.Get(item.Name); !ok || client == nil || client.Typed == nil {
+		item.Phase = "Unhealthy"
+		if inventory.Health {
+			item.Message = "Cluster connection is unavailable"
+		}
+	}
 }
 
 func (h clustersHandler) create(w http.ResponseWriter, req *http.Request) {
 	var in clusterCreateReq
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
-		httperr.Write(w, req, err)
+	if !decodeAccessRequest(w, req, &in) {
 		return
 	}
 
@@ -381,6 +382,10 @@ func (h clustersHandler) create(w http.ResponseWriter, req *http.Request) {
 			spec["controlPlaneNamespace"] = in.ControlPlaneNamespace
 		}
 	}
+	if !h.canRegister(req.Context()) {
+		http.NotFound(w, req)
+		return
+	}
 	if h.k.RegisterCluster != nil {
 		_, err = h.k.RegisterCluster(req.Context(), h.namespace, secret, clusterCR)
 	} else if h.k.IsStandalone() {
@@ -409,21 +414,32 @@ func (h clustersHandler) create(w http.ResponseWriter, req *http.Request) {
 // credential we created and use a bounded independent context so cancellation
 // does not strand it. An ambiguous CR write retains possibly-live credentials.
 func (h clustersHandler) registerKubernetesCluster(ctx context.Context, secret *corev1.Secret, registration *unstructured.Unstructured) error {
+	// A registration can outlive its fixed-name Secret. Never repair it by
+	// accident under create authority. Replacement is a separate duty.
+	name := registration.GetName()
+	_, readErr := h.k.Clusters().Get(ctx, name, metav1.GetOptions{})
+	if !h.canRegister(ctx) {
+		return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name)
+	}
+	if readErr == nil {
+		return apierrors.NewAlreadyExists(kube.GVRCluster.GroupResource(), name)
+	}
+	if !apierrors.IsNotFound(readErr) {
+		return readErr
+	}
 	created, err := h.k.Secrets(h.namespace).Create(ctx, secret, metav1.CreateOptions{})
 	if err != nil {
 		return err
 	}
-	if _, err := h.k.Clusters().Create(ctx, registration, metav1.CreateOptions{}); err != nil {
+	if h.canRegister(ctx) {
+		_, err = h.k.Clusters().Create(ctx, registration, metav1.CreateOptions{})
+	} else {
+		err = apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name)
+	}
+	if err != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		current, readErr := h.k.Clusters().Get(cleanupCtx, registration.GetName(), metav1.GetOptions{})
-		ref := ""
-		if readErr == nil {
-			ref, _, _ = unstructured.NestedString(current.Object, "spec", "kubeconfigSecret", "name")
-		}
-		if apierrors.IsNotFound(readErr) || (readErr == nil && ref != created.Name) {
-			_ = h.k.Secrets(h.namespace).Delete(cleanupCtx, created.Name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(created)})
-		}
+		h.cleanupKubeconfigCredential(cleanupCtx, name, created)
 		return err
 	}
 	return nil
@@ -450,7 +466,7 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if !rbac.RegistrationMatches(req.Context(), name, string(u.GetUID())) {
+	if !h.registrationMatches(req.Context(), name, u) {
 		http.NotFound(w, req)
 		return
 	}
@@ -464,13 +480,16 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		if current.GetUID() != originalUID {
+		if current == nil || current.GetUID() != originalUID || current.GetDeletionTimestamp() != nil {
 			return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name)
 		}
 		secretName, _, _ := unstructured.NestedString(current.Object, "spec", "kubeconfigSecret", "name")
 		kubeconfigSecret, err = clusterKubeconfigSecret(ctx, h.k, h.namespace, name, secretName)
 		if err != nil && !apierrors.IsNotFound(err) {
 			return err
+		}
+		if !h.registrationMatches(ctx, name, current) {
+			return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name)
 		}
 		if err := h.k.Clusters().Delete(ctx, name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(current)}); err != nil {
 			return err
@@ -498,9 +517,7 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 		// A blocked gateway read must not consume the kubeconfig's cleanup budget.
 		credentialCtx, cancelCredential := context.WithTimeout(context.WithoutCancel(req.Context()), 5*time.Second)
 		defer cancelCredential()
-		if err := h.k.Secrets(h.namespace).Delete(credentialCtx, kubeconfigSecret.Name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(kubeconfigSecret)}); err != nil && !apierrors.IsNotFound(err) {
-			slog.Warn("cluster delete: kubeconfig secret cleanup failed", "cluster", name, "err", err)
-		}
+		h.cleanupKubeconfigCredential(credentialCtx, name, kubeconfigSecret)
 	}
 
 	w.WriteHeader(http.StatusNoContent)

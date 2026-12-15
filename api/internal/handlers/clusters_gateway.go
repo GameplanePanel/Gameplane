@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -45,7 +43,7 @@ func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	var in clusterGatewayRequest
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+	if !strictJSONBody(w, req, &in, 1<<20) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid gateway configuration"))
 		return
 	}
@@ -71,7 +69,7 @@ func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Reque
 		httperr.Write(w, req, err)
 		return
 	}
-	if registration.GetDeletionTimestamp() != nil || !rbac.RegistrationMatches(req.Context(), name, string(registration.GetUID())) {
+	if !h.registrationMatches(req.Context(), name, registration) {
 		httperr.Write(w, req, apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name))
 		return
 	}
@@ -104,10 +102,7 @@ func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Reque
 	if err != nil {
 		// An update may have committed before a transport failure. Retain the
 		// credential when the live pointer cannot be checked safely.
-		current, readErr := h.k.Clusters().Get(cleanupCtx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(readErr) || (readErr == nil && gatewayCredentialName(current) != secretName) {
-			h.cleanupGatewayCredential(cleanupCtx, name, secretName)
-		}
+		h.cleanupGatewayCredential(cleanupCtx, name, secretName)
 		httperr.Write(w, req, err)
 		return
 	}
@@ -123,7 +118,7 @@ func (h clustersHandler) removeGateway(w http.ResponseWriter, req *http.Request)
 		httperr.Write(w, req, err)
 		return
 	}
-	if !rbac.RegistrationMatches(req.Context(), name, string(registration.GetUID())) {
+	if !h.registrationMatches(req.Context(), name, registration) {
 		http.NotFound(w, req)
 		return
 	}
@@ -155,7 +150,13 @@ func (h clustersHandler) cleanupGatewayCredential(ctx context.Context, cluster, 
 			return
 		}
 	}
-	if err := deleteManagedSecret(ctx, h.k, h.namespace, secretName, clusterGatewayLabel); err != nil && !apierrors.IsNotFound(err) {
+	check := func(*corev1.Secret) error {
+		if !h.credentialDetached(ctx, cluster, secretName, "agentGateway", "tlsSecretRef", "name") {
+			return apierrors.NewNotFound(corev1.Resource("secrets"), secretName)
+		}
+		return nil
+	}
+	if err := deleteManagedSecretIf(ctx, h.k, h.namespace, secretName, clusterGatewayLabel, check); err != nil && !apierrors.IsNotFound(err) {
 		slog.Warn("cluster gateway credential cleanup failed", "cluster", cluster)
 	}
 }
@@ -172,7 +173,7 @@ func (h clustersHandler) updateGatewayRegistration(ctx context.Context, original
 		if err != nil {
 			return err
 		}
-		if current.GetUID() != original.GetUID() || current.GetDeletionTimestamp() != nil {
+		if current == nil || current.GetUID() != original.GetUID() || !h.registrationMatches(ctx, original.GetName(), current) {
 			return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), original.GetName())
 		}
 		live, _, err := unstructured.NestedMap(current.Object, "spec", "agentGateway")

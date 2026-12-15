@@ -2,7 +2,9 @@ package rbac
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -35,13 +37,29 @@ func RegistrationMatches(ctx context.Context, name, uid string) bool {
 }
 
 func requestRegistrationPolicy(ctx context.Context, rt *access.Runtime, u *auth.User) (RegistrationPolicy, error) {
-	if _, err := auth.WorkloadCredentialRole(ctx, rt.Store.DB); err != nil {
+	opts := &sql.TxOptions{ReadOnly: true}
+	if rt.Store.Driver == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := rt.Store.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return RegistrationPolicy{}, fmt.Errorf("begin registration authorization: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
 		if errors.Is(err, auth.ErrCredentialSessionChanged) {
 			return RegistrationPolicy{}, nil
 		}
 		return RegistrationPolicy{}, err
 	}
-	return ReadRegistrationPolicy(ctx, rt.Store.DB, u.ID)
+	p, err := ReadRegistrationPolicy(ctx, tx, u.ID)
+	if err != nil {
+		return RegistrationPolicy{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RegistrationPolicy{}, fmt.Errorf("finish registration authorization: %w", err)
+	}
+	return p, nil
 }
 
 func dispatchRegistration(w http.ResponseWriter, r *http.Request, next http.Handler, rt *access.Runtime, u *auth.User, key, name string) {

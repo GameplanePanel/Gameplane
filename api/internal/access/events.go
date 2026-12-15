@@ -24,7 +24,11 @@ func (rt Runtime) EventServer(ctx context.Context, actor int64, id scope.Workloa
 			}
 		}
 	}
-	return rt.findVisibleServer(ctx, actor, id.Cluster, id.Namespace, Snapshot.canViewEvent)
+	target := rt.findVisibleServer(ctx, actor, id.Cluster, id.Namespace, Snapshot.canViewEvent)
+	if target.RegistrationUID != id.RegistrationUID || target.NamespaceUID != id.NamespaceUID {
+		return ""
+	}
+	return target.Name
 }
 
 func (s Snapshot) canViewEvent(ctx context.Context, server Server) bool {

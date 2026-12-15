@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"strings"
@@ -13,7 +13,6 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,7 +33,7 @@ func (h clustersHandler) replaceKubeconfig(w http.ResponseWriter, req *http.Requ
 	var in struct {
 		Kubeconfig string `json:"kubeconfig"`
 	}
-	if err := json.NewDecoder(req.Body).Decode(&in); err != nil || in.Kubeconfig == "" {
+	if !strictJSONBody(w, req, &in, 1<<20) || in.Kubeconfig == "" {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("kubeconfig is required"))
 		return
 	}
@@ -47,7 +46,7 @@ func (h clustersHandler) replaceKubeconfig(w http.ResponseWriter, req *http.Requ
 		httperr.Write(w, req, err)
 		return
 	}
-	if registration.GetDeletionTimestamp() != nil || !rbac.RegistrationMatches(req.Context(), name, string(registration.GetUID())) {
+	if !h.registrationMatches(req.Context(), name, registration) {
 		httperr.Write(w, req, apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name))
 		return
 	}
@@ -66,6 +65,10 @@ func (h clustersHandler) replaceKubeconfig(w http.ResponseWriter, req *http.Requ
 	}
 	secretName := clusterKubeconfigSecretName(name) + "-" + hex.EncodeToString(nonce)
 	immutable := true
+	if !h.registrationMatches(req.Context(), name, registration) {
+		http.NotFound(w, req)
+		return
+	}
 	created, err := h.k.Secrets(h.namespace).Create(req.Context(), &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: h.namespace, Labels: map[string]string{kube.ClusterKubeconfigLabel: "true", ManagedByLabel: managedByValue}},
 		Immutable:  &immutable, Type: corev1.SecretTypeOpaque,
@@ -80,14 +83,7 @@ func (h clustersHandler) replaceKubeconfig(w http.ResponseWriter, req *http.Requ
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), 5*time.Second)
 	defer cancel()
 	if err != nil {
-		current, readErr := h.k.Clusters().Get(cleanupCtx, name, metav1.GetOptions{})
-		liveName := ""
-		if readErr == nil {
-			liveName, _, _ = unstructured.NestedString(current.Object, "spec", "kubeconfigSecret", "name")
-		}
-		if apierrors.IsNotFound(readErr) || (readErr == nil && liveName != secretName) {
-			h.cleanupKubeconfigCredential(cleanupCtx, name, created)
-		} else {
+		if !h.cleanupKubeconfigCredential(cleanupCtx, name, created) {
 			// A lost response may hide a committed pointer update. Retain the
 			// credential and conservatively invalidate the old client.
 			h.reg.RemoveIfUID(name, registration.GetUID())
@@ -129,7 +125,7 @@ func (h clustersHandler) updateKubeconfigRegistration(ctx context.Context, origi
 		if err != nil {
 			return err
 		}
-		if current.GetUID() != original.GetUID() || current.GetDeletionTimestamp() != nil {
+		if current == nil || current.GetUID() != original.GetUID() || !h.registrationMatches(ctx, original.GetName(), current) {
 			return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), original.GetName())
 		}
 		live, _, err := unstructured.NestedMap(current.Object, "spec", "kubeconfigSecret")
@@ -159,10 +155,16 @@ func ownedKubeconfigSecretName(cluster, name string) bool {
 	return err == nil
 }
 
-func (h clustersHandler) cleanupKubeconfigCredential(ctx context.Context, cluster string, secret *corev1.Secret) {
+func (h clustersHandler) cleanupKubeconfigCredential(ctx context.Context, cluster string, secret *corev1.Secret) bool {
 	if secret == nil || !ownedKubeconfigSecretName(cluster, secret.Name) || secret.Labels[kube.ClusterKubeconfigLabel] != "true" || (secret.Name != clusterKubeconfigSecretName(cluster) && secret.Labels[ManagedByLabel] != managedByValue) {
-		return
+		return false
+	}
+	if !h.credentialDetached(ctx, cluster, secret.Name, "kubeconfigSecret", "name") {
+		return false
 	}
 	// UID/resourceVersion preconditions make stale cleanup harmless.
-	_ = h.k.Secrets(h.namespace).Delete(ctx, secret.Name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(secret)})
+	if err := h.k.Secrets(h.namespace).Delete(ctx, secret.Name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(secret)}); err != nil && !apierrors.IsNotFound(err) {
+		slog.Warn("kubeconfig credential cleanup failed", "cluster", cluster)
+	}
+	return true
 }

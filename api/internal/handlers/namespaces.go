@@ -52,18 +52,6 @@ func canListServers(ctx context.Context, reg *kube.Registry, u *auth.User, perm,
 	return err == nil && current.Can(perm, rbac.Namespaced(perm), cl, ns)
 }
 
-func visibleServerCluster(ctx context.Context, u *auth.User, cl string) bool {
-	if u.CanDiscoverCluster(cl) {
-		return true
-	}
-	for _, ns := range scope.AllowedNamespaces {
-		if visibleServerNamespace(ctx, u, cl, ns) {
-			return true
-		}
-	}
-	return false
-}
-
 func listNamespacesHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		cl, err := scope.ResolveCluster(req, reg)

@@ -26,9 +26,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // MountClusterActions wires the credential-minting cluster operations
@@ -80,6 +82,26 @@ func (h *clusterActions) notEnabled(w http.ResponseWriter, req *http.Request) bo
 	return true
 }
 
+// Issuance can wait for the signer. Recheck the mounted client, the original
+// local registration and the browser's current view and issuance rights.
+func (h *clusterActions) issuanceAllowed(ctx context.Context) bool {
+	if ctx.Err() != nil || h.k == nil || h.k.Typed == nil || h.k.Config == nil {
+		return false
+	}
+	rt := access.RuntimeFrom(ctx)
+	if rt == nil {
+		return true
+	}
+	if rt.Registry == nil || rt.Registry.Default() != h.k {
+		return false
+	}
+	name := rt.Registry.DefaultID()
+	uid, err := rt.Registry.RegistrationUID(ctx, name)
+	return err == nil && rbac.RegistrationMatches(ctx, name, uid) && rt.Registry.Default() == h.k
+}
+
+var errIssuanceChanged = errors.New("cluster credential authority changed")
+
 // ---- Add node ----------------------------------------------------------
 
 type joinResponse struct {
@@ -95,6 +117,15 @@ func (h *clusterActions) addNode(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if h.notEnabled(w, req) {
+		return
+	}
+	if h.k == nil || h.k.Config == nil {
+		http.NotFound(w, req)
+		return
+	}
+	hash, err := caCertHash(h.k.Config)
+	if err != nil {
+		httperr.Write(w, req, err)
 		return
 	}
 	id, secret, err := genBootstrapToken()
@@ -117,16 +148,22 @@ func (h *clusterActions) addNode(w http.ResponseWriter, req *http.Request) {
 			"description":                    "Gameplane dashboard node-join token",
 		},
 	}
+	if !h.issuanceAllowed(req.Context()) {
+		http.NotFound(w, req)
+		return
+	}
 	if _, err := h.k.Typed.CoreV1().Secrets("kube-system").Create(req.Context(), sec, metav1.CreateOptions{}); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
-	hash, err := caCertHash(h.k.Config)
-	if err != nil {
-		httperr.Write(w, req, err)
+	// The API has create-only access in kube-system. A concurrent revocation
+	// withholds the token and leaves expiry to the bootstrap token controller.
+	if !h.issuanceAllowed(req.Context()) {
+		http.NotFound(w, req)
 		return
 	}
 	endpoint := strings.TrimPrefix(strings.TrimPrefix(h.apiServerHost(), "https://"), "http://")
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, joinResponse{
 		Command: fmt.Sprintf("kubeadm join %s --token %s.%s --discovery-token-ca-cert-hash %s",
 			endpoint, id, secret, hash),
@@ -220,6 +257,10 @@ func (h *clusterActions) kubeconfig(w http.ResponseWriter, req *http.Request) {
 	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
 
 	certPEM, err := h.signClientCert(req.Context(), username, csrPEM)
+	if errors.Is(err, errIssuanceChanged) {
+		http.NotFound(w, req)
+		return
+	}
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -237,6 +278,11 @@ func (h *clusterActions) kubeconfig(w http.ResponseWriter, req *http.Request) {
 	}
 	kubeconfig := renderKubeconfig(h.apiServerHost(), caPEM, certPEM, keyPEM, username)
 
+	if !h.issuanceAllowed(req.Context()) {
+		http.NotFound(w, req)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/yaml")
 	w.Header().Set("Content-Disposition", `attachment; filename="gameplane-kubeconfig.yaml"`)
 	_, _ = w.Write([]byte(kubeconfig))
@@ -264,13 +310,24 @@ func (h *clusterActions) signClientCert(ctx context.Context, username string, cs
 			Usages:            []certv1.KeyUsage{certv1.UsageClientAuth, certv1.UsageDigitalSignature},
 		},
 	}
+	if !h.issuanceAllowed(ctx) {
+		return nil, errIssuanceChanged
+	}
 	csrs := h.k.Typed.CertificatesV1().CertificateSigningRequests()
 	created, err := csrs.Create(ctx, csr, metav1.CreateOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("create CSR: %w", err)
 	}
-	// Best-effort cleanup of the CSR object once we're done.
-	defer func() { _ = csrs.Delete(ctx, name, metav1.DeleteOptions{}) }()
+	if created == nil || created.Name != name {
+		return nil, errIssuanceChanged
+	}
+	// The signer updates resourceVersion. Restrict cleanup to the original
+	// UID and finish it even when the request was cancelled.
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = csrs.Delete(cleanupCtx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &created.UID}})
+	}()
 
 	created.Status.Conditions = append(created.Status.Conditions, certv1.CertificateSigningRequestCondition{
 		Type:    certv1.CertificateApproved,
@@ -278,6 +335,9 @@ func (h *clusterActions) signClientCert(ctx context.Context, username string, cs
 		Reason:  "GameplaneDashboard",
 		Message: "approved by the Gameplane API for a dashboard kubeconfig",
 	})
+	if !h.issuanceAllowed(ctx) || created.DeletionTimestamp != nil {
+		return nil, errIssuanceChanged
+	}
 	if _, err := csrs.UpdateApproval(ctx, name, created, metav1.UpdateOptions{}); err != nil {
 		return nil, fmt.Errorf("approve CSR: %w", err)
 	}
@@ -287,7 +347,10 @@ func (h *clusterActions) signClientCert(ctx context.Context, username string, cs
 	for {
 		got, err := csrs.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("read signed CSR: %w", err)
+		}
+		if got == nil || got.Name != name || got.UID != created.UID || got.DeletionTimestamp != nil || !h.issuanceAllowed(ctx) {
+			return nil, errIssuanceChanged
 		}
 		if len(got.Status.Certificate) > 0 {
 			return got.Status.Certificate, nil
