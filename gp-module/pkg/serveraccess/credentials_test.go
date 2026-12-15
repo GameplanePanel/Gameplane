@@ -43,3 +43,27 @@ func TestServerCredentialReserved(t *testing.T) {
 		t.Fatal("tunnel purpose must be checked separately")
 	}
 }
+
+func TestProviderSecretAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		name, typ           string
+		labels, annotations map[string]string
+		owners              int
+		want                bool
+	}{
+		{"app", "Opaque", nil, nil, 0, true},
+		{"app", "kubernetes.io/basic-auth", nil, map[string]string{"example.com/metadata": "value"}, 0, true},
+		{"app", "", nil, nil, 1, false},
+		{"app", "", nil, map[string]string{"gameplane.local/rcon-server-stale": ""}, 0, false},
+		{"app", "", nil, map[string]string{"gameplane.local/rcon-server-live": "password"}, 0, false},
+		{"app", "", map[string]string{"gameplane.local/backup-destination": "true"}, nil, 0, false},
+		{"app", "kubernetes.io/service-account-token", nil, nil, 0, false},
+		{"gameplane-sftp-service-token", "", nil, nil, 0, false},
+		{"custom-host", "", nil, nil, 0, false},
+		{"", "", nil, nil, 0, false},
+	} {
+		if ProviderSecretAllowed(tc.name, tc.typ, tc.labels, tc.annotations, tc.owners, "custom-host") != tc.want {
+			t.Errorf("unexpected mod credential availability for %+v", tc)
+		}
+	}
+}

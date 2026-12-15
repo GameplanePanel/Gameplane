@@ -37,3 +37,21 @@ func ServerCredentialReserved(serverName, name string) bool {
 	}
 	return false
 }
+
+// HasRCONGrant recognizes a Secret dedicated to console authentication.
+// An empty, stale or malformed grant does not free it for another purpose.
+func HasRCONGrant(annotations map[string]string) bool {
+	for key := range annotations {
+		if strings.HasPrefix(key, "gameplane.local/rcon-server-") {
+			return true
+		}
+	}
+	return false
+}
+
+// ProviderSecretAllowed limits optional mod portal inputs to independent
+// namespace Secrets. Callers still validate identity, deletion and aliases
+// on the workload before admitting the reference or projecting its keys.
+func ProviderSecretAllowed(name, typ string, labels, annotations map[string]string, owners int, extraNames ...string) bool {
+	return name != "" && owners == 0 && !HasRCONGrant(annotations) && !CredentialReserved(name, typ, labels, extraNames...)
+}
