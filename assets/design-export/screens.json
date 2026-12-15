@@ -261,7 +261,7 @@
     "name": "Screen/Create Server — Step 4 Network",
     "width": 1440,
     "height": 1270,
-    "hash": "17890e020905338f9f7238f32dcb0b6aa0305d8c921384aa91be38ac03dba679"
+    "hash": "82957e64a3da58be9f4eef5c6ed350b6adaaf4922bd6e40aee41352ba1e0eedf"
   },
   {
     "file": "UMJli",
@@ -805,7 +805,7 @@
     "name": "Screen/Create Server — Step 4 Network (as built)",
     "width": 1440,
     "height": 1270,
-    "hash": "e06035046a676abfafd1cc2cac6c5d6df31a35fa1df8781f11ce95a43fdc1ce8"
+    "hash": "da8bbe4f7c6c5edd78a5c4891e8215a4b89517ff3302f8bcbe84bd80dba16fd6"
   },
   {
     "file": "IyMFM",
@@ -874,34 +874,34 @@
   {
     "file": "lhKzN",
     "figId": "1:7634",
-    "name": "Create Server — Step 4 Network · Tunnel disabled",
+    "name": "Create Server — Step 4 Network · Post-creation setup",
     "width": 1440,
     "height": 1170,
-    "hash": "6b08300650526a6bcce0add0d5a94d131231d2bcaa52ab3a5ff27549fdaed878"
+    "hash": "041aebad2ae4e0b1034b3f7c1353db2d8f30f43ac56b928b1f73d59e117d8372"
   },
   {
     "file": "a7o9C",
     "figId": "1:7665",
-    "name": "Create Server — Step 4 Network · Tunnel enabled, no provider",
+    "name": "Create Server — Step 4 Network · Review exposure",
     "width": 1440,
     "height": 1170,
-    "hash": "5abf07542f1b5bb5d33b7598d692efec0b15c1d2a28dfb634caa2ebaff70ea39"
+    "hash": "d84e363e25198971b9fb72f8ab2ccda39338d16bd5ef01298ade049214822764"
   },
   {
     "file": "ZU1BG",
     "figId": "1:7696",
-    "name": "Create Server — Step 4 Network · Tunnel enabled, provider selected",
+    "name": "Create Server — Step 4 Network · Review ports",
     "width": 1440,
     "height": 1170,
-    "hash": "e35cb2ad5becbd91e60df637f128975102a91fa1d271850197cc2abadd1bbae0"
+    "hash": "e70053411803120d997b8ccd7047fd50a06aa04d503c66b4d077741919ecbe05"
   },
   {
     "file": "eGbsg",
     "figId": "1:7727",
-    "name": "Create Server — Step 4 Network · Tunnel enabled, complete",
+    "name": "Create Server — Step 4 Network · Review IP allow-list",
     "width": 1440,
     "height": 1170,
-    "hash": "57e4da30cd16924bf6abcc4672be6c40973755b58446c1d5a63960e0217dd98c"
+    "hash": "40e495e5ecbd301f8d058b7562b6948e88d2de58ab779838dc07345753cbe482"
   },
   {
     "file": "nGJE1",
@@ -1381,7 +1381,7 @@
     "name": "Screen/Create Server — Step 3 Configure (Reserve less on)",
     "width": 1440,
     "height": 2214,
-    "hash": "9a55e6b31bb7b1a2366b345efc14b4aa72ca3c6e9b5b8606c67952463a450be5"
+    "hash": "af09edfb02fa7fec3efb232dcdf89b486ee803a89c9fe79ca131e3e46bb655ab"
   },
   {
     "file": "A8vGwM",
@@ -3174,5 +3174,13 @@
     "width": 1128,
     "height": 400,
     "hash": "083b34a97346272a5f20b89f2f36f13e2f1234309867531322a0b70567801a13"
+  },
+  {
+    "file": "1733353882-7",
+    "figId": "1733353882:7",
+    "name": "States/Create Server and Game configuration — Mod controls",
+    "width": 1120,
+    "height": 710,
+    "hash": "44da6d8eb04d3bdfbef4b70897efeadb8834da8e77c93a6014f56282fa9d3c46"
   }
 ]
