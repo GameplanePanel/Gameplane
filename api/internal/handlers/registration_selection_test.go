@@ -181,7 +181,7 @@ func TestRegistrationDispatchRechecksBrowserAndCurrentAuthority(t *testing.T) {
 		{"DELETE", "/clusters/remote", "remote", "remote-generation"},
 		{"POST", "/cluster/kubeconfig", "local", "local-generation"},
 	} {
-		cookie, _, err := sessions.Create(ctx, actor)
+		cookie, csrf, err := sessions.Create(ctx, actor)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,6 +201,7 @@ func TestRegistrationDispatchRechecksBrowserAndCurrentAuthority(t *testing.T) {
 		})))
 		req := httptest.NewRequestWithContext(ctx, tc.method, tc.path, nil)
 		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusNoContent {
@@ -272,12 +273,13 @@ func TestSFTPRegistrationWritesRecheckAfterAdmission(t *testing.T) {
 		{"POST", "/clusters/remote/sftp-token", ""},
 		{"DELETE", "/clusters/remote/sftp-token/" + idPath(token.ID), ""},
 	} {
-		cookie, _, err := sessions.Create(ctx, actor)
+		cookie, csrf, err := sessions.Create(ctx, actor)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequestWithContext(ctx, tc.method, tc.path, strings.NewReader(tc.body))
 		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
 		rec := httptest.NewRecorder()
 		app.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
