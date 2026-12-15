@@ -1837,7 +1837,7 @@
     "name": "Screen/Settings — SFTP",
     "width": 1440,
     "height": 1169,
-    "hash": "ef39f4913d81bf24cd70a03a72096ed7c625a990051d83f3876f855301120697"
+    "hash": "297e1182bea0e688d83c67c9748ff9720bf25f9a811821ec3cad3e14a6f51a18"
   },
   {
     "file": "1-46381",
@@ -1845,7 +1845,7 @@
     "name": "Screen/Settings — SFTP (Light)",
     "width": 1440,
     "height": 1169,
-    "hash": "6aa08602e3d56df684bf4207c66e11b3261dfc003d65b9186dbf6ae89f860c94"
+    "hash": "6e20791db1bfbb8f0311b184c9df0baf2ebf19f93e5afd1c01d04156d189bcd0"
   },
   {
     "file": "1-46382",
@@ -1861,7 +1861,7 @@
     "name": "Screen/Settings — SFTP (No password)",
     "width": 1440,
     "height": 1169,
-    "hash": "1223e13737aa4fc14e10902bd677504a23f0dd32f54a9a185d59162b85edb25f"
+    "hash": "986afe9a1c783924223f360f7cf908f8a1381d15af9ca8f439cf743f1f53de1a"
   },
   {
     "file": "1-46384",
@@ -1917,7 +1917,7 @@
     "name": "Screen/Settings — SFTP (Non-admin)",
     "width": 1440,
     "height": 1169,
-    "hash": "d060e606cea0f7a59db81585ab0702fca615882e7a1776951782bf8ca46e6862"
+    "hash": "09918b1406b30befb9f2376f4673ff95c7faaeeccfd2a7e0ec2a90eb3e4cd189"
   },
   {
     "file": "1-46390",

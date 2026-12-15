@@ -445,7 +445,7 @@
                         "Username",
                         "Log in with one of these usernames and your SSH key or SFTP password.",
                         "valgul",
-                        "Lists every server you can read, one folder each",
+                        "One folder per server you can access over SFTP",
                         "valgul+survival",
                         "Opens straight in the files of server survival",
                         "valgul+mods/survival",
