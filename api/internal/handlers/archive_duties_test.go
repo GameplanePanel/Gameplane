@@ -27,7 +27,7 @@ func archiveDuties(t *testing.T, router http.Handler, store *db.Store, k *kube.C
 	type credential struct{ token, csrf string }
 	accounts := map[string]credential{}
 	for account, actions := range map[string][]string{
-		"history": {"backups.view"}, "downloader": {"backups.view", "backups.download"},
+		"history": {"backups.view", "schedules.view"}, "downloader": {"backups.view", "backups.download"},
 		"stager": {"restores.view", "restores.upload"}, "confirmer": {"restores.view", "restores.applyExisting"},
 	} {
 		person := seedUser(t, store, account, "archive-reader", "")
@@ -133,7 +133,14 @@ func archiveDuties(t *testing.T, router http.Handler, store *db.Store, k *kube.C
 		call(account, "POST", "/restores/"+ref.Name+":confirm", bytes.NewReader(raw), want)
 	}
 	preview("stager", "restores.applyExisting", access.Denied, ref)
-	for _, hidden := range []string{"/backups/b1", "/restores/" + ref.Name} {
+	schedule := fleetObject("BackupSchedule", scope.DefaultNamespace, "midnight", "schedule-uid")
+	schedule.SetAnnotations(map[string]string{access.RecoveryServerUID: "server-uid"})
+	schedule.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": "alpha"}, "schedule": "0 0 * * *"}
+	if _, err := k.Dynamic.Resource(kube.GVRs["schedules"]).Namespace(scope.DefaultNamespace).Create(ctx, schedule, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	call("history", "GET", "/schedules/midnight", nil, http.StatusOK)
+	for _, hidden := range []string{"/backups/b1", "/schedules/midnight", "/restores/" + ref.Name} {
 		account := "stager"
 		if strings.HasPrefix(hidden, "/restores/") {
 			account = "history"
