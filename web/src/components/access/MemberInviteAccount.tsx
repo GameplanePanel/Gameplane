@@ -101,6 +101,7 @@ export function MemberInviteAccount({value, onChange, list, invite, email, setup
         <Input fullWidth type="email" autoComplete="off" value={value.email} onChange={event => onChange({...value, email:event.target.value})} />
       </ClusterField>}
       {setup && <p className="text-xs text-muted">{intl.formatMessage({id:"web.access.member_invite.manual_hint",defaultMessage:"Without an email address, share the one-time setup link with the new member privately.",description:"How a new member can set their initial password without email"})}</p>}
+      {!setup && !value.email.trim() && <p className="text-xs text-muted">{intl.formatMessage(m.pendingInvitation)}</p>}
     </>}
   </div>;
 }

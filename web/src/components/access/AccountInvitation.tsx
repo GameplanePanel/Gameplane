@@ -219,6 +219,9 @@ export function AccountInvitation({open, onOpenChange, roles, roleDefinitions, c
                     label: review.account.username,
                     detail: panelRoleLabel(intl, review.account.role),
                   })}>
+                    {!review.account.password && (review.account.email
+                      ? <p className="break-all text-sm">{review.account.email}</p>
+                      : !delivery?.setupLinks && <p className="text-sm text-muted">{intl.formatMessage(m.pendingInvitation)}</p>)}
                     {review.targets.map((t, i) => (
                       <div key={targetKey(t)} role="group" aria-label={serverLabel(t)} className="min-w-0 space-y-2">
                         <h4 className="text-sm font-semibold">{t.name}</h4>

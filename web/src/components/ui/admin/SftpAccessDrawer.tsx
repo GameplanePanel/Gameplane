@@ -1,8 +1,7 @@
 // Admin view of one user's SFTP credentials (spec 040 US3; design
 // Screen/Users & RBAC — SFTP access (admin) 309702331-1). Opened from the
 // user's row menu on Users & RBAC. An admin can remove a key or revoke the
-// password; the user keeps their account. Needs users:manage (the Users page
-// is already gated by it). Revocation ends open sessions server-side.
+// password. Independent revocation rights require a matching user projection.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -26,8 +25,8 @@ import { getUserSftp, removeUserSftpKey, revokeUserSftpPassword } from "@/lib/ap
 export function SftpAccessDrawer({
   userId,
   username,
-  canRemoveKey=true,
-  canRevokePassword=true,
+  canRemoveKey=false,
+  canRevokePassword=false,
   onClose,
 }: {
   userId: number;

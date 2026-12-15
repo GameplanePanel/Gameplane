@@ -1607,6 +1607,10 @@
     "defaultMessage": "Create setup link",
     "description": "Create a replacement private account setup link."
   },
+  "web.access.account_setup.create_pending": {
+    "defaultMessage": "Create pending account",
+    "description": "Create an account awaiting a later setup link. No delivery is available now."
+  },
   "web.access.account_setup.done": {
     "defaultMessage": "Done",
     "description": "Close the account setup receipt and discard any displayed private link."
@@ -1638,6 +1642,10 @@
   "web.access.account_setup.pending": {
     "defaultMessage": "The account is awaiting setup. An administrator can issue a link when password setup is available.",
     "description": "General invitation receipt for an account without an active setup link."
+  },
+  "web.access.account_setup.pending_hint": {
+    "defaultMessage": "No setup link will be sent. An administrator can issue one when password setup is available.",
+    "description": "Explain a passwordless invitation without email when the inviter cannot issue a private setup link."
   },
   "web.access.account_setup.renew_hint": {
     "defaultMessage": "Create a new one-time link to share privately with {username}. The previous link will stop working.",

@@ -70,10 +70,10 @@ export function ProjectedGrantPicker({options, selected, decisions, disabled, on
 }) {
   const intl = useOptionalIntl();
   const selectedIds = new Set(selected.map(grantOptionKey));
-  const choices = options.map((grant, index) => ({
+  const choices = options.flatMap((group, index) => expandGrantSelectors([group]).map(grant => ({
     ...grantChoice(intl, grant),
     description: optionStatus(intl, decisions?.[index]),
-  }));
+  })));
   const offered = new Set(choices.map(choice => choice.id));
   for (const grant of selected) {
     if (!offered.has(grantOptionKey(grant))) {

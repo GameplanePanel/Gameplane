@@ -453,6 +453,7 @@ function MemberEditor({
         {p.account?.status === "new" && p.body.newAccount && <>
           <p className="text-sm">{panelRoleLabel(intl,p.body.newAccount.role)}</p>
           {p.body.newAccount.email && <p className="break-all text-sm">{p.body.newAccount.email}</p>}
+          {!p.body.newAccount.email && !options.management?.setupLinks && <p className="text-sm text-muted">{intl.formatMessage(m.pendingInvitation)}</p>}
         </>}
         <ImpactComparison before={<AssignmentSummary assignment={p.before ?? member?.assignment} options={options} />}
           after={<AssignmentSummary assignment={p.after ?? current} options={options} />} />

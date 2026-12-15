@@ -119,7 +119,7 @@ export function assignmentVersion(
   const roles = roleIds.map(id => options.roles.find(role => role.id === id)
     ?? (previous?.roleIds?.includes(id) ? {id} : undefined));
   if (roles.some(role => !role)) return;
-  const available = new Set(options.grants.map(grantOptionKey));
+  const available = new Set(expandGrantSelectors(options.grants).map(grantOptionKey));
   const prior = new Set(expandGrantSelectors(previous?.grants ?? []).map(grantOptionKey));
   const selected = expandGrantSelectors(grants).map(grantOptionKey);
   if (selected.some(id => !available.has(id) && !prior.has(id)) || new Set(selected).size !== selected.length) return;

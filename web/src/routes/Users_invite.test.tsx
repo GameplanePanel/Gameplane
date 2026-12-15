@@ -55,7 +55,7 @@ describe("UsersPage Invite dialog", () => {
     const dialog = screen.getByRole("dialog");
     const submit = await within(dialog).findByRole("button", { name: "Send invitation" });
     expect(submit).toBeDisabled();
-    expect(within(dialog).getByText(/link expires in one hour/i)).toBeVisible();
+    expect(await within(dialog).findByText(/link expires in one hour/i)).toBeVisible();
   });
 
   it("validates password length", async () => {

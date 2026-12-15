@@ -14,6 +14,7 @@ import {
   Description,
 } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { accessMessages as m } from "@/components/access/accessMessages";
 import { PanelRoleSelect } from "@/components/ui/admin/PanelRoleSelect";
 import type { InvitationOptions } from "@/types";
 
@@ -116,6 +117,7 @@ export function InviteUserDialog({
   const passwordTooShort = password.length > 0 && password.length < MIN_PASSWORD_LEN;
   const invalidUsername = !!username.trim() && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(username.trim());
   const setup = canInvitePending && !password;
+  const pending = setup && !email.trim() && invitationOptions?.setupLinks === false;
   const emailUnavailable = setup && !!email.trim() && !!invitationOptions && !invitationOptions.emailInvites;
   const liveError = disableSubmitUntilValid && passwordTooShort ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.at_least_characters", defaultMessage: "At least {min} characters.", description: "Invite user dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN }) : "";
   const submitDisabled =
@@ -181,7 +183,11 @@ export function InviteUserDialog({
     defaultMessage: "Email delivery is unavailable. Clear the email address or set an initial password if permitted.",
     description: "An email address was entered for a passwordless invitation without authorized delivery.",
   })) || apiError;
-  const action = setup && setupLabel ? setupLabel : submitLabel;
+  const action = pending && setupLabel ? intl.formatMessage({
+    id: "web.access.account_setup.create_pending",
+    defaultMessage: "Create pending account",
+    description: "Create an account awaiting a later setup link. No delivery is available now.",
+  }) : setup && setupLabel ? setupLabel : submitLabel;
 
   return (
     <Modal isOpen={open} onOpenChange={handleClose}>
@@ -246,6 +252,7 @@ export function InviteUserDialog({
             </div>}
             {contactFieldsOptional && setup && <Description className="text-sm leading-[21px] text-muted">
               <SetupHint options={invitationOptions} passwordAllowed={canSetInitialPassword} />
+              {pending && <span className="block">{intl.formatMessage(m.pendingInvitation)}</span>}
             </Description>}
 
             {hasRoles && (

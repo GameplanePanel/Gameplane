@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
-import type { NotifSink, SinkKind } from "@/lib/config";
+import { hasManagedRegistryReference, hasManagedSinkReference, type NotifSink, type SinkKind } from "@/lib/config";
 import { makeUser } from "@/test/factories";
 import { renderWithQuery } from "@/test/render";
 import { SectionCredentialActions } from "./SectionCredentialActions";
@@ -66,6 +66,15 @@ function mount(
   };
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it("treats duplicate identifiers and contradictory reference flags as unmanaged", () => {
+  const sink: NotifSink = {name:"ops", kind:"webhook", enabled:true, configRef:"gameplane-notify-ops"};
+  const registry = {provider:"steam" as const, configRef:"gameplane-modreg-steam"};
+  expect(hasManagedSinkReference(sink, [sink, {...sink, configRef:"external"}])).toBe(false);
+  expect(hasManagedRegistryReference(registry, [registry, {...registry, configRef:"external"}])).toBe(false);
+  expect(hasManagedSinkReference({...sink, credentialReferenceManaged:false})).toBe(false);
+  expect(hasManagedRegistryReference({...registry, configRef:"external", credentialReferenceManaged:true})).toBe(false);
+});
 
 it.each([
   { configRef: "internal-reference" },

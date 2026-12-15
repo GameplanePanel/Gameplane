@@ -89,6 +89,58 @@ it.each(["known", "existing", "new", "manual"] as const)("confirms the reviewed 
   }
 });
 
+it("previews a pending new account and permits renewal after private setup becomes available", async () => {
+  const user = userEvent.setup();
+  const grant = {action:"server.view"};
+  const member = {userId:4, username:"player", assignment:{roleIds:[], grants:[grant]}};
+  const setupUrl = "https://panel.test/login#invite=after-enabling";
+  const save = vi.fn();
+  const issue = vi.fn();
+  let enabled = false;
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({uid:target.uid, roles:[], grants:[grant], decisions:[],
+      management:{...caps, setupLinks:enabled, emailInvites:false}})),
+    http.get(base, () => HttpResponse.json(save.mock.calls.length ? [{...member, enrollment:enabled ? "manual" : undefined}] : [])),
+    http.post(base+"/preview", () => HttpResponse.json({uid:target.uid, preview:"receipt", decisions:[], account:{status:"new"}})),
+    http.post(base, async ({request}) => {
+      save(await request.json());
+      return HttpResponse.json({account:{status:"pending",userId:member.userId}});
+    }),
+    http.post(base+"/4/invitation", () => {
+      issue();
+      return HttpResponse.json({status:"manual", userId:member.userId, setupUrl});
+    }),
+  );
+  const {client} = renderWithQuery(<ServerMembers target={target}/>);
+  await user.click(await screen.findByRole("button",{name:"Invite member"}));
+  await user.type(screen.getByRole("textbox",{name:"Exact username"}),member.username);
+  await user.click(screen.getByRole("checkbox",{name:create}));
+  expect(screen.queryByLabelText("Invitation email (optional)")).toBeNull();
+  expect(screen.getByText(/No setup link will be sent/)).toBeVisible();
+  await user.click(screen.getByRole("radio",{name:"Custom permissions"}));
+  await user.click(screen.getByRole("checkbox",{name:"View server"}));
+  await user.click(screen.getByRole("button",{name:"Preview impact"}));
+  const confirm = await screen.findByRole("button",{name:"Confirm change"});
+  expect(screen.getByText(/No setup link will be sent/)).toBeVisible();
+  await user.click(confirm);
+  expect(await screen.findByRole("status")).toHaveTextContent("The panel account is pending");
+  expect(screen.queryByLabelText("Private setup link")).toBeNull();
+  await user.click(screen.getByRole("button",{name:"Done"}));
+  await screen.findByRole("button",{name:"Invite member"});
+  expect(screen.getByText(member.username)).toBeVisible();
+  expect(screen.queryByRole("button",{name:"Account setup"})).toBeNull();
+  expect(issue).not.toHaveBeenCalled();
+  enabled = true;
+  await act(async () => { await client.invalidateQueries(); });
+  await user.click(await screen.findByRole("button",{name:"Account setup"}));
+  expect(await screen.findByLabelText("Private setup link")).toHaveValue(setupUrl);
+  expect(issue).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    operation:"invite", subject:member.username, newAccount:{role:"@assigned-servers-only"},
+    ...member.assignment, preview:"receipt",
+  });
+});
+
 it("clears account creation and delivery choices on username changes and authority loss", async () => {
   const user = userEvent.setup();
   let canCreate = true;

@@ -120,6 +120,32 @@ it("invalidates an open preview when a role changes, then allows a withdrawn sel
   expect(screen.queryByRole("checkbox", {name:"ref"})).toBeNull();
 });
 
+it("lets an editor keep or drop an existing role that cannot be granted again", async () => {
+  const user = userEvent.setup();
+  const assignment = {roleIds:["retired","observer"], grants:[]};
+  const preview = vi.fn();
+  server.use(
+    http.get(base+"/options", () => HttpResponse.json({...options, management:{...options.management, edit:true}})),
+    http.get(base, () => HttpResponse.json([{userId:4, username:"alex", editable:true, assignment}])),
+    http.post(base+"/preview", async ({request}) => {
+      preview(await request.json());
+      return HttpResponse.json({uid:target.uid, preview:"retained", decisions:[]});
+    }),
+  );
+  renderWithQuery(<ServerMembers target={target} />);
+  await user.click(await screen.findByRole("button", {name:"Edit"}));
+  const retained = screen.getByRole("checkbox", {name:"retired"});
+  expect(retained).toBeChecked();
+  expect(retained).toHaveAccessibleDescription("This selection is unavailable for new assignments.");
+  await user.click(screen.getByRole("button", {name:"Preview impact"}));
+  await user.click(await screen.findByRole("button", {name:"Change selection"}));
+  expect(preview).toHaveBeenCalledWith(expect.objectContaining(assignment));
+  await user.click(screen.getByRole("checkbox", {name:"retired"}));
+  expect(screen.queryByRole("checkbox", {name:"retired"})).toBeNull();
+  await user.click(screen.getByRole("button", {name:"Preview impact"}));
+  await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({roleIds:["observer"]})));
+});
+
 it("does not load a membership list for a replacement server with the same name", async () => {
   const list=vi.fn();
   server.use(http.get(base+"/options",()=>HttpResponse.json({...options,uid:"replacement"})),

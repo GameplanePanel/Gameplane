@@ -1183,6 +1183,10 @@
     "defaultMessage": "Créer un lien de configuration",
     "description": "Create a replacement private account setup link."
   },
+  "web.access.account_setup.create_pending": {
+    "defaultMessage": "Créer un compte en attente",
+    "description": "Create an account awaiting a later setup link. No delivery is available now."
+  },
   "web.access.account_setup.done": {
     "defaultMessage": "Terminé",
     "description": "Close the account setup receipt and discard any displayed private link."
@@ -1214,6 +1218,10 @@
   "web.access.account_setup.pending": {
     "defaultMessage": "Le compte est en attente de configuration. Un administrateur pourra fournir un lien lorsque la création de mot de passe sera disponible.",
     "description": "General invitation receipt for an account without an active setup link."
+  },
+  "web.access.account_setup.pending_hint": {
+    "defaultMessage": "Aucun lien de configuration ne sera envoyé. Un administrateur pourra en fournir un lorsque la création de mot de passe sera disponible.",
+    "description": "Explain a passwordless invitation without email when the inviter cannot issue a private setup link."
   },
   "web.access.account_setup.renew_hint": {
     "defaultMessage": "Créez un nouveau lien à usage unique à transmettre en privé à {username}. Le lien précédent cessera de fonctionner.",

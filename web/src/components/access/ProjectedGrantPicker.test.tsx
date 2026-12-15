@@ -2,9 +2,28 @@ import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import type { Grant } from "@/lib/serverAccess";
+import { assignmentVersion, type Grant } from "@/lib/serverAccess";
 import { ProjectedGrantPicker } from "./ProjectedGrantPicker";
 import { GrantEditor } from "./GrantEditor";
+
+it("keeps grouped and individual selectors equivalent and associates the matching decision", async () => {
+  const cpu = {field:"requests.cpu"}, memory = {field:"requests.memory"};
+  const grant = {action:"settings.resources.edit", selectors:[cpu, memory]};
+  const one = {...grant, selectors:[cpu]};
+  const change = vi.fn();
+  const draft = {roleIds:[], grants:[one]};
+  const grouped = assignmentVersion(draft, {roles:[], grants:[grant]});
+  expect(grouped).toBeDefined();
+  expect(grouped).toBe(assignmentVersion(draft, {roles:[], grants:[one, {...grant, selectors:[memory]}]}));
+  expect(assignmentVersion(draft, {roles:[], grants:[{...grant, selectors:[memory]}]})).toBeUndefined();
+  render(<ProjectedGrantPicker options={[grant]} selected={[one]}
+    decisions={[{request:{action:grant.action},status:"permitted"}]} onChange={change} />);
+  expect(screen.getByRole("checkbox", {name:/requests\.cpu/})).toBeChecked();
+  const next = screen.getByRole("checkbox", {name:/requests\.memory/});
+  expect(next).toHaveAccessibleDescription("Allowed");
+  await userEvent.click(next);
+  expect(change).toHaveBeenCalledWith([one, {...grant, selectors:[memory]}]);
+});
 
 it.each([
   ["template", "Requires a capability this template does not provide."],

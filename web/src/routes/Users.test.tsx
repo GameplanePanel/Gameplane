@@ -410,6 +410,58 @@ describe("UsersPage user row display", () => {
 });
 
 describe("account setup renewal", () => {
+  it("creates a pending user without delivery and allows private setup only once it is available", async () => {
+    const user = userEvent.setup();
+    const person = {...ALICE, id: 7, username: "new-player", email: "", provider: "pending"};
+    create.mockImplementation(() => {
+      list.mockResolvedValue([ME, person]);
+      return Promise.resolve({id: person.id, account: {status: "pending", userId: person.id}});
+    });
+    const issue = vi.fn();
+    const setupUrl = "https://panel.test/login#invite=after-enabling";
+    server.use(
+      http.get("/users/invitations/options", () => HttpResponse.json({setupLinks: false, emailInvites: false})),
+      http.post("/users/7/invitation", () => {
+        issue();
+        return HttpResponse.json({userId: person.id, status: "manual", setupUrl});
+      }),
+    );
+    const {client} = renderPage();
+    await user.click(await screen.findByRole("button", {name: "Invite user"}));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText("Username"), person.username);
+    await user.click(document.getElementById("invite-role")!);
+    await user.click(await screen.findByRole("option", {name: "Assigned servers only"}));
+    const email = dialog.getByLabelText("Email");
+    await user.type(email, "new-player@example.test");
+    expect(await dialog.findByText(/Email delivery is unavailable/)).toBeVisible();
+    expect(dialog.getByRole("button", {name: "Send invitation"})).toBeDisabled();
+    await user.clear(email);
+    expect(dialog.getByText(/No setup link will be sent/)).toBeVisible();
+    await user.click(dialog.getByRole("button", {name: "Create pending account"}));
+    const receipt = within(await screen.findByRole("dialog", {name: "Account setup"}));
+    expect(receipt.getByText(/account is awaiting setup/)).toBeVisible();
+    expect(receipt.queryByLabelText("Private setup link")).toBeNull();
+    await user.click(receipt.getByRole("button", {name: "Done"}));
+    await user.click(await screen.findByLabelText("Actions for new-player"));
+    await screen.findByRole("menuitem", {name: "Edit user"});
+    expect(screen.queryByRole("menuitem", {name: "Account setup"})).toBeNull();
+    expect(screen.queryByRole("menuitem", {name: "Reset password"})).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(issue).not.toHaveBeenCalled();
+    list.mockResolvedValue([ME, {...person, enrollment: "manual"}]);
+    await act(async () => { await client.invalidateQueries({queryKey: ["users"]}); });
+    await user.click(await screen.findByLabelText("Actions for new-player"));
+    await user.click(await screen.findByRole("menuitem", {name: "Account setup"}));
+    await user.click(await screen.findByRole("button", {name: "Create setup link"}));
+    expect(await screen.findByLabelText("Private setup link")).toHaveValue(setupUrl);
+    expect(issue).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      username: person.username, role: "@assigned-servers-only", password: undefined, email: undefined,
+    }));
+  });
+
   it("forgets an open setup link after the renewal decision is withdrawn", async () => {
     const user = userEvent.setup();
     const eligible = {...ALICE, provider: "pending", enrollment: "manual"};

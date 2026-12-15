@@ -1,6 +1,11 @@
 import { defineMessages, type MessageDescriptor } from "react-intl";
 
 const descriptors = defineMessages({
+  pendingInvitation: {
+    id: "web.access.account_setup.pending_hint",
+    defaultMessage: "No setup link will be sent. An administrator can issue one when password setup is available.",
+    description: "Explain a passwordless invitation without email when the inviter cannot issue a private setup link.",
+  },
   labelDetail: {id:"web.access.label_detail",defaultMessage:"{label} · {detail}",description:"A label with its associated access detail or identity"},
   scopeLocation: {id:"web.access.scope_location",defaultMessage:"{cluster} / {namespace}",description:"Access scope location with the cluster name and its namespace or cluster-wide label"},
   accountNumber: {id:"web.access.account_number",defaultMessage:"#{id}",description:"Compact account identifier"},

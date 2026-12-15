@@ -121,6 +121,8 @@ export function reservedSecretNames(prefix: string, ...groups: { name: string; c
 
 // Section readers receive flags in place of the Secret name.
 export function hasManagedSinkReference(sink: NotifSink, sinks: NotifSink[] = []): boolean {
+  if (sinks.filter(other => other.name === sink.name).length > 1 ||
+    sink.credentialReferenceManaged === false || sink.credentialReferenceConfigured === false) return false;
   return sink.configRef !== undefined
     ? sink.configRef === sinkSecretPrefix + sink.name &&
       !sinks.some(other => other.name !== sink.name && other.configRef === sink.configRef)
@@ -165,6 +167,8 @@ export interface ModRegistryEntry {
 
 export function hasManagedRegistryReference(entry: ModRegistryEntry, entries: ModRegistryEntry[] = []) {
   const expected = `gameplane-modreg-${entry.provider}`;
+  if ((entry.configRef && entry.configRef !== expected) ||
+    entries.filter(other => other.provider === entry.provider).length > 1) return false;
   if (entries.some(other => other.provider !== entry.provider && other.configRef === expected)) return false;
   if (entry.credentialReferenceConfigured !== undefined || entry.credentialReferenceManaged !== undefined) {
     return entry.credentialReferenceManaged === true;
