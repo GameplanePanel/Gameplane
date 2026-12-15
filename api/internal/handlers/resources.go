@@ -108,11 +108,12 @@ func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if b, ok := access.ServerFrom(req.Context()); ok && !b.Snapshot.PrimaryAdmin && !u.Can("templates:read", false, b.Server.Target.Cluster, "") {
+		b, scoped := access.ServerFrom(req.Context())
+		if scoped && (!u.Can("templates:read", false, b.Server.Target.Cluster, "") && !b.Snapshot.PrimaryAdmin) {
 			writeJSON(w, b.Server.DisplayTemplate(req.Context(), b.Snapshot))
 			return
 		}
-		if cl := scope.RequestedCluster(req); !u.Can("templates:read", false, cl, "") {
+		if cl := scope.RequestedCluster(req); !scoped && !u.Can("templates:read", false, cl, "") {
 			if access := serverFleetAccess(u, cl, ns, server); !access.IsOwner && !access.IsCollaborator {
 				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 				return
@@ -122,6 +123,16 @@ func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
+		}
+		if scoped {
+			ctx, cl := req.Context(), b.Server.Target.Cluster
+			current, err := currentWorkloadActor(ctx, access.RuntimeFrom(ctx), k, cl, "*")
+			if err != nil || b.Revalidate == nil || !b.Revalidate(ctx, u.ID) ||
+				!current.IsPrimaryAdmin() && !current.Can("templates:read", false, cl, "") {
+				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+				return
+			}
+			tmpl = b.WithControlHints(ctx, tmpl)
 		}
 		writeJSON(w, tmpl.Object)
 	}

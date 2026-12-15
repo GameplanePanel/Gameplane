@@ -4,13 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
 )
@@ -93,4 +97,34 @@ func TestLostSignedProofPreservesIndependentServerAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("")
+}
+
+func TestEffectiveTemplateHintsAreDerivedForBothReaderTypes(t *testing.T) {
+	rt, reader, k, _ := contentTestPlacement(t)
+	admin := &auth.User{ID: seedUser(t, rt.Store, "catalog-admin", "admin", "")}
+	bindAccountActor(t, rt.Store, admin, "admin")
+	templates := k.Dynamic.Resource(kube.GVRs["templates"])
+	tmpl, err := templates.Get(t.Context(), "game", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modpack := map[string]any{"refEnv": "PRIVATE_PACK", "mode": "deps"}
+	providers := []any{map[string]any{"provider": "modrinth", "modpacks": modpack}}
+	_ = unstructured.SetNestedSlice(tmpl.Object, providers, "spec", "capabilities", "mods", "registry", "providers")
+	actions := []any{map[string]any{"id": "unapproved", "moderation": "ban"}}
+	_ = unstructured.SetNestedSlice(tmpl.Object, actions, "spec", "capabilities", "actions")
+	if _, err := templates.Update(t.Context(), tmpl, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountResources(r, rt.Registry, rt.Store)
+	for _, u := range []*auth.User{reader, admin} {
+		rr := doWithUser(t, r, "GET", "/servers/arena/template", nil, u)
+		body := rr.Body.String()
+		if rr.Code != 200 || strings.Contains(body, `"moderation":"ban"`) || !strings.Contains(body, `"mode":"env"`) ||
+			strings.Contains(body, "PRIVATE_PACK") != (u == admin) {
+			t.Fatalf("user %d got %d %s", u.ID, rr.Code, body)
+		}
+	}
 }

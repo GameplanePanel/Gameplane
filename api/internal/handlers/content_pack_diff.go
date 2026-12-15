@@ -28,12 +28,12 @@ func contentPackDiff(r *http.Request, b access.Binding, before, after, desired *
 			return false
 		}
 	} else {
-		if h == nil || h.reg == nil || modpackChangeInProgress(before) {
+		if h == nil || h.reg == nil || h.clients == nil || modpackChangeInProgress(before) {
 			return false
 		}
 		t := b.Server.Target
 		k, ok := h.clients.Get(t.Cluster)
-		if !ok {
+		if !ok || k == nil {
 			return false
 		}
 		target := &modTarget{cluster: t.Cluster, k: k, namespace: t.Namespace, server: b.Server.Object, template: b.Server.ContentTemplate()}
@@ -60,6 +60,14 @@ func contentPackDiff(r *http.Request, b access.Binding, before, after, desired *
 			if h.blockedReasonFor(r.Context(), target, prov, entry) != "" || !h.admitPackVersion(r, prov, &body, entry) {
 				return false
 			}
+			changeVersion := ""
+			if version != "" && version != currentServerVersionID(target) {
+				changeVersion = version
+			}
+			h.pinPack(r, target, action, body.BackupFirst, op, destination, changeVersion)
+			if !target.approved(r.Context()) {
+				return false
+			}
 			spec := modpackSpecFrom(prov.provider, body)
 			id, err := newModpackRequestID()
 			if err != nil {
@@ -77,6 +85,10 @@ func contentPackDiff(r *http.Request, b access.Binding, before, after, desired *
 		} else {
 			destination, ok := h.admitPack(r, target, "content.packRemove", false, op)
 			if !ok {
+				return false
+			}
+			h.pinPack(r, target, "content.packRemove", false, op, destination, "")
+			if !target.approved(r.Context()) {
 				return false
 			}
 			id, err := newModpackRequestID()
@@ -136,5 +148,5 @@ func genericPackBody(next, old map[string]any) (modpackInstallBody, bool) {
 			return b, false
 		}
 	}
-	return b, b.Provider != "" && modpackProjectRe.MatchString(b.Project) && b.Version != "" && modpackVersionRe.MatchString(b.Version)
+	return b, b.Provider != "" && validProjectID(b.Project) && modpackProjectRe.MatchString(b.Project) && validProjectID(b.Version) && modpackVersionRe.MatchString(b.Version)
 }

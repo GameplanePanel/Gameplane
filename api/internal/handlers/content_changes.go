@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"slices"
 
@@ -54,6 +55,27 @@ func (h *registryHandler) admitPack(req *http.Request, t *modTarget, id string, 
 	return packDestination{name, uid}, true
 }
 
+// Registry calls and Kubernetes conflict retries can outlive the permissions
+// under which the pack was selected. Recheck all effects and the originally
+// admitted repository UID immediately before each attempted update.
+func (h *registryHandler) pinPack(req *http.Request, t *modTarget, id string, backup bool, op sa.Operation, expected packDestination, changeVersion string) {
+	t.approve = func(ctx context.Context, live access.Binding) bool {
+		check := req.WithContext(access.WithBinding(ctx, live))
+		current, ok := h.admitPack(check, t, id, backup, op)
+		if !ok || current != expected {
+			return false
+		}
+		if changeVersion != "" {
+			const action = "settings.version.edit"
+			selection := live.Server.Request(action, sa.Selector{Field: "version"}, access.Projection(action))
+			if settingDecision(check, live, selection, changeVersion).Status != access.Permitted {
+				return false
+			}
+		}
+		return true
+	}
+}
+
 func (h *registryHandler) admitPackVersion(req *http.Request, prov providerCfg, body *modpackInstallBody, entry map[string]any) bool {
 	if _, bound := access.ServerFrom(req.Context()); !bound {
 		return true
@@ -70,7 +92,8 @@ func (h *registryHandler) admitPackVersion(req *http.Request, prov providerCfg, 
 	if body.Version == "" && len(versions) > 0 {
 		body.Version = versions[0].ID
 	}
-	return body.Version != "" && slices.ContainsFunc(versions, func(v registry.Version) bool { return v.ID == body.Version })
+	_, unique := catalogVersion(versions, body.Version)
+	return validProjectID(body.Version) && modpackVersionRe.MatchString(body.Version) && unique
 }
 
 func changedModIDs(before, after []ModID) ([]string, bool) {

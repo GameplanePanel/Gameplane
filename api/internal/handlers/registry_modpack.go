@@ -121,7 +121,19 @@ func (h *registryHandler) getModpack(w http.ResponseWriter, req *http.Request) {
 	if _, scoped := access.ServerFrom(req.Context()); !scoped {
 		gs = h.adoptLegacy(req.Context(), target)
 	}
-	writeJSON(w, h.modpackViewFor(req, target, gs, true))
+	view := h.modpackViewFor(req, target, gs, true)
+	if initial, bound := access.ServerFrom(req.Context()); bound {
+		live, ok := target.currentBinding(req.Context())
+		if !ok || detailedPackView(initial) && !detailedPackView(live) {
+			http.Error(w, "content access changed", http.StatusForbidden)
+			return
+		}
+	}
+	writeJSON(w, view)
+}
+
+func detailedPackView(b access.Binding) bool {
+	return b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("backups:read")
 }
 
 // modpackViewFor builds the GET body from a server object (the one just
@@ -141,7 +153,7 @@ func (h *registryHandler) modpackViewFor(req *http.Request, target *modTarget, g
 		view.Active = activeFrom(applied, true)
 	}
 	view.Phase = modpackPhase(gs)
-	if b, scoped := access.ServerFrom(req.Context()); scoped && (!b.Snapshot.FullBaselineRead() || !b.Snapshot.HasFleet("backups:read")) {
+	if b, scoped := access.ServerFrom(req.Context()); scoped && !detailedPackView(b) {
 		return view
 	}
 	view.Message, _, _ = unstructured.NestedString(st, "message")
@@ -334,7 +346,7 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		return
 	}
 	backupFirst := false
-	if raw := req.URL.Query().Get("backupFirst"); raw != "" {
+	if raw := req.URL.Query().Get("backupFirst"); req.URL.Query().Has("backupFirst") {
 		v, err := strconv.ParseBool(raw)
 		if err != nil {
 			httperr.WriteCode(w, req, http.StatusBadRequest, errModpackBackupFirst)
@@ -343,7 +355,8 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		backupFirst = v
 	}
 	_, scoped := access.ServerFrom(req.Context())
-	destination, admitted := h.admitPack(req, target, "content.packRemove", backupFirst, sa.Operation{Transport: "HTTP", Name: "DELETE /servers/{name}/modpack"})
+	op := sa.Operation{Transport: "HTTP", Name: "DELETE /servers/{name}/modpack"}
+	destination, admitted := h.admitPack(req, target, "content.packRemove", backupFirst, op)
 	if !admitted {
 		http.Error(w, "modpack removal forbidden", http.StatusForbidden)
 		return
@@ -380,6 +393,7 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		httperr.Write(w, req, fmt.Errorf("encode modpack removal request: %w", err))
 		return
 	}
+	h.pinPack(req, target, "content.packRemove", backupFirst, op, destination, "")
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
 		if scoped {
 			destination.stamp(current)
@@ -456,22 +470,23 @@ func truncate(s string, n int) string {
 }
 
 // normalizeModpackBody resolves the legacy {"ref"} body and validates the
-// fields against the CRD patterns. ok is false after writing a 400.
-func normalizeModpackBody(w http.ResponseWriter, req *http.Request, b *modpackInstallBody) bool {
+// fields against the CRD patterns before preview or submission.
+func normalizeModpackBody(b *modpackInstallBody) error {
+	if b.Ref != "" && b.Project != "" {
+		return errModpackProject
+	}
 	b.Project = strings.TrimSpace(b.Project)
 	if b.Project == "" {
 		b.Project = strings.TrimSpace(b.Ref)
 	}
 	b.Version = strings.TrimSpace(b.Version)
-	if !modpackProjectRe.MatchString(b.Project) {
-		httperr.WriteCode(w, req, http.StatusBadRequest, errModpackProject)
-		return false
+	if !validProjectID(b.Project) || !modpackProjectRe.MatchString(b.Project) {
+		return errModpackProject
 	}
-	if !modpackVersionRe.MatchString(b.Version) {
-		httperr.WriteCode(w, req, http.StatusBadRequest, errModpackVersion)
-		return false
+	if b.Version != "" && !validProjectID(b.Version) || !modpackVersionRe.MatchString(b.Version) {
+		return errModpackVersion
 	}
-	return true
+	return nil
 }
 
 // writeJSONStatus is writeJSON with an explicit status. Content-Type is set

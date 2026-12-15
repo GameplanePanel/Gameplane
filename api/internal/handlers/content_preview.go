@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -53,7 +54,9 @@ func decodePreviewValue(value, to any) bool {
 		return false
 	}
 	raw, err := json.Marshal(value)
-	return err == nil && json.Unmarshal(raw, to) == nil
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return err == nil && dec.Decode(to) == nil
 }
 
 func (h settingsAccess) previewContent(r *http.Request, b access.Binding, rq access.Request, value any) (access.Decision, bool) {
@@ -78,6 +81,8 @@ func (h settingsAccess) previewContent(r *http.Request, b access.Binding, rq acc
 		for _, item := range ids {
 			ok = ok && modIDPattern.MatchString(item.ID) && len(item.Name) <= modIDNameMaxLen
 		}
+		old, _, err := unstructured.NestedMap(b.Server.Object.Object, "spec", "mods")
+		ok = ok && err == nil && validIDList(old)
 		before := readModIDs(b.Server.Object)
 		diff, valid := changedModIDs(before, ids)
 		return decide(ok && valid && slices.Contains(diff, rq.Action) && permitModIDs(r, b, before, ids, rq.Operation), restart), true
@@ -111,7 +116,18 @@ func (h settingsAccess) previewContent(r *http.Request, b access.Binding, rq acc
 			id = "content.packRemove"
 		}
 		var body modpackInstallBody
-		if rq.Action != id || !decodePreviewValue(value, &body) || h.reg == nil {
+		if rq.Action != id || h.reg == nil {
+			return decide(false, restart), true
+		}
+		if id == "content.packRemove" {
+			var removal struct {
+				BackupFirst bool `json:"backupFirst"`
+			}
+			if !decodePreviewValue(value, &removal) {
+				return decide(false, restart), true
+			}
+			body.BackupFirst = removal.BackupFirst
+		} else if !decodePreviewValue(value, &body) || normalizeModpackBody(&body) != nil || body.Ref == "" && body.Version == "" {
 			return decide(false, restart), true
 		}
 		k, ok := h.reg.Get(b.Server.Target.Cluster)
@@ -119,7 +135,8 @@ func (h settingsAccess) previewContent(r *http.Request, b access.Binding, rq acc
 			return decide(false, restart), true
 		}
 		target := &modTarget{server: b.Server.Object, template: b.Server.ContentTemplate(), cluster: b.Server.Target.Cluster, namespace: b.Server.Target.Namespace, k: k}
-		removeRetry := id == "content.packRemove" && b.Server.Object.GetAnnotations()[modpackRemoveAnnotation] != "" && modpackPhase(b.Server.Object) == modpackPhaseBackupFailed
+		_, hasSpec, _ := unstructured.NestedMap(b.Server.Object.Object, "spec", "modpack")
+		removeRetry := id == "content.packRemove" && !hasSpec && b.Server.Object.GetAnnotations()[modpackRemoveAnnotation] != "" && modpackPhase(b.Server.Object) == modpackPhaseBackupFailed
 		if modpackChangeInProgress(b.Server.Object) && !removeRetry {
 			return decide(false, restart), true
 		}

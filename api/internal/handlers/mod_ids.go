@@ -10,11 +10,13 @@
 package handlers
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
+	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -89,7 +91,32 @@ func (h *modIDsHandler) get(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusNotImplemented, errNoIDList)
 		return
 	}
-	writeJSON(w, readModIDs(target.server))
+	writeIDList(w, req, target, target.server)
+}
+
+// Bind the browser's edit to the ordered selection including labels. Status
+// updates do not stale a revision. A replacement at any level of the target
+// does, even when its initial selection is identical.
+func modIDRevision(ctx context.Context, target *modTarget, gs *unstructured.Unstructured) string {
+	if gs.GetUID() == "" {
+		return ""
+	}
+	b, _ := access.ServerFrom(ctx)
+	hash, err := policyDigest(struct {
+		Cluster, RegistrationUID, Namespace, NamespaceUID, Server, UID string
+		IDs                                                            []ModID
+	}{target.cluster, b.Server.Target.RegistrationUID, target.namespace, b.Server.Target.NamespaceUID, gs.GetName(), string(gs.GetUID()), readModIDs(gs)})
+	if err != nil {
+		return ""
+	}
+	return strconv.Quote(hash)
+}
+
+func writeIDList(w http.ResponseWriter, req *http.Request, target *modTarget, gs *unstructured.Unstructured) {
+	if version := modIDRevision(req.Context(), target, gs); version != "" {
+		w.Header().Set("ETag", version)
+	}
+	writeJSON(w, readModIDs(gs))
 }
 
 func (h *modIDsHandler) put(w http.ResponseWriter, req *http.Request) {
@@ -102,18 +129,19 @@ func (h *modIDsHandler) put(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Decoded directly against req.Body (not the shared decodeBody's 4 KiB
-	// cap, sized for small single-field bodies): 200 ids at the CRD's
-	// MaxLength=64/128 could serialize past 4 KiB. The global bodyLimit
-	// middleware (main.go, 1 MiB) still bounds it.
-	defer func() { _ = req.Body.Close() }()
+	match := req.Header.Values("If-Match")
+	if len(req.Header.Values("If-None-Match")) != 0 || len(match) > 0 && (len(match) != 1 || match[0] == "" || match[0] != modIDRevision(req.Context(), target, target.server)) {
+		http.Error(w, "mod selection changed", http.StatusPreconditionFailed)
+		return
+	}
+	// A full set of 200 IDs and labels may exceed a small modpack request.
 	var ids []ModID
-	if err := json.NewDecoder(req.Body).Decode(&ids); err != nil {
-		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid body"))
+	if !decodeAccessRequest(w, req, &ids) {
 		return
 	}
 	if ids == nil {
-		ids = []ModID{}
+		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("a mod id array is required"))
+		return
 	}
 	if len(ids) > modIDListMaxItems {
 		httperr.WriteCode(w, req, http.StatusBadRequest,
@@ -132,9 +160,24 @@ func (h *modIDsHandler) put(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	if b, scoped := access.ServerFrom(req.Context()); scoped && !permitModIDs(req, b, readModIDs(target.server), ids, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/mods/ids"}) {
-		http.Error(w, "mod selection forbidden", http.StatusForbidden)
-		return
+	if b, scoped := access.ServerFrom(req.Context()); scoped {
+		before := readModIDs(target.server)
+		target.approve = func(ctx context.Context, current access.Binding) bool {
+			return permitModIDs(req.WithContext(ctx), current, before, ids, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/mods/ids"})
+		}
+		old, _, err := unstructured.NestedMap(target.server.Object, "spec", "mods")
+		if err != nil || !validIDList(old) || !target.approve(req.Context(), b) {
+			http.Error(w, "mod selection forbidden", http.StatusForbidden)
+			return
+		}
+		if slices.Equal(before, ids) {
+			if !target.approved(req.Context()) {
+				http.Error(w, "mod selection forbidden", http.StatusForbidden)
+				return
+			}
+			writeIDList(w, req, target, target.server)
+			return
+		}
 	}
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
 		writeModIDs(current, ids)
@@ -143,7 +186,7 @@ func (h *modIDsHandler) put(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	writeJSON(w, readModIDs(updated))
+	writeIDList(w, req, target, updated)
 }
 
 // declaresIDList reports whether tmpl declares

@@ -77,12 +77,13 @@ func TestModUpdatesRejectsTemplateLookupForReplacementServer(t *testing.T) {
 	clients.Set("remote", updatesFixtureKube())
 	router := chi.NewRouter()
 	router.Use(rbac.Middleware(previousModAuthorization{}))
-	MountModUpdatesWithRegistry(router, clients, fakeSet{p: &fakeVersionsProvider{}}, &clusterModLister{})
+	lister := &clusterModLister{}
+	MountModUpdatesWithRegistry(router, clients, fakeSet{p: &fakeVersionsProvider{}}, lister)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/mods/updates?cluster=remote", nil)
 	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 42}))
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, req)
-	if response.Code != http.StatusNotFound {
+	if response.Code != http.StatusNotFound || lister.gotCluster != "" || lister.localCalls != 0 {
 		t.Fatalf("status = %d: %s", response.Code, response.Body)
 	}
 }

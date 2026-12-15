@@ -173,6 +173,7 @@ func TestRegistrySearch_ThreadsSteamAppID(t *testing.T) {
 		// TestNestedInt32 below instead.
 		{"int64", int64(4000), 4000},
 		{"float64", float64(4000), 4000},
+		{"fractional", 4000.5, 0},
 		{"json.Number", json.Number("4000"), 4000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
