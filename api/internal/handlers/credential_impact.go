@@ -219,13 +219,8 @@ func (h *roleHandler) previewIssuance(w http.ResponseWriter, req *http.Request) 
 	}
 	var before *workloadRole
 	if name == "" {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM roles WHERE name=?)", body.Name).Scan(&exists); err != nil {
-			workloadError(w, req, fmt.Errorf("check proposed panel role name: %w", err))
-			return
-		}
-		if exists {
-			httperr.WriteMessage(w, req, messages.New("server.roles.role_already_exists", nil))
+		if err := h.checkNewPanelRole(ctx, tx, actor, body.Name); err != nil {
+			workloadError(w, req, err)
 			return
 		}
 	} else {

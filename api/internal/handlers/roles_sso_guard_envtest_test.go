@@ -52,6 +52,11 @@ func roleExists(t *testing.T, store *db.Store, name string) bool {
 // expectBlocked deletes role and requires 409 naming provider, with the role kept.
 func expectBlocked(t *testing.T, srv *httptest.Server, store *db.Store, role, provider string) {
 	t.Helper()
+	code, list := doReq(t, http.MethodGet, srv.URL+"/roles", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET roles: %d %s", code, list)
+	}
+	assertPanelRoleActions(t, list, role, true, false)
 	status, body := doReq(t, http.MethodDelete, srv.URL+"/roles/"+role, nil)
 	if status != http.StatusConflict {
 		t.Fatalf("delete %s: want 409 got %d body=%s", role, status, body)

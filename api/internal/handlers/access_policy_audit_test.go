@@ -69,6 +69,9 @@ func TestPolicyWritersRejectRevokedSession(t *testing.T) {
 		want               int
 	}{
 		{"GET", "/access/roles", "", 200},
+		{"GET", "/roles", "", 200},
+		{"GET", "/roles/permissions", "", 200},
+		{"GET", "/roles/permissions/options?key=servers:security", "", 200},
 		{"POST", "/roles", `{"name":"revoked","permissions":["users:lookup"]}`, 201},
 		{"POST", "/scope-roles/preview?cluster=local&namespace=" + ns, `{"operation":"create","name":"scoped","permissions":["servers:inventory"]}`, 200},
 		{"POST", local + "roles", `{"name":"temporary",` + grants + `}`, 201},

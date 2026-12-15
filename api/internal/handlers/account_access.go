@@ -64,6 +64,14 @@ func accountDenied(w http.ResponseWriter, req *http.Request) bool {
 	return false
 }
 
+// Panel reads can be available to read-only tokens. They must not advertise
+// browser-only controls even if the account holds the matching permissions.
+func isPanelSession(ctx context.Context) bool {
+	_, token := auth.MCPTokenFromContext(ctx)
+	_, sftp := auth.SFTPCallerFromContext(ctx)
+	return auth.UserFromContext(ctx) != nil && !token && !sftp
+}
+
 // panelBrowser checks the initiating browser credential in the same snapshot
 // as the policy decision. A live account and unchanged role do not suffice if
 // the requester logged out or reset the password while a request was in flight.

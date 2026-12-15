@@ -207,9 +207,12 @@ func TestRoles_ConcurrentManagerGuardAfterAuthorization(t *testing.T) {
 	// A persisted primary administrator would itself count as another
 	// manager. Exercise the authorized write directly so the last-manager
 	// refusal cannot be masked by either that account or the delegate gate.
+	var managers []int64
 	for _, name := range []string{"um-first", "um-second"} {
 		seedRole(t, store, name, "users:manage")
-		seedUser(t, store, name+"-user", name, "")
+		user := seedUser(t, store, name+"-user", name, "active-manager-password")
+		pgBind(t, store, user, name)
+		managers = append(managers, user)
 	}
 	write := func(role string, req *http.Request) int {
 		tx, err := store.BeginUserManagement(req.Context())
@@ -241,6 +244,10 @@ func TestRoles_ConcurrentManagerGuardAfterAuthorization(t *testing.T) {
 	if count, err := store.UserManagerCount(t.Context()); err != nil || count != 1 {
 		t.Fatalf("remaining user managers = %d, err = %v", count, err)
 	}
+	state, err := store.ManagementState(t.Context(), store.DB)
+	if err != nil || state.OnlyManager(managers[0]) == state.OnlyManager(managers[1]) {
+		t.Fatalf("expected one usable manager after concurrent edits: %v", err)
+	}
 }
 
 // Last user manager survives concurrent role edits that both try to drop
@@ -252,8 +259,8 @@ func TestRoles_LastUserManagerSurvivesConcurrentRoleEdits(t *testing.T) {
 	// (the only two managers).
 	seedRole(t, store, "um-a", "users:manage")
 	seedRole(t, store, "um-b", "users:manage")
-	seedUser(t, store, "um-user-a", "um-a", "")
-	seedUser(t, store, "um-user-b", "um-b", "")
+	pgBind(t, store, seedUser(t, store, "um-user-a", "um-a", "manager-a-password"), "um-a")
+	pgBind(t, store, seedUser(t, store, "um-user-b", "um-b", "manager-b-password"), "um-b")
 
 	var wg sync.WaitGroup
 	var statusA, statusB int
@@ -279,12 +286,12 @@ func TestRoles_LastUserManagerSurvivesConcurrentRoleEdits(t *testing.T) {
 		t.Fatalf("concurrent edits removing protected grants: want two refusals, got statusA=%d statusB=%d", statusA, statusB)
 	}
 
-	// Verify at least one manager remains.
+	// Neither refusal can have changed a manager's role.
 	count, err := store.UserManagerCount(t.Context())
 	if err != nil {
 		t.Fatalf("UserManagerCount: %v", err)
 	}
-	if count < 1 {
-		t.Fatalf("no user managers left; want ≥1")
+	if count != 2 {
+		t.Fatalf("remaining managers = %d, want both", count)
 	}
 }

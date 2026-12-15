@@ -48,6 +48,9 @@ func (h *userHandler) invitationOptions(w http.ResponseWriter, r *http.Request) 
 // Return only the delivery mode, never credentials or server details. The
 // renewal route independently verifies the complete live workload scope.
 func accountEnrollmentHints(ctx context.Context, store *db.Store, q db.Reader, actor *auth.User, subject int64) (map[int64]string, error) {
+	if !isPanelSession(ctx) {
+		return nil, nil
+	}
 	cfg := memberEnrollmentConfig()
 	if cfg.loginURL == "" || !manualAccountDuties(actor, assignedServersOnly, false) {
 		return nil, nil

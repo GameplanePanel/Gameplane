@@ -178,7 +178,13 @@ func (a scopeActor) roleActions(ctx context.Context, tx *sql.Tx, id scope.Worklo
 	if err != nil {
 		return p, fmt.Errorf("load live role assignees: %w", err)
 	}
-	p.Deletable = remove && len(assigned) == 0
+	if remove && len(assigned) == 0 {
+		used, err := assignedRole(ctx, tx, role.Name)
+		if err != nil {
+			return p, err
+		}
+		p.Deletable = !used
+	}
 	if edit {
 		err = a.checkAssignees(ctx, tx, id, checked, assigned)
 		if err != nil && !errors.Is(err, errScopeDenied) && !errors.Is(err, db.ErrPendingAccessReview) {

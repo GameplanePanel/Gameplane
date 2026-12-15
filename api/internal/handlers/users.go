@@ -158,7 +158,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 	for i := range out {
 		out[i].Enrollment = options[out[i].ID]
 	}
-	if accountMutationDuty(actor) {
+	if isPanelSession(req.Context()) && accountMutationDuty(actor) {
 		ctx := withAccountOwners(req.Context())
 		editableRoles := map[string]bool{}
 		for i := range out {

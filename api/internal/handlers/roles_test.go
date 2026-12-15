@@ -44,7 +44,9 @@ func TestRoles_ListIncludesBuiltins(t *testing.T) {
 		if !byName[name].Builtin {
 			t.Errorf("role %q not present/builtin", name)
 		}
+		assertPanelRoleActions(t, body, name, name != "admin", false)
 	}
+	assertPanelRoleActions(t, body, assignedServersOnly, false, false)
 	// admin carries the wildcard; operator can write servers.
 	if got := byName["admin"].Permissions; len(got) != 1 || got[0] != "*" {
 		t.Errorf("admin perms = %v, want [*]", got)
@@ -337,7 +339,12 @@ func TestRoles_DeleteInUseRejected(t *testing.T) {
 		`INSERT INTO user_role_bindings(user_id,role_name,namespace,binding_kind,registration_uid,namespace_uid) VALUES (?, 'support','team-a','workload','local-generation','team-a-generation')`, uid); err != nil {
 		t.Fatalf("seed binding: %v", err)
 	}
-	status, _ := doReq(t, "DELETE", srv.URL+"/roles/support", nil)
+	status, list := doReq(t, "GET", srv.URL+"/roles", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET roles: %d %s", status, list)
+	}
+	assertPanelRoleActions(t, list, "support", false, false)
+	status, _ = doReq(t, "DELETE", srv.URL+"/roles/support", nil)
 	if status != 409 {
 		t.Fatalf("delete in-use want 409 got %d", status)
 	}

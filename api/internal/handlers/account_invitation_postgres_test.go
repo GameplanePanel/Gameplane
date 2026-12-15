@@ -50,6 +50,7 @@ func TestPostgresWorkloadScopePreview(t *testing.T) {
 	t.Run("mixed scope and visibility", func(t *testing.T) { scopePreviewCases(t, newPostgresHandlerStore(t)) })
 	t.Run("receipt lifecycle", func(t *testing.T) { scopeReceiptLifecycle(t, newPostgresHandlerStore(t)) })
 	t.Run("panel issuance", func(t *testing.T) { panelIssuanceReceiptCases(t, newPostgresHandlerStore(t)) })
+	t.Run("panel and workload role references", func(t *testing.T) { roleReferenceCases(t, newPostgresHandlerStore(t)) })
 }
 
 func newPostgresHandlerStore(t *testing.T) *db.Store {

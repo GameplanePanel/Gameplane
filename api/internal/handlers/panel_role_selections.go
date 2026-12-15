@@ -30,16 +30,14 @@ func (h *roleHandler) optionsFor(ctx context.Context, keys []string) (panelOptio
 	if len(keys) == 0 {
 		return out, nil
 	}
-	caller := auth.UserFromContext(ctx)
-	if caller == nil {
+	if !isPanelSession(ctx) {
 		return out, errScopeDenied
 	}
-	perms, err := auth.LoadPrimaryPerms(ctx, h.db.DB, caller.ID)
+	u, err := panelRoleReader(ctx, h.db.DB)
 	if err != nil {
 		return out, err
 	}
-	u := &auth.User{ID: caller.ID, Perms: perms}
-	if !panelCan(u, "roles:read") || !panelCan(u, "roles:manage", "roles:create", "roles:edit") {
+	if !panelCan(u, "roles:manage", "roles:create", "roles:edit") {
 		return out, errScopeDenied
 	}
 	var local []string
@@ -98,6 +96,9 @@ func (h *roleHandler) selectionOptions(w http.ResponseWriter, r *http.Request) {
 	out, err := h.optionsFor(r.Context(), keys)
 	if err != nil {
 		workloadError(w, r, err)
+		return
+	}
+	if !panelBrowser(w, r, h.db.DB) {
 		return
 	}
 	writeJSON(w, out.Options)

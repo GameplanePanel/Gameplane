@@ -271,6 +271,9 @@ func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scop
 		if !errors.Is(err, errScopeRoleMissing) {
 			return change, err
 		}
+		if err := checkNewRoleReferences(ctx, tx, req.Name); err != nil {
+			return change, err
+		}
 	} else {
 		if err != nil {
 			return change, err
@@ -320,8 +323,14 @@ func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scop
 		change.After = &next
 	}
 	change.Assignments = len(assignments)
-	if req.Operation == "delete" && len(assignments) > 0 {
-		return change, errScopeChanged
+	if req.Operation == "delete" {
+		used, err := assignedRole(ctx, tx, req.Name)
+		if err != nil {
+			return change, err
+		}
+		if used {
+			return change, errScopeChanged
+		}
 	}
 	if err := actor.checkAssignees(ctx, tx, id, checked, assignments); err != nil {
 		return change, err
