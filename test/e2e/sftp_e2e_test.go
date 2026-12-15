@@ -623,6 +623,7 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 		}
 	}
 	endpoint := "/servers/" + server + "/access/members"
+	admin = membershipClient(t, admin, endpoint, "")
 	apply := func(op string, grants []map[string]any) map[string]string {
 		t.Helper()
 		userID, err := strconv.ParseInt(id, 10, 64)
@@ -637,6 +638,7 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 		_ = resp.Body.Close()
 		var preview struct {
 			Preview   string
+			UID       string
 			Decisions []struct {
 				After struct {
 					Status  string
@@ -647,7 +649,7 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 				}
 			}
 		}
-		if resp.StatusCode != 200 || json.Unmarshal(raw, &preview) != nil || preview.Preview == "" {
+		if resp.StatusCode != 200 || json.Unmarshal(raw, &preview) != nil || preview.Preview == "" || preview.UID != admin.serverUID {
 			t.Fatalf("member preview %d %s", resp.StatusCode, raw)
 		}
 		body["preview"] = preview.Preview
@@ -660,7 +662,7 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode/100 != 2 {
+		if resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("save member %d %s", resp.StatusCode, raw)
 		}
 		statuses := map[string]string{}
@@ -682,7 +684,7 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 		grants = append(grants, exact(action, allowed))
 	}
 	preview := apply("invite", grants)
-	if preview["files.stat/review/allowed.txt"] != "permitted" || preview["sftp.connect/"] == "permitted" {
+	if preview["files.stat/review/allowed.txt"] != "permitted" || preview["sftp.connect/"] != "denied" {
 		t.Fatalf("Files-only preview: %v", preview)
 	}
 	// The same Files permissions reach the dashboard before sftp.connect.
@@ -700,8 +702,8 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 	}
 	connect := map[string]any{"action": "sftp.connect"}
 	preview = apply("edit", []map[string]any{{"action": "server.view"}, connect})
-	if preview["sftp.connect/"] == "permitted" {
-		t.Fatal("connect without a listable path was advertised")
+	if preview["sftp.connect/"] != "unavailable" {
+		t.Fatalf("target login requires at least one listable path: %v", preview)
 	}
 	if conn, _, err := sftpDial(port, name+"+"+server, login, hostKey); err == nil {
 		_ = conn.Close()

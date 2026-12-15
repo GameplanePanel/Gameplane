@@ -436,7 +436,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 		t.Fatalf("local Administrator control grant missing: %s (%v)", localAccess, err)
 	}
 	remoteQuery := "?cluster=" + clusterID + "&namespace=" + ns
-	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+remoteQuery, nil, http.StatusNotFound)
+	checkHiddenRemoteNamesake(t, envB, admin, viewer, clusterID, ns, gsName)
 	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/files/list"+remoteQuery+"&path=/", nil, http.StatusNotFound)
 	checkedWorkloadRequest(t, viewer, http.MethodGet, "/servers/"+gsName+"/files/read"+remoteQuery+"&path=/server.properties", nil, http.StatusNotFound)
 
@@ -455,6 +455,64 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 
 	// Last, because it removes cluster B's registration.
 	checkClusterRemoval(t, admin, operatorClient, clusterID, gsName, tmplName)
+}
+
+// Prove there really is data behind the denied selectors. The local role
+// covers an identically named live pod, but not the paired cluster's pod
+// or the recovery policy attached to that remote GameServer UID.
+func checkHiddenRemoteNamesake(t *testing.T, remote *Env, admin, viewer *APIClient, cluster, ns, name string) {
+	t.Helper()
+	query := "?cluster=" + cluster + "&namespace=" + ns
+	get := func(path string, status int) []byte {
+		t.Helper()
+		return checkedWorkloadRequest(t, viewer, http.MethodGet, path+query, nil, status)
+	}
+	for _, suffix := range []string{"", "/access", "/pods", "/events", "/status", "/players", "/logs/history", "/logs/download", "/logs/pod/tail", "/logs/pod/history"} {
+		get("/servers/"+name+suffix, http.StatusNotFound)
+	}
+	for _, suffix := range []string{"logs", "logs/pod", "console", "console-pty"} {
+		get("/ws/servers/"+name+"/"+suffix, http.StatusNotFound)
+	}
+	for _, path := range []string{"/pods", "/pods/" + name + "-0", "/kube-events"} {
+		get(path, http.StatusForbidden)
+	}
+	assertHiddenEventScope(t, viewer, cluster, ns)
+	server, err := remote.Dyn.Resource(gameServerGVR).Namespace(ns).Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schedule := name + "-paused"
+	schedules := remote.Dyn.Resource(backupScheduleGVR).Namespace(ns)
+	created, err := schedules.Create(t.Context(), &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gameplane.local/v1alpha1", "kind": "BackupSchedule",
+		"metadata": map[string]any{"name": schedule, "namespace": ns, "annotations": map[string]any{"gameplane.local/access-server-uid": string(server.GetUID())}},
+		"spec":     map[string]any{"strategy": "volume-snapshot", "schedule": "0 2 * * *", "suspend": true, "serverRef": map[string]any{"name": name}},
+	}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		uid := created.GetUID()
+		if err := schedules.Delete(t.Context(), schedule, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("clean up paused schedule: %v", err)
+		}
+	}()
+	detail := "/schedules/" + schedule
+	raw := checkedWorkloadRequest(t, admin, http.MethodGet, detail+query, nil, http.StatusOK)
+	var visible struct{ AccessTarget struct{ UID string } }
+	if err := json.Unmarshal(raw, &visible); err != nil || visible.AccessTarget.UID != string(server.GetUID()) {
+		t.Fatalf("wrong schedule parent: %s (%v)", raw, err)
+	}
+	if denied := get(detail, http.StatusNotFound); strings.Contains(string(denied), string(server.GetUID())) {
+		t.Fatal("hidden schedule disclosed its parent UID")
+	}
+	for _, collection := range []string{"/servers", "/schedules", "/restores", "/backups", "/fleet/servers", "/fleet/schedules", "/fleet/backups", "/fleet/restores"} {
+		raw := get(collection, http.StatusOK)
+		var projected struct{ Items []json.RawMessage }
+		if err := json.Unmarshal(raw, &projected); err != nil || projected.Items == nil || len(projected.Items) > 0 || strings.Contains(string(raw), name) {
+			t.Fatalf("unexpected remote collection %s: %s (%v)", collection, raw, err)
+		}
+	}
 }
 
 // The registry, modpack, and capture routes now resolve the selected cluster.

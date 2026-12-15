@@ -154,20 +154,7 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 	// A private UID stays hidden even when a client knows its name.
 	t.Run("unassigned user cannot discover server", func(t *testing.T) {
 		assertAPIStatus(t, collab, "/servers/"+gsName+"?namespace="+ns, http.StatusNotFound)
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		var missing string
-		for _, cluster := range []string{"unknown", "local"} {
-			resp, data, err := collab.DoContext(ctx, http.MethodGet, "/events?namespace="+ns+"&cluster="+cluster, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = resp.Body.Close()
-			if resp.StatusCode != http.StatusBadRequest || len(data) == 0 || cluster == "local" && string(data) != missing {
-				t.Fatalf("event admission for %s returned %d: %s", cluster, resp.StatusCode, data)
-			}
-			missing = string(data)
-		}
+		assertHiddenEventScope(t, collab, "local", ns)
 	})
 	t.Run("owner sees the retired API with its successor", func(t *testing.T) {
 		resp, body, err := owner.Do(http.MethodPut, "/servers/"+gsName+":collaborators?namespace="+ns, map[string]any{"userIds": []int64{collabIDInt}})
@@ -315,6 +302,37 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 	})
 }
 
+func assertHiddenEventScope(t *testing.T, viewer *APIClient, hidden, ns string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var missing string
+	for _, cluster := range []string{"unknown", hidden} {
+		resp, data, err := viewer.DoContext(ctx, http.MethodGet, "/events?namespace="+ns+"&cluster="+cluster, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || len(data) == 0 || cluster == hidden && string(data) != missing {
+			t.Fatalf("event admission for %s returned %d: %s", cluster, resp.StatusCode, data)
+		}
+		missing = string(data)
+	}
+}
+
+// The preview, commit and every retry must use the same live server.
+func membershipClient(t *testing.T, caller *APIClient, path, query string) *APIClient {
+	t.Helper()
+	selected := *caller
+	raw := checkedWorkloadRequest(t, caller, http.MethodGet, strings.TrimSuffix(path, "/members")+query, nil, http.StatusOK)
+	var controls struct{ Target struct{ UID string } }
+	if err := json.Unmarshal(raw, &controls); err != nil || controls.Target.UID == "" {
+		t.Fatalf("missing membership target for %s: %s (%v)", path, raw, err)
+	}
+	selected.serverUID = controls.Target.UID
+	return &selected
+}
+
 // changeDirectMember exercises the same preview/commit contract on remote and
 // local panels and repeats only when the server changed between requests.
 func changeDirectMember(t *testing.T, admin *APIClient, server, ns string, subject int64, operation string, roles []string, grants ...any) {
@@ -326,6 +344,8 @@ func changeDirectMember(t *testing.T, admin *APIClient, server, ns string, subje
 
 func changeDirectMemberAt(t *testing.T, admin *APIClient, path, query string, subject int64, operation string, roles []string, grants ...any) {
 	t.Helper()
+	admin = membershipClient(t, admin, path, query)
+	var stalePreview string
 	envInstance.Eventually(t, time.Minute, func() (bool, string) {
 		body := map[string]any{"operation": operation, "userId": subject}
 		if len(grants) > 0 {
@@ -341,9 +361,12 @@ func changeDirectMemberAt(t *testing.T, admin *APIClient, path, query string, su
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("member preview status %d: %s", resp.StatusCode, data)
 		}
-		var proposal struct{ Preview string }
-		if err := json.Unmarshal(data, &proposal); err != nil || proposal.Preview == "" {
-			t.Fatal("missing member preview", err)
+		var proposal struct{ Preview, UID string }
+		if err := json.Unmarshal(data, &proposal); err != nil || proposal.Preview == "" || proposal.UID != admin.serverUID {
+			t.Fatalf("unexpected membership review for %s: %s (%v)", admin.serverUID, data, err)
+		}
+		if proposal.Preview == stalePreview {
+			t.Fatal("server reported a stale review but returned the identical token")
 		}
 		body["preview"] = proposal.Preview
 		method, target := http.MethodPost, path
@@ -358,8 +381,9 @@ func changeDirectMemberAt(t *testing.T, admin *APIClient, path, query string, su
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusConflict {
-			return false, "server changed while reviewing assignment"
+		if resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(data)) == "access changed or is still referenced" {
+			stalePreview = proposal.Preview
+			return false, "server or policy changed while reviewing assignment"
 		}
 		if resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("member commit status %d: %s", resp.StatusCode, data)

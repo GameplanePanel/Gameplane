@@ -493,6 +493,7 @@ type APIClient struct {
 	HTTP               *http.Client
 	stop               func()
 	retryMutationLimit bool
+	serverUID          string
 }
 
 // APIClient logs in as username/password against the in-cluster API
@@ -654,6 +655,9 @@ func (c *APIClient) doOnce(ctx context.Context, method, path string, body any) (
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.serverUID != "" {
+		req.Header.Set("X-Gameplane-Server-UID", c.serverUID)
 	}
 	if isMutation(method) {
 		req.Header.Set("X-Gameplane-CSRF", c.CSRF)
