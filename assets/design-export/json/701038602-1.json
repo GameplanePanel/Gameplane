@@ -1,0 +1,48 @@
+{
+  "file": "701038602-1",
+  "name": "States/Backup Detail Drawer — Delete confirmation",
+  "type": "FRAME",
+  "x": 10415,
+  "y": 145343,
+  "width": 640,
+  "height": 360,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "clips": true,
+  "children": [
+    {
+      "name": "Gameplane/Confirm Dialog",
+      "type": "INSTANCE",
+      "x": 100,
+      "y": 98,
+      "width": 440,
+      "height": 163,
+      "component": "Gameplane/Confirm Dialog",
+      "componentId": "1:10169",
+      "fills": [{"type": "SOLID", "color": "#FFF7FB"}],
+      "strokes": [{"type": "SOLID", "color": "#EFC3D6"}],
+      "strokeWeight": 1,
+      "effects": [{"type": "DROP_SHADOW", "radius": 32, "visible": true}],
+      "cornerRadius": 12,
+      "layout": {
+        "mode": "VERTICAL",
+        "gap": 0,
+        "padding": [20, 20, 20, 20],
+        "primary": "MIN",
+        "counter": "MIN",
+        "sizing": ["HUG", "FIXED"]
+      },
+      "absolute": true,
+      "variables": {
+        "cornerRadius": "radius/xl",
+        "fills/0/color": "surface/surface",
+        "strokes/0/color": "border/border"
+      },
+      "texts": [
+        "Delete backup?",
+        "Delete backup mc-survival-nightly-0713 in local / games? This cannot be undone.",
+        "Cancel",
+        "Delete"
+      ]
+    }
+  ]
+}
