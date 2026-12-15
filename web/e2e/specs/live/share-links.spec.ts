@@ -47,12 +47,13 @@ test.describe("live: share links", () => {
 
   test.beforeAll(async ({ request }) => {
     const tmpl = await seedTemplate(request, tmplName);
+    cleanups = [tmpl.cleanup];
     const server = await seedServer(request, {
       name: serverName,
       template: tmplName,
       description: "Live share-link probe",
     });
-    cleanups = [server.cleanup, tmpl.cleanup];
+    cleanups.unshift(server.cleanup);
   });
 
   test.afterAll(async ({ request }) => {

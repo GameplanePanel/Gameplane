@@ -29,13 +29,14 @@ test.describe("live: servers core (list + detail)", () => {
 
   test.beforeAll(async ({ request }) => {
     const tmpl = await seedTemplate(request, tmplName);
+    cleanups = [tmpl.cleanup];
     const server = await seedServer(request, {
       name: serverName,
       template: tmplName,
       description: "Live servers-core probe",
     });
     // Delete the server before the template it references.
-    cleanups = [server.cleanup, tmpl.cleanup];
+    cleanups.unshift(server.cleanup);
   });
 
   // afterAll gets its own live `request` — beforeAll's is already disposed.

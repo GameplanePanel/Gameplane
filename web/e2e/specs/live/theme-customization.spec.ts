@@ -7,8 +7,7 @@ import type {
   Page,
 } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { setTimeout as delay } from "node:timers/promises";
-import { loginIfNeeded, seedServer, seedTemplate } from "./_seed";
+import { loginIfNeeded, seedServer, seedTemplate, writeWithBudget } from "./_seed";
 
 // Live: feature 016 user theme customization (specs/done_016-user-theme-customization).
 // This is the Playwright tier of the feature's E2E coverage per quickstart.md
@@ -121,21 +120,6 @@ async function getPrefs(ctx: APIRequestContext): Promise<ThemePrefs> {
   const res = await ctx.get("/users/me/preferences", { headers: { Accept: "application/json" } });
   expect(res.ok(), await res.text().catch(() => "")).toBeTruthy();
   return (await res.json()) as ThemePrefs;
-}
-
-// The live specs share the API's authenticated write budget. Retry once
-// only after an explicit refusal, never after an ambiguous write failure.
-async function writeWithBudget<T extends Pick<APIResponse, "status" | "headers">>(
-  send: () => Promise<T>,
-): Promise<T> {
-  const result = await send();
-  if (result.status() !== 429) return result;
-  const seconds = Number(result.headers()["retry-after"]);
-  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 30) return result;
-  const info = test.info();
-  info.setTimeout(info.timeout + seconds * 1_000);
-  await delay(seconds * 1_000);
-  return send();
 }
 
 async function putPrefs(ctx: APIRequestContext, body: Record<string, unknown>): Promise<APIResponse> {

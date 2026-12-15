@@ -1,4 +1,5 @@
-import type { APIRequestContext, APIResponse } from "@playwright/test";
+import { test, type APIRequestContext, type APIResponse } from "@playwright/test";
+import { setTimeout as delay } from "node:timers/promises";
 
 // Shared helpers for the live-mode data-screen specs. These talk to the
 // REAL Gameplane API (through vite's proxy onto the kubectl port-forward
@@ -31,6 +32,21 @@ export async function seedHeaders(request: APIRequestContext): Promise<Record<st
   return { "X-Gameplane-CSRF": token, Accept: "application/json" };
 }
 
+// The live specs share the API's authenticated write budget. Retry once
+// only after an explicit refusal, never after an ambiguous write failure.
+export async function writeWithBudget<T extends Pick<APIResponse, "status" | "headers">>(
+  send: () => Promise<T>,
+): Promise<T> {
+  const result = await send();
+  if (result.status() !== 429) return result;
+  const seconds = Number(result.headers()["retry-after"]);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 30) return result;
+  const info = test.info();
+  info.setTimeout(info.timeout + seconds * 1_000);
+  await delay(seconds * 1_000);
+  return send();
+}
+
 // expectSeedOk throws (failing the spec) unless the seed request succeeded.
 // 409 Conflict is tolerated: a previous run that died before cleanup may
 // have leaked the object, and an existing object is just as usable here.
@@ -54,35 +70,30 @@ export interface Seeded {
 // agent-backed screens have a live sidecar to read from. Cluster-scoped, so
 // no namespace is needed.
 export async function seedTemplate(request: APIRequestContext, name: string, serverAccess?:Record<string,unknown>): Promise<Seeded> {
-  const res = await request.post("/templates", {
-    headers: await seedHeaders(request),
-    data: {
-      apiVersion: "gameplane.local/v1alpha1",
-      kind: "GameTemplate",
-      metadata: { name },
-      spec: {
-        displayName: `E2E live ${name}`,
-        ...(serverAccess?{serverAccess}:{}),
-        game: "busybox",
-        version: "1",
-        image: "busybox:1.36",
-        command: ["sh", "-c", "sleep 100000"],
-        ports: [{ name: "noop", containerPort: 12345, advertise: true, protocol: "TCP" }],
-        // Without a declared console mode, resolveConsoleMode() (lib/
-        // capabilities.ts) defaults to "none" and ServerDetail hides the
-        // Console tab entirely — servers-core.spec.ts's "all six core tabs
-        // render" test clicks it, so the seed must opt in.
-        consoleMode: "pty",
-      },
+  const res = await apiSend(request, "POST", "/templates", {
+    apiVersion: "gameplane.local/v1alpha1",
+    kind: "GameTemplate",
+    metadata: { name },
+    spec: {
+      displayName: `E2E live ${name}`,
+      ...(serverAccess?{serverAccess}:{}),
+      game: "busybox",
+      version: "1",
+      image: "busybox:1.36",
+      command: ["sh", "-c", "sleep 100000"],
+      ports: [{ name: "noop", containerPort: 12345, advertise: true, protocol: "TCP" }],
+      // Without a declared console mode, resolveConsoleMode() (lib/
+      // capabilities.ts) defaults to "none" and ServerDetail hides the
+      // Console tab entirely — servers-core.spec.ts's "all six core tabs
+      // render" test clicks it, so the seed must opt in.
+      consoleMode: "pty",
     },
   });
   await expectSeedOk(res, `seed template ${name}`);
   return {
     name,
     cleanup: async (req: APIRequestContext) => {
-      await req
-        .delete(`/templates/${name}`, { headers: await seedHeaders(req) })
-        .catch(() => undefined);
+      await apiSend(req,"DELETE",`/templates/${name}`).catch(() => undefined);
     },
   };
 }
@@ -99,27 +110,22 @@ export interface SeedServerOpts {
 // without passing ?namespace=. The description annotation mirrors what the
 // create-server wizard writes (gameplane.local/description).
 export async function seedServer(request: APIRequestContext, opts: SeedServerOpts): Promise<Seeded> {
-  const res = await request.post("/servers", {
-    headers: await seedHeaders(request),
-    data: {
-      apiVersion: "gameplane.local/v1alpha1",
-      kind: "GameServer",
-      metadata: {
-        name: opts.name,
-        ...(opts.description
-          ? { annotations: { "gameplane.local/description": opts.description } }
-          : {}),
-      },
-      spec: { templateRef: { name: opts.template } },
+  const res = await apiSend(request, "POST", "/servers", {
+    apiVersion: "gameplane.local/v1alpha1",
+    kind: "GameServer",
+    metadata: {
+      name: opts.name,
+      ...(opts.description
+        ? { annotations: { "gameplane.local/description": opts.description } }
+        : {}),
     },
+    spec: { templateRef: { name: opts.template } },
   });
   await expectSeedOk(res, `seed server ${opts.name}`);
   return {
     name: opts.name,
     cleanup: async (req: APIRequestContext) => {
-      await req
-        .delete(`/servers/${opts.name}`, { headers: await seedHeaders(req) })
-        .catch(() => undefined);
+      await apiSend(req,"DELETE",`/servers/${opts.name}`).catch(() => undefined);
     },
   };
 }
@@ -131,11 +137,11 @@ export async function apiSend(
   path: string,
   data?: unknown,
 ): Promise<APIResponse> {
-  return request.fetch(path, {
+  return writeWithBudget(async () => request.fetch(path, {
     method,
     headers: await seedHeaders(request),
     ...(data === undefined ? {} : { data }),
-  });
+  }));
 }
 
 export interface SeededUser extends Seeded {
@@ -228,10 +234,10 @@ export async function cleanupServerBackups(request: APIRequestContext, serverNam
     const res = await request.get(`/${kind}`, { headers: { Accept: "application/json" } }).catch(() => null);
     if (!res || !res.ok()) continue;
     const list = (await res.json()) as {
-      items?: Array<{ metadata: { name: string }; spec: { serverRef: { name: string } } }>;
+      items?: Array<{ metadata: { name: string }; spec?: { serverRef?: { name: string } } }>;
     };
     for (const it of list.items ?? []) {
-      if (it.spec.serverRef.name === serverName) {
+      if (it.spec?.serverRef?.name === serverName) {
         await apiSend(request, "DELETE", `/${kind}/${it.metadata.name}`).catch(() => undefined);
       }
     }
