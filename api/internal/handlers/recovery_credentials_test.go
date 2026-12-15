@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
