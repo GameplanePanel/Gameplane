@@ -99,6 +99,57 @@ func TestLostSignedProofPreservesIndependentServerAccess(t *testing.T) {
 	check("")
 }
 
+func TestEffectiveTemplateRechecksRestrictedLogHint(t *testing.T) {
+	for _, change := range []string{"allowed", "blocked", "revoked", "expired"} {
+		t.Run(change, func(t *testing.T) {
+			rt, user, k, gs := inlineTestPlacement(t)
+			ctx := t.Context()
+			if _, err := rt.Store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,grants)
+ VALUES(?,'local','local-generation',?,?,'arena','server-uid','[{"action":"server.view"},{"action":"logs.download"}]')`, user.ID, gs.GetNamespace(), "uid-"+gs.GetNamespace()); err != nil {
+				t.Fatal(err)
+			}
+			templates := k.Dynamic.Resource(kube.GVRs["templates"])
+			tmpl, err := templates.Get(ctx, "game", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmpl.Object["spec"] = map[string]any{"logPath": "/data/private/game.log", "hasGameLog": false}
+			if _, err := templates.Update(ctx, tmpl, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if change == "blocked" {
+				if err := blockContentAction(ctx, rt, user.ID, "logs.download"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			router := chi.NewRouter()
+			router.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+			router.Get("/servers/{name}/template", func(w http.ResponseWriter, req *http.Request) {
+				switch change {
+				case "revoked":
+					err = blockContentAction(req.Context(), rt, user.ID, "logs.download")
+				case "expired":
+					_, err = rt.Store.DB.ExecContext(req.Context(), "UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", user.ID)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				effectiveTemplateHandler(rt.Registry)(w, req)
+			})
+			rec := doWithUser(t, router, http.MethodGet, "/servers/arena/template", nil, user)
+			body := rec.Body.String()
+			status := http.StatusOK
+			if change == "revoked" || change == "expired" {
+				status = http.StatusForbidden
+			}
+			if rec.Code != status || strings.Contains(body, "logPath") || strings.Contains(body, "/data/private") ||
+				strings.Contains(body, "hasGameLog") != (change == "allowed") || change == "allowed" && !strings.Contains(body, `"hasGameLog":true`) {
+				t.Fatalf("%s: got %d %s", change, rec.Code, body)
+			}
+		})
+	}
+}
+
 func TestEffectiveTemplateHintsAreDerivedForBothReaderTypes(t *testing.T) {
 	rt, reader, k, _ := contentTestPlacement(t)
 	admin := &auth.User{ID: seedUser(t, rt.Store, "catalog-admin", "admin", "")}
@@ -111,6 +162,7 @@ func TestEffectiveTemplateHintsAreDerivedForBothReaderTypes(t *testing.T) {
 	modpack := map[string]any{"refEnv": "PRIVATE_PACK", "mode": "deps"}
 	providers := []any{map[string]any{"provider": "modrinth", "modpacks": modpack}}
 	_ = unstructured.SetNestedSlice(tmpl.Object, providers, "spec", "capabilities", "mods", "registry", "providers")
+	_ = unstructured.SetNestedField(tmpl.Object, true, "spec", "hasGameLog")
 	actions := []any{map[string]any{"id": "unapproved", "moderation": "ban"}}
 	_ = unstructured.SetNestedSlice(tmpl.Object, actions, "spec", "capabilities", "actions")
 	if _, err := templates.Update(t.Context(), tmpl, metav1.UpdateOptions{}); err != nil {
@@ -123,7 +175,7 @@ func TestEffectiveTemplateHintsAreDerivedForBothReaderTypes(t *testing.T) {
 		rr := doWithUser(t, r, "GET", "/servers/arena/template", nil, u)
 		body := rr.Body.String()
 		if rr.Code != 200 || strings.Contains(body, `"moderation":"ban"`) || !strings.Contains(body, `"mode":"env"`) ||
-			strings.Contains(body, "PRIVATE_PACK") != (u == admin) {
+			strings.Contains(body, "hasGameLog") || strings.Contains(body, "PRIVATE_PACK") != (u == admin) {
 			t.Fatalf("user %d got %d %s", u.ID, rr.Code, body)
 		}
 	}

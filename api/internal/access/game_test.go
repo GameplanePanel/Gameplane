@@ -116,6 +116,35 @@ func TestDisplayModerationComesOnlyFromApprovedCommand(t *testing.T) {
 	}
 }
 
+func TestDisplayGameLogRequiresAValidPathAndCurrentGrant(t *testing.T) {
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
+	server := Server{Target: target("arena"), Object: &unstructured.Unstructured{}, dataRoot: "/data"}
+	for _, action := range []string{"logs.live", "logs.history", "logs.download"} {
+		t.Run(action, func(t *testing.T) {
+			s := Snapshot{enabled: true, UserID: 1, Target: server.Target, allows: []assignment{{grants: []sa.Grant{
+				{Action: "server.view"}, {Action: action},
+			}}}}
+			check := func(path any, want bool) {
+				t.Helper()
+				server.templateSpec = map[string]any{"logPath": path, "hasGameLog": true}
+				projection := server.DisplayTemplate(ctx, s)
+				spec := projection["spec"].(map[string]any)
+				enabled, present := spec["hasGameLog"]
+				if _, leaked := spec["logPath"]; leaked || present != want || present && enabled != true {
+					t.Fatalf("unexpected game log projection for %v: %v", path, spec)
+				}
+			}
+			for _, invalid := range []any{"", " ", "/data", "../other/hidden.log", "/data-neighbor/server.log", ".", nil, true} {
+				check(invalid, false)
+			}
+			check("/data/logs/game.log", true)
+			check("logs/game.log", true)
+			s.blocks = []block{{id: "deny-source", action: action}}
+			check("logs/game.log", false)
+		})
+	}
+}
+
 func TestDisplayedModpackModeDisclosesNoProviderSettings(t *testing.T) {
 	ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
 	providers := []any{

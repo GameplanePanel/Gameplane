@@ -108,7 +108,12 @@ func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 		}
 		b, scoped := access.ServerFrom(req.Context())
 		if scoped && (!u.Can("templates:read", false, b.Server.Target.Cluster, "") && !b.Snapshot.PrimaryAdmin) {
-			writeJSON(w, b.Server.DisplayTemplate(req.Context(), b.Snapshot))
+			live, valid := refreshedServerBinding(req.Context(), k, b)
+			if !valid || !b.Snapshot.SameAuthority(live.Snapshot) {
+				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+				return
+			}
+			writeJSON(w, live.Server.DisplayTemplate(req.Context(), live.Snapshot))
 			return
 		}
 		if cl := scope.RequestedCluster(req); !scoped && !u.Can("templates:read", false, cl, "") {

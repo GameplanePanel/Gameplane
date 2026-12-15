@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"path"
 	"strings"
 
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -20,6 +21,11 @@ func (s Server) DisplayTemplate(ctx context.Context, snapshot Snapshot) map[stri
 	gates := s.Gates(ctx)
 	can := func(id string, sel sa.Selector) bool {
 		return snapshot.Decide(s.Request(id, sel, Projection(id)), gates).Status == Permitted
+	}
+	// Separate the presence of a game log from its private path. A pod
+	// can still have live output or history without a configured file.
+	if s.hasGameLog() && (can("logs.live", sa.Selector{}) || can("logs.history", sa.Selector{}) || can("logs.download", sa.Selector{})) {
+		spec["hasGameLog"] = true
 	}
 	definitions, _, _ := unstructured.NestedSlice(s.templateSpec, "capabilities", "actions")
 	actions := []any{}
@@ -79,6 +85,21 @@ func (s Server) addModerationHint(row map[string]any, id string) {
 	}
 }
 
+// Match the Linux agent's lexical root check. The agent checks the actual
+// file and each parent on open, including after rotations.
+func (s Server) hasGameLog() bool {
+	log, _ := s.templateSpec["logPath"].(string)
+	if strings.TrimSpace(log) == "" || strings.ContainsRune(log, 0) || !path.IsAbs(s.dataRoot) {
+		return false
+	}
+	root := path.Clean(s.dataRoot)
+	file := path.Clean(log)
+	if !path.IsAbs(file) {
+		file = path.Join(root, file)
+	}
+	return file != root && strings.HasPrefix(file, strings.TrimSuffix(root, "/")+"/")
+}
+
 // WithControlHints decorates only a full effective-template response for an
 // already authorized catalog reader. Keep the cached object and digest inputs
 // unchanged. A marker in the original document is never authoritative.
@@ -87,6 +108,7 @@ func (b Binding) WithControlHints(ctx context.Context, tmpl *unstructured.Unstru
 		return nil
 	}
 	out := tmpl.DeepCopy()
+	unstructured.RemoveNestedField(out.Object, "spec", "hasGameLog")
 	redactEffectiveCredentials(out)
 	actions, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "capabilities", "actions")
 	rows, _ := actions.([]any)
