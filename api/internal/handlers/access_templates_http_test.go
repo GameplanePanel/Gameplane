@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -169,21 +170,25 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	const path = "/access/templates/local-release"
 	change := map[string]string{"operation": "approve"}
 	var before struct {
-		Candidate sa.Candidate
-		Policy    access.Publication
+		Candidate              sa.Candidate
+		Policy                 access.Publication
+		TemplateUID, ServerUID string
 	}
-	call(adminToken, adminCSRF, "GET", path, nil, 200, &before)
-	if before.Candidate.Identity != publicationIdentity || len(before.Candidate.Permissions) != 2 || len(before.Policy.Permissions) != 0 {
+	call(adminToken, adminCSRF, "GET", path+"?expectedTemplateUid=tpl-local", nil, 200, &before)
+	if before.TemplateUID != "tpl-local" || before.ServerUID != "" || before.Candidate.Identity != publicationIdentity || len(before.Candidate.Permissions) != 2 || len(before.Policy.Permissions) != 0 {
 		t.Fatalf("unexpected installed candidate: %+v", before)
 	}
 	var preview struct {
-		Targets             []policyTarget
-		Usernames           map[int64]string
-		Installations       []templateInstallation
-		MatchingServers     []templateMatch
-		AffectedServerCount int
-		Future, Partial     bool
-		Preview             string
+		Candidate              sa.Candidate
+		Selection              access.PublicationChange
+		TemplateUID, ServerUID string
+		Targets                []policyTarget
+		Usernames              map[int64]string
+		Installations          []templateInstallation
+		MatchingServers        []templateMatch
+		AffectedServerCount    int
+		Future, Partial        bool
+		Preview                string
 	}
 	// Copying a signed installation's annotation does not make the copy
 	// reviewable, even under a distinct installation-local identity.
@@ -191,10 +196,47 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	call(adminToken, adminCSRF, "GET", copiedPath, nil, 409, nil)
 	call(adminToken, adminCSRF, "POST", copiedPath+"/preview", change, 409, nil)
 	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	if !reflect.DeepEqual(preview.Candidate, before.Candidate) || preview.Selection != (access.PublicationChange{Operation: "approve"}) ||
+		preview.TemplateUID != "tpl-local" || preview.ServerUID != "" {
+		t.Fatalf("preview omitted or changed the candidate or operation: %+v", preview)
+	}
 	if !preview.Partial || len(preview.Installations) != 2 || preview.Preview == "" {
 		t.Fatalf("invalid proof was trusted or hidden: %+v", preview)
 	}
 	incompleteToken := preview.Preview
+	confirmed := map[string]string{"operation": "approve", "preview": incompleteToken}
+	for _, bad := range []struct {
+		query string
+		want  int
+	}{
+		{"?expectedTemplateUid=old", 409},
+		{"?server=arena&expectedTemplateUid=old", 409},
+		{"?server=arena&expectedServerUid=old", 409},
+		{"?expectedServerUid=server-local", 400},
+		{"?server=arena&server=arena", 400},
+		{"?server=", 400},
+		{"?expectedTemplateUid=", 400},
+		{"?server=arena&expectedServerUid=", 400},
+		{"?server=arena&expectedServerUid=server-local&%65xpectedServerUid=old", 400},
+		{"?expectedTemplateUid=tpl-local&ExpectedTemplateUid=old", 400},
+	} {
+		call(adminToken, adminCSRF, "GET", path+bad.query, nil, bad.want, nil)
+		call(adminToken, adminCSRF, "POST", path+"/preview"+bad.query, change, bad.want, nil)
+		call(adminToken, adminCSRF, "PUT", path+bad.query, confirmed, bad.want, nil)
+	}
+	// The same signed proposal is present at each alias. A confirmation must
+	// still identify which installation or effective server was reviewed.
+	call(adminToken, adminCSRF, "PUT", "/access/templates/renamed-release?cluster=away", confirmed, http.StatusConflict, nil)
+	const pinned = "?server=arena&expectedTemplateUid=tpl-local&expectedServerUid=server-local"
+	call(adminToken, adminCSRF, "PUT", path+pinned, confirmed, http.StatusConflict, nil)
+	var effective struct {
+		Candidate              sa.Candidate
+		TemplateUID, ServerUID string
+	}
+	call(adminToken, adminCSRF, "GET", path+pinned, nil, http.StatusOK, &effective)
+	if effective.ServerUID != "server-local" || effective.TemplateUID != "tpl-local" || effective.Candidate.Identity != publicationIdentity {
+		t.Fatalf("wrong effective template selection: %+v", effective)
+	}
 	copiedTemplate.SetAnnotations(nil)
 	copiedTemplate.SetOwnerReferences(nil)
 	if _, err := templates.Update(t.Context(), copiedTemplate, metav1.UpdateOptions{}); err != nil {
@@ -486,7 +528,17 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	}
 	reapprove := map[string]string{"operation": "reapprove", "id": "pause"}
 	preview.Targets = nil
-	call(adminToken, adminCSRF, "POST", path+"/preview?server=arena", reapprove, http.StatusOK, &preview)
+	preview.Selection = access.PublicationChange{}
+	call(adminToken, adminCSRF, "POST", path+"/preview"+pinned, reapprove, http.StatusOK, &preview)
+	if reflect.DeepEqual(preview.Candidate, effective.Candidate) || preview.ServerUID != "server-local" || preview.TemplateUID != "tpl-local" ||
+		preview.Selection != (access.PublicationChange{Operation: "reapprove", ID: "pause"}) {
+		t.Fatalf("changed package reused old review semantics: %+v", preview)
+	}
+	var current struct{ Candidate sa.Candidate }
+	call(adminToken, adminCSRF, "GET", path+pinned, nil, http.StatusOK, &current)
+	if !reflect.DeepEqual(current.Candidate, preview.Candidate) {
+		t.Fatal("preview does not echo the current candidate")
+	}
 	changes := map[string]bool{}
 	for _, target := range preview.Targets {
 		if target.UserID != custom {
@@ -510,7 +562,7 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		t.Fatalf("custom grant transitions across versions: %v", changes)
 	}
 	reapprove["preview"] = preview.Preview
-	call(adminToken, adminCSRF, "PUT", path+"?server=arena", reapprove, http.StatusNoContent, nil)
+	call(adminToken, adminCSRF, "PUT", path+pinned, reapprove, http.StatusNoContent, nil)
 	rt := access.Runtime{Store: store, Registry: reg, OperatorNamespace: publicationOperatorNS}
 	for _, cluster := range []string{"local", "away"} {
 		srv, err := rt.Resolve(t.Context(), cluster, scope.DefaultNamespace, "arena")

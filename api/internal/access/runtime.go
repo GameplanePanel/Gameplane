@@ -95,65 +95,88 @@ func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.Wo
 	return s
 }
 
+// TemplateSelection identifies the exact installation or effective server
+// behind a proposal. Distinct aliases may legitimately share a Candidate.
+type TemplateSelection struct {
+	Candidate                                sa.Candidate
+	Scope                                    scope.WorkloadIdentity
+	Template, TemplateUID, Server, ServerUID string
+}
+
 // ReviewCandidate resolves installed declarations without requiring a running
 // server. A specific server selects its effective snapshot and runtime image.
 func (rt Runtime) ReviewCandidate(ctx context.Context, cluster, namespace, template, server string) (sa.Candidate, error) {
+	selected, err := rt.ReviewTemplate(ctx, cluster, namespace, template, server)
+	return selected.Candidate, err
+}
+
+// ReviewTemplate captures the candidate and both runtime UIDs in one lookup.
+// A pinned server may predate the current same-name catalog installation.
+func (rt Runtime) ReviewTemplate(ctx context.Context, cluster, namespace, template, server string) (TemplateSelection, error) {
 	if server != "" {
 		s, err := rt.Resolve(ctx, cluster, namespace, server)
 		if err != nil {
-			return sa.Candidate{}, err
+			return TemplateSelection{}, err
 		}
 		name, _, _ := unstructured.NestedString(s.Object.Object, "spec", "templateRef", "name")
-		if name != template || s.Candidate.Identity == "" {
-			return sa.Candidate{}, db.ErrAccessConflict
+		if name != template || s.Candidate.Identity == "" || s.templateUID == "" {
+			return TemplateSelection{}, db.ErrAccessConflict
 		}
-		return s.Candidate, nil
+		t := s.Target
+		return TemplateSelection{Candidate: s.Candidate,
+			Scope:    scope.WorkloadIdentity{Cluster: t.Cluster, RegistrationUID: t.RegistrationUID, Namespace: t.Namespace, NamespaceUID: t.NamespaceUID},
+			Template: name, TemplateUID: s.templateUID, Server: t.Name, ServerUID: t.UID}, nil
 	}
-	def, err := rt.InstalledTemplate(ctx, cluster, template, "")
+	def, selected, err := rt.installedTemplate(ctx, cluster, template, "")
 	if err != nil {
-		return sa.Candidate{}, err
+		return TemplateSelection{}, err
 	}
 	if !def.Reviewable {
-		return sa.Candidate{}, db.ErrAccessConflict
+		return TemplateSelection{}, db.ErrAccessConflict
 	}
-	return def.Candidate, nil
+	return selected, nil
 }
 
 // InstalledTemplate resolves verified origins even for installations with no
 // running servers. A list caller pins the UID it enumerated across the lookup.
 func (rt Runtime) InstalledTemplate(ctx context.Context, cluster, template, expectedUID string) (kube.AccessTemplate, error) {
+	def, _, err := rt.installedTemplate(ctx, cluster, template, expectedUID)
+	return def, err
+}
+
+func (rt Runtime) installedTemplate(ctx context.Context, cluster, template, expectedUID string) (kube.AccessTemplate, TemplateSelection, error) {
 	if rt.Registry == nil || template == "" {
-		return kube.AccessTemplate{}, db.ErrAccessConflict
+		return kube.AccessTemplate{}, TemplateSelection{}, db.ErrAccessConflict
 	}
-	scope, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
+	identity, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
 	if err != nil {
-		return kube.AccessTemplate{}, err
+		return kube.AccessTemplate{}, TemplateSelection{}, err
 	}
 	k, ok := rt.Registry.Get(cluster)
 	if !ok || k == nil || k.Dynamic == nil {
-		return kube.AccessTemplate{}, db.ErrAccessConflict
+		return kube.AccessTemplate{}, TemplateSelection{}, db.ErrAccessConflict
 	}
 	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, template, metav1.GetOptions{})
 	if err != nil {
-		return kube.AccessTemplate{}, err
+		return kube.AccessTemplate{}, TemplateSelection{}, err
 	}
 	if tmpl == nil || tmpl.GetUID() == "" || tmpl.GetName() != template || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil || expectedUID != "" && string(tmpl.GetUID()) != expectedUID {
-		return kube.AccessTemplate{}, db.ErrAccessConflict
+		return kube.AccessTemplate{}, TemplateSelection{}, db.ErrAccessConflict
 	}
 	spec, _, _ := unstructured.NestedMap(tmpl.Object, "spec")
 	image, path := effectiveRuntime(&unstructured.Unstructured{Object: map[string]any{}}, spec)
-	def, err := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, scope.RegistrationUID, tmpl, image, path)
+	def, err := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, identity.RegistrationUID, tmpl, image, path)
 	if err != nil {
 		// An installation that claims an unverifiable origin must be reviewed
 		// again once its proof and admitted template agree.
-		return kube.AccessTemplate{}, fmt.Errorf("%w: %w", db.ErrAccessConflict, err)
+		return kube.AccessTemplate{}, TemplateSelection{}, fmt.Errorf("%w: %w", db.ErrAccessConflict, err)
 	}
 	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
 	current, ok := rt.Registry.Get(cluster)
-	if err != nil || again != scope || !ok || current != k {
-		return kube.AccessTemplate{}, db.ErrAccessConflict
+	if err != nil || again != identity || !ok || current != k {
+		return kube.AccessTemplate{}, TemplateSelection{}, db.ErrAccessConflict
 	}
-	return def, nil
+	return def, TemplateSelection{Candidate: def.Candidate, Scope: identity, Template: template, TemplateUID: string(tmpl.GetUID())}, nil
 }
 
 // Inspect rejects a stale inventory item instead of authorizing its replacement.

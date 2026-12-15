@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -65,7 +66,7 @@ func matchingInstallations(ctx context.Context, rt *access.Runtime, identity str
 	partial := false
 	for _, cluster := range rt.Registry.IDs() {
 		k, ok := rt.Registry.Get(cluster)
-		if !ok || k.Dynamic == nil {
+		if !ok || k == nil || k.Dynamic == nil {
 			partial = true
 			continue
 		}
@@ -210,6 +211,33 @@ func changedDecisions(s access.Server, id int64, all []access.Change) policyTarg
 		Namespace: t.Namespace, Server: t.Name, UID: t.UID, UserID: id, Decisions: changes}
 }
 
+// Review an installed template or a server's effective revision. A supplied
+// UID is a precondition on that exact lookup, never a way to select another
+// source when a previous installation or server has disappeared.
+func selectedTemplate(r *http.Request, rt *access.Runtime, cl, ns string) (access.TemplateSelection, error) {
+	q := r.URL.Query()
+	for key, values := range q {
+		for _, field := range []string{"server", "expectedServerUid", "expectedTemplateUid"} {
+			if strings.EqualFold(key, field) && (key != field || len(values) != 1 || strings.TrimSpace(values[0]) == "") {
+				return access.TemplateSelection{}, db.ErrAccessChange
+			}
+		}
+	}
+	template, server := chi.URLParam(r, "template"), q.Get("server")
+	if len(validation.IsDNS1123Subdomain(template)) != 0 || server != "" && len(validation.IsDNS1123Subdomain(server)) != 0 || server == "" && q.Has("expectedServerUid") {
+		return access.TemplateSelection{}, db.ErrAccessChange
+	}
+	selected, err := rt.ReviewTemplate(r.Context(), cl, ns, template, server)
+	if err != nil {
+		return access.TemplateSelection{}, err
+	}
+	if selected.Candidate.Identity == "" || q.Has("expectedTemplateUid") && q.Get("expectedTemplateUid") != selected.TemplateUID ||
+		q.Has("expectedServerUid") && q.Get("expectedServerUid") != selected.ServerUID {
+		return access.TemplateSelection{}, db.ErrAccessConflict
+	}
+	return selected, nil
+}
+
 func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -217,7 +245,7 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			return
 		}
 		rt := access.RuntimeFrom(ctx)
-		if rt == nil {
+		if rt == nil || rt.Registry == nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -227,14 +255,19 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 			httperr.Write(w, r, err)
 			return
 		}
-		candidate, err := rt.ReviewCandidate(ctx, cl, ns, chi.URLParam(r, "template"), r.URL.Query().Get("server"))
+		selected, err := selectedTemplate(r, rt, cl, ns)
 		if err != nil {
 			writeAccessError(w, r, err)
 			return
 		}
-		if candidate.Identity == "" {
-			writeAccessError(w, r, db.ErrAccessConflict)
-			return
+		candidate := selected.Candidate
+		respond := func(data map[string]any) {
+			data["candidate"] = candidate
+			data["templateUid"] = selected.TemplateUID
+			if selected.ServerUID != "" {
+				data["serverUid"] = selected.ServerUID
+			}
+			writeJSON(w, data)
 		}
 		if mode == "read" {
 			p, err := access.ReadPublication(ctx, h.store.DB, candidate.Identity)
@@ -242,7 +275,7 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 				httperr.Write(w, r, err)
 				return
 			}
-			writeJSON(w, map[string]any{"candidate": candidate, "policy": p})
+			respond(map[string]any{"policy": p})
 			return
 		}
 		var body struct {
@@ -301,13 +334,13 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 				affected++
 			}
 		}
-		token, err := review.digest(candidate, before, after, installs, targets, partial, unknownInstalls, body.PublicationChange)
+		token, err := review.digest(selected, before, after, installs, targets, partial, unknownInstalls, body.PublicationChange)
 		if err != nil {
 			httperr.Write(w, r, err)
 			return
 		}
 		if mode == "preview" {
-			writeJSON(w, map[string]any{"before": before, "after": after, "targets": targets, "partial": partial || unknownInstalls, "future": true, "preview": token,
+			respond(map[string]any{"selection": body.PublicationChange, "before": before, "after": after, "targets": targets, "partial": partial || unknownInstalls, "future": true, "preview": token,
 				"installations": installs, "matchingServers": matching, "affectedServerCount": affected, "usernames": usernames})
 			return
 		}
@@ -318,8 +351,8 @@ func (h serverRolesHandler) templateReview(mode string) http.HandlerFunc {
 		tx, ok := h.confirmPolicyReview(w, r, review, func() ([]access.Server, bool) {
 			live, incomplete := policyInventory(ctx, rt, candidate.Identity)
 			current, unknown := matchingInstallations(ctx, rt, candidate.Identity)
-			selected, err := rt.ReviewCandidate(ctx, cl, ns, chi.URLParam(r, "template"), r.URL.Query().Get("server"))
-			return live, err == nil && reflect.DeepEqual(selected, candidate) && slices.Equal(current, installs) &&
+			fresh, err := selectedTemplate(r, rt, cl, ns)
+			return live, err == nil && reflect.DeepEqual(fresh, selected) && slices.Equal(current, installs) &&
 				incomplete == partial && unknown == unknownInstalls
 		})
 		if !ok {
