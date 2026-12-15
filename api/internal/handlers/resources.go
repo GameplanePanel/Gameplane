@@ -321,9 +321,26 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		if !ok {
 			return
 		}
+		var placement *createScope
+		var ns string
+		if !cluster(gvr) {
+			ns, ok = resolveNS(w, req)
+			if !ok {
+				return
+			}
+			placement, ok = pinCreateScope(req, reg, k, ns)
+			if !ok {
+				http.Error(w, "placement unavailable", http.StatusForbidden)
+				return
+			}
+		}
 		obj, err := decode(req.Body)
 		if err != nil {
 			httperr.Write(w, req, err)
+			return
+		}
+		if placement != nil && !placement.matches(req.Context()) {
+			http.Error(w, "placement unavailable", http.StatusForbidden)
 			return
 		}
 		if rejectRetiredAnnotations(w, obj) {
@@ -348,10 +365,6 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			protectServerAnnotations(obj, nil)
-			ns, ok := resolveNS(w, req)
-			if !ok {
-				return
-			}
 			if err := permitProvision(req, k, ns, obj); err != nil {
 				workloadError(w, req, err)
 				return
@@ -376,10 +389,6 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				created = catalogTemplate(created)
 			}
 		} else {
-			ns, ok := resolveNS(w, req)
-			if !ok {
-				return
-			}
 			obj.SetNamespace(ns)
 			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, nil, content) {
 				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
@@ -412,7 +421,14 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				}
 				changeReason = securityChangeReason(req.Context(), k, obj, nil)
 			}
-			if !writeSecurityChange(w, req, auditor, obj.GetName(), changeReason, http.StatusCreated) {
+			if !writeSecurityChange(w, req, auditor, k, obj, nil, changeReason, http.StatusCreated) {
+				return
+			}
+			if !placement.matches(req.Context()) {
+				if changeReason != "" {
+					writeSecuritySaveFailed(req, auditor, obj.GetName(), messages.New("server.security.forbidden", nil))
+				}
+				http.Error(w, "placement unavailable", http.StatusForbidden)
 				return
 			}
 			created, err = k.Dynamic.Resource(gvr).Namespace(ns).Create(req.Context(), obj, metav1.CreateOptions{})
@@ -559,7 +575,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			obj.SetNamespace(ns)
-			if !writeSecurityChange(w, req, auditor, name, changeReason, http.StatusOK) {
+			if !writeSecurityChange(w, req, auditor, k, obj, live, changeReason, http.StatusOK) {
 				return
 			}
 			updated, err = k.Dynamic.Resource(gvr).Namespace(ns).Update(req.Context(), obj, metav1.UpdateOptions{})

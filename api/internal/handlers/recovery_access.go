@@ -346,7 +346,7 @@ func admitStoredRestore(r *http.Request, read *collectionRead, actor int64, targ
 		// The controller clones the source spec. A create-time sanitizer must not
 		// authorize a value that the worker would subsequently copy unsanitized.
 		if !reflect.DeepEqual(copiedSpec, clone.Object["spec"]) || !content.admitInitialContent(r, k, clone, &src, true) ||
-			!serverDestinationsCurrent(r, k, clone, nil) || !stampInitialContent(clone, obj) {
+			!serverDestinationsCurrent(r, k, clone, nil) || currentSecurityOverride(r, k, clone, nil) != nil || !stampInitialContent(clone, obj) {
 			return false
 		}
 		stampRecovery(obj, access.RecoveryDestinationUID, clone.GetAnnotations()[access.RecoveryDestinationUID])

@@ -205,10 +205,12 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 	}
 	cl, ns, name := b.Server.Target.Cluster, b.Server.Target.Namespace, b.Server.Target.Name
 	if err := validateAndProtectGameServer(r.Context(), k, cl, ns, name, updated, live); err != nil {
+		writeSecurityRefusal(r, h.auditor, name, err)
 		writeServerValidationError(w, r, err)
 		return
 	}
 	if err := validateSecurityRootRule(r.Context(), h.reg, cl, updated, live); err != nil {
+		writeSecurityRefusal(r, h.auditor, name, err)
 		writeServerValidationError(w, r, err)
 		return
 	}
@@ -231,7 +233,7 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "field is unavailable", http.StatusForbidden)
 		return
 	}
-	if !writeSecurityChange(w, r, h.auditor, name, reason, http.StatusOK) {
+	if !writeSecurityChange(w, r, h.auditor, k, updated, live, reason, http.StatusOK) {
 		return
 	}
 	obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Update(r.Context(), updated, metav1.UpdateOptions{})

@@ -84,6 +84,19 @@ func readInitialContent(obj *unstructured.Unstructured) (initialContent, bool) {
 	return next, true
 }
 
+// Confirm the creating actor's original placement and selected template.
+// The proposed object already includes the API's own annotations.
+func currentPlacement(ctx context.Context, k *kube.Client, cl string, obj *unstructured.Unstructured) (*auth.User, bool) {
+	ns := obj.GetNamespace()
+	actor, err := currentWorkloadActor(ctx, access.RuntimeFrom(ctx), k, cl, ns)
+	if err != nil || actor == nil || !rbac.InfrastructureAllowed(actor, cl, ns, "servers:create", "servers:write") ||
+		auth.UserFromContext(ctx).Can("servers:write", true, cl, ns) && !actor.Can("servers:write", true, cl, ns) {
+		return nil, false
+	}
+	checked := obj.DeepCopy()
+	return actor, checkProvisionTemplateAt(auth.WithUser(ctx, actor), k, cl, ns, checked) == nil && maps.Equal(checked.GetAnnotations(), obj.GetAnnotations())
+}
+
 // Check all selected effects before reaching a registry, then repeat against
 // the current placement and session after any potentially slow lookup.
 func (h *registryHandler) admitInitialContent(r *http.Request, k *kube.Client, obj *unstructured.Unstructured, source *access.Binding, csi bool) bool {
@@ -97,25 +110,15 @@ func (h *registryHandler) admitInitialContent(r *http.Request, k *kube.Client, o
 		return false
 	}
 	cl, ns := scope.RequestedCluster(r), obj.GetNamespace()
-	currentPlacement := func(ctx context.Context) (*auth.User, bool) {
-		actor, err := currentWorkloadActor(ctx, rt, k, cl, ns)
-		if err != nil || actor == nil || !rbac.InfrastructureAllowed(actor, cl, ns, "servers:create", "servers:write") ||
-			auth.UserFromContext(ctx).Can("servers:write", true, cl, ns) && !actor.Can("servers:write", true, cl, ns) {
-			return nil, false
-		}
-		check := r.WithContext(auth.WithUser(ctx, actor))
-		checked := obj.DeepCopy()
-		return actor, checkProvisionTemplate(check, k, ns, checked) == nil && maps.Equal(checked.GetAnnotations(), obj.GetAnnotations())
-	}
 	if len(choice.ids) == 0 && choice.pack == nil {
 		if !prepareContentEnvironment(ctx, k, obj, nil, false) {
 			return false
 		}
-		_, ok := currentPlacement(ctx)
+		_, ok := currentPlacement(ctx, k, cl, obj)
 		return ok && (!csi || source != nil && sourceCopyCurrent(ctx, rt, *source, true))
 	}
 	current := func(ctx context.Context) (access.Binding, bool) {
-		actor, ok := currentPlacement(ctx)
+		actor, ok := currentPlacement(ctx, k, cl, obj)
 		if !ok {
 			return access.Binding{}, false
 		}

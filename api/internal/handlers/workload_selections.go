@@ -236,10 +236,6 @@ func permitProvisionAt(ctx context.Context, k *kube.Client, cl, ns string, obj *
 	return checkProvisionTemplateAt(ctx, k, cl, ns, obj)
 }
 
-func checkProvisionTemplate(req *http.Request, k *kube.Client, ns string, obj *unstructured.Unstructured) error {
-	return checkProvisionTemplateAt(req.Context(), k, scope.RequestedCluster(req), ns, obj)
-}
-
 func checkProvisionTemplateAt(ctx context.Context, k *kube.Client, cl, ns string, obj *unstructured.Unstructured) error {
 	rt := access.RuntimeFrom(ctx)
 	if rt == nil {

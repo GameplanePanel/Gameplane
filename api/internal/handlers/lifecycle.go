@@ -221,7 +221,7 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor, content *registryH
 		}
 		// A clone reads as a create: its security row has an empty before.
 		changeReason := securityChangeReason(req.Context(), k, clone, nil)
-		if !writeSecurityChange(w, req, auditor, body.NewName, changeReason, http.StatusOK) {
+		if !writeSecurityChange(w, req, auditor, k, clone, nil, changeReason, http.StatusOK) {
 			return
 		}
 
