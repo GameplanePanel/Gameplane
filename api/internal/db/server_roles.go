@@ -171,7 +171,10 @@ func DecodePublishedGrant(ref serveraccess.PermissionReference, raw string) (ser
 		return g, fmt.Errorf("nested permission reference in approval %s", ref.ID)
 	}
 	g.TemplatePermission = &ref
-	return g, serveraccess.ValidateGrant(g)
+	if err := serveraccess.ValidateGrant(g); err != nil {
+		return g, fmt.Errorf("validate published permission %s: %w", ref.ID, err)
+	}
+	return g, nil
 }
 
 // ValidateRoleGrants checks canonical grants and their reviewed template definitions.
@@ -271,9 +274,27 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 	if (role == nil) != (change.Operation == "create") || (role != nil && role.TemplateIdentity != "") {
 		return impact, ErrAccessConflict
 	}
+	if (change.Operation == "retire" || change.Operation == "delete") &&
+		(serveraccess.IsBaseRole(id) || change.Name != "" || len(change.Grants) != 0) {
+		return impact, ErrAccessChange
+	}
 	impact.References, err = roleReferences(ctx, q, id)
 	if err != nil {
 		return impact, fmt.Errorf("preview role references: %w", err)
+	}
+	// SQLite can retain references without a parent. Reusing that ID would
+	// silently activate grants for the previous role's direct or fleet users.
+	if role == nil || change.Operation == "delete" {
+		var linked bool
+		if err := q.QueryRowContext(ctx, `SELECT
+			EXISTS(SELECT 1 FROM access_blocks WHERE subject_role=?) OR
+			EXISTS(SELECT 1 FROM access_template_role_permissions WHERE role_id=?) OR
+			EXISTS(SELECT 1 FROM access_template_contributions WHERE base_id=?)`, id, id, id).Scan(&linked); err != nil {
+			return impact, fmt.Errorf("check server role policy references: %w", err)
+		}
+		if len(impact.References) != 0 || linked {
+			return impact, ErrAccessConflict
+		}
 	}
 	var next LiveServerRole
 	if role != nil {
@@ -302,17 +323,7 @@ func PreviewServerRole(ctx context.Context, q Reader, id string, change ServerRo
 		next.Name = change.Name
 		next.Grants = change.Grants
 	case "retire", "delete":
-		if serveraccess.IsBaseRole(id) || change.Name != "" || len(change.Grants) != 0 {
-			return impact, ErrAccessChange
-		}
 		if change.Operation == "delete" {
-			var blocks int
-			if err := q.QueryRowContext(ctx, "SELECT COUNT(*) FROM access_blocks WHERE subject_role=?", id).Scan(&blocks); err != nil {
-				return impact, fmt.Errorf("check role Blocks: %w", err)
-			}
-			if len(impact.References) != 0 || blocks != 0 {
-				return impact, ErrAccessConflict
-			}
 			return impact, nil
 		}
 		if next.Retired {
