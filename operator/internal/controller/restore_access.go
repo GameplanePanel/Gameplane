@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -20,9 +21,24 @@ func prepareSnapshotCopy(rs *gp.Restore, created *gp.GameServer) error {
 	if _, reviewed := rs.Annotations[accessSourceServerUID]; !reviewed {
 		return nil
 	}
+	// A CSI restore creates a new server. Only the actor authenticated at
+	// admission owns it. A source name or the original server's ACL cannot
+	// supply a missing creator identity.
+	raw := rs.Annotations[accessCreatorID]
+	creator, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || creator <= 0 || strconv.FormatInt(creator, 10) != raw {
+		return fmt.Errorf("snapshot restore has no valid creator: %w", errRefNotOwned)
+	}
 	uid, pinned := rs.Annotations[accessDestinationUID]
 	if pinned != (created.Spec.BackupPolicy != nil) || pinned && uid == "" {
 		return fmt.Errorf("snapshot backup policy does not match admission: %w", errRefNotOwned)
+	}
+	if created.Annotations == nil {
+		created.Annotations = make(map[string]string)
+	}
+	created.Annotations["gameplane.local/owner-id"] = raw
+	if name := rs.Annotations[accessCreatorName]; name != "" {
+		created.Annotations["gameplane.local/owner"] = name
 	}
 	if pinned {
 		created.Annotations[accessDestinationUID] = uid

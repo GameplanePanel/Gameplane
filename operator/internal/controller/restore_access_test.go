@@ -16,12 +16,15 @@ import (
 )
 
 func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
-	for _, state := range []string{"valid", "no policy", "missing approval", "changed destination", "repository as environment", "extra approval", "invalid source"} {
+	for _, state := range []string{"valid", "no policy", "missing approval", "changed destination", "repository as environment", "extra approval", "invalid source", "missing creator", "invalid creator"} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
 			scheme := scrapeScheme(t)
 			gs := inlineServer()
 			gs.Annotations[accessDestinationUID] = "old-source-pin"
+			gs.Annotations["gameplane.local/owner-id"] = "889"
+			gs.Annotations["gameplane.local/owner"] = "source-owner"
+			gs.Annotations["gameplane.local/collaborators"] = "[123]"
 			gs.Generation = 3
 			gs.Spec.TemplateRef.Name = "game"
 			ttl := int32(480)
@@ -37,11 +40,16 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Name: "new-restore", Namespace: provNS, UID: "restore-id", Annotations: map[string]string{
 					accessBackupUID: "backup-uid", accessSourceServerUID: string(gs.UID), accessSourceGeneration: "3", accessTemplateRevision: "",
 					accessTemplateUID: "tmpl-uid", accessTemplateGeneration: "2", accessDestinationUID: "dest-uid",
+					accessCreatorID: "145", accessCreatorName: "restorer",
 				}},
 				Spec:   gp.RestoreSpec{ServerRef: gp.LocalObjectRef{Name: "new"}, BackupRef: &gp.LocalObjectRef{Name: backup.Name}},
 				Status: gp.RestoreStatus{SnapshotID: "snapshot", Phase: gp.RestorePhaseRunning},
 			}
 			switch state {
+			case "missing creator":
+				delete(rs.Annotations, accessCreatorID)
+			case "invalid creator":
+				rs.Annotations[accessCreatorID] = "0"
 			case "no policy":
 				gs.Spec.BackupPolicy = nil
 				delete(rs.Annotations, accessDestinationUID)
@@ -85,6 +93,11 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 				t.Fatalf("target missing: %v status=%+v", err, rs.Status)
 			}
 			capture := got.Spec.Capture
+			if got.Annotations["gameplane.local/owner-id"] != "145" || got.Annotations["gameplane.local/owner"] != "restorer" ||
+				got.Annotations["gameplane.local/collaborators"] != "" || got.Annotations[accessSourceServerUID] != "" ||
+				got.Annotations[accessCreatorID] != "" || got.Annotations[accessCreatorName] != "" {
+				t.Fatalf("snapshot ownership did not start with its creator: %+v", got.Annotations)
+			}
 			if capture == nil || capture.Enabled || capture.NodeDiagnostic || capture.RetentionSeconds == nil || *capture.RetentionSeconds != ttl {
 				t.Fatalf("incorrect capture settings: %+v", capture)
 			}

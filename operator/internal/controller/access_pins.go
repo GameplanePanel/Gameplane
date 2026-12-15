@@ -16,6 +16,8 @@ const (
 	accessServerUID          = "gameplane.local/access-server-uid"
 	accessBackupUID          = "gameplane.local/access-backup-uid"
 	accessSourceServerUID    = "gameplane.local/access-source-server-uid"
+	accessCreatorID          = "gameplane.local/access-creator-id"
+	accessCreatorName        = "gameplane.local/access-creator-name"
 	accessDestinationUID     = "gameplane.local/access-destination-uid"
 	accessSourceGeneration   = "gameplane.local/access-source-generation"
 	accessTemplateUID        = "gameplane.local/access-template-uid"
