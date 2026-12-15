@@ -88,10 +88,11 @@ func TestBaselineAndProtectedOwnerView(t *testing.T) {
 		t.Fatal(err)
 	}
 	status(t, f.snap(a), req("power.restart"), Denied)
-	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('assigned-only','servers:read')")
-	status(t, f.snap(a), req("power.restart"), Permitted)
 	r := field("settings.networking.edit", "hostname")
 	status(t, f.snap(a), r, Denied)
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('assigned-only','servers:read')")
+	status(t, f.snap(a), req("power.restart"), Permitted)
+	status(t, f.snap(a), r, Permitted)
 	r.Operation.Name = "PUT /servers/{name}"
 	status(t, f.snap(a), r, Permitted)
 	r.Operation = sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/new-operation"}
@@ -108,6 +109,116 @@ func TestBaselineAndProtectedOwnerView(t *testing.T) {
 		VALUES('hold',?,'local','registration-a','games','namespace-a','survival','survival-uid','server.view','[]')`, alex)
 	if f.snap(a).OwnerAuthority(supported()) {
 		t.Fatal("blocked owner gained authority")
+	}
+}
+
+func TestEffectiveTemplateViewPreservesDelegationCeiling(t *testing.T) {
+	f := newPolicy(t)
+	server := target("arena")
+	view := Request{Action: "server.view", Operation: sa.Operation{Transport: "HTTP", Name: "GET /servers/{name}/template"}}
+	check := func(want string) {
+		t.Helper()
+		actor := f.snap(server)
+		status(t, actor, view, want)
+		if actor.CanTransfer([]sa.Grant{{Action: "server.view"}}) != (want == Permitted) {
+			t.Fatalf("owner=%d effective template and delegated server view disagree", server.OwnerID)
+		}
+		if actor.HasFleet("templates:read") {
+			t.Fatal("server view granted the template catalog")
+		}
+	}
+	check(Denied)
+	server.OwnerID = alex
+	check(Permitted)
+	server.OwnerID = 0
+	f.binding(server, "reader", server.Namespace, server.NamespaceUID)
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('reader','servers:read')")
+	check(Permitted)
+	f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('hold',?,'local','registration-a','games','namespace-a','arena','arena-uid','server.view','[]')`, alex)
+	server.OwnerID = alex
+	check(Denied)
+	if d := f.snap(server).Decide(view, supported()); len(d.Blocks) != 1 || d.Blocks[0].ID != "hold" {
+		t.Fatalf("expected explicit view Block, got %+v", d)
+	}
+}
+
+func TestTypedSettingsKeepTheSameFleetAndOwnerCeilings(t *testing.T) {
+	f := newPolicy(t)
+	server := target("arena")
+	server.OwnerID = alex
+	const generic = " /servers/{name}"
+	for _, section := range []string{"general", "version", "game", "resources", "networking", "environment", "lifecycle", "placement", "security"} {
+		typed := generic + "/settings/" + section
+		for _, tc := range []struct{ method, verb, key string }{{"GET", "view", "servers:read"}, {"PUT", "edit", "servers:write"}} {
+			r := Request{Action: "settings." + section + "." + tc.verb, Operation: sa.Operation{Transport: "HTTP", Name: tc.method + typed}}
+			if baselineKey(r) != tc.key {
+				t.Fatalf("missing %s on %v", tc.key, r)
+			}
+			r.Operation.Name = tc.method + generic + "/settings/unknown"
+			if baselineKey(r) != "" {
+				t.Fatal("unreviewed settings operation", r)
+			}
+		}
+	}
+	const typed = generic + "/settings/networking"
+	view := field("settings.networking.view", "hostname")
+	view.Operation.Name = "GET" + typed
+	edit := field("settings.networking.edit", "hostname")
+	owner := f.snap(server)
+	status(t, owner, view, Permitted)
+	status(t, owner, edit, Denied)
+	if owner.CanTransfer([]sa.Grant{{Action: edit.Action, Selectors: []sa.Selector{edit.Selector}}}) {
+		t.Fatal("ownership alone conveyed settings edits")
+	}
+	server.OwnerID = 0
+	f.binding(server, "writer", server.Namespace, server.NamespaceUID)
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('writer','servers:write')")
+	status(t, f.snap(server), edit, Denied)
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('writer','servers:read')")
+	actor := f.snap(server)
+	status(t, actor, view, Permitted)
+	status(t, actor, edit, Permitted)
+	for _, id := range []string{"network.mappings.add", "network.mappings.edit", "network.mappings.remove"} {
+		r := Request{Action: id, Operation: edit.Operation}
+		if baselineKey(r) != "servers:write" || len(actor.sources(r)) != 1 || len(owner.sources(r)) != 0 {
+			t.Fatalf("mismatched mapping authority for %s", id)
+		}
+	}
+	f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('host',?,'local','registration-a','games','namespace-a','arena','arena-uid','settings.networking.view','[{"field":"hostname"}]')`, alex)
+	actor = f.snap(server)
+	status(t, actor, view, Denied)
+	status(t, actor, edit, Denied)
+}
+
+func TestConsolePrerequisiteRequiresIndependentInputDuty(t *testing.T) {
+	f := newPolicy(t)
+	server := target("arena")
+	f.binding(server, "reader", server.Namespace, server.NamespaceUID)
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('reader','servers:read')")
+	for _, route := range []string{"/ws/servers/{name}/console", "/ws/servers/{name}/console-pty"} {
+		live := Request{Action: "logs.live", Operation: sa.Operation{Transport: "WebSocket", Name: route}}
+		send := Request{Action: "console.send", Operation: live.Operation}
+		reader := f.snap(server)
+		status(t, reader, live, Permitted)
+		status(t, reader, send, Denied)
+		if !reader.CanTransfer([]sa.Grant{{Action: live.Action}}) || reader.CanTransfer([]sa.Grant{{Action: send.Action}}) {
+			t.Fatal("log reader conveyed the wrong console duties")
+		}
+		f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('reader','servers:console')")
+		actor := f.snap(server)
+		status(t, actor, send, Permitted)
+		if !actor.CanTransfer([]sa.Grant{{Action: send.Action}}) {
+			t.Fatal("console operator cannot convey covered console duty")
+		}
+		for _, blocked := range []string{live.Action, send.Action} {
+			f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+				VALUES('console',?,'local','registration-a','games','namespace-a','arena','arena-uid',?,'[]')`, alex, blocked)
+			status(t, f.snap(server), send, Denied)
+			f.exec("DELETE FROM access_blocks WHERE id='console'")
+		}
+		f.exec("DELETE FROM role_permissions WHERE role_name='reader' AND permission='servers:console'")
 	}
 }
 

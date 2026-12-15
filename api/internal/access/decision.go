@@ -6,6 +6,7 @@ package access
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
@@ -243,7 +244,10 @@ func (s Snapshot) sources(r Request) []Source {
 			out = append(out, f.source)
 		}
 	}
-	if s.Target.OwnerID == s.UserID && ((ownerKey(key) && r.Operation.Name != "PUT /servers/{name}") || ownerMembership(r.Action)) {
+	// Typed settings writes carry the same field/effect checks as the full
+	// server PUT. Neither operation gains write authority from ownership.
+	settingsWrite := r.Operation.Name == "PUT /servers/{name}" || strings.HasPrefix(r.Operation.Name, "PUT /servers/{name}/settings/")
+	if s.Target.OwnerID == s.UserID && ((ownerKey(key) && !settingsWrite) || ownerMembership(r.Action)) {
 		out = append(out, Source{Kind: "owner", ID: strconv.FormatInt(s.UserID, 10), Scope: s.Target.UID})
 	}
 	return out

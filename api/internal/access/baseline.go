@@ -30,12 +30,16 @@ func historicalOperations() map[routeAction]string {
 	const put = "PUT /servers/{name}"
 	const post = "POST /servers/{name}"
 	const del = "DELETE /servers/{name}"
-	record(read, "HTTP", "server.view", "GET /servers", get, "GET /fleet/servers", get+"/access", get+"/capabilities", get+"/pods")
+	// /template is the server's redacted effective view. The raw catalog
+	// remains a separate templates:read decision in the resource handler.
+	record(read, "HTTP", "server.view", "GET /servers", get, "GET /fleet/servers", get+"/access", get+"/capabilities", get+"/pods", get+"/template")
 	record(read, "MCP", "server.view", "server discovery", "server detail")
 	record(read, "SSE", "server.view events.view", "GET /events")
 	record(read, "HTTP", "events.view", get+"/events")
 	record(read, "HTTP", "metrics.view", get+"/status")
-	record(read, "WebSocket", "logs.live", "/ws/servers/{name}/logs", "/ws/servers/{name}/logs/pod")
+	// Both interactive sockets require console.send. The log contribution
+	// supplies their independent view prerequisite only.
+	record(read, "WebSocket", "logs.live", "/ws/servers/{name}/logs", "/ws/servers/{name}/logs/pod", "/ws/servers/{name}/console", "/ws/servers/{name}/console-pty")
 	record("servers:console", "WebSocket", "console.send", "/ws/servers/{name}/console", "/ws/servers/{name}/console-pty")
 	record(read, "HTTP", "logs.history", get+"/logs/history", get+"/logs/pod/history", get+"/logs/pod/tail")
 	record(read, "MCP", "logs.history", "pod log tail")
@@ -83,14 +87,14 @@ func historicalOperations() map[routeAction]string {
 	record(write, "HTTP", "content.packInstall content.packReplace", post+"/modpack", put)
 	record(write, "HTTP", "content.packRemove", del+"/modpack", put)
 	for _, section := range strings.Fields("general version game resources networking environment lifecycle placement security") {
-		record(read, "HTTP", "settings."+section+".view", get)
+		record(read, "HTTP", "settings."+section+".view", get, get+"/settings/"+section)
 		record(read, "SSE", "settings."+section+".view", "GET /events")
-		record(write, "HTTP", "settings."+section+".edit", put)
+		record(write, "HTTP", "settings."+section+".edit", put, put+"/settings/"+section)
 	}
 	record(read, "HTTP", "settings.networking.view", get+":tunnel-credentials")
 	record(write, "HTTP", "tunnelCredentials.replace", put+":tunnel-credentials", put)
 	record(write, "HTTP", "tunnelCredentials.remove", del+":tunnel-credentials", put)
-	record(write, "HTTP", "network.mappings.add network.mappings.edit network.mappings.remove", put)
+	record(write, "HTTP", "network.mappings.add network.mappings.edit network.mappings.remove", put, put+"/settings/networking")
 	for _, k := range strings.Fields("backups restores schedules") {
 		key := "backups:read"
 		if k == "schedules" {
