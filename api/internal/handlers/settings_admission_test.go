@@ -46,9 +46,38 @@ func TestSettingsRejectAmbiguousFieldsAndTargets(t *testing.T) {
 	}
 }
 
+func TestFullServerPutSeparatesStaleVersionsFromDeniedAccess(t *testing.T) {
+	f := aliasFixture(t)
+	f.persistSource(t)
+	for _, tc := range []struct {
+		uid, version string
+		status       int
+	}{
+		{"server-uid", "36", http.StatusConflict},
+		{"", "36", http.StatusConflict},
+		{"other-server", "36", http.StatusForbidden},
+		{"server-uid", "", http.StatusForbidden},
+	} {
+		desired := f.src.DeepCopy()
+		desired.Object["metadata"].(map[string]any)["uid"] = tc.uid
+		desired.SetResourceVersion(tc.version)
+		if err := unstructured.SetNestedField(desired.Object, "stale", "spec", "networking", "hostname"); err != nil {
+			t.Fatal(err)
+		}
+		rr := doWithUser(t, f.router, http.MethodPut, "/servers/arena", desired, f.u)
+		if rr.Code != tc.status {
+			t.Fatalf("UID %q version %q: %d %s", tc.uid, tc.version, rr.Code, rr.Body)
+		}
+	}
+	stored, err := f.k.GetServer(t.Context(), f.src.GetNamespace(), "arena")
+	if err != nil || strAt(stored, "spec", "networking", "hostname") != "" {
+		t.Fatal("refused update reached storage", err)
+	}
+}
+
 func TestSettingsRecheckAfterRequestBody(t *testing.T) {
 	for _, route := range []string{"/servers/arena", "/servers/arena/settings/networking"} {
-		for _, change := range []string{"role", "field", "template"} {
+		for _, change := range []string{"role", "field", "template", "status"} {
 			t.Run(route+"/"+change, func(t *testing.T) {
 				f := aliasFixture(t)
 				f.persistSource(t)
@@ -73,6 +102,12 @@ func TestSettingsRecheckAfterRequestBody(t *testing.T) {
 						if _, err := f.rt.Store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission='servers:write'"); err != nil {
 							t.Fatal(err)
 						}
+					case "status":
+						next := f.src.DeepCopy()
+						next.SetResourceVersion("38")
+						if _, err := f.k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(next.GetNamespace()).Update(ctx, next, metav1.UpdateOptions{}); err != nil {
+							t.Fatal(err)
+						}
 					case "template":
 						_ = unstructured.SetNestedField(f.tmpl.Object, "different-image", "spec", "image")
 						if _, err := f.k.Dynamic.Resource(kube.GVRs["templates"]).Update(ctx, f.tmpl, metav1.UpdateOptions{}); err != nil {
@@ -83,7 +118,11 @@ func TestSettingsRecheckAfterRequestBody(t *testing.T) {
 				req := httptest.NewRequestWithContext(ctx, "PUT", route, body)
 				rec := httptest.NewRecorder()
 				f.router.ServeHTTP(rec, req)
-				if rec.Code != 403 {
+				want := http.StatusForbidden
+				if change == "status" {
+					want = http.StatusConflict
+				}
+				if rec.Code != want {
 					t.Fatalf("stale update %d %s", rec.Code, rec.Body)
 				}
 				stored, err := f.k.GetServer(ctx, f.src.GetNamespace(), "arena")

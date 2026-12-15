@@ -499,6 +499,23 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				httperr.Write(w, req, getErr)
 				return
 			}
+			bound, active := access.ServerFrom(req.Context())
+			if active {
+				if live == nil || live.GetDeletionTimestamp() != nil || string(live.GetUID()) != bound.Server.Target.UID ||
+					obj.GetUID() != "" && obj.GetUID() != live.GetUID() ||
+					!recoveryIdentityMatches(req, "X-Gameplane-Server-UID", bound.Server.Target.UID) ||
+					live.GetResourceVersion() == "" || obj.GetResourceVersion() == "" {
+					http.Error(w, "server update is unavailable", http.StatusForbidden)
+					return
+				}
+				// Controller status updates can race both the caller's read and
+				// admission. Never apply the old body to a different revision.
+				if live.GetResourceVersion() != obj.GetResourceVersion() || live.GetResourceVersion() != bound.Server.Object.GetResourceVersion() {
+					httperr.WriteMessage(w, req, messages.New(httperr.IDConflictRetry, nil))
+					return
+				}
+				obj.SetUID(live.GetUID())
+			}
 			protectServerAnnotations(obj, live)
 			protectOwnership(obj, live)
 			// The dashboard sends spec back wholesale, so password config values
@@ -509,17 +526,9 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				httperr.WriteMessage(w, req, messages.New("server.content.legacy_override", nil))
 				return
 			}
-			if bound, active := access.ServerFrom(req.Context()); active {
-				if live == nil || live.GetDeletionTimestamp() != nil || string(live.GetUID()) != bound.Server.Target.UID ||
-					obj.GetUID() != "" && obj.GetUID() != live.GetUID() ||
-					!recoveryIdentityMatches(req, "X-Gameplane-Server-UID", bound.Server.Target.UID) ||
-					live.GetResourceVersion() == "" || live.GetResourceVersion() != obj.GetResourceVersion() ||
-					live.GetResourceVersion() != bound.Server.Object.GetResourceVersion() ||
-					!checkServerFieldDiff(req, bound, obj, live, content) {
-					http.Error(w, "server update is unavailable", http.StatusForbidden)
-					return
-				}
-				obj.SetUID(live.GetUID())
+			if active && !checkServerFieldDiff(req, bound, obj, live, content) {
+				http.Error(w, "server update is unavailable", http.StatusForbidden)
+				return
 			}
 			cl := scope.RequestedCluster(req)
 			if err := validateAndProtectGameServer(req.Context(), k, cl, ns, name, obj, live); err != nil {
@@ -537,9 +546,14 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			changeReason = securityChangeReason(req.Context(), k, obj, live)
-			if b, bound := access.ServerFrom(req.Context()); bound && (!serverDestinationsCurrent(req, k, obj, live) || settingsWriteStatus(req.Context(), k, b, obj, live) != http.StatusOK) {
-				http.Error(w, "server update is unavailable", http.StatusForbidden)
-				return
+			if active {
+				if !serverDestinationsCurrent(req, k, obj, live) {
+					http.Error(w, "server update is unavailable", http.StatusForbidden)
+					return
+				}
+				if !checkSettingsWrite(w, req, k, bound, obj, live) {
+					return
+				}
 			}
 		}
 		if gvr.Resource != "gameservers" {

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +25,7 @@ func securityServerBody(ns, gs, tmpl string, security map[string]any) map[string
 	// of a new server finds nothing and sends none.
 	if live, err := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).
 		Get(context.Background(), gs, metav1.GetOptions{}); err == nil {
+		meta["uid"] = string(live.GetUID())
 		meta["resourceVersion"] = live.GetResourceVersion()
 	}
 	return map[string]any{
@@ -236,7 +236,8 @@ func TestAPI_SecurityOverride_PermissionAndRootRule(t *testing.T) {
 		t.Fatalf("switch ConfigMap allowRootOverrides=%q after PUT false, want \"false\"", got)
 	}
 
-	// Audit: the flip and the refused root write are both recorded.
+	// Match the actual requests. A generic permission failure or another
+	// server's root refusal is insufficient, even though both return 403.
 	ar, ab, err := admin.Get("/admin/audit?limit=500")
 	if err != nil {
 		t.Fatalf("/admin/audit: %v", err)
@@ -245,9 +246,27 @@ func TestAPI_SecurityOverride_PermissionAndRootRule(t *testing.T) {
 	if ar.StatusCode != http.StatusOK {
 		t.Fatalf("/admin/audit status=%d body=%s", ar.StatusCode, ab)
 	}
-	for _, want := range []string{"security/local", "allowRootOverrides:false-", "security_root_disabled"} {
-		if !strings.Contains(string(ab), want) {
-			t.Errorf("audit log missing %q", want)
+	var events []struct {
+		Actor, Method, Path, Target, Reason string
+		Status                              int
+	}
+	if err := json.Unmarshal(ab, &events); err != nil {
+		t.Fatal(err)
+	}
+	var enabled, disabled, refused bool
+	for _, e := range events {
+		if e.Method != http.MethodPut {
+			continue
 		}
+		if e.Target == "security/local" && e.Path == "/security-settings" && e.Status == http.StatusOK && e.Actor == adminUsername {
+			enabled = enabled || e.Reason == "allowRootOverrides:false->true"
+			disabled = disabled || e.Reason == "allowRootOverrides:true->false"
+		}
+		if e.Actor == userName && e.Path == "/servers/"+gs && e.Target == gs && e.Status == http.StatusForbidden && e.Reason == "security_root_disabled:fsGroup" {
+			refused = true
+		}
+	}
+	if !enabled || !disabled || !refused {
+		t.Fatalf("incomplete security audit for %s: enabled=%t disabled=%t refused fsGroup=%t", gs, enabled, disabled, refused)
 	}
 }

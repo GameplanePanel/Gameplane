@@ -224,13 +224,7 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	reason := securityChangeReason(r.Context(), k, updated, live)
-	switch settingsWriteStatus(r.Context(), k, b, updated, live) {
-	case http.StatusOK:
-	case http.StatusConflict:
-		http.Error(w, "server changed; refresh the settings", http.StatusConflict)
-		return
-	default:
-		http.Error(w, "field is unavailable", http.StatusForbidden)
+	if !checkSettingsWrite(w, r, k, b, updated, live) {
 		return
 	}
 	if !writeSecurityChange(w, r, h.auditor, k, updated, live, reason, http.StatusOK) {
@@ -252,6 +246,18 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, sectionData{UID: string(obj.GetUID()), ResourceVersion: obj.GetResourceVersion(), Fields: in.Fields})
+}
+
+func checkSettingsWrite(w http.ResponseWriter, r *http.Request, k *kube.Client, b access.Binding, desired, prior *unstructured.Unstructured) bool {
+	switch settingsWriteStatus(r.Context(), k, b, desired, prior) {
+	case http.StatusOK:
+		return true
+	case http.StatusConflict:
+		http.Error(w, "server changed; refresh the settings", http.StatusConflict)
+	default:
+		http.Error(w, "field is unavailable", http.StatusForbidden)
+	}
+	return false
 }
 
 func settingDecision(r *http.Request, b access.Binding, rq access.Request, value any) access.Decision {

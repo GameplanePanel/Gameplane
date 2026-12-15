@@ -20,7 +20,11 @@ import (
 
 func TestSecurityOverrideRechecksAfterIntentAudit(t *testing.T) {
 	for _, route := range []string{"create", "clone", "full", "typed"} {
-		for _, change := range []string{"approved", "switch", "selector", "permission", "initially-off"} {
+		changes := []string{"approved", "switch", "selector", "permission", "initially-off"}
+		if route == "full" || route == "typed" {
+			changes = append(changes, "status")
+		}
+		for _, change := range changes {
 			t.Run(route+"/"+change, func(t *testing.T) {
 				ctx := t.Context()
 				rt, user, k, gs := inlineTestPlacement(t, "servers:read", "servers:write", "templates:read", "servers:security")
@@ -73,6 +77,19 @@ func TestSecurityOverrideRechecksAfterIntentAudit(t *testing.T) {
 					if _, err := rt.Store.DB.ExecContext(ctx, trigger); err != nil {
 						t.Fatal(err)
 					}
+				case "status":
+					// Advance only the resource version during the post-audit
+					// switch read, after the initial update checks have passed.
+					cs.PrependReactor("get", "configmaps", func(action clienttesting.Action) (bool, runtime.Object, error) {
+						if action.(clienttesting.GetAction).GetName() == securitySettingsConfigMap && count("security:%", success) > 0 {
+							next := gs.DeepCopy()
+							next.SetResourceVersion("38")
+							if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace()).Update(ctx, next, metav1.UpdateOptions{}); err != nil {
+								t.Fatal(err)
+							}
+						}
+						return false, nil, nil
+					})
 				case "switch", "initially-off":
 					cs.PrependReactor("get", "configmaps", func(action clienttesting.Action) (bool, runtime.Object, error) {
 						if action.(clienttesting.GetAction).GetName() == securitySettingsConfigMap && (change == "initially-off" || count("security:%", success) > 0) {
@@ -88,10 +105,14 @@ func TestSecurityOverrideRechecksAfterIntentAudit(t *testing.T) {
 				if change == "initially-off" {
 					intent, failed = 0, 0
 				}
+				saveStatus := http.StatusForbidden
+				if change == "status" {
+					want, saveStatus = http.StatusConflict, http.StatusConflict
+				}
 				rec := doWithUserContext(ctx, t, r, method, path, in, user)
-				if rec.Code != want || count("security:%", success) != intent || count("security_save_failed", 403) != failed ||
+				if rec.Code != want || count("security:%", success) != intent || count("security_save_failed", saveStatus) != failed ||
 					change == "initially-off" && count("security_root_disabled:runAsUser", 403) != 1 {
-					t.Fatalf("response %d %s, intents=%d failures=%d", rec.Code, rec.Body, count("security:%", success), count("security_save_failed", 403))
+					t.Fatalf("response %d %s, intents=%d failures=%d", rec.Code, rec.Body, count("security:%", success), count("security_save_failed", saveStatus))
 				}
 				stored, err := k.GetServer(ctx, gs.GetNamespace(), target)
 				if change != "approved" && target == "copy" {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -32,10 +33,17 @@ func currentSecurityOverride(r *http.Request, k *kube.Client, desired, prior *un
 	}
 	b, bound := access.ServerFrom(ctx)
 	if prior != nil {
-		if !bound || settingsWriteStatus(ctx, k, b, desired, prior) != http.StatusOK {
+		if !bound {
 			return forbidden
 		}
-		return nil
+		switch settingsWriteStatus(ctx, k, b, desired, prior) {
+		case http.StatusOK:
+			return nil
+		case http.StatusConflict:
+			return messages.New(httperr.IDConflictRetry, nil)
+		default:
+			return forbidden
+		}
 	}
 	if bound && !settingsAuthorityCurrent(ctx, k, b) {
 		return forbidden
