@@ -229,6 +229,11 @@ func TestScheduledDeletesPinTheObservedVersion(t *testing.T) {
 			return cl.Delete(ctx, obj, options...)
 		},
 	}).Build()
+	pending := b.DeepCopy()
+	pending.UID = ""
+	if err := deleteScheduledBackup(t.Context(), cl, pending); err == nil || deletes != 0 {
+		t.Fatalf("deleted without observing the backup UID: calls=%d, err=%v", deletes, err)
+	}
 	if err := deleteScheduledBackup(t.Context(), cl, b); err != nil || deletes != 1 {
 		t.Fatalf("delete calls=%d: %v", deletes, err)
 	}
