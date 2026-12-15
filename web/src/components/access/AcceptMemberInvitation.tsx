@@ -3,6 +3,7 @@ import { Button, Input } from "@heroui/react";
 import { ClusterField } from "@/components/clusters/ClusterSection";
 import { api, APIError } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
+import { MAX_SETUP_BYTES, MIN_PASSWORD_BYTES, passwordBytes } from "@/lib/passwordLength";
 
 export function AcceptMemberInvitation({token, onSignIn}: {token: string; onSignIn: () => void}) {
   const intl = useOptionalIntl();
@@ -10,8 +11,9 @@ export function AcceptMemberInvitation({token, onSignIn}: {token: string; onSign
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
-  const tooLong = new TextEncoder().encode(password).length > 1024;
-  const valid = !tooLong && password.length >= 12;
+  const bytes = passwordBytes(password);
+  const tooLong = bytes > MAX_SETUP_BYTES;
+  const valid = !tooLong && bytes >= MIN_PASSWORD_BYTES;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !valid) return;
@@ -35,12 +37,12 @@ export function AcceptMemberInvitation({token, onSignIn}: {token: string; onSign
         <Button variant="primary" onPress={onSignIn}>{intl.formatMessage({id:"web.access.member_invite.go_sign_in",defaultMessage:"Go to sign in",description:"Return to ordinary sign-in after account setup"})}</Button>
       </> : <form className="space-y-4" onSubmit={event => void submit(event)}>
         <ClusterField label={intl.formatMessage({id:"web.access.member_invite.new_password",defaultMessage:"New password",description:"New member’s initial account password"})}
-          hint={intl.formatMessage({id:"web.access.member_invite.password_length",defaultMessage:"Use at least 12 characters.",description:"Minimum password length for first-time setup"})}>
-          <Input fullWidth type="password" autoComplete="new-password" minLength={12} required readOnly={busy} value={password} onChange={event => setPassword(event.target.value)} />
+          hint={intl.formatMessage({id:"web.access.member_invite.password_length",defaultMessage:"Use at least {min} bytes in UTF-8.",description:"Minimum password length for first-time setup"}, {min:MIN_PASSWORD_BYTES})}>
+          <Input fullWidth type="password" autoComplete="new-password" required readOnly={busy} value={password} onChange={event => setPassword(event.target.value)} />
         </ClusterField>
         {tooLong ? <p role="alert" className="text-sm text-danger">{intl.formatMessage({
           id:"web.access.member_invite.password_limit",defaultMessage:"Use a password of at most {limit, number} bytes.",description:"The initial password exceeds the server’s UTF-8 byte limit",
-        }, {limit:1024})}</p> : error && <p role="alert" className="text-sm text-danger">{error}</p>}
+        }, {limit:MAX_SETUP_BYTES})}</p> : error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <Button type="submit" variant="primary" isDisabled={busy || !valid}>{intl.formatMessage({id:"web.access.member_invite.set_password",defaultMessage:"Set password",description:"Complete initial account setup"})}</Button>
       </form>}
     </section>

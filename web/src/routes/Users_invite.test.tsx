@@ -64,12 +64,12 @@ describe("UsersPage Invite dialog", () => {
     const dialog = await screen.findByRole("dialog");
     const usernameInput = within(dialog).getByPlaceholderText("alice") as HTMLInputElement;
     await userEvent.type(usernameInput, "newuser");
-    const pwInput = within(dialog).getByPlaceholderText(/At least 12 characters/);
+    const pwInput = within(dialog).getByPlaceholderText(/At least 12 bytes in UTF-8/);
     await userEvent.type(pwInput, "short");
     // The dialog preemptively disables the submit button rather than
     // showing an inline message before the user attempts to submit.
     expect(within(dialog).getByRole("button", { name: "Create user" })).toBeDisabled();
-    expect(within(dialog).getByText(/At least 12 characters\./)).toBeInTheDocument();
+    expect(within(dialog).getByText(/At least 12 bytes in UTF-8\./)).toBeInTheDocument();
   });
 
   it("keeps a private setup link only until Done and never puts it in the user cache", async () => {

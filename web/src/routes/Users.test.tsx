@@ -204,7 +204,7 @@ describe("UsersPage", () => {
     await user.click(await screen.findByLabelText("Actions for alice"));
     await user.click(await screen.findByText("Reset password"));
 
-    const pw = await screen.findByPlaceholderText(/At least 12 characters/i);
+    const pw = await screen.findByPlaceholderText(/At least 12 bytes in UTF-8/i);
     await user.type(pw, "brand-new-password-1");
     await user.click(screen.getByRole("button", { name: "Set new password" }));
 
@@ -559,7 +559,7 @@ describe("InviteModal", () => {
     await user.type(within(dialog).getByPlaceholderText("alice"), "newuser");
     await user.type(within(dialog).getByPlaceholderText("Alice Operator"), "New User");
     await user.type(within(dialog).getByPlaceholderText("alice@example.com"), "new@example.com");
-    await user.type(within(dialog).getByPlaceholderText(/At least 12 characters/), "password-1234");
+    await user.type(within(dialog).getByPlaceholderText(/At least 12 bytes in UTF-8/), "password-1234");
 
     await user.click(document.getElementById("invite-role")!);
     await user.click(await screen.findByRole("option",{name:"viewer"}));
@@ -606,11 +606,11 @@ describe("InviteModal", () => {
 
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByPlaceholderText("alice"), "newuser");
-    await user.type(within(dialog).getByPlaceholderText(/At least 12 characters/), "short");
+    await user.type(within(dialog).getByPlaceholderText(/At least 12 bytes in UTF-8/), "short");
 
     const button = within(dialog).getByRole("button", { name: "Create user" });
     expect(button).toBeDisabled();
-    expect(within(dialog).getByText(/At least 12 characters\./)).toBeInTheDocument();
+    expect(within(dialog).getByText(/At least 12 bytes in UTF-8\./)).toBeInTheDocument();
   });
 
   it("displays error from API", async () => {
@@ -621,7 +621,7 @@ describe("InviteModal", () => {
 
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByPlaceholderText("alice"), "duplicate");
-    await user.type(within(dialog).getByPlaceholderText(/At least 12 characters/), "password-1234");
+    await user.type(within(dialog).getByPlaceholderText(/At least 12 bytes in UTF-8/), "password-1234");
     await user.click(document.getElementById("invite-role")!);
     await user.click(await screen.findByRole("option",{name:"viewer"}));
     await user.click(within(dialog).getByRole("button", { name: "Create user" }));
@@ -751,14 +751,14 @@ describe("ResetPasswordModal", () => {
     await user.click(await screen.findByLabelText("Actions for alice"));
     await user.click(await screen.findByText("Reset password"));
 
-    const pw = await screen.findByPlaceholderText(/At least 12 characters/i);
+    const pw = await screen.findByPlaceholderText(/At least 12 bytes in UTF-8/i);
     await user.type(pw, "short");
 
     // The dialog preemptively disables the submit button rather than
     // showing an inline message before the user attempts to submit.
     const button = screen.getByRole("button", { name: "Set new password" });
     expect(button).toBeDisabled();
-    expect(screen.getByText(/At least 12 characters\./)).toBeInTheDocument();
+    expect(screen.getByText(/At least 12 bytes in UTF-8\./)).toBeInTheDocument();
   });
 
   it("displays error from API", async () => {
@@ -768,7 +768,7 @@ describe("ResetPasswordModal", () => {
     await user.click(await screen.findByLabelText("Actions for alice"));
     await user.click(await screen.findByText("Reset password"));
 
-    const pw = await screen.findByPlaceholderText(/At least 12 characters/i);
+    const pw = await screen.findByPlaceholderText(/At least 12 bytes in UTF-8/i);
     await user.type(pw, "brand-new-password-1");
     await user.click(screen.getByRole("button", { name: "Set new password" }));
 
@@ -781,11 +781,11 @@ describe("ResetPasswordModal", () => {
     await user.click(await screen.findByLabelText("Actions for alice"));
     await user.click(await screen.findByText("Reset password"));
 
-    const pw = await screen.findByPlaceholderText(/At least 12 characters/i);
+    const pw = await screen.findByPlaceholderText(/At least 12 bytes in UTF-8/i);
     await user.type(pw, "password-1234");
     await user.click(screen.getByRole("button", { name: /Cancel/i }));
 
-    expect(screen.queryByPlaceholderText(/At least 12 characters/i)).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/At least 12 bytes in UTF-8/i)).not.toBeInTheDocument();
   });
 });
 

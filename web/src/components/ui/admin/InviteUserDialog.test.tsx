@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { InviteUserDialog } from "./InviteUserDialog";
 
@@ -30,6 +30,22 @@ describe("InviteUserDialog", () => {
       />,
     );
     expect(screen.queryByText("Invite user")).not.toBeInTheDocument();
+  });
+
+  it("uses UTF-8 bytes for an invitation password and preserves its exact value", async () => {
+    const onInvite = vi.fn();
+    render(<InviteUserDialog open onOpenChange={() => {}} onInvite={onInvite}
+      disableSubmitUntilValid contactFieldsOptional submitLabel="Create user" />);
+    fireEvent.change(screen.getByLabelText("Username"),{target:{value:"alice"}});
+    const input = screen.getByLabelText("Initial password");
+    fireEvent.change(input,{target:{value:"é".repeat(5) + "x"}});
+    const submit = screen.getByRole("button",{name:"Create user"});
+    expect(submit).toBeDisabled();
+    expect(screen.getByText("At least 12 bytes in UTF-8.")).toBeVisible();
+    fireEvent.change(input,{target:{value:"é".repeat(6)}});
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+    expect(onInvite).toHaveBeenCalledWith("alice","","","é".repeat(6));
   });
 
   it("allows input in all fields", async () => {
@@ -132,7 +148,7 @@ describe("InviteUserDialog", () => {
     await user.type(inputs[3], "Short123");
     const inviteBtn = screen.getByRole("button", { name: /Invite user/i });
     await user.click(inviteBtn);
-    expect(screen.getByText("Password must be at least 12 characters")).toBeInTheDocument();
+    expect(screen.getByText("Password must be at least 12 bytes in UTF-8")).toBeInTheDocument();
   });
 
   it("calls onInvite with correct data when valid", async () => {

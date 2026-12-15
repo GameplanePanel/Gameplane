@@ -3,7 +3,7 @@ import { Button, Input } from "@heroui/react";
 import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { CONFIG_REDACTED_MARKER, type ConfigField } from "@/lib/validation";
+import { booleanChoice, CONFIG_REDACTED_MARKER, type ConfigField } from "@/lib/validation";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { identityText, moduleIds, type ModuleText } from "@/lib/i18n/moduleText";
 import { ManagedContentField } from "./ManagedContentField";
@@ -83,7 +83,7 @@ export function ConfigFieldInput({
   // password, and for every key when the API cannot read the template and
   // redacts everything) the control is shown empty/"Unchanged" and the marker
   // is never rendered, whatever the field type or variant.
-  const stored = value === CONFIG_REDACTED_MARKER;
+  const stored = (value ?? field.default) === CONFIG_REDACTED_MARKER;
 
   const common = {
     id,
@@ -122,7 +122,7 @@ export function ConfigFieldInput({
     // An optional bool with no value/default reads "false" (unset is valid). A
     // REQUIRED one has no implicit value: show the empty option so Save stays
     // disabled until a real value is chosen (and choosing "false" fires onChange).
-    const current = stored ? "" : (value ?? field.default ?? (field.required ? "" : "false"));
+    const current = stored ? "" : booleanChoice(value ?? field.default ?? (field.required ? "" : "false")) ?? "";
     control = (
       <div className="relative">
         <select
@@ -172,7 +172,7 @@ export function ConfigFieldInput({
         onPress={onUndo}
       >{intl.formatMessage({ id: "web.components.server.config_fields.undo", defaultMessage: "Undo", description: "Config fields: button under a password field that cancels the pending removal of the stored password; keep it short" })}</Button>
     );
-  } else if (settings && stored && field.type === "password" && !field.required && onRemove && !disabled) {
+  } else if (settings && value === CONFIG_REDACTED_MARKER && field.type === "password" && !field.required && onRemove && !disabled) {
     removeAction = (
       <Button
         variant="ghost"

@@ -144,7 +144,7 @@ export interface SeededUser extends Seeded {
   password: string;
 }
 
-// POST /users (users.go:113). password must be >= 12 chars (auth.MinPasswordLen, password.go:61);
+// POST /users checks a 12-byte minimum in UTF-8 (auth.MinPasswordLen).
 // username must match ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$ (validate.go:17); role must exist
 // (default "viewer"). Response JSON includes numeric `id`.
 export async function seedUser(

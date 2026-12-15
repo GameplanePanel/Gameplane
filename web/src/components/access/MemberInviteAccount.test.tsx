@@ -224,7 +224,14 @@ it("sets a first password without opening a session or making a server assignmen
   const submit=screen.getByRole("button",{name:"Set password"});
   expect(submit).toBeDisabled();
   const password = screen.getByLabelText("New password");
-  fireEvent.change(password, {target:{value:"é".repeat(513)}});
+  expect(password).not.toHaveAttribute("minlength");
+  fireEvent.change(password, {target:{value:"é".repeat(5) + "x"}});
+  expect(submit).toBeDisabled();
+  fireEvent.change(password, {target:{value:"é".repeat(6)}});
+  expect(submit).toBeEnabled();
+  fireEvent.change(password, {target:{value:"é".repeat(512)}});
+  expect(submit).toBeEnabled();
+  fireEvent.change(password, {target:{value:"é".repeat(512) + "x"}});
   expect(submit).toBeDisabled();
   expect(screen.getByRole("alert")).toHaveTextContent("1,024");
   await user.clear(password);

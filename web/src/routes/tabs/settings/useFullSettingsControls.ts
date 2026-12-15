@@ -3,6 +3,7 @@ import type { GameServer, GameTemplate } from "@/types";
 import { useResourceAccess, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
 import { useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
 import { contentEnvironment, plainLaunchArguments } from "@/lib/contentConfig";
+import { credentialEnvironment, reservedEnvironmentSecrets } from "@/lib/configCredentials";
 import { CONFIG_REDACTED_MARKER } from "@/lib/validation";
 import { editableControl, fieldPreview, useTypedSettings } from "./useTypedSettings";
 import type { SectionKey } from "./sections";
@@ -59,15 +60,26 @@ export function useFullSettingsControls(
 
   // A raw alias may contain a private credential. Its redaction marker is
   // positional, so even editing another row can invalidate the round trip.
+  const credentials = template && credentialEnvironment(template);
+  const reserved = reservedEnvironmentSecrets(baseline,draft,template);
+  const restrictedEnv = baseline?.spec.env?.some(row => credentials?.has(row.name) ||
+    row.valueFrom && (!row.valueFrom.secretKeyRef || Object.keys(row.valueFrom).length !== 1));
   const envLocked = !aliases || baseline?.spec.env?.some(row =>
     aliases.has(row.name) || row.value === CONFIG_REDACTED_MARKER) === true;
   const env = draft?.spec.env ?? [];
-  if (JSON.stringify(env) !== JSON.stringify(baseline?.spec.env ?? [])) {
+  const envChanged = JSON.stringify(env) !== JSON.stringify(baseline?.spec.env ?? []);
+  const tunnelChanged = JSON.stringify(draft?.spec.networking?.tunnel) !== JSON.stringify(baseline?.spec.networking?.tunnel);
+  if (envChanged || tunnelChanged) {
+    if (env.some(row => reserved.has(row.valueFrom?.secretKeyRef?.name ?? ""))) valid = false;
+  }
+  if (envChanged) {
     const names = new Set(env.map(row => row.name));
-    if (envLocked || names.size !== env.length || env.some(row => {
+    if (envLocked || restrictedEnv || names.size !== env.length || env.some(row => {
       const secret = row.valueFrom?.secretKeyRef;
-      return !/^[A-Z_][A-Z0-9_]*$/.test(row.name) || aliases?.has(row.name) ||
-        row.value === CONFIG_REDACTED_MARKER || (row.valueFrom && (!secret?.name.trim() || !secret?.key.trim()));
+      return !/^[A-Z_][A-Z0-9_]*$/.test(row.name) || aliases?.has(row.name) || credentials?.has(row.name) ||
+        row.value === CONFIG_REDACTED_MARKER || (row.valueFrom && (!secret ||
+          secret.name.length > 253 || !secret.name.split(".").every(part => /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(part)) ||
+          !/^[a-zA-Z0-9_.-]+$/.test(secret.key)));
     })) valid = false;
   }
   // When a template becomes private, a previous raw edit must be explicitly
@@ -76,7 +88,7 @@ export function useFullSettingsControls(
       draft?.spec.version !== baseline?.spec.version)) valid = false;
   const permitted = useServerActionDecisions(target, requests, true);
   return {
-    locked, removalOnly, securityFields, envLocked, aliases,
+    locked, removalOnly, securityFields, envLocked, aliases, restrictedEnv, reserved, credentials,
     valid: valid && Object.keys(requests).every(key => permitted(key)),
     checking: permitted.checking || security.query.isLoading || game.query.isLoading,
   };

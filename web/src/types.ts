@@ -78,6 +78,7 @@ export interface ModLoaderDecl {
 // means install-by-URL only.
 export interface ModRegistryDecl {
   providers: ModProviderDecl[];
+  credentialsSecretRef?: { name: string };
 }
 
 // The closed set of built-in registry engines (mirrors ModProvider.Provider's
@@ -100,6 +101,7 @@ export type ModRegistryProvider =
 // One declared registry provider on a template.
 export interface ModProviderDecl {
   provider: ModRegistryProvider;
+  credentialsSecretRef?: { name: string };
   modpacksOnly?: boolean;
   community?: string;
   // Required (>0) when provider is "steam" — facets Workshop browse/search
@@ -409,7 +411,7 @@ export interface GameTemplate {
     consoleMode?: "rcon" | "pty" | "none";
     // authentication: whether the console requires a password (default true).
     // false means no password Secret is minted (e.g. Nuclear Option's loopback port).
-    rcon?: { protocol?: string; port?: number; authentication?: boolean };
+    rcon?: { protocol?: string; port?: number; authentication?: boolean; passwordEnv?: string; passwordSecretRef?: SecretKeyRef };
     probes?: ProbeSet;
     capabilities?: GameCapabilities;
     configSchema?: Array<{

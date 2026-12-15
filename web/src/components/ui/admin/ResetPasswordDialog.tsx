@@ -14,8 +14,7 @@ import {
   Description,
 } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
-
-const MIN_PASSWORD_LEN = 12;
+import { MIN_PASSWORD_BYTES, passwordBytes } from "@/lib/passwordLength";
 
 export interface ResetPasswordDialogProps {
   open: boolean;
@@ -49,10 +48,11 @@ export function ResetPasswordDialog({
   const [password, setPassword] = useState("");
   const [validationError, setValidationError] = useState<string>("");
 
+  const bytes = passwordBytes(password);
   const submitDisabled =
-    isLoading || (disableSubmitUntilValid && password.length < MIN_PASSWORD_LEN);
+    isLoading || (disableSubmitUntilValid && bytes < MIN_PASSWORD_BYTES);
 
-  const liveError = disableSubmitUntilValid && password.length > 0 && password.length < MIN_PASSWORD_LEN ? intl.formatMessage({ id: "web.components.ui.admin.reset_password_dialog.at_least_characters", defaultMessage: "At least {min} characters.", description: "Reset password dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN }) : "";
+  const liveError = disableSubmitUntilValid && bytes > 0 && bytes < MIN_PASSWORD_BYTES ? intl.formatMessage({ id: "web.components.ui.admin.reset_password_dialog.at_least_characters", defaultMessage: "At least {min} bytes in UTF-8.", description: "Reset password dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES }) : "";
 
   const handleReset = () => {
     setValidationError("");
@@ -60,8 +60,8 @@ export function ResetPasswordDialog({
       setValidationError(intl.formatMessage({ id: "web.components.ui.admin.reset_password_dialog.password_is_required", defaultMessage: "Password is required", description: "Reset password dialog: validation error when the password is empty" }));
       return;
     }
-    if (password.length < MIN_PASSWORD_LEN) {
-      setValidationError(intl.formatMessage({ id: "web.components.ui.admin.reset_password_dialog.must_be_at_least_characters", defaultMessage: "Must be at least {min} characters.", description: "Reset password dialog: validation error when the password is shorter than the minimum; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN }));
+    if (bytes < MIN_PASSWORD_BYTES) {
+      setValidationError(intl.formatMessage({ id: "web.components.ui.admin.reset_password_dialog.must_be_at_least_characters", defaultMessage: "Must be at least {min} bytes in UTF-8.", description: "Reset password dialog: validation error when the password is shorter than the minimum; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES }));
       return;
     }
     onReset?.(password);
@@ -92,7 +92,7 @@ export function ResetPasswordDialog({
                 id="reset-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={intl.formatMessage({ id: "web.components.ui.admin.reset_password_dialog.password_hint", defaultMessage: "At least {min} characters", description: "Reset password dialog: password field placeholder; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN })}
+                placeholder={intl.formatMessage({ id: "web.components.ui.admin.reset_password_dialog.password_hint", defaultMessage: "At least {min} bytes in UTF-8", description: "Reset password dialog: password field placeholder; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES })}
                 type="password"
                 disabled={isLoading}
               />

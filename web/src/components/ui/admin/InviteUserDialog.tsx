@@ -17,8 +17,7 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "@/components/access/accessMessages";
 import { PanelRoleSelect } from "@/components/ui/admin/PanelRoleSelect";
 import type { InvitationOptions } from "@/types";
-
-const MIN_PASSWORD_LEN = 12;
+import { MIN_PASSWORD_BYTES, passwordBytes } from "@/lib/passwordLength";
 
 function SetupHint({ options, passwordAllowed }: { options?: InvitationOptions | null; passwordAllowed: boolean }) {
   const intl = useOptionalIntl();
@@ -114,12 +113,13 @@ export function InviteUserDialog({
   const [role, setRole] = useState("");
   const [error, setError] = useState<string>("");
 
-  const passwordTooShort = password.length > 0 && password.length < MIN_PASSWORD_LEN;
+  const bytes = passwordBytes(password);
+  const passwordTooShort = bytes > 0 && bytes < MIN_PASSWORD_BYTES;
   const invalidUsername = !!username.trim() && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(username.trim());
   const setup = canInvitePending && !password;
   const pending = setup && !email.trim() && invitationOptions?.setupLinks === false;
   const emailUnavailable = setup && !!email.trim() && !!invitationOptions && !invitationOptions.emailInvites;
-  const liveError = disableSubmitUntilValid && passwordTooShort ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.at_least_characters", defaultMessage: "At least {min} characters.", description: "Invite user dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN }) : "";
+  const liveError = disableSubmitUntilValid && passwordTooShort ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.at_least_characters", defaultMessage: "At least {min} bytes in UTF-8.", description: "Invite user dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES }) : "";
   const submitDisabled =
     isLoading || selectionIncomplete || (hasRoles && !roles?.includes(role)) ||
     emailUnavailable || (setup && invitationOptions === null) ||
@@ -150,8 +150,8 @@ export function InviteUserDialog({
     if (passwordTooShort) {
       setError(
         contactFieldsOptional
-          ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.at_least_characters", defaultMessage: "At least {min} characters.", description: "Invite user dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN })
-          : intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.password_must_be_at_least_characters", defaultMessage: "Password must be at least {min} characters", description: "Invite user dialog: validation error when the initial password is shorter than the minimum; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN }),
+          ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.at_least_characters", defaultMessage: "At least {min} bytes in UTF-8.", description: "Invite user dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES })
+          : intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.password_must_be_at_least_characters", defaultMessage: "Password must be at least {min} bytes in UTF-8", description: "Invite user dialog: validation error when the initial password is shorter than the minimum; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES }),
       );
       return;
     }
@@ -244,7 +244,7 @@ export function InviteUserDialog({
                 fullWidth
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.password_hint", defaultMessage: "At least {min} characters", description: "Invite user dialog: password field placeholder; {min} is the minimum password length" }, { min: MIN_PASSWORD_LEN })}
+                placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.password_hint", defaultMessage: "At least {min} bytes in UTF-8", description: "Invite user dialog: password field placeholder; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES })}
                 type="password"
                 autoComplete="new-password"
                 disabled={isLoading}

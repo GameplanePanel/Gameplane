@@ -344,7 +344,9 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
           {section === "config" && raw && <GameConfigSection draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} storedConfig={baseline?.spec.config} locked={controls.locked} removalOnly={controls.removalOnly} onValidityChange={validityCallbacks.config} />}
           {section === "resources"  && <ResourcesSection  draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "networking" && <NetworkingSection draft={draft} onChange={onChangeDraft} template={template} onValidityChange={validityCallbacks.networking} />}
-          {section === "env" && raw && <EnvVarsSection locked={controls.envLocked} aliases={controls.aliases} draft={draft} onChange={onChangeDraft} template={template} />}
+          {section === "env" && raw && <EnvVarsSection locked={controls.envLocked} aliases={controls.aliases}
+            credentials={controls.credentials} reserved={controls.reserved} stored={baseline?.spec.env}
+            restricted={controls.restrictedEnv} draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "lifecycle"  && <LifecycleSection  draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "backups"    && <BackupsSection    draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "capture" && access.capture?.enabled !== undefined &&
@@ -439,8 +441,8 @@ function isDirty(a: GameServer, b: GameServer): boolean {
 // Ignore display-only changes and status polls. A changed field type could
 // otherwise present an unsaved password as a plain text field.
 function schemaIdentity(template: GameTemplate): string {
-  const { configSchema, capabilities, versions, image } = template.spec;
-  return JSON.stringify([template.metadata.uid, image, configSchema, capabilities?.mods, versions]);
+  const { configSchema, capabilities, versions, image, rcon } = template.spec;
+  return JSON.stringify([template.metadata.uid, image, configSchema, capabilities?.mods, versions, rcon?.passwordEnv, rcon?.passwordSecretRef]);
 }
 
 // Strip status + resourceVersion before diffing so server-side updates

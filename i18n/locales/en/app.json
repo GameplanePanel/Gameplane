@@ -3204,7 +3204,7 @@
     "description": "New member’s initial account password"
   },
   "web.access.member_invite.password_length": {
-    "defaultMessage": "Use at least 12 characters.",
+    "defaultMessage": "Use at least {min} bytes in UTF-8.",
     "description": "Minimum password length for first-time setup"
   },
   "web.access.member_invite.password_limit": {
@@ -9096,8 +9096,8 @@
     "description": "Invite user dialog: example value shown inside the empty display name field; a sample name, not a default value"
   },
   "web.components.ui.admin.invite_user_dialog.at_least_characters": {
-    "defaultMessage": "At least {min} characters.",
-    "description": "Invite user dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum password length"
+    "defaultMessage": "At least {min} bytes in UTF-8.",
+    "description": "Invite user dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum UTF-8 byte count"
   },
   "web.components.ui.admin.invite_user_dialog.cancel": {
     "defaultMessage": "Cancel",
@@ -9132,16 +9132,16 @@
     "description": "Invite user dialog: submit button label while the invite is in progress"
   },
   "web.components.ui.admin.invite_user_dialog.password_hint": {
-    "defaultMessage": "At least {min} characters",
-    "description": "Invite user dialog: password field placeholder; {min} is the minimum password length"
+    "defaultMessage": "At least {min} bytes in UTF-8",
+    "description": "Invite user dialog: password field placeholder; {min} is the minimum UTF-8 byte count"
   },
   "web.components.ui.admin.invite_user_dialog.password_is_required": {
     "defaultMessage": "Password is required",
     "description": "Invite user dialog: validation error when the initial password is empty"
   },
   "web.components.ui.admin.invite_user_dialog.password_must_be_at_least_characters": {
-    "defaultMessage": "Password must be at least {min} characters",
-    "description": "Invite user dialog: validation error when the initial password is shorter than the minimum; {min} is the minimum password length"
+    "defaultMessage": "Password must be at least {min} bytes in UTF-8",
+    "description": "Invite user dialog: validation error when the initial password is shorter than the minimum; {min} is the minimum UTF-8 byte count"
   },
   "web.components.ui.admin.invite_user_dialog.username": {
     "defaultMessage": "Username",
@@ -9152,24 +9152,24 @@
     "description": "Invite user dialog: validation error when the username is empty"
   },
   "web.components.ui.admin.reset_password_dialog.at_least_characters": {
-    "defaultMessage": "At least {min} characters.",
-    "description": "Reset password dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum password length"
+    "defaultMessage": "At least {min} bytes in UTF-8.",
+    "description": "Reset password dialog: live validation under the password field while it is shorter than the minimum; {min} is the minimum UTF-8 byte count"
   },
   "web.components.ui.admin.reset_password_dialog.cancel": {
     "defaultMessage": "Cancel",
     "description": "Reset password dialog: button that closes the dialog without resetting the password; keep it short"
   },
   "web.components.ui.admin.reset_password_dialog.must_be_at_least_characters": {
-    "defaultMessage": "Must be at least {min} characters.",
-    "description": "Reset password dialog: validation error when the password is shorter than the minimum; {min} is the minimum password length"
+    "defaultMessage": "Must be at least {min} bytes in UTF-8.",
+    "description": "Reset password dialog: validation error when the password is shorter than the minimum; {min} is the minimum UTF-8 byte count"
   },
   "web.components.ui.admin.reset_password_dialog.new_password": {
     "defaultMessage": "New password",
     "description": "Reset password dialog: label above the new password field"
   },
   "web.components.ui.admin.reset_password_dialog.password_hint": {
-    "defaultMessage": "At least {min} characters",
-    "description": "Reset password dialog: password field placeholder; {min} is the minimum password length"
+    "defaultMessage": "At least {min} bytes in UTF-8",
+    "description": "Reset password dialog: password field placeholder; {min} is the minimum UTF-8 byte count"
   },
   "web.components.ui.admin.reset_password_dialog.password_is_required": {
     "defaultMessage": "Password is required",
@@ -10104,12 +10104,12 @@
     "description": "Config field validation: number outside a min and max range; {min} and {max} are the limits"
   },
   "web.lib.validation.chars_at_least": {
-    "defaultMessage": "Must be at least {min} characters.",
-    "description": "Config field validation: text shorter than the minimum length; {min} is the minimum number of characters"
+    "defaultMessage": "Must be at least {min} bytes in UTF-8.",
+    "description": "Config field validation: text shorter than the minimum length; {min} is the minimum number of UTF-8 bytes"
   },
   "web.lib.validation.chars_at_most": {
-    "defaultMessage": "Must be at most {max} characters.",
-    "description": "Config field validation: text longer than the maximum length; {max} is the maximum number of characters"
+    "defaultMessage": "Must be at most {max} bytes in UTF-8.",
+    "description": "Config field validation: text longer than the maximum length; {max} is the maximum number of UTF-8 bytes"
   },
   "web.lib.validation.content_managed": {
     "defaultMessage": "Managed through Mods or Modpacks.",

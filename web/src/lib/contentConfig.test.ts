@@ -1,9 +1,32 @@
 import { describe, expect, it } from "vitest";
 import { makeTemplate } from "@/test/factories";
 import { controlledTemplate, plainLaunchArguments } from "./contentConfig";
-import { validateConfig } from "./validation";
+import { CONFIG_REDACTED_MARKER, maskPasswordConfig, validateConfig } from "./validation";
 
 describe("configuration fields managed through content actions", () => {
+  it("protects every RCON password alias while respecting exact casing and file destinations", () => {
+    const source = makeTemplate({spec:{
+      rcon:{passwordEnv:"RCON_PASS"},
+      configSchema:[
+        {name:"alias", envName:"RCON_PASS", type:"enum", enum:["private-default"], default:"private-default"},
+        {name:"RCON_PASS", type:"string"},
+        {name:"file", envName:"RCON_PASS", type:"string", target:"file"},
+        {name:"rcon_pass", type:"string"},
+        {name:"other",envName:"PRIVATE",type:"password"},
+        {name:"sibling",envName:"PRIVATE",type:"string"},
+        {name:"file-only",envName:"PUBLIC",type:"password",target:"file"},
+        {name:"PUBLIC",type:"string"},
+      ],
+    }});
+    const schema = controlledTemplate(source,false).spec.configSchema!;
+    expect(schema.map(f=>f.type)).toEqual(["password","password","string","string","password","password","password","string"]);
+    expect(schema[0].default).toBe(CONFIG_REDACTED_MARKER);
+    expect(schema[0].enum).toBeUndefined();
+    const masked = maskPasswordConfig(schema,{alias:"first",RCON_PASS:"second"});
+    expect(JSON.stringify(masked)).not.toMatch(/first|second/);
+    expect(source.spec.configSchema![0].type).toBe("enum");
+  });
+
   it("derives controls from the actual environment, ignoring hints supplied by the template", () => {
     const source = makeTemplate({spec:{
       capabilities:{mods:{

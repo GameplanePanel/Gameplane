@@ -81,6 +81,74 @@ function renderTab(ui: ReactElement, canWrite = true) {
 }
 
 describe("SettingsTab game configuration section", () => {
+  it("masks a misdeclared RCON password and never reinterprets a pending edit when the alias moves", async () => {
+    let passwordEnv = "RCON";
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/template")) return jsonRes({metadata:{name:"minecraft-java",uid:"same-installation"},
+        spec:{image:"image",rcon:{passwordEnv},configSchema:[
+          {name:"entry",envName:"RCON",type:"string",displayName:"Console value"},
+        ]}});
+      return jsonRes(gs());
+    });
+    const view = renderTab(<SettingsTab gs={gs({entry:CONFIG_REDACTED_MARKER})} name="mc-survival" />);
+    fireEvent.click(await screen.findByRole("tab",{name:"Game Configuration"}));
+    const input = screen.getByLabelText("Console value");
+    expect(input).toHaveAttribute("type","password");
+    fireEvent.change(input,{target:{value:"sensitive-value"}});
+    expect(screen.getByRole("button",{name:"Save changes"})).toBeEnabled();
+    passwordEnv = "OTHER";
+    await act(() => view.client.refetchQueries({queryKey:["resource","local","games","mc-survival","original","template"]}));
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Save changes"})).toBeDisabled());
+    expect(document.body.innerHTML).not.toContain("sensitive-value");
+  });
+
+  it("blocks new references to service credentials including a named provider and prevents a raw RCON override", async () => {
+    fetchMock.mockImplementation(async () => jsonRes({metadata:{name:"minecraft-java"},spec:{
+      image:"image",rcon:{passwordEnv:"RCON"},
+      capabilities:{mods:{registry:{providers:[{provider:"curseforge",credentialsSecretRef:{name:"catalog"}}]}}},
+    }}));
+    renderTab(<SettingsTab gs={gs()} name="mc-survival" />);
+    fireEvent.click(await screen.findByRole("tab",{name:"Environment"}));
+    fireEvent.click(screen.getByRole("button",{name:"Add from secret"}));
+    const change = (label:string, value:string) => fireEvent.change(screen.getByLabelText(label),{target:{value}});
+    change("Variable name","NORMAL");
+    change("Secret key","auth");
+    const save = screen.getByRole("button",{name:"Save changes"});
+    for (const name of ["catalog","mc-survival-tunnel-auth","gameplane-agent-ca","mc-survival-rcon"]) {
+      change("Secret name",name);
+      expect(save).toBeDisabled();
+      expect(screen.getByLabelText("Secret name")).toHaveAttribute("aria-invalid","true");
+    }
+    change("Secret name","app-input");
+    expect(save).toBeEnabled();
+    change("Variable name","RCON");
+    expect(save).toBeDisabled();
+    change("Variable name","NORMAL");
+    expect(save).toBeEnabled();
+  });
+
+  it("allows removal of a legacy service Secret without allowing its name, key or consumer to change", async () => {
+    stubTemplate();
+    const original = gs();
+    original.spec.env = [{name:"LEGACY",valueFrom:{secretKeyRef:{name:"mc-survival-files",key:"data"}}}];
+    renderTab(<SettingsTab gs={original} name="mc-survival" />);
+    fireEvent.click(await screen.findByRole("tab",{name:"Environment"}));
+    for (const name of ["Variable name","Secret name","Secret key"]) expect(screen.getByLabelText(name)).toBeDisabled();
+    fireEvent.click(screen.getByRole("button",{name:"Remove"}));
+    expect(screen.getByRole("button",{name:"Save changes"})).toBeEnabled();
+  });
+
+  it("never displays frozen raw credential inputs as editable literals", async () => {
+    fetchMock.mockImplementation(async () => jsonRes({metadata:{name:"minecraft-java"},spec:{image:"image",rcon:{passwordEnv:"RCON"}}}));
+    const original = gs();
+    original.spec.env = [{name:"RCON",value:"secret-raw-value"}];
+    renderTab(<SettingsTab gs={original} name="mc-survival" />);
+    fireEvent.click(await screen.findByRole("tab",{name:"Environment"}));
+    expect(document.body.innerHTML).not.toContain("secret-raw-value");
+    expect(screen.queryByRole("button",{name:"Add variable"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Remove"})).toBeNull();
+  });
+
   it("never reinterprets an unsaved password when the same template name changes schema", async () => {
     let replacement = false;
     const writes = vi.fn();

@@ -1,5 +1,6 @@
 import type { GameTemplate } from "@/types";
 import type { ConfigField } from "./validation";
+import { CONFIG_REDACTED_MARKER, credentialEnvironment } from "./configCredentials";
 
 export type ContentControl = NonNullable<ConfigField["contentControl"]>;
 
@@ -55,10 +56,16 @@ export function controlledTemplate(template: GameTemplate, limited: boolean | un
   const schema = template.spec.configSchema;
   if (!schema?.length) return template;
   const env = limited === false ? contentEnvironment(template) : undefined;
+  const secrets = limited === false ? credentialEnvironment(template) : undefined;
   const unknown = limited === undefined || limited === false && !env ||
     schema.some(f => !f.name) || new Set(schema.map(f => f.name)).size !== schema.length;
   const configSchema = schema.map(field => {
-    const { contentControl: hint, ...original } = field;
+    const { contentControl: hint, ...source } = field;
+    const secret = field.type === "password" || field.target !== "file" && secrets?.has(field.envName || field.name);
+    const original = secret ? {
+      ...source, type: "password" as const, enum: undefined,
+      default: source.default ? CONFIG_REDACTED_MARKER : undefined,
+    } : source;
     const control = unknown ? "protected" : limited ? controlHint(hint) :
       field.target === "file" ? undefined : env?.get(field.envName || field.name);
     if (!control) return original;

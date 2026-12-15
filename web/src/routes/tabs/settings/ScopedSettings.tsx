@@ -7,7 +7,7 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 import { useMediaQuery } from "@/lib/media";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
 import { useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
-import { CONFIG_REDACTED_MARKER } from "@/lib/validation";
+import { booleanChoice, CONFIG_REDACTED_MARKER } from "@/lib/validation";
 import { ManagedContentField } from "@/components/server/ManagedContentField";
 import { plainLaunchArguments } from "@/lib/contentConfig";
 import { ScopedTunnelCredentials } from "./ScopedTunnelCredentials";
@@ -64,8 +64,11 @@ const messages = defineMessages({
   },
 });
 
-function displayInput(value: unknown, kind: string): string {
+function displayInput(value: unknown, kind: string, choices?: string[]): string {
   if (value == null || value === CONFIG_REDACTED_MARKER) return "";
+  if (kind === "string" && choices?.length === 2 && choices[0] === "true" && choices[1] === "false") {
+    return booleanChoice(String(value)) ?? String(value);
+  }
   if (kind === "security-id" && typeof value === "object") {
     const id = value as { value?: number; useImageDefault?: boolean };
     return id.useImageDefault ? "image" : String(id.value ?? "");
@@ -221,7 +224,7 @@ export function FieldEditor({
     const edits = { ...draft?.edits };
     const original = baseline.fields[key];
     if (control.removalOnly && useDefault) edits[key] = "";
-    else if (control.removalOnly || text === displayInput(original, control.kind) &&
+    else if (control.removalOnly || text === displayInput(original, control.kind, control.choices) &&
       !(useDefault && original === CONFIG_REDACTED_MARKER))
       delete edits[key];
     else edits[key] = text;
@@ -258,9 +261,9 @@ export function FieldEditor({
             removing={editable && draft?.edits[key] === ""}
             onRemove={() => change(key,"",true)} onUndo={() => change(key,"")} disabled={saving}/>;
         }
-        const text = (editable ? draft?.edits[key] : undefined) ?? displayInput(val, kind);
+        const text = (editable ? draft?.edits[key] : undefined) ?? displayInput(val, kind, control?.choices);
         const disabled = !editable || saving;
-        const options = kind === "boolean" ? ["true", "false"] : control?.choices;
+        const options = kind === "boolean" ? ["true", "false"] : kind === "password" ? undefined : control?.choices;
         const status = data.securityStatus?.[key];
         return (
           <div key={key} className="space-y-1">

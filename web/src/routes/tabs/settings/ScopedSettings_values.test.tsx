@@ -101,6 +101,21 @@ const control = (kind: string, label: string, choices?: string[]): Control => ({
   editable: true,
 });
 
+it("shows an existing boolean spelling without changing it during an unrelated edit", async () => {
+  const {writes} = mount({game:{
+    fields:{FLAG:"1", TITLE:"before"}, controls:{FLAG:control("string","PvP",["true","false"]), TITLE:control("string","Title")},
+  }});
+  const flag = await screen.findByLabelText("PvP");
+  expect(flag).toHaveValue("true");
+  fireEvent.change(flag,{target:{value:"false"}});
+  fireEvent.change(flag,{target:{value:"true"}});
+  fireEvent.change(screen.getByLabelText("Title"),{target:{value:"after"}});
+  const save = screen.getByRole("button",{name:"Save changes"});
+  await waitFor(()=>expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await waitFor(()=>expect(writes[0]?.body?.fields).toEqual({TITLE:"after"}));
+});
+
 it("only clears an authorized stored override, and does not reveal its value to the form or preview", async () => {
   const views: Record<string, View> = {
     game: {
