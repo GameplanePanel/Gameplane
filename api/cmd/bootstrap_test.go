@@ -27,13 +27,13 @@ func runBootstrap(t *testing.T, dsn, stdin string, args ...string) (string, erro
 	auth.SetFastHashParams(t)
 	full := append([]string{"--db-driver=sqlite", "--db-dsn=" + dsn}, args...)
 	var stderr bytes.Buffer
-	err := bootstrapAdmin(context.Background(), full, strings.NewReader(stdin), &stderr)
+	err := bootstrapAdmin(t.Context(), full, strings.NewReader(stdin), &stderr)
 	return stderr.String(), err
 }
 
 func mustOpen(t *testing.T, dsn string) *db.Store {
 	t.Helper()
-	s, err := db.Open(context.Background(), "sqlite", dsn)
+	s, err := db.Open(t.Context(), "sqlite", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

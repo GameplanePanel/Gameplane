@@ -91,7 +91,7 @@ func TestBootstrapForceCannotClaimPendingInvitation(t *testing.T) {
 	if err := store.SetClusterRoleBinding(ctx, nil, 2, "local", "viewer"); err != nil {
 		t.Fatal(err)
 	}
-	recover := func(name string) error {
+	tryRecovery := func(name string) error {
 		t.Helper()
 		log, err := runBootstrap(t, dsn, "recovery-passphrase\n", "--username="+name, "--password-stdin", "--enable-local-login", "--force")
 		if err == nil || strings.Contains(log, "re-enabled") {
@@ -102,7 +102,7 @@ func TestBootstrapForceCannotClaimPendingInvitation(t *testing.T) {
 		}
 		return err
 	}
-	if err := recover("pending"); !strings.Contains(err.Error(), "new username") {
+	if err := tryRecovery("pending"); !strings.Contains(err.Error(), "new username") {
 		t.Fatalf("missing recovery guidance: %v", err)
 	}
 	var unchanged int
@@ -114,7 +114,7 @@ func TestBootstrapForceCannotClaimPendingInvitation(t *testing.T) {
 	if _, err := store.DB.ExecContext(ctx, `CREATE TRIGGER refuse_binding BEFORE INSERT ON user_role_bindings BEGIN SELECT RAISE(ABORT, 'failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	recover("fresh")
+	tryRecovery("fresh")
 }
 
 func TestBootstrapForceRecoversSuspendedAdmin(t *testing.T) {

@@ -173,6 +173,23 @@ func TestConfig_PutUpsert(t *testing.T) {
 	}
 }
 
+func TestConfig_ArchivedSignInPolicyIsPrivate(t *testing.T) {
+	srv, store := newConfigServer(t)
+	const key = "authRecoveryArchive-012345"
+	const data = `{"private":"archived-auth-marker"}`
+	if _, err := store.DB.ExecContext(t.Context(), "INSERT INTO config(key,value) VALUES(?,?)", key, data); err != nil {
+		t.Fatal(err)
+	}
+	status, body := doReq(t, "GET", srv.URL+"/admin/config", nil)
+	if status != 200 || bytes.Contains(body, []byte(key)) || bytes.Contains(body, []byte("archived-auth-marker")) {
+		t.Fatal("exposed archived auth configuration in panel settings")
+	}
+	status, _ = doReq(t, "PUT", srv.URL+"/admin/config/"+key, map[string]any{"private": "overwrite"})
+	if got, ok, err := store.ConfigValue(t.Context(), key); err != nil || !ok || got != data || status != 400 {
+		t.Fatal("archive must not be writable through panel settings")
+	}
+}
+
 func TestConfig_PutUnknownSection(t *testing.T) {
 	srv, _ := newConfigServer(t)
 	status, _ := doReq(t, "PUT", srv.URL+"/admin/config/wat", map[string]any{"x": 1})

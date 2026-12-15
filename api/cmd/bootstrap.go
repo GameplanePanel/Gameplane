@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/signin"
 )
 
 // bootstrapAdmin seeds (or, with --force, resets) the initial admin user
@@ -32,6 +34,9 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 	bf.bind(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if bf.archiveInvalidAuth && !bf.enableLocalLogin {
+		return errors.New("--archive-invalid-auth requires --enable-local-login")
 	}
 
 	if bf.username == "" && !bf.enableLocalLogin {
@@ -69,7 +74,7 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 	// Emit success messages only once the transaction is durable.
 	var changes strings.Builder
 	if bf.enableLocalLogin {
-		if err := enableLocalLogin(ctx, tx, &changes); err != nil {
+		if err := bf.enableLogin(ctx, tx, &changes); err != nil {
 			return fmt.Errorf("enable local login: %w", err)
 		}
 	}
@@ -148,34 +153,36 @@ func (bf bootstrapFlags) writeAdmin(ctx context.Context, store *db.Store, tx *sq
 }
 
 type bootstrapFlags struct {
-	username         string
-	password         string
-	passwordStdin    bool
-	email            string
-	displayName      string
-	force            bool
-	enableLocalLogin bool
-	dbDriver         string
-	dbDSN            string
+	username           string
+	password           string
+	passwordStdin      bool
+	email              string
+	displayName        string
+	force              bool
+	enableLocalLogin   bool
+	archiveInvalidAuth bool
+	dbDriver           string
+	dbDSN              string
 }
 
-func (b *bootstrapFlags) bind(fs *flag.FlagSet) {
-	fs.StringVar(&b.username, "username", "", "admin username (required unless only --enable-local-login is used)")
-	fs.StringVar(&b.password, "password", "", "admin password; or set GAMEPLANE_ADMIN_PASSWORD, or use --password-stdin")
-	fs.BoolVar(&b.passwordStdin, "password-stdin", false, "read password from stdin (single line)")
-	fs.StringVar(&b.email, "email", "", "optional email")
-	fs.StringVar(&b.displayName, "display-name", "", "optional display name (defaults to username)")
-	fs.BoolVar(&b.force, "force", false, "if user exists, overwrite password and promote to admin")
-	fs.BoolVar(&b.enableLocalLogin, "enable-local-login", false, "break-glass: force-enable the local provider in the auth config (usable alone, without --username)")
-	fs.StringVar(&b.dbDriver, "db-driver", envOr("GAMEPLANE_DB_DRIVER", "sqlite"), "sqlite or postgres")
-	fs.StringVar(&b.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", "file:/data/gameplane.db?_pragma=journal_mode(WAL)"), "DSN")
+func (bf *bootstrapFlags) bind(fs *flag.FlagSet) {
+	fs.StringVar(&bf.username, "username", "", "admin username (required unless only --enable-local-login is used)")
+	fs.StringVar(&bf.password, "password", "", "admin password; or set GAMEPLANE_ADMIN_PASSWORD, or use --password-stdin")
+	fs.BoolVar(&bf.passwordStdin, "password-stdin", false, "read password from stdin (single line)")
+	fs.StringVar(&bf.email, "email", "", "optional email")
+	fs.StringVar(&bf.displayName, "display-name", "", "optional display name (defaults to username)")
+	fs.BoolVar(&bf.force, "force", false, "if user exists, overwrite password and promote to admin")
+	fs.BoolVar(&bf.enableLocalLogin, "enable-local-login", false, "break-glass: force-enable the local provider in the auth config (usable alone, without --username)")
+	fs.BoolVar(&bf.archiveInvalidAuth, "archive-invalid-auth", false, "with --enable-local-login, archive a malformed auth row and replace it with local-only settings")
+	fs.StringVar(&bf.dbDriver, "db-driver", envOr("GAMEPLANE_DB_DRIVER", "sqlite"), "sqlite or postgres")
+	fs.StringVar(&bf.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", "file:/data/gameplane.db?_pragma=journal_mode(WAL)"), "DSN")
 }
 
-// enableLocalLogin flips (or injects) the local provider's enabled flag
+// enableLogin flips (or injects) the local provider's enabled flag
 // in the persisted auth config, preserving every other provider and every
 // other top-level key of the row (helmOverride included). A missing row
 // already means "local enabled", so it's left absent.
-func enableLocalLogin(ctx context.Context, tx *sql.Tx, stderr io.Writer) error {
+func (bf bootstrapFlags) enableLogin(ctx context.Context, tx *sql.Tx, stderr io.Writer) error {
 	raw, ok, err := db.ConfigValueTx(ctx, tx, "auth")
 	if err != nil {
 		return fmt.Errorf("read auth config: %w", err)
@@ -184,49 +191,30 @@ func enableLocalLogin(ctx context.Context, tx *sql.Tx, stderr io.Writer) error {
 		_, _ = fmt.Fprintln(stderr, "bootstrap-admin: no auth config row — local login is already enabled by default")
 		return nil
 	}
-	// Decode only the top level, so every key other than "providers" is
-	// written back byte-for-byte instead of being dropped.
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &top); err != nil {
-		return fmt.Errorf("parse auth config: %w", err)
-	}
-	if top == nil {
-		top = map[string]json.RawMessage{}
-	}
-	var providers []map[string]any
-	if rawProviders, ok := top["providers"]; ok {
-		if err := json.Unmarshal(rawProviders, &providers); err != nil {
-			return fmt.Errorf("parse auth config providers: %w", err)
-		}
-	}
-	found := false
-	for _, p := range providers {
-		if p == nil {
-			continue
-		}
-		if kind, _ := p["kind"].(string); kind == "local" {
-			p["enabled"] = true
-			found = true
-		}
-	}
-	if !found {
-		providers = append(providers, map[string]any{
-			"name": "local", "kind": "local", "enabled": true,
-		})
-	}
-	encodedProviders, err := json.Marshal(providers)
+	// Installation settings are outside this command. Preserve a valid Helm-only
+	// override even when the CLI has no information about the installed issuer.
+	cfg, err := signin.Parse(raw, true)
+	var canon string
 	if err != nil {
-		return fmt.Errorf("encode auth config providers: %w", err)
-	}
-	top["providers"] = encodedProviders
-	canon, err := json.Marshal(top)
-	if err != nil {
-		return fmt.Errorf("encode auth config: %w", err)
+		if !bf.archiveInvalidAuth {
+			return errors.New("invalid auth config. Inspect the stored policy or use --archive-invalid-auth to save it and start with local-only settings")
+		}
+		key, err := archiveAuthConfig(ctx, tx, raw)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stderr, "bootstrap-admin: archived invalid auth settings under config key %s\n", key)
+		canon = `{"providers":[` + localProvider + `]}`
+	} else {
+		canon, err = withLocalProvider(raw, cfg)
+		if err != nil {
+			return err
+		}
 	}
 	// Refuse to overwrite an identity-provider change made on another API
 	// replica while this command was decoding the old configuration.
 	res, err := tx.ExecContext(ctx, `UPDATE config SET value = ?, updated_at = ? WHERE key = 'auth' AND value = ?`,
-		string(canon), db.NowTimestamp(), raw)
+		canon, db.NowTimestamp(), raw)
 	if err != nil {
 		return fmt.Errorf("write auth config: %w", err)
 	}
@@ -239,6 +227,84 @@ func enableLocalLogin(ctx context.Context, tx *sql.Tx, stderr io.Writer) error {
 	}
 	_, _ = fmt.Fprintln(stderr, "bootstrap-admin: local login re-enabled in the auth config")
 	return nil
+}
+
+const localProvider = `{"name":"local","kind":"local","enabled":true}`
+
+// Use an unregistered section so the archived row is never served by /config.
+// Keep the original timestamp and never overwrite a previous recovery copy.
+func archiveAuthConfig(ctx context.Context, tx *sql.Tx, raw string) (string, error) {
+	key := fmt.Sprintf("authRecoveryArchive-%x", sha256.Sum256([]byte(raw)))
+	if _, err := tx.ExecContext(ctx, `INSERT INTO config(key, value, updated_at)
+		SELECT ?, value, updated_at FROM config WHERE key = 'auth' AND value = ?
+		ON CONFLICT(key) DO NOTHING`, key, raw); err != nil {
+		return "", fmt.Errorf("archive invalid authentication configuration: %w", err)
+	}
+	saved, exists, err := db.ConfigValueTx(ctx, tx, key)
+	if err != nil {
+		return "", fmt.Errorf("verify authentication configuration archive: %w", err)
+	}
+	if !exists || saved != raw {
+		return "", errors.New("could not verify the authentication configuration archive")
+	}
+	return key, nil
+}
+
+// Update just the enabled field. Preserve unrecognized keys and large numbers,
+// and use the same case-insensitive field matching as the sign-in decoder.
+func withLocalProvider(raw string, cfg signin.Config) (string, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &top); err != nil {
+		return "", fmt.Errorf("parse auth config: %w", err)
+	}
+	removeField := func(fields map[string]json.RawMessage, key string) json.RawMessage {
+		for name, value := range fields {
+			if strings.EqualFold(name, key) {
+				delete(fields, name)
+				return value
+			}
+		}
+		return nil
+	}
+	var providers []json.RawMessage
+	if list := removeField(top, "providers"); list != nil {
+		if err := json.Unmarshal(list, &providers); err != nil {
+			return "", fmt.Errorf("parse auth providers: %w", err)
+		}
+	}
+	found := false
+	for i, p := range cfg.Providers {
+		if p.Kind != "local" {
+			continue
+		}
+		var local map[string]json.RawMessage
+		if err := json.Unmarshal(providers[i], &local); err != nil {
+			return "", fmt.Errorf("read local provider: %w", err)
+		}
+		removeField(local, "enabled")
+		local["enabled"] = json.RawMessage("true")
+		enabled, err := json.Marshal(local)
+		if err != nil {
+			return "", fmt.Errorf("enable local provider: %w", err)
+		}
+		providers[i] = enabled
+		found = true
+	}
+	if !found {
+		providers = append(providers, json.RawMessage(localProvider))
+	}
+	var err error
+	if top["providers"], err = json.Marshal(providers); err != nil {
+		return "", fmt.Errorf("encode auth providers: %w", err)
+	}
+	canon, err := json.Marshal(top)
+	if err != nil {
+		return "", fmt.Errorf("encode auth config: %w", err)
+	}
+	if _, err := signin.Parse(string(canon), false); err != nil {
+		return "", fmt.Errorf("verify updated auth config: %w", err)
+	}
+	return string(canon), nil
 }
 
 // resolvePassword picks the password from exactly one source. Order of
