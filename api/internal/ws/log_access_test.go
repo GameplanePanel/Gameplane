@@ -80,7 +80,7 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	client := fake.NewSimpleClientset(pod,
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "registration"}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: scope.DefaultNamespace, UID: "ns"}})
-	var revokeAtOpen atomic.Bool
+	var revokeAtOpen, blockHistory, blockSetup atomic.Bool
 	revoke := func() {
 		if revokeAtOpen.Swap(false) {
 			if _, err := store.DB.ExecContext(ctx, "UPDATE access_blocks SET action='logs.live' WHERE id='blocked'"); err != nil {
@@ -92,6 +92,16 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 		revoke()
 		opts := a.(ktesting.GenericAction).GetValue().(*corev1.PodLogOptions)
 		if opts.Timestamps {
+			if blockHistory.Swap(false) || blockSetup.Swap(false) {
+				// Losing the baseline view alone must close the setup page,
+				// even if a direct logs.history grant still covers game output.
+				action := "logs.history"
+				if opts.Container == "setup" {
+					action = "logs.live"
+				}
+				exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+					VALUES('page',42,'local','registration',?,'ns',?,'[]')`, scope.DefaultNamespace, action)
+			}
 			return true, &runtime.Unknown{Raw: []byte("2026-01-01T00:00:00Z stored " + opts.Container + "\n")}, nil
 		}
 		tail := "all"
@@ -175,6 +185,11 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	// A stored setup cursor must not reopen a container outside this scope.
 	cursor := historyIdentity(pod, pod.Status.InitContainerStatuses[0]).encode()
 	get("/servers/alpha/logs/pod/history?before="+cursor, http.StatusConflict)
+	blockHistory.Store(true)
+	if page := get("/servers/alpha/logs/pod/history", http.StatusForbidden); blockHistory.Load() || strings.Contains(page, "stored") {
+		t.Fatalf("revoked game history returned %s", page)
+	}
+	exec("DELETE FROM access_blocks WHERE id='page'")
 
 	exec(`UPDATE server_access_memberships SET grants='[{"action":"server.view"},{"action":"logs.live"},{"action":"logs.history"}]' WHERE user_id=42`)
 	check("?from=start&tail=12", "/v1/targets/gs-uid/logs/tail?from=start&tail=12")
@@ -184,6 +199,18 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("/pod", "── setup ──\n")
+	setup := "/servers/alpha/logs/pod/history?before=" + cursor
+	if page := get(setup, http.StatusOK); !strings.Contains(page, "stored setup") {
+		t.Fatalf("baseline reader lost setup output: %s", page)
+	}
+	blockSetup.Store(true)
+	if page := get(setup, http.StatusForbidden); blockSetup.Load() || strings.Contains(page, "stored") {
+		t.Fatalf("revoked setup history returned %s", page)
+	}
+	if page := get("/servers/alpha/logs/pod/history", http.StatusOK); !strings.Contains(page, "stored game") || strings.Contains(page, "before") {
+		t.Fatalf("scoped history after losing setup access: %s", page)
+	}
+	exec("DELETE FROM access_blocks WHERE id='page'")
 	var stream context.Context
 	authorize(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 		stream = req.Context()

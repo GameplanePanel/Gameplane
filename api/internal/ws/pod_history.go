@@ -22,6 +22,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -180,6 +181,10 @@ func mountPodHistory(r chi.Router, reg *kube.Registry) {
 		}
 		h := podLogProxy{k: k, podUID: pod.UID}
 		page, err := h.historyPage(req.Context(), ns, pod, cursor)
+		if errors.Is(err, rbac.ErrServerIdentityChanged) || !StreamAuthorized(req.Context()) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		if errors.Is(err, errPodHistoryChanged) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
@@ -313,6 +318,9 @@ func (h *podLogProxy) checkHistoryContainer(ctx context.Context, ns, name string
 func (h *podLogProxy) historyWindow(ctx context.Context, ns, name string, identity podHistoryCursor, opts *corev1.PodLogOptions) ([]string, bool, error) {
 	if err := h.checkHistoryContainer(ctx, ns, name, identity); err != nil {
 		return nil, false, err
+	}
+	if !StreamAuthorized(ctx) {
+		return nil, false, rbac.ErrServerIdentityChanged
 	}
 	nbytes := int64(podHistoryReadBytes + 1)
 	opts.LimitBytes = &nbytes

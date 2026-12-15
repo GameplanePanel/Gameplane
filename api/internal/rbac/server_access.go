@@ -114,16 +114,17 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 			cl := scope.RequestedCluster(r)
 			duty, capture := captureDuty(r, u, name, cl, ns)
 			captureFile := capture && r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+":capture-file"
-			captureTarget := capture || r.URL.Path == "/servers/"+name+"/capabilities"
-			var capturePin kube.WorkloadClientPin
-			if captureTarget && rt.Registry != nil {
-				capturePin = rt.Registry.PinWorkloadClient(cl)
+			// A revalidation may be using a previously opened transport.
+			// Reusing object UIDs on a different client cannot keep it alive.
+			var pin kube.WorkloadClientPin
+			if rt.Registry != nil {
+				pin = rt.Registry.PinWorkloadClient(cl)
 			}
 			recordDenial := func(reason string, status int) bool {
 				return !capture || recordCaptureDenial(w, r, auditor, name, reason, status)
 			}
 			server, err := rt.Resolve(ctx, cl, ns, name)
-			if err != nil || captureTarget && !capturePin.Current(rt.Registry, cl) {
+			if err != nil || !pin.Current(rt.Registry, cl) {
 				if recordDenial("server_not_found", http.StatusNotFound) {
 					writeHidden(w, r, name)
 				}
@@ -167,7 +168,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				install = &contentIntent{}
 				ctx = context.WithValue(ctx, contentIntentKey{}, install)
 			}
-			var setupLogs bool
+			setupLogs := r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+"/logs/pod/history" && snap.FullBaselineRead()
 			if len(ops) == 1 && ops[0].Action == "logs.live" {
 				// Replay is optional, even when the client asks for it. Bind any
 				// history or setup access we use to the same rechecks as live output.
@@ -223,7 +224,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				}
 				current, err := access.ReloadForCaller(check, rt.Store, id, live.Target)
 				return err == nil && permitted(current, live, check) &&
-					(!captureTarget || capturePin.Current(rt.Registry, cl)) &&
+					pin.Current(rt.Registry, cl) &&
 					(install == nil || install.permits(check, server, live, current))
 			}}
 			ctx = access.WithBinding(ctx, binding)
@@ -236,7 +237,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 					return
 				}
 				if captureFile {
-					pinned, ok := bindCaptureDownload(ctx, binding, rt, capturePin.Client(), &duty, r.URL.Query()["id"])
+					pinned, ok := bindCaptureDownload(ctx, binding, rt, pin.Client(), &duty, r.URL.Query()["id"])
 					if !ok {
 						if recordDenial("not_found", http.StatusNotFound) {
 							writeHidden(w, r, name)

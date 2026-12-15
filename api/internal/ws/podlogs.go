@@ -252,10 +252,20 @@ func (h *podLogProxy) containerFailed(ctx context.Context, ns, podName, containe
 	return failed
 }
 
-// readPod stops a timeline when the pod is replaced. A reconnect verifies
-// the complete owner chain again before opening streams for the new pod.
+// readPod stops a timeline when the pod is replaced or no longer belongs
+// to the selected GameServer. Log subrequests are addressed only by name.
 func (h *podLogProxy) readPod(ctx context.Context, ns, name string) (*corev1.Pod, error) {
-	pod, err := h.k.Typed.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
+	var pod *corev1.Pod
+	var err error
+	if b, bound := access.ServerFrom(ctx); bound {
+		t := b.Server.Target
+		if t.Namespace != ns || t.Name+"-0" != name {
+			return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name)
+		}
+		pod, err = h.k.ServerPod(ctx, ns, t.Name, types.UID(t.UID))
+	} else {
+		pod, err = h.k.Typed.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
+	}
 	if err != nil {
 		return nil, err
 	}
