@@ -114,6 +114,32 @@ func LocalPassword(username, password string) Credential {
 
 // Admin resolves the active protected primary administrator in the maintenance snapshot.
 func (c Credential) Admin(ctx context.Context, q db.Reader, migrated bool) (int64, error) {
+	id, err := c.resolveAdmin(ctx, q, migrated)
+	if err != nil {
+		return 0, fmt.Errorf("verify administrator credential: %w", err)
+	}
+	if !migrated {
+		return id, nil
+	}
+	// An interrupted upgrade may have the primary binding migration but
+	// predate one-time account setup. Only inspect tables that existed then.
+	setup, err := db.HasMigration(ctx, q, "039_member_account_invitations.sql")
+	if err != nil {
+		return 0, fmt.Errorf("check account setup schema: %w", err)
+	}
+	if setup {
+		var pending bool
+		if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM member_account_invitations WHERE user_id=?)", id).Scan(&pending); err != nil {
+			return 0, fmt.Errorf("check recovery administrator activation: %w", err)
+		}
+		if pending {
+			return 0, errors.New("activated primary administrator required")
+		}
+	}
+	return id, nil
+}
+
+func (c Credential) resolveAdmin(ctx context.Context, q db.Reader, migrated bool) (int64, error) {
 	if c.username != "" {
 		return c.localAdmin(ctx, q, migrated)
 	}

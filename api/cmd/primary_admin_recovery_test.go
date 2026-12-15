@@ -72,6 +72,51 @@ func TestBootstrapRecoversAfterFinalSSOAdminDemotion(t *testing.T) {
 	}
 }
 
+func TestBootstrapForceCannotClaimPendingInvitation(t *testing.T) {
+	ctx := t.Context()
+	dsn := dsnIn(t)
+	store := mustOpen(t, dsn)
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const disabled = `{"providers":[{"kind":"local","enabled":false}]}`
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO config(key,value) VALUES ('auth',?)", disabled); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO users(id, username, role) VALUES (1,'issuer','admin'),(2,'pending','viewer');
+		INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,token_hash)
+		VALUES (2,1,'r','n','s','',0,'original')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClusterRoleBinding(ctx, nil, 2, "local", "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	recover := func(name string) error {
+		t.Helper()
+		log, err := runBootstrap(t, dsn, "recovery-passphrase\n", "--username="+name, "--password-stdin", "--enable-local-login", "--force")
+		if err == nil || strings.Contains(log, "re-enabled") {
+			t.Fatalf("unexpected success for %s: %v, %s", name, err, log)
+		}
+		if raw, ok, err := store.ConfigValue(ctx, "auth"); err != nil || !ok || raw != disabled {
+			t.Fatalf("failed recovery changed the provider for %s: %v", name, err)
+		}
+		return err
+	}
+	if err := recover("pending"); !strings.Contains(err.Error(), "new username") {
+		t.Fatalf("missing recovery guidance: %v", err)
+	}
+	var unchanged int
+	if err := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users u JOIN member_account_invitations i ON u.id=i.user_id
+		JOIN user_role_bindings b ON u.id=b.user_id AND u.role=b.role_name AND b.binding_kind='primary'
+		WHERE u.username='pending' AND u.pw_hash IS NULL AND u.role='viewer' AND u.session_epoch=0 AND i.token_hash='original'`).Scan(&unchanged); err != nil || unchanged != 1 {
+		t.Fatalf("pending grant or link changed: %d, %v", unchanged, err)
+	}
+	if _, err := store.DB.ExecContext(ctx, `CREATE TRIGGER refuse_binding BEFORE INSERT ON user_role_bindings BEGIN SELECT RAISE(ABORT, 'failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	recover("fresh")
+}
+
 func TestBootstrapForceRecoversSuspendedAdmin(t *testing.T) {
 	ctx := t.Context()
 	dsn := dsnIn(t)

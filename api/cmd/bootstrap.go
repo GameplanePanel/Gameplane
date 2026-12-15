@@ -34,33 +34,23 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 		return err
 	}
 
-	// Break-glass without a user reset: --enable-local-login alone just
-	// force-enables the local provider in the auth config row — for the
-	// "local disabled in Admin Settings, OIDC broken" lockout, where the
-	// admin's password still works once the method is re-enabled.
-	if bf.enableLocalLogin && bf.username == "" {
-		store, err := db.Open(ctx, bf.dbDriver, bf.dbDSN)
-		if err != nil {
-			return fmt.Errorf("open db: %w", err)
-		}
-		defer func() { _ = store.Close() }()
-		if err := store.PrepareServing(ctx); err != nil {
-			return fmt.Errorf("migrate: %w", err)
-		}
-		return enableLocalLogin(ctx, store, stderr)
-	}
-
-	if bf.username == "" {
+	if bf.username == "" && !bf.enableLocalLogin {
 		return errors.New("--username is required")
 	}
-	pw, err := resolvePassword(&bf, stdin)
-	if err != nil {
-		return err
+	var hash string
+	if bf.username != "" {
+		pw, err := resolvePassword(&bf, stdin)
+		if err != nil {
+			return fmt.Errorf("resolve bootstrap password: %w", err)
+		}
+		if len(pw) < auth.MinPasswordLen {
+			return fmt.Errorf("password too short (minimum %d characters)", auth.MinPasswordLen)
+		}
+		hash, err = auth.HashPassword(ctx, pw)
+		if err != nil {
+			return fmt.Errorf("hash password: %w", err)
+		}
 	}
-	if len(pw) < auth.MinPasswordLen {
-		return fmt.Errorf("password too short (minimum %d characters)", auth.MinPasswordLen)
-	}
-
 	store, err := db.Open(ctx, bf.dbDriver, bf.dbDSN)
 	if err != nil {
 		return fmt.Errorf("open db: %w", err)
@@ -69,30 +59,43 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 	if err := store.PrepareServing(ctx); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	if bf.enableLocalLogin {
-		if err := enableLocalLogin(ctx, store, stderr); err != nil {
-			return err
-		}
-	}
-
-	hash, err := auth.HashPassword(ctx, pw)
-	if err != nil {
-		return fmt.Errorf("hash password: %w", err)
-	}
-	display := bf.displayName
-	if display == "" {
-		display = bf.username
-	}
-
 	tx, err := store.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("begin admin update: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Account recovery and the optional provider change must succeed together.
+	// Emit success messages only once the transaction is durable.
+	var changes strings.Builder
+	if bf.enableLocalLogin {
+		if err := enableLocalLogin(ctx, tx, &changes); err != nil {
+			return fmt.Errorf("enable local login: %w", err)
+		}
+	}
+	if bf.username != "" {
+		if err := bf.writeAdmin(ctx, store, tx, hash, &changes); err != nil {
+			return fmt.Errorf("recover primary administrator: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit admin recovery: %w", err)
+	}
+	_, _ = io.WriteString(stderr, changes.String())
+	return nil
+}
+
+func (bf bootstrapFlags) writeAdmin(ctx context.Context, store *db.Store, tx *sql.Tx, hash string, stderr io.Writer) error {
+	display := bf.displayName
+	if display == "" {
+		display = bf.username
+	}
 	var existingID int64
 	var wasSuspended int
-	row := tx.QueryRowContext(ctx, `SELECT id, suspended FROM users WHERE username = ?`, bf.username)
-	switch err := row.Scan(&existingID, &wasSuspended); {
+	var pending bool
+	row := tx.QueryRowContext(ctx, `SELECT u.id, u.suspended, EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)
+		FROM users u WHERE u.username = ?`, bf.username)
+	switch err := row.Scan(&existingID, &wasSuspended, &pending); {
 	case errors.Is(err, sql.ErrNoRows):
 		// RETURNING id instead of LastInsertId: pgx's database/sql driver
 		// has no LastInsertId, and both SQLite and Postgres support RETURNING.
@@ -109,15 +112,15 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 		if err := store.SetClusterRoleBinding(ctx, tx, newID, scope.DefaultCluster, "admin"); err != nil {
 			return fmt.Errorf("bind admin role: %w", err)
 		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit admin creation: %w", err)
-		}
 		_, _ = fmt.Fprintf(stderr, "bootstrap-admin: created user %q\n", bf.username)
 		return nil
 	case err != nil:
 		return fmt.Errorf("lookup user: %w", err)
 	}
 
+	if pending {
+		return fmt.Errorf("user %q has a pending invitation. Choose a new username for recovery", bf.username)
+	}
 	if !bf.force {
 		return fmt.Errorf("user %q already exists; pass --force to overwrite password and promote to admin", bf.username)
 	}
@@ -137,9 +140,6 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 		return fmt.Errorf("end existing sessions: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit reset: %w", err)
-	}
 	_, _ = fmt.Fprintf(stderr, "bootstrap-admin: updated user %q\n", bf.username)
 	if wasSuspended != 0 {
 		_, _ = fmt.Fprintf(stderr, "bootstrap-admin: lifted suspension for user %q\n", bf.username)
@@ -175,8 +175,8 @@ func (b *bootstrapFlags) bind(fs *flag.FlagSet) {
 // in the persisted auth config, preserving every other provider and every
 // other top-level key of the row (helmOverride included). A missing row
 // already means "local enabled", so it's left absent.
-func enableLocalLogin(ctx context.Context, store *db.Store, stderr io.Writer) error {
-	raw, ok, err := store.ConfigValue(ctx, "auth")
+func enableLocalLogin(ctx context.Context, tx *sql.Tx, stderr io.Writer) error {
+	raw, ok, err := db.ConfigValueTx(ctx, tx, "auth")
 	if err != nil {
 		return fmt.Errorf("read auth config: %w", err)
 	}
@@ -225,7 +225,7 @@ func enableLocalLogin(ctx context.Context, store *db.Store, stderr io.Writer) er
 	}
 	// Refuse to overwrite an identity-provider change made on another API
 	// replica while this command was decoding the old configuration.
-	res, err := store.DB.ExecContext(ctx, `UPDATE config SET value = ?, updated_at = ? WHERE key = 'auth' AND value = ?`,
+	res, err := tx.ExecContext(ctx, `UPDATE config SET value = ?, updated_at = ? WHERE key = 'auth' AND value = ?`,
 		string(canon), db.NowTimestamp(), raw)
 	if err != nil {
 		return fmt.Errorf("write auth config: %w", err)
