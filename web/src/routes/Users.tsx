@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Blocks } from "@/components/access/Blocks";
 import {useInstallation} from "@/lib/useInstallation";
 import { TemplateReview, gameTemplateRolesLabel, type TemplateBrowseLocation } from "@/components/access/TemplateReview";
@@ -207,13 +207,10 @@ function UsersContent({location, onNavigate, me}: UsersPageProps & {me: Extended
     : !profile?.editable || !profile.localCredential)) setResetting(null);
   if (deleting && !(fullDirectory ? currentUser(deleting) : profile)?.editable) setDeleting(null);
 
-  const counts = useMemo(
-    () => ({
-      users: users.length,
-      roles: roles.filter(isPanelRoleDefinition).length,
-    }),
-    [users, roles],
-  );
+  const counts = {
+    users: users.length,
+    roles: roles.filter(isPanelRoleDefinition).length,
+  };
 
   const visible = users.filter((u) => {
     if (q) {
