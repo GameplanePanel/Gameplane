@@ -113,15 +113,28 @@ test.describe("per-server access on a live panel", () => {
 
       await page.goto(detail(survival.name, survival.uid));
       const powerHeader = (name: string) => page.locator("header").filter({ has: page.getByRole("heading", { name, exact: true }) });
+      const expectPowerDenied = async (target: typeof survival, verb: "Stop" | "Restart") => {
+        const header = powerHeader(target.name);
+        await expect(header).toBeVisible();
+        await expect(header.getByRole("button", {name: verb, exact: true, includeHidden: true})).toHaveCount(0);
+        const headers = await seedHeaders(context.request);
+        expect(headers["X-Gameplane-CSRF"]).toBeTruthy();
+        const denied = await context.request.post(
+          "/servers/" + target.name + ":" + verb.toLowerCase() + "?cluster=local&namespace=" + namespace,
+          {headers: {...headers, "X-Gameplane-Server-UID": target.uid}},
+        );
+        expect(denied.status(), await denied.text()).toBe(403);
+      };
       const restart = powerHeader(survival.name).getByRole("button", { name: "Restart", exact: true });
       await expect(restart).toBeEnabled({ timeout: 90_000 });
-      await expect(powerHeader(survival.name).getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
+      await expectPowerDenied(survival, "Stop");
       const restarted = page.waitForResponse(r => new URL(r.url()).pathname === "/servers/" + survival.name + ":restart");
       await restart.click();
       expect((await restarted).status()).toBe(202);
 
       await page.goto(detail(staging.name, staging.uid));
-      await expect(powerHeader(staging.name).getByRole("button", { name: "Restart", exact: true })).toBeDisabled();
+      await expect(page.getByRole("tab", { name: "Settings", exact: true })).toBeVisible();
+      await expectPowerDenied(staging, "Restart");
       await page.getByRole("tab", { name: "Settings", exact: true }).click();
       const input = page.getByLabel("Hostname", { exact: true });
       const value = staging.name + ".example.test";
