@@ -163,6 +163,15 @@ func TestSchedulePreviewAndWriteUseLiveInputs(t *testing.T) {
 		t.Fatal("generic schedule operation changed the managed schedule")
 	}
 
+	badTime := read(path)
+	for _, value := range []string{"99 2 * * *", "0 2 1 13 *", "60 0 * * * *", "TZ=UTC\t0\t0\t*\t*\t*"} {
+		_ = unstructured.SetNestedField(badTime.Object, value, "spec", "schedule")
+		preview("schedules.edit", badTime, 4, access.Unavailable)
+		call("PUT", path, badTime.Object, 403)
+	}
+	if strAt(read(path), "spec", "schedule") != "0 0 * * *" {
+		t.Fatal("invalid cron changed the schedule")
+	}
 	edit := read(path)
 	edit.SetResourceVersion("22")
 	_ = unstructured.SetNestedField(edit.Object, "0 1 * * *", "spec", "schedule")

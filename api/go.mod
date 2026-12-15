@@ -51,6 +51,7 @@ require (
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
+	github.com/robfig/cron/v3 v3.0.1
 	golang.org/x/crypto v0.61.0
 	golang.org/x/mod v0.44.0
 	golang.org/x/oauth2 v0.38.0

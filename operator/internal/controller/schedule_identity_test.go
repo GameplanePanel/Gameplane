@@ -58,6 +58,19 @@ func TestInlineScheduleRefusesCollisions(t *testing.T) {
 	}
 }
 
+func TestBackupScheduleParserMatchesBothAdmittedDialects(t *testing.T) {
+	for _, expression := range []string{"0 4 * * *", "45 0 3 * * MON", "*/5 9-17 * * 1-5"} {
+		if _, err := parseBackupCron(expression); err != nil {
+			t.Errorf("valid %q: %v", expression, err)
+		}
+	}
+	for _, expression := range []string{"TZ=UTC\t0\t4\t*\t*\t*", "CRON_TZ=UTC 0 4 * * *", "0 25 * * *", "60 0 1 * * *", "*/0 * * * *"} {
+		if _, err := parseBackupCron(expression); err == nil {
+			t.Errorf("invalid schedule accepted: %q", expression)
+		}
+	}
+}
+
 func TestInlineScheduleMatchesOnlyTheCurrentPolicy(t *testing.T) {
 	ctx := t.Context()
 	gs := inlineServer()

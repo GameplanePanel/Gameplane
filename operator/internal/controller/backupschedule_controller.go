@@ -99,16 +99,7 @@ func (r *BackupScheduleReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		sched.Status.NextScheduleTime = nil
 		return ctrl.Result{}, r.persistStatus(ctx, before, &sched)
 	}
-
-	// Five-field cron by default; the CRD pattern also admits an optional
-	// sixth field for the seconds-prefix dialect, so enable seconds when six
-	// fields are present. Otherwise a six-token schedule is admitted by the
-	// CRD but rejected here, and the schedule silently never fires.
-	fields := cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow
-	if len(strings.Fields(sched.Spec.Schedule)) == 6 {
-		fields |= cron.Second
-	}
-	expr, err := cron.NewParser(fields).Parse(sched.Spec.Schedule)
+	expr, err := parseBackupCron(sched.Spec.Schedule)
 	if err != nil {
 		logger.Error(err, "invalid cron expression", "schedule", sched.Spec.Schedule)
 		sched.Status.Conditions = upsertCondition(sched.Status.Conditions, metav1.Condition{
@@ -197,6 +188,16 @@ func (r *BackupScheduleReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		requeueAfter = time.Second
 	}
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+}
+
+// BackupSchedule uses cluster time and five fields with optional seconds.
+// Reject timezone directives before the parser tries to split them on
+// an ASCII space. Kubernetes also accepts tabs between cron fields.
+func parseBackupCron(value string) (cron.Schedule, error) {
+	if strings.Contains(value, "=") {
+		return nil, fmt.Errorf("expected a backup schedule in cluster time")
+	}
+	return cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow).Parse(value)
 }
 
 func (r *BackupScheduleReconciler) SetupWithManager(mgr ctrl.Manager) error {

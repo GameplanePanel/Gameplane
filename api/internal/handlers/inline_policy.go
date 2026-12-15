@@ -7,25 +7,39 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/robfig/cron/v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kubejson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// This is the CRD's structural guard for cron expressions. The controller
-// performs calendar validation when it reconciles the materialized schedule.
+// Apply the CRD shape and the operator's cluster-timezone cron dialect.
+// In particular, field count alone accepts impossible times.
 var inlineSchedule = regexp.MustCompile(`^\S+\s+\S+\s+\S+\s+\S+\s+\S+(\s+\S+)?$`)
 
+func pauseOnly(actions []string) bool {
+	return len(actions) == 1 && actions[0] == "schedules.pause"
+}
+
+func validBackupSchedule(expr string) bool {
+	if len(expr) < 9 || strings.Contains(expr, "=") || !inlineSchedule.MatchString(expr) {
+		return false
+	}
+	_, err := cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow).Parse(expr)
+	return err == nil
+}
+
 func validInlinePolicy(policy map[string]any) bool {
-	cron, _ := policy["schedule"].(string)
+	expression, _ := policy["schedule"].(string)
 	ref, _ := policy["repoRef"].(map[string]any)
 	name, _ := ref["name"].(string)
 	key, _ := ref["key"].(string)
-	if len(cron) < 9 || !inlineSchedule.MatchString(cron) || len(ref) != 2 || len(validation.IsDNS1123Subdomain(name)) != 0 || len(validation.IsConfigMapKey(key)) != 0 {
+	if !validBackupSchedule(expression) || len(ref) != 2 || len(validation.IsDNS1123Subdomain(name)) != 0 || len(validation.IsConfigMapKey(key)) != 0 {
 		return false
 	}
 	for field, v := range policy {
@@ -169,7 +183,7 @@ func inlinePolicyDecision(ctx context.Context, k *kube.Client, b access.Binding,
 	} else {
 		var ok bool
 		ids, ok = access.ScheduleChanges(old, next)
-		if !ok || len(ids) == 0 || !validInlinePolicy(next) {
+		if !ok || len(ids) == 0 || (!pauseOnly(ids) && !validInlinePolicy(next)) {
 			return unavailable, ""
 		}
 	}
@@ -199,7 +213,7 @@ func inlinePolicyDecision(ctx context.Context, k *kube.Client, b access.Binding,
 		previous = strAt(b.Server.Object, "spec", "backupPolicy", "repoRef", "name")
 		pin = b.Server.Object.GetAnnotations()[access.RecoveryDestinationUID]
 	}
-	if len(ids) == 1 && ids[0] == "schedules.pause" {
+	if pauseOnly(ids) {
 		return d, pin
 	}
 	uid, ok := approvedScheduleRepository(ctx, k, b, job, previous, pin)

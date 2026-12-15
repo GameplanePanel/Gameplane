@@ -127,6 +127,14 @@ func TestInlinePolicyPreviewAndSaveAuthorizeTheSameEffects(t *testing.T) {
 	preview("schedules.pause", value, true)
 	preview("schedules.edit", value, false)
 	save(policy, 200)
+	for _, malformed := range []string{"0 24 * * *", "yes no never at all", "*/0 * * * *", "0 * 1 13 *", "TZ=UTC\t*\t*\t*\t*\t*"} {
+		policy["schedule"] = malformed
+		preview("schedules.edit", value, false)
+		save(policy, 403)
+	}
+	policy["schedule"] = "15 0 3 * * MON"
+	preview("schedules.edit", value, true)
+	save(policy, 200)
 	policy["suspend"] = false
 	policy["schedule"] = "0 3 * * *"
 	policy["repoRef"] = map[string]any{"name": "other", "key": "repo"}

@@ -240,7 +240,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		after, _, _ := unstructured.NestedMap(obj.Object, "spec")
 		var ok bool
 		ids, ok = access.ScheduleChanges(before, after)
-		if !ok || len(ids) == 0 {
+		if !ok || len(ids) == 0 || (!pauseOnly(ids) && !validBackupSchedule(strAt(obj, "spec", "schedule"))) {
 			return false
 		}
 	} else {
@@ -259,7 +259,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 			return false
 		}
 	}
-	if len(ids) != 1 || ids[0] != "schedules.pause" {
+	if !pauseOnly(ids) {
 		var previous, pin string
 		if live != nil {
 			previous = strAt(live, "spec", "repoRef", "name")
