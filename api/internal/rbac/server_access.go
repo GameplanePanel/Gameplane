@@ -147,6 +147,11 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				}
 			}
 			ops, dispatch := serverRoute(r, name)
+			var install *contentIntent
+			if dispatch == "typed" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/mods/install") {
+				install = &contentIntent{}
+				ctx = context.WithValue(ctx, contentIntentKey{}, install)
+			}
 			var setupLogs bool
 			if len(ops) == 1 && ops[0].Action == "logs.live" {
 				// Replay is optional, even when the client asks for it. Bind any
@@ -203,7 +208,8 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 					return false
 				}
 				current, err := load(check, live, id)
-				return err == nil && permitted(current, live, check)
+				return err == nil && permitted(current, live, check) &&
+					(install == nil || install.permits(check, server, live, current))
 			}}
 			ctx = access.WithBinding(ctx, binding)
 			r = r.WithContext(ctx)

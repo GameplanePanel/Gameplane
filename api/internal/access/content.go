@@ -2,11 +2,25 @@ package access
 
 import (
 	"context"
+	"reflect"
 	"strings"
 
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+// SameContentPolicy checks that a resolved download still has the same
+// effective template, loader version and runtime paths.
+func (s Server) SameContentPolicy(live Server) bool {
+	if s.Object == nil || live.Object == nil || s.templateSpec == nil ||
+		s.Target.Template != live.Target.Template || s.image != live.image || s.dataRoot != live.dataRoot {
+		return false
+	}
+	version, found, err := unstructured.NestedString(s.Object.Object, "spec", "version")
+	current, present, currentErr := unstructured.NestedString(live.Object.Object, "spec", "version")
+	return err == nil && currentErr == nil && found == present && version == current &&
+		reflect.DeepEqual(s.templateSpec, live.templateSpec)
+}
 
 func (s Server) contentAvailable(action string) bool {
 	mods, ok, _ := unstructured.NestedMap(s.templateSpec, "capabilities", "mods")

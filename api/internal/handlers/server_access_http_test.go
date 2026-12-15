@@ -25,6 +25,85 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+func TestContentInstallRechecksSelectedActionAndProvider(t *testing.T) {
+	for _, action := range []string{"content.install", "content.update", "content.installUrl"} {
+		t.Run(action, func(t *testing.T) {
+			const ns = scope.DefaultNamespace
+			ctx := t.Context()
+			store, reg := newTestStore(t), bindingTestRegistry()
+			k, _ := reg.Get(scope.DefaultCluster)
+			server := fleetObject("GameServer", ns, "alpha", "server-uid")
+			server.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": "game"}, "version": "1"}
+			if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, server, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			templates := k.Dynamic.Resource(kube.GVRs["templates"])
+			template := fleetObject("GameTemplate", "", "game", "template-uid")
+			template.Object["spec"] = map[string]any{"capabilities": map[string]any{"mods": map[string]any{
+				"path": "mods", "registry": map[string]any{"providers": []any{"known"}},
+				"install": map[string]any{"allowedHosts": []any{"approved.test"}},
+			}}}
+			template, err := templates.Create(ctx, template, metav1.CreateOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			seedRole(t, store, "content-reader")
+			id := seedUser(t, store, "installer", "content-reader", "")
+			pgBind(t, store, id, "content-reader")
+			const grants = `[{"action":"server.view"},{"action":"content.view"},{"action":"content.browse"},{"action":"content.install"},{"action":"content.update"},{"action":"content.installUrl"}]`
+			if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+				VALUES(?,'local',?,'alpha','local-generation',?,'server-uid',?)`, id, ns, "uid-"+ns, grants); err != nil {
+				t.Fatal(err)
+			}
+			sessions := auth.NewSessionStore(store)
+			cookie, csrf, err := sessions.Create(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ctx := r.Context()
+				valid := rbac.StreamGrantValidator(reg)
+				if !valid(ctx, id) || rbac.BindContentIntent(ctx, "content.remove") ||
+					!rbac.BindContentIntent(ctx, action) || rbac.BindContentIntent(ctx, "content.install") || !valid(ctx, id) {
+					t.Fatalf("could not bind exactly one %s operation", action)
+				}
+				if _, err := store.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+					VALUES('install-block',?,'local','local-generation',?,?,'alpha','server-uid',?,'[]')`, id, ns, "uid-"+ns, action); err != nil {
+					t.Fatal(err)
+				}
+				if valid(ctx, id) {
+					t.Fatal("selected operation remained authorized after a Block")
+				}
+				if _, err := store.DB.ExecContext(ctx, "DELETE FROM access_blocks WHERE id='install-block'"); err != nil {
+					t.Fatal(err)
+				}
+				if !valid(ctx, id) {
+					t.Fatal("initial content authority was not restored")
+				}
+				if err := unstructured.SetNestedSlice(template.Object, []any{"replacement"}, "spec", "capabilities", "mods", "registry", "providers"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := templates.Update(ctx, template, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				if valid(ctx, id) {
+					t.Fatal("provider policy changed during install")
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			handler := sessions.Authenticate(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, nil)(check))
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/alpha/mods/install", nil)
+			req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+			req.Header.Set("X-Gameplane-CSRF", csrf)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("install returned %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
 func TestBoundDownloadRechecksActorAndCaptureIdentity(t *testing.T) {
 	const ns = scope.DefaultNamespace
 	ctx := t.Context()
