@@ -1020,8 +1020,8 @@
     "figId": "1:8497",
     "name": "States/Remote Capture — Access and capability",
     "width": 1160,
-    "height": 719,
-    "hash": "ddda2febde7f1a3bc3f02c4e096d406484f87275f56c001d14b47c743c9e3da7"
+    "height": 799,
+    "hash": "25a95b0cee0a53aebe0839834313d7f7df6a0159b1f28fbfb948b8f67bdff9c1"
   },
   {
     "file": "SUtGZ",
@@ -2973,7 +2973,7 @@
     "name": "Screen/Invitation setup — Form (Dark)",
     "width": 1440,
     "height": 900,
-    "hash": "d94bfcb8a9a051c68c109df27efd18758aace55551849750657f1f1875a525c0"
+    "hash": "d67dbd724bac5bc9b38ea0f8eb3aea4614591db5fa6a8ae8cb9a9ed287656a2f"
   },
   {
     "file": "877666738-9",
@@ -2989,7 +2989,7 @@
     "name": "Screen/Invitation setup — Invalid link (Dark)",
     "width": 1440,
     "height": 900,
-    "hash": "4f390b0967499eee51f29ece37f8b49d7e3a88c09c902cefdcaaadb91901695f"
+    "hash": "0478b821ac06db84912cbef8df9fc4b9311904293e840bf5532405bad27c4d7f"
   },
   {
     "file": "877666738-25",
@@ -2997,7 +2997,7 @@
     "name": "Screen/Invitation setup — Failure (Dark)",
     "width": 1440,
     "height": 900,
-    "hash": "bd0d413594ab63a97c0359bd5e5a0c4470b47c9f2b98fd341d03de516d033036"
+    "hash": "23a4e7a3365d3e58e3010ce6ecbbe99c17b5851084fc5841bc1d6b47e2cb5502"
   },
   {
     "file": "877666738-35",
@@ -3005,7 +3005,7 @@
     "name": "Screen/Invitation setup — Form (Light)",
     "width": 1440,
     "height": 900,
-    "hash": "b46c7742ad3b688a41b27b122ab0543323264a95c347c961dc8f6d78a8dfeac8"
+    "hash": "6b057277c0c4e99ce82779817c535797bc29790c7eebf83ea090d6a97703aed4"
   },
   {
     "file": "877666738-43",
@@ -3021,7 +3021,7 @@
     "name": "Screen/Invitation setup — Invalid link (Light)",
     "width": 1440,
     "height": 900,
-    "hash": "c3298bdec4329e176527de0fdc6bf5e788effe5909a660ee73be3675dbcba9c8"
+    "hash": "5603e26965482932620b528e5926cb6c4876c4350c9f70d6e73f2c197a97431d"
   },
   {
     "file": "877666738-59",
@@ -3029,7 +3029,7 @@
     "name": "Screen/Invitation setup — Failure (Light)",
     "width": 1440,
     "height": 900,
-    "hash": "efa6726d0a02224cf335a4f868fde90629457a5fddde0e463e272ae4ff4c4ce3"
+    "hash": "e98e686849a51e99fb8083097d55331234486b99754c15316531a38fdc2f3927"
   },
   {
     "file": "877666738-69",

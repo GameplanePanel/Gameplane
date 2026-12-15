@@ -77,7 +77,7 @@
           ]
         },
         {
-          "name": "Use at least 12 characters.",
+          "name": "Use at least 12 bytes in UTF-8.",
           "type": "TEXT",
           "x": 24,
           "y": 132,
@@ -85,7 +85,7 @@
           "height": 16,
           "fills": [{"type": "SOLID", "color": "#6E5262"}],
           "layoutAlignSelf": "STRETCH",
-          "text": "Use at least 12 characters.",
+          "text": "Use at least 12 bytes in UTF-8.",
           "font": ["Geist", 400, 12],
           "lineHeight": {"value": 16, "unit": "PIXELS"},
           "variables": {"fontFamily": "typography/font-sans"}

@@ -6,7 +6,7 @@
   "x": 11480,
   "y": 45337,
   "width": 1160,
-  "height": 719,
+  "height": 799,
   "fills": [{"type": "SOLID", "color": "#121114"}],
   "layout": {
     "mode": "VERTICAL",
@@ -632,6 +632,79 @@
               "fills": [{"type": "SOLID", "color": "#FF6B75"}],
               "layoutAlignSelf": "STRETCH",
               "text": "Enter at least 60 seconds.",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Confirm capture deletion",
+      "type": "FRAME",
+      "x": 24,
+      "y": 715,
+      "width": 1112,
+      "height": 60,
+      "layout": {
+        "mode": "HORIZONTAL",
+        "gap": 24,
+        "padding": [0, 0, 0, 0],
+        "primary": "MIN",
+        "counter": "CENTER",
+        "sizing": ["FIXED", "HUG"]
+      },
+      "layoutAlignSelf": "STRETCH",
+      "children": [
+        {
+          "name": "State label",
+          "type": "TEXT",
+          "x": 0,
+          "y": 21.5,
+          "width": 220,
+          "height": 17,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "text": "Confirm capture deletion",
+          "font": ["Geist", 500, 13],
+          "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+        },
+        {
+          "name": "Capture status card",
+          "type": "FRAME",
+          "x": 244,
+          "y": 0,
+          "width": 868,
+          "height": 60,
+          "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+          "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+          "strokeWeight": 1,
+          "cornerRadius": 24,
+          "layout": {
+            "mode": "VERTICAL",
+            "gap": 8,
+            "padding": [20, 20, 20, 20],
+            "primary": "MIN",
+            "counter": "MIN",
+            "sizing": ["HUG", "FIXED"]
+          },
+          "layoutGrow": 1,
+          "variables": {
+            "cornerRadius": "radius/3xl",
+            "fills/0/color": "surface/surface",
+            "strokes/0/color": "border/border"
+          },
+          "children": [
+            {
+              "name": "Status message",
+              "type": "TEXT",
+              "x": 20,
+              "y": 20,
+              "width": 828,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "This permanently deletes capture cap-8f7d3c1a and requests deletion of its recorded packets. This cannot be undone.",
               "font": ["Geist", 400, 14],
               "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
               "variables": {"fontFamily": "typography/font-sans"}

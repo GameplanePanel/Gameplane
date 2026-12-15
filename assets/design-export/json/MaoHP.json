@@ -132,7 +132,7 @@
             "fills/0/color": "field/background",
             "strokes/0/color": "accent/accent"
           },
-          "texts": ["At least 12 characters"]
+          "texts": ["At least 12 bytes in UTF-8"]
         }
       ]
     },
