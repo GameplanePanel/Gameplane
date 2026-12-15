@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,6 +107,7 @@ func TestNotificationTestSendDelivers(t *testing.T) {
 func TestNotificationTestSendFailureIs502(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, "private upstream response")
 	}))
 	defer srv.Close()
 
@@ -114,7 +116,7 @@ func TestNotificationTestSendFailureIs502(t *testing.T) {
 	r := notifTestRouter(store, notifSinkSecret("hook-secret", srv.URL))
 
 	rr := doNotifTest(t, r, "hook", "10.10.0.4")
-	if rr.Code != http.StatusBadGateway {
+	if rr.Code != http.StatusBadGateway || strings.TrimSpace(rr.Body.String()) != "notification test delivery failed" {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}
 }
