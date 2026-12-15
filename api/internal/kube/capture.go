@@ -107,17 +107,11 @@ func CaptureOwnedBy(nc *NetworkCapture, namespace, server string, uid types.UID)
 		nc.Namespace != namespace || nc.Spec.ServerRef.Name != server {
 		return false
 	}
-	matched := false
-	for _, ref := range nc.OwnerReferences {
-		if ref.Kind != "GameServer" {
-			continue
-		}
-		if matched || ref.APIVersion != "gameplane.local/v1alpha1" || ref.Name != server || ref.UID != uid {
-			return false
-		}
-		matched = true
+	if len(nc.OwnerReferences) != 1 {
+		return false
 	}
-	return matched
+	ref := nc.OwnerReferences[0]
+	return ref.APIVersion == "gameplane.local/v1alpha1" && ref.Kind == "GameServer" && ref.Name == server && ref.UID == uid
 }
 
 // CaptureBackend returns the worker binding recorded by the controller.

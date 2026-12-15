@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // CaptureClient speaks to the capture sidecar's :9091 HTTPS endpoints.
@@ -19,21 +22,19 @@ type CaptureClient struct {
 }
 
 // NewCaptureClient builds an mTLS-configured CaptureClient from an existing agent Client.
-// Since both use the same mTLS material and the same Service DNS, we reuse the http.Client.
+// Reuse the mTLS transport, but never let a redirect change the capture target.
 func NewCaptureClient(agent *Client) *CaptureClient {
-	if agent == nil || agent.Disabled {
+	if agent == nil || agent.Disabled || agent.http == nil {
 		return &CaptureClient{Disabled: true}
 	}
-	return &CaptureClient{
-		http:     agent.http,
-		Disabled: agent.Disabled,
-	}
+	client := *agent.http
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &CaptureClient{http: &client}
 }
 
-// ErrCaptureClientDisabled is returned by GetCaptureStatus when no mTLS
-// material was configured, so the client cannot reach any sidecar. Nothing
-// can have been started through such a client either, which lets callers
-// tell it apart from a transient failure with errors.Is.
+// ErrCaptureClientDisabled indicates that the operator has no mTLS material.
+// A previous operator instance may already have started a capture. Never
+// report a start, stop or file deletion that the sidecar did not confirm.
 var ErrCaptureClientDisabled = errors.New("capture sidecar client disabled")
 
 // HTTPError records a non-2xx HTTP status returned by the capture sidecar.
@@ -59,7 +60,7 @@ func (e *HTTPError) Error() string {
 // budget (F-187), a condition that will not resolve within a single reconcile's retry
 // window, so retrying it just repeats a directory scan for no benefit.
 func IsTransientError(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, ErrCaptureClientDisabled) {
 		return false
 	}
 	var httpErr *HTTPError
@@ -104,7 +105,10 @@ func (c *CaptureClient) StartCapture(
 	maxDurationSeconds, maxSizeBytes int64,
 ) error {
 	if c.Disabled {
-		return nil
+		return ErrCaptureClientDisabled
+	}
+	if err := validateCaptureIdentity(namespace, server, captureID, serverUID, captureUID); err != nil {
+		return err
 	}
 
 	body := startCaptureRequest{
@@ -162,7 +166,10 @@ func (c *CaptureClient) StopCapture(
 	namespace, server, captureID, serverUID, captureUID string,
 ) error {
 	if c.Disabled {
-		return nil
+		return ErrCaptureClientDisabled
+	}
+	if err := validateCaptureIdentity(namespace, server, captureID, serverUID, captureUID); err != nil {
+		return err
 	}
 
 	body := stopCaptureRequest{Reason: "user_requested"}
@@ -215,6 +222,9 @@ func (c *CaptureClient) GetCaptureStatus(
 	if c.Disabled {
 		return "unknown", 0, 0, "", ErrCaptureClientDisabled
 	}
+	if err := validateCaptureIdentity(namespace, server, captureID, serverUID, captureUID); err != nil {
+		return "", 0, 0, "", err
+	}
 
 	url := sidecarURL(namespace, server, fmt.Sprintf("/captures/%s/status", captureID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -246,19 +256,32 @@ func (c *CaptureClient) GetCaptureStatus(
 	return respParsed.Status, respParsed.PacketsWritten, respParsed.BytesWritten, message, nil
 }
 
-// DeleteCaptureFile calls DELETE /captures/{id} on the sidecar to delete a capture file.
-// Returns nil on success (204) or if the file is already absent (404, idempotent).
-// Returns a distinguishable error if the capture is still running (409).
-// Other status codes return a wrapped error with the status code and response body.
+var captureUIDPattern = regexp.MustCompile(`^[a-zA-Z0-9-]{1,128}$`)
+
+func validateCaptureIdentity(namespace, server, captureID, serverUID, captureUID string) error {
+	if !captureUIDPattern.MatchString(serverUID) || !captureUIDPattern.MatchString(captureUID) ||
+		len(captureID) > 64 || len(validation.IsDNS1123Subdomain(captureID)) != 0 ||
+		len(validation.IsDNS1123Subdomain(server)) != 0 || len(validation.IsDNS1123Label(namespace)) != 0 {
+		return errors.New("capture sidecar: incomplete or invalid identity")
+	}
+	return nil
+}
+
+// DeleteCaptureFile uses the same UID-bound file route as the panel. Only
+// 204 (deleted) and 410 (already absent) confirm the identity-aware request.
+// A 404 can be an old sidecar without this route and must remain retryable.
 func (c *CaptureClient) DeleteCaptureFile(
 	ctx context.Context,
 	namespace, server, captureID, serverUID, captureUID string,
 ) error {
 	if c.Disabled {
-		return nil
+		return ErrCaptureClientDisabled
 	}
 
-	url := sidecarURL(namespace, server, fmt.Sprintf("/captures/%s", captureID))
+	if err := validateCaptureIdentity(namespace, server, captureID, serverUID, captureUID); err != nil {
+		return err
+	}
+	url := sidecarURL(namespace, server, fmt.Sprintf("/v1/targets/%s/captures/%s/uids/%s/file", serverUID, captureID, captureUID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, url, nil)
 	if err != nil {
 		return fmt.Errorf("capture sidecar: create request: %w", err)
@@ -274,13 +297,11 @@ func (c *CaptureClient) DeleteCaptureFile(
 
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 
+	if len(resp.Header.Values("Upgrade")) > 0 {
+		return errors.New("capture sidecar: unexpected upgrade response")
+	}
 	switch resp.StatusCode {
-	case http.StatusNoContent:
-		// 204: successfully deleted
-		return nil
-	case http.StatusNotFound:
-		// 404: already absent (idempotent), treat as success
-		// This prevents permanent retry loops during retention cleanup when a file was already deleted
+	case http.StatusNoContent, http.StatusGone:
 		return nil
 	case http.StatusConflict:
 		// 409: capture is still running, return a distinguishable error

@@ -70,9 +70,10 @@ const stopTestNS = "games"
 
 func stopTestCapture(name string, phase gameplanev1alpha1.CapturePhase, annotated bool) *gameplanev1alpha1.NetworkCapture {
 	nc := &gameplanev1alpha1.NetworkCapture{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: stopTestNS},
-		Spec:       gameplanev1alpha1.NetworkCaptureSpec{ServerRef: corev1.LocalObjectReference{Name: "srv"}},
-		Status:     gameplanev1alpha1.NetworkCaptureStatus{Phase: phase},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: stopTestNS, UID: types.UID("capture-" + name),
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: gameplanev1alpha1.GroupVersion.String(), Kind: "GameServer", Name: "srv", UID: "original"}}},
+		Spec:   gameplanev1alpha1.NetworkCaptureSpec{ServerRef: corev1.LocalObjectReference{Name: "srv"}},
+		Status: gameplanev1alpha1.NetworkCaptureStatus{Phase: phase},
 	}
 	if annotated {
 		nc.Annotations = map[string]string{stopRequestedAnnotation: "2026-09-25T10:00:00Z"}
@@ -82,7 +83,7 @@ func stopTestCapture(name string, phase gameplanev1alpha1.CapturePhase, annotate
 
 func stopTestServer(activeCapture string) *gameplanev1alpha1.GameServer {
 	gs := &gameplanev1alpha1.GameServer{
-		ObjectMeta: metav1.ObjectMeta{Name: "srv", Namespace: stopTestNS},
+		ObjectMeta: metav1.ObjectMeta{Name: "srv", Namespace: stopTestNS, UID: "original"},
 	}
 	if activeCapture != "" {
 		gs.Status.Capture = &gameplanev1alpha1.CaptureStatus{ActiveCapture: ptrTo(activeCapture)}

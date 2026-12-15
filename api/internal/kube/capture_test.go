@@ -150,6 +150,7 @@ func TestCaptureOwnerMustBeUnambiguous(t *testing.T) {
 		{APIVersion: owner.APIVersion, Kind: owner.Kind, Name: owner.Name, UID: "previous"},
 		{APIVersion: owner.APIVersion, Kind: owner.Kind, Name: "other", UID: owner.UID},
 		{APIVersion: "other/v1", Kind: owner.Kind, Name: owner.Name, UID: owner.UID},
+		{APIVersion: "v1", Kind: "Secret", Name: "other", UID: "other"},
 	} {
 		nc.OwnerReferences = []metav1.OwnerReference{owner, bad}
 		if CaptureOwnedBy(nc, "games", "arena", "current") {

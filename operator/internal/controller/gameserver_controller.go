@@ -20,6 +20,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -2776,7 +2777,7 @@ func (r *GameServerReconciler) reconcileCapture(ctx context.Context, gs *gamepla
 // reconcile can't keep bumping it and churning the status patch forever.
 func (r *GameServerReconciler) stopActiveCaptures(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
 	var captures gameplanev1alpha1.NetworkCaptureList
-	if err := r.List(ctx, &captures, client.InNamespace(gs.Namespace)); err != nil {
+	if err := r.wipeReader().List(ctx, &captures, client.InNamespace(gs.Namespace)); err != nil {
 		return fmt.Errorf("list network captures for %s: %w", gs.Name, err)
 	}
 
@@ -2808,10 +2809,13 @@ func (r *GameServerReconciler) stopActiveCaptures(ctx context.Context, gs *gamep
 // function never clobbers fields other reconcile steps concurrently own
 // (e.g. the agent sidecar's status.agent heartbeat).
 func (r *GameServerReconciler) patchCaptureStatus(ctx context.Context, gs, base *gameplanev1alpha1.GameServer) error {
-	// Patch responses contain the full GameServer, even for a no-op patch.
-	// Keep the caller's snapshot coherent with its already-derived idle state
-	// so a fresh response cannot turn an older idle clock into a stale write.
-	if err := r.Status().Patch(ctx, gs.DeepCopy(), client.MergeFrom(base)); err != nil {
+	if apiequality.Semantic.DeepEqual(gs.Status.Capture, base.Status.Capture) {
+		return nil
+	}
+	// Keep the caller's snapshot coherent with its already-derived idle state.
+	// A concurrent capture or a replacement server must win over stale status.
+	patch := client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
+	if err := r.Status().Patch(ctx, gs.DeepCopy(), patch); err != nil {
 		return fmt.Errorf("patch capture status for %s: %w", gs.Name, err)
 	}
 	return nil

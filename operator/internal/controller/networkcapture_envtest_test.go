@@ -797,6 +797,7 @@ func TestGameServerCapture_DisableStopsActiveCaptureAndLeavesEphemeralContainer(
 	// this stands in for what it would normally have driven to Running,
 	// exercising stopActiveCaptures' Running branch on its own.
 	nc := buildNetworkCapture(ns, "cap-running", gsName, "tcp port 25565")
+	nc.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))}
 	if err := k8sClient.Create(context.Background(), nc); err != nil {
 		t.Fatalf("create network capture: %v", err)
 	}
@@ -978,10 +979,10 @@ func TestNetworkCapture_RetentionExpiresCompletedCapture(t *testing.T) {
 			return nil
 		},
 	}
-	startMgr(t, ns, withNetworkCaptureReconciler(stub))
 
 	gsName := "test-server-retention"
-	if err := k8sClient.Create(context.Background(), buildCaptureGameServer(ns, gsName)); err != nil {
+	server := buildCaptureGameServer(ns, gsName)
+	if err := k8sClient.Create(context.Background(), server); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
 	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, gsName)); err != nil {
@@ -989,6 +990,7 @@ func TestNetworkCapture_RetentionExpiresCompletedCapture(t *testing.T) {
 	}
 
 	nc := buildNetworkCapture(ns, "cap-retention-001", gsName, "tcp port 25565")
+	nc.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(server, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))}
 	nc.Spec.TTLSecondsAfterFinished = ptrTo(int32(60)) // CRD minimum; already-past completionTime does the rest.
 	if err := k8sClient.Create(context.Background(), nc); err != nil {
 		t.Fatalf("create network capture: %v", err)
@@ -1003,6 +1005,7 @@ func TestNetworkCapture_RetentionExpiresCompletedCapture(t *testing.T) {
 	if err := k8sClient.Status().Update(context.Background(), nc); err != nil {
 		t.Fatalf("patch capture to Completed with a past completionTime: %v", err)
 	}
+	startMgr(t, ns, withNetworkCaptureReconciler(stub))
 
 	eventually(t, func() (bool, string) {
 		var got gameplanev1alpha1.NetworkCapture
@@ -1063,7 +1066,8 @@ func TestNetworkCapture_RetentionTerminatesStuckRunningCapture(t *testing.T) {
 	}
 
 	gsName := "test-server-stuck"
-	if err := k8sClient.Create(context.Background(), buildCaptureGameServer(ns, gsName)); err != nil {
+	server := buildCaptureGameServer(ns, gsName)
+	if err := k8sClient.Create(context.Background(), server); err != nil {
 		t.Fatalf("create gameserver: %v", err)
 	}
 	if err := k8sClient.Create(context.Background(), buildCapturePod(ns, gsName)); err != nil {
@@ -1071,6 +1075,7 @@ func TestNetworkCapture_RetentionTerminatesStuckRunningCapture(t *testing.T) {
 	}
 
 	nc := buildNetworkCapture(ns, "cap-stuck-001", gsName, "tcp port 25565")
+	nc.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(server, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))}
 	nc.Spec.TTLSecondsAfterFinished = ptrTo(int32(60))
 	if err := k8sClient.Create(context.Background(), nc); err != nil {
 		t.Fatalf("create network capture: %v", err)
