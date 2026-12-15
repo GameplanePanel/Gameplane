@@ -143,6 +143,19 @@ function renderWithQuery(ui: ReactElement) {
 }
 
 describe("Modpacks install flow (env-mode)", () => {
+  it("allows removing a stale active pack after its original provider was dropped", async () => {
+    route({ view: baseView({ active: installed }) });
+    const tmpl = curseforgeTmpl();
+    tmpl.spec.capabilities!.mods!.registry!.providers = [{ provider: "thunderstore", modpacks: { mode: "deps" } }];
+    baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "west", namespace: "games", name: "s1", uid: "uid" }}
+      access={{ availableActions: ["content.view", "content.packRemove"], canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
+      <ModpacksTab name="s1" tmpl={tmpl} />
+    </ResourceTargetProvider>);
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeEnabled();
+    expect(screen.getByText(pack.title)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Change version" })).toBeNull();
+  });
+
   it("requires an action projection even if legacy control and write are true", async () => {
     route({ view: baseView({ active: installed }) });
     baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", namespace: "games", name: "s1", uid: "uid" }}

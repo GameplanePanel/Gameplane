@@ -95,6 +95,9 @@ export function ModpacksTab({
     return decl?.refEnv ? "env" : decl?.mode;
   };
   const hasEnvMode = providers.some(p => modeFor(p.provider) === "env");
+  // An installed pack can outlive its original provider. Its independent
+  // remove permission still applies on the current server.
+  const readActive = canView && (hasEnvMode || hasServerAction(access, "content.packRemove"));
   // Older scoped responses redact refEnv to an empty object. Only an
   // explicit dependency mode can authorize the per-file URL installation path.
   const canInstallDeps = providers.some(p => modeFor(p.provider) === "deps") &&
@@ -120,11 +123,11 @@ export function ModpacksTab({
   const viewQuery = useQuery({
     queryKey: modpackKey,
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.modpack(name, ns),
-    enabled: canView && hasEnvMode,
+    enabled: readActive,
     refetchInterval: (q) => modpackInFlight(q.state.data) ? 3000 : 10_000,
   });
-  const view = canView && hasEnvMode && viewQuery.isSuccess ? viewQuery.data : undefined;
-  const viewError = canView && hasEnvMode ? viewQuery.error : null;
+  const view = readActive && viewQuery.isSuccess ? viewQuery.data : undefined;
+  const viewError = readActive ? viewQuery.error : null;
 
   const gv = activeVersion(tmpl, server);
   const loaderLabel = gv?.loader ? gv.loader.charAt(0).toUpperCase() + gv.loader.slice(1) : "";
@@ -194,7 +197,7 @@ export function ModpacksTab({
 
   const activePack = view?.active ?? null;
   const packAction = activePack ? "content.packReplace" : "content.packInstall";
-  const canChange = verified && !!view && canBrowse && hasServerAction(access, packAction);
+  const canChange = verified && !!view && hasEnvMode && canBrowse && hasServerAction(access, packAction);
   const canRemove = verified && !!activePack && hasServerAction(access, "content.packRemove");
   const readyToChange = canChange && !modpackInFlight(view);
   const readyToRemove = canRemove && (!modpackInFlight(view) || view?.phase === "BackupFailed");

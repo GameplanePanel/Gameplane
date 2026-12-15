@@ -242,8 +242,12 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
     if (t.key === "files") return can("files.list") || (!!directFile && directFileAccess("read"));
     if (t.key === "players") return can("players.count") || can("players.roster") || can("players.bans") || can("players.operators") || can("allowlist.view");
     if (t.key === "backups") return can("backups.view") || can("restores.view") || can("schedules.view");
-    if (t.key === "mods") return modsAvailable && (can("content.view") || can("content.browse"));
+    if (t.key === "mods") {
+      const registry = tmpl?.spec.capabilities?.mods?.registry?.providers?.some(p => !p.modpacksOnly);
+      return modsAvailable && (can("content.view") || (can("content.browse") && registry));
+    }
     if (t.key === "modpacks") {
+      if (can("content.view") && can("content.packRemove", false)) return true;
       const activeSupported = tmpl?.spec.capabilities?.mods?.registry?.providers?.some(
         p => p.modpacks?.mode === "env" || p.modpacks?.refEnv,
       );

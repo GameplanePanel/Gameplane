@@ -978,8 +978,18 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     // game container's env), so the dashboard batches edits locally and
     // saves once (see api/internal/handlers/mod_ids.go).
     modIDs: (name: string, ns?: string) => api<ModID[]>(withNS(`/servers/${name}/mods/ids`, ns)),
-    setModIDs: (name: string, ids: ModID[], ns?: string) =>
-      api<ModID[]>(withNS(`/servers/${name}/mods/ids`, ns), { method: "PUT", body: ids }),
+    // The ID-list editor replaces the entire list. Never treat a weak,
+    // wildcard or combined entity tag as a specific reviewed revision.
+    reviewModIDs: async (name: string, ns?: string) => {
+      const response = await filesFetch(withNS(`/servers/${name}/mods/ids`, ns));
+      const tag = response.headers.get("ETag");
+      const version = tag && /^"[^"\s]+"$/.test(tag) ? tag : undefined;
+      return { ids: await response.json() as ModID[], version };
+    },
+    setModIDs: (name: string, ids: ModID[], ns?: string, version?: string) =>
+      api<ModID[]>(withNS(`/servers/${name}/mods/ids`, ns), {
+        method: "PUT", body: ids, headers: version ? { "If-Match": version } : undefined,
+      }),
     // Tunnel credentials management. PUT creates/updates the Secret and sets
     // credentialsSecretRef on the tunnel config; GET returns configured status
     // and which Secret holds it (never the value); DELETE clears the ref and

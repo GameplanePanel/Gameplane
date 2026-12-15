@@ -14835,9 +14835,17 @@
     "defaultMessage": "Check updates",
     "description": "Mods: label of the button that checks installed mods for updates"
   },
+  "web.routes.tabs.mods.checked": {
+    "defaultMessage": "checked {time}",
+    "description": "Relative time of the last mod update check"
+  },
   "web.routes.tabs.mods.checking": {
     "defaultMessage": "Checking…",
     "description": "Mods: label of the check-for-updates button while checking"
+  },
+  "web.routes.tabs.mods.choose_version": {
+    "defaultMessage": "Choose a version",
+    "description": "A selected registry version disappeared from the refreshed catalog"
   },
   "web.routes.tabs.mods.couldnt_load": {
     "defaultMessage": "Couldn’t load mods",
@@ -14921,7 +14929,7 @@
   },
   "web.routes.tabs.mods.install_mod": {
     "defaultMessage": "Install mod",
-    "description": "Mods tab: button that opens the form to add a mod; disabled for users without the operator role; keep it short"
+    "description": "Mods tab: button that opens the form to add a mod"
   },
   "web.routes.tabs.mods.install_mods": {
     "defaultMessage": "Install mods",
@@ -14942,6 +14950,10 @@
   "web.routes.tabs.mods.lands_in_loader_volume": {
     "defaultMessage": "Lands in the active loader’s mod volume",
     "description": "Mods: upload hint saying the file lands in the active loader's mod volume"
+  },
+  "web.routes.tabs.mods.list_unverified": {
+    "defaultMessage": "The mod list revision is unavailable. Refresh before editing.",
+    "description": "A mod ID edit needs the server's current revision"
   },
   "web.routes.tabs.mods.loading": {
     "defaultMessage": "Loading…",
@@ -15039,10 +15051,6 @@
     "defaultMessage": "*",
     "description": "Mods: marker shown after the label of a required field"
   },
-  "web.routes.tabs.mods.requires_operator_role": {
-    "defaultMessage": "Requires operator role",
-    "description": "Mods: tooltip on a disabled control for users without the operator role"
-  },
   "web.routes.tabs.mods.retry": {
     "defaultMessage": "retry",
     "description": "Mods: label of the retry button after a failed list load"
@@ -15066,6 +15074,10 @@
   "web.routes.tabs.mods.selected_mods": {
     "defaultMessage": "Selected mods",
     "description": "Mods tab: visible text of the back button in the registry browser, and the heading of the selected mods list; keep it short"
+  },
+  "web.routes.tabs.mods.stale_list": {
+    "defaultMessage": "The mod list changed on the server. Discard your draft to load the current list.",
+    "description": "Another edit invalidated this mod ID draft"
   },
   "web.routes.tabs.mods.this_game_s_server_downloads_its_own": {
     "defaultMessage": "This game’s server downloads its own mods. Select them here — Gameplane passes the list to the server at launch.",
