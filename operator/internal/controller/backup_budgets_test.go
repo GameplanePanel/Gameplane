@@ -88,6 +88,9 @@ func TestBackupWorkerPreparesBeforeQuiesceAndPinsAuthorization(t *testing.T) {
 	if volumes := b.Status.CaptureManifest.Volumes; len(volumes) != 1 || volumes[0].ClaimName != "server-data" || !volumes[0].Included || volumes[0].Classification != "data" {
 		t.Fatalf("prepared worker lost capture-time coverage: %+v", volumes)
 	}
+	if m := b.Status.CaptureManifest; m.TemplateName != "" || m.TemplateRevision != "" || m.GameVersion != "" {
+		t.Fatalf("missing catalog entry invented template provenance: %+v", m)
+	}
 	deadline := b.Annotations[backupQuiesceDeadlineAnnotation]
 	freezeDeadline, err := time.Parse(time.RFC3339Nano, deadline)
 	if err != nil || time.Until(freezeDeadline) > r.QuiesceTimeout {
