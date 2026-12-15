@@ -17,6 +17,20 @@ import (
 	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
+// templateAccessSpec uses the same JSON shapes as the panel's unstructured
+// template. Never derive access rules from serialized object metadata.
+func templateAccessSpec(tmpl *gp.GameTemplate) (map[string]any, error) {
+	raw, err := json.Marshal(tmpl.Spec)
+	if err != nil {
+		return nil, fmt.Errorf("encode template access inputs: %w", err)
+	}
+	var spec map[string]any
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		return nil, fmt.Errorf("decode template access inputs: %w", err)
+	}
+	return spec, nil
+}
+
 // Invalid declarations have no usable definitions. Other server operations
 // and the rollout that removes a broken declaration remain available.
 func activeDefinitions(gs *gp.GameServer, tmpl *gp.GameTemplate) map[string]string {
@@ -27,12 +41,8 @@ func activeDefinitions(gs *gp.GameServer, tmpl *gp.GameTemplate) map[string]stri
 	if err != nil {
 		return nil
 	}
-	raw, err := json.Marshal(tmpl.Spec)
+	spec, err := templateAccessSpec(tmpl)
 	if err != nil {
-		return nil
-	}
-	var spec map[string]any
-	if json.Unmarshal(raw, &spec) != nil {
 		return nil
 	}
 	candidate, _ := validator.EffectiveAccess(string(tmpl.UID), spec, resolveImage(gs, tmpl, version), effectiveMountPath(tmpl))

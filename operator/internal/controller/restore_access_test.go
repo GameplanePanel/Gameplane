@@ -17,7 +17,12 @@ import (
 )
 
 func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
-	for _, state := range []string{"valid", "no policy", "missing approval", "changed destination", "repository as environment", "extra approval", "invalid source", "missing snapshot UID", "replaced snapshot", "changed backup", "missing creator", "invalid creator"} {
+	for _, state := range []string{
+		"valid", "no policy", "missing approval", "changed destination", "repository as environment", "extra approval",
+		"invalid source", "missing snapshot UID", "replaced snapshot", "changed backup", "missing creator", "invalid creator",
+		"copied content", "unapproved mods", "unapproved pack", "source pack request", "blank source revision",
+		"raw override only", "legacy configuration", "append override",
+	} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
 			scheme := scrapeScheme(t)
@@ -55,6 +60,48 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 				Status: gp.RestoreStatus{SnapshotID: "snapshot", Phase: gp.RestorePhaseRunning},
 			}
 			switch state {
+			case "copied content", "unapproved mods", "unapproved pack", "source pack request":
+				tmpl.Spec.Capabilities = &gp.CapabilitiesSpec{Mods: &gp.ModsSpec{
+					Registry: &gp.ModRegistrySpec{Providers: []gp.ModProvider{{Provider: "modrinth", Modpacks: &gp.ModpackSpec{RefEnv: "PACK"}}}},
+				}}
+				tmpl.Spec.ConfigSchema = []gp.ConfigField{{Name: "collection", EnvName: "PACK"}}
+				gs.Spec.Env = []corev1.EnvVar{
+					{Name: "MOTD", Value: "keep"},
+					{Name: "PACK", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "do-not-copy"}, Key: "pack",
+					}}},
+					{Name: "PORT", Value: "1234"},
+				}
+				gs.Spec.Modpack = &gp.GameServerModpackSpec{
+					ModpackRef:  gp.ModpackRef{Provider: "modrinth", Project: "chosen", Version: "v2"},
+					BackupFirst: true, RequestID: "11111111111111111111111111111111",
+				}
+				gs.Spec.Mods = &gp.GameServerModsSpec{IDs: []gp.ModRef{{ID: "123"}, {ID: "456"}}}
+				gs.Annotations[modpackBackupDestinationName], gs.Annotations[modpackBackupDestinationUID] = "old", "old-secret"
+				if state != "unapproved mods" {
+					rs.Annotations[accessModIDs] = "approved"
+				}
+				if state == "source pack request" {
+					rs.Annotations[accessModpackRequestID] = gs.Spec.Modpack.RequestID
+				} else if state != "unapproved pack" {
+					rs.Annotations[accessModpackRequestID] = "22222222222222222222222222222222"
+				}
+			case "blank source revision":
+				gs.Annotations[effectiveTemplateAnnotation] = ""
+			case "raw override only", "legacy configuration", "append override":
+				ids := &gp.ModIDListSpec{Env: "MOD_IDS"}
+				tmpl.Spec.Capabilities = &gp.CapabilitiesSpec{Mods: &gp.ModsSpec{IDList: ids}}
+				if state == "legacy configuration" {
+					tmpl.Spec.ConfigSchema = []gp.ConfigField{{Name: "workshop", EnvName: ids.Env}}
+					gs.Spec.Config = map[string]string{"workshop": "987"}
+				} else {
+					gs.Spec.Env = []corev1.EnvVar{{Name: ids.Env, Value: " -mods=987"}}
+					if state == "append override" {
+						ids.Mode, ids.Format = "append", " -mods={{ids}}"
+						gs.Spec.Mods = &gp.GameServerModsSpec{IDs: []gp.ModRef{{ID: "321"}}}
+						rs.Annotations[accessModIDs] = "approved"
+					}
+				}
 			case "missing snapshot UID":
 				delete(rs.Annotations, accessSnapshotUID)
 			case "replaced snapshot":
@@ -98,7 +145,7 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 			}
 			var got gp.GameServer
 			err := cl.Get(ctx, client.ObjectKey{Namespace: provNS, Name: "new"}, &got)
-			if state != "valid" && state != "no policy" {
+			if state != "valid" && state != "no policy" && state != "copied content" {
 				if !apierrors.IsNotFound(err) || rs.Status.Phase != gp.RestorePhaseFailed {
 					t.Fatalf("unreviewed target created or restore not failed: %v, %+v", err, rs.Status)
 				}
@@ -106,6 +153,15 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("target missing: %v status=%+v", err, rs.Status)
+			}
+			if state == "copied content" {
+				if err := cl.Delete(ctx, gs); err != nil {
+					t.Fatal(err)
+				}
+				if err := cl.Delete(ctx, tmpl); err != nil {
+					t.Fatal(err)
+				}
+				checkRestoredContent(t, &r, rs, &got)
 			}
 			capture := got.Spec.Capture
 			if got.Annotations["gameplane.local/owner-id"] != "145" || got.Annotations["gameplane.local/owner"] != "restorer" ||
@@ -145,6 +201,96 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkRestoredContent(t *testing.T, r *RestoreReconciler, rs *gp.Restore, got *gp.GameServer) {
+	t.Helper()
+	if len(got.Spec.Env) != 2 || got.Spec.Env[0].Name != "MOTD" || got.Spec.Env[0].Value != "keep" ||
+		got.Spec.Env[1].Name != "PORT" || got.Spec.Env[1].Value != "1234" {
+		t.Fatalf("unexpected restored environment: %+v", got.Spec.Env)
+	}
+	if err := r.copyRestoredTemplate(t.Context(), rs, got); err != nil {
+		t.Fatalf("install original template after deleting source: %v", err)
+	}
+	if err := r.copyRestoredTemplate(t.Context(), rs, got); err != nil {
+		t.Fatalf("recheck pinned template: %v", err)
+	}
+	for name, edit := range map[string]func(*gp.GameServer){
+		"environment":  func(g *gp.GameServer) { g.Spec.Env = append(g.Spec.Env, corev1.EnvVar{Name: "PACK", Value: "other"}) },
+		"config":       func(g *gp.GameServer) { g.Spec.Config = map[string]string{"collection": "other"} },
+		"revision":     func(g *gp.GameServer) { g.Annotations[effectiveTemplateAnnotation] = "other" },
+		"missing plan": func(g *gp.GameServer) { delete(g.Annotations, restoreTemplateAnnotation) },
+	} {
+		next := got.DeepCopy()
+		edit(next)
+		if err := r.copyRestoredTemplate(t.Context(), rs, next); !errors.Is(err, errLifecycleGenerationChanged) {
+			t.Errorf("accepted modified %s before initial startup: %v", name, err)
+		}
+	}
+	pack := got.Spec.Modpack
+	if pack == nil || pack.Project != "chosen" || pack.Version != "v2" || pack.RequestID != rs.Annotations[accessModpackRequestID] ||
+		pack.BackupFirst || got.Spec.Mods == nil || len(got.Spec.Mods.IDs) != 2 ||
+		got.Spec.Mods.IDs[0].ID != "123" || got.Spec.Mods.IDs[1].ID != "456" {
+		t.Fatalf("unexpected copied selection: %+v %+v", got.Spec.Mods, pack)
+	}
+	for _, key := range []string{accessModpackRequestID, accessModIDs, modpackBackupDestinationName, modpackBackupDestinationUID, restoreContentPlan} {
+		if _, copied := got.Annotations[key]; copied {
+			t.Fatalf("copied private control %s", key)
+		}
+	}
+	if len(rs.Annotations[restoreContentPlan]) != 64 {
+		t.Fatal("content plan missing from restore")
+	}
+	if err := r.checkSnapshotPlan(t.Context(), rs, got); err != nil {
+		t.Fatalf("unchanged server rejected on retry: %v", err)
+	}
+	for name, edit := range map[string]func(*gp.GameServer){
+		"project": func(g *gp.GameServer) { g.Spec.Modpack.Project = "other" },
+		"backup":  func(g *gp.GameServer) { g.Spec.Modpack.BackupFirst = true },
+		"request": func(g *gp.GameServer) { g.Spec.Modpack.RequestID = "" },
+		"mods":    func(g *gp.GameServer) { g.Spec.Mods.IDs[0].ID = "other" },
+		"absent":  func(g *gp.GameServer) { g.Spec.Mods = nil },
+		"runtime": func(g *gp.GameServer) { g.Spec.Version = "other" },
+	} {
+		next := got.DeepCopy()
+		edit(next)
+		if err := r.checkSnapshotPlan(t.Context(), rs, next); !errors.Is(err, errRefNotOwned) {
+			t.Errorf("accepted modified %s on retry: %v", name, err)
+		}
+	}
+}
+
+func TestSnapshotContentRequiresMatchingApprovals(t *testing.T) {
+	rs := &gp.Restore{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{accessSourceServerUID: "source"}}}
+	target := &gp.GameServer{}
+	for _, tag := range []string{accessModIDs, accessModpackRequestID} {
+		rs.Annotations[tag] = ""
+		if _, err := snapshotContentPlan(rs, target); !errors.Is(err, errRefNotOwned) {
+			t.Fatalf("unexpected approval %s accepted: %v", tag, err)
+		}
+		delete(rs.Annotations, tag)
+	}
+	for _, id := range []string{"", "abcd", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "0000000000000000000000000000000x"} {
+		target.Spec.Modpack = &gp.GameServerModpackSpec{RequestID: id, ModpackRef: gp.ModpackRef{Provider: "modrinth", Project: "selected", Version: "v1"}}
+		rs.Annotations[accessModpackRequestID] = id
+		if _, err := snapshotContentPlan(rs, target); !errors.Is(err, errRefNotOwned) {
+			t.Errorf("invalid pack approval %q accepted: %v", id, err)
+		}
+	}
+	const fresh = "11111111111111111111111111111111"
+	rs.Annotations[accessModpackRequestID], target.Spec.Modpack.RequestID = fresh, fresh
+	first, err := snapshotContentPlan(rs, target)
+	if err != nil || first == "" {
+		t.Fatalf("missing pack-only plan: %v", err)
+	}
+	target.Spec.Mods = &gp.GameServerModsSpec{IDs: []gp.ModRef{}}
+	if retry, err := snapshotContentPlan(rs, target); err != nil || first != retry {
+		t.Fatalf("empty and absent mod lists produced different plans: %v", err)
+	}
+	target.Spec.Modpack.BackupFirst = true
+	if err := prepareSnapshotCopy(&gp.Restore{}, target); err != nil || target.Spec.Modpack.BackupFirst || target.Spec.Modpack.RequestID != "" {
+		t.Fatalf("direct restore inherited source operation: %+v, %v", target.Spec.Modpack, err)
 	}
 }
 

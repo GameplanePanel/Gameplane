@@ -93,8 +93,11 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		if errors.Is(err, errLifecycleGenerationChanged) {
 			return r.fail(ctx, rs, err.Error())
 		}
-		if err != nil || !ready {
-			return ctrl.Result{RequeueAfter: 5 * time.Second}, err
+		if err != nil {
+			return r.failOrRequeue(ctx, rs, err)
+		}
+		if !ready {
+			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}
 		return r.awaitRestoredServer(ctx, rs, src, &newGS)
 	case !apierrors.IsNotFound(err):
@@ -172,6 +175,10 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		Kind: "VolumeSnapshot",
 		Name: rs.Status.SnapshotID,
 	}
+	contentPlan, err := snapshotContentPlan(rs, created)
+	if err != nil {
+		return r.failOrRequeue(ctx, rs, err)
+	}
 	// Record StartTime before planning so the restore deadline also bounds
 	// the pre-Create path: a referenced object that stays missing requeues
 	// (it may just not be cached yet) and must not do so forever.
@@ -183,16 +190,6 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		}
 	}
 
-	// Only a separately authorized destination can be shared. All other
-	// references require ownership. The copy names depend only on the
-	// restored server's name, so the references are rewritten in the spec
-	// before Create; the copies themselves are made after Create because
-	// they need the restored server's UID.
-	copies, err := r.planOwnedRefCopies(ctx, &orig, created)
-	if err != nil {
-		return r.failOrRequeue(ctx, rs, err)
-	}
-	rewriteRefs(&created.Spec, copies)
 	// Preserve the source's effective template before creating a target. A
 	// durable Restore-owned copy survives source adoption/deletion and retries;
 	// the target receives its own immutable copy before InitialStartup.
@@ -202,6 +199,16 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		}
 		return r.failOrRequeue(ctx, rs, err)
 	}
+
+	// Plan references only after removing source environment overrides.
+	// The original metadata still determines ownership of every copy.
+	inputs := orig
+	inputs.Spec.Env = created.Spec.Env
+	copies, err := r.planOwnedRefCopies(ctx, &inputs, created)
+	if err != nil {
+		return r.failOrRequeue(ctx, rs, err)
+	}
+	rewriteRefs(&created.Spec, copies)
 
 	// Persist the copy plan on the Restore now, before creating anything.
 	// ensureOwnedRefCopies below can fail transiently (e.g. a write
@@ -223,6 +230,9 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		rs.Annotations = make(map[string]string)
 	}
 	rs.Annotations["restore.gameplane.local/copy-plan"] = string(copiesJSON)
+	if contentPlan != "" {
+		rs.Annotations[restoreContentPlan] = contentPlan
+	}
 	if err := r.Patch(ctx, rs, client.MergeFromWithOptions(rsBeforePatch, client.MergeFromWithOptimisticLock{})); err != nil {
 		return r.failOrRequeue(ctx, rs, fmt.Errorf("update restore copy plan: %w", err))
 	}
@@ -307,11 +317,15 @@ func (r *RestoreReconciler) prepareSnapshotRestoreTarget(ctx context.Context, rs
 	if gs.Annotations[restoreGuardAnnotation] != restoreIdentityJSON(rs.Name, rs.UID) {
 		return false, fmt.Errorf("CSI restore target belongs to another Restore")
 	}
-	if gs.Annotations[effectiveTemplateAnnotation] == "" && gs.Annotations[restoreTemplateAnnotation] != "" {
+	_, reviewed := rs.Annotations[accessSourceServerUID]
+	_, pinned := gs.Annotations[effectiveTemplateAnnotation]
+	if reviewed || !pinned && gs.Annotations[restoreTemplateAnnotation] != "" {
 		if err := r.copyRestoredTemplate(ctx, rs, gs); err != nil {
 			return false, err
 		}
-		return false, nil
+		if !pinned {
+			return false, nil
+		}
 	}
 	want := restoreLifecycleIdentity(gs, rs)
 	want.InitialStartup = true

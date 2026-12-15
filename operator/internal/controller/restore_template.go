@@ -17,15 +17,19 @@ import (
 
 const restoreTemplateAnnotation = "restore.gameplane.local/template-snapshot"
 
+func restoreTemplatePlanName(rs *gameplanev1alpha1.Restore) string {
+	identity := sha256.Sum256([]byte(string(rs.UID)))
+	return fmt.Sprintf("restore-template-%x", identity[:16])
+}
+
 func (r *RestoreReconciler) planRestoredTemplate(ctx context.Context, rs *gameplanev1alpha1.Restore, source, target *gameplanev1alpha1.GameServer) error {
 	// Pre-upgrade sources retain historical restore behavior. New snapshots
 	// cannot reconstruct the template used when an older backup was taken.
 	_, reviewed := rs.Annotations[accessSourceServerUID]
-	if source.Annotations[effectiveTemplateAnnotation] == "" && !reviewed {
+	if _, pinned := source.Annotations[effectiveTemplateAnnotation]; !pinned && !reviewed {
 		return nil
 	}
-	identity := sha256.Sum256([]byte(string(rs.UID)))
-	name := fmt.Sprintf("restore-template-%x", identity[:16])
+	name := restoreTemplatePlanName(rs)
 	var existing corev1.ConfigMap
 	err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: rs.Namespace, Name: name}, &existing)
 	if err != nil && !apierrors.IsNotFound(err) {
@@ -36,6 +40,11 @@ func (r *RestoreReconciler) planRestoredTemplate(ctx context.Context, rs *gamepl
 	if reviewed || !found {
 		tmpl, err = reviewedRestoreTemplate(ctx, r.apiReader(), rs, source)
 		if err != nil {
+			return err
+		}
+	}
+	if reviewed {
+		if err := checkSnapshotEnvironment(target, tmpl, true); err != nil {
 			return err
 		}
 	}
@@ -74,6 +83,10 @@ func (r *RestoreReconciler) planRestoredTemplate(ctx context.Context, rs *gamepl
 }
 
 func (r *RestoreReconciler) copyRestoredTemplate(ctx context.Context, rs *gameplanev1alpha1.Restore, target *gameplanev1alpha1.GameServer) error {
+	_, reviewed := rs.Annotations[accessSourceServerUID]
+	if reviewed && target.Annotations[restoreTemplateAnnotation] != restoreTemplatePlanName(rs) {
+		return fmt.Errorf("reviewed template plan changed: %w", errLifecycleGenerationChanged)
+	}
 	var cm corev1.ConfigMap
 	if err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: target.Namespace, Name: target.Annotations[restoreTemplateAnnotation]}, &cm); err != nil {
 		return err
@@ -93,6 +106,17 @@ func (r *RestoreReconciler) copyRestoredTemplate(ctx context.Context, rs *gamepl
 		return fmt.Errorf("restore template plan content changed")
 	}
 	readSnapshotOrigin(&tmpl, cm.Data)
+	if reviewed {
+		if err := checkSnapshotEnvironment(target, &tmpl, false); err != nil {
+			return err
+		}
+		if pin, pinned := target.Annotations[effectiveTemplateAnnotation]; pinned {
+			if pin != revision {
+				return fmt.Errorf("restored template revision changed: %w", errLifecycleGenerationChanged)
+			}
+			return nil
+		}
+	}
 	writer := &GameServerReconciler{Client: r.Client, APIReader: r.apiReader(), Scheme: r.Scheme}
 	if _, err := writer.saveTemplateSnapshot(ctx, target, &tmpl); err != nil {
 		return err

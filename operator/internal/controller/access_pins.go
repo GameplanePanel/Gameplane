@@ -23,6 +23,8 @@ const (
 	accessTemplateUID        = "gameplane.local/access-template-uid"
 	accessTemplateGeneration = "gameplane.local/access-template-generation"
 	accessTemplateRevision   = "gameplane.local/access-template-revision"
+	accessModpackRequestID   = "gameplane.local/access-modpack-request-id"
+	accessModIDs             = "gameplane.local/access-mod-ids"
 )
 
 // reviewedRestoreTemplate resolves the exact configuration admitted for a CSI
@@ -32,9 +34,10 @@ func reviewedRestoreTemplate(ctx context.Context, reader client.Reader, rs *gp.R
 		return effectiveGameTemplate(ctx, reader, source)
 	}
 	rev, provided := rs.Annotations[accessTemplateRevision]
-	if !provided || !matchesAccessPin(rs.Annotations, accessSourceServerUID, source) ||
+	effective, pinned := source.Annotations[effectiveTemplateAnnotation]
+	if !provided || pinned && effective == "" || !matchesAccessPin(rs.Annotations, accessSourceServerUID, source) ||
 		source.Generation <= 0 || rs.Annotations[accessSourceGeneration] != strconv.FormatInt(source.Generation, 10) ||
-		rev != source.Annotations[effectiveTemplateAnnotation] {
+		rev != effective {
 		return nil, fmt.Errorf("reviewed source configuration changed: %w", errLifecycleGenerationChanged)
 	}
 	var installed gp.GameTemplate
