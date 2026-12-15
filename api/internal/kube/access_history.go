@@ -2,7 +2,7 @@ package kube
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -14,8 +14,14 @@ import (
 // makes its own definitions temporarily unavailable. A known semantic change
 // is distinct from an unreadable shard when recording durable suspensions.
 func (c *Client) AccessDepartures(ctx context.Context, gs *unstructured.Unstructured, templateUID string, defs map[string]string) (map[string]string, map[string]bool, error) {
-	raw := gs.GetAnnotations()[sa.HistoryAnnotation]
-	if raw == "" {
+	if gs == nil {
+		return nil, nil, fmt.Errorf("missing server for access history")
+	}
+	raw, declared, err := unstructured.NestedString(gs.Object, "metadata", "annotations", sa.HistoryAnnotation)
+	if err != nil || (declared && raw == "") {
+		return nil, nil, fmt.Errorf("invalid server access history annotation")
+	}
+	if !declared {
 		return nil, nil, nil
 	}
 	h, err := sa.ReadHistory(raw)
@@ -33,14 +39,15 @@ func (c *Client) AccessDepartures(ctx context.Context, gs *unstructured.Unstruct
 			delete(defs, id)
 			continue
 		}
-		name := h.Pages[key[:2]]
+		shard := key[:2]
+		name := h.Pages[shard]
 		if name == "" {
 			continue
 		}
-		page, loaded := pages[name]
+		page, loaded := pages[shard]
 		if !loaded {
-			page = c.verifiedHistoryPage(ctx, gs, name)
-			pages[name] = page
+			page = c.verifiedHistoryPage(ctx, gs, name, shard)
+			pages[shard] = page
 		}
 		if page == nil {
 			if unavailable == nil {
@@ -57,20 +64,16 @@ func (c *Client) AccessDepartures(ctx context.Context, gs *unstructured.Unstruct
 	return witnesses, unavailable, ctx.Err()
 }
 
-func (c *Client) verifiedHistoryPage(ctx context.Context, gs *unstructured.Unstructured, name string) map[string]string {
+func (c *Client) verifiedHistoryPage(ctx context.Context, gs *unstructured.Unstructured, name, shard string) map[string]string {
+	if c == nil || c.Typed == nil {
+		return nil
+	}
 	cm, err := c.Typed.CoreV1().ConfigMaps(gs.GetNamespace()).Get(ctx, name, metav1.GetOptions{})
+	if err != nil || !immutableServerRecord(cm, gs, name) {
+		return nil
+	}
+	entries, err := sa.ReadHistoryPage(string(gs.GetUID()), name, cm.Data["departures"], shard)
 	if err != nil {
-		return nil
-	}
-	owner := metav1.GetControllerOf(cm)
-	data := cm.Data["departures"]
-	if cm.Namespace != gs.GetNamespace() || owner == nil || owner.Kind != "GameServer" ||
-		owner.APIVersion != "gameplane.local/v1alpha1" || owner.UID != gs.GetUID() || owner.Name != gs.GetName() ||
-		cm.Immutable == nil || !*cm.Immutable || cm.DeletionTimestamp != nil || sa.HistoryPageName(string(gs.GetUID()), data) != name {
-		return nil
-	}
-	var entries map[string]string
-	if json.Unmarshal([]byte(data), &entries) != nil {
 		return nil
 	}
 	return entries

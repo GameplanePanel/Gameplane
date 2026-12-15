@@ -24,6 +24,7 @@ func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace 
 	}
 	r.mu.RLock()
 	client, uid := r.clients[cluster], r.uids[cluster]
+	credentials, tracked := r.identities[cluster]
 	r.mu.RUnlock()
 	if client == nil || client.Typed == nil {
 		return target, scope.ErrForbiddenCluster
@@ -47,7 +48,8 @@ func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace 
 		if err != nil {
 			return scope.WorkloadIdentity{}, fmt.Errorf("verify cluster registration: %w", err)
 		}
-		if registration.GetDeletionTimestamp() != nil || registration.GetUID() != uid {
+		if registration == nil || registration.GetName() != cluster || registration.GetNamespace() != "" || registration.GetDeletionTimestamp() != nil || registration.GetUID() != uid ||
+			tracked && registrationCredentials(registration) != credentials {
 			return scope.WorkloadIdentity{}, scope.ErrForbiddenCluster
 		}
 		target.RegistrationUID = string(uid)
@@ -61,7 +63,8 @@ func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace 
 	}
 	// A concurrent removal or replacement invalidates what we just read.
 	r.mu.RLock()
-	current := r.clients[cluster] == client && r.uids[cluster] == uid
+	latest, stillTracked := r.identities[cluster]
+	current := r.clients[cluster] == client && r.uids[cluster] == uid && tracked == stillTracked && latest == credentials
 	r.mu.RUnlock()
 	if !current {
 		return scope.WorkloadIdentity{}, scope.ErrForbiddenCluster
@@ -74,7 +77,7 @@ func workloadNamespaceUID(ctx context.Context, client *Client, namespace string)
 	if err != nil {
 		return "", fmt.Errorf("verify namespace identity: %w", err)
 	}
-	if ns.UID == "" || ns.DeletionTimestamp != nil {
+	if ns == nil || ns.Name != namespace || ns.UID == "" || ns.DeletionTimestamp != nil {
 		return "", errors.New("namespace has no active identity")
 	}
 	return string(ns.UID), nil

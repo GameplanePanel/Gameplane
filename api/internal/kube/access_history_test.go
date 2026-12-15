@@ -41,11 +41,27 @@ func TestEffectiveAccessHistoryRejectsStaleOrForeignEvidence(t *testing.T) {
 		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(gs, gs.GroupVersionKind())}},
 		Immutable: &fixed, Data: map[string]string{"departures": string(entries)}}
 	c := &Client{Typed: fake.NewClientset(cm)}
+	invalid := gs.DeepCopy()
+	invalid.SetAnnotations(map[string]string{sa.HistoryAnnotation: ""})
+	if _, _, err := c.AccessDepartures(ctx, invalid, installation, map[string]string{"control": "reviewed"}); err == nil {
+		t.Fatal("empty history was treated as pre-cutover")
+	}
 	defs := map[string]string{"control": "reviewed", "pending": "unobserved"}
 	markers, unknown, err := c.AccessDepartures(ctx, gs, installation, defs)
 	if err != nil || len(unknown) != 0 || markers["control"] != "departure-1" || len(defs) != 1 || defs["control"] != "reviewed" {
 		t.Fatalf("effective rollout markers %v, definitions %v, err %v", markers, defs, err)
 	}
+	misdirected, err := json.Marshal(sa.DefinitionHistory{Active: map[string]string{"control": key, "view": other}, Pages: map[string]string{key[:2]: name, other[:2]: name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs.SetAnnotations(map[string]string{sa.HistoryAnnotation: string(misdirected)})
+	defs = map[string]string{"control": "reviewed", "view": "unchanged"}
+	markers, unknown, err = c.AccessDepartures(ctx, gs, installation, defs)
+	if err != nil || markers["control"] != "departure-1" || len(unknown) != 1 || !unknown["view"] || len(defs) != 1 || defs["control"] != "reviewed" {
+		t.Fatalf("alias of a valid history page proved a different shard: %v %v %v %v", markers, unknown, defs, err)
+	}
+	gs.SetAnnotations(map[string]string{sa.HistoryAnnotation: string(history)})
 	gs.SetUID("new-server")
 	checkIndependent := func() {
 		t.Helper()
@@ -57,6 +73,12 @@ func TestEffectiveAccessHistoryRejectsStaleOrForeignEvidence(t *testing.T) {
 	}
 	checkIndependent()
 	gs.SetUID("server-uid")
+	c = &Client{}
+	checkIndependent()
+	ambiguous := cm.DeepCopy()
+	ambiguous.OwnerReferences = append(ambiguous.OwnerReferences, metav1.OwnerReference{Kind: "GameServer", UID: "another"})
+	c = &Client{Typed: fake.NewClientset(ambiguous)}
+	checkIndependent()
 	fixed = false
 	c = &Client{Typed: fake.NewClientset(cm)}
 	checkIndependent()

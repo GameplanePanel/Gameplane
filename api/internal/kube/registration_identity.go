@@ -28,7 +28,7 @@ func (r *Registry) RegistrationUID(ctx context.Context, cluster string) (string,
 	if err != nil {
 		return "", err
 	}
-	if cr.GetUID() == "" || cr.GetDeletionTimestamp() != nil {
+	if cr == nil || cr.GetName() != cluster || cr.GetNamespace() != "" || cr.GetUID() == "" || cr.GetDeletionTimestamp() != nil {
 		return "", errors.New("inactive registration")
 	}
 	return string(cr.GetUID()), nil

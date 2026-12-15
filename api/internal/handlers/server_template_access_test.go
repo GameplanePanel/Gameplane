@@ -8,8 +8,11 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
 )
 
 // Ownership supplies template access. A retired collaborator annotation does not.
@@ -55,4 +58,39 @@ func TestServerTemplate_OwnershipWithoutTemplatesRead(t *testing.T) {
 			t.Fatalf("template read without templates:read or a server grant: %d %s", rr.Code, rr.Body)
 		}
 	})
+}
+
+func TestLostSignedProofPreservesIndependentServerAccess(t *testing.T) {
+	store := newTestStore(t)
+	actor := &auth.User{ID: seedUser(t, store, "signed-reader", "viewer", "")}
+	ctx := auth.WithUser(t.Context(), actor)
+	client, tmpl := publicationClient(t, "local", "arena-module")
+	reg := kube.NewRegistry("local")
+	reg.Set("local", client)
+	rt := access.Runtime{Registry: reg, Store: store, OperatorNamespace: publicationOperatorNS}
+	const ns = scope.DefaultNamespace
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,grants)
+		VALUES(?,'local','reg-local',?,'ns-local','arena','server-local','[{"action":"server.view"}]')`, actor.ID, ns); err != nil {
+		t.Fatal(err)
+	}
+	check := func(identity string) {
+		t.Helper()
+		server, err := rt.Resolve(ctx, "local", ns, "arena")
+		if err != nil || server.Target.Template != identity {
+			t.Fatalf("effective identity %q %v", server.Target.Template, err)
+		}
+		snapshot, err := access.Load(ctx, store, actor.ID, server.Target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := access.Request{Action: "server.view", Operation: access.Projection("server.view")}
+		if d := snapshot.Decide(view, server.Gates(ctx)); d.Status != access.Permitted {
+			t.Fatalf("independent view lost: %+v", d)
+		}
+	}
+	check(publicationIdentity)
+	if err := client.Typed.CoreV1().ConfigMaps(publicationOperatorNS).Delete(ctx, tmpl.GetAnnotations()[provenance.ProofAnnotation], metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check("")
 }

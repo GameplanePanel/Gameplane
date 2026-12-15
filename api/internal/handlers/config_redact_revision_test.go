@@ -158,7 +158,7 @@ func TestRedact_PinnedTemplateCacheSeparatesServersAndRevisions(t *testing.T) {
 }
 
 func TestRedact_InvalidPinnedTemplateFailsClosedWithoutCatalogFallback(t *testing.T) {
-	for _, mode := range []string{"missing", "malformed-revision", "uppercase-revision", "missing-uid", "mutable", "foreign-owner", "wrong-owner-name", "wrong-owner-kind", "wrong-owner-api", "deleting", "corrupt-content", "wrong-template", "wrong-namespace", "malformed-schema"} {
+	for _, mode := range []string{"missing", "malformed-revision", "uppercase-revision", "missing-uid", "mutable", "foreign-owner", "extra-owner", "wrong-owner-name", "wrong-owner-kind", "wrong-owner-api", "deleting", "corrupt-content", "wrong-template", "wrong-namespace", "malformed-schema"} {
 		t.Run(mode, func(t *testing.T) {
 			k := fakeKubeClient(catalogWithoutPasswords())
 			gs := serverWithConfig("alpha", plainConfig())
@@ -185,6 +185,8 @@ func TestRedact_InvalidPinnedTemplateFailsClosedWithoutCatalogFallback(t *testin
 				cm.Immutable = nil
 			case "foreign-owner":
 				cm.OwnerReferences[0].UID = "other-server"
+			case "extra-owner":
+				cm.OwnerReferences = append(cm.OwnerReferences, metav1.OwnerReference{Kind: "GameServer", UID: "other-server"})
 			case "wrong-owner-name":
 				cm.OwnerReferences[0].Name = "other-server"
 			case "wrong-owner-kind":
@@ -236,6 +238,56 @@ func TestRedact_PinnedSnapshotFailureIsNotCached(t *testing.T) {
 	cache.redact(t.Context(), gs)
 	if cfg := specConfig(t, gs.Object); cfg["MOTD"] != "hello" || cfg["RCON_PASSWORD"] != configRedactedMarker {
 		t.Fatalf("recovered snapshot did not supply its schema: %v", cfg)
+	}
+}
+
+func TestExplicitEmptyRevisionCannotReuseCatalogResult(t *testing.T) {
+	k := fakeKubeClient(catalogWithoutPasswords())
+	gs := serverWithConfig("alpha", plainConfig())
+	cache := newConfigRuleCache(k)
+	if cache.rulesFor(t.Context(), gs).failClosed {
+		t.Fatal("catalog lookup failed")
+	}
+	gs.SetAnnotations(map[string]string{kube.EffectiveTemplateRevisionAnnotation: ""})
+	if _, err := k.EffectiveGameTemplate(t.Context(), gs); err == nil {
+		t.Fatal("invalid pin was treated as absent")
+	}
+	if !cache.rulesFor(t.Context(), gs).failClosed {
+		t.Fatal("invalid pin reused a catalog result")
+	}
+}
+
+func TestSnapshotRetainsDeclaredProofAndExactInputs(t *testing.T) {
+	const number = int64(9007199254740993)
+	for _, proof := range []string{"", "missing-proof"} {
+		k := fakeKubeClient()
+		gs := serverWithConfig("alpha", plainConfig())
+		tmpl := redactTemplate()
+		tmpl.Object["spec"].(map[string]any)["number"] = number
+		cm := pinRedactionTemplate(t, k, gs, tmpl)
+		cm.Data["access-template-uid"] = "installation"
+		cm.Data["access-proof"] = proof
+		if proof == "" {
+			cm.Data["access-module-uid"] = "old-unsigned-module"
+		}
+		if _, err := k.Typed.CoreV1().ConfigMaps(cm.Namespace).Update(t.Context(), cm, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := k.EffectiveGameTemplate(t.Context(), gs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Object["spec"].(map[string]any)["number"] != number {
+			t.Fatal("snapshot lost the original integer before computing its digest")
+		}
+		resolved, err := kube.ResolveAccessTemplate(t.Context(), k, "operator", "cluster", got, "arena", "/data")
+		if proof == "" {
+			if err != nil || resolved.Identity != "installation:cluster/installation" {
+				t.Fatalf("legacy unsigned snapshot: %q %v", resolved.Identity, err)
+			}
+		} else if err == nil || resolved.Identity != "" {
+			t.Fatalf("declared proof lost when module owner was absent: %q %v", resolved.Identity, err)
+		}
 	}
 }
 

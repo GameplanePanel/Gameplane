@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -77,5 +78,53 @@ func TestWorkloadIdentityTracksNamespaceAndRegistration(t *testing.T) {
 	reg.Remove(scope.DefaultCluster)
 	if _, err := reg.ResolveWorkloadScope(ctx, scope.DefaultCluster, "*"); err == nil {
 		t.Fatal("unregistered local workload accepted")
+	}
+}
+
+func TestWorkloadScopeRejectsStaleCredentialReferenceAndWrongNames(t *testing.T) {
+	ctx := t.Context()
+	reg := NewRegistry(scope.DefaultCluster)
+	remote := &Client{Typed: kubefake.NewClientset()}
+	registration := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gameplane.local/v1alpha1", "kind": "Cluster", "metadata": map[string]any{"name": "remote", "uid": "registration"},
+		"spec": map[string]any{"kubeconfigSecret": map[string]any{"name": "original"}},
+	}}
+	dyn := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), registration)
+	reg.Set(scope.DefaultCluster, &Client{Dynamic: dyn})
+	op, err := reg.beginOperation(ctx, "remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op.publish(registrationCredentials(registration), remote)
+	op.finish()
+	if _, err := reg.ResolveWorkloadScope(ctx, "remote", "*"); err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedField(registration.Object, "changed", "spec", "kubeconfigSecret", "name"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dyn.Resource(GVRCluster).Update(ctx, registration, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.ResolveWorkloadScope(ctx, "remote", "*"); err == nil {
+		t.Fatal("credential reference changed without a client refresh")
+	}
+	reg.SetWithUID("remote", registration.GetUID(), remote)
+	remote.Typed.(*kubefake.Clientset).PrependReactor("get", "namespaces", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "sibling", UID: "different"}}, nil
+	})
+	if _, err := reg.ResolveWorkloadScope(ctx, "remote", scope.DefaultNamespace); err == nil {
+		t.Fatal("accepted another namespace")
+	}
+	dyn.PrependReactor("get", "clusters", func(ktesting.Action) (bool, runtime.Object, error) {
+		obj := registration.DeepCopy()
+		obj.SetName("another")
+		return true, obj, nil
+	})
+	if _, err := reg.RegistrationUID(ctx, "remote"); err == nil {
+		t.Fatal("accepted another registration")
+	}
+	if _, err := reg.ResolveWorkloadScope(ctx, "remote", "*"); err == nil {
+		t.Fatal("accepted incorrect workload registration")
 	}
 }

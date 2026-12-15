@@ -266,7 +266,7 @@ func (r *Registry) IDs() []string {
 // Returns an error if the cluster is not registered.
 func (r *Registry) GetServer(ctx context.Context, cluster, ns, name string) (*unstructured.Unstructured, error) {
 	c, ok := r.Get(cluster)
-	if !ok {
+	if !ok || c == nil || c.Dynamic == nil {
 		return nil, fmt.Errorf("cluster %q not registered", cluster)
 	}
 	return c.GetServer(ctx, ns, name)
@@ -275,7 +275,7 @@ func (r *Registry) GetServer(ctx context.Context, cluster, ns, name string) (*un
 // ListServers lists the GameServers of ns on the named cluster (rbac.ServerLister).
 func (r *Registry) ListServers(ctx context.Context, cluster, ns string) ([]unstructured.Unstructured, error) {
 	c, ok := r.Get(cluster)
-	if !ok {
+	if !ok || c == nil || c.Dynamic == nil {
 		return nil, fmt.Errorf("cluster %q not registered", cluster)
 	}
 	list, err := c.Dynamic.Resource(GVRs["servers"]).Namespace(ns).List(ctx, metav1.ListOptions{})

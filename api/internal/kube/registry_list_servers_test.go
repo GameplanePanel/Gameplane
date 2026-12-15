@@ -32,6 +32,19 @@ func TestRegistryListServers_UnregisteredCluster(t *testing.T) {
 	}
 }
 
+func TestRegistryRefusesIncompleteInventoryClients(t *testing.T) {
+	r := NewRegistry("local")
+	for _, client := range []*Client{nil, {}} {
+		r.Set("remote", client)
+		if _, err := r.GetServer(t.Context(), "remote", "games", "arena"); err == nil {
+			t.Fatal("read from incomplete inventory")
+		}
+		if _, err := r.ListServers(t.Context(), "remote", "games"); err == nil {
+			t.Fatal("listed incomplete inventory")
+		}
+	}
+}
+
 func TestRegistryListServers_ListsOnlyTheNamespace(t *testing.T) {
 	dyn := listServersFake(
 		listServersObj("gameplane-games", "alpha"),

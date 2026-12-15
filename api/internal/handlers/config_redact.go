@@ -90,8 +90,12 @@ func (c *configRuleCache) rulesFor(ctx context.Context, gs *unstructured.Unstruc
 		return configRules{failClosed: true}
 	}
 	templateName, _, _ := unstructured.NestedString(gs.Object, "spec", "templateRef", "name")
+	revision, pinned, err := unstructured.NestedString(gs.Object, "metadata", "annotations", kube.EffectiveTemplateRevisionAnnotation)
+	if err != nil || (pinned && revision == "") {
+		return configRules{failClosed: true}
+	}
 	protectedJSON, protectedPresent := gs.GetAnnotations()[kube.ProtectedConfigKeysAnnotation]
-	key := configRuleKey{template: templateName, namespace: gs.GetNamespace(), name: gs.GetName(), uid: string(gs.GetUID()), revision: gs.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation], protected: protectedJSON, protectedPresent: protectedPresent}
+	key := configRuleKey{template: templateName, namespace: gs.GetNamespace(), name: gs.GetName(), uid: string(gs.GetUID()), revision: revision, protected: protectedJSON, protectedPresent: protectedPresent}
 	c.mu.Lock()
 	cached, ok := c.entries[key]
 	c.mu.Unlock()
