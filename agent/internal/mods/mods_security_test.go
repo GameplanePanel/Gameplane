@@ -403,7 +403,7 @@ func TestExtractEntry_CorruptDataFails(t *testing.T) {
 
 func TestFillStaging_MissingStagingDirFails(t *testing.T) {
 	zr := secReader(t, secZip(t, nil))
-	if err := fillStaging(secRoot(t), "does-not-exist", zr, defaultMaxBytes); err == nil {
+	if err := fillStaging(t.Context(), secRoot(t), "does-not-exist", zr, defaultMaxBytes); err == nil {
 		t.Fatal("missing staging dir: want error")
 	}
 }

@@ -4,10 +4,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
-	"path/filepath"
+	"syscall"
 )
 
 // manifestName is the per-volume install ledger. The leading dot keeps it
@@ -42,15 +43,26 @@ type manifest struct {
 	Mods    map[string]*ModMeta `json:"mods"`
 }
 
-// loadManifest reads the manifest under dir. A missing or corrupt file
-// degrades to an empty manifest — mods then list as unmanaged rather than
-// breaking the endpoint; the next mutation rewrites a clean file.
-func loadManifest(dir string) *manifest {
-	// Validate that dir doesn't escape expected bounds.
-	dirClean := filepath.Clean(dir)
-	manifestPath := filepath.Join(dirClean, manifestName)
-	data, err := os.ReadFile(manifestPath)
-	return decodeManifest(data, err)
+// A missing or corrupt file degrades to unmanaged listings. Never
+// follow a ledger alias, block on a pipe or trust a replaced entry.
+func manifestAt(root *os.Root) *manifest {
+	info, err := root.Lstat(manifestName)
+	if err != nil {
+		return decodeManifest(nil, err)
+	}
+	if !info.Mode().IsRegular() {
+		return decodeManifest(nil, ErrEscapesRoot)
+	}
+	f, err := root.OpenFile(manifestName, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return decodeManifest(nil, err)
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return decodeManifest(nil, ErrEscapesRoot)
+	}
+	return decodeManifest(io.ReadAll(f))
 }
 
 func decodeManifest(data []byte, err error) *manifest {
@@ -73,13 +85,12 @@ func decodeManifest(data []byte, err error) *manifest {
 	return &parsed
 }
 
-// updateManifestInRoot keeps DELETE's metadata on the same directory handle as
-// the removal. Reopening h.dir here would let a concurrent directory replacement
-// redirect this otherwise confined operation. Metadata remains best-effort.
+// Use the same directory handle as the file operation. Metadata is
+// best-effort and a failed ledger write cannot undo an installed mod.
 func (h *handler) updateManifestInRoot(root *os.Root, fn func(map[string]*ModMeta)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	m := decodeManifest(root.ReadFile(manifestName))
+	m := manifestAt(root)
 	fn(m.Mods)
 	for name := range m.Mods {
 		if _, err := root.Lstat(name); errors.Is(err, fs.ErrNotExist) {
@@ -101,7 +112,12 @@ func (m *manifest) saveInRoot(root *os.Root) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Remove(tmpName) }()
+	info, err := tmp.Stat()
+	if err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	defer discardEntry(root, tmpName, info)
 	_, writeErr := tmp.Write(data)
 	closeErr := tmp.Close()
 	if writeErr != nil {
@@ -110,49 +126,8 @@ func (m *manifest) saveInRoot(root *os.Root) error {
 	if closeErr != nil {
 		return closeErr
 	}
+	if !sameEntry(root, tmpName, info) {
+		return ErrEscapesRoot
+	}
 	return root.Rename(tmpName, manifestName)
-}
-
-// save writes the manifest atomically (dot-prefixed temp + rename, the same
-// pattern as downloads) so a crash never leaves a torn file behind.
-func (m *manifest) save(dir string) error {
-	data, err := json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".manifest-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	_, writeErr := tmp.Write(data)
-	closeErr := tmp.Close()
-	if writeErr != nil || closeErr != nil {
-		_ = os.Remove(tmpName)
-		if writeErr != nil {
-			return writeErr
-		}
-		return closeErr
-	}
-	return os.Rename(tmpName, filepath.Join(dir, manifestName))
-}
-
-// updateManifest applies fn to the entry map under lock and persists the
-// result, pruning entries whose backing files are gone (self-healing after
-// out-of-band deletes or a crash between a rename and the manifest write).
-// Failures are logged, not returned: metadata is best-effort and must never
-// fail a file operation that already succeeded.
-func (h *handler) updateManifest(fn func(map[string]*ModMeta)) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	m := loadManifest(h.dir)
-	fn(m.Mods)
-	for name := range m.Mods {
-		if _, err := os.Stat(filepath.Join(h.dir, name)); errors.Is(err, fs.ErrNotExist) {
-			delete(m.Mods, name)
-		}
-	}
-	if err := m.save(h.dir); err != nil {
-		slog.Warn("mod manifest write", "err", err)
-	}
 }

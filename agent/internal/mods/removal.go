@@ -1,16 +1,21 @@
 package mods
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
-// openModsRoot anchors removal to the configured data volume. Open each mods
-// directory component without accepting symlink aliases, then retain its handle
-// so a later rename cannot redirect removal or its manifest update.
 func (h *handler) openModsRoot() (*os.Root, error) {
+	return h.modsRoot(false)
+}
+
+// Walk each component from the trusted data-volume handle. Both the
+// publication and its manifest must stay in this same directory even
+// if the game moves the directory while a download is running.
+func (h *handler) modsRoot(create bool) (*os.Root, error) {
 	rel, err := filepath.Rel(h.dataRoot, h.dir)
 	if err != nil || !filepath.IsLocal(rel) {
 		return nil, ErrEscapesRoot
@@ -24,6 +29,12 @@ func (h *handler) openModsRoot() (*os.Root, error) {
 	}
 	for _, component := range strings.Split(rel, string(os.PathSeparator)) {
 		next, err := openModDirectory(root, component)
+		if create && errors.Is(err, os.ErrNotExist) {
+			err = root.Mkdir(component, moduleDirMode)
+			if err == nil || errors.Is(err, os.ErrExist) {
+				next, err = openModDirectory(root, component)
+			}
+		}
 		_ = root.Close()
 		if err != nil {
 			return nil, err
@@ -67,6 +78,9 @@ func removeModEntry(root *os.Root, name string, recursive bool) error {
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		return ErrEscapesRoot
+	}
+	if recursive != info.IsDir() || !recursive && !info.Mode().IsRegular() {
+		return errors.New("not an installed mod entry")
 	}
 	if recursive {
 		return root.RemoveAll(name)
