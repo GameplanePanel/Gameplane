@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -129,6 +130,66 @@ func TestSFTPLoginUnit_AuditFailureRefusesAndRevokes(t *testing.T) {
 	rr = env.login(t, h, map[string]any{"username": name, "password": "wrong"})
 	if rr.Code != http.StatusUnauthorized || sftpProblemID(t, rr) != "server.sftp.login_failed" {
 		t.Fatalf("unaudited failure: status %d body %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestSFTPLoginCanceledDuringAuditRevokesOnlyNewSession(t *testing.T) {
+	env := newSFTPLoginEnv(t)
+	name, uid := env.seedUser(t, "x")
+	pw, err := env.sessions.GenerateAndStoreSFTPPassword(t.Context(), uid, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior := env.serverToken(t, uid)
+
+	// Hold the audit pool's only connection. WaitCount tells us the request
+	// has issued its token and is actually trying to persist the success row.
+	logs := newTestStore(t)
+	env.aud = audit.New(logs)
+	conn, err := logs.DB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	before := logs.DB.Stats().WaitCount
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				if logs.DB.Stats().WaitCount > before {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	router := sftpLoginRouter(env)
+	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		router.ServeHTTP(w, req.WithContext(ctx))
+	})
+	rr := env.login(t, h, map[string]any{"username": name, "password": pw})
+	if ctx.Err() == nil || logs.DB.Stats().WaitCount == before {
+		t.Fatal("request was not canceled while waiting for audit")
+	}
+	<-done
+	if rr.Code != http.StatusServiceUnavailable || strings.Contains(rr.Body.String(), auth.SFTPSessionTokenPrefix) {
+		t.Fatalf("canceled audit released a token or wrong status: %d", rr.Code)
+	}
+	var total, revoked int
+	if err := env.store.DB.QueryRowContext(t.Context(), `SELECT COUNT(*), COUNT(revoked_at)
+		FROM sftp_sessions WHERE user_id = ?`, uid).Scan(&total, &revoked); err != nil || total != 2 || revoked != 1 {
+		t.Fatalf("sessions=%d revoked=%d err=%v", total, revoked, err)
+	}
+	if _, _, err := env.sessions.LookupSFTPSessionToken(t.Context(), prior); err != nil {
+		t.Fatalf("unrelated session revoked: %v", err)
 	}
 }
 

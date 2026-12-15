@@ -183,9 +183,12 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 		auditTarget = fmt.Sprintf("%s/%s/%s", caller.Cluster, target.Namespace, target.Server)
 	}
 	if err := h.aud.WriteSyncAs(ctx, user.Username, http.MethodPost, req.URL.Path, auditTarget, "", http.StatusOK); err != nil {
-		// Without a success row the session must not work: revoke it before refusing.
-		if rerr := h.sessions.RevokeSFTPSessionToken(ctx, token); rerr != nil {
-			slog.Error("sftp login: revoke unaudited session", "err", rerr)
+		// Cancellation can itself be the audit failure. Give cleanup its own
+		// bounded lifetime and revoke only this login's token.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if rerr := h.sessions.RevokeSFTPSessionToken(cleanup, token); rerr != nil {
+			slog.Error("sftp login: could not revoke unaudited session")
 		}
 		httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
 		return
