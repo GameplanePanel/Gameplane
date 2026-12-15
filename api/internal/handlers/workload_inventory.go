@@ -44,9 +44,9 @@ func (h *userHandler) scopeRoleOptions(w http.ResponseWriter, req *http.Request)
 		workloadError(w, req, err)
 		return
 	}
-	tx, err := h.db.BeginUserManagement(ctx)
+	tx, err := h.db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
 	if err != nil {
-		workloadError(w, req, err)
+		workloadError(w, req, fmt.Errorf("begin scope role options: %w", err))
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
@@ -65,7 +65,7 @@ func (h *userHandler) scopeRoleOptions(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		workloadError(w, req, err)
+		workloadError(w, req, fmt.Errorf("finish scope role options: %w", err))
 		return
 	}
 	options.Selections = map[string][]fleetTargetOption{}
@@ -136,23 +136,23 @@ func transferableOptions(ctx context.Context, tx *sql.Tx, actor scopeActor, id s
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT id,name,template_identity,revision FROM server_access_roles WHERE retired=0 AND target_server_uid='' ORDER BY name,id")
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("read shared server roles: %w", err)
 	}
 	var candidates []scopeRoleOption
 	for rows.Next() {
 		var role scopeRoleOption
 		if err := rows.Scan(&role.ID, &role.Name, &role.Template, &role.Revision); err != nil {
 			_ = rows.Close()
-			return out, err
+			return out, fmt.Errorf("scan shared server role: %w", err)
 		}
 		candidates = append(candidates, role)
 	}
 	err = rows.Err()
 	if closeErr := rows.Close(); closeErr != nil {
-		return out, closeErr
+		return out, fmt.Errorf("close shared server roles: %w", closeErr)
 	}
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("iterate shared server roles: %w", err)
 	}
 	for _, role := range candidates {
 		full, err := readInheritedRole(ctx, tx, role.ID)
@@ -234,7 +234,7 @@ func (h *userHandler) scopeBindings(w http.ResponseWriter, req *http.Request) {
 	}
 	tx, err := h.db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
 	if err != nil {
-		workloadError(w, req, err)
+		workloadError(w, req, fmt.Errorf("begin scope bindings list: %w", err))
 		return
 	}
 	defer func() { _ = tx.Rollback() }()

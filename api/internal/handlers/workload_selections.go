@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 
@@ -19,18 +20,21 @@ import (
 func readTargetSelections(ctx context.Context, q db.Reader, role string) (map[string][]string, error) {
 	rows, err := q.QueryContext(ctx, "SELECT permission,target_uid FROM workload_permission_targets WHERE role_name=? ORDER BY permission,target_uid", role)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read role target selections: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := map[string][]string{}
 	for rows.Next() {
 		var key, uid string
 		if err := rows.Scan(&key, &uid); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan role target selection: %w", err)
 		}
 		out[key] = append(out[key], uid)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate role target selections: %w", err)
+	}
+	return out, nil
 }
 
 func validateWorkloadSelections(role workloadRole) error {

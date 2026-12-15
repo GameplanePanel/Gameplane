@@ -161,18 +161,27 @@ func currentScopeActor(ctx context.Context, tx *sql.Tx, id int64, verified map[s
 	if err != nil {
 		return scopeActor{}, err
 	}
-	auth.AddWorkloadPerms(perms, grants, verified, rbac.WorkloadPermissionAllowed)
+	// Keep workload UIDs alongside their rights. Flattening them into the
+	// primary map by name could apply a verified grant to a replacement
+	// discovered by another lookup in the same request.
 	return scopeActor{user: &auth.User{ID: id, Perms: perms}, grants: grants, verified: verified, templates: &access.ScopeTemplates{}}, nil
 }
 
 func (a scopeActor) can(target scope.WorkloadIdentity, key string) bool {
-	return a.user.Can(key, true, target.Cluster, target.Namespace)
+	if a.user.Can(key, true, target.Cluster, target.Namespace) {
+		return true
+	}
+	for _, grant := range a.grants {
+		if a.verified[grant.Scope] && grant.Scope.Covers(target) && rbac.WorkloadPermissionAllowed(key, grant.Scope.Namespace != "*") && slices.Contains(grant.Permissions, key) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a scopeActor) mayBind(target scope.WorkloadIdentity, verb string) bool {
-	bindView := a.can(target, "bindings:read") || a.user.Can("users:read", false, "", "")
-	roleView := a.can(target, "scopeRoles:read") || a.user.Can("roles:read", false, "", "")
-	return bindView && roleView && (a.can(target, verb) || a.user.Can("users:manage", false, "", ""))
+	return a.can(target, "bindings:read") && a.can(target, "scopeRoles:read") &&
+		(a.can(target, verb) || a.user.Can("users:manage", false, "", ""))
 }
 
 // An indirect change through a live role must observe the same protected

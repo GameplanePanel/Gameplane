@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -123,24 +122,33 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 	}
 	var body scopeRoleRequest
 	if req.Method != http.MethodDelete {
-		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-			httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
+		if !decodeAccessRequest(w, req, &body) {
 			return
 		}
 	} else {
 		body.Preview = req.URL.Query().Get("preview")
 	}
 	if !previewOnly {
+		var operation string
 		switch req.Method {
 		case http.MethodPost:
-			body.Operation = "create"
+			operation = "create"
 		case http.MethodPut:
-			body.Operation = "edit"
+			operation = "edit"
 		case http.MethodDelete:
-			body.Operation = "delete"
+			operation = "delete"
 		}
+		if body.Operation != "" && body.Operation != operation {
+			httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
+			return
+		}
+		body.Operation = operation
 	}
 	if name := chi.URLParam(req, "role"); name != "" {
+		if body.Name != "" && body.Name != name {
+			httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
+			return
+		}
 		body.Name = name
 	}
 	if !identifierRE.MatchString(body.Name) || !slices.Contains([]string{"create", "edit", "delete"}, body.Operation) {

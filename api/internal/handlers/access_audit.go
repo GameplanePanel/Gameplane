@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -19,7 +20,7 @@ func commitPolicyChange(r *http.Request, tx *sql.Tx, auditor *audit.Auditor, act
 	name := actor.Username
 	if name == "" {
 		if err := tx.QueryRowContext(r.Context(), "SELECT username FROM users WHERE id=?", actor.ID).Scan(&name); err != nil {
-			return err
+			return fmt.Errorf("read policy actor: %w", err)
 		}
 	}
 	details["actorId"] = actor.ID
@@ -27,7 +28,7 @@ func commitPolicyChange(r *http.Request, tx *sql.Tx, auditor *audit.Auditor, act
 	details["operationId"] = id
 	raw, err := json.Marshal(details)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode policy audit details: %w", err)
 	}
 	return auditor.CommitChange(r.Context(), tx, audit.Event{Actor: name, Method: r.Method, Path: r.URL.Path,
 		Target: target, Status: status, Reason: string(raw)})
@@ -47,7 +48,7 @@ type primaryAssignment struct {
 func readPrimaryAssignment(ctx context.Context, q db.Reader, id int64) (*primaryAssignment, error) {
 	var a primaryAssignment
 	if err := q.QueryRowContext(ctx, "SELECT role,role_source FROM users WHERE id=?", id).Scan(&a.Role, &a.Source); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read primary assignment: %w", err)
 	}
 	var err error
 	a.Permissions, err = auth.LoadPrimaryPerms(ctx, q, id)
@@ -71,19 +72,19 @@ func (h *roleHandler) commitPanelRole(r *http.Request, tx *sql.Tx, actor *auth.U
 	rows, err := tx.QueryContext(r.Context(), `SELECT user_id,binding_kind,cluster,namespace,registration_uid,namespace_uid
 		FROM user_role_bindings WHERE role_name=? AND binding_kind IN ('primary','workload') ORDER BY user_id,cluster,namespace`, name)
 	if err != nil {
-		return err
+		return fmt.Errorf("read panel role assignees: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	refs := []assignment{}
 	for rows.Next() {
 		var ref assignment
 		if err := rows.Scan(&ref.Subject, &ref.Kind, &ref.Scope.Cluster, &ref.Scope.Namespace, &ref.Scope.RegistrationUID, &ref.Scope.NamespaceUID); err != nil {
-			return err
+			return fmt.Errorf("scan panel role assignee: %w", err)
 		}
 		refs = append(refs, ref)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return fmt.Errorf("iterate panel role assignees: %w", err)
 	}
 	return commitPolicyChange(r, tx, h.auditor, actor, name, status, operation, rand.Text(),
 		map[string]any{"roleId": name, "before": before, "after": after, "assignments": refs})

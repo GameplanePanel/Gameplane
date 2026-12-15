@@ -24,6 +24,9 @@ func resolveReviewedScope(ctx context.Context, resolver scope.WorkloadResolver, 
 	if errors.As(err, &network) || errors.Is(err, context.DeadlineExceeded) || apierrors.IsServiceUnavailable(err) || apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) {
 		return scope.WorkloadIdentity{}, errWorkloadUnreachable
 	}
+	if err == nil && (!id.Verified() || id.Cluster != cluster || id.Namespace != namespace) {
+		return scope.WorkloadIdentity{}, errScopeChanged
+	}
 	return id, err
 }
 

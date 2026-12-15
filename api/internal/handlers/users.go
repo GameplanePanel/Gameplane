@@ -128,7 +128,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 		FROM users u
 		ORDER BY u.id`)
 	if err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("read account list: %w", err))
 		return
 	}
 	defer func() { _ = rows.Close() }()
@@ -136,18 +136,18 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 	for rows.Next() {
 		var u userDTO
 		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider); err != nil {
-			httperr.Write(w, req, err)
+			httperr.Write(w, req, fmt.Errorf("scan account list row: %w", err))
 			return
 		}
 		u.CreatedAt = db.NormalizeTimestamp(u.CreatedAt)
 		out = append(out, u)
 	}
 	if err := rows.Err(); err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("iterate account list: %w", err))
 		return
 	}
 	if err := rows.Close(); err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("close account list: %w", err))
 		return
 	}
 	options, err := accountEnrollmentHints(req.Context(), h.db, h.db.DB, actor, 0)
@@ -931,7 +931,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?`,
 			*body.DisplayName, db.NowTimestamp(), id); err != nil {
-			httperr.Write(w, req, err)
+			httperr.Write(w, req, fmt.Errorf("update account display name: %w", err))
 			return
 		}
 	}
@@ -939,7 +939,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE users SET email = ?, updated_at = ? WHERE id = ?`,
 			*body.Email, db.NowTimestamp(), id); err != nil {
-			httperr.Write(w, req, err)
+			httperr.Write(w, req, fmt.Errorf("update account email: %w", err))
 			return
 		}
 	}
@@ -954,10 +954,14 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 			`UPDATE users SET role = ?, updated_at = ? WHERE id = ?`,
 			*body.Role, db.NowTimestamp(), id)
 		if err != nil {
-			httperr.Write(w, req, err)
+			httperr.Write(w, req, fmt.Errorf("update account role: %w", err))
 			return
 		}
-		n, _ := res.RowsAffected()
+		n, err := res.RowsAffected()
+		if err != nil {
+			httperr.Write(w, req, fmt.Errorf("count updated account roles: %w", err))
+			return
+		}
 		if n == 0 {
 			http.Error(w, "user not found", http.StatusNotFound)
 			return
@@ -1076,7 +1080,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("read password reset eligibility: %w", err))
 		return
 	}
 	if local == 0 {
@@ -1087,10 +1091,14 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		`UPDATE users SET pw_hash = ?, session_epoch = session_epoch + 1, updated_at = ? WHERE id = ?`,
 		hash, db.NowTimestamp(), id)
 	if err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("reset account password: %w", err))
 		return
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		httperr.Write(w, req, fmt.Errorf("count reset passwords: %w", err))
+		return
+	}
 	if n == 0 {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
@@ -1100,7 +1108,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("commit account password reset: %w", err))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1112,7 +1120,10 @@ func userExists(ctx context.Context, q db.Reader, id int64) (bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, fmt.Errorf("check account existence: %w", err)
+	}
+	return true, nil
 }
 
 // hasSSOLink reports whether the user signs in through an SSO provider,
@@ -1136,10 +1147,11 @@ func (h *userHandler) fetchByID(ctx context.Context, id int64) (userDTO, error) 
 		       END
 		FROM users u WHERE u.id = ?`, id,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider)
-	if err == nil {
-		u.CreatedAt = db.NormalizeTimestamp(u.CreatedAt)
+	if err != nil {
+		return u, fmt.Errorf("read account by ID: %w", err)
 	}
-	return u, err
+	u.CreatedAt = db.NormalizeTimestamp(u.CreatedAt)
+	return u, nil
 }
 
 func nullable(s string) any {

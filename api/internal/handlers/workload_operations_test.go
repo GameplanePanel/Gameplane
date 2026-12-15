@@ -22,19 +22,34 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	kubefake "k8s.io/client-go/kubernetes/fake"
 )
 
 func TestApprovedModuleInstallAndIndependentSourceRights(t *testing.T) {
 	src := newSource("games", []any{map[string]any{"name": "reviewed", "latestVersion": "2", "versions": []any{"1", "2"}}})
 	src.SetUID("source-generation")
-	k := fakeKubeClient(src, newModule("private-install", map[string]any{"name": "hidden-install"}))
-	reg := clusterTestRegistry(k)
-	rt := &access.Runtime{Registry: reg}
-	u := &auth.User{ID: 17, Perms: map[string]map[string]map[string]struct{}{"local": {"*": {"modules:install": {}, "modules:installed:read": {}, "modules:catalog:read": {}}}}}
-	router := rbac.MiddlewareWithServerAccess(rt, nil)(mountModulesRouter(k))
+	store, reg := newTestStore(t), bindingTestRegistry()
+	k, _ := reg.Get(scope.DefaultCluster)
+	if _, err := k.Dynamic.Resource(kube.GVRModuleSource).Create(t.Context(), src, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Dynamic.Resource(kube.GVRModule).Create(t.Context(), newModule("private-install", map[string]any{"name": "hidden-install"}), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	seedRole(t, store, "installer", "modules:install", "modules:installed:read", "modules:catalog:read")
+	account := seedUser(t, store, "installer", "installer", "installer-fixture-password")
+	pgBind(t, store, account, "installer")
+	sessions := auth.NewSessionStore(store)
+	rt := &access.Runtime{Registry: reg, Store: store}
+	router := chi.NewRouter()
+	router.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountModulesWithRegistry(router, reg, "gameplane-system")
 	call := func(method, path string, body any) *httptest.ResponseRecorder {
-		raw, _ := json.Marshal(body)
+		t.Helper()
+		u := loadedBindingUser(t, sessions, account)
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
 		ctx := auth.WithUser(t.Context(), u)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw)))
@@ -57,7 +72,9 @@ func TestApprovedModuleInstallAndIndependentSourceRights(t *testing.T) {
 			t.Errorf("adjacent module or source mutation %s: %d %s", q.path, rr.Code, rr.Body)
 		}
 	}
-	delete(u.Perms["local"]["*"], "modules:installed:read")
+	if _, err := store.DB.ExecContext(t.Context(), "DELETE FROM role_permissions WHERE role_name='installer' AND permission='modules:installed:read'"); err != nil {
+		t.Fatal(err)
+	}
 	if rr := call(http.MethodGet, "/modules/catalog", nil); rr.Code != 200 || bytes.Contains(rr.Body.Bytes(), []byte("hidden-install")) || !bytes.Contains(rr.Body.Bytes(), []byte("reviewed")) {
 		t.Fatalf("catalog-only projection: %d %s", rr.Code, rr.Body)
 	}
@@ -85,7 +102,8 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 	role := "provisioner"
 	body := map[string]any{"permissions": []string{"servers:create", "templates:use"}, "selections": map[string][]string{"templates:use": {"approved-uid"}}}
 	commitScopeRole(t, router, "create", role, query, body)
-	user := seedUser(t, store, "provisioner", "", "")
+	user := seedUser(t, store, "provisioner", assignedServersOnly, "provisioner-fixture-password")
+	pgBind(t, store, user, assignedServersOnly)
 	path := "/users/" + strconv.FormatInt(user, 10) + "/bindings"
 	if r := remoteBindingRequest(t, router, http.MethodPost, path, addBindingReq{RoleName: role, Namespace: ns, Cluster: "remote"}); r.Code != 201 {
 		t.Fatalf("binding %d %s", r.Code, r.Body)
@@ -138,8 +156,7 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 	if err := permitProvision(req, k, ns, fromSnapshot); !errors.Is(err, errScopeDenied) {
 		t.Fatalf("provision-only role could set a snapshot source: %v", err)
 	}
-	full := testAdminUser()
-	full.Perms["remote"] = full.Perms[scope.DefaultCluster]
+	full := loadedBindingUser(t, sessions, admin)
 	if err := permitProvision(req.WithContext(auth.WithUser(ctx, full)), k, ns, fromSnapshot); err != nil {
 		t.Fatalf("full writer must reach snapshot provenance validation: %v", err)
 	}
@@ -204,13 +221,36 @@ func TestDestinationCreateAndCredentialRotationAreIndependent(t *testing.T) {
 	ssh.Data = map[string][]byte{
 		"repo": []byte("sftp:backup@nas:/archive"), destinationSSHKeyKey: []byte("existing-key"), destinationKnownHostsKey: []byte("existing-host"),
 	}
-	k := fakeKubeClient()
-	k.Typed = kubefake.NewClientset(s, public, cloud, ssh)
-	reg := clusterTestRegistry(k)
-	router := rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg}, nil)(mountDestRouter(k))
+	store, reg := newTestStore(t), bindingTestRegistry()
+	k, _ := reg.Get(scope.DefaultCluster)
+	for _, secret := range []*corev1.Secret{s, public, cloud, ssh} {
+		if secret.UID == "" {
+			secret.UID = types.UID("identity-" + secret.Name)
+		}
+		secret.ResourceVersion = "1"
+		if _, err := k.Typed.CoreV1().Secrets(ns).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := chi.NewRouter()
+	router.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil))
+	MountDestinations(router, reg)
+	sessions := auth.NewSessionStore(store)
+	accounts := map[string]int64{}
+	for i, verb := range []string{"destinations:create", "destinations:edit", "destinations:replaceCredential"} {
+		role := "destination-duty-" + strconv.Itoa(i)
+		seedRole(t, store, role, "destinations:read", verb)
+		account := seedUser(t, store, role, role, "destination-fixture-password")
+		pgBind(t, store, account, role)
+		accounts[verb] = account
+	}
 	send := func(verb string, body destinationCreate) *httptest.ResponseRecorder {
-		u := &auth.User{ID: 12, Perms: map[string]map[string]map[string]struct{}{"local": {ns: {"destinations:read": {}, verb: {}}}}}
-		raw, _ := json.Marshal(body)
+		t.Helper()
+		u := loadedBindingUser(t, sessions, accounts[verb])
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
 		req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), u), http.MethodPost, "/backup-destinations", bytes.NewReader(raw))
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, req)
@@ -276,6 +316,7 @@ func TestDestinationUsePinsLiveSecretWithinNamespace(t *testing.T) {
 	for _, name := range []string{"default-repo", "selected-repo", "other-repo"} {
 		obj := newDestSecret(ns, name)
 		obj.UID = types.UID("identity-" + name)
+		obj.ResourceVersion = "1"
 		if _, err := choices.Create(t.Context(), obj, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -328,6 +369,7 @@ func TestDestinationUsePinsLiveSecretWithinNamespace(t *testing.T) {
 	}
 	replace := newDestSecret(ns, "selected-repo")
 	replace.UID = "replacement"
+	replace.ResourceVersion = "1"
 	if _, err := choices.Create(ctx, replace, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +408,7 @@ func TestScopeAuditFiltersBeforeTotalAndPage(t *testing.T) {
 		Total int
 		Items []scopedAuditEvent
 	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &page); err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].Subject != "match" {
+	if err := json.Unmarshal(rr.Body.Bytes(), &page); err != nil || rr.Code != http.StatusOK || page.Total != 1 || len(page.Items) != 1 || page.Items[0].Subject != "match" {
 		t.Fatalf("scope audit %d %s", rr.Code, rr.Body)
 	}
 }

@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +13,36 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func TestAccessPolicyReadErrorsRetainOperationAndCause(t *testing.T) {
+	store := newTestStore(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	check := func(err, cause error, operation string) {
+		t.Helper()
+		if !errors.Is(err, cause) || !strings.Contains(err.Error(), operation) {
+			t.Errorf("expected %q with wrapped cause %v, got %v", operation, cause, err)
+		}
+	}
+	_, err := readTargetSelections(ctx, store.DB, "viewer")
+	check(err, context.Canceled, "target selections")
+	_, err = readPrimaryAssignment(ctx, store.DB, 1)
+	check(err, context.Canceled, "primary assignment")
+	_, err = userExists(ctx, store.DB, 1)
+	check(err, context.Canceled, "account existence")
+	_, err = readScopeBindings(ctx, store.DB, scope.WorkloadIdentity{}, 1)
+	check(err, context.Canceled, "workload bindings")
+	tx, err := store.BeginUserManagement(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	check(deleteUnusedLocalRole(t.Context(), tx, "expired"), sql.ErrTxDone, "local server role")
+	_, err = readPrimaryAssignment(t.Context(), store.DB, 9999)
+	check(err, sql.ErrNoRows, "primary assignment")
+}
 
 func TestPolicyAuditFailureRollsBackScopeChange(t *testing.T) {
 	store := newTestStore(t)

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
@@ -53,12 +54,51 @@ func (h *userHandler) listBindings(w http.ResponseWriter, req *http.Request) {
 		workloadError(w, req, errScopeDenied)
 		return
 	}
-	rows, err := h.db.DB.QueryContext(req.Context(), `SELECT b.role_name,b.namespace,b.cluster,b.binding_kind,b.registration_uid,b.namespace_uid
+	ctx := req.Context()
+	var live map[scope.WorkloadIdentity]scope.WorkloadIdentity
+	var verified map[scope.WorkloadIdentity]bool
+	if !u.Can("users:read", false, "", "") {
+		verified, err = h.verifyCaller(ctx, u.ID)
+		if err != nil {
+			workloadError(w, req, err)
+			return
+		}
+		candidates, err := readScopeBindings(ctx, h.db.DB, scope.WorkloadIdentity{}, subject)
+		if err != nil {
+			workloadError(w, req, err)
+			return
+		}
+		visible := candidates[:0]
+		for _, row := range candidates {
+			if u.Can("bindings:read", true, row.Cluster, row.Namespace) {
+				visible = append(visible, row)
+			}
+		}
+		resolver, _ := h.clusters.(scope.WorkloadResolver)
+		live = bindingTargets(ctx, resolver, visible)
+	}
+	tx, err := h.db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
+	if err != nil {
+		workloadError(w, req, fmt.Errorf("begin account bindings read: %w", err))
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	actor, err := currentScopeActor(ctx, tx, u.ID, verified)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	historical := u.Can("users:read", false, "", "") && actor.user.Can("users:read", false, "", "")
+	if !historical && !actor.hasBindingView() {
+		workloadError(w, req, errScopeDenied)
+		return
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT b.role_name,b.namespace,b.cluster,b.binding_kind,b.registration_uid,b.namespace_uid
 		FROM user_role_bindings b JOIN users u ON u.id=b.user_id
 		WHERE b.user_id=? AND (b.binding_kind='workload' OR (b.binding_kind='primary' AND b.role_name=u.role AND b.cluster='local' AND b.namespace='*'))
 		ORDER BY b.cluster,b.namespace,b.binding_kind,b.role_name`, subject)
 	if err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("list account bindings: %w", err))
 		return
 	}
 	defer func() { _ = rows.Close() }()
@@ -66,39 +106,31 @@ func (h *userHandler) listBindings(w http.ResponseWriter, req *http.Request) {
 	for rows.Next() {
 		var b bindingDTO
 		if err := rows.Scan(&b.RoleName, &b.Namespace, &b.Cluster, &b.Kind, &b.RegistrationUID, &b.NamespaceUID); err != nil {
-			httperr.Write(w, req, err)
+			httperr.Write(w, req, fmt.Errorf("scan account binding: %w", err))
 			return
 		}
-		if u.Can("users:read", false, "", "") || (b.Kind == "workload" && u.Can("bindings:read", true, b.Cluster, b.Namespace)) {
+		id := b.identity()
+		if historical || b.Kind == "workload" && id.Verified() && live[id] == id && actor.can(id, "bindings:read") {
 			out = append(out, b)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("iterate account bindings: %w", err))
 		return
-	}
-	// Done with the SQL cursor before consulting standalone registrations,
-	// which may need the same SQLite connection.
-	if err := rows.Close(); err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	if !u.Can("users:read", false, "", "") {
-		resolver, _ := h.clusters.(scope.WorkloadResolver)
-		candidates := make([]auth.WorkloadGrants, 0, len(out))
-		for _, b := range out {
-			candidates = append(candidates, auth.WorkloadGrants{Scope: b.identity()})
-		}
-		live := auth.VerifiedScopes(req.Context(), resolver, candidates)
-		filtered := out[:0]
-		for _, b := range out {
-			if live[b.identity()] {
-				filtered = append(filtered, b)
-			}
-		}
-		out = filtered
 	}
 	writeJSON(w, out)
+}
+
+func (a scopeActor) hasBindingView() bool {
+	if a.user.Can("bindings:read", true, scope.DefaultCluster, "*") {
+		return true
+	}
+	for _, g := range a.grants {
+		if a.verified[g.Scope] && slices.Contains(g.Permissions, "bindings:read") {
+			return true
+		}
+	}
+	return false
 }
 
 func (b bindingDTO) identity() scope.WorkloadIdentity {
@@ -125,8 +157,7 @@ func (h *userHandler) bindingRequest(w http.ResponseWriter, req *http.Request, p
 	if req.Method == http.MethodDelete {
 		body = addBindingReq{RoleName: chi.URLParam(req, "role"), Cluster: req.URL.Query().Get("cluster"),
 			Namespace: chi.URLParam(req, "namespace"), Kind: req.URL.Query().Get("kind"), Operation: "revoke", Preview: req.URL.Query().Get("preview")}
-	} else if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
+	} else if !decodeAccessRequest(w, req, &body) {
 		return
 	}
 	if body.Cluster == "" {
@@ -300,7 +331,7 @@ func (h *userHandler) prepareBinding(ctx context.Context, tx *sql.Tx, a scopeAct
 			if id.Cluster == scope.DefaultCluster && id.Namespace == "*" && remove != "" {
 				var primary int
 				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_role_bindings WHERE user_id=? AND role_name=? AND binding_kind='primary'`, subject, remove).Scan(&primary); err != nil {
-					return c, err
+					return c, fmt.Errorf("check primary binding: %w", err)
 				}
 				if primary != 0 {
 					return c, errPrimaryBinding
@@ -374,7 +405,11 @@ func (c bindingChange) apply(ctx context.Context, tx *sql.Tx) error {
 		if err != nil {
 			return fmt.Errorf("revoke workload binding: %w", err)
 		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("count revoked workload bindings: %w", err)
+		}
+		if n != 1 {
 			return errScopeChanged
 		}
 	}

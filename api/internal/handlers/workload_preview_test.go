@@ -274,6 +274,30 @@ func scopePreviewCases(t *testing.T, store *db.Store) {
 			t.Fatalf("sole template match: %+v", c)
 		}
 	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", person); err != nil {
+		t.Fatal(err)
+	}
+	clear := map[string]any{"operation": "edit", "name": "match-staff", "serverRoleIds": []string{}}
+	opt := rawBindingRequest(t, router, "POST", "/scope-roles/preview"+query, clear)
+	var paused scopeRoleChange
+	if opt.Code != http.StatusOK || json.Unmarshal(opt.Body.Bytes(), &paused) != nil || len(paused.Targets) != 2 {
+		t.Fatalf("suspended template-only assignment missing from role edit: %d %s", opt.Code, opt.Body)
+	}
+	for _, target := range paused.Targets {
+		if !target.Suspended || target.PendingSetup {
+			t.Fatal("wrong dormant assignee state", target)
+		}
+	}
+	checkView("cs2-a", access.Denied, paused.Targets)
+	checkView("cs2-c", access.Denied, paused.Targets)
+	checkCount(paused.Counts.LosingVisibility, 0)
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=0 WHERE id=?", person); err != nil {
+		t.Fatal(err)
+	}
+	clear["preview"] = paused.Preview
+	if res := rawBindingRequest(t, router, "PUT", "/scope-roles/match-staff"+query, clear); res.Code != http.StatusConflict {
+		t.Fatalf("reactivated assignment allowed stale role edit: %d %s", res.Code, res.Body)
+	}
 	cleared := commitScopeRole(t, router, "edit", "match-staff", query, map[string]any{"serverRoleIds": []string{}})
 	if !cleared.Future || cleared.Assignments != 1 {
 		t.Fatal("clearing optional roles changed the stored assignment")
