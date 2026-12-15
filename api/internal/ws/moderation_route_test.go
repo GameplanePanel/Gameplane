@@ -41,7 +41,9 @@ func TestPlayerRoutesRequireFreshRosterAndRecheckBeforeDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	k := newActionsFakeClient(t, map[string]any{"rcon": map[string]any{"protocol": "source"}, "capabilities": map[string]any{"players": map[string]any{"kick": "kick {{.Name}}"}}})
+	k := newActionsFakeClient(t, map[string]any{"rcon": map[string]any{"protocol": "source"}, "capabilities": map[string]any{"players": map[string]any{
+		"kick": "kick {{.Name}}", "ban": "ban {{.Name}}", "banList": map[string]any{"command": "banlist"},
+	}}})
 	gs, err := k.GetServer(ctx, ns, "alpha")
 	if err != nil {
 		t.Fatal(err)
@@ -55,11 +57,14 @@ func TestPlayerRoutesRequireFreshRosterAndRecheckBeforeDispatch(t *testing.T) {
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, UID: "ns"}})
 	reg := kube.NewRegistry("local")
 	reg.Set("local", k)
-	var old, block atomic.Bool
+	var old, block, withdraw atomic.Bool
 	var kicks, reads atomic.Int32
 	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/targets/gs-uid/scoped/players":
+			if r.URL.Query().Has("projection") {
+				t.Error("downstream received the panel projection selector")
+			}
 			if old.Load() {
 				http.NotFound(w, r)
 				return
@@ -67,6 +72,11 @@ func TestPlayerRoutesRequireFreshRosterAndRecheckBeforeDispatch(t *testing.T) {
 			if block.Swap(false) {
 				if _, err := store.DB.ExecContext(r.Context(), `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
                     VALUES('kick',42,'local','registration',?,'ns','alpha','gs-uid','players.kick','[]')`, ns); err != nil {
+					t.Error(err)
+				}
+			}
+			if withdraw.Swap(false) {
+				if _, err := store.DB.ExecContext(r.Context(), `UPDATE server_access_memberships SET grants='[{"action":"server.view"}]' WHERE user_id=42`); err != nil {
 					t.Error(err)
 				}
 			}
@@ -131,4 +141,26 @@ func TestPlayerRoutesRequireFreshRosterAndRecheckBeforeDispatch(t *testing.T) {
 	if kicks.Load() != 1 {
 		t.Fatalf("dispatched %d kicks", kicks.Load())
 	}
+	const projection = "?projection=capabilities"
+	call("GET", projection, "", 403)
+	if _, err := store.DB.ExecContext(ctx, `UPDATE server_access_memberships SET grants='[{"action":"server.view"},{"action":"players.bans"},{"action":"players.ban"}]' WHERE user_id=42`); err != nil {
+		t.Fatal(err)
+	}
+	call("GET", "", "", 403)
+	call("GET", projection+"&projection=other", "", 400)
+	for _, legacy := range []bool{true, false} {
+		old.Store(legacy)
+		want := `{"capabilities":{"ban":true}}`
+		if legacy {
+			want = `{"capabilities":{}}`
+		}
+		if got := strings.TrimSpace(call("GET", projection, "", 200)); got != want {
+			t.Fatalf("legacy=%v capabilities-only projection %s", legacy, got)
+		}
+	}
+	if reads.Load() != 1 {
+		t.Fatal("capabilities probe retried through cached roster")
+	}
+	withdraw.Store(true)
+	call("GET", projection, "", 403)
 }

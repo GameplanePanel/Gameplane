@@ -111,9 +111,12 @@ func projectPlayer(ctx context.Context, b access.Binding, entry rosterEntry, ide
 	return out, target
 }
 
-func (p *proxy) roster(req *http.Request, fresh bool) (rosterSnapshot, bool) {
+func (p *proxy) roster(req *http.Request, fresh, hydrate bool) (rosterSnapshot, bool) {
 	var roster rosterSnapshot
 	get := req.Clone(req.Context())
+	query := get.URL.Query()
+	query.Del("projection")
+	get.URL.RawQuery = query.Encode()
 	get.Method = http.MethodGet
 	get.Body = http.NoBody
 	get.ContentLength = 0
@@ -126,12 +129,15 @@ func (p *proxy) roster(req *http.Request, fresh bool) (rosterSnapshot, bool) {
 		return roster, false
 	}
 	data := buf.body.Bytes()
-	if p.playerNames != nil {
+	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(data))) {
+		return roster, false
+	}
+	if hydrate && p.playerNames != nil {
 		if hydrated, ok := hydratePlayers(req.Context(), p.playerNames, data); ok {
 			data = hydrated
 		}
 	}
-	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(data))) || json.Unmarshal(data, &roster) != nil || roster.Online == nil || fresh && !roster.Fresh {
+	if json.Unmarshal(data, &roster) != nil || roster.Online == nil || fresh && !roster.Fresh {
 		return roster, false
 	}
 	if len(roster.Entries) == 0 {
@@ -147,7 +153,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {
 			b, scoped := access.ServerFrom(req.Context())
 			if !scoped {
-				if access.RuntimeFrom(req.Context()) != nil {
+				if access.RuntimeFrom(req.Context()) != nil || path == "/players" && req.URL.Query().Has("projection") {
 					http.NotFound(w, req)
 					return
 				}
@@ -170,47 +176,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 			can := func(id string) bool { return gameOperation(ctx, b, id, "GET", path, sa.Selector{}) }
 			empty := func() { http.Error(w, "operation unavailable", http.StatusForbidden) }
 			if path == "/players" {
-				count, names := can("players.count"), can("players.roster")
-				if !count && !names {
-					empty()
-					return
-				}
-				current := gameOperation(ctx, b, "players.kick", "POST", "/players/kick", sa.Selector{}) ||
-					gameOperation(ctx, b, "players.ban", "POST", "/players/ban", sa.Selector{})
-				data, ok := selected.roster(req, current)
-				verified := current && ok && data.complete()
-				if current && !ok {
-					// Older agents may still support read-only rosters. Never
-					// use that fallback when selecting a moderation target.
-					data, ok = selected.roster(req, false)
-				}
-				if !ok {
-					http.Error(w, "player query unavailable", http.StatusBadGateway)
-					return
-				}
-				out := rosterSnapshot{Players: []string{}, Capabilities: map[string]bool{}}
-				if count {
-					out.Online = data.Online
-					out.Max = data.Max
-				}
-				var actions []string
-				for _, verb := range []string{"kick", "ban", "unban"} {
-					id := "players." + verb
-					out.Capabilities[verb] = (verb == "unban" || verified) && (data.Capabilities[verb] || b.Snapshot.MappedModeration(b.Server, id) != "") && gameOperation(ctx, b, id, "POST", "/players/"+verb, sa.Selector{})
-					if verb != "unban" && out.Capabilities[verb] {
-						actions = append(actions, id)
-					}
-				}
-				out.Capabilities["operators"] = data.Capabilities["operators"] && gameOperation(ctx, b, "players.operators", "GET", "/players/operators", sa.Selector{})
-				out.Capabilities["whitelist"] = data.Capabilities["whitelist"] && gameOperation(ctx, b, "allowlist.view", "GET", "/players/whitelist", sa.Selector{})
-				if names {
-					for _, entry := range data.Entries {
-						row, _ := projectPlayer(ctx, b, entry, can("players.identityDetails"), false, actions)
-						out.Players = append(out.Players, row.DisplayName)
-						out.Entries = append(out.Entries, row)
-					}
-				}
-				writeJSON(w, out)
+				selected.projectRoster(w, req, b)
 				return
 			}
 			if path == "/status" {
@@ -424,7 +390,7 @@ func (p *proxy) currentTarget(req *http.Request, b access.Binding, id string, bo
 			return "", false
 		}
 	} else {
-		data, ok := p.roster(req, true)
+		data, ok := p.roster(req, true, true)
 		if !ok || !data.complete() || native && !data.Capabilities[strings.TrimPrefix(id, "players.")] {
 			return "", false
 		}
