@@ -54,6 +54,7 @@ type ServerRef struct {
 	Namespace string
 	Name      string
 	CanUpload bool
+	proof     *fileDiscoveryProof
 }
 
 // FileAccess decides which servers a user may see and which file operations they may perform.
@@ -194,6 +195,26 @@ func (c *FileChecker) VisibleServers(ctx context.Context, user *auth.User, clust
 		return nil, errors.New("file access: server lister not configured")
 	}
 	var out []ServerRef
+	var err error
+	if c.Runtime != nil {
+		out, err = c.visibleFileServers(ctx, user, cluster)
+	} else {
+		out, err = c.legacyFileServers(ctx, user, cluster)
+	}
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Namespace != out[j].Namespace {
+			return out[i].Namespace < out[j].Namespace
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
+func (c *FileChecker) legacyFileServers(ctx context.Context, user *auth.User, cluster string) ([]ServerRef, error) {
+	var out []ServerRef
 	for _, ns := range scope.AllowedNamespaces {
 		items, err := c.list.ListServers(ctx, cluster, ns)
 		if err != nil {
@@ -205,34 +226,12 @@ func (c *FileChecker) VisibleServers(ctx context.Context, user *auth.User, clust
 			if obj.GetDeletionTimestamp() != nil {
 				continue
 			}
-			if c.Runtime != nil {
-				srv, err := c.Runtime.Inspect(ctx, cluster, ns, obj)
-				if err != nil {
-					continue
-				}
-				snap, err := access.Load(ctx, c.Runtime.Store, user.ID, srv.Target)
-				if err != nil {
-					return nil, fmt.Errorf("load file permissions for %s/%s: %w", ns, obj.GetName(), err)
-				}
-				policy, ok := snap.FilePolicy(ctx, srv, true)
-				if !ok || !policy.Reachable("files.list", ".") {
-					continue
-				}
-				out = append(out, ServerRef{UID: srv.Target.UID, Cluster: cluster, Namespace: ns, Name: obj.GetName(), CanUpload: policy.Reachable("files.upload", ".") && (policy.Reachable("files.create", ".") || policy.Reachable("files.write", "."))})
-				continue
-			}
 			if !readAll && ownershipRole(obj, user.ID) == roleNone {
 				continue
 			}
 			out = append(out, ServerRef{Cluster: cluster, Namespace: ns, Name: obj.GetName()})
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Namespace != out[j].Namespace {
-			return out[i].Namespace < out[j].Namespace
-		}
-		return out[i].Name < out[j].Name
-	})
 	return out, nil
 }
 

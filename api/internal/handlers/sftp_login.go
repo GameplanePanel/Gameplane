@@ -158,6 +158,7 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	var targetPolicy auth.SFTPPolicyCheck
 	if target != nil {
 		// Pin a targeted login to a visible inventory entry before issuing the token.
 		visible, err := h.targetServer(ctx, user, caller.Cluster, target.Namespace, target.Server)
@@ -166,9 +167,12 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		target.UID = visible.UID
+		if h.files.Runtime != nil {
+			targetPolicy = visible.CheckSFTPPolicy
+		}
 	}
 
-	token, expires, err := h.sessions.IssueSFTPLoginSession(ctx, verified)
+	token, expires, err := h.sessions.IssueSFTPLoginSession(ctx, verified, targetPolicy)
 	if err != nil {
 		refuse("issue")
 		return
@@ -328,6 +332,10 @@ func (h *sftpServersHandler) list(w http.ResponseWriter, req *http.Request) {
 	}
 	refs, err := h.files.VisibleServers(ctx, user, caller.Cluster)
 	if err != nil {
+		if errors.Is(err, auth.ErrCredentialSessionChanged) {
+			sftpSessionError(w, req, err)
+			return
+		}
 		httperr.Write(w, req, err)
 		return
 	}
@@ -340,9 +348,13 @@ func (h *sftpServersHandler) list(w http.ResponseWriter, req *http.Request) {
 		}
 		items = append(items, sftpServerItem{UID: ref.UID, Namespace: ref.Namespace, Server: ref.Name, Write: write})
 	}
-	if err := auth.RevalidateSFTPDiscovery(ctx); err != nil {
-		sftpSessionError(w, req, err)
-		return
+	// The runtime verifies the session together with the final policy
+	// snapshot. The legacy adapter finishes its write checks here.
+	if h.files.Runtime == nil {
+		if err := auth.RevalidateSFTPDiscovery(ctx, nil); err != nil {
+			sftpSessionError(w, req, err)
+			return
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, map[string]any{"items": items})

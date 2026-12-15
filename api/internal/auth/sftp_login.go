@@ -79,9 +79,9 @@ func (v VerifiedSFTPLogin) currentCredential(ctx context.Context, tx *sql.Tx) (s
 	return sftpCredentialPassword, nil
 }
 
-// IssueSFTPLoginSession commits only if the verified account, credential
-// and the endpoint's own service token remain active on this registration.
-func (s *SessionStore) IssueSFTPLoginSession(ctx context.Context, v VerifiedSFTPLogin) (string, time.Time, error) {
+// IssueSFTPLoginSession commits only if the verified account, credential,
+// selected target and service token remain active on this registration.
+func (s *SessionStore) IssueSFTPLoginSession(ctx context.Context, v VerifiedSFTPLogin, target SFTPPolicyCheck) (string, time.Time, error) {
 	caller, ok := SFTPCallerFromContext(ctx)
 	if !ok || caller.ServiceTokenID <= 0 || caller.SessionID != 0 || v.userID <= 0 || v.marker == "" {
 		return "", time.Time{}, errSessionInvalid
@@ -101,6 +101,11 @@ func (s *SessionStore) IssueSFTPLoginSession(ctx context.Context, v VerifiedSFTP
 	credential, err := v.currentCredential(ctx, tx)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("authorize sftp login issuance: %w", err)
+	}
+	if target != nil {
+		if err := target(ctx, tx, v.userID, caller.Cluster, uid); err != nil {
+			return "", time.Time{}, fmt.Errorf("authorize sftp login target: %w", err)
+		}
 	}
 	token := newSFTPToken(SFTPSessionTokenPrefix)
 	session := SFTPSession{UserID: v.userID, Cluster: caller.Cluster, Credential: credential, SessionEpoch: v.epoch, ExpiresAt: time.Now().Add(sftpSessionTTL)}

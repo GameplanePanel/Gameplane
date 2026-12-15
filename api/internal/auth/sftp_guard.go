@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -136,8 +137,8 @@ func (s *SessionStore) serveSFTPSession(w http.ResponseWriter, req *http.Request
 	ctx = WithSFTPCaller(ctx, SFTPCaller{Cluster: sess.Cluster, SessionID: sess.ID})
 	if req.Method == http.MethodGet && req.URL.Path == "/sftp/v1/servers" {
 		digest := sessionDigest(raw)
-		ctx = context.WithValue(ctx, sftpDiscoveryKey{}, func(check context.Context) error {
-			return s.checkSFTPDiscovery(check, sess, digest)
+		ctx = context.WithValue(ctx, sftpDiscoveryKey{}, func(check context.Context, policy SFTPPolicyCheck) error {
+			return s.checkSFTPDiscovery(check, sess, digest, policy)
 		})
 	}
 	SetActor(req.Context(), u.Username)
@@ -147,17 +148,42 @@ func (s *SessionStore) serveSFTPSession(w http.ResponseWriter, req *http.Request
 	next.ServeHTTP(w, req.WithContext(ctx))
 }
 
-// RevalidateSFTPDiscovery checks the original session at response time. A
-// caller identifier alone is insufficient proof of an authenticated request.
-func RevalidateSFTPDiscovery(ctx context.Context) error {
-	check, ok := ctx.Value(sftpDiscoveryKey{}).(func(context.Context) error)
+// SFTPPolicyCheck validates the exact discovery or login target against the
+// credential transaction. It must use the supplied reader and perform no I/O
+// against the workload, whose registration can itself reside in this database.
+type SFTPPolicyCheck func(ctx context.Context, q db.Reader, userID int64, cluster, registrationUID string) error
+
+// ReadSFTPDiscovery uses one snapshot for all previously visible targets.
+func ReadSFTPDiscovery(ctx context.Context, store *db.Store, read func(context.Context, db.Reader) error) error {
+	opts := &sql.TxOptions{ReadOnly: true}
+	if store.Driver == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := store.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return fmt.Errorf("begin sftp discovery: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := read(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("finish sftp discovery: %w", err)
+	}
+	return nil
+}
+
+// RevalidateSFTPDiscovery checks the original session and all visible policy
+// in one read. A caller identifier alone cannot authenticate a request.
+func RevalidateSFTPDiscovery(ctx context.Context, policy SFTPPolicyCheck) error {
+	check, ok := ctx.Value(sftpDiscoveryKey{}).(func(context.Context, SFTPPolicyCheck) error)
 	if !ok || ctx.Err() != nil {
 		return ErrCredentialSessionChanged
 	}
-	return check(ctx)
+	return check(ctx, policy)
 }
 
-func (s *SessionStore) checkSFTPDiscovery(ctx context.Context, session SFTPSession, digest string) error {
+func (s *SessionStore) checkSFTPDiscovery(ctx context.Context, session SFTPSession, digest string, policy SFTPPolicyCheck) error {
 	user := UserFromContext(ctx)
 	caller, ok := SFTPCallerFromContext(ctx)
 	if !ok || user == nil || user.ID != session.UserID || caller.Cluster != session.Cluster || caller.SessionID != session.ID {
@@ -169,12 +195,21 @@ func (s *SessionStore) checkSFTPDiscovery(ctx context.Context, session SFTPSessi
 	if err != nil {
 		return ErrCredentialSessionChanged
 	}
-	row := s.db.DB.QueryRowContext(ctx, `SELECT s.expires_at
-		FROM sftp_sessions s JOIN users u ON u.id=s.user_id
-		WHERE s.id=? AND s.digest=? AND s.user_id=? AND s.credential=? AND s.session_epoch=?
-		AND s.cluster=? AND s.registration_uid=? AND u.role=? AND `+sftpLiveSessionSQL,
-		session.ID, digest, user.ID, session.Credential, session.SessionEpoch, session.Cluster, uid, user.Role)
-	return checkCredentialExpiration(row)
+	return ReadSFTPDiscovery(ctx, s.db, func(ctx context.Context, q db.Reader) error {
+		// Check expiration last, so even a long policy read cannot return
+		// inventory to a token whose lifetime ended during that read.
+		if policy != nil {
+			if err := policy(ctx, q, user.ID, caller.Cluster, uid); err != nil {
+				return err
+			}
+		}
+		row := q.QueryRowContext(ctx, `SELECT s.expires_at
+			FROM sftp_sessions s JOIN users u ON u.id=s.user_id
+			WHERE s.id=? AND s.digest=? AND s.user_id=? AND s.credential=? AND s.session_epoch=?
+			AND s.cluster=? AND s.registration_uid=? AND u.role=? AND `+sftpLiveSessionSQL,
+			session.ID, digest, user.ID, session.Credential, session.SessionEpoch, session.Cluster, uid, user.Role)
+		return checkCredentialExpiration(row)
+	})
 }
 
 // SFTPSessionGuard limits SFTP session-token requests to sftpSessionRoutes and pins them to the

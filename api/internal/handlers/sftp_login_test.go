@@ -390,7 +390,15 @@ func TestSFTPListingRechecksSessionAfterEnumeration(t *testing.T) {
 				case "session":
 					err = env.sessions.RevokeSFTPSessionToken(ctx, token)
 				case "service":
-					err = env.sessions.RevokeSFTPServiceToken(ctx, scope.DefaultCluster, env.svcID)
+					// A concurrent revocation must verify the registration itself.
+					// Measure it independently of the listing's two lookups.
+					other := auth.NewSessionStore(env.store)
+					revocation := &sftpListingRegistration{uid: reg.uid}
+					other.SetWorkloadPolicy(revocation, rbac.WorkloadPermissionAllowed)
+					err = other.RevokeSFTPServiceToken(ctx, scope.DefaultCluster, env.svcID)
+					if revocation.probes != 1 {
+						t.Fatalf("service revocation registration lookups=%d, want 1", revocation.probes)
+					}
 				case "epoch":
 					_, err = env.store.DB.ExecContext(ctx, "UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", id)
 				case "suspended":
