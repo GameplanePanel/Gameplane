@@ -35,6 +35,8 @@ Prove the credential with the **new** binary. This dry run reads the same databa
 
 Resolve accounts whose reported `hasPrimaryBinding` is false against the authoritative primary assignment and administrative records. An OIDC account with a manual override keeps the stored override. OIDC sign-ins using group-controlled assignments continue to synchronize the primary role. If group changes demote the last primary administrator, recover a dedicated local account with `/api bootstrap-admin --enable-local-login --username recovery-admin --force --password-stdin` using a protected password on stdin. Run the deployed version before migration or the upgraded version after activation. Correct the group mapping before relying on SSO again.
 
+Choose a recovery username that has no pending invitation. Even with `--force`, the upgraded command refuses pending names. A failed recovery rolls back the local sign-in change and the administrator update together.
+
 Read each supplemental assignment's `priorPermissions` alongside the primary role's `retainedPrimaryPermissions` and `missingViews`. The collaborator entries list `priorRouteKeys` for the old single-server fallback. Those keys covered reads, console access and supported subresource writes on that server. They never conferred a namespace role, full-object updates or owner-only operations. A missing namespace UID on an offline registration means its identity still needs verification.
 
 ## Fence and activate
@@ -111,7 +113,7 @@ jq -e '.version == 2' checkpoint-v2.json
 /api access-reset verify-recovery --checkpoint-file checkpoint-v2.json < /run/secrets/panel-session
 ```
 
-Retain that file and the audit head independently of the backup. Refresh both after issuing or revoking credentials, renewing invitations, resetting passwords, changing sign-in providers or modifying access. The fingerprint covers password hashes, session epochs, OIDC links, sign-in settings, the provider credential history, MCP and SFTP credentials, endpoint identities and share links. For account setup it includes the token digest, expiry, issuer, role and reviewed server identities. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
+Retain that file and the audit head independently of the backup. Refresh both after issuing or revoking credentials, renewing invitations, resetting passwords, changing sign-in providers or modifying access. The fingerprint covers password hashes, session epochs, OIDC links, sign-in settings, the identity provider and mod registry credential histories, MCP and SFTP credentials, endpoint identities and share links. For account setup it includes the token digest, expiry, issuer, role and reviewed server identities. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
 
 If the trusted installation is unavailable and you have only an older checkpoint, keep traffic fenced. Recover a matching independently verified backup or reconcile the missing decisions and credential revocations against trusted external evidence before establishing a new recovery point. Generating a checkpoint from an unverified restore cannot prove that revocations survived.
 

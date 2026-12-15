@@ -179,7 +179,7 @@ func checkPostgresCopy(r io.Reader, want postgresBackup, fence reset.Fence) erro
 				projected[i] = fields[index]
 			}
 			if compare {
-				if table == "config" && projected[0] != "auth" && projected[0] != "authCredentialBindings" {
+				if table == "config" && projected[0] != "auth" && projected[0] != "authCredentialBindings" && projected[0] != "modRegistryCredentialBindings" {
 					continue
 				}
 				key := copyRowDigest(projected...)

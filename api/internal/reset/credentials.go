@@ -20,7 +20,7 @@ func LegacyCredentialQueries(ctx context.Context, q db.Reader) (map[string]strin
 		return nil, fmt.Errorf("read credential schema: %w", err)
 	}
 	queries := map[string]string{
-		"config":     "SELECT key,value FROM config WHERE key IN ('auth','authCredentialBindings')",
+		"config":     "SELECT key,value FROM config WHERE key IN ('auth','authCredentialBindings','modRegistryCredentialBindings')",
 		"oidc_links": "SELECT user_id,issuer,subject FROM oidc_links",
 		"api_tokens": "SELECT token,user_id FROM api_tokens",
 	}
