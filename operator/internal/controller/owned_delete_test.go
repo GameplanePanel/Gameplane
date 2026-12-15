@@ -132,6 +132,39 @@ func TestDeleteIfControlledBy_RemovesOnlyObjectsTheServerControls(t *testing.T) 
 		}
 	})
 
+	t.Run("ignores shared and invalid controller references with the same UID", func(t *testing.T) {
+		ref := *metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))
+		for _, reason := range []string{"mixed", "group", "kind", "name", "non-controller", "namespace"} {
+			t.Run(reason, func(t *testing.T) {
+				refs := []metav1.OwnerReference{ref}
+				ns := gs.Namespace
+				switch reason {
+				case "mixed":
+					refs = append(refs, metav1.OwnerReference{Name: "other", UID: "another", Kind: "GameServer", APIVersion: ref.APIVersion})
+				case "group":
+					refs[0].APIVersion = "other.local/v1"
+				case "kind":
+					refs[0].Kind = "Backup"
+				case "name":
+					refs[0].Name = "other"
+				case "non-controller":
+					refs[0].Controller = nil
+				case "namespace":
+					ns = "foreign"
+				}
+				sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "input", Namespace: ns, UID: "service", OwnerReferences: refs}}
+				r := &GameServerReconciler{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(sec).Build(), Scheme: scheme}
+				if err := r.deleteIfControlledBy(t.Context(), gs, sec.DeepCopy()); err != nil {
+					t.Fatal(err)
+				}
+				var kept corev1.Secret
+				if err := r.Get(t.Context(), client.ObjectKeyFromObject(sec), &kept); err != nil || kept.UID != sec.UID {
+					t.Fatalf("removed %s: %v", reason, err)
+				}
+			})
+		}
+	})
+
 	t.Run("leaves BackupSchedule even if named by controller", func(t *testing.T) {
 		bs := &gameplanev1alpha1.BackupSchedule{
 			ObjectMeta: metav1.ObjectMeta{
@@ -153,9 +186,7 @@ func TestDeleteIfControlledBy_RemovesOnlyObjectsTheServerControls(t *testing.T) 
 			Scheme: scheme,
 		}
 
-		// Attempting to delete a different GVR should not fail, but
-		// metav1.IsControlledBy checks Kind, so it only deletes
-		// GameServer-controlled objects of the object's own kind
+		// The lookup must use the requested kind as well as the object key.
 		secret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-server-auto", Namespace: "default"},
 		}

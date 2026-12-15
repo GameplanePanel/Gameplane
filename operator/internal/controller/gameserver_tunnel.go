@@ -110,18 +110,8 @@ func (r *GameServerReconciler) planTunnel(
 				continue
 			}
 
-			// Find the remote port mapping for this port name.
-			var remotePort int32
-			found := false
-			for _, rm := range tunnel.Frp.RemotePorts {
-				if rm.Name == p.Name {
-					remotePort = rm.RemotePort
-					found = true
-					break
-				}
-			}
-
-			if !found {
+			_, remotePort, ok := frpMapping(tunnel.Frp, tmpl, p.Name)
+			if !ok {
 				noMapping = append(noMapping, p.Name)
 				continue
 			}
@@ -199,7 +189,7 @@ func (r *GameServerReconciler) reconcileTunnel(
 	want bool,
 ) error {
 	if !want {
-		if err := r.deleteTunnel(ctx, gs.Namespace, gs.Name); err != nil {
+		if err := r.deleteTunnel(ctx, gs); err != nil {
 			return err
 		}
 		return r.clearTunnelCredentialRefused(ctx, gs)
@@ -212,7 +202,7 @@ func (r *GameServerReconciler) reconcileTunnel(
 	if tunnel.Provider == "tailscale" && tunnel.Tailscale != nil && !validTailscaleTags(tunnel.Tailscale.Tags) {
 		// Stop a previous configuration rather than crash-looping a replacement
 		// or registering without the requested access-control tags.
-		if err := r.deleteTunnel(ctx, gs.Namespace, gs.Name); err != nil {
+		if err := r.deleteTunnel(ctx, gs); err != nil {
 			return err
 		}
 		return r.clearTunnelCredentialRefused(ctx, gs)
@@ -232,6 +222,9 @@ func (r *GameServerReconciler) reconcileTunnel(
 	// the refusal is returned after CreateOrUpdate.
 	var refusedSecret string
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
+		if dep.ResourceVersion != "" && (!hasSoleController(dep, gs, "GameServer") || !dep.DeletionTimestamp.IsZero()) {
+			return fmt.Errorf("tunnel deployment %s/%s is not controlled by the current GameServer or is terminating", dep.Namespace, dep.Name)
+		}
 		refusedSecret = ""
 		replicas := int32(1)
 		dep.Spec.Replicas = &replicas
@@ -530,8 +523,8 @@ func (r *GameServerReconciler) setTunnelCredentialRefused(ctx context.Context, g
 	if secretName == gs.Name+"-tunnel-auth" {
 		remedy = "add an ownerReference to this GameServer to the Secret, or delete the Secret and save the credential again via the dashboard or the PUT /servers/{name}:tunnel-credentials API"
 	}
-	base := gs.DeepCopy()
-	gs.Status.Conditions = upsertCondition(gs.Status.Conditions, metav1.Condition{
+	next := gs.DeepCopy()
+	next.Status.Conditions = upsertCondition(next.Status.Conditions, metav1.Condition{
 		Type:               "TunnelReady",
 		Status:             metav1.ConditionFalse,
 		Reason:             "TunnelCredentialRefused",
@@ -542,10 +535,11 @@ func (r *GameServerReconciler) setTunnelCredentialRefused(ctx context.Context, g
 	if secretName == gs.Name+"-tunnel-auth" {
 		remedyKind = "defaultName"
 	}
-	setConditionArgs(&gs.Status, "TunnelReady", map[string]string{"secret": secretName, "remedy": remedyKind})
-	if err := r.Status().Patch(ctx, gs, client.MergeFrom(base)); err != nil {
+	setConditionArgs(&next.Status, "TunnelReady", map[string]string{"secret": secretName, "remedy": remedyKind})
+	if err := r.Status().Patch(ctx, next, client.MergeFromWithOptions(gs, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("patch TunnelReady condition for %s/%s: %w", gs.Namespace, gs.Name, err)
 	}
+	*gs = *next
 	return nil
 }
 
@@ -558,13 +552,17 @@ func (r *GameServerReconciler) clearTunnelCredentialRefused(ctx context.Context,
 	if c == nil || c.Reason != "TunnelCredentialRefused" {
 		return nil
 	}
-	base := gs.DeepCopy()
-	gs.Status.Conditions = removeCondition(gs.Status.Conditions, "TunnelReady")
-	setConditionArgs(&gs.Status, "TunnelReady", nil)
+	next := gs.DeepCopy()
+	next.Status.Conditions = removeCondition(next.Status.Conditions, "TunnelReady")
+	setConditionArgs(&next.Status, "TunnelReady", nil)
 	// A GameServer that no longer exists has no status left to clear.
-	if err := r.Status().Patch(ctx, gs, client.MergeFrom(base)); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.Status().Patch(ctx, next, client.MergeFromWithOptions(gs, client.MergeFromWithOptimisticLock{})); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
 		return fmt.Errorf("clear TunnelCredentialRefused condition for %s/%s: %w", gs.Namespace, gs.Name, err)
 	}
+	*gs = *next
 	return nil
 }
 
@@ -614,7 +612,7 @@ func (r *GameServerReconciler) applyTunnelPolicy(ctx context.Context, gs *gamepl
 		return r.deleteIfControlledBy(ctx, gs, np)
 	}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
-		if np.ResourceVersion != "" && !metav1.IsControlledBy(np, gs) {
+		if np.ResourceVersion != "" && (!hasSoleController(np, gs, "GameServer") || !np.DeletionTimestamp.IsZero()) {
 			return fmt.Errorf("tunnel policy %s/%s is not owned by this GameServer", np.Namespace, np.Name)
 		}
 		np.Spec = *spec
@@ -753,32 +751,9 @@ func frpLiteralServerCIDR(addr string) (string, bool) {
 	return ip.String() + "/128", true
 }
 
-// getTunnel fetches the tunnel Deployment, reporting exists=false when absent.
-func (r *GameServerReconciler) getTunnel(ctx context.Context, namespace, gsName string) (*appsv1.Deployment, bool, error) {
-	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      gsName + "-tunnel",
-			Namespace: namespace,
-		},
-	}
-	err := r.Get(ctx, client.ObjectKeyFromObject(dep), dep)
-	if apierrors.IsNotFound(err) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("get tunnel deployment: %w", err)
-	}
-	return dep, true, nil
-}
-
-// deleteTunnel removes the tunnel Deployment if it exists.
-func (r *GameServerReconciler) deleteTunnel(ctx context.Context, namespace, gsName string) error {
-	dep, exists, err := r.getTunnel(ctx, namespace, gsName)
-	if err != nil || !exists {
-		return err
-	}
-	policy := metav1.DeletePropagationBackground
-	return client.IgnoreNotFound(r.Delete(ctx, dep, &client.DeleteOptions{PropagationPolicy: &policy}))
+func (r *GameServerReconciler) deleteTunnel(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-tunnel", Namespace: gs.Namespace}}
+	return r.deleteIfControlledBy(ctx, gs, dep, client.PropagationPolicy(metav1.DeletePropagationBackground))
 }
 
 // relayBackingPorts maps each advertised port name to the main Service's
@@ -803,6 +778,31 @@ func backingPort(p gameplanev1alpha1.GamePort, backing []map[string]int32) int32
 	return p.ContainerPort
 }
 
+// frpMapping is shared by endpoint discovery and the actual relay. A stale
+// or ambiguous mapping must never fall back to a private container port.
+func frpMapping(frp *gameplanev1alpha1.FrpTunnelSpec, tmpl *gameplanev1alpha1.GameTemplate, name string) (gameplanev1alpha1.GamePort, int32, bool) {
+	var port gameplanev1alpha1.GamePort
+	var remote int32
+	count := 0
+	for _, p := range tmpl.Spec.Ports {
+		if p.Name == name {
+			port = p
+			count++
+		}
+	}
+	if count != 1 || name == "" || !port.Advertise || (port.Protocol != "" && port.Protocol != corev1.ProtocolUDP && port.Protocol != corev1.ProtocolTCP) {
+		return port, 0, false
+	}
+	count = 0
+	for _, mapping := range frp.RemotePorts {
+		if mapping.Name == name {
+			remote = mapping.RemotePort
+			count++
+		}
+	}
+	return port, remote, count == 1 && remote >= 1 && remote <= 65535
+}
+
 // buildFrpRemotePortsConfig constructs the BACKING_SERVICE_PORT env var for
 // frp. Format: "port_name:local_port:remote_port:protocol,..." e.g.
 // "game:34197:30000:udp". local_port and protocol come from the matching
@@ -822,29 +822,17 @@ func buildFrpRemotePortsConfig(
 	}
 	var entries []string
 	for _, mapping := range frp.RemotePorts {
-		for _, p := range tmpl.Spec.Ports {
-			if p.Name != mapping.Name {
-				continue
-			}
-			protocol := strings.ToLower(string(p.Protocol))
-			if protocol == "" {
-				protocol = "tcp"
-			}
-			entries = append(entries, fmt.Sprintf("%s:%d:%d:%s", mapping.Name, backingPort(p, backing), mapping.RemotePort, protocol))
-			break
+		p, remote, ok := frpMapping(frp, tmpl, mapping.Name)
+		if !ok {
+			continue
 		}
-	}
-	if len(entries) == 0 {
-		return ""
-	}
-	var result string
-	for i, e := range entries {
-		if i > 0 {
-			result += ","
+		protocol := strings.ToLower(string(p.Protocol))
+		if protocol == "" {
+			protocol = "tcp"
 		}
-		result += e
+		entries = append(entries, fmt.Sprintf("%s:%d:%d:%s", p.Name, backingPort(p, backing), remote, protocol))
 	}
-	return result
+	return strings.Join(entries, ",")
 }
 
 // buildTailscalePortsConfig constructs the BACKING_SERVICE_PORTS env var for Tailscale.

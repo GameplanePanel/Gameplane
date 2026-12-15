@@ -4,16 +4,13 @@ import (
 	"context"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
-// deleteIfControlledBy deletes obj only if the GameServer gs is listed as a
-// controller in the object's OwnerReferences (Kind, Name, AND UID must all
-// match — the same check every other ownership guard in this package uses).
-// Returns no error if the object doesn't exist or is not owned by gs.
+// deleteIfControlledBy only removes private resources of this GameServer.
+// Shared objects and stale, foreign or non-controller references are left alone.
 func (r *GameServerReconciler) deleteIfControlledBy(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, obj client.Object,
 	opts ...client.DeleteOption,
@@ -26,11 +23,7 @@ func (r *GameServerReconciler) deleteIfControlledBy(
 		return err
 	}
 
-	// Check if this GameServer is a controller of the object. UID must
-	// match too (metav1.IsControlledBy), not just Kind+Name — otherwise an
-	// unowned object that merely shares this GameServer's fixed name gets
-	// deleted.
-	if !metav1.IsControlledBy(obj, gs) {
+	if !hasSoleController(obj, gs, "GameServer") {
 		return nil
 	}
 

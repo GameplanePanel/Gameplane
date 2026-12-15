@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -183,6 +184,33 @@ func TestBuildFrpRemotePortsConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("private, ambiguous and unsupported ports stay off the relay", func(t *testing.T) {
+		template := tmpl.DeepCopy()
+		template.Spec.Ports = append(template.Spec.Ports,
+			gameplanev1alpha1.GamePort{Name: "sctp", ContainerPort: 1234, Protocol: corev1.ProtocolSCTP, Advertise: true},
+			gameplanev1alpha1.GamePort{Name: "duplicate", ContainerPort: 2345, Advertise: true},
+			gameplanev1alpha1.GamePort{Name: "duplicate", ContainerPort: 3456},
+		)
+		frp := &gameplanev1alpha1.FrpTunnelSpec{RemotePorts: []gameplanev1alpha1.RemotePortMapping{
+			{Name: "rcon", RemotePort: 31000}, {Name: "game", RemotePort: 31001}, {Name: "sctp", RemotePort: 31002},
+			{Name: "query", RemotePort: 31003}, {Name: "duplicate", RemotePort: 31004},
+		}}
+		backing := map[string]int32{"game": 25515, "rcon": 25575}
+		if got := buildFrpRemotePortsConfig(frp, template, backing); got != "game:25515:31001:udp" {
+			t.Fatalf("unexpected relay config %q", got)
+		}
+		gs := &gameplanev1alpha1.GameServer{}
+		gs.Spec.Networking.Tunnel = &gameplanev1alpha1.GameServerTunnel{Enabled: true, Provider: "frp", Frp: frp}
+		plan := (&GameServerReconciler{}).planTunnel(t.Context(), gs, template)
+		if len(plan.endpoints) != 1 || plan.endpoints[0].Name != "game" || plan.endpoints[0].Port != 31001 || len(plan.noMapping) != 2 {
+			t.Fatalf("relay plan and deployed ports disagree: %+v", plan)
+		}
+		frp.RemotePorts = append(frp.RemotePorts, gameplanev1alpha1.RemotePortMapping{Name: "game", RemotePort: 31005})
+		if got := buildFrpRemotePortsConfig(frp, template, backing); got != "" {
+			t.Fatalf("ambiguous mapping used: %q", got)
+		}
+	})
+
 	t.Run("mapping with no matching template port is skipped", func(t *testing.T) {
 		frp := &gameplanev1alpha1.FrpTunnelSpec{
 			RemotePorts: []gameplanev1alpha1.RemotePortMapping{{Name: "nonexistent", RemotePort: 30000}},
@@ -207,4 +235,40 @@ func TestBuildFrpRemotePortsConfig(t *testing.T) {
 			t.Fatalf("got %q, want empty string", got)
 		}
 	})
+}
+
+func TestTunnelDeploymentRequiresCurrentController(t *testing.T) {
+	for _, mode := range []string{"unowned", "retired", "current"} {
+		t.Run(mode, func(t *testing.T) {
+			s := testScheme(t)
+			gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "alpha", Namespace: "games", UID: "current"}}
+			gs.Spec.Networking.Tunnel = &gameplanev1alpha1.GameServerTunnel{Provider: "frp", Frp: &gameplanev1alpha1.FrpTunnelSpec{ServerAddr: "relay"}}
+			dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "alpha-tunnel", Namespace: gs.Namespace, UID: "workload"}}
+			if mode != "unowned" {
+				ref := metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))
+				if mode == "retired" {
+					ref.UID = "previous"
+				}
+				dep.OwnerReferences = []metav1.OwnerReference{*ref}
+			}
+			r := &GameServerReconciler{Client: fake.NewClientBuilder().WithScheme(s).WithObjects(gs, dep).Build(), Scheme: s}
+			tmpl := singlePortTemplate(true, "minecraft")
+			err := r.reconcileTunnel(t.Context(), gs, tmpl, true)
+			if (err == nil) != (mode == "current") {
+				t.Fatalf("adoption for %s: %v", mode, err)
+			}
+			if err := r.reconcileTunnel(t.Context(), gs, tmpl, false); err != nil {
+				t.Fatal(err)
+			}
+			var after appsv1.Deployment
+			err = r.Get(t.Context(), client.ObjectKeyFromObject(dep), &after)
+			if mode == "current" {
+				if !apierrors.IsNotFound(err) {
+					t.Fatalf("owned Deployment survived shutdown: %v", err)
+				}
+			} else if err != nil || after.UID != dep.UID || after.ResourceVersion != dep.ResourceVersion || !reflect.DeepEqual(after.OwnerReferences, dep.OwnerReferences) {
+				t.Fatalf("changed foreign Deployment: %+v, %v", after.ObjectMeta, err)
+			}
+		})
+	}
 }

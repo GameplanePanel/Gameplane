@@ -198,7 +198,7 @@ func (r *GameServerReconciler) reconcileStatus(
 			Name:      gs.Name + "-tunnel",
 			Namespace: gs.Namespace,
 		}, &dep)
-		if tunnelDepErr == nil {
+		if tunnelDepErr == nil && hasSoleController(&dep, gs, "GameServer") && dep.DeletionTimestamp.IsZero() {
 			tunnelDep = &dep
 		}
 	}
