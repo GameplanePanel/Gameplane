@@ -65,6 +65,11 @@ func TestPanelIssuanceAndRequiredViewsNeedConfirmation(t *testing.T) {
 			save("POST", "/roles", body, 201)
 			path := "/roles/" + tc.name
 			save("PATCH", path, map[string]string{"description": "unrelated description"}, 200)
+			if tc.selected {
+				// Selections on a PATCH are meaningful only alongside a complete permission set.
+				save("PATCH", path, map[string]any{"description": "incomplete", "selections": body["selections"]}, 400)
+				save("PATCH", path, map[string]any{"description": "same grants", "selections": body["selections"], "permissions": body["permissions"]}, 200)
+			}
 			// An older client can keep persisted selectors while changing other keys.
 			save("PATCH", path, map[string]any{"permissions": []string{tc.key, "servers:inventory"}}, 200)
 			remove := map[string]any{"permissions": []string{"servers:inventory"}}
