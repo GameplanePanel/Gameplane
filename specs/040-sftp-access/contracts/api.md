@@ -1,6 +1,6 @@
 # Contracts: API routes for SFTP
 
-All bodies are JSON. Errors use the existing `httperr` message envelope. Refusals on login routes use one generic message (`server.sftp.login_failed`) whatever the cause (core rule 3).
+The API uses JSON for metadata and raw bytes for file transfers. The login route returns the same `server.sftp.login_failed` message for rejected credentials, accounts and targets (core rule 3).
 
 ## Called by the SFTP server (bearer: SFTP service token `gpsftps_…`)
 
@@ -27,14 +27,14 @@ Request: `{"sessionTokens": ["gpsftp_…", …]}` (up to 500). Response 204, no 
 
 ## Called by the SFTP server (bearer: SFTP session token `gpsftp_…`)
 
-Only these routes accept a session token (guard like `MCPTokenGuard`); `cluster` is forced to the token's cluster:
+The session guard pins `cluster` to the token's registration and allows only the following routes.
 
-- `GET /sftp/v1/servers` returns `{namespace, server, uid, write}` items from the file-access check's `VisibleServers` for the token's cluster. On a UID-pinned server, `write` is a hint. The API decides each operation on its own path.
+- `GET /sftp/v1/servers` returns `{namespace, server, uid, write}` items from `VisibleServers` for the token's cluster. The API rechecks the current registration, session, account and linked service token once after enumeration. The response uses `Cache-Control: no-store`. The `write` value is a hint. Each operation requires its own path check.
 - `GET /servers/{name}/files/{list,stat,download}`
 - `POST /servers/{name}/files/{mkdir,rename}`, `DELETE /servers/{name}/files/delete`
 - `PUT /servers/{name}/files/stream?path=…&offset=N` (OD-6)
 
-Every file route uses the file-access check below. A daemon that receives a UID supplies `expectedUID` on every file request. For a listing entry younger than 5 seconds it can send `GET /servers/{name}/files/stat?path=…&expectedUID=…&listed=1`. After checking the live target, session, SFTP access and independent stat permission, the API can return 204 without contacting the agent. This authorizes reuse of that entry for the current request only. Open probes with `intent` still reach the agent. A typed delete (`type=file` or `type=dir`) verifies the current permissions and object type without requiring a separate stat.
+Every file route uses the file-access check below. The daemon supplies exactly one `expectedUID` matching the live GameServer on every file request. For a listing entry younger than 5 seconds it can send `GET /servers/{name}/files/stat?path=…&expectedUID=…&listed=1`. After checking the live target, session, SFTP access and independent stat permission, the API can return 204 without contacting the agent. This authorizes reuse of that entry for the current request only. Open probes with `intent` still reach the agent. A typed delete (`type=file` or `type=dir`) verifies the current permissions and object type without requiring a separate stat.
 
 `stat`, `rename` and `stream` are also mounted for the dashboard session. The Files tab uploads through `stream` (OD-6). The multipart `files/upload` route stays for one release. On a stopped or asleep server a request that needs the agent first ensures file-only access (R3) and answers `503` with `server.files.starting` after 60 s if it is not ready.
 
@@ -48,27 +48,40 @@ Every file route uses the file-access check below. A daemon that receives a UID 
 | `DELETE /users/me/sftp/keys/{id}` | signed in | remove key, revokes sessions using it |
 | `POST /users/me/sftp/password` | signed in | generate or regenerate `{length: 20..40}` → `{password}` shown once |
 | `DELETE /users/me/sftp/password` | signed in | revoke |
-| `GET /users/{id}/sftp`, `DELETE /users/{id}/sftp/keys/{keyId}`, `DELETE /users/{id}/sftp/password` | `users:manage` | admin view and revoke |
-| `GET /clusters/{name}/sftp` | `cluster:manage` | endpoint (address, host key fingerprint) and active service tokens of one cluster (drawer view, see below) |
-| `PUT /clusters/{name}/sftp` | `cluster:manage` | set a remote cluster's endpoint `{address, hostKeyFingerprint}` → `200 {cluster, address, hostKeyFingerprint, updatedAt}`; refused for the panel's own cluster (`server.sftp.endpoint_local`) |
-| `POST /clusters/{name}/sftp-token` | `cluster:manage` | new service token → `201 {id, cluster, prefix, createdAt, lastUsedAt, revokedAt, token}`; `token` is shown once; 409 `server.sftp.token_limit_reached` at 2 active tokens |
-| `DELETE /clusters/{name}/sftp-token/{id}` | `cluster:manage` | revoke one active token of that cluster; 404 `server.sftp.token_not_found` otherwise; `204` |
+| `GET /users/{id}/sftp` | `userSftp:read` | Inspect key metadata and password status. Key bodies, passwords and hashes are omitted. |
+| `DELETE /users/{id}/sftp/keys/{keyId}` | `userSftp:read` and `userSftp:revokeKey` | Revoke a specific key and its sessions. |
+| `DELETE /users/{id}/sftp/password` | `userSftp:read` and `userSftp:revokePassword` | Revoke the password and its sessions. |
+| `GET /clusters/{name}/sftp` | `sftp:endpoint:read` or `sftp:tokens:read` | Show only the sections the caller may read. |
+| `PUT /clusters/{name}/sftp` | `sftp:endpoint:read` and `sftp:endpoint:edit` | Set a remote endpoint with `{address, hostKeyFingerprint}`. Returns `200 {cluster, address, hostKeyFingerprint, updatedAt}`. The local endpoint is read-only (`server.sftp.endpoint_local`). |
+| `POST /clusters/{name}/sftp-token` | `sftp:tokens:read` and `sftp:tokens:issue` | Returns `201 {id, cluster, prefix, createdAt, lastUsedAt, revokedAt, token}`. The secret is shown once. Two active tokens cause 409 `server.sftp.token_limit_reached`. |
+| `DELETE /clusters/{name}/sftp-token/{id}` | `sftp:tokens:read` and `sftp:tokens:revoke` | Revoke an active token on this registration and its sessions. Returns 204 on success or 404 `server.sftp.token_not_found` for a missing token. |
 
-`GET /clusters/{name}/sftp` response, the same for every cluster:
+The existing `users:manage` and `cluster:manage` grants retain their respective account and registration operations. The API checks target account protections before any administrative revocation. Personal credential management stays with the owner. Each cluster duty applies to the same verified registration UID. See the [Spec 039 fleet permissions](../../039-per-server-access/contracts/fleet-permissions.md).
+
+A caller with both views can receive this response from `GET /clusters/{name}/sftp`.
 
 ```json
 {
   "cluster": "edge-1",
   "local": false,
+  "capabilities": {
+    "viewEndpoint": true,
+    "editEndpoint": true,
+    "viewTokens": true,
+    "issueToken": false,
+    "revokeToken": true
+  },
   "address": "sftp.edge-1.example.com:2222",
   "hostKeyFingerprint": "SHA256:…",
   "tokens": [{"id": 12, "cluster": "edge-1", "prefix": "gpsftps_ab12…", "createdAt": "…", "lastUsedAt": null, "revokedAt": null}]
 }
 ```
 
-`address` and `hostKeyFingerprint` are `null` when unset. `tokens` lists active tokens only, newest first. A token has no name column: the drawer labels it by `prefix` and `createdAt`. Unknown clusters answer 404 (`server.not_found`) on every cluster route.
+The response always includes all five capability flags. Endpoint readers receive `address` and `hostKeyFingerprint`, each `null` when unset. Token readers receive `tokens` listing active tokens only, newest first, or `[]` when none exist. The response omits all fields of a section the caller cannot read. A registration missing both views gives the same 404 as an unknown registration (`server.not_found`). A caller who can see a section but lacks a required mutation duty gets 403.
 
-Session-token requests are refused on all of these (403 `server.forbidden`). The panel's own cluster (`local: true`) reads its address from Helm values (`sftp.publicAddress`, passed to the API as `GAMEPLANE_SFTP_PUBLIC_ADDRESS`) and its fingerprint from the host key Secret (`GAMEPLANE_SFTP_HOST_KEY_SECRET`, key `host_key`). Remote clusters read both from the stored endpoint (`PUT`), see data-model.md (`sftp_cluster_endpoints`). The fingerprint is the OpenSSH `SHA256:` form; `PUT` rejects anything else (`server.sftp.fingerprint_invalid`) and addresses that are not `host` or `host:port` (`server.sftp.endpoint_invalid`).
+SFTP session tokens cannot call the dashboard routes (403 `server.forbidden`). The panel's own cluster (`local: true`) reads its address from Helm values (`sftp.publicAddress`, passed to the API as `GAMEPLANE_SFTP_PUBLIC_ADDRESS`) and its fingerprint from the host key Secret (`GAMEPLANE_SFTP_HOST_KEY_SECRET`, key `host_key`). Remote clusters read both from the stored endpoint in `sftp_cluster_endpoints`.
+
+New endpoint writes require an OpenSSH `SHA256:` fingerprint containing exactly 32 digest bytes encoded as 43 unpadded standard Base64 characters. Older stored values remain available for display. Invalid encodings return `server.sftp.fingerprint_invalid`. The address accepts a host or bracketed IPv6 literal with an optional decimal port from 1 to 65535 and has a limit of 255 UTF-8 bytes. Invalid addresses return `server.sftp.endpoint_invalid`.
 
 ## Agent (mTLS, `/v1/targets/{uid}` prefix as today)
 
@@ -80,22 +93,25 @@ Session-token requests are refused on all of these (403 `server.forbidden`). The
 
 ## File-access check (API-internal, research R8)
 
-Every route above and the existing Files tab routes call one helper; none tests a permission key directly.
+The SFTP and dashboard Files routes use the same UID-bound file policy. The agent checks the actual object, descendants and overwrite effects before making a change.
 
 ```go
 // api/internal/rbac/fileaccess.go
 type FileAction string // list, stat, read, download, create, write, upload, rename, mkdir, delete
 
 type FileTarget struct{ Cluster, Namespace, Server string; Paths []string }
+type ServerRef struct{ UID, Cluster, Namespace, Name string; CanUpload bool }
 
 type FileAccess interface {
     // VisibleServers returns the servers on cluster whose files the user may list.
     VisibleServers(ctx context.Context, user *auth.User, cluster string) ([]ServerRef, error)
     // Allow decides one action on target; rename passes {from, to}.
     Allow(ctx context.Context, user *auth.User, action FileAction, target FileTarget) error
-    // FilterEntries drops listing entries the user may not list (identity today).
+    // FilterEntries retains permitted entries and traversal to selected descendants.
     FilterEntries(ctx context.Context, user *auth.User, target FileTarget, names []string) ([]string, error)
 }
 ```
 
-Today's implementation: list/stat/read/download → `servers:read`; create/write/upload/rename/mkdir/delete → `servers:write` or ownership/collaboration, as the Files tab routes check now. Spec 039 replaces the implementation, not the interface.
+Under Spec 039, SFTP requires effective `server.view` and `sftp.connect` plus Files grants after Blocks on this UID and path. Target login and discovery also require a reachable `files.list` path. Legacy fleet grants and owner rights contribute only their mapped operations. A service token, a personal credential or a retired collaborator assignment supplies no server rights.
+
+Listing, stat and read are independent. Download requires read as well. Each upload requires `files.upload` and the applicable create and list or write and read grants. Resume always requires write and read on the existing file. A rename checks both paths, the source removal, destination creation, descendants and any overwritten entry. Deletion requires read on files and list on directories. The [server action catalog](../../../gp-module/pkg/serveraccess/catalog.go) records these dependencies.

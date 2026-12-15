@@ -52,7 +52,8 @@ func mountSFTPRoutes(r chi.Router, sessions *auth.SessionStore, store *db.Store)
 	r.Put("/me/sftp/login-name", h.setLoginName)
 	r.Post("/me/sftp/password", h.generatePassword)
 	r.Delete("/me/sftp/password", h.revokePassword)
-	// Admin view and revoke of another user's SFTP credentials (users:manage in rbac.go).
+	// Account credential views and revocations have separate userSftp duties.
+	// The historical users:manage key also covers these account operations.
 	admin := &sftpAdminHandler{sessions: sessions, store: store}
 	r.Get("/{id}/sftp", admin.get)
 	r.Delete("/{id}/sftp/keys/{keyId}", admin.deleteKey)
