@@ -33,17 +33,7 @@ func TestAPI_ModUpload(t *testing.T) {
 	applyBusyboxGameServer(t, ns, gs, tmpl)
 	waitPVCBound(t, ns, gs+"-data", 90*time.Second)
 	requireAgentReady(t, ns, gs)
-	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
-		resp, body, err := cli.Get("/servers/" + gs + "/mods")
-		if err != nil {
-			return false, "GET /mods: " + err.Error()
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false, "status=" + http.StatusText(resp.StatusCode) + " body=" + string(body)
-		}
-		return true, ""
-	})
+	waitForMods(t, cli, gs)
 
 	// Build the multipart body the dashboard's Upload mode sends.
 	var buf bytes.Buffer
