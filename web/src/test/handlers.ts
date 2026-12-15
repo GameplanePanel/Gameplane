@@ -626,6 +626,7 @@ export const handlers = [
 
   // Pod/StatefulSet/GameServer Kubernetes events (Overview events feed).
   http.get("/servers/:name/events", () => HttpResponse.json([])),
+  http.get("/servers/:name/mods/registry/providers", () => HttpResponse.json([])),
   http.get("/servers/:name/mods", () => HttpResponse.json([])),
   http.get("/servers/:name/mods/updates", () => HttpResponse.json({ updates: [], checkedAt: new Date().toISOString() })),
   http.post("/servers/:name/mods/install", async ({ request }) => {
@@ -890,6 +891,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     }),
 
     ...fleetHandlers,
+    http.get("/admin/telemetry/notice", () => HttpResponse.json({pending:false})),
     http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true })),
     http.get("/servers/mc-survival/access/members/options", () => HttpResponse.json({
       uid: survivalUID,

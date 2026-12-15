@@ -90,6 +90,20 @@ test.describe("server settings sub-tabs", () => {
     for (const t of subTabs) {
       // Available sections depend on the server's template.
       const btn = page.getByRole("tab", { name: t, exact: true });
+      if (t === "Security") {
+        const controls = page.waitForResponse(response =>
+          new URL(response.url()).pathname === "/servers/alpha/settings/security");
+        await btn.click();
+        const response = await controls;
+        expect(response.status()).toBe(200);
+        const params = new URL(response.url()).searchParams;
+        expect(params.get("namespace")).toBe("gameplane-games");
+        expect(params.get("expectedUid")).toBe("local/gameplane-games/alpha");
+        expect(await response.json()).toMatchObject({
+          uid:params.get("expectedUid"),controls:{runAsUser:{kind:"security-id",editable:true}},
+        });
+        continue;
+      }
       if (await btn.isVisible().catch(() => false)) {
         await btn.click();
         await page.waitForTimeout(200);

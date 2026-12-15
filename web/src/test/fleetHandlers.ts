@@ -40,6 +40,30 @@ async function fixture(request: Request, path: string) {
 }
 
 export const fleetHandlers = [
+  http.get("/access/review", () => HttpResponse.json({items:[],people:0,servers:0,scopes:0,unknown:0,observations:0})),
+  http.get("/servers/:name/players/operators", () => HttpResponse.json([])),
+  http.get("/servers/:name/modpack", () => HttpResponse.json({
+    active:null,phase:"",message:"",backupName:"",keyShared:false,missingFiles:[],
+    missingFilesUnknown:false,downloadsPath:"",backupAvailable:false,
+  })),
+  http.get("/servers/:name/settings/security", async ({params,request}) => {
+    const url = new URL(request.url);
+    const response = await fixture(request, "/servers/"+encodeURIComponent(String(params.name))+"/access"+url.search);
+    if (!response.ok) return new HttpResponse(null,{status:response.status});
+    const access = await response.json() as {target:{uid:string}; permissions:string[]; availableActions:string[]};
+    const uid = access.target.uid;
+    if (!uid || url.searchParams.get("expectedUid") !== uid) return new HttpResponse(null,{status:409});
+    if (!access.availableActions?.includes("settings.security.view")) return new HttpResponse(null,{status:403});
+    const editable = access.availableActions.includes("settings.security.edit") &&
+      access.permissions.some(key => key === "*" || key === "servers:security");
+    const id = {kind:"security-id",editable};
+    return HttpResponse.json({
+      uid,resourceVersion:"1",
+      fields:{runAsUser:null,runAsGroup:null,fsGroup:null,volumeOwnershipCheck:null},
+      controls:{runAsUser:id,runAsGroup:id,fsGroup:id,
+        volumeOwnershipCheck:{kind:"string",editable,choices:["EveryStart","OnlyWhenWrong"]}},
+    });
+  }),
   http.get("/servers/:name/template", async ({ params, request }) => {
     const response = await fixture(request, `/servers/${encodeURIComponent(String(params.name))}${new URL(request.url).search}`);
     if (!response.ok) return new HttpResponse(null, { status: response.status });
