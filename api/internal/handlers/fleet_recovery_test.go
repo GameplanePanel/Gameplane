@@ -40,9 +40,15 @@ func TestFleetRecoveryMatchesSingleServerControls(t *testing.T) {
 		{"blocked-schedule", "", "schedules.create", []string{"backups.create"}},
 		{"blocked-backup", "", "backups.view", nil},
 		{"blocked-result", "", "backups.create", nil},
+		{"restore", "", "", []string{"backups.create", "schedules.create", "restores.applyExisting"}},
+		{"restore-view", "", "restores.view", []string{"backups.create", "schedules.create"}},
+		{"restore-apply", "", "restores.applyExisting", []string{"backups.create", "schedules.create"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			grants := []string{"servers:read", "backups:read", "backups:write", "schedules:read", "schedules:write"}
+			if strings.HasPrefix(tc.name, "restore") {
+				grants = append(grants, "backups:restore")
+			}
 			grants = slices.DeleteFunc(grants, func(key string) bool { return key == tc.skip })
 			rt, user, k, _ := inlineTestPlacement(t, grants...)
 			if tc.name == "missing-template" {
@@ -72,7 +78,7 @@ func TestFleetRecoveryMatchesSingleServerControls(t *testing.T) {
 			if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &detail) != nil {
 				t.Fatalf("detail %d %s", rr.Code, rr.Body)
 			}
-			for _, action := range []string{"backups.create", "schedules.create"} {
+			for _, action := range []string{"backups.create", "schedules.create", "restores.applyExisting"} {
 				if slices.Contains(detail.Available, action) != slices.Contains(actual, action) {
 					t.Fatalf("detail %v disagrees with fleet %v", detail.Available, actual)
 				}

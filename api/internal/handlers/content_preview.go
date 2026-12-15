@@ -18,7 +18,7 @@ import (
 func recoveryCreateActions(ctx context.Context, b access.Binding) []string {
 	job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{}}}
 	allowed := []string{}
-	for _, id := range []string{"backups.create", "schedules.create"} {
+	for _, id := range []string{"backups.create", "schedules.create", "restores.applyExisting"} {
 		if recoveryAllowed(ctx, b, id, access.Projection(id), job) {
 			allowed = append(allowed, id)
 		}
@@ -31,7 +31,7 @@ func recoveryContentEntryPoints(ctx context.Context, b access.Binding, permitted
 	for _, id := range recoveryCreateActions(ctx, b) {
 		permitted[id] = true
 	}
-	for _, id := range strings.Fields("restores.upload restores.applyExisting restores.createNew schedules.edit schedules.retention schedules.retarget schedules.pause schedules.resume") {
+	for _, id := range strings.Fields("restores.upload restores.createNew schedules.edit schedules.retention schedules.retarget schedules.pause schedules.resume") {
 		if access.RecoveryDecision(ctx, b, id, access.Projection(id), job, true).Status == access.Permitted {
 			permitted[id] = true
 		}

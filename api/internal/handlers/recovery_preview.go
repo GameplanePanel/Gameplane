@@ -72,7 +72,7 @@ func (h settingsAccess) previewRecovery(r *http.Request, b access.Binding, rq ac
 		return unavailable()
 	}
 	k, ok := rt.Registry.Get(target.Cluster)
-	if !ok {
+	if !ok || k == nil || k.Dynamic == nil {
 		return unavailable()
 	}
 	if kind == "servers" {
@@ -80,7 +80,7 @@ func (h settingsAccess) previewRecovery(r *http.Request, b access.Binding, rq ac
 			return unavailable()
 		}
 		gs, err := k.GetGameServer(ctx, target.Namespace, target.Name)
-		if err != nil || string(gs.UID) != target.UID || gs.DeletionTimestamp != nil {
+		if err != nil || gs == nil || gs.Name != target.Name || gs.Namespace != target.Namespace || string(gs.UID) != target.UID || gs.DeletionTimestamp != nil {
 			return unavailable()
 		}
 		busy, err := serverBusy(ctx, k, target.Namespace, gs)
@@ -94,7 +94,7 @@ func (h settingsAccess) previewRecovery(r *http.Request, b access.Binding, rq ac
 		return unavailable()
 	}
 	obj, err := k.Dynamic.Resource(kube.GVRs[kind]).Namespace(target.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
-	if err != nil || string(obj.GetUID()) != ref.UID || obj.GetDeletionTimestamp() != nil || ref.Generation != 0 && obj.GetGeneration() != ref.Generation {
+	if err != nil || obj == nil || obj.GetName() != ref.Name || obj.GetNamespace() != target.Namespace || string(obj.GetUID()) != ref.UID || obj.GetDeletionTimestamp() != nil || ref.Generation != 0 && obj.GetGeneration() != ref.Generation {
 		return unavailable()
 	}
 	child, err := rt.ChildBinding(ctx, b.Snapshot.UserID, target.Cluster, target.Namespace, kind, obj)
@@ -115,7 +115,8 @@ func (h settingsAccess) previewRecovery(r *http.Request, b access.Binding, rq ac
 		}
 		verified = restore.AwaitingConfirmation(ref.Generation) && (restore.Status.Upload == nil || restore.Status.Upload.TopFolder == "" || ref.DropTopFolder != nil)
 	}
-	return decide(child, verified), true
+	live, ok := rt.Registry.Get(target.Cluster)
+	return decide(child, verified && ok && live == k), true
 }
 
 // Run the same read-only admission checks that precede the Kubernetes write.
@@ -141,7 +142,7 @@ func (h settingsAccess) previewRecoveryChange(r *http.Request, b access.Binding,
 		return decide(false)
 	}
 	k, ok := rt.Registry.Get(target.Cluster)
-	if !ok {
+	if !ok || k == nil || k.Dynamic == nil {
 		return decide(false)
 	}
 	var live *unstructured.Unstructured
@@ -152,7 +153,7 @@ func (h settingsAccess) previewRecoveryChange(r *http.Request, b access.Binding,
 			return decide(false)
 		}
 		live, err = k.Dynamic.Resource(kube.GVRs[kind]).Namespace(target.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
-		if err != nil || string(live.GetUID()) != ref.UID || live.GetDeletionTimestamp() != nil || ref.Generation != 0 && live.GetGeneration() != ref.Generation {
+		if err != nil || live == nil || live.GetName() != ref.Name || live.GetNamespace() != target.Namespace || string(live.GetUID()) != ref.UID || live.GetDeletionTimestamp() != nil || ref.Generation != 0 && live.GetGeneration() != ref.Generation {
 			return decide(false)
 		}
 		old, err := rt.ChildBinding(ctx, b.Snapshot.UserID, target.Cluster, target.Namespace, kind, live)

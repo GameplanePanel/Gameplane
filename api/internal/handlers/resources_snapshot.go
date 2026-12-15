@@ -117,12 +117,15 @@ var errSnapshotNotAvailable = errors.New("snapshot recovery is not permitted or 
 // and authorized the Backup, the snapshot must belong to that exact object.
 // Never disclose whether a rejected name belongs to a different workload.
 func activeSnapshot(ctx context.Context, k *kube.Client, namespace, name string, backup *unstructured.Unstructured) (string, *unstructured.Unstructured, error) {
-	if len(validation.IsDNS1123Subdomain(name)) != 0 {
+	if k == nil || k.Dynamic == nil || len(validation.IsDNS1123Subdomain(name)) != 0 {
 		return "", nil, errSnapshotNotAvailable
 	}
 	snapshot, err := k.Dynamic.Resource(volumeSnapshotGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return "", nil, snapshotReadError(err)
+	}
+	if snapshot == nil {
+		return "", nil, errSnapshotNotAvailable
 	}
 	ready, _, _ := unstructured.NestedBool(snapshot.Object, "status", "readyToUse")
 	owner := metav1.GetControllerOf(snapshot)
@@ -138,7 +141,7 @@ func activeSnapshot(ctx context.Context, k *kube.Client, namespace, name string,
 			return "", nil, snapshotReadError(err)
 		}
 	}
-	if backup.GetUID() != owner.UID || backup.GetNamespace() != namespace || backup.GetName() != owner.Name ||
+	if backup == nil || backup.GetUID() != owner.UID || backup.GetNamespace() != namespace || backup.GetName() != owner.Name ||
 		strAt(backup, "spec", "strategy") != "volume-snapshot" || !currentBackupInputs(ctx, k, backup) ||
 		strAt(backup, "status", "phase") != backupPhaseSucceeded || strAt(backup, "status", "snapshotID") != name {
 		return "", nil, errSnapshotNotAvailable

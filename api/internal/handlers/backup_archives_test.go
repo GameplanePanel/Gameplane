@@ -61,7 +61,7 @@ func fakeBackupClient(objs ...runtime.Object) *kube.Client {
 
 // newBackupFixture builds a Backup for server "alpha" with the given phase and strategy.
 func newBackupFixture(name, phase, strategy string) *unstructured.Unstructured {
-	return &unstructured.Unstructured{Object: map[string]any{
+	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Backup",
 		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace, "uid": "backup-uid-1"},
@@ -72,6 +72,11 @@ func newBackupFixture(name, phase, strategy string) *unstructured.Unstructured {
 			"completionTime": "2026-01-02T03:04:05Z",
 		},
 	}}
+	if phase == "Succeeded" && strategy != "volume-snapshot" {
+		obj.Object["spec"].(map[string]any)["repoRef"] = map[string]any{"name": "repository", "key": "repo"}
+		obj.Object["status"].(map[string]any)["snapshotID"] = "stored-snapshot"
+	}
+	return obj
 }
 
 // newExportFixture builds a BackupExport in the given phase (empty means not yet reconciled).
@@ -216,6 +221,22 @@ func TestBackupDownloadNotFinishedIs409(t *testing.T) {
 	h := newBackupTestHandler(t, store, fakeBackupClient(newBackupFixture("b1", "Running", "")), 3)
 	rr := doProblem(t, newBackupTestRouter(h), "/backups/b1:download")
 	expectBackupRefusal(t, rr, http.StatusConflict, "server.backup.download.not_ready")
+}
+
+func TestBackupDownloadIncompleteSuccessIsNotExportable(t *testing.T) {
+	for _, path := range [][]string{{"spec", "repoRef"}, {"status", "snapshotID"}} {
+		backup := newBackupFixture("b1", "Succeeded", "")
+		unstructured.RemoveNestedField(backup.Object, path...)
+		k := fakeBackupClient(backup)
+		h := newBackupTestHandler(t, newTestStore(t), k, 3)
+		rr := doProblem(t, newBackupTestRouter(h), "/backups/b1:download")
+		expectBackupRefusal(t, rr, http.StatusConflict, "server.backup.download.not_ready")
+		for _, a := range k.Dynamic.(*dynamicfake.FakeDynamicClient).Actions() {
+			if a.GetVerb() == "create" {
+				t.Fatalf("scheduled a worker for missing %s", path)
+			}
+		}
+	}
 }
 
 func TestBackupDownloadSnapshotStrategyIs400(t *testing.T) {

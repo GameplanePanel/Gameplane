@@ -114,8 +114,8 @@ func TestRecoveryOptionsAndContentChangesUseCurrentServer(t *testing.T) {
 	write("BackupSchedule", "current-schedule", repo, "previous-server", "", 403)
 	write("BackupSchedule", "current-schedule", repo, "server-uid", "", 201)
 	archive := fleetObject("Backup", ns, "archive", "archive-uid")
-	archive.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": "survival"}}
-	archive.Object["status"] = map[string]any{"phase": "Succeeded"}
+	archive.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": "survival"}, "repoRef": repo["repoRef"]}
+	archive.Object["status"] = map[string]any{"phase": "Succeeded", "snapshotID": "stored-snapshot"}
 	archive.SetAnnotations(map[string]string{access.RecoveryServerUID: "server-uid"})
 	if _, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Create(ctx, archive, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

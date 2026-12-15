@@ -153,6 +153,7 @@ func defaultBackupExportURL(host backupExportHost, uid string) *url.URL {
 type backupSource struct {
 	backup     *kube.Backup
 	completion time.Time
+	ready      bool
 }
 
 // download handles GET /backups/{name}:download?format=tar.gz|zip.
@@ -192,7 +193,7 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 		h.refuseCode(w, req, auditPath, target, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}
-	if src.backup.Status.Phase != backupPhaseSucceeded {
+	if src.backup.Status.Phase != backupPhaseSucceeded || (src.backup.Spec.Strategy != "volume-snapshot" && !src.ready) {
 		h.refuseMessage(w, req, auditPath, target, "not_ready", messages.New("server.backup.download.not_ready", nil))
 		return
 	}
@@ -288,12 +289,15 @@ func loadBackupSource(ctx context.Context, k *kube.Client, ns, name string) (*ba
 		}
 		return nil, fmt.Errorf("get backup %s: %w", name, err)
 	}
+	if u == nil || u.GetName() != name || u.GetNamespace() != ns || u.GetUID() == "" {
+		return nil, nil
+	}
 	bk := &kube.Backup{}
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, bk); err != nil {
 		return nil, fmt.Errorf("get backup %s: convert from unstructured: %w", name, err)
 	}
 	bk.ServerUID = kube.ChildServerUID("backups", u)
-	src := &backupSource{backup: bk}
+	src := &backupSource{backup: bk, ready: resticBackupReady(u)}
 	if s, found, _ := unstructured.NestedString(u.Object, "status", "completionTime"); found {
 		if t, perr := time.Parse(time.RFC3339, s); perr == nil {
 			src.completion = t

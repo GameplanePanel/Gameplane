@@ -185,12 +185,15 @@ func selectedUIDs(ctx context.Context, rt *access.Runtime, u *auth.User, cl, ns,
 }
 
 func permitProvision(req *http.Request, k *kube.Client, ns string, obj *unstructured.Unstructured) error {
-	rt := access.RuntimeFrom(req.Context())
+	return permitProvisionAt(req.Context(), k, scope.RequestedCluster(req), ns, obj)
+}
+
+func permitProvisionAt(ctx context.Context, k *kube.Client, cl, ns string, obj *unstructured.Unstructured) error {
+	rt := access.RuntimeFrom(ctx)
 	if rt == nil {
 		return nil
 	}
-	u := auth.UserFromContext(req.Context())
-	cl := scope.RequestedCluster(req)
+	u := auth.UserFromContext(ctx)
 	// Full writers still pass validateSnapshotDataSource during admission.
 	// Provision-only callers can supply only the storage size below.
 	if !rbac.InfrastructureAllowed(u, cl, ns, "servers:create", "servers:write") {
@@ -230,16 +233,19 @@ func permitProvision(req *http.Request, k *kube.Client, ns string, obj *unstruct
 			return errScopeDenied
 		}
 	}
-	return checkProvisionTemplate(req, k, ns, obj)
+	return checkProvisionTemplateAt(ctx, k, cl, ns, obj)
 }
 
 func checkProvisionTemplate(req *http.Request, k *kube.Client, ns string, obj *unstructured.Unstructured) error {
-	rt := access.RuntimeFrom(req.Context())
+	return checkProvisionTemplateAt(req.Context(), k, scope.RequestedCluster(req), ns, obj)
+}
+
+func checkProvisionTemplateAt(ctx context.Context, k *kube.Client, cl, ns string, obj *unstructured.Unstructured) error {
+	rt := access.RuntimeFrom(ctx)
 	if rt == nil {
 		return nil
 	}
-	u := auth.UserFromContext(req.Context())
-	cl := scope.RequestedCluster(req)
+	u := auth.UserFromContext(ctx)
 	if !rbac.InfrastructureAllowed(u, cl, ns, "servers:create", "servers:write") {
 		return errScopeDenied
 	}
@@ -250,14 +256,14 @@ func checkProvisionTemplate(req *http.Request, k *kube.Client, ns string, obj *u
 	if k == nil || k.Dynamic == nil {
 		return errScopeDenied
 	}
-	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), name, metav1.GetOptions{})
+	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, name, metav1.GetOptions{})
 	if err != nil || tmpl == nil || tmpl.GetName() != name || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil {
 		return errScopeDenied
 	}
 	if u.Can("templates:read", true, cl, "") {
 		return nil
 	}
-	uids, err := selectedUIDs(req.Context(), rt, u, cl, ns, "templates:use")
+	uids, err := selectedUIDs(ctx, rt, u, cl, ns, "templates:use")
 	if err != nil {
 		return err
 	}

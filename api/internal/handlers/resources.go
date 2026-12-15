@@ -305,7 +305,7 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && obj != nil {
 			var visible bool
-			obj, visible = childProjection(req, kind, obj)
+			obj, visible = childProjection(req, k, kind, obj)
 			if !visible {
 				httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
 				return
@@ -431,7 +431,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && access.RuntimeFrom(req.Context()) != nil {
-			projected, visible := childProjection(req, kind, created)
+			projected, visible := childProjection(req, k, kind, created)
 			if visible {
 				_ = json.NewEncoder(w).Encode(projected)
 			}
@@ -577,7 +577,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && updated != nil {
 			var visible bool
-			updated, visible = childProjection(req, kind, updated)
+			updated, visible = childProjection(req, k, kind, updated)
 			if !visible {
 				httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
 				return
