@@ -855,11 +855,7 @@ export function buildSsoOnlyHandlers() {
  */
 const wsOrigin = typeof window !== "undefined" ? window.location.origin.replace(/^http/, "ws") : "ws://localhost:5173";
 
-export function buildScreenshotHandlers() {
-  const screenshot = getScreenshotData();
-  const data = { ...screenshot, servers: screenshot.servers.map(server => ({
-    ...server, metadata: { ...server.metadata, uid: server.metadata.uid ?? ["local", server.metadata.namespace, server.metadata.name].join("/") },
-  })) };
+export function buildScreenshotHandlers(data = getScreenshotData()) {
   const survivalUID = data.servers.find(server => server.metadata.name === "mc-survival")?.metadata.uid;
   const survivalRoles = [
     {id:"power-user", name:"Power User", grants:[{action:"server.view"}, {action:"power.restart"}]},
@@ -1006,7 +1002,7 @@ export function buildScreenshotHandlers() {
       return HttpResponse.json(template ?? makeTemplate({ metadata: { name } }));
     }),
 
-    // Servers: all 5 screenshot servers
+    // The demo supplies its mutable server list to this same set of readers.
     http.get("/servers", () =>
       HttpResponse.json({
         items: data.servers,

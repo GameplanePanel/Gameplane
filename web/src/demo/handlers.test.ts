@@ -7,8 +7,7 @@ import type { BackupSchedule, GameServer, Restore, User } from "@/types";
 
 const BASE = "/demo/";
 
-// The demo writes into the screenshot dataset's module-level arrays, so each
-// test loads the modules afresh and starts from the sample data.
+// Each handler set models one tab, including its mutable sample data.
 beforeEach(() => {
   vi.resetModules();
 });
@@ -52,14 +51,25 @@ describe("buildDemoHandlers", () => {
       spec: { templateRef: { name: "valheim" } },
     });
     expect(created.status).toBe(201);
+    const server = await created.json() as GameServer;
+    expect(server.metadata.uid).toBeTruthy();
+    const detail = async () => call("GET", "/servers/demo-valheim");
+    expect((await (await detail()).json() as GameServer).metadata.uid).toBe(server.metadata.uid);
     expect(await serverNames(call)).toContain("demo-valheim");
     expect((await call("POST", "/servers", { metadata: { name: "demo-valheim" } })).status).toBe(409);
 
     const updated = await call("PUT", "/servers/demo-valheim", { spec: { templateRef: { name: "valheim" }, version: "2" } });
     expect(((await updated.json()) as GameServer).spec.version).toBe("2");
+    expect((await (await detail()).json() as GameServer).spec.version).toBe("2");
 
     expect((await call("DELETE", "/servers/demo-valheim")).status).toBe(204);
     expect(await serverNames(call)).not.toContain("demo-valheim");
+    expect((await detail()).status).toBe(404);
+    const replacement = await (await call("POST", "/servers", { metadata: { name: "demo-valheim" } })).json() as GameServer;
+    expect(replacement.metadata.uid).toBeTruthy();
+    expect(replacement.metadata.uid).not.toBe(server.metadata.uid);
+    expect((await (await detail()).json() as GameServer).metadata.uid).toBe(replacement.metadata.uid);
+    expect(await serverNames((await setup()).call)).not.toContain("demo-valheim");
   });
 
   it("names a server created without a name", async () => {
@@ -86,8 +96,24 @@ describe("buildDemoHandlers", () => {
     const copy = (await (await call("POST", `/servers/${name}:clone`, { newName: "demo-copy" })).json()) as GameServer;
     expect(copy.metadata.name).toBe("demo-copy");
     expect(await serverNames(call)).toContain("demo-copy");
+    const source = (await (await call("GET", `/servers/${name}`)).json()) as GameServer;
+    expect(copy.metadata.uid).toBeTruthy();
+    expect(copy.metadata.uid).not.toBe(source.metadata.uid);
+    expect(copy.metadata.annotations?.["gameplane.local/owner-id"]).toBe("1");
     const unnamed = (await (await call("POST", `/servers/${name}:clone`, {})).json()) as GameServer;
     expect(unnamed.metadata.name).toBe(`${name}-copy`);
+  });
+
+  it("isolates capture opt-ins and annotations from new server identities", async () => {
+    const { call } = await setup();
+    const spec = { templateRef: { name: "valheim" }, capture: { enabled: true, nodeDiagnostic: true } };
+    expect((await call("POST", "/servers", { metadata: {name: "capture-on"}, spec })).status).toBe(400);
+    const source = "mc-survival";
+    const copy = await (await call("POST", `/servers/${source}:clone`, { newName: "clean-copy" })).json() as GameServer;
+    expect(copy.metadata.annotations).toEqual({"gameplane.local/owner-id":"1", "gameplane.local/owner":"admin"});
+    expect(copy.spec.capture).toBeUndefined();
+    expect(copy.status?.capture).toBeUndefined();
+    expect((await (await call("GET", `/servers/${source}`)).json() as GameServer).spec.capture?.enabled).toBe(true);
   });
 
   it("signs out and back in", async () => {
@@ -132,6 +158,7 @@ describe("buildDemoHandlers", () => {
 
   it("keeps created, edited and deleted users", async () => {
     const { call } = await setup();
+    expect((await call("POST", "/users", { username: "undecided" })).status).toBe(400);
     const created = (await (await call("POST", "/users", { username: "demo-user", role: "viewer" })).json()) as User;
     const edited = (await (await call("PATCH", `/users/${created.id}`, { displayName: "Demo", email: "demo@example.com", role: "operator" })).json()) as User;
     expect(edited).toMatchObject({ displayName: "Demo", email: "demo@example.com", role: "operator" });
