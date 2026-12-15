@@ -12,6 +12,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // SFTPCaller identifies a request made on behalf of the SFTP endpoint. SessionID is 0 for service-token requests.
@@ -147,7 +148,9 @@ func (s *SessionStore) SFTPSessionGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, req)
 			return
 		}
-		if len(req.Header.Values("Upgrade")) != 0 || !sftpRouteAllowed(req.Method, req.URL.Path) {
+		// Check the original query before rewriting its cluster. Query().Encode()
+		// otherwise drops malformed selectors or paths before RBAC sees them.
+		if len(req.Header.Values("Upgrade")) != 0 || !sftpRouteAllowed(req.Method, req.URL.Path) || !scope.ValidTargetQuery(req) {
 			s.sftpAudit(req.Context(), req, "sftp-refused", http.StatusForbidden)
 			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 			return

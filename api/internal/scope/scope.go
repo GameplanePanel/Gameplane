@@ -15,6 +15,7 @@ package scope
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -52,13 +53,41 @@ func configuredNamespaces(extra string) []string {
 // not on the allow-list.
 var ErrForbiddenNamespace = errors.New("namespace not permitted")
 
+// ValidTargetQuery rejects ambiguous selectors before either authorization or
+// dispatch. URL.Query silently discards malformed fields, which could turn a
+// requested remote target into the default cluster or namespace.
+func ValidTargetQuery(req *http.Request) bool {
+	_, ok := targetQuery(req)
+	return ok
+}
+
+func targetQuery(req *http.Request) (url.Values, bool) {
+	if req == nil || req.URL == nil {
+		return nil, false
+	}
+	q, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil || len(q["cluster"]) > 1 || len(q["namespace"]) > 1 {
+		return nil, false
+	}
+	for key := range q {
+		if key != "cluster" && strings.EqualFold(key, "cluster") || key != "namespace" && strings.EqualFold(key, "namespace") {
+			return nil, false
+		}
+	}
+	return q, true
+}
+
 // Resolve returns the namespace to use for this request. If the request
 // has no `namespace` query param, DefaultNamespace is used. Any provided
 // value must be on AllowedNamespaces. Per-caller authorization (which
 // namespaces a user may act in) is enforced separately by the rbac
 // middleware via the caller's permission bindings.
 func Resolve(req *http.Request) (string, error) {
-	requested := strings.TrimSpace(req.URL.Query().Get("namespace"))
+	q, ok := targetQuery(req)
+	if !ok {
+		return "", ErrForbiddenNamespace
+	}
+	requested := strings.TrimSpace(q.Get("namespace"))
 	if requested == "" {
 		return DefaultNamespace, nil
 	}

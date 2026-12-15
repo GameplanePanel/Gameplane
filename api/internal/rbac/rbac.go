@@ -72,6 +72,10 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 				httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 				return
 			}
+			if !scope.ValidTargetQuery(req) {
+				httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
+				return
+			}
 			if workloadRouteCandidate(u, req.Method, req.URL.Path) || sftpDutyRoute(u, req.Method, req.URL.Path) {
 				next.ServeHTTP(w, req)
 				return

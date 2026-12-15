@@ -10,7 +10,9 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -28,6 +30,37 @@ func TestMiddleware_Unauthenticated(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("code=%d", rr.Code)
+	}
+}
+
+func TestMiddlewareRejectsAmbiguousTargetsBeforeDispatch(t *testing.T) {
+	reg := kube.NewRegistry(scope.DefaultCluster)
+	reg.Set(scope.DefaultCluster, &kube.Client{})
+	actor := clusterWide("reader", "servers:read", "servers:write", "users:read")
+	for _, mw := range []func(http.Handler) http.Handler{
+		Middleware(reg), MiddlewareWithServerAccess(&access.Runtime{Registry: reg}, nil),
+	} {
+		next := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})
+		for _, test := range []struct {
+			method, path string
+			want         int
+		}{
+			{"GET", "/servers?cluster=local&cluster=remote", 400},
+			{"GET", "/servers?namespace=gameplane-games&namespac%65=gameplane-games", 400},
+			{"POST", "/servers?cluster=%zz", 400},
+			{"POST", "/cluster/nodes:join?cluster=local&cl%75ster=other", 400},
+			{"GET", "/users/me?namespace=not;valid", 400},
+			{"GET", "/servers?key=a&key=b&cluster=local", 204},
+		} {
+			req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), actor), test.method, test.path, nil)
+			res := httptest.NewRecorder()
+			mw(next).ServeHTTP(res, req)
+			if res.Code != test.want {
+				t.Errorf("%s %s returned %d want %d: %s", test.method, test.path, res.Code, test.want, res.Body)
+			}
+		}
 	}
 }
 
