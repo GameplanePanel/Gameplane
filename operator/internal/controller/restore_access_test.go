@@ -21,7 +21,8 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 		"valid", "no policy", "missing approval", "changed destination", "repository as environment", "extra approval",
 		"invalid source", "missing snapshot UID", "replaced snapshot", "changed backup", "missing creator", "invalid creator",
 		"copied content", "unapproved mods", "unapproved pack", "source pack request", "blank source revision",
-		"raw override only", "legacy configuration", "append override",
+		"raw override only", "legacy configuration", "append override", "raw rcon", "raw password",
+		"portal alias", "rcon alias", "shared tunnel", "reserved tunnel",
 	} {
 		t.Run(state, func(t *testing.T) {
 			ctx := t.Context()
@@ -101,6 +102,26 @@ func TestSnapshotRestoreUsesNewAdmissionAndStartsWithCaptureOff(t *testing.T) {
 						gs.Spec.Mods = &gp.GameServerModsSpec{IDs: []gp.ModRef{{ID: "321"}}}
 						rs.Annotations[accessModIDs] = "approved"
 					}
+				}
+			case "raw rcon":
+				tmpl.Spec.RCON = &gp.RCONSpec{PasswordEnv: "ADMIN_KEY"}
+				gs.Spec.Env = []corev1.EnvVar{{Name: "ADMIN_KEY", Value: "source-only"}}
+			case "raw password":
+				tmpl.Spec.ConfigSchema = []gp.ConfigField{{Name: "password", Type: "password", EnvName: "KEY"}}
+				gs.Spec.Env = []corev1.EnvVar{{Name: "KEY", Value: "source-only"}}
+			case "portal alias", "rcon alias", "shared tunnel", "reserved tunnel":
+				const name = "protected-input"
+				gs.Spec.Env = []corev1.EnvVar{serverCredentialInput(name)}
+				switch state {
+				case "portal alias":
+					portalCredentials(tmpl, name)
+				case "rcon alias":
+					tmpl.Spec.RCON = &gp.RCONSpec{PasswordSecretRef: &gp.SecretKeySelector{Name: name, Key: "password"}}
+				case "shared tunnel":
+					gs.Spec.Networking.Tunnel = &gp.GameServerTunnel{CredentialsSecretRef: &gp.SecretNameRef{Name: name}}
+				case "reserved tunnel":
+					gs.Spec.Env = nil
+					gs.Spec.Networking.Tunnel = &gp.GameServerTunnel{CredentialsSecretRef: &gp.SecretNameRef{Name: "gameplane-sftp-service-token"}}
 				}
 			case "missing snapshot UID":
 				delete(rs.Annotations, accessSnapshotUID)
@@ -327,6 +348,12 @@ func TestSnapshotPlanTiedToRestoredReferences(t *testing.T) {
 	r := &RestoreReconciler{}
 	rs := &gp.Restore{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{accessSourceServerUID: "source", accessBackupUID: "backup", accessSnapshotUID: "snapshot"}}}
 	target.Annotations = map[string]string{accessSnapshotUID: "snapshot", accessBackupUID: "backup"}
+	copies := []refCopy{{Kind: secretRefKind, OrigName: src, CopyName: dst, OrigUID: "original-uid"}}
+	digest, err := snapshotInputDigest(target, copies)
+	if err != nil || digest == "" {
+		t.Fatalf("input plan: %v", err)
+	}
+	rs.Annotations[restoreInputPlan] = digest
 	for _, plan := range []string{"", "{", "null", "[]", `[{"kind":"ConfigMap","origName":"game-env","copyName":"` + dst + `"}]`,
 		`[{"kind":"Secret","origName":"foreign","copyName":"` + dst + `"}]`,
 		`[{"kind":"Secret","origName":"game-env","copyName":"other"}]`} {
@@ -336,9 +363,34 @@ func TestSnapshotPlanTiedToRestoredReferences(t *testing.T) {
 		}
 	}
 	rs.Annotations["restore.gameplane.local/copy-plan"] = `[{"kind":"Secret","origName":"game-env","copyName":"` + dst + `"}]`
+	if err := r.checkSnapshotPlan(ctx, rs, target); !errors.Is(err, errRefNotOwned) {
+		t.Fatalf("accepted unbound source: %v", err)
+	}
+	rs.Annotations["restore.gameplane.local/copy-plan"] = `[{"kind":"Secret","origName":"game-env","copyName":"` + dst + `","origUid":"original-uid"}]`
 	if err := r.checkSnapshotPlan(ctx, rs, target); err != nil {
 		t.Fatal(err)
 	}
+	for _, alter := range []func(*gp.GameServer){
+		func(g *gp.GameServer) { g.Spec.Env[0].Name = "OTHER" },
+		func(g *gp.GameServer) { g.Spec.Env[0].ValueFrom.SecretKeyRef.Key = "other" },
+		func(g *gp.GameServer) { g.Spec.Env = append(g.Spec.Env, serverCredentialInput(dst)) },
+		func(g *gp.GameServer) {
+			g.Spec.Env = nil
+			g.Spec.Networking.Tunnel = &gp.GameServerTunnel{CredentialsSecretRef: &gp.SecretNameRef{Name: dst}}
+		},
+		func(g *gp.GameServer) { g.Spec.Image = "new-recipient" },
+	} {
+		next := target.DeepCopy()
+		alter(next)
+		if err := r.checkSnapshotPlan(ctx, rs, next); !errors.Is(err, errRefNotOwned) {
+			t.Fatalf("accepted different use of a copied input: %v", err)
+		}
+	}
+	delete(rs.Annotations, restoreInputPlan)
+	if err := r.checkSnapshotPlan(ctx, rs, target); !errors.Is(err, errRefNotOwned) {
+		t.Fatalf("accepted missing input digest: %v", err)
+	}
+	rs.Annotations[restoreInputPlan] = digest
 	target.Annotations[accessSnapshotUID] = "changed"
 	if err := r.checkSnapshotPlan(ctx, rs, target); !errors.Is(err, errRefNotOwned) {
 		t.Fatalf("accepted changed snapshot: %v", err)

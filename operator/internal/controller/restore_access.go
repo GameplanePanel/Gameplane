@@ -115,6 +115,9 @@ func snapshotContentPlan(rs *gp.Restore, gs *gp.GameServer) (string, error) {
 // its Secret along. Only the initial copy may discard regenerated values.
 // On a retry the stored target must already satisfy the same rules.
 func checkSnapshotEnvironment(gs *gp.GameServer, tmpl *gp.GameTemplate, initial bool) error {
+	if err := checkSnapshotCredentials(gs, tmpl, initial); err != nil {
+		return err
+	}
 	if len(gs.Spec.Env) == 0 && len(gs.Spec.Config) == 0 {
 		return nil
 	}
@@ -133,6 +136,15 @@ func checkSnapshotEnvironment(gs *gp.GameServer, tmpl *gp.GameTemplate, initial 
 	for key, value := range gs.Spec.Config {
 		if !fields[key].Allows(value) {
 			return fmt.Errorf("snapshot configuration overrides a content selection: %w", errLifecycleGenerationChanged)
+		}
+	}
+	passwords, _, valid := sa.TemplatePasswords(spec)
+	if !valid {
+		return fmt.Errorf("invalid snapshot credential schema: %w", errLifecycleGenerationChanged)
+	}
+	for _, v := range gs.Spec.Env {
+		if passwords[v.Name] {
+			return fmt.Errorf("snapshot environment overrides a protected credential: %w", errLifecycleGenerationChanged)
 		}
 	}
 	// Only the names are needed. Keep the typed values, including unrelated
@@ -222,11 +234,18 @@ func (r *RestoreReconciler) checkSnapshotPlan(ctx context.Context, rs *gp.Restor
 	}
 	for _, cp := range plan {
 		dst := refItem{kind: cp.Kind, name: cp.CopyName}
-		if !expected[dst] || cp.OrigName == "" || cp.CopyName != restoredRefName(gs.Name, cp.OrigName) ||
+		if !expected[dst] || cp.OrigName == "" || cp.OrigUID == "" || cp.CopyName != restoredRefName(gs.Name, cp.OrigName) ||
 			aliasesDestination(gs, refItem{kind: cp.Kind, name: cp.OrigName}) {
 			return fmt.Errorf("invalid planned snapshot reference: %w", errRefNotOwned)
 		}
 		delete(expected, dst)
+	}
+	digest, err := snapshotInputDigest(gs, plan)
+	if err != nil {
+		return err
+	}
+	if digest != rs.Annotations[restoreInputPlan] {
+		return fmt.Errorf("snapshot input binding changed: %w", errRefNotOwned)
 	}
 	return nil
 }

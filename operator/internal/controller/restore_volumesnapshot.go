@@ -230,6 +230,15 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		rs.Annotations = make(map[string]string)
 	}
 	rs.Annotations["restore.gameplane.local/copy-plan"] = string(copiesJSON)
+	if _, reviewed := rs.Annotations[accessSourceServerUID]; reviewed {
+		digest, err := snapshotInputDigest(created, copies)
+		if err != nil {
+			return r.failOrRequeue(ctx, rs, err)
+		}
+		if digest != "" {
+			rs.Annotations[restoreInputPlan] = digest
+		}
+	}
 	if contentPlan != "" {
 		rs.Annotations[restoreContentPlan] = contentPlan
 	}
@@ -285,7 +294,7 @@ func (r *RestoreReconciler) validateRestoredRefs(ctx context.Context, restored *
 		return err
 	}
 	for _, ref := range refs {
-		owned, err := r.ownershipOfRef(ctx, restored, ref.kind, ref.name, restored.Namespace)
+		_, owned, err := r.ownershipOfRef(ctx, restored, restored, ref)
 		if err != nil {
 			if !retryMissing && apierrors.IsNotFound(err) {
 				return fmt.Errorf("referenced %s %q not found: %w", ref.kind, ref.name, errRefNotOwned)
@@ -455,6 +464,7 @@ func (r *RestoreReconciler) awaitRestoredServer(
 type refCopy struct {
 	Kind     string `json:"kind"` // "Secret" or "ConfigMap"
 	OrigName string `json:"origName"`
+	OrigUID  string `json:"origUid,omitempty"`
 	CopyName string `json:"copyName"`
 }
 
@@ -471,7 +481,7 @@ func (r *RestoreReconciler) planOwnedRefCopies(
 	var copies []refCopy
 	seen := make(map[refItem]bool)
 	for _, ref := range refs {
-		owned, err := r.ownershipOfRef(ctx, orig, ref.kind, ref.name, orig.Namespace)
+		uid, owned, err := r.ownershipOfRef(ctx, orig, restored, ref)
 		if err != nil {
 			return nil, fmt.Errorf("check ownership of %s %q: %w", ref.kind, ref.name, err)
 		}
@@ -483,7 +493,7 @@ func (r *RestoreReconciler) planOwnedRefCopies(
 			return nil, fmt.Errorf("ambiguous snapshot copy name %q: %w", dst.name, errRefNotOwned)
 		}
 		seen[dst] = true
-		copies = append(copies, refCopy{Kind: ref.kind, OrigName: ref.name, CopyName: dst.name})
+		copies = append(copies, refCopy{Kind: ref.kind, OrigName: ref.name, OrigUID: uid, CopyName: dst.name})
 	}
 	return copies, nil
 }
@@ -496,7 +506,8 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 	ctx context.Context, orig, restored *gameplanev1alpha1.GameServer, copies []refCopy,
 ) error {
 	for _, cp := range copies {
-		if cp.OrigName == "" || cp.CopyName == "" || aliasesDestination(restored, refItem{kind: cp.Kind, name: cp.OrigName}) || aliasesDestination(restored, refItem{kind: cp.Kind, name: cp.CopyName}) {
+		if cp.OrigName == "" || cp.CopyName == "" || reviewedInputs(restored) && cp.OrigUID == "" ||
+			aliasesDestination(restored, refItem{kind: cp.Kind, name: cp.OrigName}) || aliasesDestination(restored, refItem{kind: cp.Kind, name: cp.CopyName}) {
 			return fmt.Errorf("invalid snapshot reference copy: %w", errRefNotOwned)
 		}
 		switch cp.Kind {
@@ -518,7 +529,7 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 						return fmt.Errorf("re-verify live Secret %q: %w", cp.CopyName, err)
 					}
 					// Compare UIDs: the live object must be the same one the cache saw, and it must be controlled.
-					if live.UID != dst.UID || live.DeletionTimestamp != nil || !metav1.IsControlledBy(live, restored) {
+					if live.UID != dst.UID || !metav1.IsControlledBy(live, restored) || !eligibleSnapshotSecret(live, restored, restored) {
 						return fmt.Errorf("secret %q is not controlled by the restored server or was replaced: %w", cp.CopyName, errRefNotOwned)
 					}
 					// Owned copy exists and verified live, skip update.
@@ -536,7 +547,7 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 				// Re-verify ownership at copy time: planning may have run a
 				// pass ago, and the named Secret could have been replaced with
 				// an unowned object at the same name since.
-				if src.DeletionTimestamp != nil || !isServerOwnedSecret(src, orig) {
+				if cp.OrigUID != "" && string(src.UID) != cp.OrigUID || !eligibleSnapshotSecret(src, orig, restored) {
 					return fmt.Errorf("source Secret %q is not owned by original server %q: %w", cp.OrigName, orig.Name, errRefNotOwned)
 				}
 				dst.Type = src.Type
@@ -565,7 +576,7 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 						return fmt.Errorf("re-verify live ConfigMap %q: %w", cp.CopyName, err)
 					}
 					// Compare UIDs: the live object must be the same one the cache saw, and it must be controlled.
-					if live.UID != dst.UID || live.DeletionTimestamp != nil || !metav1.IsControlledBy(live, restored) {
+					if live.UID != dst.UID || !metav1.IsControlledBy(live, restored) || !isServerOwnedConfigMap(live, restored) {
 						return fmt.Errorf("configmap %q is not controlled by the restored server or was replaced: %w", cp.CopyName, errRefNotOwned)
 					}
 					// Owned copy exists and verified live, skip update.
@@ -579,7 +590,7 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 				// Re-verify ownership at copy time: planning may have run a
 				// pass ago, and the named ConfigMap could have been replaced
 				// with an unowned object at the same name since.
-				if src.DeletionTimestamp != nil || !isServerOwnedConfigMap(src, orig) {
+				if cp.OrigUID != "" && string(src.UID) != cp.OrigUID || !isServerOwnedConfigMap(src, orig) {
 					return fmt.Errorf("source ConfigMap %q is not owned by original server %q: %w", cp.OrigName, orig.Name, errRefNotOwned)
 				}
 				dst.Data = src.Data
@@ -631,24 +642,35 @@ func (r *RestoreReconciler) failOrRequeue(
 // Look up the current owner directly. Callers distinguish a missing
 // source that can still appear from a reference owned by another server.
 func (r *RestoreReconciler) ownershipOfRef(
-	ctx context.Context, gs *gameplanev1alpha1.GameServer, kind, name, namespace string,
-) (bool, error) {
-	switch kind {
+	ctx context.Context, gs, target *gameplanev1alpha1.GameServer, ref refItem,
+) (string, bool, error) {
+	key := types.NamespacedName{Name: ref.name, Namespace: gs.Namespace}
+	var obj client.Object
+	switch ref.kind {
 	case secretRefKind:
-		sec := &corev1.Secret{}
-		if err := r.apiReader().Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, sec); err != nil {
-			return false, err
-		}
-		return sec.DeletionTimestamp == nil && isServerOwnedSecret(sec, gs), nil
+		obj = &corev1.Secret{}
 	case configMapRefKind:
-		cm := &corev1.ConfigMap{}
-		if err := r.apiReader().Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, cm); err != nil {
-			return false, err
-		}
-		return cm.DeletionTimestamp == nil && isServerOwnedConfigMap(cm, gs), nil
+		obj = &corev1.ConfigMap{}
 	default:
-		return false, fmt.Errorf("unsupported reference kind %q", kind)
+		return "", false, fmt.Errorf("unsupported reference kind %q", ref.kind)
 	}
+	if err := r.apiReader().Get(ctx, key, obj); err != nil {
+		return "", false, err
+	}
+	if client.ObjectKeyFromObject(obj) != key || gs.Namespace != target.Namespace {
+		return "", false, nil
+	}
+	var uid string
+	if reviewedInputs(target) {
+		uid = string(obj.GetUID())
+		if uid == "" {
+			return "", false, nil
+		}
+	}
+	if sec, ok := obj.(*corev1.Secret); ok {
+		return uid, eligibleSnapshotSecret(sec, gs, target), nil
+	}
+	return uid, ownedServerInput(obj, gs), nil
 }
 
 // restoredRefName generates a new name for a copied reference, unique to the restored server.
