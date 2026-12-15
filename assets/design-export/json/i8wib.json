@@ -451,10 +451,10 @@
                                       "type": "TEXT",
                                       "x": 0,
                                       "y": 22,
-                                      "width": 438,
+                                      "width": 334,
                                       "height": 16,
                                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                                      "text": "Hand this server to another user. You keep access only if you stay a collaborator.",
+                                      "text": "After transfer, your other permissions determine your access.",
                                       "font": ["Geist", 400, 12],
                                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                                     }

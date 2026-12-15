@@ -459,7 +459,7 @@
                                   "height": 18,
                                   "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                                   "layoutAlignSelf": "STRETCH",
-                                  "text": "Hand this server to another user. You keep access only if you stay a collaborator.",
+                                  "text": "After transfer, your other permissions determine your access.",
                                   "font": ["Geist", 400, 14],
                                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                                 },

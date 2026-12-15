@@ -229,7 +229,7 @@
     "name": "Screen/Server Detail — Settings · Danger zone",
     "width": 1440,
     "height": 900,
-    "hash": "491c743d4a60b9150e760ccbd998b04723c10f2ab7913c85e5db684a80b535f8"
+    "hash": "13f081b1010943a0a492a91f3de386941bce07991c536262f70206ffca8231ed"
   },
   {
     "file": "W8idqY",
@@ -797,7 +797,7 @@
     "name": "Screen/Server Detail — Settings · Danger zone",
     "width": 1440,
     "height": 900,
-    "hash": "5f0edace1aa3e6102aab9b74ff48b6e5816260c8a59bb3fe0771b0930a661b7e"
+    "hash": "b36f583ea1528d419f02c4979d14b8ab55b4cf3b594fa1ba44bd7c3dfb6f800a"
   },
   {
     "file": "QQtUD",
@@ -965,7 +965,7 @@
     "name": "Screen/Server Detail — Settings · Danger zone (Owner-only)",
     "width": 1440,
     "height": 900,
-    "hash": "a5d95ccc343118197c3ee4fa01abe8f5260cce120e80d9cda9179ffdd4249075"
+    "hash": "57b9766b396b568303114570992830a66957e36fe4883366443e0a0624ded4fa"
   },
   {
     "file": "gWqMD",
@@ -3198,5 +3198,29 @@
     "width": 640,
     "height": 360,
     "hash": "6211a27bfa62b5d78a38a1837f629c262cd6089e9d300fcd71747767f0dad5e5"
+  },
+  {
+    "file": "826654413-1",
+    "figId": "826654413:1",
+    "name": "State/Transfer ownership — User list",
+    "width": 640,
+    "height": 408,
+    "hash": "e10db20ebd3100d5df42a500d020ded0fa13aee370f2e8ad3180b53f90a7474f"
+  },
+  {
+    "file": "826654413-14",
+    "figId": "826654413:14",
+    "name": "State/Transfer ownership — Exact username",
+    "width": 640,
+    "height": 408,
+    "hash": "59df8e5e5cf431b1734a1cd94149698a0d91d1b1bd9ea75de878406cc9ec1840"
+  },
+  {
+    "file": "826654413-27",
+    "figId": "826654413:27",
+    "name": "State/Transfer ownership — Known user ID",
+    "width": 640,
+    "height": 408,
+    "hash": "ae94068458e9f5a0ad33faa2ab8eb3c19a9c2825ad145e521a5f50026fc5a3e0"
   }
 ]
