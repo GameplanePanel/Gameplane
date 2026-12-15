@@ -36,7 +36,7 @@ export function useInlineBackupPolicy(target:ResourceTarget, selected:boolean, b
   // Capture the selection when an edit starts, never from a background
   // refresh. A same-name replacement needs an explicit new selection.
   function select(policy:Policy, reselect:boolean) {
-    if (!changed || reselect || !policy || policy.repoRef.name !== next?.repoRef.name) {
+    if (!changed || reselect || !policy || policy.repoRef?.name !== next?.repoRef?.name) {
       setPinned(lookup(policy)?.uid);
     }
   }
@@ -63,14 +63,23 @@ export function useInlineBackupPolicy(target:ResourceTarget, selected:boolean, b
   // Probe with a valid different cron and a retention change. A permitted
   // retention clear may make a previously blocked edit possible.
   const probes:Record<string,ActionRequest> = {};
+  // The names and UIDs come from the approved projection. Check the common
+  // job effects once, then preview the complete selection before save.
+  const alternative = destinations.find(row => row.name !== old?.repoRef?.name);
+  const retained = next?.retention && (old?.retention ?? {keepLast:1});
+  if (old && alternative && may("retarget")) {
+    probes.retargetable = proposal("retarget",{...old,retention:retained,repoRef:{name:alternative.name,key:"repo"}});
+  }
   if (next && initial && matches) {
     const job = {...initial,repoRef:next.repoRef};
     if (old && may("edit")) {
       const schedule = old.schedule === "0 0 * * *" ? "0 1 * * *" : "0 0 * * *";
-      probes.editable = proposal("edit",{...job, schedule, retention:next.retention ? old.retention : undefined});
+      probes.editable = proposal("edit",{...job,schedule,retention:retained});
     }
     if (may("retention")) {
-      probes.retainable = proposal("retention",{...job,retention:old?.retention ? undefined : {keepLast:1}});
+      const keepLast = old?.retention?.keepLast === 1 ? 2 : 1;
+      probes.retainable = proposal("retention",{...job,retention:{keepLast}});
+      if (old?.retention) probes.clearable = proposal("retention",{...job,retention:undefined});
     }
   }
   // The preview for the exact draft has a separate query key. Typing a
@@ -85,13 +94,14 @@ export function useInlineBackupPolicy(target:ResourceTarget, selected:boolean, b
   const unconfigured = !old && may("create") && manager && options.isSuccess && !destinations.length;
   const toggle = active && (!!old !== !!next || allowed(old ? "remove" : "seed"));
   const edit = matches && allowed(old ? "editable" : "seed");
-  const retention = matches && allowed("retainable") && (!!old || may("create"));
-  const retarget = destinations.length > 0 && may(old ? "retarget" : "create");
+  const clearOnly = !allowed("retainable") && allowed("clearable");
+  const retention = matches && (allowed("retainable") || clearOnly) && (!!old || may("create"));
+  const retarget = destinations.length > 0 && allowed(old ? "retargetable" : "seed");
   const suspend = !!next && (old ? !!old.suspend !== !!next.suspend || allowed("suspend") : may("create"));
   const unavailable = !checking && !unconfigured && !changed &&
-    (!toggle || !!next && (!edit || !retention || !retarget || !suspend));
+    (!toggle || !!next && (!edit || !retention || clearOnly || !!alternative && !retarget || !suspend));
   return {
-    changed,valid,checking,toggle,edit,retention,retarget,suspend,unavailable,unconfigured,
+    changed,valid,checking,toggle,edit,retention,clearOnly,retarget,suspend,unavailable,unconfigured,
     initial,originalSuspend:old?.suspend,destinations,select,destinationUid:needsDestination ? pinned : undefined,
     error:canRun ? options.error : null,
   };

@@ -126,7 +126,7 @@ export function BackupsSection({ draft, onChange, review }: SectionProps & {revi
                   aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.backups.backup_destination", defaultMessage: "Backup destination", description: "Backups: accessible label of the list of backup destinations shown when the destination picker opens; not shown as text" })}
                   onAction={(selected) => {
                     if (!review.retarget || !destinations.some(row => row.name === selected)) return;
-                    const key = selected === selectedDestName ? policy.repoRef.key : "repo";
+                    const key = selected === review.initial?.repoRef?.name ? review.initial.repoRef.key : "repo";
                     setPolicy({...policy,repoRef:{name:String(selected),key}},true);
                     setDestPopoverOpen(false);
                   }}
@@ -143,7 +143,7 @@ export function BackupsSection({ draft, onChange, review }: SectionProps & {revi
 
           <div>
             <div className="mb-3 text-sm font-medium text-fg">{intl.formatMessage({ id: "web.routes.tabs.settings.backups.retention_policy", defaultMessage: "Retention policy", description: "Backups: small heading above the retention fields that decide how many backups are kept" })}</div>
-            <RetentionFields disabled={!review.retention} value={retentionForm} onChange={setRetention} />
+            <RetentionFields disabled={!review.retention} clearOnly={review.clearOnly} value={retentionForm} onChange={setRetention} />
           </div>
 
           <Field

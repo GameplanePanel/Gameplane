@@ -22,8 +22,9 @@ const toggle = () => screen.getByRole("switch",{name:"Enable scheduled backups"}
 function setup(existing?:InlineBackupPolicy, availableActions = actions) {
   const gs = makeServer({metadata:{namespace:target.namespace,uid:target.uid},spec:{backupPolicy:existing}});
   let live = gs;
-  let options:unknown[] = [{name:"archive",uid:"archive-1"}];
+  let options:unknown[] = [{name:"archive",uid:"archive-1"},{name:"other",uid:"other-1"}];
   let denied = "";
+  let denyDeletes = false;
   let reads = 0;
   const writes:{body:GameServer; uid:string | null}[] = [];
   const previews:ActionRequest[] = [];
@@ -49,7 +50,11 @@ function setup(existing?:InlineBackupPolicy, availableActions = actions) {
       const {expectedUid,requests} = await request.json() as {expectedUid:string; requests:ActionRequest[]};
       expect(expectedUid).toBe(target.uid);
       previews.push(...requests);
-      return HttpResponse.json(requests.map(({action})=>({status:action===denied ? "denied" : "permitted"})));
+      return HttpResponse.json(requests.map(({action,value})=>{
+        const job = (value as {backupPolicy?:InlineBackupPolicy}).backupPolicy;
+        const retaining = denyDeletes && job?.retention && action !== "schedules.pause";
+        return {status:action === denied || retaining ? "denied" : "permitted"};
+      }));
     }),
     http.put("/servers/alpha", async ({request}) => {
       checkTarget(request);
@@ -71,6 +76,10 @@ function setup(existing?:InlineBackupPolicy, availableActions = actions) {
     writes, previews, reads:()=>reads,
     deny:async(action:string) => {
       denied = action;
+      await act(() => client.invalidateQueries({queryKey:resourceKey(target,"decisions")}));
+    },
+    blockDelete:async() => {
+      denyDeletes = true;
       await act(() => client.invalidateQueries({queryKey:resourceKey(target,"decisions")}));
     },
     changeDestination:async(oldAPI:boolean) => {
@@ -133,6 +142,29 @@ describe("inline backup policy", () => {
     await waitFor(()=>expect(retention).toBeDisabled());
     expect(cron).toBeEnabled();
     expect(writes).toEqual([]);
+  });
+
+  it("allows a retention clear without authorizing a retarget of the destructive job", async () => {
+    const {writes,blockDelete} = setup({...policy,retention:{keepLast:7}});
+    const repo = await screen.findByRole("button",{name:"archive"});
+    await waitFor(()=>expect(repo).toBeEnabled());
+    await blockDelete();
+    await waitFor(()=>expect(repo).toBeDisabled());
+    expect(screen.getByDisplayValue(policy.schedule)).toBeDisabled();
+    expect(screen.getByLabelText("Daily")).toBeDisabled();
+    const keep = screen.getByLabelText("Keep last");
+    expect(keep).toBeEnabled();
+    fireEvent.change(keep,{target:{value:"8"}});
+    expect(keep).toHaveValue(7);
+    fireEvent.change(keep,{target:{value:""}});
+    await waitFor(()=>expect(repo).toBeEnabled());
+    await userEvent.click(repo);
+    await userEvent.click(await screen.findByRole("option",{name:"other"}));
+    await waitFor(()=>expect(save()).toBeEnabled());
+    fireEvent.click(save());
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(writes[0].uid).toBe("other-1");
+    expect(writes[0].body.spec.backupPolicy).toEqual({...policy,repoRef:{name:"other",key:"repo"}});
   });
 
   it.each([true,false])("rejects a replaced destination or a legacy projection (legacy %s)", async legacy => {

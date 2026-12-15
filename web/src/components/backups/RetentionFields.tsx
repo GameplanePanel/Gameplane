@@ -15,6 +15,7 @@ interface Props {
   value: RetentionForm;
   onChange: (v: RetentionForm) => void;
   disabled?: boolean;
+  clearOnly?: boolean;
 }
 
 export function validRetention(retention: RetentionForm = {}) {
@@ -31,7 +32,7 @@ const RETENTION_LABELS = defineMessages({
   yearly: { id: "web.components.backups.retention_fields.yearly", defaultMessage: "Yearly", description: "Retention field: label of the yearly snapshot count input" },
 });
 
-export function RetentionFields({ value, onChange, disabled }: Props) {
+export function RetentionFields({ value, onChange, disabled, clearOnly }: Props) {
   const intl = useOptionalIntl();
   const buckets: Array<{
     key: keyof RetentionForm;
@@ -47,6 +48,7 @@ export function RetentionFields({ value, onChange, disabled }: Props) {
 
   const handleChange = (key: keyof RetentionForm, input: string) => {
     const numValue = input === "" ? undefined : Number(input);
+    if (disabled || (clearOnly && numValue !== undefined && numValue !== 0)) return;
     onChange({
       ...value,
       [key]: numValue,
@@ -65,7 +67,7 @@ export function RetentionFields({ value, onChange, disabled }: Props) {
             type="number"
             min={0}
             max={2147483647}
-            disabled={disabled}
+            disabled={disabled || clearOnly && value[key] === undefined}
             value={value[key] ?? ""}
             onChange={(e) => handleChange(key, e.target.value)}
             placeholder={intl.formatMessage({ id: "web.components.backups.retention_fields.placeholder_zero", defaultMessage: "0", description: "Retention field: placeholder example value of zero" })}
