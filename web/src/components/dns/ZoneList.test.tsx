@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -118,7 +118,7 @@ describe("ZoneList", () => {
       }),
     );
     renderWithQuery(<ZoneList />);
-    expect(await screen.findByText("Only administrators of a cluster can manage its DNS zones.")).toBeInTheDocument();
+    expect(await screen.findByText("Only primary panel administrators can manage DNS zones.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add zone" })).toBeNull();
     expect(asked).toBe(false);
   });
@@ -375,9 +375,33 @@ describe("ZoneList", () => {
       }),
     );
     renderWithQuery(<ZoneList />);
-    expect(await screen.findByText(/Only administrators of a cluster/)).toBeInTheDocument();
+    expect(await screen.findByText(/Only primary panel administrators/)).toBeInTheDocument();
     expect(seen).toEqual([]);
     expect(screen.queryByTestId("dns-zone-row")).toBeNull();
+  });
+
+  it.each(["account", "zones"])("closes the edit dialog when the %s refresh withdraws access", async (scope) => {
+    seed([connected]);
+    const {client} = renderWithQuery(<ZoneList />);
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for example.com" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Edit zone" }));
+    await screen.findByRole("dialog");
+    if (scope === "account") {
+      await act(() => client.setQueryData(["me"],makeUser({role:"operator",permissionsByCluster:{local:{"*":["*"]}}})));
+    } else {
+      server.use(http.get("/dns/zones", () => new HttpResponse("forbidden",{status:403})));
+      await act(async () => { await client.refetchQueries({queryKey:["dns-zones"]}); });
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("dns-zone-row")).toBeNull();
+    expect(screen.queryByRole("button",{name:"Add zone"})).toBeNull();
+    seed([connected]);
+    await act(async () => {
+      client.setQueryData(["me"],makeUser());
+      await client.refetchQueries({queryKey:["dns-zones"]});
+    });
+    await screen.findByTestId("dns-zone-row");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("creates a provider zone in several clusters with one request", async () => {

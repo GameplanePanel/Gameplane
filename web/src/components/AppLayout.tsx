@@ -137,7 +137,9 @@ export function AppLayout() {
   // fetches the zone; this observer only reads the same cache entry.
   const dnsZoneName = /^\/admin\/dns-zones\/([^/]+)\/?$/.exec(pathname)?.[1] ?? "";
   const dnsZoneCluster = typeof search?.cluster === "string" && search.cluster !== "" ? search.cluster : "local";
-  const { data: dnsZone } = useQuery({ ...dnsZoneQuery(dnsZoneName, dnsZoneCluster), enabled: false });
+  const dnsAccess = !error && can(me, "*");
+  const zone = useQuery({ ...dnsZoneQuery(dnsAccess ? dnsZoneName : "", dnsZoneCluster), enabled: false });
+  const dnsZone = dnsAccess && zone.isSuccess ? zone.data : undefined;
   const matches = useMatches();
   const navigate = useNavigate();
   const [theme, setTheme, isCustomColorsActive] = useAppearance(me);

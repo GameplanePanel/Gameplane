@@ -15933,7 +15933,7 @@
     "description": "DNS zones: dash shown in place of a value that does not apply, such as the provider of a hosted zone"
   },
   "web.components.dns.common.not_admin": {
-    "defaultMessage": "Seuls les administrateurs d’un cluster peuvent gérer ses zones DNS.",
+    "defaultMessage": "Seuls les administrateurs principaux du panneau peuvent gérer les zones DNS.",
     "description": "DNS zones: text shown instead of the zone list to a user who is not an administrator"
   },
   "web.components.dns.common.provider_cloudflare": {

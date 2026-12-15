@@ -18,6 +18,8 @@ export const DNS_RECORDS_KEY = "dns-records";
 export const dnsZoneQuery = (name: string, cluster: string) => ({
   queryKey: [DNS_ZONE_KEY, cluster, name] as const,
   queryFn: () => getDNSZone(name, cluster),
+  gcTime: 0,
+  refetchInterval: 30_000,
   retry: false as const,
 });
 
@@ -155,7 +157,7 @@ export function useDnsClusters() {
     queryFn: () => Clusters.list(),
     enabled: standalone,
   });
-  const clusters: DnsCluster[] = !installation.data
+  const clusters: DnsCluster[] = !installation.isSuccess || (standalone && !registry.isSuccess)
     ? []
     : standalone
       ? (registry.data?.items ?? []).map((c) => ({ name: c.name, label: c.displayName || c.name }))
@@ -183,6 +185,8 @@ export function useDnsZones(clusters: readonly DnsCluster[], enabled: boolean) {
     queries: clusters.map((c) => ({
       queryKey: [DNS_ZONES_KEY, c.name],
       queryFn: () => listDNSZones(c.name),
+      gcTime: 0,
+      refetchInterval: 30_000,
       enabled,
       retry: false,
     })),
@@ -193,11 +197,11 @@ export function useDnsZones(clusters: readonly DnsCluster[], enabled: boolean) {
   results.forEach((r, i) => {
     const cluster = clusters[i];
     if (!cluster) return;
-    if (r.data) {
+    if (enabled && r.isSuccess) {
       // The cluster of a row is the one that was asked, whatever the body says.
       zones.push(...r.data.items.map((z) => ({ ...z, cluster: cluster.name })));
     }
-    // A failed refresh keeps the cached rows above and still reports the failure.
+    // A failed refresh withdraws the rows and their mutation controls together.
     if (r.error) {
       if (isDnsDisabled(r.error)) disabled += 1;
       else failures.push({ cluster, error: r.error });
@@ -211,7 +215,7 @@ export function useDnsZones(clusters: readonly DnsCluster[], enabled: boolean) {
     /** Every cluster answered 404: the DNS layer is off. */
     allDisabled: clusters.length > 0 && disabled === clusters.length,
     /** Clusters whose DNS layer answers, for the add-zone dialog. */
-    enabledClusters: clusters.filter((_, i) => results[i]?.data !== undefined),
+    enabledClusters: clusters.filter((_, i) => enabled && results[i]?.isSuccess),
     refetch: () => results.forEach((r) => void r.refetch()),
   };
 }

@@ -254,14 +254,11 @@ const dnsZonesRoute = new Route({
   component: () => <Navigate to="/admin" search={{ section: "dnsZones" }} replace />,
 });
 
-// One zone's detail page. $name is the DNSZone object name; the cluster it
-// lives in rides in ?cluster= (none means the local cluster). The API guards
-// every /dns route with the admin wildcard permission ("*") on the cluster it
-// is asked about, so the page gates on the same permission on that cluster.
+// The cluster query selects the workload. DNS administration itself requires
+// the primary panel administrator, even for a single workload.
 function DnsZoneDetailGate() {
-  const { cluster = "local" } = useSearch({ from: "/app-layout/admin/dns-zones/$name" });
   return (
-    <RequirePermission perm="*" cluster={cluster}>
+    <RequirePermission perm="*">
       <DnsZoneDetailPage />
     </RequirePermission>
   );

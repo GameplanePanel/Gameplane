@@ -31,7 +31,7 @@ export function DnsZoneDetailPage() {
           onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
         />
         <div className="min-w-0">
-          <ZoneDetail name={name} cluster={cluster} />
+          <ZoneDetail key={JSON.stringify([me?.id,cluster,name])} name={name} cluster={cluster} />
         </div>
       </div>
     </div>

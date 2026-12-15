@@ -42,14 +42,26 @@ import { useZoneActions } from "./useZoneActions";
 const COLUMN_CLASS = "px-3 py-2 text-xs font-normal text-muted";
 
 export function ZoneList() {
+  const meQuery = useMe();
+  const isAdmin = meQuery.isSuccess && can(meQuery.data, "*");
+  const clusterQuery = useDnsClusters();
+  const zoneQuery = useDnsZones(isAdmin ? clusterQuery.clusters : [], isAdmin);
+  // Withdraw drafts, credentials and notices together if the actor or any
+  // available destination changes. Normal status refreshes preserve the form.
+  const key = JSON.stringify([meQuery.data?.id, isAdmin, zoneQuery.enabledClusters.map(c => c.name).sort()]);
+  return <ZoneListContent key={key} isAdmin={isAdmin} identityPending={meQuery.isPending}
+    clusterQuery={clusterQuery} zoneQuery={zoneQuery} />;
+}
+
+function ZoneListContent({isAdmin, identityPending, clusterQuery, zoneQuery}: {
+  isAdmin: boolean;
+  identityPending: boolean;
+  clusterQuery: ReturnType<typeof useDnsClusters>;
+  zoneQuery: ReturnType<typeof useDnsZones>;
+}) {
   const intl = useOptionalIntl();
   const navigate = useNavigate();
   const mobile = useMediaQuery("(max-width: 767px)");
-  const meQuery = useMe();
-  const me = meQuery.data;
-  // The API asks for the admin wildcard on the target cluster (OD-9 #12).
-  const isAdmin = can(me, "*");
-
   const [pageError, setPageError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
@@ -57,9 +69,6 @@ export function ZoneList() {
   const [editing, setEditing] = useState<DNSZoneView | null>(null);
   const [disconnecting, setDisconnecting] = useState<DNSZoneView | null>(null);
 
-  const clusterQuery = useDnsClusters();
-  const adminClusters = clusterQuery.clusters.filter((c) => can(me, "*", "*", c.name));
-  const zoneQuery = useDnsZones(adminClusters, isAdmin);
   const clusterLabel = (name: string) => clusterQuery.clusters.find((c) => c.name === name)?.label ?? name;
 
   const actions = useZoneActions({
@@ -169,7 +178,11 @@ export function ZoneList() {
     zone.provider ? intl.formatMessage(PROVIDER_LABEL[zone.provider]) : intl.formatMessage(C.none);
 
   const zones = zoneQuery.zones;
-  const loading = meQuery.isPending || clusterQuery.isPending || (isAdmin && adminClusters.length > 0 && zoneQuery.isPending);
+  const currentZone = (item: DNSZoneView) => zones.some(zone => zone.cluster === item.cluster &&
+    zone.name === item.name && zone.zone === item.zone && zone.kind === item.kind && zone.provider === item.provider);
+  if (editing && !currentZone(editing)) setEditing(null);
+  if (disconnecting && !currentZone(disconnecting)) setDisconnecting(null);
+  const loading = identityPending || (isAdmin && (clusterQuery.isPending || zoneQuery.isPending));
   const disabled = zoneQuery.allDisabled;
   const canAdd = isAdmin && !loading && !disabled && zoneQuery.enabledClusters.length > 0;
 

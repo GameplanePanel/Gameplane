@@ -1463,7 +1463,7 @@
   "web.components.dns.common.kind_provider": "472590ae974d",
   "web.components.dns.common.kind_provider_api": "ac8852dd5a9e",
   "web.components.dns.common.none": "bda050585a00",
-  "web.components.dns.common.not_admin": "df450a0b4b67",
+  "web.components.dns.common.not_admin": "9a1481ca8f56",
   "web.components.dns.common.provider_cloudflare": "f9191531404c",
   "web.components.dns.common.provider_hetzner": "6d6dc68f9728",
   "web.components.dns.common.provider_ovh": "379e84f24d05",
