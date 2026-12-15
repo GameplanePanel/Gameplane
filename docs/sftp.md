@@ -150,8 +150,9 @@ created through SSO is usually named by its email address, for example
 `alice@example.com`. OpenSSH splits the host at the last `@`, so
 `sftp -P 2222 alice@example.com@sftp.example.com` and
 `sftp -P 2222 alice@example.com+survival@sftp.example.com` work as written.
-A username that itself contains `+` cannot be used over SFTP, because `+`
-starts the server part.
+Email tags work too. Use `alice+games@example.com` for the server tree or
+`alice+games@example.com+survival` for direct access to `survival`.
+The target separator follows the complete email address.
 
 Your SFTP username, shown under **Settings, SFTP**, is your display name by
 default, so SSO users do not have to type their email address: `alice` and
@@ -193,10 +194,11 @@ purpose, so a refusal does not reveal which servers exist.
 
 ### Listing cache
 
-An SFTP connection can cache up to 20,000 listed entries for 5 seconds.
-The cache includes the server UID. A change made by another client can take
-up to 5 seconds to appear. Changes made on this connection invalidate the
-affected entries. A listing that would exceed the limit stays uncached.
+An SFTP connection can cache up to 20,000 entries for five seconds from
+the start of a listing. The cache key includes the server UID. Another
+client's changes can take up to five seconds to appear. A write or delete
+on this connection invalidates the affected entry, even if an earlier
+listing finishes later. A listing that exceeds the limit stays uncached.
 
 For a cached `stat` or `lstat`, the daemon still asks the API to check the
 session, server UID and `files.stat` grant on that path. The API can confirm
@@ -205,9 +207,12 @@ When a client runs `rm *`, each file then needs one typed delete. The agent
 checks the current grant and file type. If a folder replaced the file, the
 delete fails. Likewise, `rmdir` only removes an empty folder.
 
-Active downloads recheck access every 5 seconds. After a pause of at least
-one second the daemon rechecks before returning buffered bytes. A new
-download or range request always checks access itself.
+An active transfer stops within five seconds of access being withdrawn.
+When you resume after a pause of at least one second, the daemon rechecks
+access before returning buffered bytes. A new download or range request
+checks access itself. A denial discards the open response and any skipped
+bytes. A reader keeps at most 128 skipped ranges and 4 MiB of data for
+out-of-order requests.
 
 ## Remote clusters
 
@@ -234,8 +239,17 @@ drawer:
 
    The Secret `gameplane-sftp-remote-token` must hold the token in its `token`
    key. Add `sftp.apiCASecret` if the panel uses a private CA.
-3. Set the endpoint address and host key fingerprint in the drawer, so the
-   users of that cluster see the right address.
+3. Enter the address and host-key fingerprint together. Use a DNS name,
+   IPv4 address or bracketed IPv6 address with an optional port, for
+   example `[2001:db8::1]:2222`. Use the full OpenSSH `SHA256:` fingerprint.
+   If the endpoint changes while the drawer is open, copy any edits,
+   reopen the drawer and verify both fields against the endpoint.
+
+The drawer checks that the registration and token are still current before
+showing a new service token. If the connection drops before you copy it,
+check the active token list. Revoke the unusable token before issuing a
+replacement. Removing someone's issuance permission does not revoke
+tokens they already issued.
 
 The remote endpoint sends each login and file operation to the central API, and
 the API reaches the files through the remote gateway. The remote cluster must
