@@ -10,7 +10,14 @@ Argo CD, `helm template` (with or without `--is-upgrade`) and client-side dry ru
 
 Stage the reset-aware API and operator with the UID-aware SFTP daemon. Record each image digest with the upgrade checkpoint. This branch pins the daemon at `c87ea43e0fed60187776f43d3afa64b3e48374ea`. That revision checks each file operation but predates the [listing cache improvements](../sftp.md#listing-cache) in [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11). Use the merged daemon revision for release.
 
-Update game agents and remote gateways before enabling live-only log access. Older versions cannot serve the dedicated `/logs/live` stream. The panel refuses that stream until both components support it, so an existing file cannot be replayed after rotation.
+Update game agents, capture sidecars and remote gateways before reopening the panel. Roll out the new images to existing game pods as well. Verify the following capabilities on each connected cluster, and repeat the checks before bringing an offline registration back into use.
+
+- Live-only log and console readers need the dedicated `/logs/live` stream. A reader without history starts at the end and cannot replay old output after rotation.
+- Kick and Ban, including named game actions, require an uncached roster from `/scoped/players`. A cached player list alone cannot authorize moderation.
+- Content listing, installation, upload and removal require the agent's `/scoped/content/v1/mods` routes. The API and gateway do not retry against legacy paths.
+- Local packet capture download and cleanup require a sidecar that verifies the capture UID in `/v1/targets/{serverUID}/captures/{name}/uids/{uid}/file`. Review any `fileCleanupUnconfirmed` result before retiring storage.
+
+New, cloned and CSI-restored servers start with capture off. Enable it on the target through its dedicated controls. Change a generated `<name>-auto` backup schedule in **Server Settings**. Direct edits and deletion through the schedules API are refused.
 
 The earlier `v0.7.0-beta.1` tag pins the daemon at `f16995e34` and the modules at `d33222bbe`, which contains CS2 1.1.0. Once the CS2 1.2.0 bundle is published, install it to review the proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
 
@@ -122,6 +129,8 @@ If the trusted installation is unavailable and you have only an older checkpoint
 Restore the SQL backup and corresponding workload authorization metadata with all readers, sign-ins and writers fenced. For a pre-reset backup, repeat the fenced dry run and activation before starting an API. For a post-reset backup, verify the boundary, policy fingerprint, workload identities and audit position against independently retained evidence.
 
 Include the GameServer annotations, server-owned immutable template and permission-history ConfigMaps, and operator-managed module provenance records in the workload backup. The checkpoint covers each observed server’s history reference, the SQL approval and reapproval records, exact role selections, and the subject, target and disposition of each reset review. A restored server needs its history pages to verify previously changed controls. After an offline rollout or rollback, review each suspended permission before granting it again.
+
+Malformed sign-in settings prevent local authentication. [Bootstrap recovery](../security.md#lockout-guard-and-break-glass) explains the explicit archive option on an activated installation. Do not replace sign-in settings or bootstrap an account on an unverified restore to make it pass. A recovery change on the trusted installation requires a new backup and checkpoint.
 
 If the backup's session has expired, use the existing password of a built-in primary administrator with local login enabled in that backup. All four reset commands accept `--local-admin USERNAME` and read the password from standard input. The command verifies the stored account, logical primary binding, provider and password inside the recovered database without creating a session. The following example reads a private recovery secret.
 
