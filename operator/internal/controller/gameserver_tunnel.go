@@ -416,9 +416,9 @@ func (r *GameServerReconciler) reconcileTunnel(
 			// Only mount Secret if the provider is known (has a valid credential key).
 			if credKeyKnown {
 				var sec corev1.Secret
-				err := r.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: secName}, &sec)
+				err := r.wipeReader().Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: secName}, &sec)
 				switch {
-				case err == nil && !isServerOwnedSecret(&sec, gs):
+				case err == nil && !canMountServerSecret(&sec, gs):
 					// Refused: mount nothing and scale to zero, so a tunnel
 					// that already runs with this Secret mounted stops.
 					refusedSecret = secName

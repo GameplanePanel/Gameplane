@@ -3049,10 +3049,10 @@ func (r *GameServerReconciler) validateServerEnvSources(ctx context.Context, gs 
 		if ev.ValueFrom.SecretKeyRef != nil {
 			secName := ev.ValueFrom.SecretKeyRef.Name
 			var sec corev1.Secret
-			if err := r.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: secName}, &sec); err != nil {
+			if err := r.wipeReader().Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: secName}, &sec); err != nil {
 				return fmt.Errorf("secret reference %q in spec.env: %w", secName, err)
 			}
-			if !isServerOwnedSecret(&sec, gs) {
+			if !canMountServerSecret(&sec, gs) {
 				return fmt.Errorf("secret reference %q in spec.env is not owned by GameServer %s/%s",
 					secName, gs.Namespace, gs.Name)
 			}
@@ -3060,7 +3060,7 @@ func (r *GameServerReconciler) validateServerEnvSources(ctx context.Context, gs 
 		if ev.ValueFrom.ConfigMapKeyRef != nil {
 			cmName := ev.ValueFrom.ConfigMapKeyRef.Name
 			var cm corev1.ConfigMap
-			if err := r.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: cmName}, &cm); err != nil {
+			if err := r.wipeReader().Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: cmName}, &cm); err != nil {
 				return fmt.Errorf("configmap reference %q in spec.env: %w", cmName, err)
 			}
 			if !isServerOwnedConfigMap(&cm, gs) {
@@ -3096,46 +3096,28 @@ func (r *GameServerReconciler) validateServerEnvSecrets(ctx context.Context, gs 
 	return r.validateServerEnvSources(ctx, gs)
 }
 
-// isServerOwnedSecret reports whether the given Secret belongs to gs by checking
-// for an OwnerReference matching the GameServer's Kind, Name, and UID.
-// Canonical name suffixes and user-settable labels are NOT treated as proof of ownership.
-func isServerOwnedSecret(sec *corev1.Secret, gs *gameplanev1alpha1.GameServer) bool {
-	if sec == nil || gs == nil || gs.Name == "" {
+// The same live GameServer must be the sole owner. A name, label, external
+// kind with the same spelling, or two absent UIDs cannot establish ownership.
+func ownedServerInput(obj metav1.Object, gs *gameplanev1alpha1.GameServer) bool {
+	if gs == nil || gs.Name == "" || gs.UID == "" || gs.Namespace == "" ||
+		gs.DeletionTimestamp != nil || obj.GetDeletionTimestamp() != nil || obj.GetNamespace() != gs.Namespace {
 		return false
 	}
-	for _, ref := range sec.OwnerReferences {
-		if ref.Kind == "GameServer" && ref.Name == gs.Name {
-			if gs.UID != "" && ref.UID != gs.UID {
-				continue
-			}
-			if gs.UID == "" && ref.UID != "" {
-				continue
-			}
-			return true
-		}
-	}
-	return false
+	refs := obj.GetOwnerReferences()
+	return len(refs) == 1 && refs[0].APIVersion == gameplanev1alpha1.GroupVersion.String() &&
+		refs[0].Kind == "GameServer" && refs[0].Name == gs.Name && refs[0].UID == gs.UID
 }
 
-// isServerOwnedConfigMap reports whether the given ConfigMap belongs to gs by checking
-// for an OwnerReference matching the GameServer's Kind, Name, and UID.
-// Canonical name suffixes and user-settable labels are NOT treated as proof of ownership.
+func isServerOwnedSecret(sec *corev1.Secret, gs *gameplanev1alpha1.GameServer) bool {
+	return sec != nil && sec.Labels[backupDestinationLabel] != "true" && ownedServerInput(sec, gs)
+}
+
 func isServerOwnedConfigMap(cm *corev1.ConfigMap, gs *gameplanev1alpha1.GameServer) bool {
-	if cm == nil || gs == nil || gs.Name == "" {
-		return false
-	}
-	for _, ref := range cm.OwnerReferences {
-		if ref.Kind == "GameServer" && ref.Name == gs.Name {
-			if gs.UID != "" && ref.UID != gs.UID {
-				continue
-			}
-			if gs.UID == "" && ref.UID != "" {
-				continue
-			}
-			return true
-		}
-	}
-	return false
+	return cm != nil && ownedServerInput(cm, gs)
+}
+
+func canMountServerSecret(sec *corev1.Secret, gs *gameplanev1alpha1.GameServer) bool {
+	return isServerOwnedSecret(sec, gs) && (gs.Spec.BackupPolicy == nil || sec.Name != gs.Spec.BackupPolicy.RepoRef.Name)
 }
 
 // gamePodSecurityContext returns the pod-level SecurityContext for the
