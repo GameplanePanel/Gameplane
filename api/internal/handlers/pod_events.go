@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -82,6 +83,9 @@ func podEventsHandler(reg *kube.Registry) http.HandlerFunc {
 					}
 				}
 			}
+			if !currentPodResponse(w, req, k, b) {
+				return
+			}
 			writeJSON(w, events)
 			return
 		}
@@ -91,27 +95,24 @@ func podEventsHandler(reg *kube.Registry) http.HandlerFunc {
 
 func currentWorkloadEvents(ctx context.Context, k *kube.Client, b access.Binding, events []corev1.Event) []corev1.Event {
 	t := b.Server.Target
-	uids := map[string]string{"GameServer": t.UID}
-	sts, err := k.Typed.AppsV1().StatefulSets(t.Namespace).Get(ctx, t.Name, metav1.GetOptions{})
-	if err == nil && sts.UID != "" {
-		owner := metav1.GetControllerOf(sts)
-		if owner != nil && owner.Kind == "GameServer" && string(owner.UID) == t.UID {
-			uids["StatefulSet"] = string(sts.UID)
-			pod, err := k.Typed.CoreV1().Pods(t.Namespace).Get(ctx, t.Name+"-0", metav1.GetOptions{})
-			if err == nil && pod.UID != "" {
-				owner = metav1.GetControllerOf(pod)
-				if owner != nil && owner.Kind == "StatefulSet" && owner.UID == sts.UID {
-					uids["Pod"] = string(pod.UID)
-				}
-			}
-		}
+	type identity struct{ version, name, uid string }
+	owners := map[string]identity{"GameServer": {"gameplane.local/v1alpha1", t.Name, t.UID}}
+	sts, pod, err := k.ServerWorkload(ctx, t.Namespace, t.Name, types.UID(t.UID))
+	if sts != nil {
+		owners["StatefulSet"] = identity{"apps/v1", sts.Name, string(sts.UID)}
+	}
+	if err == nil {
+		owners["Pod"] = identity{"v1", pod.Name, string(pod.UID)}
 	}
 	out := make([]corev1.Event, 0)
 	for _, ev := range events {
 		ref := ev.InvolvedObject
 		// A related object can be another user's server. The message may
 		// repeat its identity even if the Related field is omitted.
-		if ev.Related == nil && ref.UID != "" && uids[ref.Kind] == string(ref.UID) && ref.Namespace == t.Namespace {
+		owner, verified := owners[ref.Kind]
+		if verified && ev.Related == nil && ev.Namespace == t.Namespace && ref.Namespace == t.Namespace &&
+			ref.Name == owner.name && ref.UID != "" && string(ref.UID) == owner.uid &&
+			(ref.APIVersion == "" || ref.APIVersion == owner.version) {
 			out = append(out, ev)
 		}
 	}

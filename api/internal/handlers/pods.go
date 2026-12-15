@@ -97,12 +97,8 @@ func (h *podsHandler) allowControlPlane(req *http.Request) bool {
 }
 
 func (h *podsHandler) listPods(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
-	if !ok {
-		return
-	}
-	ns, ok := h.podsNamespace(w, req)
-	if !ok {
+	k, ns, current := h.podCollection(w, req)
+	if current == nil {
 		return
 	}
 	list, err := k.Typed.CoreV1().Pods(ns).List(req.Context(), metav1.ListOptions{
@@ -120,9 +116,14 @@ func (h *podsHandler) listPods(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 		list.Items = visible
+		list.ListMeta = metav1.ListMeta{}
 	}
 	for i := range list.Items {
 		list.Items[i].ManagedFields = nil
+	}
+	if !current() {
+		accountDenied(w, req)
+		return
 	}
 	writeJSON(w, list)
 }
@@ -132,12 +133,8 @@ func (h *podsHandler) getPod(w http.ResponseWriter, req *http.Request) {
 	if !validDNSName(w, req, name) {
 		return
 	}
-	k, ok := resolveCluster(w, req, h.reg)
-	if !ok {
-		return
-	}
-	ns, ok := h.podsNamespace(w, req)
-	if !ok {
+	k, ns, current := h.podCollection(w, req)
+	if current == nil {
 		return
 	}
 	pod, err := k.Typed.CoreV1().Pods(ns).Get(req.Context(), name, metav1.GetOptions{})
@@ -154,16 +151,16 @@ func (h *podsHandler) getPod(w http.ResponseWriter, req *http.Request) {
 		pod = &projected
 	}
 	pod.ManagedFields = nil
+	if !current() {
+		accountDenied(w, req)
+		return
+	}
 	writeJSON(w, pod)
 }
 
 func (h *podsHandler) listKubeEvents(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
-	if !ok {
-		return
-	}
-	ns, ok := h.podsNamespace(w, req)
-	if !ok {
+	k, ns, current := h.podCollection(w, req)
+	if current == nil {
 		return
 	}
 	q := req.URL.Query()
@@ -191,6 +188,10 @@ func (h *podsHandler) listKubeEvents(w http.ResponseWriter, req *http.Request) {
 	if items == nil {
 		items = []corev1.Event{}
 	}
+	if !current() {
+		accountDenied(w, req)
+		return
+	}
 	writeJSON(w, kubeEventList{
 		APIVersion: "v1",
 		Kind:       "EventList",
@@ -205,7 +206,7 @@ func (h *podsHandler) listKubeEvents(w http.ResponseWriter, req *http.Request) {
 func (h *podsHandler) namespaceVisibility(r *http.Request) *access.Runtime {
 	// The independently gated control-plane namespace contains system pods.
 	// In game namespaces Blocks apply to primary administrators too.
-	if h.isControlPlane(r) {
+	if h.isControlPlane(r) && !scope.Allowed(h.controlPlaneNS) {
 		return nil
 	}
 	return access.RuntimeFrom(r.Context())
@@ -215,18 +216,19 @@ func visibleWorkloadPod(r *http.Request, rt *access.Runtime, k *kube.Client, ns 
 	ctx := r.Context()
 	user := auth.UserFromContext(ctx)
 	name, ok := strings.CutSuffix(pod.Name, "-0")
-	if !ok || name == "" || user == nil || pod.UID == "" || pod.Namespace != ns {
+	if !ok || len(validation.IsDNS1123Subdomain(name)) != 0 || user == nil || pod.UID == "" || pod.Namespace != ns {
 		return corev1.Pod{}, false
 	}
 	server, err := rt.Resolve(ctx, scope.RequestedCluster(r), ns, name)
 	if err != nil {
 		return corev1.Pod{}, false
 	}
-	if _, ok := rt.ServerView(ctx, user.ID, server); !ok {
+	b, ok := rt.ServerView(ctx, user.ID, server)
+	if !ok {
 		return corev1.Pod{}, false
 	}
 	live, err := k.ServerPod(ctx, ns, name, server.Object.GetUID())
-	if err != nil || live.UID != pod.UID {
+	if err != nil || live.UID != pod.UID || !podPolicyUnchanged(ctx, rt, b) {
 		return corev1.Pod{}, false
 	}
 	return projectWorkloadPod(live), true
@@ -281,7 +283,10 @@ func visibleWorkloadEvents(r *http.Request, rt *access.Runtime, k *kube.Client, 
 		}
 		rq := access.Request{Action: "events.view", Operation: access.Projection("events.view")}
 		if b.Snapshot.Decide(rq, server.Gates(ctx)).Status == access.Permitted {
-			out = append(out, currentWorkloadEvents(ctx, k, b, group)...)
+			matched := currentWorkloadEvents(ctx, k, b, group)
+			if len(matched) > 0 && podPolicyUnchanged(ctx, rt, b) {
+				out = append(out, matched...)
+			}
 		}
 	}
 	return out
@@ -317,6 +322,9 @@ func (h *podsHandler) listServerPods(w http.ResponseWriter, req *http.Request) {
 		out := corev1.PodList{Items: []corev1.Pod{}}
 		if err == nil {
 			out.Items = append(out.Items, projectWorkloadPod(pod))
+		}
+		if !currentPodResponse(w, req, k, b) {
+			return
 		}
 		writeJSON(w, out)
 		return
@@ -365,18 +373,28 @@ func (h *podsHandler) tailServerPodLog(w http.ResponseWriter, req *http.Request)
 	if !ok {
 		return
 	}
-	// The pod must belong to this server. Otherwise a caller could read the
-	// logs of another server's pod in the same namespace.
-	obj, err := k.Typed.CoreV1().Pods(ns).Get(req.Context(), pod, metav1.GetOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
+	// Refuse a sibling's name before attempting a lookup. A label alone
+	// cannot authorize log access on a bound server request.
 	b, bound := access.ServerFrom(req.Context())
+	var obj *corev1.Pod
+	var err error
 	if bound {
-		owned, err := k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
-		if err != nil || owned.Name != pod || owned.UID != obj.UID {
+		if pod != name+"-0" {
 			httperr.Write(w, req, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
+			return
+		}
+		obj, err = k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
+		if err != nil {
+			httperr.Write(w, req, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
+			return
+		}
+		if !currentPodResponse(w, req, k, b) {
+			return
+		}
+	} else {
+		obj, err = k.Typed.CoreV1().Pods(ns).Get(req.Context(), pod, metav1.GetOptions{})
+		if err != nil {
+			httperr.Write(w, req, err)
 			return
 		}
 	}
@@ -407,7 +425,11 @@ func (h *podsHandler) tailServerPodLog(w http.ResponseWriter, req *http.Request)
 			httperr.Write(w, req, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
 			return
 		}
+		if !currentPodResponse(w, req, k, b) {
+			return
+		}
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if truncated {

@@ -10,16 +10,21 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-func TestNamespacePodAndEventReadsRespectServerBlocks(t *testing.T) {
+func podVisibilityFixture(t *testing.T, controlNS string) (http.Handler, *db.Store, *kube.Registry, *auth.User) {
+	t.Helper()
 	ctx := t.Context()
 	store, reg := newTestStore(t), bindingTestRegistry()
 	ns := scope.DefaultNamespace
@@ -33,7 +38,7 @@ func TestNamespacePodAndEventReadsRespectServerBlocks(t *testing.T) {
 		})
 	})
 	r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, rbac.NewFileAccess(reg, reg)))
-	MountPods(r, reg, podsControlPlaneNS)
+	MountPods(r, reg, controlNS)
 	MountPodEvents(r, reg)
 	control := true
 	for _, name := range []string{"visible", "hidden"} {
@@ -72,7 +77,12 @@ func TestNamespacePodAndEventReadsRespectServerBlocks(t *testing.T) {
 		VALUES ('hide',?,'local','local-generation',?,?,'hidden','uid-hidden','server.view','[]')`, reader.ID, ns, "uid-"+ns); err != nil {
 		t.Fatal(err)
 	}
-	query := "?namespace=" + ns
+	return r, store, reg, reader
+}
+
+func TestNamespacePodAndEventReadsRespectServerBlocks(t *testing.T) {
+	r, store, _, reader := podVisibilityFixture(t, podsControlPlaneNS)
+	query := "?namespace=" + scope.DefaultNamespace
 	list := podsGet(t, r, "/pods"+query)
 	if names := podsDecodeList(t, list); len(names) != 1 || names[0] != "visible-0" || strings.Contains(list.Body.String(), "private-") {
 		t.Fatalf("namespace pods leaked a hidden server or environment: %s", list.Body)
@@ -96,4 +106,94 @@ func TestNamespacePodAndEventReadsRespectServerBlocks(t *testing.T) {
 	if rr := podsGet(t, r, "/pods/hidden-0"+query); rr.Code != http.StatusNotFound {
 		t.Fatalf("primary administrator bypassed the server Block: %d %s", rr.Code, rr.Body)
 	}
+}
+
+func TestPodCollectionsNeverUseControlPlaneProjectionForGameNamespace(t *testing.T) {
+	r, store, _, reader := podVisibilityFixture(t, scope.DefaultNamespace)
+	bindAccountActor(t, store, reader, "admin")
+	for _, path := range []string{"/pods", "/kube-events"} {
+		rr := podsGet(t, r, path+"?namespace="+scope.DefaultNamespace)
+		if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "visible-0") ||
+			strings.Contains(rr.Body.String(), "hidden") || strings.Contains(rr.Body.String(), "private-") {
+			t.Fatalf("%s exposed unfiltered system view: %d %s", path, rr.Code, rr.Body)
+		}
+	}
+}
+
+func TestPodEventsRequireTheWholeWorkloadChain(t *testing.T) {
+	for _, level := range []string{"pod", "statefulset"} {
+		for _, change := range []string{"owner API", "owner name", "deleting", "second owner"} {
+			t.Run(level+"/"+change, func(t *testing.T) {
+				r, _, reg, _ := podVisibilityFixture(t, podsControlPlaneNS)
+				client := reg.Default().Typed.(*kubefake.Clientset)
+				client.PrependReactor("get", level+"s", func(action clienttesting.Action) (bool, runtime.Object, error) {
+					key := action.(clienttesting.GetAction).GetName()
+					obj, err := client.Tracker().Get(action.GetResource(), action.GetNamespace(), key)
+					if err != nil {
+						return true, nil, err
+					}
+					meta := obj.(metav1.Object)
+					refs := meta.GetOwnerReferences()
+					switch change {
+					case "owner API":
+						refs[0].APIVersion = "elsewhere.example/v1"
+					case "owner name":
+						refs[0].Name = "hidden"
+					case "deleting":
+						now := metav1.Now()
+						meta.SetDeletionTimestamp(&now)
+					case "second owner":
+						refs = append(refs, metav1.OwnerReference{Name: "hidden", UID: "uid-hidden", Kind: "GameServer", APIVersion: "gameplane.local/v1alpha1"})
+					}
+					meta.SetOwnerReferences(refs)
+					return true, obj, nil
+				})
+				for _, path := range []string{"/servers/visible/events", "/kube-events", "/servers/visible/pods"} {
+					rr := podsGet(t, r, path)
+					if rr.Code != 200 || strings.Contains(rr.Body.String(), "event-visible") || strings.Contains(rr.Body.String(), "visible-0") {
+						t.Fatalf("unverified child on %s: %d %s", path, rr.Code, rr.Body)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestServerPodReadsRecheckAfterKubernetes(t *testing.T) {
+	for _, tc := range []struct {
+		path, verb, resource string
+		at                   int
+	}{
+		{"/servers/visible/events", "list", "events", 1},
+		{"/servers/visible/pods", "get", "pods", 1},
+		{"/servers/visible/logs/pod/tail?pod=visible-0", "get", "pods", 2},
+		{"/pods", "get", "pods", 1},
+		{"/kube-events", "get", "pods", 1},
+		{"/pods/visible-0", "get", "pods", 2},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			r, store, reg, actor := podVisibilityFixture(t, podsControlPlaneNS)
+			if before := podsGet(t, r, tc.path); before.Code != 200 || !containsPodData(before.Body.String()) {
+				t.Fatalf("authorized read %d %s", before.Code, before.Body)
+			}
+			calls := 0
+			reg.Default().Typed.(*kubefake.Clientset).PrependReactor(tc.verb, tc.resource, func(clienttesting.Action) (bool, runtime.Object, error) {
+				calls++
+				if calls == tc.at {
+					if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", actor.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return false, nil, nil
+			})
+			rr := podsGet(t, r, tc.path)
+			if calls < tc.at || rr.Code != http.StatusNotFound && rr.Code != http.StatusForbidden || containsPodData(rr.Body.String()) {
+				t.Fatalf("after session invalidation (%d reads) %d %s", calls, rr.Code, rr.Body)
+			}
+		})
+	}
+}
+
+func containsPodData(body string) bool {
+	return strings.Contains(body, "visible-0") || strings.Contains(body, "event-visible") || strings.Contains(body, "fake logs")
 }
