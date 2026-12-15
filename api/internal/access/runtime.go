@@ -36,24 +36,28 @@ type Server struct {
 
 // Resolve brackets the live UID lookup with registration/namespace verification.
 func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) (Server, error) {
+	if rt.Registry == nil || namespace == "*" || name == "" {
+		return Server{}, db.ErrAccessConflict
+	}
 	id, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
 	if err != nil {
 		return Server{}, fmt.Errorf("verify server scope: %w", err)
 	}
 	k, ok := rt.Registry.Get(cluster)
-	if !ok {
+	if !ok || k == nil || k.Dynamic == nil {
 		return Server{}, fmt.Errorf("unavailable registered cluster")
 	}
 	obj, err := k.GetServer(ctx, namespace, name)
 	if err != nil {
 		return Server{}, fmt.Errorf("read live server: %w", err)
 	}
-	if obj.GetName() != name || obj.GetNamespace() != namespace || obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil {
+	if obj == nil || obj.GetName() != name || obj.GetNamespace() != namespace || obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil {
 		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 	}
 	s := rt.resolveObject(ctx, k, id, obj)
 	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
-	if err != nil || again != id {
+	current, ok := rt.Registry.Get(cluster)
+	if err != nil || again != id || !ok || current != k {
 		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 	}
 	return s, nil
@@ -68,7 +72,7 @@ func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.Wo
 		s.Target.OwnerID = owner
 	}
 	tmpl, err := k.EffectiveGameTemplate(ctx, obj)
-	if err == nil && tmpl.GetDeletionTimestamp() == nil {
+	if err == nil && tmpl != nil && tmpl.GetDeletionTimestamp() == nil {
 		s.templateSpec, _, _ = unstructured.NestedMap(tmpl.Object, "spec")
 		s.image, s.dataRoot = effectiveRuntime(obj, s.templateSpec)
 		if s.image != "" && s.dataRoot != "" {
@@ -116,19 +120,22 @@ func (rt Runtime) ReviewCandidate(ctx context.Context, cluster, namespace, templ
 // InstalledTemplate resolves verified origins even for installations with no
 // running servers. A list caller pins the UID it enumerated across the lookup.
 func (rt Runtime) InstalledTemplate(ctx context.Context, cluster, template, expectedUID string) (kube.AccessTemplate, error) {
+	if rt.Registry == nil || template == "" {
+		return kube.AccessTemplate{}, db.ErrAccessConflict
+	}
 	scope, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
 	if err != nil {
 		return kube.AccessTemplate{}, err
 	}
 	k, ok := rt.Registry.Get(cluster)
-	if !ok || k.Dynamic == nil {
+	if !ok || k == nil || k.Dynamic == nil {
 		return kube.AccessTemplate{}, db.ErrAccessConflict
 	}
 	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, template, metav1.GetOptions{})
 	if err != nil {
 		return kube.AccessTemplate{}, err
 	}
-	if tmpl.GetUID() == "" || tmpl.GetName() != template || tmpl.GetDeletionTimestamp() != nil || expectedUID != "" && string(tmpl.GetUID()) != expectedUID {
+	if tmpl == nil || tmpl.GetUID() == "" || tmpl.GetName() != template || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil || expectedUID != "" && string(tmpl.GetUID()) != expectedUID {
 		return kube.AccessTemplate{}, db.ErrAccessConflict
 	}
 	spec, _, _ := unstructured.NestedMap(tmpl.Object, "spec")
@@ -138,7 +145,8 @@ func (rt Runtime) InstalledTemplate(ctx context.Context, cluster, template, expe
 		return kube.AccessTemplate{}, err
 	}
 	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
-	if err != nil || again != scope {
+	current, ok := rt.Registry.Get(cluster)
+	if err != nil || again != scope || !ok || current != k {
 		return kube.AccessTemplate{}, db.ErrAccessConflict
 	}
 	return def, nil
@@ -156,7 +164,7 @@ func (rt Runtime) Inspect(ctx context.Context, cluster, namespace string, obj *u
 // CurrentInventory resolves an inventory UID to its current version. Project
 // the returned object so policy and values describe the same server revision.
 func (rt Runtime) CurrentInventory(ctx context.Context, cluster, namespace string, obj *unstructured.Unstructured) (Server, error) {
-	if obj == nil || obj.GetNamespace() != namespace || obj.GetUID() == "" {
+	if obj == nil || obj.GetName() == "" || obj.GetNamespace() != namespace || obj.GetUID() == "" {
 		return Server{}, fmt.Errorf("unverified inventory identity")
 	}
 	s, err := rt.Resolve(ctx, cluster, namespace, obj.GetName())
@@ -184,11 +192,12 @@ func (rt Runtime) VisibleServerInNamespace(ctx context.Context, actor int64, clu
 	opts := metav1.ListOptions{Limit: 200}
 	for {
 		list, err := servers.List(ctx, opts)
-		if err != nil {
+		if err != nil || list == nil {
 			return false
 		}
 		again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
-		if err != nil || again != id {
+		current, ok := rt.Registry.Get(cluster)
+		if err != nil || again != id || !ok || current != k {
 			return false
 		}
 		for i := range list.Items {

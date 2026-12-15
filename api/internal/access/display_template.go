@@ -30,6 +30,14 @@ func (s Server) DisplayTemplate(ctx context.Context, snapshot Snapshot) map[stri
 			continue
 		}
 		action := displayFields(row, "id", "displayName", "description", "icon", "transport", "group", "danger", "confirm")
+		// Classify only the permitted command. Never expose command text or
+		// trust a button ID or display metadata to assert a moderation effect.
+		if effect, ok := s.NamedCommand(id); ok {
+			switch effect {
+			case "players.kick", "players.ban", "players.unban":
+				action["moderation"] = strings.TrimPrefix(effect, "players.")
+			}
+		}
 		params, _, _ := unstructured.NestedSlice(row, "params")
 		fields := []any{}
 		for _, p := range params {

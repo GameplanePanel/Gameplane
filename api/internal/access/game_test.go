@@ -49,12 +49,12 @@ func TestNamedActionChecksExactReviewedEffectAndPostBlockViews(t *testing.T) {
 		}
 		return string(raw)
 	}
-	if result := display(s); !strings.Contains(result, "discipline") || strings.Contains(result, ".Params") || strings.Contains(result, "registry.example") {
+	if result := display(s); !strings.Contains(result, "discipline") || !strings.Contains(result, `"moderation":"ban"`) || strings.Contains(result, ".Params") || strings.Contains(result, "registry.example") {
 		t.Fatalf("named action display: %s", result)
 	}
 	blocked := s
 	blocked.blocks = []block{{action: "players.ban", id: "moderation-block"}}
-	if result := display(blocked); strings.Contains(result, "discipline") {
+	if result := display(blocked); strings.Contains(result, "discipline") || strings.Contains(result, "moderation") {
 		t.Fatalf("blocked action displayed: %s", result)
 	}
 	ban := req("players.ban")
@@ -82,5 +82,36 @@ func TestNamedActionChecksExactReviewedEffectAndPostBlockViews(t *testing.T) {
 	p["command"] = "unknown"
 	if _, ok := server.NamedCommand("discipline"); ok {
 		t.Fatal("changed command classified from button ID")
+	}
+}
+
+func TestDisplayModerationComesOnlyFromApprovedCommand(t *testing.T) {
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: 1})
+	for _, tc := range []struct{ command, want string }{
+		{"kick {{.Params.player}}", "kick"},
+		{"ban {{.Params.player}}", "ban"},
+		{"pardon {{.Params.player}}", "unban"},
+		{"say {{.Params.message}}", ""},
+	} {
+		action := map[string]any{"id": "kick", "command": tc.command, "moderation": "ban"}
+		s := Server{Object: &unstructured.Unstructured{}, image: "image", dataRoot: "/data", Target: target("game"), templateSpec: map[string]any{
+			"rcon": map[string]any{"protocol": "source"}, "capabilities": map[string]any{
+				"actions": []any{action}, "players": map[string]any{"banList": map[string]any{"command": "banlist"}},
+			},
+		}}
+		s.Target.Template = "origin"
+		sel := s.Request("actions.run", sa.Selector{ActionID: "kick"}, Projection("actions.run")).Selector
+		snap := Snapshot{enabled: true, PrimaryAdmin: true, UserID: 1, Target: s.Target, approved: map[string]approved{
+			"kick": {grant: sa.Grant{Action: "actions.run", Selectors: []sa.Selector{sel}}},
+		}}
+		display := s.DisplayTemplate(ctx, snap)
+		rows, _, err := unstructured.NestedSlice(display, "spec", "capabilities", "actions")
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("command %q: %v %v", tc.command, rows, err)
+		}
+		row := rows[0].(map[string]any)
+		if got, present := row["moderation"].(string); got != tc.want || present != (tc.want != "") || row["command"] != nil {
+			t.Fatalf("command %q: %v", tc.command, row)
+		}
 	}
 }
