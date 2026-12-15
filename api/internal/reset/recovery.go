@@ -94,7 +94,7 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 		"access_reset_state":               "SELECT revision FROM access_reset_state",
 		"sftp_service_tokens":              "SELECT id,cluster,digest,revoked_at,seeded,registration_uid FROM sftp_service_tokens",
 		"sftp_cluster_endpoints":           "SELECT cluster,address,host_key_fingerprint,registration_uid FROM sftp_cluster_endpoints",
-		"member_account_invitations":       "SELECT user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,token_hash,expires_at FROM member_account_invitations",
+		"member_account_invitations":       "SELECT user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,token_hash,expires_at,primary_role,targets,token_issuer_id FROM member_account_invitations",
 	} {
 		queries[name] = query
 	}

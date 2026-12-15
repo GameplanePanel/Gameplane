@@ -111,7 +111,7 @@ jq -e '.version == 2' checkpoint-v2.json
 /api access-reset verify-recovery --checkpoint-file checkpoint-v2.json < /run/secrets/panel-session
 ```
 
-Retain that file and the audit head independently of the backup. Refresh both after credential issuance, password resets, provider or login changes, revocations and access changes. The fingerprint includes password hashes, session epochs, OIDC links, sign-in settings, MCP and SFTP credentials, endpoint identities, share links and member setup tokens. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
+Retain that file and the audit head independently of the backup. Refresh both after issuing or revoking credentials, renewing invitations, resetting passwords, changing sign-in providers or modifying access. The fingerprint covers password hashes, session epochs, OIDC links, sign-in settings, the provider credential history, MCP and SFTP credentials, endpoint identities and share links. For account setup it includes the token digest, expiry, issuer, role and reviewed server identities. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
 
 If the trusted installation is unavailable and you have only an older checkpoint, keep traffic fenced. Recover a matching independently verified backup or reconcile the missing decisions and credential revocations against trusted external evidence before establishing a new recovery point. Generating a checkpoint from an unverified restore cannot prove that revocations survived.
 

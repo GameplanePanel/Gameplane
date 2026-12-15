@@ -270,6 +270,13 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 		t.Fatal(err)
 	}
 	checkRecoveryCredentials(t, s, cookie, input, stable)
+	exec("INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch) VALUES (1,2,'r','n','s','',0)")
+	for _, stale := range []reset.Credential{cookie, reset.LocalPassword("root", "rehearsal-existing-admin-password")} {
+		if _, err := reset.Checkpoint(ctx, s, stale, input); err == nil {
+			t.Fatal("accepted an unclaimed invitation as a recovery administrator")
+		}
+	}
+	exec("DELETE FROM member_account_invitations WHERE user_id=1")
 	exec("ALTER TABLE server_access_roles ADD COLUMN unrelated_metadata TEXT NOT NULL DEFAULT ''")
 	if current, err := reset.Checkpoint(ctx, s, cookie, input); err != nil || current.Verify(stable) != nil {
 		t.Fatalf("adding a non-policy column changed the recovery checkpoint: %v", err)

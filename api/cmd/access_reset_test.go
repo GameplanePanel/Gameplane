@@ -98,7 +98,7 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 		INSERT INTO users VALUES (1,'admin','admin','hash',1,'manual'),(2,'alex','custom',NULL,0,'sso');
 		CREATE TABLE oidc_links(user_id INTEGER,issuer TEXT,subject TEXT);
 		CREATE TABLE config(key TEXT,value TEXT);
-		INSERT INTO config VALUES ('auth','provider');
+		INSERT INTO config VALUES ('auth','provider'),('authCredentialBindings','recipients');
 		CREATE TABLE api_tokens(token TEXT,user_id INTEGER);
 		CREATE TABLE share_links(id TEXT,namespace TEXT,server_name TEXT,created_by INTEGER,can_start INTEGER,token_hash TEXT,expires_at TEXT,revoked_at TEXT,cluster TEXT,server_uid TEXT);
 		CREATE TABLE roles(name TEXT,builtin INTEGER);
@@ -115,7 +115,7 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 	const links = "COPY panel.oidc_links (user_id, issuer, subject) FROM stdin;\n2\tissuer\tsub\\t\\\\\\n\n\\.\n"
 	const data = "COPY panel.schema_migrations (version) FROM stdin;\n028.sql\n\\.\n" +
 		"COPY panel.audit_events (id, hash) FROM stdin;\n42\tlatest\n\\.\n" + links +
-		"COPY panel.config (key, value) FROM stdin;\nauth\tprovider\ntelemetry\tignored\n\\.\n" +
+		"COPY panel.config (key, value) FROM stdin;\nauth\tprovider\nauthCredentialBindings\trecipients\ntelemetry\tignored\n\\.\n" +
 		"COPY panel.api_tokens (token, user_id) FROM stdin;\n\\.\n" +
 		"COPY panel.share_links (id, namespace, server_name, created_by, can_start, token_hash, expires_at, revoked_at, cluster, server_uid) FROM stdin;\n\\.\n" +
 		"COPY panel.users (username, id, \"role\", role_source, session_epoch, pw_hash, extra) FROM stdin;\n" +
@@ -139,6 +139,7 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 	for name, changed := range map[string]string{
 		"stale password":          strings.Replace(data, "\thash\t", "\told\t", 1),
 		"stale provider":          strings.Replace(data, "\tprovider\n", "\told\n", 1),
+		"recipient history":       strings.Replace(data, "authCredentialBindings\trecipients\n", "", 1),
 		"literal null marker":     strings.Replace(data, "\t\\N\t", "\t\\\\N\t", 1),
 		"missing OIDC links":      strings.Replace(data, links, "", 1),
 		"changed source":          strings.Replace(data, "\tsso\t", "\tmanual\t", 1),

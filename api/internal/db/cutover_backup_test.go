@@ -100,6 +100,7 @@ func TestSQLiteCutoverBackupMatchesUnreportedPolicy(t *testing.T) {
 func checkRecoveryCredentials(t *testing.T, s *db.Store, cookie reset.Credential, scopes []reset.Scope, stable reset.RecoveryCheckpoint) {
 	t.Helper()
 	ctx := t.Context()
+	const pending = "INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,token_hash,targets) VALUES (2,1,'','','','',0,'private-setup','[]')"
 	legacy := stable
 	legacy.Version = 0
 	if legacy.Verify(legacy) == nil || stable.Verify(legacy) == nil {
@@ -111,12 +112,17 @@ func checkRecoveryCredentials(t *testing.T, s *db.Store, cookie reset.Credential
 		{"login", "UPDATE users SET sftp_username='private-login' WHERE id=2", "UPDATE users SET sftp_username='private-other' WHERE id=2", "UPDATE users SET sftp_username=NULL WHERE id=2"},
 		{"OIDC", "INSERT INTO oidc_links(user_id,issuer,subject) VALUES (2,'issuer','private-sub')", "UPDATE oidc_links SET user_id=3", "DELETE FROM oidc_links"},
 		{"providers", "INSERT INTO config(key,value,updated_at) VALUES ('auth','private-config','now')", "UPDATE config SET value='other' WHERE key='auth'", "DELETE FROM config WHERE key='auth'"},
+		{"provider recipients", "INSERT INTO config(key,value,updated_at) VALUES ('authCredentialBindings','private-recipients','now')", "UPDATE config SET value='changed' WHERE key='authCredentialBindings'", "DELETE FROM config WHERE key='authCredentialBindings'"},
 		{"MCP", "INSERT INTO mcp_tokens(id,user_id,name,digest,prefix,session_epoch,created_at,expires_at) VALUES (42,2,'test','private-mcp','prefix',0,'now','soon')", "UPDATE mcp_tokens SET revoked_at='now'", "DELETE FROM mcp_tokens"},
 		{"SFTP password", "INSERT INTO sftp_passwords(user_id,hash,length,created_at) VALUES (2,'private-sftp',32,'now')", "UPDATE sftp_passwords SET hash='private-replaced'", "DELETE FROM sftp_passwords"},
 		{"SFTP key", "INSERT INTO sftp_ssh_keys(id,user_id,name,public_key,fingerprint,created_at) VALUES (43,2,'test','private-key','fingerprint','now')", "UPDATE sftp_ssh_keys SET user_id=3", "DELETE FROM sftp_ssh_keys"},
 		{"SFTP service token", "INSERT INTO sftp_service_tokens(id,cluster,digest,prefix,created_at,registration_uid) VALUES (44,'remote','private-service','prefix','now','reg2')", "UPDATE sftp_service_tokens SET revoked_at='now'", "DELETE FROM sftp_service_tokens"},
 		{"SFTP endpoint", "INSERT INTO sftp_cluster_endpoints(cluster,address,host_key_fingerprint,updated_at,registration_uid) VALUES ('remote','test','private-host','now','reg2')", "UPDATE sftp_cluster_endpoints SET registration_uid='new'", "DELETE FROM sftp_cluster_endpoints"},
 		{"member setup", "INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,token_hash) VALUES (2,1,'cluster1','ns1','server1','',0,'private-setup')", "UPDATE member_account_invitations SET token_hash=NULL", "DELETE FROM member_account_invitations"},
+		{"account role", pending, "UPDATE member_account_invitations SET primary_role='admin'", "DELETE FROM member_account_invitations"},
+		{"account targets", pending, `UPDATE member_account_invitations SET targets='[{"serverUid":"different"}]'`, "DELETE FROM member_account_invitations"},
+		{"setup issuer", pending, "UPDATE member_account_invitations SET token_issuer_id=3", "DELETE FROM member_account_invitations"},
+		{"setup expiry", pending, "UPDATE member_account_invitations SET expires_at=123", "DELETE FROM member_account_invitations"},
 		{"share link", "INSERT INTO share_links(id,namespace,server_name,created_by,token_hash,created_at,server_uid) VALUES ('share','games','survival',2,'private-share','now','server1')", "UPDATE share_links SET revoked_at='now'", "DELETE FROM share_links"},
 	} {
 		change := func(query string) reset.RecoveryCheckpoint {
