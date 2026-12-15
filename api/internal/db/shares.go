@@ -314,15 +314,12 @@ func (s *Store) ListShareLinks(ctx context.Context, cluster, ns, serverName stri
 // Use the same server identity for edits and revocation as for public reads.
 // A UID is authoritative. Only rows minted before migration 013 use the time
 // fallback. Compare RFC3339 instants including any stored UTC offset.
-const shareScope = ` WHERE cluster = ? AND namespace = ? AND server_name = ?
+const (
+	shareScope = ` WHERE cluster = ? AND namespace = ? AND server_name = ?
 	AND CASE WHEN server_uid <> '' THEN server_uid = ? ELSE `
-
-func (s *Store) shareScopeSQL() string {
-	if s.Driver == "postgres" {
-		return shareScope + `created_at::timestamptz >= CAST(? AS text)::timestamptz END`
-	}
-	return shareScope + `julianday(created_at) >= julianday(?) END`
-}
+	postgresShareScope = shareScope + `created_at::timestamptz >= CAST(? AS text)::timestamptz END`
+	sqliteShareScope   = shareScope + `julianday(created_at) >= julianday(?) END`
+)
 
 // SetShareLinkCanStart changes the wake permission on an active link for this
 // incarnation of the server. Legacy links use the same creation-time fallback
@@ -335,12 +332,15 @@ func (s *Store) SetShareLinkCanStart(ctx context.Context, cluster, ns, serverNam
 	if canStart {
 		value = 1
 	}
-	query := "UPDATE share_links SET can_start = ?" + s.shareScopeSQL() +
-		" AND id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR "
+	const (
+		update         = "UPDATE share_links SET can_start = ?"
+		active         = " AND id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR "
+		sqliteUpdate   = update + sqliteShareScope + active + "julianday(expires_at) > julianday(?))"
+		postgresUpdate = update + postgresShareScope + active + "expires_at::timestamptz > CAST(? AS text)::timestamptz)"
+	)
+	query := sqliteUpdate
 	if s.Driver == "postgres" {
-		query += "expires_at::timestamptz > CAST(? AS text)::timestamptz)"
-	} else {
-		query += "julianday(expires_at) > julianday(?))"
+		query = postgresUpdate
 	}
 	result, err := s.DB.ExecContext(ctx, query, value, cluster, ns, serverName, serverUID,
 		serverCreatedAt.UTC().Format(time.RFC3339Nano), id, time.Now().UTC().Format(time.RFC3339Nano))
@@ -391,7 +391,11 @@ func (s *Store) revokeServerShares(ctx context.Context, ex Execer, cluster, ns, 
 	if cluster == "" {
 		cluster = "local"
 	}
-	query := "UPDATE share_links SET revoked_at = COALESCE(revoked_at, ?)" + s.shareScopeSQL()
+	const revoke = "UPDATE share_links SET revoked_at = COALESCE(revoked_at, ?)"
+	query := revoke + sqliteShareScope
+	if s.Driver == "postgres" {
+		query = revoke + postgresShareScope
+	}
 	args := []any{time.Now().UTC().Format(time.RFC3339), cluster, ns, serverName, serverUID, createdAt.UTC().Format(time.RFC3339Nano)}
 	if recipientID > 0 {
 		query += " AND created_by <> ?"

@@ -1039,6 +1039,32 @@ func testShareRevocationIdentity(t *testing.T, s *Store, owner int64) {
 			t.Fatalf("revoking out-of-scope id %q: %v", id, err)
 		}
 	}
+	// Both dialects must bind every locator as data, keep the UID scoped to
+	// its original placement and leave a sibling's wake permission alone.
+	for _, scope := range []struct{ cluster, namespace, server, id, uid string }{
+		{cluster + "'", ns, server, link.ID, "old"},
+		{cluster, ns + "'", server, link.ID, "old"},
+		{cluster, ns, server + "'", link.ID, "old"},
+		{cluster, ns, server, link.ID + "'", "old"},
+		{cluster, ns, server, link.ID, "old'"},
+		{cluster, ns, server, replacement.ID, "old"},
+	} {
+		if err := s.SetShareLinkCanStart(ctx, scope.cluster, scope.namespace, scope.server, scope.id, scope.uid, created, true); !errors.Is(err, ErrShareLinkNotFound) {
+			t.Fatalf("out-of-scope wake permission edit %q: %v", scope, err)
+		}
+	}
+	if got, err := s.LookupShareLink(ctx, first); err != nil || got.CanStart {
+		t.Fatalf("out-of-scope edit changed original: canStart=%v, err=%v", got.CanStart, err)
+	}
+	if err := s.SetShareLinkCanStart(ctx, cluster, ns, server, link.ID, "old", created, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.LookupShareLink(ctx, first); err != nil || !got.CanStart {
+		t.Fatalf("matching UID did not receive wake permission: canStart=%v, err=%v", got.CanStart, err)
+	}
+	if got, err := s.LookupShareLink(ctx, second); err != nil || got.CanStart {
+		t.Fatalf("sibling changed: canStart=%v, err=%v", got.CanStart, err)
+	}
 	if err := s.SetShareLinkCanStart(ctx, cluster, ns, server, before.ID, "old", created, true); !errors.Is(err, ErrShareLinkNotFound) {
 		t.Fatalf("edit inherited an older legacy link: %v", err)
 	}
