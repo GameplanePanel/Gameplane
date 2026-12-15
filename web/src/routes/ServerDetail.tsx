@@ -83,10 +83,10 @@ const tabs: Array<{ key: TabKey; label: MessageDescriptor }> = [
 export function ServerDetailPage() {
   const { name } = useParams({ from: "/app-layout/servers/$name" });
   const { ns, cluster = "local", file, access, uid, tab } = useSearch({ from: "/app-layout/servers/$name" });
-  return <ResolveServerDetail key={JSON.stringify([cluster, ns, name, access, uid, tab])} target={{ cluster, namespace: ns, name }} file={file} openMembers={access==="members"} openEvents={tab === "events"} expectedUid={uid} />;
+  return <ResolveServerDetail key={JSON.stringify([cluster, ns, name, access, uid, tab])} target={{ cluster, namespace: ns, name }} file={file} openMembers={access==="members"} openEvents={tab === "events"} openPolicy={tab === "scheduled-backups" && !!uid} expectedUid={uid} />;
 }
 
-function ResolveServerDetail({ target, file, openMembers, openEvents, expectedUid }: { target: ResourceTarget; file?: string; openMembers?:boolean; openEvents?:boolean; expectedUid?:string }) {
+function ResolveServerDetail({ target, file, openMembers, openEvents, openPolicy, expectedUid }: { target: ResourceTarget; file?: string; openMembers?:boolean; openEvents?:boolean; openPolicy?:boolean; expectedUid?:string }) {
   const intl = useOptionalIntl();
   const navigate = useNavigate();
   const server = useQuery({
@@ -105,9 +105,9 @@ function ResolveServerDetail({ target, file, openMembers, openEvents, expectedUi
   useEffect(() => {
     if (!target.namespace && server.data?.metadata.namespace) {
       const link = serverLink({ cluster: target.cluster, name: target.name, namespace: server.data.metadata.namespace });
-      void navigate({ ...link, search: { ...link.search, file, access: openMembers ? "members" : undefined, uid: expectedUid, tab: openEvents ? "events" : undefined }, replace: true });
+      void navigate({ ...link, search: { ...link.search, file, access: openMembers ? "members" : undefined, uid: expectedUid, tab: openEvents ? "events" : openPolicy ? "scheduled-backups" : undefined }, replace: true });
     }
-  }, [target.cluster, target.namespace, target.name, server.data?.metadata.namespace, navigate, file, openMembers, openEvents, expectedUid]);
+  }, [target.cluster, target.namespace, target.name, server.data?.metadata.namespace, navigate, file, openMembers, openEvents, openPolicy, expectedUid]);
   const retry = () => { void server.refetch(); void access.refetch(); };
   if (server.error || access.error) return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_could_not_be_loaded_at_its", defaultMessage: "This server could not be loaded at its recorded cluster. Check your access and the site's connection.", description: "Server detail: error card shown when the server or the user's access to it cannot be loaded at its recorded cluster; a retry button is on the card" })} onRetry={retry} /></div>;
   if (!server.data || !access.data) return <div className="p-6"><LoadingCard message={intl.formatMessage({ id: "web.routes.server_detail.loading_server", defaultMessage: "Loading server…", description: "Server detail: loading text shown while the server and the user's access to it are being fetched" })} /></div>;
@@ -124,12 +124,13 @@ function ResolveServerDetail({ target, file, openMembers, openEvents, expectedUi
   };
   return (
     <ResourceTargetProvider target={resolved} access={verified}>
-      <ServerDetailView key={JSON.stringify(resourceKey(resolved))} lookupTarget={target} file={file} openMembers={openMembers} openEvents={openEvents} />
+      <ServerDetailView key={JSON.stringify(resourceKey(resolved))} lookupTarget={target} file={file} openMembers={openMembers} openEvents={openEvents}
+        openPolicy={!!openPolicy && verified.fullSettings && verified.canWrite && hasServerAction(verified,"schedules.view")} />
     </ResourceTargetProvider>
   );
 }
 
-function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { lookupTarget: ResourceTarget; file?: string; openMembers?:boolean; openEvents?:boolean }) {
+function ServerDetailView({ lookupTarget, file, openMembers, openEvents, openPolicy }: { lookupTarget: ResourceTarget; file?: string; openMembers?:boolean; openEvents?:boolean; openPolicy?:boolean }) {
   const intl = useOptionalIntl();
   const target = useResourceTarget(lookupTarget);
   const clusterId = target.cluster;
@@ -138,8 +139,8 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
   const client = useResourceClient();
   const { Servers } = client;
   const access = useResourceAccess();
-  const [localTab, setTab] = useState<TabKey>(openMembers?"access":"overview");
-  const [openScheduledBackups, setOpenScheduledBackups] = useState(false);
+  const [localTab, setTab] = useState<TabKey>(openMembers ? "access" : openPolicy ? "settings" : "overview");
+  const [openScheduledBackups, setOpenScheduledBackups] = useState(openPolicy === true);
   const requestedTab = file !== undefined ? "files" : localTab;
   const [settingsDirty, setSettingsDirty] = useState(false);
   const qc = useQueryClient();

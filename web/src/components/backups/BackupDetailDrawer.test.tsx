@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -163,6 +163,25 @@ describe("BackupDetailDrawer", () => {
     expect(handler).toHaveBeenCalledTimes(4);
   });
 
+  it("never uses a broad legacy permission as a mutation or download grant", async () => {
+    renderWithQuery(<BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={()=>{}} onRestore={()=>{}} onDownload={()=>{}} />);
+    await screen.findByText("Snapshot ID");
+    expect(screen.queryByRole("button",{name:/restore|delete|download/i})).toBeNull();
+  });
+
+  it("discards a replacement even with the same source, name, and permissions", async () => {
+    const expected = {cluster:"local",namespace:"gameplane-games",name:"alpha-1",uid:"alpha-1-uid"};
+    const source = {name:"alpha",uid:"local/gameplane-games/alpha"};
+    let uid = expected.uid;
+    server.use(http.get("/backups/alpha-1",()=>HttpResponse.json(makeBackup({metadata:{name:"alpha-1",uid}}))));
+    const {client} = renderWithQuery(<BackupDetailDrawer source={source} target={expected} name="alpha-1" onClose={()=>{}} onRestore={()=>{}} onDownload={()=>{}} />);
+    expect(await screen.findByRole("button",{name:"Download"})).toBeEnabled();
+    uid = "replacement";
+    await act(()=>client.invalidateQueries({queryKey:["resource"]}));
+    await waitFor(()=>expect(screen.queryByText("Snapshot ID")).toBeNull());
+    expect(screen.queryByRole("button",{name:/restore|delete|download/i})).toBeNull();
+  });
+
   it("calls onRestore when Restore button clicked", async () => {
     const onRestore = vi.fn();
     server.use(
@@ -179,7 +198,7 @@ describe("BackupDetailDrawer", () => {
       ),
     );
     renderWithQuery(
-      <BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={() => {}} onRestore={onRestore} />,
+      <BackupDetailDrawer target={{cluster:"local",namespace:"gameplane-games",name:"alpha-1",uid:"alpha-1-uid"}} source={{name:"alpha",uid:"local/gameplane-games/alpha"}} restoreEligible name="alpha-1" onClose={() => {}} onRestore={onRestore} />,
     );
     const restoreBtn = await screen.findByRole("button", { name: /^Restore$/i });
     await userEvent.click(restoreBtn);
@@ -203,7 +222,7 @@ describe("BackupDetailDrawer", () => {
       ),
     );
     renderWithQuery(
-      <BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={() => {}} onRestore={() => {}} />,
+      <BackupDetailDrawer target={{cluster:"local",namespace:"gameplane-games",name:"alpha-1",uid:"alpha-1-uid"}} source={{name:"alpha",uid:"local/gameplane-games/alpha"}} restoreEligible name="alpha-1" onClose={() => {}} onRestore={() => {}} />,
     );
     const restoreBtn = await screen.findByRole("button", { name: /^Restore$/i });
     expect(restoreBtn).toBeDisabled();
@@ -223,16 +242,18 @@ describe("BackupDetailDrawer", () => {
       ),
     );
     renderWithQuery(
-      <BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={() => {}} onRestore={() => {}} />,
+      <BackupDetailDrawer target={{cluster:"local",namespace:"gameplane-games",name:"alpha-1",uid:"alpha-1-uid"}} source={{name:"alpha",uid:"local/gameplane-games/alpha"}} restoreEligible name="alpha-1" onClose={() => {}} onRestore={() => {}} />,
     );
     const restoreBtn = await screen.findByRole("button", { name: /^Restore$/i });
     expect(restoreBtn).toBeDisabled();
   });
 
   it("deletes a backup", async () => {
-    const deleteHandler = vi.fn(() =>
-      HttpResponse.json({})
-    );
+    const deleteHandler = vi.fn(({request}:{request:Request}) => {
+      const params = new URL(request.url).searchParams;
+      expect(Object.fromEntries(params)).toEqual({namespace:"gameplane-games",expectedUID:"alpha-1-uid",expectedResourceVersion:"1"});
+      return HttpResponse.json({});
+    });
     const onClose = vi.fn();
     server.use(
       http.get("/backups/alpha-1", () =>
@@ -241,15 +262,60 @@ describe("BackupDetailDrawer", () => {
       http.delete("/backups/alpha-1", deleteHandler),
     );
     renderWithQuery(
-      <BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={onClose} onRestore={() => {}} />,
+      <BackupDetailDrawer target={{cluster:"local",namespace:"gameplane-games",name:"alpha-1",uid:"alpha-1-uid"}} source={{name:"alpha",uid:"local/gameplane-games/alpha"}} restoreEligible name="alpha-1" onClose={onClose} onRestore={() => {}} />,
     );
     await screen.findByText(/Backup details/i);
-    const deleteBtn = screen.getByRole("button", { name: /Delete/i });
+    const deleteBtn = await screen.findByRole("button", { name: /Delete/i });
     await userEvent.click(deleteBtn);
+    expect(deleteHandler).not.toHaveBeenCalled();
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent("Delete backup alpha-1 in local / gameplane-games? This cannot be undone.");
+    expect(within(confirm).queryByRole("textbox")).toBeNull();
+    await userEvent.click(within(confirm).getByRole("button",{name:"Delete"}));
     await waitFor(() => {
       expect(deleteHandler).toHaveBeenCalled();
       expect(onClose).toHaveBeenCalled();
     });
+  });
+
+  it.each(["resourceVersion","uid","denied"])("dismisses an open confirmation on changed %s",async field=>{
+    const name = "nightly-" + "a".repeat(54);
+    const target={cluster:"some-target",namespace:"games",name,uid:"backup-uid"};
+    const source={name:"alpha",uid:"server-uid"};
+    const remove = vi.fn(()=>new HttpResponse(null,{status:204}));
+    let changed = false;
+    server.use(http.get("/backups/"+name,()=>HttpResponse.json(makeBackup({accessTarget:source,
+      metadata:{...target,resourceVersion:"4",...(changed ? {[field]:"new"} : {})}}))),
+      http.post("/servers/alpha/access/preview",async ({request})=>{
+        const {requests} = await request.json() as {requests:ActionRequest[]};
+        return HttpResponse.json(requests.map(()=>({status:changed && field==="denied" ? "denied":"permitted"})));
+      }), http.delete("/backups/"+name,remove));
+    const {client} = renderWithQuery(<BackupDetailDrawer target={target} source={source} name={name} onClose={()=>{}} onRestore={()=>{}} />);
+    await userEvent.click(await screen.findByRole("button",{name:"Delete"}));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm).toHaveTextContent("Delete backup "+name+" in some-target / games? This cannot be undone.");
+    changed = true;
+    await act(()=>client.invalidateQueries({queryKey:["resource"]}));
+    await waitFor(()=>expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("rechecks permission before sending delete and fails closed when the server refuses",async ()=>{
+    let granted = true;
+    const remove = vi.fn(()=>new HttpResponse(null,{status:204}));
+    const target={cluster:"local",namespace:"gameplane-games",name:"alpha-1",uid:"alpha-1-uid"};
+    const source={name:"alpha",uid:"local/gameplane-games/alpha"};
+    server.use(http.post("/servers/alpha/access/preview",async ({request})=>{
+      const {requests} = await request.json() as {requests:ActionRequest[]};
+      return HttpResponse.json(requests.map(()=>({status:granted ? "permitted":"denied"})));
+    }), http.delete("/backups/alpha-1",remove));
+    renderWithQuery(<BackupDetailDrawer target={target} source={source} name="alpha-1" onClose={()=>{}} onRestore={()=>{}} />);
+    await userEvent.click(await screen.findByRole("button",{name:"Delete"}));
+    granted = false;
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button",{name:"Delete"}));
+    await waitFor(()=>expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(await screen.findByText("This change is unavailable for the selected server.")).toBeVisible();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("shows error when delete fails", async () => {
@@ -262,11 +328,12 @@ describe("BackupDetailDrawer", () => {
       ),
     );
     renderWithQuery(
-      <BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={() => {}} onRestore={() => {}} />,
+      <BackupDetailDrawer target={{cluster:"local",namespace:"gameplane-games",name:"alpha-1",uid:"alpha-1-uid"}} source={{name:"alpha",uid:"local/gameplane-games/alpha"}} restoreEligible name="alpha-1" onClose={() => {}} onRestore={() => {}} />,
     );
     await screen.findByText(/Backup details/i);
-    const deleteBtn = screen.getByRole("button", { name: /Delete/i });
+    const deleteBtn = await screen.findByRole("button", { name: /Delete/i });
     await userEvent.click(deleteBtn);
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button",{name:"Delete"}));
     await waitFor(() => {
       expect(screen.getByText(/delete failed/)).toBeInTheDocument();
     });
@@ -303,7 +370,7 @@ describe("BackupDetailDrawer", () => {
       metadata: { name: "alpha-1" },
       status: { phase: "Succeeded", snapshotID: "abc123" },
     }))));
-    renderWithQuery(<BackupDetailDrawer permissions={["*"]} name="alpha-1" onClose={() => {}} onRestore={() => {}} onDownload={onDownload} />);
+    renderWithQuery(<BackupDetailDrawer target={{cluster:"local",namespace:"gameplane-games",name:"alpha-1",uid:"alpha-1-uid"}} source={{name:"alpha",uid:"local/gameplane-games/alpha"}} restoreEligible name="alpha-1" onClose={() => {}} onRestore={() => {}} onDownload={onDownload} />);
     await userEvent.click(await screen.findByRole("button", { name: /^Download$/i }));
     expect(onDownload).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ name: "alpha-1" }) }));
   });
@@ -316,7 +383,7 @@ describe("BackupDetailDrawer", () => {
     const resource = { name: "alpha-1", uid: "backup-uid", generation: 2 };
     const preview = vi.fn();
     server.use(
-      http.get("/backups/alpha-1", () => HttpResponse.json(makeBackup({ metadata: resource }))),
+      http.get("/backups/alpha-1", () => HttpResponse.json(makeBackup({ metadata:{...resource,namespace:target.namespace},accessTarget:{name:target.name,uid:target.uid} }))),
       http.post("/servers/alpha/access/preview", async ({ request }) => {
         const body = await request.json() as { expectedUid: string; requests: ActionRequest[] };
         preview(body);
@@ -330,7 +397,7 @@ describe("BackupDetailDrawer", () => {
         availableActions: ["backups.view"], permissions, canWrite: false, canControl: false,
         canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
       }}>
-        <BackupDetailDrawer target={target} name={resource.name} onClose={() => {}} onRestore={() => {}} onDownload={() => {}} />
+        <BackupDetailDrawer target={target} backupUid={resource.uid} name={resource.name} onClose={() => {}} onRestore={() => {}} onDownload={() => {}} />
       </ResourceTargetProvider>,
     );
     await waitFor(() => expect(screen.getByRole("button", { name: /^Delete$/i })).toBeEnabled());

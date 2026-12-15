@@ -3447,6 +3447,14 @@
     "defaultMessage": "Terminé",
     "description": "Backup details drawer: field label above the time the backup completed, shown in relative time"
   },
+  "web.components.backups.backup_detail_drawer.confirm_delete": {
+    "defaultMessage": "Supprimer la sauvegarde ?",
+    "description": "Backup deletion confirmation title."
+  },
+  "web.components.backups.backup_detail_drawer.confirm_delete_target": {
+    "defaultMessage": "Supprimer la sauvegarde {name} dans {cluster} / {namespace} ? Cette action est irréversible.",
+    "description": "Irreversible deletion warning with the exact backup, cluster and namespace."
+  },
   "web.components.backups.backup_detail_drawer.delete": {
     "defaultMessage": "Supprimer",
     "description": "Backup detail drawer: delete button label"
@@ -3822,10 +3830,6 @@
   "web.components.backups.upload_backup_dialog.cancel": {
     "defaultMessage": "Annuler",
     "description": "Upload dialog: button that closes the dialog without restoring; keep it short"
-  },
-  "web.components.backups.upload_backup_dialog.cancel_failed": {
-    "defaultMessage": "Impossible d’annuler l’envoi. Réessayez.",
-    "description": "Upload dialog: fallback error when deleting the unconfirmed upload fails"
   },
   "web.components.backups.upload_backup_dialog.cannot_check": {
     "defaultMessage": "Gameplane ne peut pas vérifier le contenu",
@@ -8611,10 +8615,6 @@
     "defaultMessage": "Sélectionner un serveur",
     "description": "Backups: accessible name of the server dropdown in the new schedule form"
   },
-  "web.routes.backups.select_server_with_backup_access": {
-    "defaultMessage": "Sélectionnez un serveur disposant d'un accès aux sauvegardes.",
-    "description": "Backups: error shown when the chosen server has no backup permission"
-  },
   "web.routes.backups.server": {
     "defaultMessage": "Serveur",
     "description": "Backups: column heading for the server a row belongs to, and the accessible name of the server dropdown in the backup dialog; keep it short"
@@ -8634,6 +8634,10 @@
   "web.routes.backups.starting": {
     "defaultMessage": "Démarrage…",
     "description": "Backups: label of the Run snapshot button while the request is in flight"
+  },
+  "web.routes.backups.suspended": {
+    "defaultMessage": "Suspendue",
+    "description": "Backups: a schedule with future runs paused."
   },
   "web.routes.backups.tab_backups": {
     "defaultMessage": "Sauvegardes",
@@ -10660,8 +10664,8 @@
     "description": "Backups: label of the button that starts a backup immediately"
   },
   "web.routes.tabs.backups.backup_now_hint_many_destinations": {
-    "defaultMessage": "Plusieurs destinations configurées : utilisez la page Backups pour en choisir une.",
-    "description": "Backups tab: hint under the Back up now button when several backup destinations exist; points to the dashboard Backups page to choose one"
+    "defaultMessage": "Plusieurs destinations sont configurées. Sélectionnez-en une.",
+    "description": "Backups tab: tooltip until the user picks a destination in the adjacent selector."
   },
   "web.routes.tabs.backups.backup_now_hint_no_destination": {
     "defaultMessage": "Aucune destination de sauvegarde configurée. Consultez Paramètres → Sauvegardes planifiées sur ce serveur.",

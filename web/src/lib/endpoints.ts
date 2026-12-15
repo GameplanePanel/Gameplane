@@ -1044,32 +1044,40 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
 
   const Backups = {
     list: (ns?: string, cluster?: string, signal?: AbortSignal) => api<List<Backup>>(withNS("/backups", ns), { cluster, signal }),
-    get: (name: string, ns?: string) => api<Backup>(withNS(`/backups/${name}`, ns)),
-    create: (opts: BackupCreate, ns?: string, serverUid?: string) => {
+    get: (name: string, ns?: string) => api<Backup>(withNS(`/backups/${encodeURIComponent(name)}`, ns)),
+    create: (opts: BackupCreate, ns?: string, serverUid?: string, destinationUid?: string) => {
       const { name, generateName, ...spec } = opts;
       const ident = name ? { name } : { generateName: generateName ?? `${spec.serverRef.name}-manual-` };
-      return api<Backup>(withNS("/backups", ns), { method: "POST", headers: recoveryHeaders(serverUid), body: envelope("Backup", ident, spec) });
+      return api<Backup>(withNS("/backups", ns), { method: "POST", headers: recoveryHeaders(serverUid,undefined,destinationUid), body: envelope("Backup", ident, spec) });
     },
-    remove: (name: string, ns?: string) =>
-      api<void>(withNS(`/backups/${name}`, ns), { method: "DELETE" }),
+    remove: (name:string, ns:string, confirmed:Backup["metadata"]) => {
+      const params = new URLSearchParams({
+        expectedUID:confirmed.uid ?? "",
+        expectedResourceVersion:confirmed.resourceVersion ?? "",
+      });
+      return api<void>(withNS("/backups/"+encodeURIComponent(name)+"?"+params,ns),{method:"DELETE"});
+    },
   };
 
   const Schedules = {
     list: (ns?: string) => api<List<BackupSchedule>>(withNS("/schedules", ns)),
-    create: (opts: ScheduleCreate, ns?: string, serverUid?: string) => {
+    create: (opts: ScheduleCreate, ns?: string, serverUid?: string, destinationUid?: string) => {
       const { name, generateName, ...spec } = opts;
       const ident = name ? { name } : { generateName: generateName ?? `${spec.serverRef.name}-sched-` };
       return api<BackupSchedule>(withNS("/schedules", ns), {
         method: "POST",
-        headers: recoveryHeaders(serverUid),
+        headers: recoveryHeaders(serverUid,undefined,destinationUid),
         body: envelope("BackupSchedule", ident, spec),
       });
     },
     // The GET supplies the current resourceVersion for the conditional PUT.
-    patchSpec: async (name: string, patch: Partial<BackupSchedule["spec"]> | ((current: BackupSchedule) => BackupSchedule["spec"]), ns?: string) => {
+    patchSpec: async (name: string, patch: Partial<BackupSchedule["spec"]> | ((current: BackupSchedule) => BackupSchedule["spec"]), ns?: string, serverUid?:string, destinationUid?:string) => {
       const current = await api<BackupSchedule>(withNS(`/schedules/${name}`, ns));
-      const next = { ...current, spec: typeof patch === "function" ? patch(current) : { ...current.spec, ...patch } };
-      return api<BackupSchedule>(withNS(`/schedules/${name}`, ns), { method: "PUT", body: next });
+      const {apiVersion,kind,metadata,status} = current;
+      const spec = typeof patch === "function" ? patch(current) : { ...current.spec, ...patch };
+      return api<BackupSchedule>(withNS(`/schedules/${name}`, ns), {
+        method:"PUT",headers:recoveryHeaders(serverUid,undefined,destinationUid),body:{apiVersion,kind,metadata,spec,status},
+      });
     },
     remove: (name: string, ns?: string, confirmed?: Pick<BackupSchedule["metadata"], "uid" | "resourceVersion">) => {
       const query = confirmed && new URLSearchParams({
@@ -1082,14 +1090,12 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
 
   const Restores = {
     list: (ns?: string) => api<List<Restore>>(withNS("/restores", ns)),
-    get: (name: string, ns?: string, signal?: AbortSignal) => api<Restore>(withNS(`/restores/${name}`, ns), { signal }),
-    create: (opts: RestoreCreate, ns?: string, serverUid?: string, backupUid?: string) => {
+    get: (name: string, ns?: string, signal?: AbortSignal) => api<Restore>(withNS(`/restores/${encodeURIComponent(name)}`, ns), { signal }),
+    create: (opts: RestoreCreate, ns?: string, serverUid?: string, backupUid?: string, destinationUid?:string) => {
       const { name, generateName, ...spec } = opts;
       const ident = name ? { name } : { generateName: generateName ?? "restore-" };
-      return api<Restore>(withNS("/restores", ns), { method: "POST", headers: recoveryHeaders(serverUid, backupUid), body: envelope("Restore", ident, spec) });
+      return api<Restore>(withNS("/restores", ns), { method: "POST", headers: recoveryHeaders(serverUid, backupUid,destinationUid), body: envelope("Restore", ident, spec) });
     },
-    remove: (name: string, ns?: string) =>
-      api<void>(withNS(`/restores/${encodeURIComponent(name)}`, ns), { method: "DELETE" }),
   };
 
   const BackupDestinations = {

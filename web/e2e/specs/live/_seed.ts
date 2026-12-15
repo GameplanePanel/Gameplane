@@ -228,18 +228,28 @@ export async function seedBackupDestination(
   };
 }
 
-// Best-effort: delete every Backup and Restore (default namespace) whose spec.serverRef.name === serverName.
-export async function cleanupServerBackups(request: APIRequestContext, serverName: string): Promise<void> {
-  for (const kind of ["backups", "restores"] as const) {
-    const res = await request.get(`/${kind}`, { headers: { Accept: "application/json" } }).catch(() => null);
-    if (!res || !res.ok()) continue;
-    const list = (await res.json()) as {
-      items?: Array<{ metadata: { name: string }; spec?: { serverRef?: { name: string } } }>;
-    };
-    for (const it of list.items ?? []) {
-      if (it.spec?.serverRef?.name === serverName) {
-        await apiSend(request, "DELETE", `/${kind}/${it.metadata.name}`).catch(() => undefined);
-      }
-    }
-  }
+export interface SeedBackupReceipt {
+  name:string;
+  uid:string;
+  server:string;
+  serverUid:string;
+}
+
+// Live suites use a disposable kind cluster. Restore history expires with
+// that cluster. The API has no Restore DELETE operation. Only clean up the
+// single Backup returned by this fixture's POST and its current revision.
+export async function cleanupServerBackup(request: APIRequestContext, receipt: SeedBackupReceipt): Promise<void> {
+  if (!receipt.name || !receipt.uid || !receipt.serverUid || !receipt.server) return;
+  const path = "/backups/"+encodeURIComponent(receipt.name);
+  const res = await request.get(path,{headers:{Accept:"application/json"}}).catch(()=>null);
+  if (!res?.ok()) return;
+  const row = await res.json() as {
+    metadata?:{name:string;namespace:string;uid:string;resourceVersion:string};
+    accessTarget?:{name:string;uid:string};
+  };
+  const {metadata,accessTarget} = row;
+  if (!metadata?.resourceVersion || metadata.name !== receipt.name || metadata.namespace !== "gameplane-games" ||
+      metadata.uid !== receipt.uid || accessTarget?.name !== receipt.server || accessTarget.uid !== receipt.serverUid) return;
+  const params = new URLSearchParams({expectedUID:receipt.uid,expectedResourceVersion:metadata.resourceVersion});
+  await apiSend(request,"DELETE",path+"?"+params).catch(()=>undefined);
 }

@@ -29,7 +29,7 @@ vi.mock("./tabs/Mods", () => ({ ModsTab: () => <div>mods-tab</div> }));
 vi.mock("./tabs/Players", () => ({ PlayersTab: () => <div>players-tab</div> }));
 vi.mock("./tabs/Backups", () => ({ BackupsTab: () => <div>backups-tab</div> }));
 vi.mock("./tabs/Overview", () => ({ OverviewTab: ({revealEvents}: {revealEvents?: boolean}) => <div data-reveal-events={revealEvents}>overview-tab</div> }));
-vi.mock("./tabs/Settings", () => ({ SettingsTab: () => <div>settings-tab</div> }));
+vi.mock("./tabs/Settings", () => ({ SettingsTab: ({initialSection}:{initialSection?:string}) => <div data-section={initialSection}>settings-tab</div> }));
 
 import { ServerDetailPage } from "./ServerDetail";
 
@@ -60,6 +60,31 @@ beforeEach(() => {
       permissions: targetCanWrite ? ["servers:read", "servers:write", "servers:console", "captures:manage"] : ["servers:read"],
     });
   }));
+});
+
+describe("server-managed schedule links",()=>{
+  it.each([true,false])("checks full settings authority on the current UID (%s)",async full=>{
+    const target = {cluster:"west",namespace:"games",name:"alpha",uid:"alpha-uid"};
+    searchParams = {ns:"games",cluster:"west",uid:target.uid,tab:"scheduled-backups"};
+    server.use(http.get("/servers/alpha",()=>HttpResponse.json(makeServer({metadata:target}))),
+      http.get("/servers/alpha/access",()=>HttpResponse.json({
+        target,canWrite:true,fullSettings:full,availableActions:["server.view","schedules.view"],
+      })));
+    renderWithQuery(<ServerDetailPage/>);
+    if (full) expect(await screen.findByText("settings-tab")).toHaveAttribute("data-section","backups");
+    else {
+      expect(await screen.findByText("overview-tab")).toBeVisible();
+      expect(screen.queryByText("settings-tab")).toBeNull();
+    }
+  });
+
+  it("will not open the policy of a replacement server with the same name",async()=>{
+    searchParams={ns:"gameplane-games",uid:"removed",tab:"scheduled-backups"};
+    server.use(http.get("/servers/alpha",()=>HttpResponse.json(makeServer({metadata:{name:"alpha",namespace:"gameplane-games"}}))));
+    renderWithQuery(<ServerDetailPage/>);
+    expect(await screen.findByText(/server identity has changed/i)).toBeVisible();
+    expect(screen.queryByText("settings-tab")).toBeNull();
+  });
 });
 
 describe("ServerDetailPage lifecycle buttons", () => {

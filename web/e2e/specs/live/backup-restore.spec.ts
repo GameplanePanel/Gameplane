@@ -6,11 +6,11 @@ import {
   seedTemplate,
   seedServer,
   seedBackupDestination,
-  cleanupServerBackups,
+  cleanupServerBackup,
   apiSend,
   seedHeaders,
 } from "./_seed";
-import type { Seeded } from "./_seed";
+import type { Seeded, SeedBackupReceipt } from "./_seed";
 import { ServerDetailPage } from "../../pages/ServerDetailPage";
 
 // Live: backup and restore a real GameServer through the dashboard against the
@@ -21,8 +21,8 @@ import { ServerDetailPage } from "../../pages/ServerDetailPage";
 // after admission, while the restore is still pending.
 //
 // PREMISE NOTE (destination): the GameServer does not reference the restic Secret.
-// The Backup references it through spec.repoRef, and the Backups tab only enables
-// "Back up now" when exactly one labelled backup destination exists. The fixture
+// The Backup references it through spec.repoRef, selected explicitly when
+// there are multiple labelled destinations. The fixture
 // Secret e2e-restic-creds is not labelled, so this spec seeds its own destination
 // pointing at the same restic repository.
 //
@@ -71,30 +71,32 @@ test.describe("live: backup and restore a running server", () => {
   const destName = `e2e-pw-restic-${stamp}`;
   const markerName = `e2e-marker-${stamp}.txt`;
 
-  let cleanups: Array<(request: APIRequestContext) => Promise<void>> = [];
+  let receipt: SeedBackupReceipt | undefined;
+  let destinationUID: string;
+  let multipleDestinations: boolean;
+  const cleanups: Array<(request: APIRequestContext) => Promise<void>> = [];
 
   test.beforeAll(async ({ request }) => {
     const tmpl: Seeded = await seedTemplate(request, tmplName);
+    cleanups.push(tmpl.cleanup);
     const server: Seeded = await seedServer(request, { name: serverName, template: tmplName });
+    cleanups.unshift(server.cleanup);
     const dest: Seeded = await seedBackupDestination(request, destName);
-    cleanups = [server.cleanup, dest.cleanup, tmpl.cleanup];
-
-    // The Backups tab only enables "Back up now" for exactly one destination, so a
-    // second destination already in the cluster would make the spec silently wrong.
+    cleanups.splice(1,0,dest.cleanup);
     const res = await request.get("/backup-destinations", { headers: { Accept: "application/json" } });
     if (!res.ok()) {
       throw new Error(`list backup destinations failed: ${res.status()}`);
     }
-    const body = (await res.json()) as { items?: unknown[] };
-    const count = body.items?.length ?? 0;
-    if (count !== 1) {
-      throw new Error(`expected exactly 1 backup destination, found ${count}`);
-    }
+    const {items} = await res.json() as {items:{name:string;uid:string}[]};
+    const destination = items.find(item=>item.name===destName);
+    if (!destination?.uid) throw new Error("missing seeded backup destination UID");
+    destinationUID = destination.uid;
+    multipleDestinations = items.length > 1;
   });
 
   // afterAll gets its own live `request`; beforeAll's is disposed by now.
   test.afterAll(async ({ request }) => {
-    await cleanupServerBackups(request, serverName);
+    if (receipt) await cleanupServerBackup(request,receipt);
     for (const c of cleanups) await c(request);
   });
 
@@ -134,12 +136,24 @@ test.describe("live: backup and restore a running server", () => {
     const running = await waitForRunning(page);
     test.skip(!running, "pod did not reach Running within budget on this runner");
 
-    // Back up now: the server must be running and the lone destination must be
-    // selected, which makes the button enabled.
     await detail.clickTab("Backups");
+    if (multipleDestinations) await page.getByRole("combobox",{name:"Destination"}).selectOption(destName);
     const backUp = page.getByRole("button", { name: "Back up now", exact: true });
     await expect(backUp).toBeEnabled({ timeout: 20_000 });
+    const created = page.waitForResponse(r=>r.request().method()==="POST" && new URL(r.url()).pathname==="/backups");
     await backUp.click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    const {metadata,accessTarget} = await response.json() as {
+      metadata:{name:string;uid:string};
+      accessTarget:{name:string;uid:string};
+    };
+    expect(accessTarget.name).toBe(serverName);
+    expect(accessTarget.uid).toBeTruthy();
+    expect(metadata.uid).toBeTruthy();
+    receipt={name:metadata.name,uid:metadata.uid,server:serverName,serverUid:accessTarget.uid};
+    expect(response.request().headers()["x-gameplane-server-uid"]).toBe(receipt.serverUid);
+    expect(response.request().headers()["x-gameplane-destination-uid"]).toBe(destinationUID);
 
     // The backup phase text is "Succeeded". The list polls every 5 s.
     await expect(backupsGrid(page).getByRole("row").filter({ hasText: "Succeeded" }).first()).toBeVisible({
@@ -164,7 +178,11 @@ test.describe("live: backup and restore a running server", () => {
 
     const restoreDialog = page.getByRole("dialog");
     await expect(restoreDialog.getByRole("heading", { name: "Restore backup" })).toBeVisible();
+    const restored = page.waitForRequest(r=>r.method()==="POST" && new URL(r.url()).pathname==="/restores");
     await restoreDialog.getByRole("button", { name: "Restore", exact: true }).click();
+    const post = await restored;
+    expect(post.headers()["x-gameplane-server-uid"]).toBe(receipt.serverUid);
+    expect(post.headers()["x-gameplane-backup-uid"]).toBe(receipt.uid);
     await expect(restoreDialog).toBeHidden({ timeout: 30_000 });
 
     const recentRestores = page
@@ -201,12 +219,11 @@ test.describe("live: backup and restore a running server", () => {
     // This test needs the Succeeded backup from the happy path. Skip when that
     // backup does not exist, which means the happy path was skipped.
     const backupsRes = await request.get("/backups", { headers: { Accept: "application/json" } });
-    const backups = backupsRes.ok()
-      ? ((await backupsRes.json()) as {
+    expect(backupsRes.ok()).toBeTruthy();
+    const backups = (await backupsRes.json()) as {
           items?: Array<{metadata: {name: string; uid: string}; spec: {serverRef: {name: string}}; status?: {phase?: string}}>;
-        })
-      : { items: [] };
-    const backup = backups.items?.find(b => b.spec.serverRef.name === serverName && b.status?.phase === "Succeeded");
+        };
+    const backup = backups.items?.find(b => b.metadata.uid === receipt?.uid && b.spec.serverRef.name === serverName && b.status?.phase === "Succeeded");
     test.skip(!backup, "the happy path did not produce a Succeeded backup");
     const destination = await seedServer(request, {name: serverName + "-target", template: tmplName});
     cleanups.unshift(destination.cleanup);
@@ -271,7 +288,7 @@ test.describe("live: backup and restore a running server", () => {
     const list = await response.json() as {
       items: Array<{ metadata: { name: string; uid: string }; spec: { serverRef: { name: string } }; status?: { phase?: string } }>;
     };
-    const backup = list.items.find(b => b.spec.serverRef.name === serverName && b.status?.phase === "Succeeded");
+    const backup = list.items.find(b => b.metadata.uid === receipt?.uid && b.spec.serverRef.name === serverName && b.status?.phase === "Succeeded");
     test.skip(!backup, "the happy path did not produce a Succeeded backup");
 
     const destination = await seedServer(request, { name: serverName + "-lost", template: tmplName });

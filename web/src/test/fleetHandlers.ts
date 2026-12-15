@@ -147,11 +147,12 @@ export const fleetHandlers = [
         if (kind === "inventory") return { cluster: site, name: site, stats: makeClusterStats(), view: makeClusterView({ name: site, ready: 1, total: 1,
           nodes: [{ name: longNodes ? `${site}-control-plane-with-a-long-unique-node-identifier` : site === "local" ? "gp-demo-central-control-plane" : "gp-demo-remote-control-plane", status: "Ready", cpu: { used: site === "local" ? 1 : 3, capacity: 4 }, memory: { used: 1024, capacity: 4096 } }] }) };
         const target = { cluster: site, namespace: "gameplane-games", name: kind === "servers" ? "smoke-same" : `smoke-${kind}`, uid: `${site}-${kind}-uid` };
-        const resource = kind === "backups" ? makeBackup({ metadata: { name: target.name, namespace: target.namespace }, spec: { serverRef: { name: "smoke-same" } } })
-          : kind === "schedules" ? makeSchedule({ metadata: { name: target.name, namespace: target.namespace } })
+        const resource = kind === "backups" ? makeBackup({ accessTarget:{name:"smoke-same",uid:site+"-servers-uid"},metadata: { name: target.name, namespace: target.namespace, uid:target.uid }, spec: { serverRef: { name: "smoke-same" } } })
+          : kind === "schedules" ? makeSchedule({accessTarget:{name:"smoke-same",uid:site+"-servers-uid"},metadata: { name: target.name, namespace: target.namespace, uid:target.uid },spec:{serverRef:{name:"smoke-same"},schedule:"0 3 * * *"}})
           : kind === "restores" ? makeRestore({ metadata: { name: target.name, namespace: target.namespace } })
           : makeServer({ metadata: { name: target.name, namespace: target.namespace, uid: target.uid }, status: { phase: "Running" } });
-        return { target, resource, permissions: ["*"], access: { canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: false, isCollaborator: false } };
+        return { target, resource, permissions: ["*"], access: { canWrite: true, canControl: true, power:["wake","start","stop","restart"],
+          recovery:["backups.create","schedules.create","restores.applyExisting"],canConsole: true, canDelete: true, isOwner: false, isCollaborator: false } };
       });
       return HttpResponse.json({ items, scopes, partial: false, issues: [], totalReturned: items.length });
     }
@@ -187,8 +188,16 @@ export const fleetHandlers = [
       const target = { cluster, namespace: ns, name: resource.metadata.name, uid: resource.metadata.uid || `${cluster}/${ns}/${resource.metadata.name}` };
       const key = `${cluster}/${ns}/${target.name}`;
       if (items.has(key)) return;
-      items.set(key, { target, resource, permissions: perms,
-        ...(kind === "servers" ? { access: { canWrite: has(perms, "servers:write"), canControl: owner || has(perms, "servers:write"), canConsole: owner || has(perms, "servers:console"), canDelete: owner || has(perms, "*"), canViewMembers: owner || has(perms, "*"), isOwner: owner, isCollaborator: false } } : {}),
+      const actions = fixtureActions(id=>has(perms,id),owner);
+      const recovery = actions.filter(id=>id === "backups.create" || id === "restores.applyExisting" || id === "schedules.create" && actions.includes("backups.create"));
+      const power = actions.filter(id=>id.startsWith("power.")).map(id=>id.slice(6));
+      const controls = kind === "backups" ? {canDownload:actions.includes("backups.download")} : kind === "schedules" ? {
+        canToggle:actions.includes("schedules.pause"),canDelete:actions.includes("schedules.delete"),
+        canOpenSettings:has(perms,"servers:read") && has(perms,"servers:write") && actions.includes("schedules.view"),
+      } : {};
+      const restore = kind === "backups" && { canRestore: actions.includes("backups.download") && ("canRestore" in resource ? resource.canRestore === true : true) };
+      items.set(key, { target, resource:{...controls,...resource,...restore,metadata:{...resource.metadata,uid:target.uid}}, permissions: perms,
+        ...(kind === "servers" ? { access: { power,recovery,canWrite: has(perms, "servers:write"), canControl: !!power.length, canConsole: owner || has(perms, "servers:console"), canDelete: owner || has(perms, "*"), canViewMembers: owner || has(perms, "*"), isOwner: owner, isCollaborator: false } } : {}),
       });
     };
     for (const namespace of namespaces) {

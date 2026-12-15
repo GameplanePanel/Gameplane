@@ -19,6 +19,7 @@ export interface FleetTarget {
 
 export interface FleetAccess {
   power?: string[];
+  recovery?: string[];
   canViewMembers?: boolean;
   canWrite: boolean;
   canControl: boolean;
@@ -103,9 +104,9 @@ export const Fleet = {
   inventory: (filter?: FleetFilter, signal?: AbortSignal) => read<FleetInventory>("inventory", filter, signal),
 };
 
-export function useFleetServers(filter: FleetFilter = {}) {
+export function useFleetServers(filter: FleetFilter = {}, enabled = true) {
   const query = useQuery({ queryKey: ["fleet", "servers", filter.cluster ?? "", filter.namespace ?? ""],
-    queryFn: ({ signal }) => Fleet.servers(filter, signal), refetchInterval: 5_000 });
+    queryFn: ({ signal }) => Fleet.servers(filter, signal), enabled, refetchInterval: 5_000 });
   return query.isError ? { ...query, data: undefined } : query;
 }
 

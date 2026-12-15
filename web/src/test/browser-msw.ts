@@ -50,8 +50,9 @@ function getHandlerSet(): Parameters<typeof setupWorker>[0][] {
         ];
       }
       if (dataset === "restore") {
-        const backup = makeBackup({metadata: {name: "alpha-2026-05-07", namespace: "gameplane-games", uid: "backup-uid"}});
-        const failed = makeBackup({metadata: {name: "alpha-2026-05-06", namespace: "gameplane-games", uid: "failed-uid"}, status: {phase: "Failed"}});
+        const accessTarget = { name:"alpha", uid:"server-uid" };
+        const backup = makeBackup({accessTarget,metadata: {name: "alpha-2026-05-07", namespace: "gameplane-games", uid: "backup-uid"}});
+        const failed = makeBackup({canRestore:false,accessTarget,metadata: {name: "alpha-2026-05-06", namespace: "gameplane-games", uid: "failed-uid"}, status: {phase: "Failed"}});
         return [
           http.get("/servers", () => HttpResponse.json({items: [makeServer({metadata: {name: "alpha", uid: "server-uid"}})]})),
           http.get("/backups", () => HttpResponse.json({items: [backup, failed]})),

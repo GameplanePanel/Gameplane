@@ -1,62 +1,73 @@
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import type { ReactElement } from "react";
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { makeBackup, makeRestore, makeDestination, makeSchedule, makeServer } from "@/test/factories";
+import { fixtureActions } from "@/test/serverActions";
 import { BackupsTab } from "./Backups";
 
 // The default MSW handlers already serve /backups (one Succeeded backup
 // for "alpha"), /schedules (one), /restores (empty) and
-// /backup-destinations (one). Tests override only what they need.
-
-beforeEach(() => {
-  // Ensure /servers/alpha is available for tests that query it
-  server.use(
-    http.get("/servers/alpha", () =>
-      HttpResponse.json(makeServer({ metadata: { name: "alpha" } }))
-    )
-  );
-});
+// /servers/:name/access/recovery-options (one). Tests override only what they need.
 
 describe("BackupsTab", () => {
   it("renders schedules, backups, and enables 'Back up now' with one destination", async () => {
     renderWithQuery(<BackupsTab name="alpha" />);
     expect(await screen.findByText("alpha-2026-05-07")).toBeInTheDocument();
-    expect(screen.getByText("0 3 * * *")).toBeInTheDocument(); // default schedule cron
+    expect(await screen.findByText("0 3 * * *")).toBeInTheDocument(); // default schedule cron
     const backupNow = screen.getByRole("button", { name: /back up now/i });
     await waitFor(() => expect(backupNow).toBeEnabled());
   });
 
   it("disables 'Back up now' with a hint when no destination is configured", async () => {
-    server.use(http.get("/backup-destinations", () => HttpResponse.json({ items: [] })));
+    server.use(http.get("/servers/alpha/access/recovery-options", () => HttpResponse.json([])));
     renderWithQuery(<BackupsTab name="alpha" />);
     const btn = await screen.findByRole("button", { name: /back up now/i });
     await waitFor(() => expect(btn).toBeDisabled());
     await waitFor(() => expect(btn.closest("[title]")?.getAttribute("title")).toMatch(/No backup destination/i));
   });
 
-  it("disables 'Back up now' with a multi-destination hint", async () => {
+  it("requires an explicit choice when more than one destination is available", async () => {
     server.use(
-      http.get("/backup-destinations", () =>
-        HttpResponse.json({ items: [makeDestination({ name: "a" }), makeDestination({ name: "b" })] }),
+      http.get("/servers/alpha/access/recovery-options", () =>
+        HttpResponse.json([makeDestination({ name: "a" }), makeDestination({ name: "b" })]),
       ),
     );
     renderWithQuery(<BackupsTab name="alpha" />);
     const btn = await screen.findByRole("button", { name: /back up now/i });
-    await waitFor(() =>
-      expect(btn.closest("[title]")?.getAttribute("title")).toMatch(/Multiple destinations/i),
-    );
+    const destination = await screen.findByRole("combobox", {name:"Destination"});
     expect(btn).toBeDisabled();
+    expect(btn.closest("[title]")?.getAttribute("title")).toMatch(/Multiple destinations/i);
+    await userEvent.selectOptions(destination,"b");
+    expect(btn.closest("[title]")).toBeNull();
+    await waitFor(()=>expect(btn).toBeEnabled());
+  });
+
+  it("does not change a selected destination after replacement under the same name", async () => {
+    let uid = "old";
+    server.use(http.get("/servers/alpha/access/recovery-options", () => HttpResponse.json([{name:"daily",uid}])));
+    const {client} = renderWithQuery(<BackupsTab name="alpha" />);
+    const button = await screen.findByRole("button",{name:/Back up now/i});
+    await waitFor(()=>expect(button).toBeEnabled());
+    uid = "new";
+    await act(()=>client.invalidateQueries({queryKey:["resource","local","gameplane-games","collection","backup-destinations"]}));
+    const choice = await screen.findByRole("combobox",{name:"Destination"});
+    expect(button).toBeDisabled();
+    expect(choice).toHaveValue("");
+    await userEvent.selectOptions(choice,"daily");
+    await waitFor(()=>expect(button).toBeEnabled());
   });
 
   it("posts a backup when 'Back up now' is clicked", async () => {
     let posted: unknown = null;
     server.use(
       http.post("/backups", async ({ request }) => {
+        expect(request.headers.get("X-Gameplane-Server-UID")).toBe("local/gameplane-games/alpha");
+        expect(request.headers.get("X-Gameplane-Destination-UID")).toBe("default-uid");
         posted = await request.json();
         return HttpResponse.json(makeBackup({ metadata: { name: "alpha-new", namespace: "gameplane-games" } }));
       }),
@@ -80,6 +91,7 @@ describe("BackupsTab", () => {
   it("toggles the schedule form open and closed", async () => {
     renderWithQuery(<BackupsTab name="alpha" />);
     const newBtn = await screen.findByRole("button", { name: /new schedule/i });
+    await waitFor(()=>expect(newBtn).toBeEnabled());
     await userEvent.click(newBtn);
     expect(await screen.findByText(/Schedule \(cron\)/i)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /cancel/i }));
@@ -121,7 +133,7 @@ describe("BackupsTab", () => {
     server.use(http.get("/backups", () => HttpResponse.json({ items: [makeBackup()] })));
     renderWithQuery(<BackupsTab name="alpha" />);
     await screen.findByText("alpha-2026-05-07");
-    const restoreBtn = screen.getByRole("button", { name: /^restore$/i });
+    const restoreBtn = await screen.findByRole("button", { name: /^restore$/i });
     expect(restoreBtn).toBeEnabled();
     await userEvent.click(restoreBtn);
     expect(await screen.findByText(/Restore backup/i)).toBeInTheDocument();
@@ -133,13 +145,24 @@ describe("BackupsTab", () => {
     );
     renderWithQuery(<BackupsTab name="alpha" />);
     await screen.findByText("alpha-2026-05-07");
-    expect(screen.getByRole("button", { name: /^restore$/i })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: /^restore$/i })).toBeDisabled();
+  });
+
+  it.each([false,undefined])("hides Restore without a positive source projection (%s)", async canRestore => {
+    server.use(http.get("/backups",()=>HttpResponse.json({items:[makeBackup({canRestore})]})));
+    renderWithQuery(<BackupsTab name="alpha"/>);
+    await screen.findByText("alpha-2026-05-07");
+    expect(screen.queryByRole("button",{name:"Restore"})).toBeNull();
+    await userEvent.click(screen.getByText("alpha-2026-05-07"));
+    await screen.findByText("Snapshot ID");
+    expect(screen.queryByRole("button",{name:/restore/i})).toBeNull();
   });
 
   it("lets a scoped viewer replace a taken CSI suggestion before checking the new name", async () => {
     const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "source" };
     const backup = makeBackup({
       metadata: { name: "snapshot", uid: "snapshot-uid" },
+      accessTarget:{name:target.name,uid:target.uid},
       spec: { serverRef: { name: "alpha" }, strategy: "volume-snapshot" },
     });
     server.use(
@@ -230,7 +253,7 @@ describe("BackupsTab", () => {
       http.get("/schedules", () =>
         HttpResponse.json({
           items: [
-            makeSchedule({ metadata: { name: "alpha-auto", ownerReferences: [{ kind: "GameServer", name: "alpha", uid: "server-1", controller: true }] }, spec: { serverRef: { name: "alpha" }, schedule: "0 3 * * *" } }),
+            makeSchedule({ metadata: { name: "alpha-auto", ownerReferences: [{ kind: "GameServer", name: "alpha", uid: "local/gameplane-games/alpha", controller: true }] }, spec: { serverRef: { name: "alpha" }, schedule: "0 3 * * *" } }),
           ],
         }),
       ),
@@ -241,6 +264,19 @@ describe("BackupsTab", () => {
     expect(openSettings).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^delete$/i })).not.toBeInTheDocument();
+  });
+
+  it.each([{serverManaged:true},{metadata:{name:"auto",ownerReferences:[
+    {kind:"GameServer",name:"alpha",uid:"local/gameplane-games/alpha",controller:false},
+  ]}}])("does not expose Settings or direct writes for read-only generated rows %j", async props=>{
+    const target = {cluster:"local",namespace:"gameplane-games",name:"alpha",uid:"local/gameplane-games/alpha"};
+    server.use(http.get("/schedules",()=>HttpResponse.json({items:[makeSchedule(props)]})));
+    baseRenderWithQuery(<ResourceTargetProvider target={target} access={{
+      permissions:["*"],availableActions:["schedules.view"],fullSettings:false,
+      canWrite:true,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,
+    }}><BackupsTab name="alpha" onOpenBackupSettings={vi.fn()} /></ResourceTargetProvider>);
+    expect(await screen.findByText("Managed by server settings")).toBeVisible();
+    expect(screen.queryByRole("button",{name:/Managed by|^Edit$|^Delete$|Pause schedule|New schedule/})).toBeNull();
   });
 
   it("does not show recent restores section when there are none", async () => {
@@ -430,5 +466,5 @@ describe("BackupsTab", () => {
 
 function renderWithQuery(ui: ReactElement, options?: Parameters<typeof baseRenderWithQuery>[1]) {
   const props = ui.props as { name?: string; ns?: string };
-  return baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", name: props.name ?? "alpha", namespace: props.ns }} access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions: ["*"] }}>{ui}</ResourceTargetProvider>, options);
+  return baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", name: props.name ?? "alpha", namespace: props.ns ?? "gameplane-games", uid:"local/gameplane-games/alpha" }} access={{ availableActions:fixtureActions(()=>true,true), fullSettings:true,canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions: ["*"] }}>{ui}</ResourceTargetProvider>, options);
 }

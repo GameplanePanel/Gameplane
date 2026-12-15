@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { writeWithBudget } from "./live/_seed";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { cleanupServerBackup, writeWithBudget } from "./live/_seed";
 
 // No live resources needed. Exercise the same write policy as beforeAll and
 // afterAll without draining the real API's shared mutation budget.
@@ -23,6 +23,28 @@ test.describe("Live fixture write budget", () => {
     expect(result).not.toBe(refused);
     expect(result.status()).toBe(429);
     expect(test.info().timeout).toBe(originalTimeout + 1_000);
+  });
+
+  test("cleanup pins the created backup and the exact server, never a restore or a replacement",async()=>{
+    const receipt = {name:"nightly",uid:"backup-original",server:"alpha",serverUid:"server-original"};
+    const source = {name:"alpha",uid:"server-original"};
+    const metadata = {name:"nightly",namespace:"gameplane-games",uid:"backup-original",resourceVersion:"7"};
+    const reads:string[] = [];
+    const writes:string[] = [];
+    let current:unknown;
+    const request = {
+      get: async(path:string)=>{reads.push(path);return {ok:()=>true,json:async()=>current};},
+      storageState:async()=>({cookies:[]}),
+      fetch:async(path:string,init:{method:string})=>{writes.push(init.method+" "+path);return response(204);},
+    } as unknown as APIRequestContext;
+    for (const row of [{metadata}, {metadata:{...metadata,resourceVersion:""},accessTarget:source},
+      {metadata:{...metadata,uid:"new"},accessTarget:source},{metadata,accessTarget:{...source,uid:"replaced"}},
+      {metadata:{...metadata,namespace:"different"},accessTarget:source},{metadata,accessTarget:source}]) {
+      current = row;
+      await cleanupServerBackup(request,receipt);
+    }
+    expect(new Set(reads)).toEqual(new Set(["/backups/nightly"]));
+    expect(writes).toEqual(["DELETE /backups/nightly?expectedUID=backup-original&expectedResourceVersion=7"]);
   });
 
   test("does not replay other failures or an unbounded backoff", async () => {

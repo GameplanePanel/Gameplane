@@ -814,11 +814,14 @@ export async function importDNSZone(
 // backupDownloadURL is the link target for a browser download. Authentication
 // is the session cookie, so a plain navigation works and the browser streams
 // the archive to disk without the page holding it in memory.
-export function backupDownloadURL(cluster: string, ns: string | undefined, name: string, format: ArchiveFormat): string {
-  return withClusterParam(withNS(`/backups/${encodeURIComponent(name)}:download?format=${format}`, ns), cluster);
+export function backupDownloadURL(cluster: string, ns: string | undefined, name: string, format: ArchiveFormat, expectedUID?: string): string {
+  const params = new URLSearchParams({format});
+  if (expectedUID) params.set("expectedUID",expectedUID);
+  return withClusterParam(withNS(`/backups/${encodeURIComponent(name)}:download?${params}`, ns), cluster);
 }
 
 export interface UploadRestoreOptions {
+  serverUid?: string;
   format: ArchiveFormat;
   /** GameTemplate the user says a plain archive is for; omitted for Gameplane archives. */
   template?: string;
@@ -828,6 +831,7 @@ export interface UploadRestoreOptions {
 
 export interface UploadRestoreResult {
   restore: string;
+  restoreUid?: string;
 }
 
 // uploadRestore sends the raw file as the body of POST /restores:upload with
@@ -855,6 +859,7 @@ export function uploadRestore(
     xhr.withCredentials = true;
     xhr.setRequestHeader("Accept", "application/json, application/problem+json");
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    if (opts.serverUid) xhr.setRequestHeader("X-Gameplane-Server-UID", opts.serverUid);
     for (const [key, value] of Object.entries(csrfHeaders())) xhr.setRequestHeader(key, value);
     xhr.upload.onprogress = (e: ProgressEvent) => {
       if (e.lengthComputable) onProgress?.(e.loaded, e.total);
@@ -871,7 +876,7 @@ export function uploadRestore(
       try {
         const parsed: unknown = JSON.parse(xhr.responseText);
         if (isRecord(parsed) && typeof parsed.restore === "string" && parsed.restore !== "") {
-          resolve({ restore: parsed.restore });
+          resolve({ restore: parsed.restore, restoreUid: typeof parsed.restoreUid === "string" ? parsed.restoreUid : undefined });
           return;
         }
       } catch {

@@ -1,5 +1,5 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, useResourceAccess, resourceCan, type ResourceScope, type ResourceTarget } from "./resourceTarget";
+import { useResourceClient, useResourceTarget, resourceKey, useResourcePermissions, resourceCan, type ResourceScope, type ResourceTarget } from "./resourceTarget";
 import { api, APIError } from "./api";
 import { can } from "./auth";
 import { backupReadOptions, isAuthorizationError, useBackupAccessKey } from "./backupReadOptions";
@@ -48,12 +48,11 @@ export function useBackupDestinations(scope?: ResourceScope, explicitPermissions
   const client = useResourceClient(target);
   const permissions = useResourcePermissions(explicitPermissions);
   const accessKey = useBackupAccessKey(target, permissions, "backup-destinations");
-  const access = useResourceAccess();
   const allowed = enabled && (server
     ? !!server.uid && !!server.namespace && server.cluster === target.cluster && server.namespace === target.namespace
     : resourceCan(permissions, "destinations:read"));
   const query = useQuery({
-    queryKey: [...resourceKey(target, "backup-destinations"), "access", accessKey, server?.name, server?.uid, server && access?.availableActions],
+    queryKey: [...resourceKey(target, "backup-destinations"), "access", accessKey, server?.name, server?.uid],
     queryFn: async ({ signal }) => {
       if (!server) return client.withSignal(signal).BackupDestinations.list();
       const params = new URLSearchParams({namespace: server.namespace ?? "", expectedUid: server.uid!, projection:"references"});

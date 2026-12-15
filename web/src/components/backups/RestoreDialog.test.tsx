@@ -15,7 +15,7 @@ function makeServer(input: Parameters<typeof serverFixture>[0]) {
 
 function makeBackup(input: Parameters<typeof backupFixture>[0]) {
   const backup = backupFixture(input);
-  return {...backup, metadata: {namespace: "gameplane-games", uid: backup.metadata.name + "-uid", ...backup.metadata}};
+  return {...backup, accessTarget:{name:backup.spec.serverRef.name,uid:backup.spec.serverRef.name+"-uid"}};
 }
 
 describe("RestoreDialog", () => {
@@ -98,6 +98,91 @@ describe("RestoreDialog", () => {
     await waitFor(() => expect(restore).toBeEnabled());
     await user.click(restore);
     await waitFor(() => expect(writes).toHaveBeenCalledWith("replacement", "archive"));
+  });
+
+  it("limits a target picker to this cluster, namespace and effective restore duty", async()=>{
+    const row=(name:string, cluster:string, namespace:string, allowed=true)=>{
+      const target={name,namespace,cluster,uid:name+"-uid"};
+      return {target,access:{recovery:allowed?["restores.applyExisting"]:[]},resource:makeServer({metadata:target}),permissions:["*"]};
+    };
+    server.use(http.get("/fleet/servers",()=>HttpResponse.json({items:[
+      row("allowed","local","gameplane-games"),row("other-cluster","east","gameplane-games"),
+      row("other-namespace","local","another"),row("blocked","local","gameplane-games",false),
+      {...row("missing","local","gameplane-games"),access:undefined},
+    ]})));
+    renderWithQuery(<RestoreDialog backup={makeBackup({})} onClose={()=>{}} />);
+    await userEvent.click(screen.getByText("Select a server…"));
+    await screen.findByRole("option",{name:"allowed"});
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+  });
+
+  it("requires reselection after the target's approved recovery point changes", async()=>{
+    let uid="before";
+    const posted=vi.fn();
+    server.use(http.get("/servers",()=>HttpResponse.json({items:[makeServer({metadata:{name:"alpha"}})]})),
+      http.get("/servers/alpha/access/recovery-options",()=>HttpResponse.json([{name:"daily",uid,approved:true}])),
+      http.post("/restores",({request})=>{posted(request.headers.get("X-Gameplane-Destination-UID"));return HttpResponse.json({});}));
+    const {client}=renderWithQuery(<RestoreDialog backup={makeBackup({})} defaultServer="alpha" onClose={()=>{}} />);
+    const button=await screen.findByRole("button",{name:"Restore"});
+    await waitFor(()=>expect(button).toBeEnabled());
+    uid="changed";
+    await act(()=>client.invalidateQueries({queryKey:["resource","local","gameplane-games","collection","backup-destinations"]}));
+    await waitFor(()=>expect(button).toBeDisabled());
+    expect(posted).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText("Select a server…"));
+    await userEvent.click(await screen.findByRole("option",{name:"alpha"}));
+    await waitFor(()=>expect(button).toBeEnabled());
+    await userEvent.click(button);
+    await waitFor(()=>expect(posted).toHaveBeenCalledWith("changed"));
+  });
+
+  it("clears an already selected target when the live fleet read fails", async()=>{
+    let denied=false;
+    const target={name:"alpha",namespace:"gameplane-games",cluster:"local",uid:"alpha-uid"};
+    server.use(http.get("/fleet/servers",()=>denied?new HttpResponse(null,{status:403}):HttpResponse.json({items:[
+      {target,resource:makeServer({metadata:target}),access:{recovery:["restores.applyExisting"]},permissions:[]},
+    ]})));
+    const {client}=renderWithQuery(<RestoreDialog backup={makeBackup({})} defaultServer="alpha" onClose={()=>{}} />);
+    const button=await screen.findByRole("button",{name:"Restore"});
+    await waitFor(()=>expect(button).toBeEnabled());
+    denied=true;
+    await act(()=>client.invalidateQueries({queryKey:["fleet","servers"]}));
+    await waitFor(()=>expect(button).toBeDisabled());
+    expect(screen.getByText("Select a server…")).toBeVisible();
+    denied=false;
+    await act(()=>client.invalidateQueries({queryKey:["fleet","servers"]}));
+    expect(button).toBeDisabled();
+  });
+
+  it.each([true,false])("pins the approved CSI destination only when it matches the copied policy (%s)",async matches=>{
+    const posted=vi.fn();
+    server.use(http.get("/servers",()=>HttpResponse.json({items:[
+      makeServer({metadata:{name:"alpha"},spec:{backupPolicy:{schedule:"0 3 * * *",repoRef:{name:"policy",key:"repo"}}}}),
+    ]})),http.get("/servers/alpha/access/recovery-options",()=>HttpResponse.json([{name:matches?"policy":"other",uid:"repo-uid",approved:true}])),
+      http.post("/restores",({request})=>{posted(request.headers.get("X-Gameplane-Destination-UID"));return HttpResponse.json({});}));
+    const backup = makeBackup({spec:{serverRef:{name:"alpha"},strategy:"volume-snapshot"}});
+    const {client,rerender}=renderWithQuery(<RestoreDialog backup={backup} onClose={()=>{}}/>);
+    const input = await screen.findByPlaceholderText(/my-restored-server/i);
+    await userEvent.clear(input);
+    await userEvent.type(input,"chosen");
+    rerender(<QueryClientProvider client={client}><RestoreDialog backup={{...backup}} onClose={()=>{}}/></QueryClientProvider>);
+    expect(input).toHaveValue("chosen");
+    const button=screen.getByRole("button",{name:"Restore to new server"});
+    await waitFor(()=>expect(button).toBeEnabled());
+    await userEvent.click(button);
+    await waitFor(()=>expect(posted).toHaveBeenCalledWith(matches?"repo-uid":null));
+  });
+
+  it("does not authorize the same-name replacement of a CSI source", async()=>{
+    const backup = makeBackup({spec:{serverRef:{name:"alpha"},strategy:"volume-snapshot"}});
+    const preview=vi.fn(()=>HttpResponse.json([{status:"permitted"}]));
+    server.use(http.get("/servers",()=>HttpResponse.json({items:[makeServer({metadata:{name:"alpha",uid:"replacement"}})]})),
+      http.post("/servers/alpha/access/preview",preview));
+    const {client}=renderWithQuery(<RestoreDialog backup={backup} onClose={()=>{}}/>);
+    const button=await screen.findByRole("button",{name:"Restore to new server"});
+    await waitFor(()=>expect(client.getQueryState(["fleet","servers","",""])?.status).toBe("success"));
+    expect(button).toBeDisabled();
+    expect(preview).not.toHaveBeenCalled();
   });
 
   it("volume-snapshot backup restores into a new server", async () => {
@@ -215,8 +300,9 @@ describe("RestoreDialog", () => {
       />,
     );
     await screen.findByText(/Restore backup/i);
-    // HeroUI Modal closes on Escape, which triggers onOpenChange(false) -> onClose()
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(()=>expect(onClose).toHaveBeenCalled());
   });
 
   it("disables Restore button while mutation is pending", async () => {

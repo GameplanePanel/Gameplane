@@ -9,6 +9,10 @@ describe("backupDownloadURL", () => {
     expect(backupDownloadURL("local", undefined, "alpha-1", "tar.gz")).toBe("/backups/alpha-1:download?format=tar.gz");
   });
 
+  it("pins the displayed Backup UID through the browser navigation", () => {
+    expect(backupDownloadURL("east", "games", "alpha-1", "zip", "old/id")).toBe("/backups/alpha-1:download?format=zip&expectedUID=old%2Fid&namespace=games&cluster=east");
+  });
+
   it("adds the namespace and a non-local cluster", () => {
     expect(backupDownloadURL("east", "games", "alpha-1", "zip")).toBe("/backups/alpha-1:download?format=zip&namespace=games&cluster=east");
   });
@@ -25,18 +29,19 @@ describe("uploadRestore", () => {
 
   it("posts the raw file with the query, headers and progress", async () => {
     const progress: Array<[number, number]> = [];
-    const done = uploadRestore("east", "games", "alpha", file, { format: "tar.gz", template: "minecraft" }, (l, t) => progress.push([l, t]));
+    const done = uploadRestore("east", "games", "alpha", file, { format: "tar.gz", template: "minecraft", serverUid: "server-uid" }, (l, t) => progress.push([l, t]));
     const xhr = FakeXHR.instances[0];
     expect(xhr.method).toBe("POST");
     expect(xhr.url).toBe("/restores:upload?server=alpha&format=tar.gz&fileName=my+world.tar.gz&template=minecraft&namespace=games&cluster=east");
     expect(xhr.withCredentials).toBe(true);
+    expect(xhr.headers["X-Gameplane-Server-UID"]).toBe("server-uid");
     expect(xhr.headers["Content-Type"]).toBe("application/octet-stream");
     expect(xhr.headers["Accept"]).toContain("application/problem+json");
     expect(xhr.headers).toHaveProperty("X-Gameplane-CSRF");
     xhr.progress(2, 4);
     xhr.upload.onprogress?.({ lengthComputable: false, loaded: 1, total: 0 });
-    xhr.finish(202, JSON.stringify({ restore: "restore-up-1" }));
-    await expect(done).resolves.toEqual({ restore: "restore-up-1" });
+    xhr.finish(202, JSON.stringify({ restore: "restore-up-1", restoreUid: "restore-uid" }));
+    await expect(done).resolves.toEqual({ restore: "restore-up-1", restoreUid: "restore-uid" });
     expect(progress).toEqual([[2, 4]]);
   });
 

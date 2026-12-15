@@ -367,12 +367,17 @@ export const handlers = [
   }),
 
   // Backups
-  http.get("/backups", () =>
-    HttpResponse.json({
+  http.get("/backups", ({request}) => {
+    const params = new URL(request.url).searchParams;
+    const namespace = params.get("namespace") || "gameplane-games";
+    const accessTarget = {name:"alpha",uid:[params.get("cluster") || "local",namespace,"alpha"].join("/")};
+    return HttpResponse.json({
       items: [
-        makeBackup(),
+        makeBackup({accessTarget,metadata:{name:"alpha-2026-05-07",namespace}}),
         makeBackup({
-          metadata: { name: "alpha-2026-05-06", namespace: "gameplane-games" },
+          accessTarget,
+          canRestore:false,
+          metadata: { name: "alpha-2026-05-06", namespace },
           status: {
             phase: "Failed",
             startTime: "2026-05-06T03:00:00Z",
@@ -380,11 +385,14 @@ export const handlers = [
           },
         }),
       ],
-    }),
-  ),
-  http.get("/backups/:name", ({ params }) =>
-    HttpResponse.json(makeBackup({ metadata: { name: String(params.name) } })),
-  ),
+    });
+  }),
+  http.get("/backups/:name", ({ params, request }) => {
+    const query = new URL(request.url).searchParams;
+    const namespace = query.get("namespace") || "gameplane-games";
+    const accessTarget = {name:"alpha",uid:[query.get("cluster") || "local",namespace,"alpha"].join("/")};
+    return HttpResponse.json(makeBackup({ accessTarget, metadata: { name: String(params.name),namespace } }));
+  }),
   http.post("/backups", async ({ request }) => {
     const body = (await request.json().catch(() => null)) as {
       metadata?: { name?: string; generateName?: string };
@@ -440,7 +448,7 @@ export const handlers = [
       }),
     );
   }),
-  http.delete("/restores/:name", () => new HttpResponse(null, { status: 204 })),
+
 
   // Backup destinations
   http.get("/backup-destinations", () =>
@@ -871,8 +879,10 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     {id:"shift-lead", name:"Shift lead", grants:[{action:"server.view"}, {action:"logs.download"}]},
   ];
   const shareWakePermissions = new Map<string, boolean>();
+  const survivalTarget = survivalUID ? {name:"mc-survival",uid:survivalUID} : undefined;
   const nightlyBackup = makeBackup({
-    metadata: { name: "mc-survival-nightly-0713", namespace: "default" },
+    accessTarget:survivalTarget,
+    metadata: { name: "mc-survival-nightly-0713", namespace: "gameplane-games" },
     spec: { serverRef: { name: "mc-survival" } },
     status: {
       phase: "Succeeded",
@@ -1339,7 +1349,8 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
         items: [
           nightlyBackup,
           makeBackup({
-            metadata: { name: "mc-survival-nightly-0712", namespace: "default" },
+            accessTarget:survivalTarget,canRestore:false,
+            metadata: { name: "mc-survival-nightly-0712", namespace: "gameplane-games" },
             spec: { serverRef: { name: "mc-survival" } },
             status: {
               phase: "Failed",
@@ -1377,7 +1388,8 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
       if (name === "mc-survival-nightly-0712") {
         return HttpResponse.json(
           makeBackup({
-            metadata: { name, namespace: "default" },
+            accessTarget:survivalTarget,canRestore:false,
+            metadata: { name, namespace: "gameplane-games" },
             spec: { serverRef: { name: "mc-survival" } },
             status: {
               phase: "Failed",
@@ -1403,12 +1415,18 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
 
     // Schedules: use screenshot schedules
     http.get("/schedules", ({ cookies }) => {
-      if (cookies.e2e_server_schedule_actions !== "1") return HttpResponse.json({ items: data.schedules });
+      const schedules = data.schedules.map(s=>{
+        const name = s.spec.serverRef.name;
+        const uid = data.servers.find(server=>server.metadata.name === name && server.metadata.namespace === s.metadata.namespace)?.metadata.uid;
+        return {...s,accessTarget:uid ? {name,uid} : undefined};
+      });
+      if (cookies.e2e_server_schedule_actions !== "1") return HttpResponse.json({ items: schedules });
       const nextRun = (hours: number) => new Date(Date.now() + (hours * 60 + 1) * 60_000).toISOString();
-      const daily = data.schedules[0];
+      const daily = schedules[0];
       return HttpResponse.json({ items: [
         { ...daily, metadata: { ...daily.metadata, uid: "daily-schedule", resourceVersion: "1" }, status: { ...daily.status, nextScheduleTime: nextRun(8) } },
         makeSchedule({
+          accessTarget:daily.accessTarget,serverManaged:true,
           metadata: { name: "mc-survival-auto", namespace: daily.metadata.namespace, ownerReferences: [
             { kind: "GameServer", name: "mc-survival", uid: data.servers.find(s => s.metadata.name === "mc-survival")?.metadata.uid ?? "mc-survival", controller: true },
           ] },
@@ -1459,7 +1477,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
         }),
       );
     }),
-    http.delete("/restores/:name", () => new HttpResponse(null, { status: 204 })),
+
 
     // Backup destinations
     http.get("/backup-destinations", () =>

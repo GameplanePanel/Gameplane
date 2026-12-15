@@ -120,8 +120,12 @@ export function makeTemplate(over: TemplateOverride = {}): GameTemplate {
 }
 
 export function makeBackup(over: Partial<Backup> = {}): Backup {
+  const name = over.metadata?.name ?? "alpha-2026-05-07";
+  const namespace = over.metadata?.namespace ?? "gameplane-games";
+  const server = over.spec?.serverRef?.name ?? "alpha";
   return {
-    metadata: { name: "alpha-2026-05-07", namespace: "gameplane-games" },
+    accessTarget: {name:server,uid:["local",namespace,server].join("/")},
+    canRestore: true,
     spec: { serverRef: { name: "alpha" } },
     status: {
       phase: "Succeeded",
@@ -131,18 +135,23 @@ export function makeBackup(over: Partial<Backup> = {}): Backup {
       snapshotID: "abcd1234ef",
     },
     ...over,
+    metadata:{name,namespace,uid:name+"-uid",generation:1,resourceVersion:"1",...over.metadata},
   };
 }
 
 export function makeSchedule(over: Partial<BackupSchedule> = {}): BackupSchedule {
+  const name = over.metadata?.name ?? "alpha-daily";
+  const namespace = over.metadata?.namespace ?? "gameplane-games";
+  const server = over.spec?.serverRef?.name ?? "alpha";
   return {
-    metadata: { name: "alpha-daily", namespace: "gameplane-games" },
+    accessTarget: {name:server,uid:["local",namespace,server].join("/")},
     spec: { serverRef: { name: "alpha" }, schedule: "0 3 * * *", retention: { keepLast: 7 } },
     status: {
       lastSuccessfulTime: "2026-05-07T03:01:30Z",
       nextScheduleTime: "2026-05-08T03:00:00Z",
     },
     ...over,
+    metadata: { name, namespace, uid:name+"-uid", generation:1, resourceVersion:"1", ...over.metadata },
   };
 }
 

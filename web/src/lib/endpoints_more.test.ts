@@ -102,7 +102,7 @@ describe("Backups / Schedules / Restores / Destinations", () => {
     await expectCall(Backups.list(), "/backups");
     await expectCall(Backups.get("b1"), "/backups/b1");
     await expectCall(Backups.create({ serverRef: { name: "s1" } }), "/backups", "POST");
-    await expectCall(Backups.remove("b1"), "/backups/b1", "DELETE");
+    await expectCall(Backups.remove("b1","games",{name:"b1",uid:"backup-uid",resourceVersion:"31"}), "/backups/b1?expectedUID=backup-uid&expectedResourceVersion=31&namespace=games", "DELETE");
   });
   it("Schedules list/create/remove and patchSpec read-modify-write", async () => {
     await expectCall(Schedules.list(), "/schedules");

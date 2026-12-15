@@ -42,5 +42,26 @@ export function scheduleRequest(action:Action) {
 }
 
 export function serverManaged(schedule:BackupSchedule) {
-  return schedule.metadata.ownerReferences?.some(ref => ref.kind === "GameServer") === true;
+  return schedule.serverManaged === true || schedule.metadata.ownerReferences?.some(ref => ref.kind === "GameServer") === true;
+}
+
+export function sameSchedule(previous:BackupSchedule, current:BackupSchedule) {
+  const m = previous.metadata;
+  return !serverManaged(current) && !serverManaged(previous) && !!m.uid && m.uid === current.metadata.uid &&
+    m.name === current.metadata.name && m.namespace === current.metadata.namespace &&
+    !!m.generation && m.generation === current.metadata.generation &&
+    !!previous.accessTarget?.uid && previous.accessTarget.uid === current.accessTarget?.uid &&
+    previous.accessTarget.name === current.accessTarget.name && samePolicy(previous.spec,current.spec);
+}
+
+export function scheduleProposal(action:Action, spec:BackupSchedule["spec"], existing?:BackupSchedule) {
+  const request = scheduleRequest(action);
+  if (!existing) return {...request,value:{
+    apiVersion:"gameplane.local/v1alpha1",kind:"BackupSchedule",
+    metadata:{generateName:spec.serverRef.name+"-sched-"},spec,
+  }};
+  const {apiVersion,kind,metadata} = existing;
+  const resource = {name:metadata.name,uid:metadata.uid ?? "",generation:metadata.generation};
+  if (action === "delete") return {...request,resource};
+  return {...request,resource,value:{apiVersion,kind,metadata,spec}};
 }
