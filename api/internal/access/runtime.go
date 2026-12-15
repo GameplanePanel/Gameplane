@@ -142,7 +142,9 @@ func (rt Runtime) InstalledTemplate(ctx context.Context, cluster, template, expe
 	image, path := effectiveRuntime(&unstructured.Unstructured{Object: map[string]any{}}, spec)
 	def, err := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, scope.RegistrationUID, tmpl, image, path)
 	if err != nil {
-		return kube.AccessTemplate{}, err
+		// An installation that claims an unverifiable origin must be reviewed
+		// again once its proof and admitted template agree.
+		return kube.AccessTemplate{}, fmt.Errorf("%w: %w", db.ErrAccessConflict, err)
 	}
 	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, "*")
 	current, ok := rt.Registry.Get(cluster)

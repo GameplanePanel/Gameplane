@@ -185,6 +185,26 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		Future, Partial     bool
 		Preview             string
 	}
+	// Copying a signed installation's annotation does not make the copy
+	// reviewable, even under a distinct installation-local identity.
+	const copiedPath = "/access/templates/copied"
+	call(adminToken, adminCSRF, "GET", copiedPath, nil, 409, nil)
+	call(adminToken, adminCSRF, "POST", copiedPath+"/preview", change, 409, nil)
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	if !preview.Partial || len(preview.Installations) != 2 || preview.Preview == "" {
+		t.Fatalf("invalid proof was trusted or hidden: %+v", preview)
+	}
+	incompleteToken := preview.Preview
+	copiedTemplate.SetAnnotations(nil)
+	copiedTemplate.SetOwnerReferences(nil)
+	if _, err := templates.Update(t.Context(), copiedTemplate, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	call(adminToken, adminCSRF, "PUT", path, map[string]string{"operation": "approve", "preview": incompleteToken}, 409, nil)
+	call(adminToken, adminCSRF, "POST", path+"/preview", change, 200, &preview)
+	if preview.Partial || preview.Preview == incompleteToken {
+		t.Fatal("proof repair did not refresh coverage and invalidate the partial review")
+	}
 	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", member); err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +433,7 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		Candidate sa.Candidate
 		Policy    access.Publication
 	}
-	call(adminToken, adminCSRF, "GET", "/access/templates/copied", nil, 200, &copied)
+	call(adminToken, adminCSRF, "GET", copiedPath, nil, 200, &copied)
 	if copied.Candidate.Identity != "installation:reg-local/copy-uid" || len(copied.Policy.Permissions) != 0 {
 		t.Fatalf("copied template shared provenance: %+v", copied)
 	}
