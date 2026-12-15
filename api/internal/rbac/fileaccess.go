@@ -19,8 +19,7 @@ import (
 // The dashboard file routes, the SFTP endpoint's session routes and the SFTP server listing all
 // go through it, so the rules for "may this user do X to these files" live in one place.
 //
-// The permission keys used by file routes are defined only here (filePermRead, filePermWrite).
-// Spec 039 may replace the rules behind this interface without changing its callers.
+// UID-bound requests use the same concrete selector policy as the agent.
 
 // FileAction names one file operation.
 type FileAction string
@@ -59,8 +58,7 @@ type ServerRef struct {
 
 // FileAccess decides which servers a user may see and which file operations they may perform.
 type FileAccess interface {
-	// VisibleServers lists the servers on cluster the user may see: every server in a namespace
-	// the user can read, plus servers they own or collaborate on.
+	// VisibleServers lists servers with a usable file listing on this cluster.
 	VisibleServers(ctx context.Context, user *auth.User, cluster string) ([]ServerRef, error)
 	// Allow returns ErrFileAccessDenied unless user may perform action on target.
 	Allow(ctx context.Context, user *auth.User, action FileAction, target FileTarget) error
@@ -76,7 +74,7 @@ type ServerLister interface {
 	ListServers(ctx context.Context, cluster, ns string) ([]unstructured.Unstructured, error)
 }
 
-// Permission keys for file operations. These are the only place they appear for file routes.
+// Legacy permission keys used by callers without a runtime.
 const (
 	filePermRead  = "servers:read"
 	filePermWrite = "servers:write"
@@ -120,7 +118,10 @@ func (c *FileChecker) Allow(ctx context.Context, user *auth.User, action FileAct
 // For an owner grant, it binds the context to the exact live server.
 func (c *FileChecker) AllowBound(ctx context.Context, user *auth.User, action FileAction, target FileTarget) (context.Context, error) {
 	if policy, ok := BoundFilePolicy(ctx); ok {
-		if !filePathsAllowed(policy, action, target.Paths) {
+		binding, found := access.ServerFrom(ctx)
+		if !found || user == nil || binding.Snapshot.UserID != user.ID ||
+			ValidateServerIdentity(ctx, target.Cluster, target.Namespace, target.Server, policy.UID) != nil ||
+			!filePathsAllowed(policy, action, target.Paths) {
 			return ctx, ErrFileAccessDenied
 		}
 		return ctx, nil
@@ -167,14 +168,16 @@ func (c *FileChecker) allowOne(ctx context.Context, user *auth.User, perm string
 	return ctx, ErrFileAccessDenied
 }
 
-// FilterEntries returns names unchanged (directory listings are not filtered per entry today). It
-// still fails when the user may not list the target.
+// FilterEntries applies the caller's listing selectors to a single directory.
 func (c *FileChecker) FilterEntries(ctx context.Context, user *auth.User, target FileTarget, names []string) ([]string, error) {
-	if policy, ok := BoundFilePolicy(ctx); ok {
-		return visibleFileNames(policy, target.Paths, names), nil
+	if len(target.Paths) > 1 {
+		return nil, ErrFileAccessDenied
 	}
 	if err := c.Allow(ctx, user, FileList, target); err != nil {
 		return nil, err
+	}
+	if policy, ok := BoundFilePolicy(ctx); ok {
+		return visibleFileNames(policy, target.Paths, names), nil
 	}
 	return names, nil
 }
@@ -209,7 +212,7 @@ func (c *FileChecker) VisibleServers(ctx context.Context, user *auth.User, clust
 				}
 				snap, err := access.Load(ctx, c.Runtime.Store, user.ID, srv.Target)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("load file permissions for %s/%s: %w", ns, obj.GetName(), err)
 				}
 				policy, ok := snap.FilePolicy(ctx, srv, true)
 				if !ok || !policy.Reachable("files.list", ".") {
@@ -247,9 +250,8 @@ var fileRouteRe = regexp.MustCompile(`^/servers/([^/:]+)/files/([a-z]+)$`)
 
 // fileRouteActions maps method and action segment to the FileAction the route performs.
 //
-// POST archive is write-class, as it was under the old rule table (any non-GET under /servers
-// needed servers:write), and GET archive is read-class. The FileAction list has no archive
-// action yet; spec 039 decides it.
+// The compatibility adapter keeps the original read/write classes. Bound
+// requests additionally check source and destination effects in bindFileRequest.
 var fileRouteActions = map[string]map[string]FileAction{
 	http.MethodGet: {
 		"list": FileList, "review": FileList, "stat": FileStat, "read": FileRead,

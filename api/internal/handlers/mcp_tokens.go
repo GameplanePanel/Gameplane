@@ -75,6 +75,8 @@ func callerID(w http.ResponseWriter, req *http.Request) (int64, bool) {
 // writeMCPTokenErr maps the MCP token store errors to their responses.
 func writeMCPTokenErr(w http.ResponseWriter, req *http.Request, err error) {
 	switch {
+	case errors.Is(err, auth.ErrCredentialSessionChanged):
+		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 	case errors.Is(err, auth.ErrMCPTokenName):
 		httperr.WriteMessage(w, req, messages.New("server.mcp_tokens.invalid_name", nil))
 	case errors.Is(err, auth.ErrMCPTokenLifetime):
@@ -150,6 +152,7 @@ func (h *mcpTokenHandler) createSelf(w http.ResponseWriter, req *http.Request) {
 		writeMCPTokenErr(w, req, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(createMCPTokenResp{

@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -14,7 +15,7 @@ import (
 // against these selectors after opening the path through confined descriptors.
 func (s Snapshot) FilePolicy(ctx context.Context, srv Server, sftp bool) (sa.FilePolicy, bool) {
 	policy := sa.FilePolicy{UID: s.Target.UID, Allow: map[string][]sa.Selector{}, Block: map[string][]sa.Selector{}}
-	if srv.Target.UID != s.Target.UID {
+	if !s.Target.verified() || !reflect.DeepEqual(srv.Target, s.Target) {
 		return policy, false
 	}
 	gates := srv.Gates(ctx)

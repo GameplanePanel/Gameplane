@@ -35,12 +35,15 @@ func TestFileIntentPickerRequiresCommonImmediateChild(t *testing.T) {
 
 func TestFileIntentUsesExactEntryAndDescendantPrerequisites(t *testing.T) {
 	p := sa.FilePolicy{UID: "server", Allow: map[string][]sa.Selector{}, Block: map[string][]sa.Selector{}}
-	for _, action := range []string{"list", "read", "write", "delete", "archiveDownload", "download", "mkdir"} {
+	for _, action := range []string{"list", "read", "stat", "write", "delete", "archiveDownload", "download", "mkdir"} {
 		p.Allow["files."+action] = []sa.Selector{{Path: "world", Mode: "subtree"}}
 	}
 	p.Block["files.read"] = []sa.Selector{{Path: "world/private", Mode: "subtree"}}
 	for _, tc := range []struct{ action, path, kind, want string }{
 		{"list", ".", "directory", Permitted}, {"read", "world/config", "file", Permitted},
+		{"read", "world", "directory", Denied}, {"read", "world/config", "new", Denied},
+		{"stat", "world", "directory", Permitted}, {"stat", "world/config", "file", Permitted},
+		{"stat", "world/config", "unknown", Denied}, {"stat", "world/config", "new", Denied},
 		{"write", "world/config", "file", Permitted}, {"write", "world/private/config", "file", Denied},
 		{"archiveDownload", "world", "directory", Unavailable}, {"delete", "world", "directory", Unavailable},
 		{"delete", "world/config", "file", Permitted}, {"mkdir", "world/new", "new", Permitted},

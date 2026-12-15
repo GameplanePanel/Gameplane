@@ -147,7 +147,7 @@ func (s *SessionStore) SFTPSessionGuard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, req)
 			return
 		}
-		if req.Header.Get("Upgrade") != "" || !sftpRouteAllowed(req.Method, req.URL.Path) {
+		if len(req.Header.Values("Upgrade")) != 0 || !sftpRouteAllowed(req.Method, req.URL.Path) {
 			s.sftpAudit(req.Context(), req, "sftp-refused", http.StatusForbidden)
 			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 			return

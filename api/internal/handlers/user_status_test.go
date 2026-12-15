@@ -81,6 +81,10 @@ func TestAccountSuspensionThroughAuthenticatedRoutes(t *testing.T) {
 	call("POST", path+"/disable", actorCookie, false, 204)
 	call("GET", "/users/me", targetCookie, false, 401)
 	call("GET", "/users/me", mcp, true, 401)
+	tokens, err := sessions.ListMCPTokens(ctx, target)
+	if err != nil || len(tokens) != 1 || tokens[0].RevokedAt == nil {
+		t.Fatalf("an invalidated token still appeared active: %+v err=%v", tokens, err)
+	}
 	login := func(want int) {
 		t.Helper()
 		req := httptest.NewRequestWithContext(ctx, "POST", "/auth/login", strings.NewReader(`{"username":"alex","password":"password-for-alex"}`))

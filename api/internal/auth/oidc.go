@@ -668,6 +668,10 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 		}
 
 		sess, csrf, err := sessions.createAtEpoch(req.Context(), user.ID, user.sessionEpoch)
+		if errors.Is(err, errSessionInvalid) {
+			httperr.WriteCode(w, req, http.StatusForbidden, errors.New("login not permitted"))
+			return
+		}
 		if err != nil {
 			slog.Error("oidc session create", "err", err)
 			http.Error(w, "login failed", http.StatusInternalServerError)

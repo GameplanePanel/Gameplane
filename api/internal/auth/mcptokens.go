@@ -174,16 +174,20 @@ func (s *SessionStore) CreateMCPToken(ctx context.Context, userID int64, name st
 		ExpiresAt: expires.Truncate(time.Second),
 	}
 
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return MCPToken{}, "", fmt.Errorf("begin mcp token tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	epoch, err := credentialEpoch(ctx, tx, userID)
+	if err != nil {
+		return MCPToken{}, "", fmt.Errorf("authorize mcp token: %w", err)
+	}
 	var active int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM mcp_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
-		userID, now.Format(time.RFC3339),
+		`SELECT COUNT(*) FROM mcp_tokens WHERE user_id = ? AND session_epoch = ? AND revoked_at IS NULL AND expires_at > ?`,
+		userID, epoch, now.Format(time.RFC3339),
 	).Scan(&active); err != nil {
 		return MCPToken{}, "", fmt.Errorf("count mcp tokens: %w", err)
 	}
@@ -193,8 +197,8 @@ func (s *SessionStore) CreateMCPToken(ctx context.Context, userID int64, name st
 
 	var one int
 	err = tx.QueryRowContext(ctx,
-		`SELECT 1 FROM mcp_tokens WHERE user_id = ? AND name = ? AND revoked_at IS NULL AND expires_at > ?`,
-		userID, name, now.Format(time.RFC3339),
+		`SELECT 1 FROM mcp_tokens WHERE user_id = ? AND session_epoch = ? AND name = ? AND revoked_at IS NULL AND expires_at > ?`,
+		userID, epoch, name, now.Format(time.RFC3339),
 	).Scan(&one)
 	switch {
 	case err == nil:
@@ -205,8 +209,8 @@ func (s *SessionStore) CreateMCPToken(ctx context.Context, userID int64, name st
 
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO mcp_tokens(id, user_id, name, digest, prefix, session_epoch, created_at, expires_at)
-		 VALUES (?, ?, ?, ?, ?, (SELECT session_epoch FROM users WHERE id = ?), ?, ?)`,
-		tok.ID, userID, name, sessionDigest(token), tok.Prefix, userID,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		tok.ID, userID, name, sessionDigest(token), tok.Prefix, epoch,
 		now.Format(time.RFC3339), expires.Format(time.RFC3339),
 	); err != nil {
 		return MCPToken{}, "", fmt.Errorf("insert mcp token: %w", err)
@@ -225,7 +229,8 @@ func (s *SessionStore) ListMCPTokens(ctx context.Context, userID int64) ([]MCPTo
 		SELECT id, name, prefix, created_at, expires_at, last_used_at, revoked_at
 		FROM mcp_tokens
 		WHERE user_id = ? AND expires_at >= ? AND (revoked_at IS NULL OR revoked_at >= ?)
-		ORDER BY created_at DESC, id DESC`, userID, cutoff, cutoff)
+		  AND (revoked_at IS NOT NULL OR session_epoch=(SELECT session_epoch FROM users WHERE id=?))
+		ORDER BY created_at DESC, id DESC`, userID, cutoff, cutoff, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list mcp tokens: %w", err)
 	}
@@ -544,7 +549,7 @@ func (s *SessionStore) MCPTokenGuard(next http.Handler) http.Handler {
 		}
 		ctx := req.Context()
 		if (req.Method != http.MethodGet && req.Method != http.MethodHead) ||
-			req.Header.Get("Upgrade") != "" || !mcpTokenRouteAllowed(req.URL.Path) {
+			len(req.Header.Values("Upgrade")) != 0 || !mcpTokenRouteAllowed(req.URL.Path) {
 			s.mcpAudit(ctx, req, "mcp-refused", http.StatusForbidden)
 			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 			return

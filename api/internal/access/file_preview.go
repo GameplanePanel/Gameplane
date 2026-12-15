@@ -46,8 +46,10 @@ func FileIntent(p sa.FilePolicy, req Request, kind string) Decision {
 	switch verb {
 	case "list":
 		permitted = kind == "directory" && p.Reachable(req.Action, name) || kind == "file" && p.Allows(req.Action, name)
-	case "read", "stat":
-		permitted = p.Allows(req.Action, name)
+	case "read":
+		permitted = kind == "file" && p.Allows(req.Action, name)
+	case "stat":
+		permitted = (kind == "file" || kind == "directory") && p.Allows(req.Action, name)
 	case "download", "write":
 		permitted = kind == "file" && allows(p.Allows, verb, "read")
 	case "create", "mkdir":

@@ -30,6 +30,9 @@ const (
 var (
 	errSessionInvalid = errors.New("session invalid")
 	errSessionExpired = errors.New("session expired")
+	// ErrCredentialSessionChanged means the account was disabled or the
+	// issuing session was invalidated while the request was in flight.
+	ErrCredentialSessionChanged = errors.New("credential session changed")
 )
 
 type ctxKey int
@@ -55,8 +58,9 @@ type User struct {
 
 	// sessionEpoch is users.session_epoch as read together with the
 	// password hash at login, so the session is bound to that credential.
-	sessionEpoch int64
-	suspended    bool
+	sessionEpoch  int64
+	browserDigest string
+	suspended     bool
 }
 
 // SessionStore manages session lifecycle for authenticated users.
@@ -102,7 +106,7 @@ func (s *SessionStore) Create(ctx context.Context, userID int64) (session, csrf 
 // createAtEpoch issues a local or SSO browser session bound to the epoch seen
 // at authentication. The recorded sign-in survives expiry and logout.
 func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64) (session, csrf string, err error) {
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("begin browser sign-in: %w", err)
 	}
@@ -116,14 +120,25 @@ func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64) (
 	}
 	session = randomToken()
 	csrf = randomToken()
-	_, err = tx.ExecContext(ctx,
-		`INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch) VALUES (?, ?, ?, ?, ?)`,
-		sessionDigest(session), userID, csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), epoch,
+	result, err := tx.ExecContext(ctx,
+		`INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch)
+		SELECT ?,id,?,?,session_epoch FROM users WHERE id=? AND suspended=0 AND session_epoch=?`,
+		sessionDigest(session), csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), userID, epoch,
 	)
 	if err != nil {
 		return "", "", fmt.Errorf("create browser session: %w", err)
 	}
-	return session, csrf, tx.Commit()
+	n, err := result.RowsAffected()
+	if err != nil {
+		return "", "", fmt.Errorf("check browser sign-in: %w", err)
+	}
+	if n != 1 {
+		return "", "", errSessionInvalid
+	}
+	if err := tx.Commit(); err != nil {
+		return "", "", fmt.Errorf("commit browser sign-in: %w", err)
+	}
+	return session, csrf, nil
 }
 
 // StartGC launches a background goroutine that deletes expired session
@@ -167,11 +182,15 @@ func (s *SessionStore) DeleteForUser(ctx context.Context, userID int64) error {
 	return s.DeleteForUserWith(ctx, s.db.DB, userID)
 }
 
-// DeleteForUserWith deletes every browser session of userID and revokes the
-// user's SFTP sessions through ex, so the caller can end both inside its transaction.
+// DeleteForUserWith deletes browser sessions, revokes SFTP sessions and
+// marks any MCP tokens invalidated by a changed account epoch as revoked.
 func (s *SessionStore) DeleteForUserWith(ctx context.Context, ex db.Execer, userID int64) error {
 	if _, err := ex.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID); err != nil {
-		return err
+		return fmt.Errorf("delete browser sessions: %w", err)
+	}
+	if _, err := ex.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL
+		AND session_epoch<>(SELECT session_epoch FROM users WHERE id=?)`, time.Now().UTC().Format(time.RFC3339), userID, userID); err != nil {
+		return fmt.Errorf("revoke invalidated MCP tokens: %w", err)
 	}
 	if err := s.RevokeSFTPSessions(ctx, ex, userID, ""); err != nil {
 		return fmt.Errorf("delete sessions: sftp: %w", err)
@@ -254,6 +273,16 @@ func (s *SessionStore) Authenticate(next http.Handler) http.Handler {
 	})
 }
 
+type streamSessionKey struct{}
+
+// RevalidateStreamSession checks the original credential again at stream
+// handoff, after potentially slow upstream setup. The binding is checked
+// separately. A handler outside the stream middleware has no extra check.
+func RevalidateStreamSession(ctx context.Context) bool {
+	check, _ := ctx.Value(streamSessionKey{}).(func(context.Context) bool)
+	return ctx.Err() == nil && (check == nil || check(ctx))
+}
+
 // RevalidateStreams bounds how long a stream can outlive its session, SQL
 // permissions, or a resource grant bound by the preceding RBAC middleware.
 func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, interval time.Duration, grantValid func(context.Context, int64) bool) func(http.Handler) http.Handler {
@@ -269,7 +298,14 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 				httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 				return
 			}
-			ctx, cancel := context.WithCancel(req.Context())
+			sessionValid := func(ctx context.Context) bool {
+				check, stop := context.WithTimeout(ctx, interval)
+				defer stop()
+				active, found := recheck(check)
+				return found && active != nil && active.ID == initial.ID && active.Role == initial.Role &&
+					reflect.DeepEqual(active.Perms, initial.Perms) && check.Err() == nil
+			}
+			ctx, cancel := context.WithCancel(context.WithValue(req.Context(), streamSessionKey{}, sessionValid))
 			defer cancel()
 			go func() {
 				ticker := time.NewTicker(interval)
@@ -280,9 +316,10 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 						return
 					case <-ticker.C:
 						check, stop := context.WithTimeout(ctx, interval)
-						active, found := recheck(check)
-						valid := found && active.ID == initial.ID && active.Role == initial.Role &&
-							reflect.DeepEqual(active.Perms, initial.Perms) && grantValid(check, active.ID)
+						// A stalled checker must not keep the stream alive past its deadline.
+						stopCancel := context.AfterFunc(check, cancel)
+						valid := sessionValid(check) && grantValid(check, initial.ID) && check.Err() == nil
+						stopCancel()
 						stop()
 						if !valid {
 							cancel()
@@ -296,8 +333,8 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 	}
 }
 
-// streamRecheck returns the lookup RevalidateStreams repeats for a stream: the browser session cookie,
-// or, for an SFTP session transfer, the bearer SFTP session token the request was authenticated with.
+// streamRecheck repeats the lookup of the original browser cookie, MCP
+// token or SFTP session token for as long as the stream remains open.
 // SFTP requests carry no cookie, so their transfers are re-checked against the SFTP session row, which
 // revocation, expiry and the owner's session epoch all reach. ok is false when the request carries
 // neither credential.
@@ -347,10 +384,10 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 		expires string
 	)
 	err := s.db.DB.QueryRowContext(ctx, `
-		SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, s.csrf_token, s.expires_at
+		SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, s.csrf_token, s.expires_at, s.session_epoch
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token = ? AND s.session_epoch = u.session_epoch AND u.suspended = 0`, digest,
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires)
+	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires, &u.sessionEpoch)
 	if err != nil {
 		return nil, "", err
 	}
@@ -372,6 +409,7 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 		return nil, "", perr
 	}
 	u.Perms = perms
+	u.browserDigest = digest
 	return &u, csrf, nil
 }
 

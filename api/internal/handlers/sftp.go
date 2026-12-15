@@ -82,6 +82,8 @@ func refuseNonSession(w http.ResponseWriter, req *http.Request) bool {
 // writeSFTPErr maps the SFTP store and validation errors to their registry messages.
 func writeSFTPErr(w http.ResponseWriter, req *http.Request, err error) {
 	switch {
+	case errors.Is(err, auth.ErrCredentialSessionChanged):
+		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
 	case errors.Is(err, auth.ErrSFTPKeyInvalid):
 		httperr.WriteMessage(w, req, messages.New("server.sftp.key_invalid", nil))
 	case errors.Is(err, auth.ErrSFTPKeyType):

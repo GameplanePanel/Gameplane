@@ -124,12 +124,15 @@ func sftpTouchDue(key string) bool {
 // InsertSFTPKey stores a normalized key for userID. One transaction checks the 20-key limit,
 // the per-user name uniqueness and the global fingerprint uniqueness.
 func (s *SessionStore) InsertSFTPKey(ctx context.Context, userID int64, name, publicKey, fingerprint string) (SFTPKey, error) {
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return SFTPKey{}, fmt.Errorf("insert sftp key: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err := credentialEpoch(ctx, tx, userID); err != nil {
+		return SFTPKey{}, fmt.Errorf("authorize sftp key: %w", err)
+	}
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sftp_ssh_keys WHERE user_id = ?`, userID).Scan(&count); err != nil {
 		return SFTPKey{}, fmt.Errorf("insert sftp key: count: %w", err)
@@ -207,15 +210,21 @@ func (s *SessionStore) ListSFTPKeys(ctx context.Context, userID int64) ([]SFTPKe
 // DeleteSFTPKey removes a key owned by userID and, in the same transaction, revokes that
 // user's sessions with credential "key:<id>". ErrSFTPNotFound when no such key.
 func (s *SessionStore) DeleteSFTPKey(ctx context.Context, userID, keyID int64) error {
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("delete sftp key: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := s.DeleteSFTPKeyTx(ctx, tx, userID, keyID); err != nil {
-		return err
+	if _, err := credentialEpoch(ctx, tx, userID); err != nil {
+		return fmt.Errorf("authorize sftp key deletion: %w", err)
 	}
-	return tx.Commit()
+	if err := s.DeleteSFTPKeyTx(ctx, tx, userID, keyID); err != nil {
+		return fmt.Errorf("delete personal sftp key: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit sftp key deletion: %w", err)
+	}
+	return nil
 }
 
 // DeleteSFTPKeyTx permits a protected-account check under the same writer lock.
@@ -250,12 +259,15 @@ func (s *SessionStore) FindSFTPKey(ctx context.Context, fingerprint string) (use
 
 // SetSFTPPassword replaces userID's password row and revokes their "password" sessions, in one tx.
 func (s *SessionStore) SetSFTPPassword(ctx context.Context, userID int64, hash string, length int) error {
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("set sftp password: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err := credentialEpoch(ctx, tx, userID); err != nil {
+		return fmt.Errorf("authorize sftp password: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO sftp_passwords(user_id, hash, length, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, length = excluded.length, created_at = excluded.created_at, last_used_at = NULL`,
 		userID, hash, length, sftpNow()); err != nil {
@@ -319,15 +331,21 @@ func (s *SessionStore) SFTPUsername(ctx context.Context, userID int64) (string, 
 
 // DeleteSFTPPassword deletes the row and revokes "password" sessions. ErrSFTPNotFound if none.
 func (s *SessionStore) DeleteSFTPPassword(ctx context.Context, userID int64) error {
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("delete sftp password: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := s.DeleteSFTPPasswordTx(ctx, tx, userID); err != nil {
-		return err
+	if _, err := credentialEpoch(ctx, tx, userID); err != nil {
+		return fmt.Errorf("authorize sftp password deletion: %w", err)
 	}
-	return tx.Commit()
+	if err := s.DeleteSFTPPasswordTx(ctx, tx, userID); err != nil {
+		return fmt.Errorf("delete personal sftp password: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit sftp password deletion: %w", err)
+	}
+	return nil
 }
 
 // DeleteSFTPPasswordTx revokes the password and its sessions under the caller's writer lock.
@@ -496,9 +514,9 @@ func (s *SessionStore) ListSFTPServiceTokens(ctx context.Context, cluster string
 func (s *SessionStore) RevokeSFTPServiceToken(ctx context.Context, cluster string, id int64) error {
 	uid, err := s.sftpGeneration(ctx, cluster)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve registration to revoke sftp service token: %w", err)
 	}
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("revoke sftp service token: begin: %w", err)
 	}
@@ -506,14 +524,14 @@ func (s *SessionStore) RevokeSFTPServiceToken(ctx context.Context, cluster strin
 
 	exists, err := sftpExists(ctx, tx, `SELECT 1 FROM sftp_service_tokens WHERE id=? AND cluster=? AND registration_uid=?`, id, cluster, uid)
 	if err != nil {
-		return err
+		return fmt.Errorf("check sftp service token registration: %w", err)
 	}
 	if !exists {
 		return ErrSFTPNotFound
 	}
 	revoked, err := revokeServiceTokenTx(ctx, tx, cluster, id)
 	if err != nil {
-		return err
+		return fmt.Errorf("revoke sftp service token: %w", err)
 	}
 	if !revoked {
 		return ErrSFTPNotFound
@@ -618,19 +636,24 @@ func (s *SessionStore) InsertSFTPSession(ctx context.Context, userID int64, clus
 func (s *SessionStore) InsertSFTPSessionForToken(ctx context.Context, userID int64, cluster, credential, digest string, epoch int64, expires time.Time, serviceTokenID int64) (int64, error) {
 	uid, err := s.sftpGeneration(ctx, cluster)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("resolve sftp session registration: %w", err)
 	}
+	session := SFTPSession{UserID: userID, Cluster: cluster, Credential: credential, SessionEpoch: epoch, ExpiresAt: expires}
+	return insertSFTPSession(ctx, s.db.DB, session, digest, uid, serviceTokenID)
+}
+
+func insertSFTPSession(ctx context.Context, ex db.Execer, session SFTPSession, digest, uid string, serviceTokenID int64) (int64, error) {
 	id := newRandomID()
 	tokenRef := sql.NullInt64{Int64: serviceTokenID, Valid: serviceTokenID != 0}
-	result, err := s.db.DB.ExecContext(ctx, `INSERT INTO sftp_sessions(id,user_id,cluster,credential,digest,session_epoch,expires_at,service_token_id,registration_uid)
+	result, err := ex.ExecContext(ctx, `INSERT INTO sftp_sessions(id,user_id,cluster,credential,digest,session_epoch,expires_at,service_token_id,registration_uid)
  SELECT ?,?,?,?,?,?,?,?,? WHERE CAST(? AS BIGINT)=0 OR EXISTS(SELECT 1 FROM sftp_service_tokens WHERE id=? AND cluster=? AND registration_uid=? AND revoked_at IS NULL)`,
-		id, userID, cluster, credential, digest, epoch, expires.UTC().Format(time.RFC3339), tokenRef, uid, serviceTokenID, serviceTokenID, cluster, uid)
+		id, session.UserID, session.Cluster, session.Credential, digest, session.SessionEpoch, session.ExpiresAt.UTC().Format(time.RFC3339), tokenRef, uid, serviceTokenID, serviceTokenID, session.Cluster, uid)
 	if err != nil {
 		return 0, fmt.Errorf("insert sftp session: %w", err)
 	}
 	n, err := result.RowsAffected()
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("check inserted sftp sessions: %w", err)
 	}
 	if n != 1 {
 		return 0, sql.ErrNoRows

@@ -2,9 +2,12 @@ package rbac
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // faFailingLister reports an error for every namespace.
@@ -164,10 +168,147 @@ func TestListedStatAuthorizesTheCurrentUIDAndPath(t *testing.T) {
 	call("expectedUID=server-id&path=/notes", true, http.StatusOK)
 	call("expectedUID=server-id&listed=1&path=/other", true, http.StatusForbidden)
 	call("expectedUID=old&listed=1&path=/notes", true, http.StatusForbidden)
+	call("path=/notes", true, http.StatusForbidden)
+	call(listed+"&expectedUID=server-id", true, http.StatusForbidden)
+	call(listed+"&intent=&intent=read", true, http.StatusForbidden)
+	call(listed+"&path=/other", true, http.StatusForbidden)
 	call(listed+"&intent=read", true, http.StatusForbidden)
 	exec(`UPDATE server_access_memberships SET grants='[{"action":"server.view"},{"action":"sftp.connect"},
 		{"action":"files.list","selectors":[{"mode":"subtree","path":"."}]}]' WHERE user_id=9`)
 	call(listed, true, http.StatusForbidden)
+}
+
+func TestSelectedFileEffectsPrecedeDispatch(t *testing.T) {
+	store := migratedStore(t)
+	user := faBare(9)
+	target := access.Target{Cluster: scope.DefaultCluster, RegistrationUID: "cluster-id",
+		Namespace: scope.DefaultNamespace, NamespaceUID: "ns-id", Name: "srv", UID: "server-id"}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := store.DB.ExecContext(t.Context(), query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO roles(name) VALUES ('assigned-only')")
+	exec("INSERT INTO users(id,username,role) VALUES (9,'alex','assigned-only')")
+	grants := []sa.Grant{{Action: "server.view"}, {Action: "sftp.connect"}}
+	for _, verb := range strings.Fields("archiveCreate archiveDownload download read upload delete list write rename create mkdir") {
+		grants = append(grants, sa.Grant{Action: "files." + verb, Selectors: []sa.Selector{{Mode: "subtree", Path: "world"}}})
+	}
+	raw, err := json.Marshal(grants)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+		VALUES(9,?,?,'srv','cluster-id','ns-id','server-id',?)`, target.Cluster, target.Namespace, string(raw))
+	block := func(verb, loc, mode string) {
+		t.Helper()
+		entry, err := json.Marshal([]sa.Selector{{Mode: mode, Path: loc}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+			VALUES(?,9,?,'cluster-id',?,'ns-id',?,?)`, verb+"-"+loc, target.Cluster, target.Namespace, "files."+verb, string(entry))
+	}
+	bind := func(request string, sftp bool, want int) context.Context {
+		t.Helper()
+		method, url, _ := strings.Cut(request, " ")
+		ctx := auth.WithUser(t.Context(), user)
+		if sftp {
+			ctx = auth.WithSFTPCaller(ctx, auth.SFTPCaller{SessionID: 4, Cluster: target.Cluster})
+			url += "&expectedUID=server-id"
+		}
+		snapshot, err := access.Load(ctx, store, user.ID, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx = access.WithRuntime(ctx, &access.Runtime{Store: store})
+		ctx = access.WithBinding(ctx, access.Binding{Server: access.Server{Target: target}, Snapshot: snapshot})
+		req := httptest.NewRequestWithContext(ctx, method, "/servers/srv/files/"+url, nil)
+		action, server, ok := FileActionForRoute(method, req.URL.Path)
+		if !ok {
+			t.Fatalf("unknown file route %s", request)
+		}
+		var bound context.Context
+		rec := httptest.NewRecorder()
+		next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			bound = r.Context()
+			w.WriteHeader(http.StatusOK)
+		})
+		serveFileRoute(rec, req, next, nil, nil, user, action, server)
+		if rec.Code != want || (bound != nil) != (want == http.StatusOK) {
+			t.Fatalf("%s (sftp=%t): got %d, dispatched=%t, want %d", request, sftp, rec.Code, bound != nil, want)
+		}
+		return bound
+	}
+	const archive = "archive?path=world/public&path=world/private"
+	const create = "POST " + archive + "&dest=world/backup.zip"
+	const download = "GET " + archive
+	bind(download, false, http.StatusOK)
+	bind(create, false, http.StatusOK)
+	block("download", "world/private", "exact")
+	bind(download, false, http.StatusForbidden)
+	bind(create, false, http.StatusOK)
+	block("read", "world/private", "exact")
+	bind(create, false, http.StatusForbidden)
+	bind("POST archive?path=world/public&dest=other", false, http.StatusForbidden)
+	bind("POST archive?path=world/public&dest=world/backup.zip", false, http.StatusOK)
+	const stream = "PUT stream?path=world/private"
+	bind(stream, true, http.StatusOK) // can still create
+	bind(stream+"&offset=0", true, http.StatusOK)
+	bind(stream+"&offset=1", true, http.StatusForbidden)
+	bind(stream+"&offset=0&offset=1", true, http.StatusForbidden)
+	bind("PUT stream?path=world/public&offset=1", true, http.StatusOK)
+	block("create", "world/private", "exact")
+	bind(stream, true, http.StatusForbidden)
+	bind(stream, false, http.StatusForbidden)
+	bind("PUT stream?path=world/public", true, http.StatusOK)
+	block("upload", "world/public", "exact")
+	bind("PUT stream?path=world/public", true, http.StatusForbidden)
+	block("create", "world/archive", "subtree")
+	bind("POST upload?path=world/archive", false, http.StatusOK) // can still overwrite
+	block("read", "world/archive", "subtree")
+	bind("POST upload?path=world/archive", false, http.StatusForbidden)
+	block("list", "world/private", "subtree")
+	bind("DELETE delete?path=world/private", false, http.StatusForbidden)
+	bind("DELETE delete?path=world/public", false, http.StatusOK)
+
+	ctx := bind("POST rename", false, http.StatusOK)
+	files := NewFileAccess(nil, nil)
+	selected := faTarget()
+	selected.Paths = []string{"world/public", "world/new"}
+	if err := files.Allow(ctx, user, FileRename, selected); err != nil {
+		t.Fatal(err)
+	}
+	for _, paths := range [][]string{{"world/private", "world/new"}, {"world/public", "world/private"}, {"world/public", "other"}, {"world/public", "/"}} {
+		invalid := selected
+		invalid.Paths = paths
+		if err := files.Allow(ctx, user, FileRename, invalid); !errors.Is(err, ErrFileAccessDenied) {
+			t.Errorf("rename %v returned %v", paths, err)
+		}
+	}
+	directory := faTarget()
+	directory.Paths = []string{"world"}
+	names := []string{"private", "public", "../other"}
+	visible, err := files.FilterEntries(ctx, user, directory, names)
+	if err != nil || !slices.Equal(visible, []string{"public"}) {
+		t.Fatalf("visible entries = %v, %v", visible, err)
+	}
+	for _, changed := range []FileTarget{
+		{Cluster: "wrong", Namespace: target.Namespace, Server: target.Name},
+		{Cluster: target.Cluster, Namespace: "wrong", Server: target.Name},
+		{Cluster: target.Cluster, Namespace: target.Namespace, Server: "other"},
+	} {
+		changed.Paths = directory.Paths
+		if _, err := files.FilterEntries(ctx, user, changed, names); !errors.Is(err, ErrFileAccessDenied) {
+			t.Errorf("listing %v returned %v", changed, err)
+		}
+	}
+	for _, stranger := range []*auth.User{nil, faBare(10)} {
+		if err := files.Allow(ctx, stranger, FileRename, selected); !errors.Is(err, ErrFileAccessDenied) {
+			t.Errorf("reused rename policy for %v: %v", stranger, err)
+		}
+	}
 }
 
 func TestVisibleServers_ListerErrorDeletedAndNamespaceOrder(t *testing.T) {

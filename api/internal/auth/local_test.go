@@ -147,6 +147,9 @@ func TestLogin_Success_SetsCookies(t *testing.T) {
 	if !hasServersRead {
 		t.Fatalf("cluster-wide permissions missing 'servers:read': %+v", got.User.Permissions["*"])
 	}
+	if len(got.User.PermissionsByCluster["local"]["*"]) != len(got.User.Permissions["*"]) || got.User.AccessResetNotice {
+		t.Fatalf("login lost cluster scope or showed unrelated reset notice: %+v", got.User)
+	}
 	cookies := rr.Result().Cookies()
 	var session, csrf bool
 	for _, c := range cookies {
@@ -159,6 +162,19 @@ func TestLogin_Success_SetsCookies(t *testing.T) {
 	}
 	if !session || !csrf {
 		t.Fatalf("cookies not set: %+v", cookies)
+	}
+}
+
+func TestLoginEmbedsOnlyPersonalResetNotice(t *testing.T) {
+	store := newAuthDB(t)
+	seedUser(t, store, "reset-affected", "passphrase", "viewer")
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_reset_review(id,subject_id,source,cluster,namespace,disposition)
+		VALUES ('secret-review-id',1,'supplemental','secret-review-cluster','*','keep-removed')`); err != nil {
+		t.Fatal(err)
+	}
+	rr := loginWithAccept(t, NewLocal(store), NewSessionStore(store), `{"username":"reset-affected","password":"passphrase"}`, problemAccept)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"accessResetNotice":true`) || strings.Contains(rr.Body.String(), "secret-review") {
+		t.Fatalf("unexpected login notice, status %d", rr.Code)
 	}
 }
 

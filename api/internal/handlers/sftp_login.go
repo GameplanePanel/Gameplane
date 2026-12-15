@@ -146,47 +146,17 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 		target = &t
 	}
 
-	var (
-		userID     int64
-		credential string
-		epoch      int64
-	)
-	if body.Password != "" {
-		uid, ep, good, err := h.sessions.VerifySFTPPassword(ctx, base, body.Password)
-		if errors.Is(err, auth.ErrPasswordBusy) {
-			// Queue full: not a failed login, so no audit row.
-			w.Header().Set("Retry-After", "5")
-			httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
-			return
-		}
-		if err != nil || !good {
-			refuse("credential")
-			return
-		}
-		userID, epoch, credential = uid, ep, "password"
-	} else {
-		fp, err := auth.SFTPFingerprintForLogin(body.PublicKey)
-		if err != nil {
-			refuse("key")
-			return
-		}
-		keyUser, keyID, err := h.sessions.FindSFTPKey(ctx, fp)
-		if err != nil {
-			refuse("key")
-			return
-		}
-		userID, credential = keyUser, fmt.Sprintf("key:%d", keyID)
-	}
-
-	// The user row is read again for the permissions, and its session_epoch must match the one the
-	// credential check read, so a password reset during login invalidates the new session. A key must
-	// belong to the user named in the username.
-	user, dbEpoch, err := h.sessions.SFTPUserByName(ctx, base)
-	if err != nil || user.ID != userID || (credential == "password" && dbEpoch != epoch) {
-		refuse("account")
+	user, verified, err := h.sessions.VerifySFTPLogin(ctx, base, body.Password, body.PublicKey)
+	if errors.Is(err, auth.ErrPasswordBusy) {
+		// Queue full: not a failed login, so no audit row.
+		w.Header().Set("Retry-After", "5")
+		httperr.WriteMessage(w, req, messages.New("server.generic.503", nil))
 		return
 	}
-	epoch = dbEpoch
+	if err != nil {
+		refuse("credential")
+		return
+	}
 
 	if target != nil {
 		// Pin a targeted login to a visible inventory entry before issuing the token.
@@ -198,12 +168,11 @@ func (h *sftpLoginHandler) login(w http.ResponseWriter, req *http.Request) {
 		target.UID = visible.UID
 	}
 
-	token, expires, err := h.sessions.IssueSFTPSessionForToken(ctx, user.ID, caller.Cluster, credential, epoch, caller.ServiceTokenID)
+	token, expires, err := h.sessions.IssueSFTPLoginSession(ctx, verified)
 	if err != nil {
 		refuse("issue")
 		return
 	}
-	h.sessions.TouchSFTPCredential(ctx, user.ID, credential)
 
 	auditTarget := caller.Cluster
 	if target != nil {

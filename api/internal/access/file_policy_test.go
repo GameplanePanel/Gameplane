@@ -18,6 +18,22 @@ func TestFilePolicyCredentialAndLiveTarget(t *testing.T) {
 	if !ok || !p.Reachable("files.list", ".") || p.Reachable("files.list", "maps/sibling") || !p.Allows("files.stat", "notes") || p.Allows("files.read", "notes") {
 		t.Fatalf("file decisions %+v", p)
 	}
+	for _, replace := range []func(*Target){
+		func(t *Target) { t.Cluster = "other" },
+		func(t *Target) { t.RegistrationUID += "-new" },
+		func(t *Target) { t.Namespace = "other" },
+		func(t *Target) { t.NamespaceUID += "-new" },
+		func(t *Target) { t.Name += "-new" },
+		func(t *Target) { t.UID += "-new" },
+		func(t *Target) { t.OwnerID++ },
+		func(t *Target) { t.Template += "-new" },
+	} {
+		changed := a
+		replace(&changed)
+		if _, ok := f.snap(a).FilePolicy(ctx, Server{Target: changed}, false); ok {
+			t.Fatalf("policy crossed a target change: %+v", changed)
+		}
+	}
 	sftp := auth.WithSFTPCaller(ctx, auth.SFTPCaller{SessionID: 1, Cluster: a.Cluster})
 	if _, ok := f.snap(a).FilePolicy(sftp, srv, true); ok {
 		t.Fatal("credential alone permitted SFTP")

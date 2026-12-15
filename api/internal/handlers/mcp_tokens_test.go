@@ -124,6 +124,9 @@ func mcpTokenCreate(t *testing.T, h http.Handler, name string, days int) mcpCrea
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create %q: code=%d body=%s", name, rr.Code, rr.Body.String())
 	}
+	if rr.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("personal token response must not be cached")
+	}
 	var out mcpCreatedBody
 	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode create: %v", err)
