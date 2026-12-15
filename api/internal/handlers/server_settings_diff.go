@@ -90,7 +90,9 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 	if !b.Snapshot.FullBaselineRead() {
 		return false
 	}
-	for _, key := range []string{"backupPolicy", "mods", "modpack", "capture"} {
+	// Inline backup policies use the same schedule and destination decisions
+	// as provisioning, applied by validateAndProtectGameServer after this diff.
+	for _, key := range []string{"mods", "modpack"} {
 		if !reflect.DeepEqual(beforeSpec[key], afterSpec[key]) {
 			return false
 		}

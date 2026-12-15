@@ -36,7 +36,7 @@ func TestSchedulePreviewAndWriteUseLiveInputs(t *testing.T) {
 	for _, server := range []*unstructured.Unstructured{gs, other} {
 		if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
 			VALUES(?,'local',?,?,'local-generation',?,?,
-			'[{"action":"server.view"},{"action":"schedules.view"},{"action":"schedules.edit"},{"action":"schedules.pause"},{"action":"schedules.resume"},{"action":"schedules.retarget"},{"action":"backups.view"},{"action":"backups.create"}]')`,
+			'[{"action":"server.view"},{"action":"schedules.view"},{"action":"schedules.edit"},{"action":"schedules.pause"},{"action":"schedules.resume"},{"action":"schedules.retarget"},{"action":"schedules.delete"},{"action":"backups.view"},{"action":"backups.create"}]')`,
 			user, ns, server.GetName(), "uid-"+ns, string(server.GetUID())); err != nil {
 			t.Fatal(err)
 		}
@@ -142,12 +142,26 @@ func TestSchedulePreviewAndWriteUseLiveInputs(t *testing.T) {
 		t.Fatal("rejected retarget changed the managed schedule")
 	}
 	_ = unstructured.SetNestedField(sameServer.Object, "volume-snapshot", "spec", "strategy")
-	preview("schedules.retarget", sameServer, 4, access.Permitted)
-	call("PUT", managedPath, sameServer.Object, 200)
+	preview("schedules.retarget", sameServer, 4, access.Unavailable)
+	call("PUT", managedPath, sameServer.Object, 403)
 	managedEdit := read(managedPath)
 	_ = unstructured.SetNestedField(managedEdit.Object, "0 2 * * *", "spec", "schedule")
-	preview("schedules.edit", managedEdit, managedEdit.GetGeneration(), access.Permitted)
-	call("PUT", managedPath, managedEdit.Object, 200)
+	preview("schedules.edit", managedEdit, managedEdit.GetGeneration(), access.Unavailable)
+	call("PUT", managedPath, managedEdit.Object, 403)
+	previewDelete := func(job *unstructured.Unstructured, want string) {
+		t.Helper()
+		item := previewRequest{Action: "schedules.delete", Operation: access.Projection("schedules.delete"), Resource: &previewResource{UID: string(job.GetUID()), Name: job.GetName(), Generation: job.GetGeneration()}}
+		data := call("POST", "/servers/"+strAt(job, "spec", "serverRef", "name")+"/access/preview", map[string]any{"requests": []previewRequest{item}}, 200)
+		var result []access.Decision
+		if json.Unmarshal([]byte(data), &result) != nil || len(result) != 1 || result[0].Status != want {
+			t.Fatalf("schedule delete preview = %s want %s", data, want)
+		}
+	}
+	previewDelete(managedEdit, access.Unavailable)
+	call("DELETE", managedPath, nil, 404)
+	if strAt(read(managedPath), "spec", "schedule") != "0 0 * * *" {
+		t.Fatal("generic schedule operation changed the managed schedule")
+	}
 
 	edit := read(path)
 	edit.SetResourceVersion("22")
@@ -168,6 +182,28 @@ func TestSchedulePreviewAndWriteUseLiveInputs(t *testing.T) {
 		t.Fatalf("named destination lost on resume: %v, %v", saved, err)
 	}
 
+	// A re-created repository must never take over a long-lived schedule via
+	// an unrelated edit or resume, even when the server policy names it.
+	if err := secrets.Delete(ctx, "gitops", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	replacement := secret.DeepCopy()
+	replacement.UID = "replacement"
+	if _, err := secrets.Create(ctx, replacement, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pause := read(path)
+	_ = unstructured.SetNestedField(pause.Object, true, "spec", "suspend")
+	call("PUT", path, pause.Object, 200)
+	resume := read(path)
+	_ = unstructured.SetNestedField(resume.Object, false, "spec", "suspend")
+	preview("schedules.resume", resume, resume.GetGeneration(), access.Unavailable)
+	call("PUT", path, resume.Object, 403)
+	saved, err = schedules.Get(ctx, "midnight", metav1.GetOptions{})
+	if err != nil || saved.GetAnnotations()[access.RecoveryDestinationUID] != "repo-uid" {
+		t.Fatalf("pause replaced the destination pin: %v %v", saved, err)
+	}
+
 	next := read(path)
 	_ = unstructured.SetNestedField(next.Object, "volume-snapshot", "spec", "strategy")
 	preview("schedules.retarget", next, next.GetGeneration(), access.Permitted)
@@ -184,6 +220,8 @@ func TestSchedulePreviewAndWriteUseLiveInputs(t *testing.T) {
 	if err != nil || access.ChildServerUID("schedules", saved) != string(other.GetUID()) || strAt(saved, "spec", "serverRef", "name") != other.GetName() {
 		t.Fatalf("independent schedule did not move: %v, %v", saved, err)
 	}
+	previewDelete(saved, access.Permitted)
+	call("DELETE", path, nil, http.StatusNoContent)
 }
 
 func TestSnapshotSourceAndFailedHistoryRespectBlocks(t *testing.T) {

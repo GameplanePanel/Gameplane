@@ -118,12 +118,22 @@ func approvedRepository(ctx context.Context, k *kube.Client, b access.Binding, o
 	if err != nil || uid == "" {
 		return "", false
 	}
-	if ref == allowed || b.Snapshot.HasFleet("destinations:manage") {
+	if ref == allowed || managesRepositories(b.Snapshot) {
 		return uid, true
 	}
 	target := b.Server.Target
 	selected, err := selectedUIDs(ctx, access.RuntimeFrom(ctx), auth.UserFromContext(ctx), target.Cluster, target.Namespace, "destinations:use")
 	return uid, err == nil && selected[uid]
+}
+
+// Authorize a fresh selection or verify the existing admission pin. An edit
+// or resume cannot silently retarget a job to a same-named replacement Secret.
+func approvedScheduleRepository(ctx context.Context, k *kube.Client, b access.Binding, job *unstructured.Unstructured, previous, pin string) (string, bool) {
+	uid, ok := approvedRepository(ctx, k, b, job)
+	if pin != "" && previous == strAt(job, "spec", "repoRef", "name") && pin != uid {
+		return "", false
+	}
+	return uid, ok
 }
 
 // preserveScheduleInputs retains hidden values when a caller submits a projected schedule.
@@ -150,6 +160,17 @@ func recoveryIdentityMatches(r *http.Request, header, uid string) bool {
 	return len(values) == 0 || (uid != "" && len(values) == 1 && values[0] == uid)
 }
 
+// The GameServer owns the desired state of an inline policy. Check the
+// persisted owner, including legacy schedules without admission annotations.
+func serverOwnedSchedule(obj *unstructured.Unstructured) bool {
+	for _, owner := range obj.GetOwnerReferences() {
+		if owner.Kind == "GameServer" {
+			return true
+		}
+	}
+	return false
+}
+
 // admitRecovery checks every effect before writing a child and rebuilds its pins from live reads.
 func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unstructured.Unstructured) bool {
 	ctx := r.Context()
@@ -168,9 +189,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 	}
 	if live != nil {
 		if kind == "schedules" {
-			// PUT preserves controller ownership. Retargeting a managed schedule
-			// would leave its new server pin in conflict with that controller.
-			if owner := metav1.GetControllerOf(live); owner != nil && owner.Kind == "GameServer" && strAt(obj, "spec", "serverRef", "name") != owner.Name {
+			if serverOwnedSchedule(live) {
 				return false
 			}
 			preserveScheduleInputs(obj, live)
@@ -241,7 +260,12 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		}
 	}
 	if len(ids) != 1 || ids[0] != "schedules.pause" {
-		uid, ok := approvedRepository(ctx, k, next, obj)
+		var previous, pin string
+		if live != nil {
+			previous = strAt(live, "spec", "repoRef", "name")
+			pin = live.GetAnnotations()[access.RecoveryDestinationUID]
+		}
+		uid, ok := approvedScheduleRepository(ctx, k, next, obj, previous, pin)
 		if !ok {
 			return false
 		}
@@ -336,6 +360,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		unstructured.RemoveNestedField(clone.Object, "status")
 		// The restore worker selects the authorized backup's snapshot.
 		unstructured.RemoveNestedField(clone.Object, "spec", "storage", "dataSource")
+		clearCaptureOptIns(clone)
 		copiedSpec, found, err := unstructured.NestedMap(clone.Object, "spec")
 		if err != nil || !found {
 			return false
@@ -357,6 +382,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		if !reflect.DeepEqual(copiedSpec, clone.Object["spec"]) {
 			return false
 		}
+		stampRecovery(obj, access.RecoveryDestinationUID, clone.GetAnnotations()[access.RecoveryDestinationUID])
 		stampRecovery(obj, "gameplane.local/access-source-generation", strconv.FormatInt(src.Server.Object.GetGeneration(), 10))
 		stampRecovery(obj, "gameplane.local/access-template-uid", string(tmpl.GetUID()))
 		stampRecovery(obj, "gameplane.local/access-template-generation", strconv.FormatInt(tmpl.GetGeneration(), 10))
@@ -383,7 +409,7 @@ func childDelete(r *http.Request, k *kube.Client, kind, ns, name string) (*unstr
 		return nil, false
 	}
 	obj, err := k.Dynamic.Resource(kube.GVRs[kind]).Namespace(ns).Get(r.Context(), name, metav1.GetOptions{})
-	if err != nil {
+	if err != nil || kind == "schedules" && serverOwnedSchedule(obj) {
 		return nil, false
 	}
 	b, err := rt.ChildBinding(r.Context(), u.ID, scope.RequestedCluster(r), ns, kind, obj)

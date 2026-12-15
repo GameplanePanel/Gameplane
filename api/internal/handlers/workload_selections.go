@@ -180,7 +180,7 @@ func permitProvision(req *http.Request, k *kube.Client, ns string, obj *unstruct
 		spec, _, _ := unstructured.NestedMap(obj.Object, "spec")
 		for field := range spec {
 			switch field {
-			case "name", "description", "templateRef", "version", "config", "storage", "networking", "resources", "security":
+			case "name", "description", "templateRef", "version", "config", "storage", "networking", "resources", "security", "backupPolicy":
 			default:
 				return errScopeDenied
 			}

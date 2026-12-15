@@ -33,6 +33,11 @@ func previewRecovery(r *http.Request, b access.Binding, rq access.Request, item 
 	if access.RecoveryKind(kind) == "" {
 		return access.Decision{}, false
 	}
+	if value, ok := item.Value.(map[string]any); ok {
+		if _, inline := value["backupPolicy"]; inline {
+			return previewInlinePolicy(r.Context(), b, rq, value, item.Resource), true
+		}
+	}
 	verb, path, _ := strings.Cut(rq.Operation.Name, " ")
 	if (verb == http.MethodPost && path == "/"+kind) || (verb == http.MethodPut && path == "/"+kind+"/{name}") {
 		return previewRecoveryChange(r, b, rq, item, kind, verb), true
@@ -99,6 +104,8 @@ func previewRecovery(r *http.Request, b access.Binding, rq access.Request, item 
 	}
 	verified := true
 	switch rq.Action {
+	case "schedules.delete":
+		verified = !serverOwnedSchedule(obj)
 	case "backups.download":
 		verified = strAt(obj, "status", "phase") == backupPhaseSucceeded && strAt(obj, "spec", "strategy") != "volume-snapshot"
 	case "restores.applyExisting":
@@ -106,7 +113,7 @@ func previewRecovery(r *http.Request, b access.Binding, rq access.Request, item 
 		if runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &restore) != nil {
 			return unavailable()
 		}
-		verified = awaitingArchiveConfirmation(&restore, ref.Generation) && (restore.Status.Upload == nil || restore.Status.Upload.TopFolder == "" || ref.DropTopFolder != nil)
+		verified = restore.AwaitingConfirmation(ref.Generation) && (restore.Status.Upload == nil || restore.Status.Upload.TopFolder == "" || ref.DropTopFolder != nil)
 	}
 	return decide(child, verified), true
 }

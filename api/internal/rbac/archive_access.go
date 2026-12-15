@@ -3,6 +3,7 @@ package rbac
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -21,7 +22,7 @@ func archiveBinding(r *http.Request, rt *access.Runtime, actor int64) (access.Bi
 	cl := scope.RequestedCluster(r)
 	ns, err := scope.Resolve(r)
 	if err != nil {
-		return access.Binding{}, err
+		return access.Binding{}, fmt.Errorf("resolve archive namespace: %w", err)
 	}
 	action := "restores.upload"
 	op := sa.Operation{Transport: "HTTP", Name: "POST /restores:upload"}
@@ -43,14 +44,14 @@ func archiveBinding(r *http.Request, rt *access.Runtime, actor int64) (access.Bi
 		}
 		child, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Get(ctx, backupName, metav1.GetOptions{})
 		if err != nil {
-			return access.Binding{}, "", err
+			return access.Binding{}, "", fmt.Errorf("read archive backup: %w", err)
 		}
 		b, err := rt.ChildBinding(ctx, id, cl, ns, "backups", child)
 		return b, string(child.GetUID()), err
 	}
 	b, child, err := load(r.Context(), actor)
 	if err != nil {
-		return access.Binding{}, err
+		return access.Binding{}, fmt.Errorf("resolve archive target: %w", err)
 	}
 	if access.RecoveryDecision(r.Context(), b, action, op, nil, true).Status != access.Permitted {
 		visible := "server.view"
@@ -64,6 +65,9 @@ func archiveBinding(r *http.Request, rt *access.Runtime, actor int64) (access.Bi
 	}
 	initial := b.Server.Target
 	b.Revalidate = func(ctx context.Context, id int64) bool {
+		if id != actor {
+			return false
+		}
 		current, uid, err := load(ctx, id)
 		t := current.Server.Target
 		return err == nil && uid == child && t.RegistrationUID == initial.RegistrationUID && t.NamespaceUID == initial.NamespaceUID && t.UID == initial.UID && access.RecoveryDecision(ctx, current, action, op, nil, true).Status == access.Permitted

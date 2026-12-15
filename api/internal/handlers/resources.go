@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	kubejson "k8s.io/apimachinery/pkg/util/json"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -439,7 +440,11 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			cfgRules = newConfigRuleCache(k)
 			writeRules := restoreRedactedConfig(req.Context(), cfgRules, obj, live)
 			if bound, active := access.ServerFrom(req.Context()); active {
-				if live == nil || string(live.GetUID()) != bound.Server.Target.UID ||
+				if live == nil || live.GetDeletionTimestamp() != nil || string(live.GetUID()) != bound.Server.Target.UID ||
+					obj.GetUID() != "" && obj.GetUID() != live.GetUID() ||
+					!recoveryIdentityMatches(req, "X-Gameplane-Server-UID", bound.Server.Target.UID) ||
+					live.GetResourceVersion() == "" || live.GetResourceVersion() != obj.GetResourceVersion() ||
+					live.GetResourceVersion() != bound.Server.Object.GetResourceVersion() ||
 					!checkServerFieldDiff(req, bound, obj, live, content) {
 					http.Error(w, "server update is unavailable", http.StatusForbidden)
 					return
@@ -754,10 +759,22 @@ const maxBodyBytes = 1 << 20 // 1 MiB
 
 func decode(r io.ReadCloser) (*unstructured.Unstructured, error) {
 	defer func() { _ = r.Close() }()
-	dec := json.NewDecoder(io.LimitReader(r, maxBodyBytes))
+	data, err := io.ReadAll(io.LimitReader(r, maxBodyBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read resource: %w", err)
+	}
+	if len(data) > maxBodyBytes {
+		return nil, errors.New("resource exceeds request size limit")
+	}
+	// Match the dynamic client's integer representation. Decoding Kubernetes
+	// generations and retention values as floats can lose identity or turn an
+	// unchanged field into an apparent change to the pruning policy.
 	var raw map[string]any
-	if err := dec.Decode(&raw); err != nil {
-		return nil, err
+	if err := kubejson.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("decode resource: %w", err)
+	}
+	if raw == nil {
+		return nil, errors.New("a resource object is required")
 	}
 	return &unstructured.Unstructured{Object: raw}, nil
 }
@@ -800,8 +817,8 @@ var errTemplateRefImmutable = errors.New(
 // GameServer spec fields during create and update mutations:
 //   - spec.templateRef: Immutable once the GameServer exists. Changing it is
 //     rejected with errTemplateRefImmutable regardless of role.
-//   - spec.capture: Requires captures:manage permission. Non-admins cannot enable,
-//     modify, or configure capture settings.
+//   - spec.capture: Retention requires capture management on the verified
+//     backend. Both opt-ins are changed only by dedicated actions.
 //   - spec.serviceAccountName: Requires admin privileges. Non-admins cannot set or override
 //     the ServiceAccount.
 //   - spec.image: Requires admin privileges. Non-admins choose versions from GameTemplate
@@ -819,10 +836,8 @@ func validateAndProtectGameServer(
 ) error {
 	u := auth.UserFromContext(ctx)
 	isAdmin := false
-	canManageCaptures := false
 	if u != nil {
 		isAdmin = u.Can("*", true, cl, ns)
-		canManageCaptures = isAdmin || u.Can("captures:manage", true, cl, ns)
 	}
 
 	// 0. Validate spec.templateRef is unchanged (immutable once created).
@@ -836,24 +851,13 @@ func validateAndProtectGameServer(
 	if err := validateSnapshotDataSource(ctx, k, cl, ns, desired, live); err != nil {
 		return err
 	}
+	if !admitInlinePolicy(ctx, k, cl, ns, name, desired, live) {
+		return errors.New("backup policy is unavailable at this placement")
+	}
 
 	// 1. Validate spec.capture
-	captureRaw, hasCapture, _ := unstructured.NestedFieldNoCopy(desired.Object, "spec", "capture")
-	if !canManageCaptures {
-		if live == nil {
-			if hasCapture && captureRaw != nil {
-				return errors.New("configuring capture requires captures:manage permission")
-			}
-		} else {
-			liveCaptureRaw, liveHasCapture, _ := unstructured.NestedFieldNoCopy(live.Object, "spec", "capture")
-			if hasCapture && captureRaw != nil {
-				if !liveHasCapture || !reflect.DeepEqual(captureRaw, liveCaptureRaw) {
-					return errors.New("modifying capture settings requires captures:manage permission")
-				}
-			} else if liveHasCapture && liveCaptureRaw != nil {
-				_ = unstructured.SetNestedField(desired.Object, liveCaptureRaw, "spec", "capture")
-			}
-		}
+	if err := protectCaptureSettings(ctx, k, cl, ns, desired, live); err != nil {
+		return err
 	}
 
 	// 1b. Validate spec.security field by field (see security_overrides.go).
@@ -862,27 +866,6 @@ func validateAndProtectGameServer(
 	}
 
 	// 2. Validate spec.serviceAccountName
-	// A host-capable diagnostic exception must be a separate, synchronously
-	// audited administrator action. Generic edits may preserve an existing
-	// opt-in, but cannot grant/revoke it or inherit it on a clone.
-	nodeDiagnostic, hasNodeDiagnostic, err := unstructured.NestedBool(desired.Object, "spec", "capture", "nodeDiagnostic")
-	if err != nil {
-		return errors.New("spec.capture.nodeDiagnostic must be a boolean")
-	}
-	liveNodeDiagnostic := false
-	if live != nil {
-		liveNodeDiagnostic, _, _ = unstructured.NestedBool(live.Object, "spec", "capture", "nodeDiagnostic")
-		if !hasNodeDiagnostic && liveNodeDiagnostic {
-			if err := unstructured.SetNestedField(desired.Object, true, "spec", "capture", "nodeDiagnostic"); err != nil {
-				return fmt.Errorf("preserve node diagnostic exception: %w", err)
-			}
-			nodeDiagnostic = true
-		}
-	}
-	if nodeDiagnostic != liveNodeDiagnostic {
-		return errors.New("change the node diagnostic exception through the administrator capture-node-enable/capture-node-disable action")
-	}
-
 	sa, hasSA, _ := unstructured.NestedString(desired.Object, "spec", "serviceAccountName")
 	if !isAdmin {
 		if live == nil {

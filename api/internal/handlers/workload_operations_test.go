@@ -124,6 +124,13 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 		return rec.Body.String()
 	}
 	provisioner := auth.UserFromContext(ctx)
+	withSchedule := obj.DeepCopy()
+	if err := unstructured.SetNestedField(withSchedule.Object, "0 1 * * *", "spec", "backupPolicy", "schedule"); err != nil {
+		t.Fatal(err)
+	}
+	if err := permitProvision(req, k, ns, withSchedule); err != nil {
+		t.Fatalf("backup policy must reach the separate schedule authorization check: %v", err)
+	}
 	fromSnapshot := obj.DeepCopy()
 	if err := unstructured.SetNestedField(fromSnapshot.Object, "VolumeSnapshot", "spec", "storage", "dataSource", "kind"); err != nil {
 		t.Fatal(err)

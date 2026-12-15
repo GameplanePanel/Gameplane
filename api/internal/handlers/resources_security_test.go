@@ -88,10 +88,16 @@ func TestResources_Security_CaptureBypassBlocked(t *testing.T) {
 		t.Fatalf("operator PUT with capture: got %d %s, want 403", rr.Code, rr.Body)
 	}
 
-	// Admin is allowed to configure capture
+	// The dedicated action also checks the feature flag and audits the change.
+	// Even an administrator cannot bypass it using generic CRUD.
 	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, testAdminUser())
-	if rr.Code != http.StatusOK {
-		t.Fatalf("admin PUT with capture: got %d %s, want 200", rr.Code, rr.Body)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("admin PUT with capture: got %d %s, want 403", rr.Code, rr.Body)
+	}
+	body["metadata"].(map[string]any)["name"] = "beta"
+	rr = doWithUser(t, r, "POST", "/servers", body, testAdminUser())
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("admin POST with capture: got %d %s, want 403", rr.Code, rr.Body)
 	}
 }
 

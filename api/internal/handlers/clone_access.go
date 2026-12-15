@@ -58,7 +58,7 @@ func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unst
 	clone.SetManagedFields(nil)
 	clone.SetCreationTimestamp(metav1.Time{})
 	unstructured.RemoveNestedField(clone.Object, "status")
-	unstructured.RemoveNestedField(clone.Object, "spec", "capture", "nodeDiagnostic")
+	clearCaptureOptIns(clone)
 	if scoped && !b.Snapshot.HasFleet("servers:write") {
 		// A provision-only role cannot choose arbitrary scheduling labels.
 		clone.SetLabels(nil)
