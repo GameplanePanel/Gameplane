@@ -547,9 +547,9 @@ func main() {
 		// GET /users/me/sftp reports the panel's own endpoint (spec 040) only while SFTP is enabled.
 		handlers.SetSFTPEndpointSource(handlers.LocalSFTPEndpointSource(sftpMount, reg.DefaultID()))
 		if cfg.remoteClusters {
-			handlers.MountClustersWithSFTP(p, reg, k8s, credentialsNS, sftpMount)
+			handlers.MountClustersWithSFTP(p, reg, k8s, credentialsNS, cfg.clusterOps, sftpMount)
 		} else {
-			handlers.MountClustersWithSFTP(p, reg, nil, credentialsNS, sftpMount)
+			handlers.MountClustersWithSFTP(p, reg, nil, credentialsNS, cfg.clusterOps, sftpMount)
 		}
 		handlers.MountInstallation(p, store, cfg.standalone, Version)
 		handlers.MountEvents(p, reg)

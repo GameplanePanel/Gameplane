@@ -56,7 +56,7 @@ func mountedRegistration(t *testing.T, store *db.Store, reg *kube.Registry) *reg
 			next.ServeHTTP(w, r)
 		})
 	})
-	MountClustersWithSFTP(app, reg, f.home, standaloneTestNamespace, SFTPClusterMount{Sessions: f.sessions})
+	MountClustersWithSFTP(app, reg, f.home, standaloneTestNamespace, f.local != nil, SFTPClusterMount{Sessions: f.sessions})
 	MountClusterActions(app, f.local, f.local != nil, "")
 	f.app = app
 	return f
@@ -72,7 +72,7 @@ func kubernetesRegistration(t *testing.T) *registrationDispatch {
 	return mountedRegistration(t, newTestStore(t), reg)
 }
 
-func (f *registrationDispatch) request(t *testing.T, method, path, body string) *httptest.ResponseRecorder {
+func (f *registrationDispatch) request(t *testing.T, method, path, body string, selected ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	ctx := t.Context()
 	token, csrf, err := f.sessions.Create(ctx, f.actor)
@@ -82,6 +82,9 @@ func (f *registrationDispatch) request(t *testing.T, method, path, body string) 
 	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
 	req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
 	req.Header.Set("X-Gameplane-CSRF", csrf)
+	for _, uid := range selected {
+		req.Header.Add("X-Gameplane-Registration-UID", uid)
+	}
 	rec := httptest.NewRecorder()
 	f.app.ServeHTTP(rec, req)
 	return rec
@@ -91,6 +94,42 @@ func (f *registrationDispatch) revoke(ctx context.Context, t *testing.T) {
 	t.Helper()
 	if err := f.sessions.DeleteForUser(ctx, f.actor); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRegistrationSelectionBeforeDispatch(t *testing.T) {
+	f := kubernetesRegistration(t)
+	calls := 0
+	f.beforeDispatch = func(context.Context) { calls++ }
+	for _, op := range []struct{ method, path string }{
+		{"POST", "/cluster/nodes:join"}, {"POST", "/cluster/kubeconfig"},
+		{"PUT", "/clusters/remote/kubeconfig"}, {"DELETE", "/clusters/remote"},
+		{"PUT", "/clusters/remote/gateway"}, {"DELETE", "/clusters/remote/gateway"},
+	} {
+		for _, tc := range []struct {
+			pins []string
+			want int
+		}{
+			{[]string{"previous"}, 409},
+			{[]string{""}, 400},
+			{[]string{"a", "a"}, 400},
+			{[]string{"one,two"}, 400},
+			{[]string{" "}, 400},
+		} {
+			res := f.request(t, op.method, op.path, "{}", tc.pins...)
+			if res.Code != tc.want || calls != 0 {
+				t.Fatalf("%s %s %q returned %d, admitted %d", op.method, op.path, tc.pins, res.Code, calls)
+			}
+		}
+	}
+	if res := f.request(t, http.MethodPost, "/clusters", "{}", "remote-generation"); res.Code != 400 || calls != 0 {
+		t.Fatalf("collection accepted an object UID: %d/%d", res.Code, calls)
+	}
+	if res := f.request(t, http.MethodDelete, "/clusters/missing", "", "different"); res.Code != 404 || calls != 0 {
+		t.Fatalf("selection check disclosed a missing registration: %d/%d", res.Code, calls)
+	}
+	if res := f.request(t, http.MethodPut, "/clusters/remote/kubeconfig", "{}", "remote-generation"); res.Code != 400 || calls != 1 {
+		t.Fatalf("matching selection did not reach body validation: %d/%d", res.Code, calls)
 	}
 }
 
@@ -413,6 +452,13 @@ func TestRegistrationListRefreshesPolicyAfterEnumeration(t *testing.T) {
 				t.Fatalf("active list: %+v", out)
 			}
 			for _, row := range out.Items {
+				if stage == "active" && row.Name == f.runtime.Registry.DefaultID() {
+					if row.ClusterOps == nil || !*row.ClusterOps {
+						t.Fatal("missing local credential capability")
+					}
+				} else if row.ClusterOps != nil {
+					t.Fatalf("issuer capability in unrelated view: %+v", row)
+				}
 				if stage == "mcp" && (row.CanReadSFTP || len(row.AccessScopes) > 0 || len(row.RegistrationActions) > 0) {
 					t.Fatalf("browser controls on a read-only credential: %+v", row)
 				}

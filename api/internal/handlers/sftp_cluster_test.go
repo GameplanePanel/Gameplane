@@ -512,7 +512,7 @@ func TestSFTPClusterReplacementAfterAdmission(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	})
-	MountClustersWithSFTP(app, reg, old, "system", SFTPClusterMount{Sessions: sessions})
+	MountClustersWithSFTP(app, reg, old, "system", false, SFTPClusterMount{Sessions: sessions})
 	for _, tc := range []struct{ method, path, body string }{
 		{"GET", "/clusters/remote/sftp", ""},
 		{"PUT", "/clusters/remote/sftp", `{"address":"files.example.org","hostKeyFingerprint":"` + sftpClusterTestFP + `"}`},
@@ -561,7 +561,7 @@ func TestSFTPConditionalRegistrationChanges(t *testing.T) {
 	}
 	app := chi.NewRouter()
 	app.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil))
-	MountClustersWithSFTP(app, reg, reg.Management(), "system", SFTPClusterMount{Sessions: sessions})
+	MountClustersWithSFTP(app, reg, reg.Management(), "system", false, SFTPClusterMount{Sessions: sessions})
 	const (
 		endpoint  = "/clusters/remote/sftp"
 		issue     = endpoint + "-token"

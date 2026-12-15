@@ -275,7 +275,7 @@ func mountHomeClientRoutes(t *testing.T, r chi.Router, home *kube.Client, reg *k
 	MountNotifications(r, notify.New(store, home, controlNS), home, controlNS)
 	MountAuthProviderSecrets(r, home, controlNS)
 	MountClusterActions(r, home, true, "")
-	MountClustersWithSFTP(r, reg, home, controlNS, SFTPClusterMount{
+	MountClustersWithSFTP(r, reg, home, controlNS, false, SFTPClusterMount{
 		Sessions: auth.NewSessionStore(store), Kube: home, Namespace: controlNS,
 		HostKeySecret: "gameplane-sftp-host-key", Enabled: true,
 	})

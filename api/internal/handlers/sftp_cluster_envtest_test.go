@@ -33,7 +33,7 @@ func sftpClusterEnvtestRouter(t *testing.T, hostKeySecret string) (http.Handler,
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, kubeC)
 	r := chi.NewRouter()
-	MountClustersWithSFTP(r, reg, kubeC, scope.DefaultNamespace, SFTPClusterMount{
+	MountClustersWithSFTP(r, reg, kubeC, scope.DefaultNamespace, false, SFTPClusterMount{
 		Sessions:      sessions,
 		Kube:          kubeC,
 		PublicAddress: "files.example.com:2222",

@@ -10,6 +10,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -79,7 +80,7 @@ func dispatchRegistration(w http.ResponseWriter, r *http.Request, next http.Hand
 	if key != "cluster:register" {
 		var err error
 		uid, err = rt.Registry.RegistrationUID(r.Context(), name)
-		if err != nil {
+		if err != nil || uid == "" || uid == RegistrationCollection {
 			http.NotFound(w, r)
 			return
 		}
@@ -95,6 +96,17 @@ func dispatchRegistration(w http.ResponseWriter, r *http.Request, next http.Hand
 	}
 	if !p.Allows(key, uid) {
 		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	// A cluster name in an open dialog can be reused before a request
+	// reaches us. Compare only after the registration and duty are visible.
+	selected, valid := scope.OptionalVersion(r, "X-Gameplane-Registration-UID")
+	if !valid || (selected != "" && key == "cluster:register") {
+		httperr.WriteMessage(w, r, messages.New(httperr.IDBadRequest, nil))
+		return
+	}
+	if selected != "" && selected != uid {
+		httperr.WriteMessage(w, r, messages.New(httperr.IDConflictRetry, nil))
 		return
 	}
 	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), registrationKey{}, registrationPin{name, uid, key, u.ID})))

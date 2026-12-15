@@ -61,7 +61,7 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 	app.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil))
 	sessions := auth.NewSessionStore(store)
 	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
-	MountClustersWithSFTP(app, reg, management, "system", SFTPClusterMount{Sessions: sessions})
+	MountClustersWithSFTP(app, reg, management, "system", true, SFTPClusterMount{Sessions: sessions})
 	MountClusterActions(app, local, true, "")
 	call := func(method, path string, want int, payload ...any) string {
 		t.Helper()
@@ -118,6 +118,9 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 	if !strings.Contains(body, "West") || !strings.Contains(body, `"kubeconfig":true`) || strings.Contains(body, "east") || strings.Contains(body, "private-") || strings.Contains(body, "controlPlaneNamespace") {
 		t.Fatalf("registration projection: %s", body)
 	}
+	if strings.Count(body, `"clusterOps":true`) != 1 {
+		t.Fatalf("expected one local credential capability without health access: %s", body)
+	}
 	call("POST", "/cluster/nodes:join", 200)
 	call("POST", "/cluster/kubeconfig", 403)
 	grant("cluster:issueKubeconfig", "w1")
@@ -130,6 +133,9 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 	call("POST", "/cluster/kubeconfig", 403)
 	exec("DELETE FROM workload_permission_targets WHERE role_name='registrar' AND permission='cluster:joinNode' AND target_uid='home'")
 	call("POST", "/cluster/nodes:join", 403)
+	if strings.Contains(call("GET", "/clusters", 200), `"clusterOps"`) {
+		t.Fatal("issuer capability survived lost duties")
+	}
 	if strings.Contains(call("GET", "/clusters", 200), `"canRegister":true`) {
 		t.Fatal("collection registration was enabled without the collection view")
 	}
@@ -267,7 +273,7 @@ func TestSFTPRegistrationWritesRecheckAfterAdmission(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	})
-	MountClustersWithSFTP(app, reg, reg.Management(), "system", SFTPClusterMount{Sessions: sessions})
+	MountClustersWithSFTP(app, reg, reg.Management(), "system", false, SFTPClusterMount{Sessions: sessions})
 	for _, tc := range []struct{ method, path, body string }{
 		{"PUT", "/clusters/remote/sftp", `{"address":"files.example.org","hostKeyFingerprint":"` + sftpClusterTestFP + `"}`},
 		{"POST", "/clusters/remote/sftp-token", ""},

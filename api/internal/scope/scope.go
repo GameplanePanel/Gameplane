@@ -77,6 +77,25 @@ func targetQuery(req *http.Request) (url.Values, bool) {
 	return q, true
 }
 
+// OptionalVersion reads a single opaque selection. Only an absent header
+// means the caller did not supply a precondition. A proxy can combine
+// multiple fields into one comma-separated value, so refuse those too.
+func OptionalVersion(req *http.Request, header string) (string, bool) {
+	values := req.Header.Values(header)
+	if len(values) == 0 {
+		return "", true
+	}
+	if len(values) != 1 || values[0] == "" {
+		return "", false
+	}
+	for _, c := range values[0] {
+		if c < '!' || c > '~' || c == ',' {
+			return "", false
+		}
+	}
+	return values[0], true
+}
+
 // Resolve returns the namespace to use for this request. If the request
 // has no `namespace` query param, DefaultNamespace is used. Any provided
 // value must be on AllowedNamespaces. Per-caller authorization (which

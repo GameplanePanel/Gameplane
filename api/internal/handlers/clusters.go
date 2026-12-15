@@ -31,13 +31,13 @@ import (
 
 // MountClusters registers only local discovery when no remote client is supplied.
 func MountClusters(r chi.Router, reg *kube.Registry, k *kube.Client, ns string) {
-	MountClustersWithSFTP(r, reg, k, ns, SFTPClusterMount{})
+	MountClustersWithSFTP(r, reg, k, ns, false, SFTPClusterMount{})
 }
 
 // MountClustersWithSFTP is MountClusters plus the per-cluster SFTP endpoint routes (spec 040, US4). The SFTP
 // routes are registered for every install with a Sessions store, also when k is nil.
-func MountClustersWithSFTP(r chi.Router, reg *kube.Registry, k *kube.Client, ns string, sftp SFTPClusterMount) {
-	h := clustersHandler{reg: reg, k: k, namespace: ns}
+func MountClustersWithSFTP(r chi.Router, reg *kube.Registry, k *kube.Client, ns string, clusterOps bool, sftp SFTPClusterMount) {
+	h := clustersHandler{reg: reg, k: k, namespace: ns, clusterOps: clusterOps}
 	r.Route("/clusters", func(r chi.Router) {
 		r.Get("/", h.list)
 		if sftp.Sessions != nil {
@@ -116,9 +116,10 @@ func clusterKubeconfigSecret(ctx context.Context, k *kube.Client, ns, cluster, s
 }
 
 type clustersHandler struct {
-	reg       *kube.Registry
-	k         *kube.Client
-	namespace string
+	reg        *kube.Registry
+	k          *kube.Client
+	namespace  string
+	clusterOps bool
 }
 
 func (h clustersHandler) managementCurrent(ctx context.Context) bool {
@@ -180,6 +181,7 @@ type clusterRegistryView struct {
 	AccessScopes        []string              `json:"accessScopes"`
 	RegistrationActions []string              `json:"registrationActions"`
 	CanReadSFTP         bool                  `json:"canReadSftp"`
+	ClusterOps          *bool                 `json:"clusterOps,omitempty"`
 	RegistrationUID     string                `json:"registrationUID,omitempty"`
 	Credentials         *registrationPresence `json:"credentials,omitempty"`
 	CanViewInventory    bool                  `json:"canViewInventory"`
@@ -292,6 +294,11 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 			item.RegistrationUID = row.uid
 		}
 		if row.remote == nil {
+			// Issuers need the local capability even when their role
+			// cannot read cluster health. Other views receive no hint.
+			if !token && registryRead && len(item.RegistrationActions) > 0 {
+				item.ClusterOps = &h.clusterOps
+			}
 			if rt == nil || registryRead || inventory.Health {
 				item.Phase = "Healthy"
 			}
