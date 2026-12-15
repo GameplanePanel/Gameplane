@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
@@ -19,6 +20,30 @@ func TestPostgresAtomicInvitation(t *testing.T) {
 
 func TestPostgresAccountEnrollment(t *testing.T) {
 	accountEnrollmentCases(t, newPostgresHandlerStore(t))
+}
+
+func TestPostgresInvitationSignInPolicy(t *testing.T) {
+	store := newPostgresHandlerStore(t)
+	ctx := t.Context()
+	reg := auth.NewRegistry(store, nil, &auth.OIDC{}, "", nil)
+	if !reg.LocalEnabled(ctx) {
+		t.Fatal("missing configuration must preserve fresh installation defaults")
+	}
+	for _, value := range []string{"malformed", `{"providers":[{"name":"local","kind":"local","enabled":"yes"}]}`} {
+		if _, err := store.DB.ExecContext(ctx, `INSERT INTO config(key,value) VALUES('auth',?)
+			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, value); err != nil {
+			t.Fatal(err)
+		}
+		if reg.LocalEnabled(ctx) || len(reg.Enabled(ctx)) > 0 {
+			t.Fatal("invalid configuration offered a login or account setup method")
+		}
+		if _, err := reg.OIDCFor(ctx, auth.HelmProviderName); err == nil {
+			t.Fatal("invalid configuration exposed the Helm provider")
+		}
+		if _, _, err := store.EnabledSignIns(ctx, store.DB); err == nil {
+			t.Fatal("invalid configuration allowed account setup")
+		}
+	}
 }
 
 func TestPostgresWorkloadScopePreview(t *testing.T) {

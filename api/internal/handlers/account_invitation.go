@@ -189,7 +189,7 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			if !authorizeManualAccount(w, r, tx, account) {
 				return
 			}
-			if hash == "" && cfg.loginURL != "" && !localEnrollmentEnabled(w, r, h.store, tx) {
+			if hash == "" && account.Email != "" && !localEnrollmentEnabled(w, r, h.store, tx) {
 				return
 			}
 			var exists bool

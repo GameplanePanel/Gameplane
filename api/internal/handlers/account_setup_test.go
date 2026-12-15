@@ -227,6 +227,29 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	account = createUserReq{Username: "new-email", Role: assignedServersOnly, Email: "new@example.test"}
 	call("POST", "/users", account, http.StatusForbidden)
 	t.Setenv("GAMEPLANE_INVITE_SMTP_HOST", "127.0.0.1")
+	// A manual invitation can wait for local setup. It must have no token
+	// until configuration permits initial credential issuance and an
+	// authorized reviewer actually requests a new link.
+	exec(`INSERT INTO config(key,value) VALUES ('auth','{"providers":[{"kind":"local","name":"local","enabled":false}]}')`)
+	options(false, false)
+	waiting := created(call("POST", "/users", createUserReq{Username: "manual-pending", Role: assignedServersOnly}, http.StatusOK), "pending")
+	renew(waiting.UserID, http.StatusForbidden)
+	call("POST", "/users", account, http.StatusForbidden)
+	var empty bool
+	if err := store.DB.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM member_account_invitations i JOIN users u ON u.id=i.user_id
+		WHERE i.user_id=? AND i.token_hash IS NULL AND i.expires_at=0 AND u.pw_hash IS NULL)
+		AND NOT EXISTS(SELECT 1 FROM users WHERE username=?)`, waiting.UserID, account.Username).Scan(&empty); err != nil || !empty {
+		t.Fatalf("disabled setup persisted an email invitation or credential: %v", err)
+	}
+	exec("DELETE FROM config WHERE key='auth'")
+	firstLink := tokenFor(renew(waiting.UserID, http.StatusOK))
+	exec("UPDATE member_account_invitations SET expires_at=? WHERE user_id=?", time.Now().Unix(), waiting.UserID)
+	accept(firstLink, http.StatusForbidden)
+	freshLink := tokenFor(renew(waiting.UserID, http.StatusOK))
+	accept(firstLink, http.StatusForbidden)
+	accept(freshLink, http.StatusNoContent)
+	accept(freshLink, http.StatusForbidden)
 	options(true, true)
 	emailed := created(call("POST", "/users", account, http.StatusOK), "emailFailed")
 	if retry := renew(emailed.UserID, http.StatusOK); retry.SetupURL != "" || retry.Status != "emailFailed" {
@@ -251,6 +274,19 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	}
 	body := invitationRequest{Account: json.RawMessage(`{"username":"combined","role":"@assigned-servers-only"}`), Targets: selections}
 	const invite = "/users/invitations"
+	exec(`INSERT INTO config(key,value) VALUES ('auth','{"providers":[{"name":"local","kind":"local","enabled":false}]}')`)
+	deferred := invitationRequest{Account: json.RawMessage(`{"username":"combined-pending","role":"@assigned-servers-only"}`), Targets: selections}
+	var deferredReview struct{ Preview string }
+	if err := json.Unmarshal(call("POST", invite+"/preview", deferred, http.StatusOK), &deferredReview); err != nil || deferredReview.Preview == "" {
+		t.Fatalf("pending invitations need a real review: %v", err)
+	}
+	deferred.Preview = deferredReview.Preview
+	pending := created(call("POST", invite, deferred, http.StatusOK), "pending")
+	renew(pending.UserID, http.StatusForbidden)
+	deferred.Account = json.RawMessage(`{"username":"combined-email","role":"@assigned-servers-only","email":"email@example.test"}`)
+	call("POST", invite+"/preview", deferred, http.StatusForbidden)
+	exec("DELETE FROM config WHERE key='auth'")
+	accept(tokenFor(renew(pending.UserID, http.StatusOK)), http.StatusNoContent)
 	data := call("POST", invite+"/preview", body, http.StatusOK)
 	var review struct{ Preview string }
 	if err := json.Unmarshal(data, &review); err != nil || review.Preview == "" || bytes.Contains(data, []byte("setupUrl")) {

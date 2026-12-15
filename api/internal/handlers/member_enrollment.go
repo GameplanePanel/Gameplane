@@ -196,11 +196,22 @@ func (h membershipHandler) issueMemberSetup(w http.ResponseWriter, r *http.Reque
 	ctx := r.Context()
 	e := memberEnrollment{UserID: subject}
 	actor, ok := primaryActor(w, r, tx)
-	if !ok || cfg.loginURL != "" && !localEnrollmentEnabled(w, r, h.store, tx) {
+	if !ok {
 		return e, false
 	}
-	canSetPassword := panelCan(actor, "users:create", "users:manage") && cfg.loginURL != ""
-	if email != "" && cfg.smtp == nil {
+	// Creation can reserve a manual account before local setup is available.
+	// Email delivery and renewal always require a usable setup link.
+	available := cfg.loginURL != ""
+	if available {
+		enabled, _, err := h.store.EnabledSignIns(ctx, tx)
+		if err != nil {
+			httperr.Write(w, r, fmt.Errorf("check account setup availability: %w", err))
+			return e, false
+		}
+		available = enabled
+	}
+	canSetPassword := panelCan(actor, "users:create", "users:manage") && available
+	if email != "" && (cfg.smtp == nil || !available) {
 		accountDenied(w, r)
 		return e, false
 	}
@@ -214,7 +225,7 @@ func (h membershipHandler) issueMemberSetup(w http.ResponseWriter, r *http.Reque
 		return e, accountDenied(w, r)
 	}
 	if err != nil {
-		writeAccessError(w, r, err)
+		writeAccessError(w, r, fmt.Errorf("read invitation delivery state: %w", err))
 		return e, false
 	}
 	e.Status = "pending"
@@ -241,7 +252,7 @@ func (h membershipHandler) issueMemberSetup(w http.ResponseWriter, r *http.Reque
 	_, err = tx.ExecContext(ctx, "UPDATE member_account_invitations SET token_hash=?,expires_at=?,attempted_at=?,delivered=0,token_issuer_id=? WHERE user_id=?",
 		inviteDigest(e.token), now.Add(time.Hour).Unix(), now.Unix(), actor.ID, e.UserID)
 	if err != nil {
-		writeAccessError(w, r, err)
+		writeAccessError(w, r, fmt.Errorf("save account invitation digest: %w", err))
 		return e, false
 	}
 	e.changed = true

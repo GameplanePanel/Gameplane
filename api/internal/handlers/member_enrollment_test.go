@@ -323,9 +323,29 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRefused()
+	actor = admin
+	body["subject"] = "pending-player"
+	body["newAccount"] = newMemberAccount{Role: assignedServersOnly}
+	preview()
+	waiting := confirm(200)
+	if waiting.Status != "pending" || waiting.SetupURL != "" || waiting.UserID == 0 {
+		t.Fatal("disabled local setup must leave a manual invitation pending")
+	}
+	count("SELECT COUNT(*) FROM member_account_invitations WHERE user_id=? AND token_hash IS NULL AND expires_at=0", waiting.UserID, 1)
+	pendingPath := path + "/" + strconv.FormatInt(waiting.UserID, 10) + "/invitation"
+	call(r, pendingPath, target.UID, nil, http.StatusForbidden)
+	body["subject"] = "disabled-email"
+	body["newAccount"] = newMemberAccount{Role: assignedServersOnly, Email: "disabled@example.test"}
+	call(r, path+"/preview", target.UID, body, http.StatusForbidden)
 	if _, err := store.DB.ExecContext(ctx, "DELETE FROM config WHERE key='auth'"); err != nil {
 		t.Fatal(err)
 	}
+	var issued memberEnrollment
+	if err := json.Unmarshal(call(r, pendingPath, target.UID, nil, 200), &issued); err != nil || issued.Status != "manual" || issued.UserID != waiting.UserID {
+		t.Fatalf("failed to issue after enabling local sign-in: %v", err)
+	}
+	accept(strings.TrimPrefix(issued.SetupURL, link), http.StatusNoContent)
+	actor = lead
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
 		VALUES (?,'reg','ns','second-uid','local',?,'second','[{"action":"server.view"}]')`, emailID, ns); err != nil {
 		t.Fatal(err)
