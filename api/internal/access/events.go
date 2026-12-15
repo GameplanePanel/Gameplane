@@ -9,11 +9,47 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+// EventServer finds a live server whose events the actor may receive. During
+// revalidation try the last match first to avoid listing the whole namespace
+// on every tick. Its name is only a hint, never an authorization decision.
+func (rt Runtime) EventServer(ctx context.Context, actor int64, id scope.WorkloadIdentity, previous string) string {
+	if !id.Verified() || id.Namespace == "*" || rt.Store == nil || rt.Registry == nil {
+		return ""
+	}
+	if previous != "" {
+		server, err := rt.Resolve(ctx, id.Cluster, id.Namespace, previous)
+		if err == nil && server.Target.RegistrationUID == id.RegistrationUID && server.Target.NamespaceUID == id.NamespaceUID {
+			if snap, err := Load(ctx, rt.Store, actor, server.Target); err == nil && snap.canViewEvent(ctx, server) {
+				return previous
+			}
+		}
+	}
+	return rt.findVisibleServer(ctx, actor, id.Cluster, id.Namespace, Snapshot.canViewEvent)
+}
+
+func (s Snapshot) canViewEvent(ctx context.Context, server Server) bool {
+	// An inventory grant can supply the HTTP prerequisite for a separate
+	// recovery event grant. It never grants SSE status updates by itself.
+	if !s.canViewServer(ctx, server) {
+		return false
+	}
+	op := sa.Operation{Transport: "SSE", Name: "GET /events"}
+	if s.Decide(Request{Action: "server.view", Operation: op}, server.Gates(ctx)).Status == Permitted {
+		return true
+	}
+	for _, action := range []string{"backups.view", "restores.view", "schedules.view"} {
+		if RecoveryDecision(ctx, Binding{Snapshot: s, Server: server}, action, op, nil, true).Status == Permitted {
+			return true
+		}
+	}
+	return false
+}
+
 // CanViewDeletedEvent checks current policy even when the first frame for a
 // UID is its deletion. Only an object from the authenticated Kubernetes watch
 // may supply the deleted server's owner and template or a recovery parent.
 func (rt Runtime) CanViewDeletedEvent(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, actor int64, kind string, obj *unstructured.Unstructured, op sa.Operation) bool {
-	if !id.Verified() || id.Namespace == "*" || obj == nil || obj.GetNamespace() != id.Namespace || obj.GetName() == "" || obj.GetUID() == "" {
+	if !id.Verified() || id.Namespace == "*" || rt.Registry == nil || rt.Store == nil || k == nil || obj == nil || obj.GetNamespace() != id.Namespace || obj.GetName() == "" || obj.GetUID() == "" {
 		return false
 	}
 	if current, ok := rt.Registry.Get(id.Cluster); !ok || current != k {
