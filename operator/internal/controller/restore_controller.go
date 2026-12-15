@@ -158,6 +158,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			mode = "all-data-v2"
 		}
 		rs.Annotations[restoreFormatAnnotation] = mode
+		if uid, pinned := src.Annotations[accessDestinationUID]; pinned && src.Spec.Strategy != "volume-snapshot" {
+			rs.Annotations[sourceDestinationUID] = uid
+		}
 		if err := r.Update(ctx, &rs); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -241,6 +244,27 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if !gs.DeletionTimestamp.IsZero() {
 		return r.fail(ctx, &rs, "target server is being deleted")
 	}
+	if _, pinned := src.Annotations[accessDestinationUID]; pinned && rs.Status.Phase == gameplanev1alpha1.RestorePhaseSuspending {
+		ok, err := readApprovedDestination(ctx, r.apiReader(), rs.Namespace, src.Spec.RepoRef, src.Annotations)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !ok {
+			return r.fail(ctx, &rs, "source backup repository is no longer approved")
+		}
+	}
+	// A panel restore cannot write the target's pre-restore files to the
+	// source repository. Refuse a lost approval before claiming the target.
+	var point recoveryPointSource
+	if rs.Status.Phase == gameplanev1alpha1.RestorePhaseSuspending && r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
+		point, err = r.resticRecoveryPointSource(ctx, &rs, &src, &gs)
+		if err != nil {
+			if errors.Is(err, errRefNotOwned) {
+				return r.fail(ctx, &rs, err.Error())
+			}
+			return ctrl.Result{}, err
+		}
+	}
 	if changed, err := r.preflightRecovery(ctx, &rs, &src, &gs); err != nil {
 		return r.fail(ctx, &rs, err.Error())
 	} else if changed {
@@ -294,7 +318,7 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		// stopped check below because its own Job mounts the volume read-only
 		// until it finishes, and a Restore already Running never gets here.
 		if r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
-			proceed, res, err := r.reconcileRecoveryPoint(ctx, &rs, &gs, &tmpl, resticRecoveryPointSource(&rs, &src))
+			proceed, res, err := r.reconcileRecoveryPoint(ctx, &rs, &gs, &tmpl, point)
 			if err != nil || !proceed {
 				return res, err
 			}
@@ -361,7 +385,10 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		job.Spec.Template.Spec = r.buildRestorePodSpec(&rs, &src, &tmpl, appliedFSGroup)
 		runAs.apply(&job.Spec.Template.Spec)
-		if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, src.Spec.RepoRef.Name, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+		if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, src.Spec.RepoRef.Name, src.Annotations, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+			if errors.Is(err, errRefNotOwned) || apierrors.IsNotFound(err) {
+				return r.fail(ctx, &rs, "source backup repository is no longer approved")
+			}
 			return ctrl.Result{}, err
 		}
 		policy := r.GameWorkloadPolicy

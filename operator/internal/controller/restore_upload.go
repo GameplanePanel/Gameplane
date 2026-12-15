@@ -622,6 +622,9 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 		if r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
 			want, err := r.uploadRecoveryPointSource(ctx, rs.Namespace, gs, target.volumes)
 			if err != nil {
+				if errors.Is(err, errRefNotOwned) {
+					return r.failUpload(ctx, rs, err.Error())
+				}
 				return ctrl.Result{}, err
 			}
 			proceed, res, err := r.reconcileRecoveryPoint(ctx, rs, gs, target.tmpl, want)

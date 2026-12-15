@@ -226,6 +226,13 @@ func TestExportBackupProblem(t *testing.T) {
 		{"uid mismatch", func(_ *gameplanev1alpha1.Backup, e *gameplanev1alpha1.BackupExport) {
 			e.Spec.BackupUID = "other"
 		}, "backup was replaced"},
+		{"deleting", func(b *gameplanev1alpha1.Backup, _ *gameplanev1alpha1.BackupExport) {
+			now := metav1.Now()
+			b.DeletionTimestamp = &now
+		}, "backup is no longer available"},
+		{"aborted", func(b *gameplanev1alpha1.Backup, _ *gameplanev1alpha1.BackupExport) {
+			b.Annotations = map[string]string{backupCopyAbortAnnotation: "cancelled"}
+		}, "backup is no longer available"},
 		{"still running", func(b *gameplanev1alpha1.Backup, _ *gameplanev1alpha1.BackupExport) {
 			b.Status.Phase = gameplanev1alpha1.BackupPhaseRunning
 		}, "backup has not finished"},
@@ -248,6 +255,24 @@ func TestExportBackupProblem(t *testing.T) {
 				t.Errorf("problem = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestExportRechecksDestinationWithLiveReader(t *testing.T) {
+	b := exportTestBackup()
+	b.Annotations = map[string]string{accessDestinationUID: "approved"}
+	original := pointRepository("repo", "approved")
+	original.Namespace = b.Namespace
+	cl := exportTestClient(t, b, original)
+	replacement := original.DeepCopy()
+	replacement.UID = "other"
+	r := BackupExportReconciler{Client: cl, APIReader: exportTestClient(t, b.DeepCopy(), replacement)}
+	if backup, reason, err := r.validateExport(t.Context(), exportTestExport(nil)); err != nil || backup != nil || reason == "" {
+		t.Fatalf("export accepted a replacement: %v, %q, %v", backup, reason, err)
+	}
+	r.APIReader = cl
+	if backup, reason, err := r.validateExport(t.Context(), exportTestExport(nil)); err != nil || backup == nil || reason != "" {
+		t.Fatalf("current repository rejected: %q, %v", reason, err)
 	}
 }
 

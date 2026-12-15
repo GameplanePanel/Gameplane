@@ -457,6 +457,7 @@ func TestFinalizeSnapshot_JobOutcomes(t *testing.T) {
 func TestFinalizeSnapshot_AbandonsWhenRepoSecretUnusable(t *testing.T) {
 	noPassword := forgetRepoSecret()
 	delete(noPassword.Data, "password")
+	replacement := pointRepository("repo", "different-uid")
 
 	tests := []struct {
 		name   string
@@ -464,10 +465,15 @@ func TestFinalizeSnapshot_AbandonsWhenRepoSecretUnusable(t *testing.T) {
 	}{
 		{"secret missing", nil},
 		{"secret without password", noPassword},
+		{"same name, new destination", replacement},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			objs := []client.Object{forgetBackup()}
+			backup := forgetBackup()
+			if tc.secret == replacement {
+				backup.Annotations = map[string]string{accessDestinationUID: "reviewed-uid"}
+			}
+			objs := []client.Object{backup}
 			if tc.secret != nil {
 				objs = append(objs, tc.secret)
 			}

@@ -234,6 +234,9 @@ func (r *BackupExportReconciler) validateExport(
 	if err != nil {
 		return nil, "", fmt.Errorf("get repository secret %s/%s: %w", export.Namespace, repoName, err)
 	}
+	if !approvedDestination(backup.Annotations, &repo) {
+		return nil, "the approved repository was replaced or is being removed", nil
+	}
 	if missing := missingRepoSecretKeys(&repo); len(missing) > 0 {
 		return nil, fmt.Sprintf("repository secret %s is missing keys: %s", repoName, strings.Join(missing, ", ")), nil
 	}
@@ -275,8 +278,10 @@ func (r *BackupExportReconciler) withServerTemplate(
 // can. It does not read the cluster.
 func exportBackupProblem(export *gameplanev1alpha1.BackupExport, backup *gameplanev1alpha1.Backup) string {
 	switch {
-	case string(backup.UID) != export.Spec.BackupUID:
+	case backup.UID == "" || string(backup.UID) != export.Spec.BackupUID:
 		return "backup was replaced"
+	case backup.DeletionTimestamp != nil || backup.Annotations[backupCopyAbortAnnotation] != "" || backup.Annotations[backupSnapshotAbortAnnotation] == "true":
+		return "backup is no longer available"
 	case backup.Status.Phase != gameplanev1alpha1.BackupPhaseSucceeded:
 		return "backup has not finished"
 	case backup.Spec.Strategy == "volume-snapshot":
@@ -301,7 +306,7 @@ func (r *BackupExportReconciler) ensureExportWorker(
 		return err
 	}
 	pod := r.buildExportPod(export, backup, ttl, manifest)
-	if err := applyRepoAccess(ctx, r.apiReader(), export.Namespace, backup.Spec.RepoRef.Name, &pod.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+	if err := applyRepoAccess(ctx, r.apiReader(), export.Namespace, backup.Spec.RepoRef.Name, backup.Annotations, &pod.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 		return err
 	}
 	return r.ensureOwned(ctx, export, pod)

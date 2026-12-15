@@ -62,6 +62,15 @@ func verifyRestoreSource(ctx context.Context, reader client.Reader, rs *gp.Resto
 	if !matchesAccessPin(rs.Annotations, accessBackupUID, src) {
 		return "authorized source backup was replaced", nil
 	}
+	if _, pinned := src.Annotations[accessDestinationUID]; pinned && src.Spec.Strategy != "volume-snapshot" {
+		ok, err := readApprovedDestination(ctx, reader, rs.Namespace, src.Spec.RepoRef, src.Annotations)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "source backup repository is no longer approved", nil
+		}
+	}
 	uid, provided := rs.Annotations[accessSourceServerUID]
 	if !provided {
 		return "", nil

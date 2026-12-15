@@ -197,11 +197,14 @@ func (r *BackupReconciler) finalizeSnapshot(ctx context.Context, b *gameplanev1a
 
 	secretName := b.Spec.RepoRef.Name
 	var repoSecret corev1.Secret
-	if err := r.Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: secretName}, &repoSecret); err != nil {
+	if err := r.backupAPIReader().Get(ctx, types.NamespacedName{Namespace: b.Namespace, Name: secretName}, &repoSecret); err != nil {
 		if apierrors.IsNotFound(err) {
 			return r.abandonSnapshotForget(ctx, b, fmt.Sprintf("repo Secret %q not found", secretName))
 		}
 		return ctrl.Result{}, fmt.Errorf("get repo secret %s for snapshot forget: %w", secretName, err)
+	}
+	if !approvedDestination(b.Annotations, &repoSecret) {
+		return r.abandonSnapshotForget(ctx, b, "the approved repository was replaced or is being removed")
 	}
 	if missing := missingRepoSecretKeys(&repoSecret); len(missing) > 0 {
 		return r.abandonSnapshotForget(ctx, b, fmt.Sprintf("repo Secret %q is missing required key(s): %s",
@@ -232,7 +235,7 @@ func (r *BackupReconciler) runForgetJob(ctx context.Context, b *gameplanev1alpha
 				forgetBackupLabel:     backupJobName(b.Name),
 			}
 			job.Spec.Template.Spec = r.buildForgetPodSpec(b)
-			if err := applyRepoAccess(ctx, r.backupAPIReader(), b.Namespace, b.Spec.RepoRef.Name, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+			if err := applyRepoAccess(ctx, r.backupAPIReader(), b.Namespace, b.Spec.RepoRef.Name, b.Annotations, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 				return err
 			}
 		}
