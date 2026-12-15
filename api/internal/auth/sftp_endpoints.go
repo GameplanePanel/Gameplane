@@ -44,30 +44,41 @@ func (s *SessionStore) GetSFTPClusterEndpoint(ctx context.Context, cluster strin
 
 // SetSFTPClusterEndpoint stores the endpoint of ep.Cluster, replacing any earlier one, in one transaction.
 func (s *SessionStore) SetSFTPClusterEndpoint(ctx context.Context, ep SFTPClusterEndpoint) (SFTPClusterEndpoint, error) {
+	// Resolve the live registration outside the writer lock. Only replace the
+	// generation observed before that lookup, or another write for the same
+	// live UID. A slow lookup must not overwrite a newer registration.
+	var previous sql.NullString
+	err := s.db.DB.QueryRowContext(ctx, "SELECT registration_uid FROM sftp_cluster_endpoints WHERE cluster=?", ep.Cluster).Scan(&previous)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return SFTPClusterEndpoint{}, fmt.Errorf("read previous SFTP endpoint generation: %w", err)
+	}
 	uid, err := s.sftpGeneration(ctx, ep.Cluster)
 	if err != nil {
 		return SFTPClusterEndpoint{}, err
 	}
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return SFTPClusterEndpoint{}, fmt.Errorf("set sftp cluster endpoint: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.authorizeSFTPManagement(ctx, tx, ep.Cluster, uid, "sftp:endpoint:read", "sftp:endpoint:edit"); err != nil {
+		return SFTPClusterEndpoint{}, fmt.Errorf("authorize SFTP endpoint change: %w", err)
+	}
 	now := time.Now().UTC().Truncate(time.Second)
 	res, err := tx.ExecContext(ctx,
-		`UPDATE sftp_cluster_endpoints SET registration_uid=?,address = ?, host_key_fingerprint = ?, updated_at = ? WHERE cluster = ?`,
-		uid, ep.Address, ep.HostKeyFingerprint, now.Format(time.RFC3339), ep.Cluster)
+		`INSERT INTO sftp_cluster_endpoints(cluster,address,host_key_fingerprint,updated_at,registration_uid)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (cluster) DO UPDATE SET address=excluded.address, host_key_fingerprint=excluded.host_key_fingerprint,
+			updated_at=excluded.updated_at, registration_uid=excluded.registration_uid
+		WHERE sftp_cluster_endpoints.registration_uid=excluded.registration_uid OR sftp_cluster_endpoints.registration_uid=?`,
+		ep.Cluster, ep.Address, ep.HostKeyFingerprint, now.Format(time.RFC3339), uid, previous)
 	if err != nil {
 		return SFTPClusterEndpoint{}, fmt.Errorf("set sftp cluster endpoint: update: %w", err)
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return SFTPClusterEndpoint{}, fmt.Errorf("set sftp cluster endpoint: rows: %w", err)
-	} else if n == 0 {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sftp_cluster_endpoints(cluster, address, host_key_fingerprint, updated_at,registration_uid) VALUES (?, ?, ?, ?, ?)`,
-			ep.Cluster, ep.Address, ep.HostKeyFingerprint, now.Format(time.RFC3339), uid); err != nil {
-			return SFTPClusterEndpoint{}, fmt.Errorf("set sftp cluster endpoint: insert: %w", err)
-		}
+	} else if n != 1 {
+		return SFTPClusterEndpoint{}, ErrCredentialSessionChanged
 	}
 	if err := tx.Commit(); err != nil {
 		return SFTPClusterEndpoint{}, fmt.Errorf("set sftp cluster endpoint: commit: %w", err)

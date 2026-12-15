@@ -430,6 +430,9 @@ func (s *SessionStore) insertServiceToken(ctx context.Context, cluster, digest, 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := s.authorizeSFTPManagement(ctx, tx, cluster, uid, "sftp:tokens:read", "sftp:tokens:issue"); err != nil {
+		return SFTPServiceToken{}, fmt.Errorf("authorize SFTP service token issuance: %w", err)
+	}
 	if seeded {
 		if err := revokeSeededServiceTokensTx(ctx, tx, cluster, digest); err != nil {
 			return SFTPServiceToken{}, fmt.Errorf("insert sftp service token: %w", err)
@@ -522,6 +525,9 @@ func (s *SessionStore) RevokeSFTPServiceToken(ctx context.Context, cluster strin
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := s.authorizeSFTPManagement(ctx, tx, cluster, uid, "sftp:tokens:read", "sftp:tokens:revoke"); err != nil {
+		return fmt.Errorf("authorize SFTP service token revocation: %w", err)
+	}
 	exists, err := sftpExists(ctx, tx, `SELECT 1 FROM sftp_service_tokens WHERE id=? AND cluster=? AND registration_uid=?`, id, cluster, uid)
 	if err != nil {
 		return fmt.Errorf("check sftp service token registration: %w", err)
@@ -681,8 +687,11 @@ func (s *SessionStore) LookupSFTPSession(ctx context.Context, digest string) (*U
 		digest,
 	).Scan(&sess.ID, &sess.UserID, &sess.Cluster, &sess.Credential, &sess.SessionEpoch, &expires,
 		&u.Username, &u.DisplayName, &u.Email, &u.Role, &uid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, SFTPSession{}, sql.ErrNoRows
+	}
 	if err != nil {
-		return nil, SFTPSession{}, err
+		return nil, SFTPSession{}, fmt.Errorf("look up SFTP session: %w", err)
 	}
 	if !s.validSFTPGeneration(ctx, sess.Cluster, uid) {
 		return nil, SFTPSession{}, sql.ErrNoRows
@@ -694,7 +703,7 @@ func (s *SessionStore) LookupSFTPSession(ctx context.Context, digest string) (*U
 		return nil, SFTPSession{}, errSessionInvalid
 	}
 	sess.ExpiresAt = exp
-	if time.Now().After(exp) {
+	if !time.Now().Before(exp) {
 		return nil, SFTPSession{}, errSessionExpired
 	}
 	perms, err := s.LoadPerms(ctx, u.ID)

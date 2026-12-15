@@ -228,7 +228,7 @@ type sftpClusterHandler struct {
 }
 
 // mountSFTPClusterRoutes registers the SFTP routes under /clusters (called from MountClustersWithSFTP,
-// because chi panics when /clusters is routed twice). Every route needs cluster:manage (rbac.go).
+// because chi panics when /clusters is routed twice). Each service duty is checked on its registration.
 func mountSFTPClusterRoutes(r chi.Router, d sftpClusterDeps) {
 	h := &sftpClusterHandler{d: d}
 	r.Get("/{name}/sftp", h.get)
@@ -358,6 +358,10 @@ func (h *sftpClusterHandler) putEndpoint(w http.ResponseWriter, req *http.Reques
 	ep, err := h.d.sessions.SetSFTPClusterEndpoint(req.Context(), auth.SFTPClusterEndpoint{
 		Cluster: name, Address: address, HostKeyFingerprint: fp,
 	})
+	if errors.Is(err, auth.ErrCredentialSessionChanged) {
+		accountDenied(w, req)
+		return
+	}
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -373,6 +377,10 @@ func (h *sftpClusterHandler) createToken(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	tok, raw, err := h.d.sessions.CreateSFTPServiceToken(req.Context(), name)
+	if errors.Is(err, auth.ErrCredentialSessionChanged) {
+		accountDenied(w, req)
+		return
+	}
 	if errors.Is(err, auth.ErrSFTPServiceTokenLimit) {
 		httperr.WriteMessage(w, req, messages.New("server.sftp.token_limit_reached", nil))
 		return
@@ -395,6 +403,10 @@ func (h *sftpClusterHandler) revokeToken(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	err := h.d.sessions.RevokeSFTPServiceToken(req.Context(), name, id)
+	if errors.Is(err, auth.ErrCredentialSessionChanged) {
+		accountDenied(w, req)
+		return
+	}
 	if errors.Is(err, auth.ErrSFTPNotFound) {
 		httperr.WriteMessage(w, req, messages.New("server.sftp.token_not_found", nil))
 		return

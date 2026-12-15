@@ -58,8 +58,8 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				next.ServeHTTP(w, r)
 				return
 			}
-			if cluster, read, required := sftpManagementRoute(r.Method, r.URL.Path); cluster != "" {
-				dispatchSFTPManagement(w, r, next, rt, u, cluster, read, required)
+			if cluster, required := sftpManagementRoute(r.Method, r.URL.Path); cluster != "" {
+				dispatchSFTPManagement(w, r, next, rt, u, cluster, required)
 				return
 			}
 			if key, registration := registrationRoute(r.Method, r.URL.Path); key != "" {

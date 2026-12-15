@@ -45,7 +45,7 @@ func registrationTargetOptions(ctx context.Context, q db.Reader, clusters scope.
 		return nil, err
 	}
 	reg, ok := clusters.(*kube.Registry)
-	if !ok {
+	if !ok || reg == nil {
 		return nil, errors.New("registration authority unavailable")
 	}
 	local := reg.DefaultID()
@@ -69,9 +69,15 @@ func registrationTargetOptions(ctx context.Context, q db.Reader, clusters scope.
 	if err != nil {
 		return nil, err
 	}
+	if registrations == nil {
+		return nil, errors.New("registration inventory unavailable")
+	}
 	for _, v := range registrations.Items {
+		if v.GetNamespace() != "" || v.GetName() == "" || v.GetName() == local || v.GetName() == "*" {
+			continue
+		}
 		uid := string(v.GetUID())
-		if uid != "" && v.GetDeletionTimestamp() == nil && p.Allows(key, uid) {
+		if uid != "" && uid != rbac.RegistrationCollection && v.GetDeletionTimestamp() == nil && p.Allows(key, uid) {
 			out = append(out, fleetTargetOption{ID: uid, Name: v.GetName()})
 		}
 	}

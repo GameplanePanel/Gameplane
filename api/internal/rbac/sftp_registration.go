@@ -2,14 +2,13 @@ package rbac
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 type sftpDutyKey struct{}
@@ -23,95 +22,61 @@ func SFTPRequestDuty(ctx context.Context, cluster, key string) bool {
 	if bound, ok := ctx.Value(sftpDutyKey{}).(sftpRegistrationDuties); ok {
 		return bound.cluster == cluster && bound.keys[key]
 	}
+	if access.RuntimeFrom(ctx) != nil {
+		return false
+	}
 	return SFTPClusterDuty(auth.UserFromContext(ctx), cluster, key)
 }
 
-func sftpManagementRoute(method, path string) (cluster string, anyRead bool, required []string) {
+func sftpManagementRoute(method, path string) (cluster string, required []string) {
 	p := strings.Split(strings.Trim(path, "/"), "/")
 	if len(p) < 3 || p[0] != "clusters" || p[1] == "" {
 		return
 	}
 	switch {
 	case len(p) == 3 && p[2] == "sftp" && method == "GET":
-		return p[1], true, nil
+		return p[1], nil
 	case len(p) == 3 && p[2] == "sftp" && method == "PUT":
-		return p[1], false, []string{"sftp:endpoint:read", "sftp:endpoint:edit"}
+		return p[1], []string{"sftp:endpoint:read", "sftp:endpoint:edit"}
 	case len(p) == 3 && p[2] == "sftp-token" && method == "POST":
-		return p[1], false, []string{"sftp:tokens:read", "sftp:tokens:issue"}
+		return p[1], []string{"sftp:tokens:read", "sftp:tokens:issue"}
 	case len(p) == 4 && p[2] == "sftp-token" && p[3] != "" && method == "DELETE":
-		return p[1], false, []string{"sftp:tokens:read", "sftp:tokens:revoke"}
+		return p[1], []string{"sftp:tokens:read", "sftp:tokens:revoke"}
 	}
 	return
 }
 
-// ClusterSFTPPolicy holds the caller's current service-management duties.
-// Workload bindings retain their registration identities for per-row checks.
-type ClusterSFTPPolicy struct {
-	broad    bool
-	primary  map[string]bool
-	workload []auth.WorkloadGrants
-}
-
-// ReadClusterSFTPPolicy loads the authority used by registration discovery and
-// by each endpoint or credential-management request.
-func ReadClusterSFTPPolicy(ctx context.Context, rt *access.Runtime, u *auth.User) (ClusterSFTPPolicy, error) {
-	p := ClusterSFTPPolicy{primary: map[string]bool{}}
+// ReadClusterSFTPPolicy loads the current browser authority once for all
+// registration rows. Check the exact registration UID on each row.
+func ReadClusterSFTPPolicy(ctx context.Context, rt *access.Runtime, u *auth.User) (auth.ClusterSFTPPolicy, error) {
+	var empty auth.ClusterSFTPPolicy
 	if u == nil || rt == nil || rt.Store == nil {
-		return p, nil
+		return empty, nil
 	}
-	rows, err := rt.Store.DB.QueryContext(ctx, `SELECT u.role,p.permission,r.builtin FROM users u JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*' JOIN roles r ON r.name=u.role JOIN role_permissions p ON p.role_name=r.name WHERE u.id=? AND u.suspended=0`, u.ID)
+	opts := &sql.TxOptions{ReadOnly: true}
+	if rt.Store.Driver == "postgres" {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	tx, err := rt.Store.DB.BeginTx(ctx, opts)
 	if err != nil {
-		return p, fmt.Errorf("read SFTP registration policy: %w", err)
+		return empty, fmt.Errorf("begin SFTP registration policy: %w", err)
 	}
-	for rows.Next() {
-		var role, key string
-		var builtin int
-		if err = rows.Scan(&role, &key, &builtin); err != nil {
-			break
-		}
-		if key == "cluster:manage" || (role == "admin" && builtin != 0 && key == "*") {
-			p.broad = true
-		}
-		if strings.HasPrefix(key, "sftp:") {
-			p.primary[key] = true
-		}
-	}
-	if err == nil {
-		err = rows.Err()
-	}
-	_ = rows.Close()
+	defer func() { _ = tx.Rollback() }()
+	p, err := auth.ReadClusterSFTPPolicy(ctx, tx, u.ID)
 	if err != nil {
-		return p, fmt.Errorf("read SFTP registration duties: %w", err)
+		return empty, err
 	}
-	p.workload, err = auth.ReadWorkloadGrants(ctx, rt.Store.DB, u.ID)
-	if err != nil {
-		return p, fmt.Errorf("read SFTP workload grants: %w", err)
+	if err := tx.Commit(); err != nil {
+		return empty, fmt.Errorf("finish SFTP registration policy: %w", err)
 	}
 	return p, nil
 }
 
-func (p ClusterSFTPPolicy) allows(cluster, uid, key string) bool {
-	if cluster == "" || uid == "" {
-		return false
+func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Handler, rt *access.Runtime, u *auth.User, cluster string, required []string) {
+	if rt == nil || rt.Store == nil || rt.Registry == nil {
+		http.Error(w, "SFTP authority unavailable", http.StatusServiceUnavailable)
+		return
 	}
-	if p.broad || cluster == scope.DefaultCluster && p.primary[key] {
-		return true
-	}
-	target := scope.WorkloadIdentity{Cluster: cluster, Namespace: "*", RegistrationUID: uid}
-	for _, g := range p.workload {
-		if g.Scope.Covers(target) && slices.Contains(g.Permissions, key) {
-			return true
-		}
-	}
-	return false
-}
-
-// CanRead reports whether the verified registration exposes either SFTP section.
-func (p ClusterSFTPPolicy) CanRead(cluster, uid string) bool {
-	return p.allows(cluster, uid, "sftp:endpoint:read") || p.allows(cluster, uid, "sftp:tokens:read")
-}
-
-func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Handler, rt *access.Runtime, u *auth.User, cluster string, anyRead bool, required []string) {
 	uid, err := rt.Registry.RegistrationUID(r.Context(), cluster)
 	if err != nil {
 		http.NotFound(w, r)
@@ -122,13 +87,13 @@ func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Ha
 		http.Error(w, "SFTP authority unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	if !policy.CanRead(cluster, uid) {
+		http.NotFound(w, r)
+		return
+	}
 	keys := map[string]bool{}
 	for _, key := range []string{"sftp:endpoint:read", "sftp:endpoint:edit", "sftp:tokens:read", "sftp:tokens:issue", "sftp:tokens:revoke"} {
-		keys[key] = policy.allows(cluster, uid, key)
-	}
-	if anyRead && !policy.CanRead(cluster, uid) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
+		keys[key] = policy.Allows(cluster, uid, key)
 	}
 	for _, d := range required {
 		if !keys[d] {

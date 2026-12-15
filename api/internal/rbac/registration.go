@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
@@ -23,18 +24,23 @@ func RegistrationSelectionKey(key string) bool {
 
 // RegistrationPolicy contains the current logical primary assignment only.
 type RegistrationPolicy struct {
-	admin, broad bool
-	selections   map[string]map[string]bool
+	admin, broad, readOnly bool
+	selections             map[string]map[string]bool
 }
 
 // ReadRegistrationPolicy loads redacted registration and mutation selectors from one database view.
 func ReadRegistrationPolicy(ctx context.Context, q db.Reader, id int64) (RegistrationPolicy, error) {
 	p := RegistrationPolicy{selections: map[string]map[string]bool{}}
+	if _, sftp := auth.SFTPCallerFromContext(ctx); sftp {
+		return p, nil
+	}
+	_, p.readOnly = auth.MCPTokenFromContext(ctx)
 	rows, err := q.QueryContext(ctx, `SELECT u.role,r.builtin,p.permission,COALESCE(t.target_uid,'') FROM users u
  JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*'
  JOIN roles r ON r.name=u.role JOIN role_permissions p ON p.role_name=r.name
  LEFT JOIN workload_permission_targets t ON t.role_name=r.name AND t.permission=p.permission
- WHERE u.id=? AND u.suspended=0 AND (p.permission='*' OR p.permission LIKE 'cluster:%')`, id)
+ WHERE u.id=? AND u.suspended=0 AND NOT EXISTS (SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)
+ AND (p.permission='*' OR p.permission LIKE 'cluster:%')`, id)
 	if err != nil {
 		return p, fmt.Errorf("read registration policy: %w", err)
 	}
@@ -45,7 +51,7 @@ func ReadRegistrationPolicy(ctx context.Context, q db.Reader, id int64) (Registr
 		if err := rows.Scan(&role, &builtin, &key, &uid); err != nil {
 			return p, fmt.Errorf("scan registration policy selection: %w", err)
 		}
-		if key == "*" && role == "admin" && builtin != 0 {
+		if key == "*" && role == "admin" && builtin == 1 {
 			p.admin = true
 		}
 		if key == "cluster:manage" {
@@ -65,7 +71,7 @@ func ReadRegistrationPolicy(ctx context.Context, q db.Reader, id int64) (Registr
 }
 
 func (p RegistrationPolicy) has(key, uid string) bool {
-	if !RegistrationSelectionKey(key) && key != "cluster:register" {
+	if uid == "" || p.readOnly && key != "cluster:registrations:read" || !RegistrationSelectionKey(key) && key != "cluster:register" {
 		return false
 	}
 	if p.admin || p.broad {
@@ -75,7 +81,7 @@ func (p RegistrationPolicy) has(key, uid string) bool {
 	if key == "cluster:register" {
 		return selected != nil
 	}
-	return uid != "" && (selected[RegistrationCollection] || selected[uid])
+	return selected[RegistrationCollection] || selected[uid]
 }
 
 // Allows enforces a view of the same registration (or the entire collection on register).
