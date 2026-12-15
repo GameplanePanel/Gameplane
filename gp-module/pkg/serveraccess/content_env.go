@@ -8,7 +8,12 @@ const (
 	PackAlias ContentAlias = 1 << iota
 	IDAlias
 	appendAlias
+	credentialAlias
 )
+
+// Credential identifies every use of a variable that may carry a provider
+// credential, even if another provider uses the same name for ordinary data.
+func (a ContentAlias) Credential() bool { return a&credentialAlias != 0 }
 
 func contentObject(row map[string]any, key string) (map[string]any, bool) {
 	if row[key] == nil {
@@ -72,6 +77,9 @@ func addPackAliases(aliases map[string]ContentAlias, pack map[string]any) bool {
 		}
 		if name != "" {
 			aliases[name] |= PackAlias
+			if key == "apiKeyEnv" {
+				aliases[name] |= credentialAlias
+			}
 		}
 	}
 	env, ok := contentRows(pack, "env")
@@ -96,7 +104,7 @@ func addPackAliases(aliases map[string]ContentAlias, pack map[string]any) bool {
 func FilterCopiedContentEnv(env []any, aliases map[string]ContentAlias, hasPack, hasIDs bool) ([]any, bool) {
 	var covered ContentAlias
 	if hasPack {
-		covered |= PackAlias
+		covered |= PackAlias | credentialAlias
 	}
 	if hasIDs {
 		covered |= IDAlias

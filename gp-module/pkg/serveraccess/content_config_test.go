@@ -33,6 +33,21 @@ func TestContentConfigurationUsesEffectiveEnvironmentNames(t *testing.T) {
 	}
 }
 
+func TestContentConfigurationRejectsExplicitProviderCredentials(t *testing.T) {
+	spec := map[string]any{
+		"configSchema": []any{map[string]any{"name": "input", "envName": "TOKEN", "type": "string", "default": "fallback"}},
+		"capabilities": map[string]any{"mods": map[string]any{"registry": map[string]any{
+			"providers": []any{map[string]any{"modpacks": map[string]any{"refEnv": "PACK", "apiKeyEnv": "TOKEN"}}},
+		}}},
+	}
+	rules, ok := ModConfigurationAliases(spec)
+	rule := rules["input"]
+	if !ok || !rule.Credential() || rule.Control() != "protected" || rule.DisplayDefault("fallback") ||
+		rule.Allows("fallback") || rule.Allows("other") || !rule.Allows(nil) {
+		t.Fatal("provider credential was handled as ordinary configuration")
+	}
+}
+
 func TestContentConfigurationDoesNotExposePrivateDefaults(t *testing.T) {
 	const args = "Map?listen -Limit=80"
 	launch := ContentConfigRule{Alias: IDAlias | appendAlias, fallback: args, appendMods: true}

@@ -28,6 +28,9 @@ func (r ContentConfigRule) Control() string {
 	}
 }
 
+// Credential marks a schema entry that can supply the provider's key.
+func (r ContentConfigRule) Credential() bool { return r.Alias.Credential() }
+
 // DisplayDefault distinguishes a value safe to display in a placement form
 // from an implicit default that may contain private registry references.
 func (r ContentConfigRule) DisplayDefault(value any) bool {
@@ -43,7 +46,7 @@ func (r ContentConfigRule) Allows(value any) bool {
 		return true
 	}
 	s, ok := value.(string)
-	return ok && (s == "" || s == r.fallback || r.appendMods && plainLaunchArguments(s))
+	return ok && (s == "" || !r.Credential() && (s == r.fallback || r.appendMods && plainLaunchArguments(s)))
 }
 
 // Plain arguments cannot use quoting, escaping, environment expansion,

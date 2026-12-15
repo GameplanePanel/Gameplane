@@ -21,7 +21,7 @@ func TestModEnvironmentAliasesAndCopy(t *testing.T) {
 			}},
 		}},
 	})
-	want := map[string]ContentAlias{"IDS": IDAlias, "PACK": PackAlias, "VER": PackAlias, "KEY": PackAlias,
+	want := map[string]ContentAlias{"IDS": IDAlias, "PACK": PackAlias, "VER": PackAlias, "KEY": PackAlias | credentialAlias,
 		"MODE": PackAlias, "SHARED": PackAlias, "PACK_B": PackAlias}
 	if !ok || !reflect.DeepEqual(aliases, want) {
 		t.Fatalf("aliases %v valid %v", aliases, ok)
@@ -31,12 +31,15 @@ func TestModEnvironmentAliasesAndCopy(t *testing.T) {
 		env := []any{map[string]any{"name": name, "value": "legacy"}, ordinary, map[string]any{"name": name, "valueFrom": map[string]any{}}}
 		for _, choices := range []struct{ pack, ids bool }{{}, {true, false}, {false, true}, {true, true}} {
 			got, ok := FilterCopiedContentEnv(env, aliases, choices.pack, choices.ids)
-			want := effect == PackAlias && choices.pack || effect == IDAlias && choices.ids
+			want := effect&^credentialAlias == PackAlias && choices.pack || effect == IDAlias && choices.ids
 			if ok != want || ok && !reflect.DeepEqual(got, []any{ordinary}) || !ok && got != nil {
 				t.Fatalf("%q %+v got %v, %v", name, choices, got, ok)
 			}
 			if env[0].(map[string]any)["name"] != name {
 				t.Fatal("filtered the source in place")
+			}
+			if effect.Credential() != (name == "KEY") {
+				t.Fatalf("incorrect credential classification for %q", name)
 			}
 		}
 	}
