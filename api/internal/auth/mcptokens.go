@@ -311,12 +311,13 @@ func (s *SessionStore) lookupMCPToken(ctx context.Context, raw string) (*User, i
 		tokenID int64
 		expires string
 	)
+	u.mcpDigest = sessionDigest(raw)
 	err := s.db.DB.QueryRowContext(ctx, `
-		SELECT t.id, u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, t.expires_at
+		SELECT t.id, u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, t.expires_at, t.session_epoch
 		FROM mcp_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.digest = ? AND t.revoked_at IS NULL AND t.session_epoch = u.session_epoch AND `+activeAccountSQL,
-		sessionDigest(raw),
-	).Scan(&tokenID, &u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &expires)
+		u.mcpDigest,
+	).Scan(&tokenID, &u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &expires, &u.sessionEpoch)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -325,7 +326,7 @@ func (s *SessionStore) lookupMCPToken(ctx context.Context, raw string) (*User, i
 		slog.Warn("mcp token expires_at parse", "err", perr)
 		return nil, 0, errSessionInvalid
 	}
-	if time.Now().After(exp) {
+	if !time.Now().Before(exp) {
 		return nil, 0, errSessionExpired
 	}
 	perms, err := s.LoadPerms(ctx, u.ID)

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -40,6 +41,13 @@ func currentWorkloadActor(ctx context.Context, rt *access.Runtime, k *kube.Clien
 		return nil, fmt.Errorf("begin workload authorization: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	role, err := auth.WorkloadCredentialRole(ctx, tx)
+	if errors.Is(err, auth.ErrCredentialSessionChanged) {
+		return nil, errScopeDenied
+	}
+	if err != nil {
+		return nil, fmt.Errorf("check workload credential: %w", err)
+	}
 	whole := scope.WorkloadIdentity{Cluster: cl, Namespace: "*", RegistrationUID: target.RegistrationUID}
 	verified := map[scope.WorkloadIdentity]bool{whole: true, target: true}
 	actor, err := currentScopeActor(ctx, tx, caller.ID, verified)
@@ -56,20 +64,53 @@ func currentWorkloadActor(ctx context.Context, rt *access.Runtime, k *kube.Clien
 	if err != nil || live != target || !ok || current != k {
 		return nil, errScopeChanged
 	}
-	if actor.user.IsPrimaryAdmin() {
+	_, mcp := auth.MCPTokenFromContext(ctx)
+	if !mcp && caller.IsPrimaryAdmin() && actor.user.IsPrimaryAdmin() {
 		return caller, nil
 	}
 	auth.AddWorkloadPerms(actor.user.Perms, actor.grants, verified, rbac.WorkloadPermissionAllowed)
 	user := *caller
-	user.Perms = actor.user.Perms
-	for cluster, namespaces := range user.Perms {
-		for namespace, permissions := range namespaces {
-			for key := range permissions {
-				if !caller.Can(key, true, cluster, namespace) {
-					delete(permissions, key)
-				}
+	user.Role = role
+	if user.Role == "admin" {
+		user.Role = ""
+	}
+	// Either side can have a cluster-wide grant while the other side has a
+	// single namespace. Keep exactly their overlap on the requested workload.
+	user.Perms = map[string]map[string]map[string]struct{}{cl: {}}
+	for _, group := range rbac.Catalog {
+		for _, permission := range group.Permissions {
+			key := permission.Key
+			if !rbac.WorkloadPermissionAllowed(key, false) || mcp && !mcpWorkloadView(key) {
+				continue
 			}
+			if !caller.Can(key, true, cl, ns) || !actor.user.Can(key, true, cl, ns) {
+				continue
+			}
+			targetNS := ns
+			if caller.Can(key, true, cl, "*") && actor.user.Can(key, true, cl, "*") {
+				targetNS = "*"
+			} else if !rbac.WorkloadPermissionAllowed(key, true) {
+				continue
+			}
+			if user.Perms[cl][targetNS] == nil {
+				user.Perms[cl][targetNS] = map[string]struct{}{}
+			}
+			user.Perms[cl][targetNS][key] = struct{}{}
 		}
 	}
 	return &user, nil
+}
+
+// MCPTokenGuard checks the exact method and path. Retain only concrete
+// workload views used by its discovery and resource projections. An admin
+// wildcard, a management key or a download duty must never cross this boundary.
+func mcpWorkloadView(key string) bool {
+	switch key {
+	case "servers:read", "servers:inventory", "templates:read", "templates:use",
+		"destinations:read", "destinations:use", "backups:read", "schedules:read",
+		"cluster:read", "cluster:health:read", "cluster:nodes:read", "cluster:storage:read", "cluster:usage:read",
+		"modules:read", "modules:installed:read", "moduleSources:read", "captures:server:read":
+		return true
+	}
+	return false
 }

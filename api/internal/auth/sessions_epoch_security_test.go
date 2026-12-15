@@ -62,6 +62,8 @@ func TestStaleBrowserCannotIssueCredentials(t *testing.T) {
 	if err != nil || len(tokens) != 1 || tokens[0].RevokedAt != nil {
 		t.Fatalf("expected one live credential, got %+v, %v", tokens, err)
 	}
+	checkRefused(WithMCPToken(fresh, tokens[0].ID))
+	checkRefused(WithSFTPCaller(fresh, SFTPCaller{Cluster: "local", SessionID: 10}))
 	if err := sessions.DeleteForUser(ctx, 1); err != nil {
 		t.Fatal(err)
 	}

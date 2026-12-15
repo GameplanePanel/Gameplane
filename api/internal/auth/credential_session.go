@@ -17,35 +17,84 @@ const activeAccountSQL = `u.suspended=0 AND NOT EXISTS(SELECT 1 FROM member_acco
 // and the session that authorized it. A concurrent reset must never let an
 // old browser request issue a credential at the new epoch.
 func credentialEpoch(ctx context.Context, tx *sql.Tx, userID int64) (int64, error) {
-	var epoch int64
-	err := tx.QueryRowContext(ctx, "SELECT session_epoch FROM users u WHERE u.id=? AND "+activeAccountSQL, userID).Scan(&epoch)
-	if errors.Is(err, sql.ErrNoRows) {
+	user := UserFromContext(ctx)
+	_, token := MCPTokenFromContext(ctx)
+	_, sftp := SFTPCallerFromContext(ctx)
+	if token || sftp || user != nil && user.mcpDigest != "" {
 		return 0, ErrCredentialSessionChanged
 	}
+	epoch, _, err := credentialAccount(ctx, tx, userID)
+	return epoch, err
+}
+
+// WorkloadCredentialRole verifies the original credential under the same SQL
+// snapshot as a workload operation and returns the account's current role.
+// MCP credentials still require a read-only projection in the caller.
+func WorkloadCredentialRole(ctx context.Context, tx *sql.Tx) (string, error) {
+	user := UserFromContext(ctx)
+	if user == nil {
+		return "", ErrCredentialSessionChanged
+	}
+	if _, sftp := SFTPCallerFromContext(ctx); sftp {
+		return "", ErrCredentialSessionChanged
+	}
+	epoch, role, err := credentialAccount(ctx, tx, user.ID)
 	if err != nil {
-		return 0, fmt.Errorf("read credential owner: %w", err)
+		return "", err
+	}
+	id, mcp := MCPTokenFromContext(ctx)
+	if mcp != (user.mcpDigest != "") || mcp && (id <= 0 || user.browserDigest != "") {
+		return "", ErrCredentialSessionChanged
+	}
+	if mcp {
+		row := tx.QueryRowContext(ctx, `SELECT expires_at FROM mcp_tokens
+			WHERE id=? AND user_id=? AND digest=? AND session_epoch=? AND revoked_at IS NULL`, id, user.ID, user.mcpDigest, epoch)
+		if err := checkCredentialExpiration(row); err != nil {
+			return "", err
+		}
+	}
+	return role, nil
+}
+
+func credentialAccount(ctx context.Context, tx *sql.Tx, userID int64) (int64, string, error) {
+	var epoch int64
+	var role string
+	err := tx.QueryRowContext(ctx, "SELECT session_epoch,role FROM users u WHERE u.id=? AND "+activeAccountSQL, userID).Scan(&epoch, &role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", ErrCredentialSessionChanged
+	}
+	if err != nil {
+		return 0, "", fmt.Errorf("read credential owner: %w", err)
 	}
 	user := UserFromContext(ctx)
 	if user == nil {
-		return epoch, nil
+		return epoch, role, nil
 	}
 	if user.ID != userID || user.sessionEpoch != epoch {
-		return 0, ErrCredentialSessionChanged
+		return 0, "", ErrCredentialSessionChanged
 	}
 	if user.browserDigest != "" {
-		var expires string
-		err := tx.QueryRowContext(ctx, `SELECT expires_at FROM sessions WHERE user_id=? AND token=? AND session_epoch=?`,
-			userID, user.browserDigest, epoch).Scan(&expires)
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, ErrCredentialSessionChanged
-		}
-		if err != nil {
-			return 0, fmt.Errorf("check credential session: %w", err)
-		}
-		expiry, err := time.Parse(time.RFC3339, expires)
-		if err != nil || !time.Now().Before(expiry) {
-			return 0, ErrCredentialSessionChanged
+		row := tx.QueryRowContext(ctx, `SELECT expires_at FROM sessions WHERE user_id=? AND token=? AND session_epoch=?`,
+			userID, user.browserDigest, epoch)
+		if err := checkCredentialExpiration(row); err != nil {
+			return 0, "", err
 		}
 	}
-	return epoch, nil
+	return epoch, role, nil
+}
+
+func checkCredentialExpiration(row *sql.Row) error {
+	var expires string
+	err := row.Scan(&expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrCredentialSessionChanged
+	}
+	if err != nil {
+		return fmt.Errorf("check credential expiration: %w", err)
+	}
+	expiry, err := time.Parse(time.RFC3339, expires)
+	if err != nil || !time.Now().Before(expiry) {
+		return ErrCredentialSessionChanged
+	}
+	return nil
 }

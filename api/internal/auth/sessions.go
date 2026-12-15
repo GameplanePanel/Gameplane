@@ -60,6 +60,7 @@ type User struct {
 	// password hash at login, so the session is bound to that credential.
 	sessionEpoch  int64
 	browserDigest string
+	mcpDigest     string
 	suspended     bool
 	pendingSetup  bool
 }
@@ -410,7 +411,7 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 		_, _ = s.db.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, digest)
 		return nil, "", errSessionInvalid
 	}
-	if time.Now().After(exp) {
+	if !time.Now().Before(exp) {
 		_, _ = s.db.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token = ?`, digest)
 		return nil, "", errSessionExpired
 	}
