@@ -13,6 +13,7 @@ import { AccessSelect } from "./AccessSelect";
 import { AccessCheckbox } from "./AccessCheckbox";
 import { PermissionPicker, toggleChoices, type PermissionChoice } from "./PermissionPicker";
 import { serverPermissionGroups } from "./serverPermissionGroups";
+import { validSelectors } from "./policySelectors";
 
 type GrantChoice = PermissionChoice & ({action: ServerAction} | {templateGrant: Grant});
 
@@ -95,6 +96,12 @@ export function GrantEditor({
     <fieldset className="space-y-2" disabled={disabled}>
       <legend className="font-medium">{intl.formatMessage(m.actions)}</legend>
       <GrantEffects actions={grants.map(g => g.action)} />
+      {grants.filter(grant=>!grant.templatePermission && !actions.some(item=>item.id===grant.action)).map(grant=>
+        <AccessCheckbox key={grantKey(grant)} selected disabled={disabled}
+          description={intl.formatMessage(m.selectionUnavailable)}
+          onChange={()=>onChange(grants.filter(existing=>existing!==grant))}>
+          {grantLabel(intl,grant)}
+        </AccessCheckbox>)}
       <PermissionPicker choices={choices} selected={selected} partial={partial} disabled={disabled} searchLabel={intl.formatMessage(m.filter)}
         canToggleGroup={items => items.every(item => "action" in item || published.has(item.id))}
         onToggle={single ? undefined : (items, checked) => {
@@ -160,10 +167,17 @@ export function GrantEditor({
                 )}
                 {current && a.selectorKind && (
                   <div className="ml-5 space-y-2">
-                    {!selectors.length && <p className="text-xs text-muted">{intl.formatMessage({
+                    {!selectors.length && <p className="text-xs text-muted">{single ? intl.formatMessage({
+                      id:"web.access.block_all_targets", defaultMessage:"With no selectors, this Block denies the action on every matching target.",
+                      description:"An empty Block selector list denies the entire action in this scope",
+                    }) : intl.formatMessage({
                       id: "web.access.picker.selector_needed",
                       defaultMessage: "Add a selector to choose what this permission covers.",
                       description: "An action with no field, path or command selected grants access to nothing",
+                    })}</p>}
+                    {!validSelectors(a,selectors) && <p className="text-xs text-danger">{intl.formatMessage({
+                      id:"web.access.invalid_selectors",defaultMessage:"Check each selector for missing fields, invalid values or duplicates.",
+                      description:"A server role or Block selector has an invalid shape",
                     })}</p>}
                     {selectors.map((s, i) => {
                       if (s.field && fields?.includes(s.field) && plainField(s)) return null;

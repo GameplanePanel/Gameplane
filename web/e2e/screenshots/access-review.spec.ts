@@ -15,8 +15,8 @@ async function useAccessReviewFixture(page: Page, screen: "blocks" | "support" |
       const path = new URL(request.url).pathname;
       if (state === "blocks" && path === "/access/blocks") {
         return Response.json([
-          { id: "server-block", cluster: "local", namespace, server, serverUid, subjectUser: 42, action: "power.restart" },
-          { id: "role-block", cluster: "remote-lab", namespace, namespaceUid, subjectRole: "shift-lead", action: "console.send" },
+          { id: "server-block", cluster: "local", namespace, registrationUid, namespaceUid, server, serverUid, subjectUser: 42, action: "power.restart", editable:true, rebindable:false },
+          { id: "role-block", cluster: "remote-lab", namespace, registrationUid:"previous-registration", namespaceUid, subjectRole: "shift-lead", action: "console.send", editable:false, rebindable:true },
         ]);
       }
       if (state === "support" && path === "/users/me") {
@@ -24,7 +24,7 @@ async function useAccessReviewFixture(page: Page, screen: "blocks" | "support" |
         return Response.json({ ...me, role: "helpdesk", permissions: { "*": ["users:profile:read", "users:edit", "users:disable", "users:delete", "users:resetPassword", "userTokens:read", "userSftp:read"] } });
       }
       if (state === "support" && path === "/users/42/profile") {
-        return Response.json({ id: 42, username: "casey", displayName: "Casey Morgan", email: "casey@example.test", localCredential: true, suspended: false });
+        return Response.json({ id: 42, username: "casey", displayName: "Casey Morgan", email: "casey@example.test", editable:true, localCredential: true, suspended: false });
       }
       if (path === "/access/review") {
         const row = state === "inventory"

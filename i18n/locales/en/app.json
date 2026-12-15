@@ -2155,6 +2155,14 @@
     "defaultMessage": "Before",
     "description": "Current grants in an access impact preview"
   },
+  "web.access.block_all_targets": {
+    "defaultMessage": "With no selectors, this Block denies the action on every matching target.",
+    "description": "An empty Block selector list denies the entire action in this scope"
+  },
+  "web.access.block_future": {
+    "defaultMessage": "This namespace rule covers current and future servers.",
+    "description": "Scope of a Block that applies to a whole namespace"
+  },
   "web.access.block_ids": {
     "defaultMessage": "Blocks · {ids}",
     "description": "Block rule IDs affecting this access decision"
@@ -2162,6 +2170,10 @@
   "web.access.block_policy": {
     "defaultMessage": "Block policy",
     "description": "Editor for a protected Block on one server or namespace"
+  },
+  "web.access.block_review_changed": {
+    "defaultMessage": "The Block or its target changed. Check the latest details and preview again.",
+    "description": "A Block preview no longer matches the selected subject, action or target"
   },
   "web.access.block_server": {
     "defaultMessage": "Server",
@@ -3022,6 +3034,10 @@
   "web.access.inspect_returning": {
     "defaultMessage": "Inspect returning inventory",
     "description": "Check a previously unavailable cluster against the cutover record"
+  },
+  "web.access.invalid_selectors": {
+    "defaultMessage": "Check each selector for missing fields, invalid values or duplicates.",
+    "description": "A server role or Block selector has an invalid shape"
   },
   "web.access.invite": {
     "defaultMessage": "Invite member",

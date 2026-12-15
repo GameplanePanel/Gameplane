@@ -99,3 +99,25 @@ it("preserves the draft during temporary read failures and closes on a changed d
   await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
   expect(changed).not.toHaveBeenCalled();
 });
+
+it("retains a narrowed selection during catalog failure and allows removing a withdrawn duty",async()=>{
+  const current=[{...custom,editable:true,permissions:["servers:read","servers:write"]}];
+  const user=userEvent.setup();
+  const {client}=show(current);
+  const refresh=()=>act(async()=>{await client.invalidateQueries({queryKey:["permission-catalog"]});});
+  await user.click(await screen.findByRole("button",{name:"Edit"}));
+  await user.click(screen.getByRole("checkbox",{name:/servers:write/}));
+  catalog.mockReturnValueOnce(HttpResponse.text("Cannot read catalog",{status:503}));
+  await refresh();
+  await waitFor(()=>expect(screen.getByRole("button",{name:"Save role"})).toBeDisabled());
+  expect(screen.getByRole("checkbox",{name:/servers:write/})).not.toBeChecked();
+  expect(screen.getByRole("checkbox",{name:/servers:read/})).toBeDisabled();
+  catalog.mockReturnValue({...CATALOG,grantableKeys:["servers:write"]});
+  await refresh();
+  const retired=await screen.findByRole("checkbox",{name:"servers:read"});
+  expect(retired).toBeChecked();
+  expect(screen.getByRole("button",{name:"Save role"})).toBeDisabled();
+  await user.click(retired);
+  expect(screen.getByRole("checkbox",{name:/servers:write/})).not.toBeChecked();
+  expect(screen.getByRole("button",{name:"Save role"})).toBeEnabled();
+});

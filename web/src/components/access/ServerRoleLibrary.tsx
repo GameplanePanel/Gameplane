@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Chip, Input } from "@heroui/react";
 import { Blocks, Layers, Server, ShieldCheck, UserRound } from "lucide-react";
 import { defineMessages } from "react-intl";
@@ -20,6 +20,11 @@ import {
   type ServerRole,
 } from "@/lib/serverAccess";
 import { GrantEditor, GrantList } from "./GrantEditor";
+import { refusedPolicyRead, usePolicyAdmin, useRoleLibrary } from "./policyQueries";
+import { canonicalActionName } from "./policySelectors";
+import { useScopePreview } from "./useScopePreview";
+import { grantChoices, matchesSharedReview, sameDefinition } from "./sharedRoleReview";
+import { serverRoleLabels } from "./ServerRoleChoices";
 import { DecisionChanges } from "./DecisionChanges";
 import { PolicySubject } from "./PolicySubject";
 import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
@@ -62,24 +67,34 @@ function AssignmentIdentity({reference}: {reference: RoleReference}) {
 }
 
 export function ServerRoleLibrary({onBrowseGames}: {onBrowseGames?: () => void} = {}) {
+  const admin = usePolicyAdmin();
+  return admin ? <AdminRoles key={admin.id} adminId={admin.id} onBrowseGames={onBrowseGames}/> : null;
+}
+
+function AdminRoles({adminId,onBrowseGames}:{adminId:number;onBrowseGames?:()=>void}) {
   const intl = useOptionalIntl();
-  const query = useQuery({
-    queryKey: roleLibraryKey,
-    queryFn: serverRoles.list,
-  });
+  const query = useRoleLibrary(adminId);
   const [selected, setSelected] = useState<{
     role?: ServerRole;
     operation: RoleOperation;
   }>();
   const [search, setSearch] = useState("");
   const [source, setSource] = useState("all");
-  if (query.isError) return <ErrorCard message={query.error.message} onRetry={() => void query.refetch()} />;
+  const live = query.data?.roles.find(role=>role.id===selected?.role?.id);
+  if (selected && (refusedPolicyRead(query.error) || (selected.role &&
+      (!live || live.templateIdentity || (selected.operation==="delete" && !live.deletable) ||
+        (selected.operation==="retire" && live.retired))))) setSelected(undefined);
+  if (query.isError && (!selected || !query.data || refusedPolicyRead(query.error))) {
+    return <ErrorCard message={query.error.message} onRetry={() => void query.refetch()} />;
+  }
   if (!query.data) return <LoadingCard message={intl.formatMessage(m.loading)} />;
   if (selected)
     return (
       <RoleForm
         key={selected.role?.id ?? "new"}
         {...selected}
+        roles={query.data.roles}
+        readError={query.error}
         actions={query.data.actions}
         templateGrants={query.data.templateGrants ?? []}
         onDone={() => setSelected(undefined)}
@@ -106,6 +121,7 @@ export function ServerRoleLibrary({onBrowseGames}: {onBrowseGames?: () => void} 
     },
   ];
   const contributions = query.data.roleTemplateGrants ?? {};
+  const labels = serverRoleLabels(intl,query.data.roles);
   const visible = groups.filter(group => source === "all" || group.id === source).map(group => ({
     ...group,
     roles: group.roles.filter(role => matchesRoleSearch(search, intl.locale, [
@@ -135,7 +151,7 @@ export function ServerRoleLibrary({onBrowseGames}: {onBrowseGames?: () => void} 
       {visible.map((group) => (
         <ClusterSection key={group.title} title={group.title} subtitle={group.subtitle} headingAs="h3" className="gap-1 space-y-0" contentClassName="space-y-0 divide-y divide-border">
           {group.roles.map((role) => (
-            <RoleRow key={role.id} role={role} contributions={query.data.roleTemplateGrants?.[role.id] ?? []}
+            <RoleRow key={role.id} role={role} label={labels.get(role.id)!} contributions={query.data.roleTemplateGrants?.[role.id] ?? []}
               onSelect={(operation) => setSelected({role, operation})} />
           ))}
         </ClusterSection>
@@ -151,7 +167,7 @@ export function ServerRoleLibrary({onBrowseGames}: {onBrowseGames?: () => void} 
   );
 }
 
-function RoleRow({role, contributions, onSelect}: {role: ServerRole; contributions: Grant[]; onSelect: (operation: RoleOperation) => void}) {
+function RoleRow({role, label, contributions, onSelect}: {role: ServerRole; label:string; contributions: Grant[]; onSelect: (operation: RoleOperation) => void}) {
   const intl = useOptionalIntl();
   const [open, setOpen] = useState(false);
   const permanent = permanentRoles.has(role.id);
@@ -173,7 +189,7 @@ function RoleRow({role, contributions, onSelect}: {role: ServerRole; contributio
       <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="font-medium">{role.name}</h3>
+              <h3 className="font-medium">{label}</h3>
           {!permanent && (
             <Chip size="sm" variant="soft">{role.templateIdentity ? intl.formatMessage({
               id: "web.access.template_role_source", defaultMessage: "Template role",
@@ -191,7 +207,7 @@ function RoleRow({role, contributions, onSelect}: {role: ServerRole; contributio
             {!permanent && !role.retired && (
               <Button size="sm" variant="ghost" onPress={() => onSelect("retire")}>{intl.formatMessage(m.retire)}</Button>
             )}
-            {!permanent && (
+              {!permanent && role.deletable && (
               <Button size="sm" variant="ghost" onPress={() => onSelect("delete")}>{intl.formatMessage(m.delete)}</Button>
             )}
           </div>
@@ -238,12 +254,16 @@ function RoleSnapshot({role}: {role: ServerRole | null}) {
 
 function RoleForm({
   role,
+  roles,
+  readError,
   operation,
   actions,
   templateGrants,
   onDone,
 }: {
   role?: ServerRole;
+  roles: ServerRole[];
+  readError: Error | null;
   operation: RoleOperation;
   actions: ServerAction[];
   templateGrants: Grant[];
@@ -258,17 +278,35 @@ function RoleForm({
   const proposal: RoleChange = changesGrants
     ? { operation, name, grants }
     : { operation };
-  const preview = useMutation({
-    mutationFn: () => serverRoles.preview(id, proposal),
+  const currentRole = roles.find(item=>item.id===id);
+  const duplicate = operation==="create" && (!!currentRole || permanentRoles.has(id));
+  const changed = !!role && !sameDefinition(role,currentRole);
+  const selection = changesGrants ? grantChoices(grants,actions,templateGrants,role?.grants) : [];
+  const ready = !readError && !changed && !duplicate && canonicalActionName.test(id) &&
+    !!selection && (!changesGrants || (!!name.trim() && [...name].length <= 128));
+  const authority = JSON.stringify([ready,id,proposal,selection,role?.revision]);
+  const preview = useScopePreview(authority,async()=>{
+    if (!ready) throw new Error(intl.formatMessage(m.denied));
+    const receipt = await serverRoles.preview(id,proposal);
+    if (!matchesSharedReview(receipt,id,role,proposal)) throw new Error(intl.formatMessage({
+      id:"web.access.scope_review_changed", defaultMessage:"The role or assignments changed. Check the latest details and preview again.",
+      description:"The returned scoped role proposal or affected account count no longer matches the editor.",
+    }));
+    return receipt;
   });
   const save = useMutation({
-    mutationFn: () => serverRoles.save(id, proposal, preview.data!.preview),
+    mutationFn: async () => {
+      if (!ready || !preview.data?.preview) throw new Error(intl.formatMessage(m.denied));
+      return serverRoles.save(id,proposal,preview.data.preview);
+    },
+    onError: ()=>preview.reset(),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: roleLibraryKey });
       onDone();
     },
   });
   const current = preview.data?.impact;
+  const locked = !!readError || changed || preview.isPending || save.isPending;
   const countText = (value: RoleCoverageCount) => value.state === "unknown" || value.count === undefined
     ? intl.formatMessage({id:"web.access.scope_counts.unknown", defaultMessage:"Unknown", description:"Current server count cannot be verified."})
     : value.state === "partial"
@@ -285,8 +323,12 @@ function RoleForm({
       {operation === "delete" && <p className="text-sm text-muted">{intl.formatMessage({
         id: "web.access.delete_explanation", defaultMessage: "Deletion permanently removes this role. First remove any assignments, scoped role definitions or blocks that reference it.", description: "Prerequisites and effect of deleting a server role",
       })}</p>}
+      {changed && <p role="alert" className="text-danger">{intl.formatMessage({
+        id:"web.access.scope_role_changed", defaultMessage:"This role changed while you were editing it. Cancel and reopen it to review the latest definition.",
+        description:"A workload role has a different saved definition. The existing editor remains visible for reference.",
+      })}</p>}
       {!current && changesGrants && (
-        <fieldset disabled={preview.isPending} className="space-y-3">
+        <fieldset disabled={locked} className="space-y-3">
           {operation === "create" && (
             <ClusterField label={intl.formatMessage(m.roleId)} hint={intl.formatMessage({
               id:"web.access.role_id_hint", defaultMessage:"Choose a permanent ID, such as backup-crew. Use up to 63 lowercase letters, numbers and internal hyphens.", description:"Allowed format of a custom server role identifier",
@@ -306,7 +348,7 @@ function RoleForm({
               onChange={(e) => setName(e.target.value)}
             />
           </label>
-          <GrantEditor grants={grants} actions={actions} templateGrants={templateGrants} onChange={setGrants} disabled={preview.isPending} />
+          <GrantEditor grants={grants} actions={actions} templateGrants={templateGrants} onChange={setGrants} disabled={locked} />
         </fieldset>
       )}
       {current && (
@@ -346,9 +388,9 @@ function RoleForm({
           )}
         </ImpactPanel>
       )}
-      {(preview.error || save.error) && (
+      {(readError || preview.error || save.error) && (
         <p role="alert" className="text-danger">
-          {(save.error ?? preview.error)?.message}
+          {(readError ?? save.error ?? preview.error)?.message}
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
@@ -356,14 +398,12 @@ function RoleForm({
           {intl.formatMessage(m.cancel)}
         </Button>
         {current && !save.error ? (
-          <Button isDisabled={save.isPending} onPress={() => save.mutate()}>
+          <Button isDisabled={!ready || locked} onPress={() => save.mutate()}>
             {intl.formatMessage(m.confirm)}
           </Button>
         ) : (
           <Button
-            isDisabled={
-              (operation === "create" && !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(id)) || (changesGrants && !name.trim()) || preview.isPending
-            }
+            isDisabled={!ready || locked}
             onPress={() => {
               save.reset();
               preview.mutate();

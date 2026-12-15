@@ -55,7 +55,10 @@ export function RoleEditorModal({
   );
 
   const [choices,setChoices]=useState<Record<string,string[]>>(role?.selections??{});
-  const targeted=Array.from(selectedPerms).filter(k=>selectedTargetKeys.has(k)).sort();
+  const duties = groups.flatMap(group=>group.permissions);
+  const permissions = Array.from(selectedPerms);
+  const withdrawn = permissions.filter(key => !duties.some(duty=>duty.key===key));
+  const targeted=permissions.filter(k=>selectedTargetKeys.has(k) && !withdrawn.includes(k)).sort();
   const options=useQuery({
     queryKey:["roles","target-options",...targeted],
     queryFn:()=>api<TargetOptions>("/roles/permissions/options?"+new URLSearchParams(
@@ -64,12 +67,9 @@ export function RoleEditorModal({
       !(query.state.error instanceof APIError && [401,403].includes(query.state.error.status)),
     refetchInterval:10_000, retry:false,
   });
-  const permissions = Array.from(selectedPerms);
   const selected = Object.fromEntries(Object.entries(choices).filter(([key]) => selectedPerms.has(key)));
   const proposal = { name, operation: creating ? "create" : "edit", permissions, selections: selected };
   const needsPreview = issuanceChanged(role, proposal);
-  const duties = groups.flatMap(group=>group.permissions);
-  const withdrawn = permissions.filter(key => !duties.some(duty=>duty.key===key) && !role?.permissions.includes(key));
   const live = options.isError ? undefined : options.data;
   const option = (key:string, id:string) => live?.[key]?.find(item=>item.id===id);
   const legacySecurity = role?.permissions.includes("servers:security") && !role.selections?.["servers:security"]?.length;

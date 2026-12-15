@@ -46,7 +46,7 @@ export function PanelRoles({me, roles, readError}: {me: User; roles?: Role[]; re
   })).filter(group => group.permissions.length > 0);
   const visible = readError ? [] : (roles ?? []).filter(isPanelRoleDefinition);
   const canEdit = (role: Role) => available && role.editable && role.transferable && canAuthor("roles:edit") &&
-    (!role.builtin || canManage) && role.name !== "admin" && role.permissions.every(key => catalog?.grantableKeys?.includes(key));
+    (!role.builtin || canManage) && role.name !== "admin";
   const canDelete = (role: Role) => !role.builtin && role.deletable && role.transferable && canAuthor("roles:delete");
   const revoked = denied(catalogError) || denied(readError) || (!!catalog && !Array.isArray(catalog.grantableKeys));
   if (editing && (revoked || (available && !visible.some(row => canEdit(row) && unchanged(editing,row))))) setEditing(null);

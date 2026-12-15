@@ -69,7 +69,7 @@ describe("RoleEditorModal", () => {
     const keys = ["bindings:read", "bindings:assign", "bindings:revoke"];
     const duties = {resource:"bindings",label:"Scope assignments",permissions:keys.map(key => ({key, label:key, namespaced:false, broad:false}))};
     render(<RoleEditorModal open onOpenChange={() => {}} role={{...mockRole, permissions:["bindings:read","backups:read"]}}
-      groups={[duties]} />, {wrapper: Wrapper});
+      groups={[duties,mockGroups[1]]} />, {wrapper: Wrapper});
     const group = screen.getByRole("checkbox", {name: "Select all in Scope assignments"});
     expect(group).toBePartiallyChecked();
     await user.click(group);

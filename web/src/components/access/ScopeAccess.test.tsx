@@ -132,7 +132,7 @@ it.each(["actor","target","role","previous","revision"])("rejects a mismatched %
 
 it("retains a draft through relevant option refreshes while removing unavailable selections explicitly", async () => {
   fixtures();
-  let withdrawn = false;
+  let withdrawn = false, failed = false;
   const options = () => ({
     permissions:["servers:security", "templates:use"],
     selections:{
@@ -142,7 +142,8 @@ it("retains a draft through relevant option refreshes while removing unavailable
     serverRoles:withdrawn ? [] : [{id:"referee",name:"Match referee",revision:5}],
   });
   const preview = vi.fn();
-  server.use(http.get("/scope-roles/options", () => HttpResponse.json(options())),
+  server.use(http.get("/scope-roles/options", () => failed
+    ? HttpResponse.text("Unavailable",{status:503}) : HttpResponse.json(options())),
     http.post("/scope-roles/preview", async ({request}) => {
       const proposal = await request.json() as {description:string; permissions:string[]; selections:Record<string,string[]>};
       preview(proposal);
@@ -156,6 +157,15 @@ it("retains a draft through relevant option refreshes while removing unavailable
   const review = screen.getByRole("button",{name:"Preview impact"});
   expect(review).toBeDisabled();
   await user.click(screen.getByRole("checkbox",{name:/Run as group/}));
+  failed=true;
+  await act(async()=>{await client.invalidateQueries({queryKey:["access","scope"]});});
+  await screen.findByText(/couldn’t load the permissions/);
+  expect(screen.getByRole("checkbox",{name:/Run as group/})).toBeChecked();
+  expect(screen.getByRole("checkbox",{name:/Run as group/})).toBeDisabled();
+  expect(review).toBeDisabled();
+  failed=false;
+  await user.click(screen.getByRole("button",{name:"Retry"}));
+  await waitFor(()=>expect(review).toBeEnabled());
   await user.click(review);
   await screen.findByRole("button",{name:"Confirm change"});
   withdrawn = true;

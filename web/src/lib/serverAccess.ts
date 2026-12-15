@@ -24,6 +24,7 @@ export interface ServerAction {
 }
 export interface ServerRole {
   id: string;
+  deletable?: boolean;
   name: string;
   grants: Grant[];
   revision: number;

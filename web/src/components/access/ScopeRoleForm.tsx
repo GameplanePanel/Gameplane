@@ -85,7 +85,7 @@ export function ScopeRoleForm({
     canPreview, actorId, cluster, namespace, body, currentDefinition(currentRole),
     assignments.map(({userId, username, cluster, namespace, registrationUid, namespaceUid}) =>
       [userId, username, cluster, namespace, registrationUid, namespaceUid]),
-    permissions.map((k) => options?.permissions.includes(k)),
+    permissions.map((k) => [options?.permissions.includes(k),dutyLabels?.find(duty=>duty.key===k)]),
     serverRoleIds.map((id) => options?.serverRoles.find((r) => r.id === id)),
     Object.entries(body.selections).map(([k, ids]) =>
       ids.map((id) => options?.selections?.[k]?.find((o) => o.id === id)),

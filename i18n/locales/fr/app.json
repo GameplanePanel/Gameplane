@@ -1827,6 +1827,14 @@
     "defaultMessage": "Avant",
     "description": "Current grants in an access impact preview"
   },
+  "web.access.block_all_targets": {
+    "defaultMessage": "Sans sélecteur, ce blocage interdit l’action sur toutes les cibles correspondantes.",
+    "description": "An empty Block selector list denies the entire action in this scope"
+  },
+  "web.access.block_future": {
+    "defaultMessage": "Cette règle d’espace de noms couvre les serveurs actuels et futurs.",
+    "description": "Scope of a Block that applies to a whole namespace"
+  },
   "web.access.block_ids": {
     "defaultMessage": "Blocages · {ids}",
     "description": "Block rule IDs affecting this access decision"
@@ -1834,6 +1842,10 @@
   "web.access.block_policy": {
     "defaultMessage": "Règle de blocage",
     "description": "Editor for a protected Block on one server or namespace"
+  },
+  "web.access.block_review_changed": {
+    "defaultMessage": "Le blocage ou sa cible a changé. Vérifiez les dernières informations et relancez l’aperçu.",
+    "description": "A Block preview no longer matches the selected subject, action or target"
   },
   "web.access.block_server": {
     "defaultMessage": "Serveur",
@@ -2642,6 +2654,10 @@
   "web.access.inspect_returning": {
     "defaultMessage": "Examiner l’inventaire redevenu accessible",
     "description": "Check a previously unavailable cluster against the cutover record"
+  },
+  "web.access.invalid_selectors": {
+    "defaultMessage": "Vérifiez chaque sélecteur pour repérer les champs manquants, les valeurs incorrectes ou les doublons.",
+    "description": "A server role or Block selector has an invalid shape"
   },
   "web.access.invite": {
     "defaultMessage": "Inviter un membre",
