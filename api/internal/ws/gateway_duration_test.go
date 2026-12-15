@@ -79,6 +79,8 @@ func TestGatewayTransportKeepsOperationPoliciesIndependent(t *testing.T) {
 		{"/mods/install", http.MethodPost, false, false},
 		{"/status", http.MethodGet, false, true},
 		{"/mods/upload", http.MethodPost, true, true},
+		{"/scoped/content/v1/mods/install", http.MethodPost, false, false},
+		{"/scoped/content/v1/mods/upload", http.MethodPost, true, true},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()

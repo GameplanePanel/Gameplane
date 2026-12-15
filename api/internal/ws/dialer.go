@@ -24,6 +24,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
@@ -421,7 +422,9 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		}
 		// Provisioning the file-only pod can take up to a minute. Recheck
 		// the bound permissions before sending a mutation or opening a read.
-		transfer := files || strings.HasPrefix(agentPath, "/logs/")
+		transfer := files || strings.HasPrefix(agentPath, "/logs/") ||
+			agentPath == gatewayprotocol.ScopedMods || agentPath == gatewayprotocol.ScopedMods+"/install" ||
+			agentPath == gatewayprotocol.ScopedMods+"/upload"
 		if transfer && !StreamAuthorized(req.Context()) {
 			http.Error(w, "stream access changed", http.StatusForbidden)
 			return

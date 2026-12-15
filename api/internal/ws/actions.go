@@ -128,17 +128,17 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	}
 
 	if scoped {
-		allowed := func(check access.Binding) bool {
+		allowed := func(ctx context.Context, check access.Binding) bool {
 			if !check.Server.SameCommand(tmpl, body.ID) {
 				return false
 			}
 			if common != "" {
 				verb := strings.TrimPrefix(common, "players.")
-				return check.Snapshot.MappedModeration(check.Server, common) == body.ID && gameOperation(req.Context(), check, common, "POST", "/players/"+verb, sa.Selector{})
+				return check.Snapshot.MappedModeration(check.Server, common) == body.ID && gameOperation(ctx, check, common, "POST", "/players/"+verb, sa.Selector{})
 			}
-			return gameOperation(req.Context(), check, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID})
+			return gameOperation(ctx, check, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID})
 		}
-		if b.Server.Target.UID != string(server.GetUID()) || !allowed(b) {
+		if b.Server.Target.UID != string(server.GetUID()) || !allowed(req.Context(), b) {
 			http.Error(w, "command unavailable", http.StatusForbidden)
 			return
 		}
@@ -152,7 +152,7 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 			http.Error(w, "invalid command parameters", http.StatusBadRequest)
 			return
 		}
-		if current, ok := refreshGameBinding(req.Context(), b, effect); !ok || !allowed(current) {
+		if current, ok := refreshGameBinding(req.Context(), b, effect); !ok || !allowed(req.Context(), current) {
 			http.Error(w, "command unavailable", http.StatusForbidden)
 			return
 		}

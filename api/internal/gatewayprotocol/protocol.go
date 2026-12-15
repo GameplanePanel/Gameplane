@@ -52,8 +52,15 @@ func ParsePath(path string) (Target, string, error) {
 // limit. The gateway replaces it with its configured FilesMaxUploadBytes.
 const DefaultStreamBodyLimit int64 = 20 << 30
 
+// ScopedMods requires an agent that binds every content operation to the
+// selected data volume and verifies the installed artifact on replacement.
+const ScopedMods = "/scoped/content/v1/mods"
+
 // Allowed returns the request body cap for the exact supported operation.
 func Allowed(method, path string) (int64, bool) {
+	if path == ScopedMods {
+		return 0, method == http.MethodGet || method == http.MethodDelete
+	}
 	if path == "/scoped/files/review" || path == "/scoped/players" {
 		return 0, method == http.MethodGet
 	}
@@ -68,13 +75,15 @@ func Allowed(method, path string) (int64, bool) {
 		}
 	case http.MethodPost:
 		switch path {
+		case ScopedMods + "/install":
+			return 4 << 10, true
 		case "/actions/run":
 			return 16 << 10, true
 		case "/files/archive":
 			return 0, true
 		case "/files/rename":
 			return 1 << 20, true
-		case "/mods/upload":
+		case "/mods/upload", ScopedMods + "/upload":
 			return 512 << 20, true
 		case "/files/write", "/files/create", "/files/upload", "/files/mkdir", "/players/kick", "/players/ban", "/players/unban", "/players/whitelist/add", "/players/whitelist/remove", "/mods/install":
 			return 64 << 20, true

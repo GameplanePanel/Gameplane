@@ -21,5 +21,8 @@ func LongRunningOperation(method, path string) bool {
 	if method == http.MethodPut {
 		return path == "/files/stream"
 	}
+	if path == ScopedMods+"/install" || path == ScopedMods+"/upload" {
+		return method == http.MethodPost
+	}
 	return method == http.MethodPost && (path == "/files/upload" || path == "/mods/upload" || path == "/mods/install")
 }

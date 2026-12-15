@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -22,14 +23,15 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-func TestPlayerRoutesRequireFreshRosterAndRecheckBeforeDispatch(t *testing.T) {
+func newGameRouteFixture(t *testing.T, spec map[string]any, grants string) (context.Context, *db.Store, *kube.Client, *kube.Registry) {
+	t.Helper()
 	const ns = scope.DefaultNamespace
 	ctx := auth.WithUser(t.Context(), &auth.User{ID: 42})
 	store, err := db.Open(ctx, "sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	t.Cleanup(func() { _ = store.Close() })
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -37,13 +39,11 @@ func TestPlayerRoutesRequireFreshRosterAndRecheckBeforeDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
-        VALUES(42,'local',?,'alpha','registration','ns','gs-uid','[{"action":"server.view"},{"action":"players.roster"},{"action":"players.kick"}]')`, ns); err != nil {
+        VALUES(42,'local',?,'alpha','registration','ns','gs-uid',?)`, ns, grants); err != nil {
 		t.Fatal(err)
 	}
 
-	k := newActionsFakeClient(t, map[string]any{"rcon": map[string]any{"protocol": "source"}, "capabilities": map[string]any{"players": map[string]any{
-		"kick": "kick {{.Name}}", "ban": "ban {{.Name}}", "banList": map[string]any{"command": "banlist"},
-	}}})
+	k := newActionsFakeClient(t, spec)
 	gs, err := k.GetServer(ctx, ns, "alpha")
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +57,14 @@ func TestPlayerRoutesRequireFreshRosterAndRecheckBeforeDispatch(t *testing.T) {
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, UID: "ns"}})
 	reg := kube.NewRegistry("local")
 	reg.Set("local", k)
+	return ctx, store, k, reg
+}
+
+func TestPlayerRoutesRequireFreshRosterAndRecheckBeforeDispatch(t *testing.T) {
+	const ns = scope.DefaultNamespace
+	ctx, store, k, reg := newGameRouteFixture(t, map[string]any{"rcon": map[string]any{"protocol": "source"}, "capabilities": map[string]any{"players": map[string]any{
+		"kick": "kick {{.Name}}", "ban": "ban {{.Name}}", "banList": map[string]any{"command": "banlist"},
+	}}}, `[{"action":"server.view"},{"action":"players.roster"},{"action":"players.kick"}]`)
 	var old, block, withdraw atomic.Bool
 	var kicks, reads atomic.Int32
 	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
