@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
 // SFTPClusterEndpoint is the SFTP endpoint an admin registered for a remote cluster (spec 040, US4).
@@ -22,11 +24,15 @@ func (s *SessionStore) GetSFTPClusterEndpoint(ctx context.Context, cluster strin
 	if err != nil {
 		return SFTPClusterEndpoint{}, false, err
 	}
+	return readSFTPEndpoint(ctx, s.db.DB, cluster, uid)
+}
+
+func readSFTPEndpoint(ctx context.Context, q db.Reader, cluster, uid string) (SFTPClusterEndpoint, bool, error) {
 	var (
 		ep        = SFTPClusterEndpoint{Cluster: cluster}
 		updatedAt string
 	)
-	err = s.db.DB.QueryRowContext(ctx,
+	err := q.QueryRowContext(ctx,
 		`SELECT address, host_key_fingerprint, updated_at FROM sftp_cluster_endpoints WHERE cluster = ? AND registration_uid=?`, cluster, uid,
 	).Scan(&ep.Address, &ep.HostKeyFingerprint, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -44,6 +50,16 @@ func (s *SessionStore) GetSFTPClusterEndpoint(ctx context.Context, cluster strin
 
 // SetSFTPClusterEndpoint stores the endpoint of ep.Cluster, replacing any earlier one, in one transaction.
 func (s *SessionStore) SetSFTPClusterEndpoint(ctx context.Context, ep SFTPClusterEndpoint) (SFTPClusterEndpoint, error) {
+	return s.SetSFTPClusterEndpointIfCurrent(ctx, ep, "")
+}
+
+// ErrSFTPEndpointChanged tells a writer to reload the remote registration.
+var ErrSFTPEndpointChanged = errors.New("SFTP endpoint changed")
+
+// SetSFTPClusterEndpointIfCurrent compares the reviewed state inside the same
+// user-management transaction that authorizes and replaces the endpoint.
+// Clients predating conditional edits omit the version.
+func (s *SessionStore) SetSFTPClusterEndpointIfCurrent(ctx context.Context, ep SFTPClusterEndpoint, expected string) (SFTPClusterEndpoint, error) {
 	// Resolve the live registration outside the writer lock. Only replace the
 	// generation observed before that lookup, or another write for the same
 	// live UID. A slow lookup must not overwrite a newer registration.
@@ -63,6 +79,15 @@ func (s *SessionStore) SetSFTPClusterEndpoint(ctx context.Context, ep SFTPCluste
 	defer func() { _ = tx.Rollback() }()
 	if err := s.authorizeSFTPManagement(ctx, tx, ep.Cluster, uid, "sftp:endpoint:read", "sftp:endpoint:edit"); err != nil {
 		return SFTPClusterEndpoint{}, fmt.Errorf("authorize SFTP endpoint change: %w", err)
+	}
+	if expected != "" {
+		prior, _, err := readSFTPEndpoint(ctx, tx, ep.Cluster, uid)
+		if err != nil {
+			return SFTPClusterEndpoint{}, err
+		}
+		if uid == "" || expected != SFTPEndpointVersion(registrationVersion(ep.Cluster, uid), prior.Address, prior.HostKeyFingerprint) {
+			return SFTPClusterEndpoint{}, ErrSFTPEndpointChanged
+		}
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	res, err := tx.ExecContext(ctx,

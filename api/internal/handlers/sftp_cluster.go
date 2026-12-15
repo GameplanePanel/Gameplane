@@ -235,15 +235,17 @@ type sftpClusterCapabilities struct {
 }
 
 type sftpRegistrationView struct {
-	Cluster      string                  `json:"cluster"`
-	Local        bool                    `json:"local"`
-	Tokens       []auth.SFTPServiceToken `json:"tokens,omitzero"`
-	Capabilities sftpClusterCapabilities `json:"capabilities"`
+	RegistrationVersion string                  `json:"registrationVersion,omitempty"`
+	Cluster             string                  `json:"cluster"`
+	Local               bool                    `json:"local"`
+	Tokens              []auth.SFTPServiceToken `json:"tokens,omitzero"`
+	Capabilities        sftpClusterCapabilities `json:"capabilities"`
 }
 
 // sftpClusterView includes the nullable endpoint fields for endpoint readers.
 type sftpClusterView struct {
 	sftpRegistrationView
+	EndpointVersion    string  `json:"endpointVersion,omitempty"`
 	Address            *string `json:"address"`
 	HostKeyFingerprint *string `json:"hostKeyFingerprint"`
 }
@@ -273,6 +275,11 @@ func mountSFTPClusterRoutes(r chi.Router, d sftpClusterDeps) {
 	r.Delete("/{name}/sftp-token/{id}", h.revokeToken)
 }
 
+const (
+	sftpRegistrationHeader = "X-Gameplane-Registration-Version"
+	sftpEndpointHeader     = "X-Gameplane-Endpoint-Version"
+)
+
 // cluster refuses token callers, checks the caller and the cluster name, and writes the error itself.
 func (h *sftpClusterHandler) cluster(w http.ResponseWriter, req *http.Request, duties ...string) (string, bool) {
 	if refuseTokenCaller(w, req) {
@@ -298,6 +305,18 @@ func (h *sftpClusterHandler) cluster(w http.ResponseWriter, req *http.Request, d
 	if !known {
 		httperr.WriteMessage(w, req, messages.New(httperr.IDNotFound, nil))
 		return "", false
+	}
+	if req.Method != http.MethodGet {
+		version := req.Header.Values(sftpRegistrationHeader)
+		if len(version) != 0 && (len(version) != 1 || version[0] == "" || version[0] != auth.SFTPRegistrationVersion(req.Context(), name)) {
+			http.Error(w, "SFTP registration changed", http.StatusConflict)
+			return "", false
+		}
+		endpoint := req.Header.Values(sftpEndpointHeader)
+		if len(endpoint) != 0 && (req.Method != http.MethodPut || len(endpoint) != 1 || endpoint[0] == "") {
+			http.Error(w, "invalid SFTP endpoint version", http.StatusConflict)
+			return "", false
+		}
 	}
 	return name, true
 }
@@ -330,6 +349,8 @@ func (h *sftpClusterHandler) get(w http.ResponseWriter, req *http.Request) {
 	}
 	ctx := req.Context()
 	view := sftpClusterView{sftpRegistrationView: sftpRegistrationView{Cluster: name, Local: name == h.d.defaultCluster}}
+	view.RegistrationVersion = auth.SFTPRegistrationVersion(ctx, name)
+	w.Header().Set("Cache-Control", "no-store")
 	rights := &view.Capabilities
 	if rbac.SFTPRequestDuty(ctx, name, "sftp:endpoint:read") {
 		address, fp, err := h.endpoint(ctx, name)
@@ -341,6 +362,7 @@ func (h *sftpClusterHandler) get(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, err)
 			return
 		}
+		view.EndpointVersion = auth.SFTPEndpointVersion(view.RegistrationVersion, address, fp)
 		if address != "" {
 			view.Address = &address
 		}
@@ -414,9 +436,9 @@ func (h *sftpClusterHandler) putEndpoint(w http.ResponseWriter, req *http.Reques
 		httperr.WriteMessage(w, req, messages.New("server.sftp.fingerprint_invalid", nil))
 		return
 	}
-	ep, err := h.d.sessions.SetSFTPClusterEndpoint(req.Context(), auth.SFTPClusterEndpoint{
+	ep, err := h.d.sessions.SetSFTPClusterEndpointIfCurrent(req.Context(), auth.SFTPClusterEndpoint{
 		Cluster: name, Address: address, HostKeyFingerprint: fp,
-	})
+	}, req.Header.Get(sftpEndpointHeader))
 	if sftpRegistrationWriteFailed(w, req, err) {
 		return
 	}
@@ -427,6 +449,8 @@ func sftpRegistrationWriteFailed(w http.ResponseWriter, req *http.Request, err e
 	switch {
 	case err == nil:
 		return false
+	case errors.Is(err, auth.ErrSFTPEndpointChanged):
+		http.Error(w, "SFTP endpoint changed", http.StatusConflict)
 	case errors.Is(err, auth.ErrCredentialSessionChanged):
 		accountDenied(w, req)
 	case errors.Is(err, sql.ErrNoRows), apierrors.IsNotFound(err):

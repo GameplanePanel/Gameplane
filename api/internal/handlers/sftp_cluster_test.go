@@ -549,6 +549,108 @@ func TestSFTPClusterReplacementAfterAdmission(t *testing.T) {
 	}
 }
 
+func TestSFTPConditionalRegistrationChanges(t *testing.T) {
+	ctx := t.Context()
+	store, reg := newTestStore(t), bindingTestRegistry()
+	actor := bindingTestAdmin(t, store)
+	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+	cookie, csrf, err := sessions.Create(ctx, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := chi.NewRouter()
+	app.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil))
+	MountClustersWithSFTP(app, reg, reg.Management(), "system", SFTPClusterMount{Sessions: sessions})
+	const (
+		endpoint  = "/clusters/remote/sftp"
+		issue     = endpoint + "-token"
+		regHeader = "X-Gameplane-Registration-Version"
+		epHeader  = "X-Gameplane-Endpoint-Version"
+	)
+	call := func(method, path, body string, headers http.Header, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		for key, values := range headers {
+			for _, value := range values {
+				req.Header.Add(key, value)
+			}
+		}
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %s: status %d, want %d", method, path, rec.Code, want)
+		}
+		return rec
+	}
+	read := func() sftpClusterView {
+		t.Helper()
+		res := call("GET", endpoint, "", nil, 200)
+		var view sftpClusterView
+		if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil || view.RegistrationVersion == "" || view.EndpointVersion == "" ||
+			res.Header().Get("Cache-Control") != "no-store" || strings.Contains(res.Body.String(), "remote-generation") {
+			t.Fatalf("missing or unprotected registration version: %v", err)
+		}
+		return view
+	}
+	put := func(addr string, view sftpClusterView, want int) {
+		t.Helper()
+		call("PUT", endpoint, `{"address":"`+addr+`","hostKeyFingerprint":"`+sftpClusterTestFP+`"}`, http.Header{
+			regHeader: {view.RegistrationVersion}, epHeader: {view.EndpointVersion},
+		}, want)
+	}
+	original := read()
+	put("one.example", original, 200)
+	put("overwrite.example", original, 409)
+	configured := read()
+	if configured.EndpointVersion == original.EndpointVersion || configured.RegistrationVersion != original.RegistrationVersion ||
+		configured.Address == nil || *configured.Address != "one.example" {
+		t.Fatal("a stale endpoint update reached the current registration")
+	}
+	put("two.example", configured, 200)
+	put("stale.example", configured, 409)
+	for _, bad := range []http.Header{
+		{regHeader: {""}}, {regHeader: {original.RegistrationVersion, original.RegistrationVersion}},
+		{epHeader: {configured.EndpointVersion}}, {epHeader: {""}},
+	} {
+		call("POST", issue, "", bad, 409)
+	}
+	tokenHeader := http.Header{regHeader: {configured.RegistrationVersion}}
+	call("POST", issue, "", tokenHeader, 201)
+	current := read()
+	if len(current.Tokens) != 1 || current.Address == nil || *current.Address != "two.example" {
+		t.Fatal("expected one active token on the reviewed endpoint")
+	}
+	tokenPath := issue + "/" + idPath(current.Tokens[0].ID)
+	replacement := newCluster("remote", nil, nil)
+	replacement.SetUID("recreated")
+	reg.SetManagement(fakeKubeClientWithClusters(replacement))
+	next := read()
+	if next.RegistrationVersion == original.RegistrationVersion || next.EndpointVersion == original.EndpointVersion ||
+		next.Address != nil || len(next.Tokens) != 0 {
+		t.Fatal("replacement inherited a predecessor version or metadata")
+	}
+	put("wrong.example", current, 409)
+	call("POST", issue, "", tokenHeader, 409)
+	call("DELETE", tokenPath, "", tokenHeader, 409)
+	if after := read(); after.Address != nil || len(after.Tokens) != 0 {
+		t.Fatal("registration change did not fence an older form")
+	}
+	put("new.example", next, 200)
+	fresh := http.Header{regHeader: {next.RegistrationVersion}}
+	call("POST", issue, "", fresh, 201)
+	reissued := read()
+	if len(reissued.Tokens) != 1 {
+		t.Fatal("could not issue token for the replacement")
+	}
+	call("DELETE", issue+"/"+idPath(reissued.Tokens[0].ID), "", fresh, 204)
+	if got := read(); len(got.Tokens) != 0 {
+		t.Fatal("current registration token remained active")
+	}
+}
+
 func TestSFTPClusterUnit_HostKeyFingerprint(t *testing.T) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
