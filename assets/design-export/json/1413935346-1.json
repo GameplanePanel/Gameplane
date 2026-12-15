@@ -236,7 +236,7 @@
           "name": "Remove tunnel credentials",
           "type": "TEXT",
           "x": 16,
-          "y": 144,
+          "y": 153,
           "width": 320,
           "height": 21,
           "fills": [{"type": "SOLID", "color": "#F78ABD"}],
@@ -244,6 +244,20 @@
           "text": "Remove tunnel credentials",
           "font": ["Geist", 600, 14],
           "lineHeight": {"value": 145.00000476837158, "unit": "PERCENT"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Save the provider before storing credentials. To change providers, disable the tunnel and remove its credentials first.",
+          "type": "TEXT",
+          "x": 16,
+          "y": 124,
+          "width": 880,
+          "height": 19,
+          "fills": [{"type": "SOLID", "color": "#BCB6C5"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Save the provider before storing credentials. To change providers, disable the tunnel and remove its credentials first.",
+          "font": ["Geist", 400, 13],
+          "lineHeight": {"value": 19, "unit": "PIXELS"},
           "variables": {"fontFamily": "typography/font-sans"}
         }
       ]
