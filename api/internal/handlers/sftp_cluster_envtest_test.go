@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
@@ -11,10 +12,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -63,7 +66,11 @@ func sftpClusterEnvtestHostKey(t *testing.T, name string) string {
 		t.Fatalf("create host key secret: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = kubeC.Secrets(scope.DefaultNamespace).Delete(t.Context(), name, metav1.DeleteOptions{})
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		if err := kubeC.Secrets(scope.DefaultNamespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("delete host key fixture: %v", err)
+		}
 	})
 	return ssh.FingerprintSHA256(pub)
 }
@@ -76,7 +83,11 @@ func sftpClusterEnvtestRegister(t *testing.T, prefix string) string {
 		t.Fatalf("register cluster %s: %v", name, err)
 	}
 	t.Cleanup(func() {
-		_ = kubeC.Clusters().Delete(t.Context(), name, metav1.DeleteOptions{})
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer cancel()
+		if err := kubeC.Clusters().Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("delete registration fixture: %v", err)
+		}
 	})
 	return name
 }
@@ -93,6 +104,23 @@ func sftpClusterEnvtestDo(t *testing.T, h http.Handler, method, path, body strin
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req.WithContext(ctx))
 	return rr
+}
+
+func TestSFTPClusterEnvtest_CleanupRemovesCredentialsAndRegistration(t *testing.T) {
+	secret := uniqueResourceName("sftp-cleanup")
+	var cluster string
+	if !t.Run("fixtures", func(t *testing.T) {
+		sftpClusterEnvtestHostKey(t, secret)
+		cluster = sftpClusterEnvtestRegister(t, "sftp-cleanup")
+	}) {
+		return
+	}
+	if _, err := kubeC.Secrets(scope.DefaultNamespace).Get(t.Context(), secret, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("host key left behind: %v", err)
+	}
+	if _, err := kubeC.Clusters().Get(t.Context(), cluster, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("registration left behind: %v", err)
+	}
 }
 
 // The panel's own endpoint reads its fingerprint from the host key Secret on the apiserver.

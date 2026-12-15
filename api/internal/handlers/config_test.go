@@ -2,11 +2,12 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -14,16 +15,32 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
+func TestHandlerStoresIsolateLiveGrants(t *testing.T) {
+	first, second := newTestStore(t), newTestStore(t)
+	const role = "isolation-check"
+	seedRole(t, first, role, "servers:read")
+	if roleHasPermission(t, second, role, "servers:read") {
+		t.Fatal("a different live fixture inherited server access")
+	}
+	seedRole(t, second, role, "templates:read")
+	if roleHasPermission(t, first, role, "templates:read") || !roleHasPermission(t, first, role, "servers:read") {
+		t.Fatal("the second fixture changed the first fixture's grants")
+	}
+}
+
+var testStoreID atomic.Uint64
+
 // newTestStore opens an in-memory SQLite store and runs migrations.
 // Each test gets its own store so PUT/GET cases don't bleed.
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite", "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
+	dsn := fmt.Sprintf("file:handlers-%d?mode=memory&cache=shared&_pragma=journal_mode(WAL)", testStoreID.Add(1))
+	store, err := db.Open(t.Context(), "sqlite", dsn)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
+	if err := store.Migrate(t.Context()); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return store
@@ -62,7 +79,10 @@ func doReq(t *testing.T, method, url string, body any) (int, []byte) {
 		t.Fatalf("do: %v", err)
 	}
 	defer resp.Body.Close()
-	out, _ := io.ReadAll(resp.Body)
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
 	return resp.StatusCode, out
 }
 
@@ -165,10 +185,12 @@ func TestConfig_PutUpsert(t *testing.T) {
 	if s, b := doReq(t, "PUT", srv.URL+"/admin/config/telemetry", second); s != 200 {
 		t.Fatalf("second PUT status %d body=%s", s, b)
 	}
-	_, body := doReq(t, "GET", srv.URL+"/admin/config", nil)
+	status, body := doReq(t, "GET", srv.URL+"/admin/config", nil)
 	var all map[string]telemetryCfg
-	_ = json.Unmarshal(body, &all)
-	if all["telemetry"].SendMetrics {
+	if status != 200 || json.Unmarshal(body, &all) != nil {
+		t.Fatalf("read telemetry after update: %d %s", status, body)
+	}
+	if telemetry, ok := all["telemetry"]; !ok || telemetry.SendMetrics {
 		t.Fatalf("expected upsert to flip SendMetrics to false; got %+v", all["telemetry"])
 	}
 }
@@ -264,9 +286,11 @@ func TestConfig_GetSkipsUnknownSections(t *testing.T) {
 	if err != nil {
 		t.Fatalf("insert legacy: %v", err)
 	}
-	_, body := doReq(t, "GET", srv.URL+"/admin/config", nil)
+	status, body := doReq(t, "GET", srv.URL+"/admin/config", nil)
 	var all map[string]json.RawMessage
-	_ = json.Unmarshal(body, &all)
+	if status != 200 || json.Unmarshal(body, &all) != nil || len(all["telemetry"]) == 0 {
+		t.Fatalf("unexpected configuration: %d %s", status, body)
+	}
 	if _, ok := all["legacy"]; ok {
 		t.Fatalf("legacy section should be filtered out; got %v", all)
 	}
