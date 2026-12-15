@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/rcon"
+	"github.com/GameplanePanel/gameplane/agent/internal/target"
 )
 
 func newSrv(t *testing.T, game string, rc Rcon) *httptest.Server {
@@ -126,6 +127,37 @@ func TestServe_CacheReturnsLastResult(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("rcon called %d times, want 1 (cache should hold)", count)
+	}
+}
+
+func TestScopedPlayersAlwaysRefreshesOnBoundRoute(t *testing.T) {
+	rows := []string{"Alice", "Bob", "Carol"}
+	calls := 0
+	rc := &fakeRcon{respond: func(string) (string, error) {
+		if calls >= len(rows) {
+			t.Fatal("unexpected roster lookup")
+		}
+		calls++
+		return "There are 1 of a max of 20 players online: " + rows[calls-1], nil
+	}}
+	r := chi.NewRouter()
+	r.Route("/v1/targets/{uid}", func(sub chi.Router) {
+		sub.Use(target.Guard("current"))
+		Mount(sub, rc, "minecraft-java", minecraftActions())
+	})
+	for _, tc := range []struct {
+		path, player string
+		fresh        bool
+	}{
+		{"/players", "Alice", false}, {"/players", "Alice", false}, {"/scoped/players", "Bob", true}, {"/scoped/players", "Carol", true}, {"/players", "Carol", false},
+	} {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/targets/current"+tc.path, nil)
+		r.ServeHTTP(rr, req)
+		var snap Snapshot
+		if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &snap) != nil || snap.Fresh != tc.fresh || len(snap.Players) != 1 || snap.Players[0] != tc.player {
+			t.Fatalf("%s returned %d: %s", tc.path, rr.Code, rr.Body)
+		}
 	}
 }
 

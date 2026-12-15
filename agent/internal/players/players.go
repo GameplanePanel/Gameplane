@@ -75,6 +75,7 @@ type Snapshot struct {
 	Players      []string     `json:"players"`
 	Entries      []Entry      `json:"entries,omitempty"`
 	AsOf         string       `json:"asOf"`
+	Fresh        bool         `json:"fresh,omitempty"`
 	Capabilities Capabilities `json:"capabilities"`
 }
 
@@ -113,7 +114,8 @@ func Mount(r chi.Router, rc Rcon, game string, actions *caps.PlayerActions, data
 		}
 	}
 
-	r.Get("/players", h.serve)
+	r.Get("/players", func(w http.ResponseWriter, req *http.Request) { h.serve(w, req, false) })
+	r.Get("/scoped/players", func(w http.ResponseWriter, req *http.Request) { h.serve(w, req, true) })
 	r.Get("/players/banned", h.banned)
 	r.Get("/players/operators", h.operators)
 	r.Post("/players/kick", h.kick)
@@ -126,13 +128,13 @@ func Mount(r chi.Router, rc Rcon, game string, actions *caps.PlayerActions, data
 
 const cacheTTL = 5 * time.Second
 
-func (h *handler) serve(w http.ResponseWriter, req *http.Request) {
+func (h *handler) serve(w http.ResponseWriter, req *http.Request, requireFresh bool) {
 	h.mu.Lock()
 	fresh := time.Since(h.lastFetch) < cacheTTL
 	result, err := h.lastResult, h.lastErr
 	h.mu.Unlock()
 
-	if !fresh {
+	if requireFresh || !fresh {
 		result, err = h.fetch(req.Context())
 	}
 	if errors.Is(err, rcon.ErrDisabled) {
@@ -156,6 +158,12 @@ func (h *handler) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	result.Capabilities = h.capabilities()
+	// Set the proof on this response only. A subsequent cached query must
+	// never inherit freshness from the moderation lookup that populated it.
+	if requireFresh {
+		w.Header().Set("Cache-Control", "no-store")
+		result.Fresh = true
+	}
 	httpjson.Write(w, http.StatusOK, result)
 }
 

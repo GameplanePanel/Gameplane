@@ -36,6 +36,9 @@ func TestOperationAllowlist(t *testing.T) {
 	}{
 		{http.MethodGet, "/console", 0, true},
 		{http.MethodGet, "/players/operators", 0, true},
+		{http.MethodGet, "/scoped/players", 0, true},
+		{http.MethodPost, "/scoped/players", 0, false},
+		{http.MethodGet, "/scoped/players/", 0, false},
 		{http.MethodPost, "/players/operators", 0, false},
 		{http.MethodGet, "/players/operators/../files/read", 0, false},
 		{http.MethodPost, "/files/write", 64 << 20, true},

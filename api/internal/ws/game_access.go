@@ -13,6 +13,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
@@ -27,6 +28,7 @@ type rosterEntry struct {
 	Targets     map[string]string `json:"targets,omitempty"`
 }
 type rosterSnapshot struct {
+	Fresh        bool            `json:"fresh,omitempty"`
 	Online       *int            `json:"online,omitempty"`
 	Max          *int            `json:"max,omitempty"`
 	Players      []string        `json:"players"`
@@ -85,7 +87,7 @@ func projectPlayer(ctx context.Context, b access.Binding, entry rosterEntry, ide
 	if display == "" {
 		display = target
 	}
-	if !ident && (display == entry.SteamID || display == entry.UUID || platformID.MatchString(display)) {
+	if !ident && repeatsPlayerID(display, entry) {
 		display = "Player"
 	}
 	out := rosterEntry{Name: display, DisplayName: display}
@@ -103,19 +105,23 @@ func projectPlayer(ctx context.Context, b access.Binding, entry rosterEntry, ide
 			if out.Targets == nil {
 				out.Targets = map[string]string{}
 			}
-			out.Targets[action] = auth.PlayerReference(ctx, b.Snapshot.UserID, gameTarget(b), action, target, time.Now().Add(time.Minute).Unix())
+			out.Targets[action] = auth.PlayerReference(ctx, b.Snapshot.UserID, gameTarget(b), action, playerReferenceIdentity(entry, target), time.Now().Add(time.Minute).Unix())
 		}
 	}
 	return out, target
 }
 
-func (p *proxy) roster(req *http.Request) (rosterSnapshot, bool) {
+func (p *proxy) roster(req *http.Request, fresh bool) (rosterSnapshot, bool) {
 	var roster rosterSnapshot
 	get := req.Clone(req.Context())
 	get.Method = http.MethodGet
 	get.Body = http.NoBody
 	get.ContentLength = 0
-	buf, ok := gameResult(get, p.httpProxy("/players"))
+	path := "/players"
+	if fresh {
+		path = "/scoped/players"
+	}
+	buf, ok := gameResult(get, p.httpProxy(path))
 	if !ok {
 		return roster, false
 	}
@@ -125,7 +131,7 @@ func (p *proxy) roster(req *http.Request) (rosterSnapshot, bool) {
 			data = hydrated
 		}
 	}
-	if json.Unmarshal(data, &roster) != nil || roster.Online == nil {
+	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(data))) || json.Unmarshal(data, &roster) != nil || roster.Online == nil || fresh && !roster.Fresh {
 		return roster, false
 	}
 	if len(roster.Entries) == 0 {
@@ -141,6 +147,10 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {
 			b, scoped := access.ServerFrom(req.Context())
 			if !scoped {
+				if access.RuntimeFrom(req.Context()) != nil {
+					http.NotFound(w, req)
+					return
+				}
 				if path == "/players" {
 					selected.hydratedPlayers(path)(w, req)
 				} else {
@@ -148,7 +158,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 				}
 				return
 			}
-			if b.Server.Target.UID != selected.remoteUID {
+			if b.Server.Target.UID == "" || b.Server.Target.UID != selected.remoteUID || !selected.matchesSelection(req) {
 				http.NotFound(w, req)
 				return
 			}
@@ -165,7 +175,15 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 					empty()
 					return
 				}
-				data, ok := selected.roster(req)
+				current := gameOperation(ctx, b, "players.kick", "POST", "/players/kick", sa.Selector{}) ||
+					gameOperation(ctx, b, "players.ban", "POST", "/players/ban", sa.Selector{})
+				data, ok := selected.roster(req, current)
+				verified := current && ok && data.complete()
+				if current && !ok {
+					// Older agents may still support read-only rosters. Never
+					// use that fallback when selecting a moderation target.
+					data, ok = selected.roster(req, false)
+				}
 				if !ok {
 					http.Error(w, "player query unavailable", http.StatusBadGateway)
 					return
@@ -178,7 +196,7 @@ func (p *proxy) gameHTTP(path string) http.HandlerFunc {
 				var actions []string
 				for _, verb := range []string{"kick", "ban", "unban"} {
 					id := "players." + verb
-					out.Capabilities[verb] = (data.Capabilities[verb] || b.Snapshot.MappedModeration(b.Server, id) != "") && gameOperation(ctx, b, id, "POST", "/players/"+verb, sa.Selector{})
+					out.Capabilities[verb] = (verb == "unban" || verified) && (data.Capabilities[verb] || b.Snapshot.MappedModeration(b.Server, id) != "") && gameOperation(ctx, b, id, "POST", "/players/"+verb, sa.Selector{})
 					if verb != "unban" && out.Capabilities[verb] {
 						actions = append(actions, id)
 					}
@@ -301,9 +319,10 @@ func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Bind
 		return
 	}
 	var body moderationRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4<<10))
+	rawBody, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 4<<10))
+	dec := json.NewDecoder(bytes.NewReader(rawBody))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF || !body.hasOneTarget() {
+	if err != nil || !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(rawBody))) || dec.Decode(&body) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) || !body.hasOneTarget() {
 		http.Error(w, "invalid player target", http.StatusBadRequest)
 		return
 	}
@@ -328,7 +347,7 @@ func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Bind
 		return
 	}
 	if strings.HasPrefix(id, "players.") {
-		target, ok := p.currentTarget(req, b, id, body)
+		target, ok := p.currentTarget(req, b, id, body, true)
 		if !ok {
 			http.Error(w, "player target unavailable", http.StatusForbidden)
 			return
@@ -341,11 +360,16 @@ func (p *proxy) moderate(w http.ResponseWriter, req *http.Request, b access.Bind
 			return
 		}
 		body.Name = name
-	} else if body.Target != "" || platformID.MatchString(body.Name) && !gameOperation(req.Context(), b, "players.identityDetails", "GET", "/players/whitelist", sa.Selector{}) {
+	} else if body.Target != "" || platformID.MatchString(strings.TrimSpace(body.Name)) && !gameOperation(req.Context(), b, "players.identityDetails", "GET", "/players/whitelist", sa.Selector{}) {
 		http.Error(w, "invalid allowlist target", http.StatusBadRequest)
 		return
 	}
 	body.Target = ""
+	current, currentOK := refreshGameBinding(req.Context(), b, id)
+	if !currentOK || current.Snapshot.MappedModeration(current.Server, id) != "" || !gameOperation(req.Context(), current, id, "POST", path, sa.Selector{}) {
+		http.Error(w, "operation unavailable", http.StatusForbidden)
+		return
+	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		http.Error(w, "invalid player target", http.StatusBadRequest)
@@ -377,7 +401,7 @@ func (p *proxy) allowlistTarget(req *http.Request, b access.Binding, body modera
 	matches := 0
 	for _, raw := range entries {
 		if body.Target != "" && auth.MatchesPlayerReference(ctx, b.Snapshot.UserID, gameTarget(b), "allowlist.remove", raw, body.Target) ||
-			body.Target == "" && body.Name == raw && (ident || !platformID.MatchString(raw)) {
+			body.Target == "" && body.Name == raw && (ident || !platformID.MatchString(strings.TrimSpace(raw))) {
 			selected = raw
 			matches++
 		}
@@ -385,7 +409,7 @@ func (p *proxy) allowlistTarget(req *http.Request, b access.Binding, body modera
 	return selected, matches == 1
 }
 
-func (p *proxy) currentTarget(req *http.Request, b access.Binding, id string, body moderationRequest) (string, bool) {
+func (p *proxy) currentTarget(req *http.Request, b access.Binding, id string, body moderationRequest, native bool) (string, bool) {
 	ctx := req.Context()
 	list := "/players"
 	var entries []rosterEntry
@@ -400,13 +424,14 @@ func (p *proxy) currentTarget(req *http.Request, b access.Binding, id string, bo
 			return "", false
 		}
 	} else {
-		data, ok := p.roster(req)
-		if !ok || *data.Online < 0 {
+		data, ok := p.roster(req, true)
+		if !ok || !data.complete() || native && !data.Capabilities[strings.TrimPrefix(id, "players.")] {
 			return "", false
 		}
 		entries = data.Entries
 	}
 	ident := gameOperation(ctx, b, "players.identityDetails", "GET", list, sa.Selector{})
+	checkOffline := id == "players.ban" && !gameOperation(ctx, b, "players.roster", "GET", "/players", sa.Selector{})
 	matches := 0
 	var target string
 	for _, entry := range entries {
@@ -414,19 +439,19 @@ func (p *proxy) currentTarget(req *http.Request, b access.Binding, id string, bo
 		if raw == "" {
 			continue
 		}
-		if body.Target != "" && auth.MatchesPlayerReference(ctx, b.Snapshot.UserID, gameTarget(b), id, raw, body.Target) || body.Target == "" && body.Name == row.DisplayName && body.Name != "Player" {
+		if body.Target != "" && auth.MatchesPlayerReference(ctx, b.Snapshot.UserID, gameTarget(b), id, playerReferenceIdentity(entry, raw), body.Target) || body.Target == "" && strings.EqualFold(body.Name, row.DisplayName) && row.DisplayName != "Player" {
 			target = raw
 			matches++
 		}
 		// A hidden but live identity cannot be treated as an offline name.
-		if id == "players.ban" && raw == body.Name && !gameOperation(ctx, b, "players.roster", "GET", "/players", sa.Selector{}) {
+		if checkOffline && body.liveAlias(entry) {
 			return "", false
 		}
 	}
-	if matches == 1 && id == "players.ban" && !gameOperation(ctx, b, "players.roster", "GET", "/players", sa.Selector{}) {
+	if matches == 1 && checkOffline {
 		return "", false
 	}
-	if matches == 0 && id == "players.ban" && body.Target == "" && body.Name != "Player" && !platformID.MatchString(body.Name) {
+	if matches == 0 && id == "players.ban" && body.Target == "" && body.Name != "" && body.Name == strings.TrimSpace(body.Name) && !strings.EqualFold(body.Name, "Player") && !platformID.MatchString(body.Name) {
 		return body.Name, true
 	}
 	return target, matches == 1

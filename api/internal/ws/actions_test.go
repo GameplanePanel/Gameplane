@@ -131,10 +131,10 @@ func TestScopedActionReplyFiltersMinecraftSaveAcknowledgement(t *testing.T) {
 
 func TestScopedBanActionRequiresOnePlayerTarget(t *testing.T) {
 	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/players" {
+		if r.Method != http.MethodGet || r.URL.Path != "/scoped/players" {
 			t.Errorf("unexpected agent request %s %s", r.Method, r.URL.Path)
 		}
-		_, _ = io.WriteString(w, `{"online":0,"players":[]}`)
+		_, _ = io.WriteString(w, `{"fresh":true,"online":0,"players":[]}`)
 	}))
 	defer agent.Close()
 	p := &proxy{transport: testDirectTransport(agent)}
@@ -160,6 +160,34 @@ func TestScopedBanActionRequiresOnePlayerTarget(t *testing.T) {
 				t.Fatalf("status = %d, accepted = %t", rr.Code, ok)
 			}
 		})
+	}
+}
+
+func TestActionSelectionAndBodyCheckedBeforeStdin(t *testing.T) {
+	k := newActionsFakeClient(t, stdinActionTemplate())
+	r := mountRunAction(&proxy{k: k, stdin: panicStdinWriter{t: t}})
+	for _, tc := range []struct {
+		body, uid string
+		scoped    bool
+	}{
+		{`{"id":"another","ID":"announce","params":{"message":"value"}}`, "", false},
+		{`{"id":"announce","params":{"message":"A","message":"B"}}`, "", false},
+		{`{"id":"announce","params":{"message":"value"}}`, "previous", false},
+		{`{"id":"announce","params":{"message":"value"}}`, "", true},
+	} {
+		ctx := t.Context()
+		if tc.scoped {
+			ctx = access.WithRuntime(ctx, &access.Runtime{})
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/alpha/actions/run", strings.NewReader(tc.body))
+		if tc.uid != "" {
+			req.Header.Set("X-Gameplane-Server-UID", tc.uid)
+		}
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		if rr.Code < 400 || rr.Code >= 500 {
+			t.Fatalf("status %d for %s", rr.Code, tc.body)
+		}
 	}
 }
 

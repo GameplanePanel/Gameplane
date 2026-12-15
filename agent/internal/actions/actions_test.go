@@ -101,6 +101,39 @@ func TestScopedRunVerifiesDeployedCommandBeforeUse(t *testing.T) {
 	}
 }
 
+func TestScopedRunRefusesAmbiguousDefinitionsAndPartialSequences(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		specs    []caps.ServerAction
+		trailing string
+	}{
+		{"changed transport", []caps.ServerAction{{ID: "act", Command: "save", Transport: "other"}}, ""},
+		{"ambiguous id", []caps.ServerAction{{ID: "act", Command: "old"}, {ID: "act", Command: "save"}}, ""},
+		{"trailing value", []caps.ServerAction{{ID: "act", Command: "save"}}, "{}"},
+		{"late render error", []caps.ServerAction{{ID: "act", Commands: []string{"save", "{{.Params.missing}}"}}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := &fakeRcon{}
+			r := chi.NewRouter()
+			Mount(r, rc, "game", tc.specs)
+			commands := tc.specs[0].Commands
+			if len(commands) == 0 {
+				commands = []string{"save"}
+			}
+			body, err := json.Marshal(runReq{ID: "act", Definition: gameaction.Definition(commands, nil)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/scoped/actions/run", bytes.NewReader(append(body, tc.trailing...)))
+			rr := httptest.NewRecorder()
+			r.ServeHTTP(rr, req)
+			if rr.Code < 400 || rc.last() != "" {
+				t.Fatalf("status %d calls %v", rr.Code, rc.calls)
+			}
+		})
+	}
+}
+
 func checkScopedRun(t *testing.T, prefix string) {
 	t.Helper()
 	rc := &fakeRcon{}

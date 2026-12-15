@@ -16,6 +16,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/gameaction"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
@@ -64,6 +65,11 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 		http.Error(w, "kube client not configured", http.StatusServiceUnavailable)
 		return
 	}
+	b, scoped := access.ServerFrom(req.Context())
+	if !p.matchesSelection(req) || !scoped && access.RuntimeFrom(req.Context()) != nil || scoped && (p.remoteUID == "" || p.remoteUID != b.Server.Target.UID) {
+		http.NotFound(w, req)
+		return
+	}
 	name := chi.URLParam(req, "name")
 	ns, err := scope.Resolve(req)
 	if err != nil {
@@ -79,7 +85,7 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	_ = req.Body.Close()
 
 	var body actionRunReq
-	if err := json.Unmarshal(raw, &body); err != nil {
+	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &body) != nil {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid json body"))
 		return
 	}
@@ -94,7 +100,6 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	req.Body = io.NopCloser(bytes.NewReader(raw))
 
 	var server, tmpl *unstructured.Unstructured
-	b, scoped := access.ServerFrom(req.Context())
 	if scoped {
 		server, err = p.k.GetServer(req.Context(), ns, name)
 		if err == nil {
@@ -123,22 +128,32 @@ func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common st
 	}
 
 	if scoped {
-		allowed := gameOperation(req.Context(), b, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID})
-		if common != "" {
-			verb := strings.TrimPrefix(common, "players.")
-			allowed = b.Snapshot.MappedModeration(b.Server, common) == body.ID && gameOperation(req.Context(), b, common, "POST", "/players/"+verb, sa.Selector{})
+		allowed := func(check access.Binding) bool {
+			if !check.Server.SameCommand(tmpl, body.ID) {
+				return false
+			}
+			if common != "" {
+				verb := strings.TrimPrefix(common, "players.")
+				return check.Snapshot.MappedModeration(check.Server, common) == body.ID && gameOperation(req.Context(), check, common, "POST", "/players/"+verb, sa.Selector{})
+			}
+			return gameOperation(req.Context(), check, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID})
 		}
-		if b.Server.Target.UID != string(server.GetUID()) || !b.Server.SameCommand(tmpl, body.ID) || !allowed {
+		if b.Server.Target.UID != string(server.GetUID()) || !allowed(b) {
 			http.Error(w, "command unavailable", http.StatusForbidden)
 			return
 		}
-		if effect, _ := b.Server.NamedCommand(body.ID); strings.HasPrefix(effect, "players.") {
+		effect, _ := b.Server.NamedCommand(body.ID)
+		if strings.HasPrefix(effect, "players.") {
 			if !p.preparePlayerAction(w, req, b, effect, body.Params) {
 				return
 			}
 		}
 		if _, err := gameaction.Resolve(actionParams(action), body.Params); err != nil {
 			http.Error(w, "invalid command parameters", http.StatusBadRequest)
+			return
+		}
+		if current, ok := refreshGameBinding(req.Context(), b, effect); !ok || !allowed(current) {
+			http.Error(w, "command unavailable", http.StatusForbidden)
 			return
 		}
 		body.Definition = gameaction.Definition(actionCommands(action), actionParams(action))
@@ -182,7 +197,7 @@ func (p *proxy) preparePlayerAction(w http.ResponseWriter, req *http.Request, b 
 		http.Error(w, "invalid player target", http.StatusBadRequest)
 		return false
 	}
-	target, ok := p.currentTarget(req, b, effect, body)
+	target, ok := p.currentTarget(req, b, effect, body, false)
 	if !ok {
 		http.Error(w, "target unavailable", http.StatusForbidden)
 		return false

@@ -54,7 +54,7 @@ const DefaultStreamBodyLimit int64 = 20 << 30
 
 // Allowed returns the request body cap for the exact supported operation.
 func Allowed(method, path string) (int64, bool) {
-	if path == "/scoped/files/review" {
+	if path == "/scoped/files/review" || path == "/scoped/players" {
 		return 0, method == http.MethodGet
 	}
 	if strings.HasPrefix(path, "/scoped/files/") || path == "/scoped/mods/upload" || path == "/scoped/mods/install" || path == "/scoped/actions/run" {
