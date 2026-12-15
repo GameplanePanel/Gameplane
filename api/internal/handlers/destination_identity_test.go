@@ -260,3 +260,42 @@ func TestMixedPolicyAndPackPreconditionsMustAgree(t *testing.T) {
 	_ = unstructured.SetNestedMap(next.Object, policyForDestination("approved"), "spec", "backupPolicy")
 	f.destinationRequest(t, http.MethodPut, "/servers/arena", next, 200, "uid-approved")
 }
+
+func TestSnapshotSchedulingAndRecoveryWithoutARepository(t *testing.T) {
+	f := destinationFixture(t)
+	ns := f.src.GetNamespace()
+	for _, name := range []string{"approved", "other"} {
+		if err := f.k.Typed.CoreV1().Secrets(ns).Delete(t.Context(), name, metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	schedule := fleetObject("BackupSchedule", ns, "snapshots", "")
+	schedule.Object["spec"] = map[string]any{"schedule": "0 2 * * *", "serverRef": map[string]any{"name": "arena"}, "strategy": "volume-snapshot"}
+	f.destinationRequest(t, http.MethodPost, "/schedules", schedule, 403, "uid-approved")
+	f.destinationRequest(t, http.MethodPost, "/schedules", schedule, 201)
+	backup := admissionBackup(t, f.k, f.src, "volume-snapshot")
+	clone := destinationRestore(ns, "copy", backup.GetName())
+	f.destinationRequest(t, http.MethodPost, "/restores", clone, 403, "uid-approved")
+	f.destinationRequest(t, http.MethodPost, "/restores", clone, 201)
+	for kind, name := range map[string]string{"schedules": "snapshots", "restores": "restore"} {
+		job, err := f.k.Dynamic.Resource(kube.GVRs[kind]).Namespace(ns).Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, present := job.GetAnnotations()[access.RecoveryDestinationUID]; present {
+			t.Fatal("snapshot was assigned a repository")
+		}
+	}
+}
+
+func TestPackStatusWithholdsDestinationAfterBackupViewBlock(t *testing.T) {
+	f := destinationFixture(t)
+	if err := blockContentAction(t.Context(), f.rt, f.u.ID, "backups.view"); err != nil {
+		t.Fatal(err)
+	}
+	view := f.destinationRequest(t, http.MethodGet, "/servers/arena/modpack", nil, 200)
+	if strings.Contains(view, "approved") || strings.Contains(view, "backupDestination") ||
+		!strings.Contains(view, `"backupAvailable":false`) {
+		t.Fatal(view)
+	}
+}

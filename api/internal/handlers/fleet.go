@@ -64,6 +64,7 @@ type fleetTarget struct {
 
 type fleetServerAccess struct {
 	Power          *[]string `json:"power,omitempty"`
+	Recovery       *[]string `json:"recovery,omitempty"`
 	CanWrite       bool      `json:"canWrite"`
 	CanControl     bool      `json:"canControl"`
 	CanConsole     bool      `json:"canConsole"`
@@ -434,6 +435,8 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 						continue
 					}
 					permissions = effectiveFleetAccess(ctx, b)
+					actions := recoveryCreateActions(ctx, b)
+					permissions.Recovery = &actions
 					obj = *projectCurrentServer(ctx, b, cfgRules)
 				} else if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
 					continue
@@ -444,7 +447,7 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 				access = &permissions
 			}
 			if rt := serverpolicy.RuntimeFrom(ctx); rt != nil && serverpolicy.RecoveryKind(kind) != "" {
-				projected, ok := projectRecovery(ctx, rt, u.ID, s.cluster.id, s.namespace, kind, &obj, recoveryOp("GET", "/fleet/"+kind))
+				projected, ok := projectListedRecovery(ctx, rt, s.cluster.k, u.ID, s.cluster.id, s.namespace, kind, &obj, "/fleet/"+kind)
 				if !ok {
 					continue
 				}

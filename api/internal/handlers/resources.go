@@ -238,9 +238,18 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 			}
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && list != nil && access.RuntimeFrom(req.Context()) != nil {
+			rt, u := access.RuntimeFrom(req.Context()), auth.UserFromContext(req.Context())
+			ns, ok := resolveNS(w, req)
+			if !ok {
+				return
+			}
+			if u == nil {
+				http.NotFound(w, req)
+				return
+			}
 			items := []unstructured.Unstructured{}
 			for i := range list.Items {
-				if obj, ok := childProjection(req, kind, &list.Items[i], true); ok {
+				if obj, ok := projectListedRecovery(req.Context(), rt, k, u.ID, scope.RequestedCluster(req), ns, kind, &list.Items[i], "/"+kind); ok {
 					items = append(items, *obj)
 				}
 			}
@@ -294,7 +303,7 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && obj != nil {
 			var visible bool
-			obj, visible = childProjection(req, kind, obj, false)
+			obj, visible = childProjection(req, kind, obj)
 			if !visible {
 				httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
 				return
@@ -420,7 +429,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && access.RuntimeFrom(req.Context()) != nil {
-			projected, visible := childProjection(req, kind, created, false)
+			projected, visible := childProjection(req, kind, created)
 			if visible {
 				_ = json.NewEncoder(w).Encode(projected)
 			}
@@ -566,7 +575,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && updated != nil {
 			var visible bool
-			updated, visible = childProjection(req, kind, updated, false)
+			updated, visible = childProjection(req, kind, updated)
 			if !visible {
 				httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
 				return

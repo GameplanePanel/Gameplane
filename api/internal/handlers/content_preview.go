@@ -13,11 +13,25 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// Entry points let the viewer choose an artifact or schedule. Every submission
-// is checked again against its selected artifact, destination, job and effects.
+// These are entry points for choosing a job, not approval of any destination
+// or effect. Share the empty proposal between the fleet and single-server UI.
+func recoveryCreateActions(ctx context.Context, b access.Binding) []string {
+	job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{}}}
+	allowed := []string{}
+	for _, id := range []string{"backups.create", "schedules.create"} {
+		if recoveryAllowed(ctx, b, id, access.Projection(id), job) {
+			allowed = append(allowed, id)
+		}
+	}
+	return allowed
+}
+
 func recoveryContentEntryPoints(ctx context.Context, b access.Binding, permitted map[string]bool) {
 	job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{}}}
-	for _, id := range strings.Fields("backups.create restores.upload restores.applyExisting restores.createNew schedules.create schedules.edit schedules.retention schedules.retarget schedules.pause schedules.resume") {
+	for _, id := range recoveryCreateActions(ctx, b) {
+		permitted[id] = true
+	}
+	for _, id := range strings.Fields("restores.upload restores.applyExisting restores.createNew schedules.edit schedules.retention schedules.retarget schedules.pause schedules.resume") {
 		if access.RecoveryDecision(ctx, b, id, access.Projection(id), job, true).Status == access.Permitted {
 			permitted[id] = true
 		}

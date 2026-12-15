@@ -473,7 +473,20 @@ func grantArchive(r *http.Request, k *kube.Client, kind, name, uid, action strin
 	return err == nil && recoveryIdentityMatches(r, "X-Gameplane-Server-UID", b.Server.Target.UID) && recoveryAllowed(ctx, b, action, access.Projection(action), nil)
 }
 
-func childProjection(r *http.Request, kind string, obj *unstructured.Unstructured, collection bool) (*unstructured.Unstructured, bool) {
+// A schedule can be reassigned without changing its UID. Resolve current
+// ownership and project only the current object, never the earlier list row.
+func projectListedRecovery(ctx context.Context, rt *access.Runtime, k *kube.Client, actor int64, cl, ns, kind string, listed *unstructured.Unstructured, path string) (*unstructured.Unstructured, bool) {
+	if listed == nil || listed.GetNamespace() != ns || listed.GetName() == "" || listed.GetUID() == "" || k == nil || k.Dynamic == nil {
+		return nil, false
+	}
+	current, err := k.Dynamic.Resource(kube.GVRs[kind]).Namespace(ns).Get(ctx, listed.GetName(), metav1.GetOptions{})
+	if err != nil || current == nil || current.GetNamespace() != ns || current.GetName() != listed.GetName() || current.GetUID() != listed.GetUID() || current.GetDeletionTimestamp() != nil {
+		return nil, false
+	}
+	return projectRecovery(ctx, rt, actor, cl, ns, kind, current, recoveryOp("GET", path))
+}
+
+func childProjection(r *http.Request, kind string, obj *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
 	rt := access.RuntimeFrom(r.Context())
 	if rt == nil || kind == "" {
 		return obj, true
@@ -483,9 +496,5 @@ func childProjection(r *http.Request, kind string, obj *unstructured.Unstructure
 	if err != nil || u == nil {
 		return nil, false
 	}
-	path := "/" + kind
-	if !collection {
-		path += "/{name}"
-	}
-	return projectRecovery(r.Context(), rt, u.ID, scope.RequestedCluster(r), ns, kind, obj, recoveryOp("GET", path))
+	return projectRecovery(r.Context(), rt, u.ID, scope.RequestedCluster(r), ns, kind, obj, recoveryOp("GET", "/"+kind+"/{name}"))
 }
