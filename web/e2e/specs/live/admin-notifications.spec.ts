@@ -7,9 +7,8 @@ import { loginIfNeeded, apiSend, seedHeaders } from "./_seed";
 // persist through PUT /admin/config/notifications and the labelled Secret, and the SSRF
 // guard is observed at delivery time through "Send test".
 //
-// PREMISE NOTE (edit step): no UI edits a sink's URL, and the URL is never returned to the
-// browser (it is written only into a labelled Secret). The "edit" step therefore toggles the
-// sink's enabled switch, saves, reloads and asserts the persisted state flipped.
+// The saved URL stays in a labelled Secret. The config edit below tests the
+// enabled switch independently of the privileged credential replacement action.
 //
 // PREMISE NOTE (error path): saving does NOT reject https://169.254.169.254/. The API only
 // checks scheme (https only) and host on save (api/internal/handlers/notifications.go requireURL). The
@@ -105,7 +104,19 @@ test.describe("live: admin notifications", () => {
 
     const row = page.getByRole("listitem").filter({ hasText: sink });
     await expect(row).toBeVisible({ timeout: 15_000 });
-    await row.getByRole("button", { name: "Send test" }).click();
-    await expect(row.getByText(/not an allowed destination/i)).toBeVisible({ timeout: 20_000 });
+    const [delivery] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/admin/notifications/sinks/${sink}/test`,
+      ),
+      row.getByRole("button", { name: "Send test" }).click(),
+    ]);
+    // The delivery handler deliberately hides recipient URLs and upstream
+    // errors. Check the wire response as well as the corresponding row.
+    const message = "notification test delivery failed";
+    expect(delivery.status()).toBe(502);
+    expect((await delivery.text()).trim()).toBe(message);
+    await expect(row.getByText(message, { exact: true })).toBeVisible();
+    await expect(row).not.toContainText("169.254.169.254");
   });
 });
