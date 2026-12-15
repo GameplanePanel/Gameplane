@@ -380,6 +380,44 @@ func TestDestinationCreateAndCredentialRotationAreIndependent(t *testing.T) {
 	}
 }
 
+func TestDestinationSelectionRequiresCompleteRepository(t *testing.T) {
+	store, reg := newTestStore(t), bindingTestRegistry()
+	router, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
+	k, _ := reg.Get("remote")
+	ns := scope.DefaultNamespace
+	query := "?cluster=remote&namespace=" + ns
+	for name, fields := range map[string]map[string]string{
+		"legacy":       {"url": "s3:private", "password": "private"},
+		"empty":        {"repo": "s3:private", "password": ""},
+		"missing-host": {"repo": "sftp:agent@host:/private", "password": "private", destinationSSHKeyKey: "private"},
+		"missing-key":  {"repo": "sftp:agent@host:/private", "password": "private", destinationKnownHostsKey: "private"},
+		"complete":     {"repo": "sftp:agent@host:/private", "password": "private", destinationSSHKeyKey: "private", destinationKnownHostsKey: "private"},
+	} {
+		obj := newDestSecret(ns, name)
+		obj.UID = types.UID("identity-" + name)
+		obj.StringData = fields
+		if _, err := k.Typed.CoreV1().Secrets(ns).Create(t.Context(), obj, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if name == "complete" {
+			continue
+		}
+		body := map[string]any{"operation": "create", "name": "destination-reader", "permissions": []string{"destinations:use"},
+			"selections": map[string][]string{"destinations:use": {string(obj.UID)}}}
+		if rr := rawBindingRequest(t, router, http.MethodPost, "/scope-roles/preview"+query, body); rr.Code != http.StatusBadRequest {
+			t.Fatalf("incomplete target %s accepted: %d %s", name, rr.Code, rr.Body)
+		}
+	}
+	rr := rawBindingRequest(t, router, http.MethodGet, "/scope-roles/options"+query, nil)
+	var opts scopeOptions
+	if err := json.Unmarshal(rr.Body.Bytes(), &opts); err != nil || rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "private") {
+		t.Fatalf("destination options: %d %s", rr.Code, rr.Body)
+	}
+	if got := opts.Selections["destinations:use"]; len(got) != 1 || got[0] != (fleetTargetOption{ID: "identity-complete", Name: "complete", Namespace: ns}) {
+		t.Fatalf("selectable repositories: %+v", got)
+	}
+}
+
 func TestDestinationUsePinsLiveSecretWithinNamespace(t *testing.T) {
 	store, reg := newTestStore(t), bindingTestRegistry()
 	router, sessions := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
@@ -388,6 +426,7 @@ func TestDestinationUsePinsLiveSecretWithinNamespace(t *testing.T) {
 	choices := k.Typed.CoreV1().Secrets(ns)
 	for _, name := range []string{"default-repo", "selected-repo", "other-repo"} {
 		obj := newDestSecret(ns, name)
+		obj.StringData["repo"] = "s3://bucket"
 		obj.UID = types.UID("identity-" + name)
 		obj.ResourceVersion = "1"
 		if _, err := choices.Create(t.Context(), obj, metav1.CreateOptions{}); err != nil {
@@ -441,6 +480,7 @@ func TestDestinationUsePinsLiveSecretWithinNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	replace := newDestSecret(ns, "selected-repo")
+	replace.StringData["repo"] = "s3://bucket"
 	replace.UID = "replacement"
 	replace.ResourceVersion = "1"
 	if _, err := choices.Create(ctx, replace, metav1.CreateOptions{}); err != nil {

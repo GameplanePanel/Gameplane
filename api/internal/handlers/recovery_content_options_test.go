@@ -37,7 +37,7 @@ func TestRecoveryOptionsAndContentChangesUseCurrentServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"available", "sibling"} {
-		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: types.UID("uid-" + name), Labels: map[string]string{destinationLabel: "true"}}, Data: map[string][]byte{"password": []byte("private-repository")}}
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: types.UID("uid-" + name), Labels: map[string]string{destinationLabel: "true"}}, Data: map[string][]byte{"repo": []byte("s3:bucket/" + name), "password": []byte("private-repository")}}
 		if _, err := k.Typed.CoreV1().Secrets(ns).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -81,6 +81,9 @@ func TestRecoveryOptionsAndContentChangesUseCurrentServer(t *testing.T) {
 	}
 	if stale := do(t, r, "GET", path+"recovery-options"+query+"&expectedUid=replaced", nil); stale.Code != 404 {
 		t.Fatal(stale.Code)
+	}
+	if ambiguous := do(t, r, "GET", path+"recovery-options"+query+"&expectedUid=server-uid&expectedUid=replaced", nil); ambiguous.Code != 404 {
+		t.Fatal(ambiguous.Code)
 	}
 	// The current write must still match the server and archive reviewed by the browser.
 	write := func(kind, name string, spec map[string]any, serverUID, backupUID string, want int) {

@@ -132,8 +132,9 @@ func (h *userHandler) targetOptions(ctx context.Context, u *auth.User, id scope.
 			if list == nil {
 				return nil, errScopeChanged
 			}
-			for _, v := range list.Items {
-				if grant(string(v.UID)) && v.Name != "" && v.Namespace == ns && v.Labels[destinationLabel] == "true" && v.DeletionTimestamp == nil {
+			for i := range list.Items {
+				v := &list.Items[i]
+				if grant(string(v.UID)) && eligibleRepository(v, ns) {
 					out[key] = append(out[key], fleetTargetOption{ID: string(v.UID), Name: v.Name, Namespace: ns})
 				}
 			}

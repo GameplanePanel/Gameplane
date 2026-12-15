@@ -138,6 +138,13 @@ func admitInlinePolicy(ctx context.Context, k *kube.Client, cl, ns, name string,
 	if d.Status != access.Permitted {
 		return false
 	}
+	if old != nil && next != nil {
+		// A pause does not reauthorize a recipient. Keep even an invalid
+		// pin in place so a later resume cannot silently adopt a new UID.
+		if changes, valid := access.ScheduleChanges(old, next); valid && pauseOnly(changes) {
+			return true
+		}
+	}
 	annotations := desired.GetAnnotations()
 	delete(annotations, access.RecoveryDestinationUID)
 	desired.SetAnnotations(annotations)
@@ -152,7 +159,8 @@ func canEditInlinePolicy(b access.Binding) bool {
 func previewInlinePolicy(ctx context.Context, b access.Binding, rq access.Request, value map[string]any, child *previewResource) access.Decision {
 	unavailable := access.Decision{Request: rq, Status: access.Unavailable}
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil || len(value) != 1 || child != nil || rq.Action == "" || !canEditInlinePolicy(b) {
+	policy, present := value["backupPolicy"]
+	if rt == nil || !present || len(value) != 1 || child != nil || rq.Action == "" || !canEditInlinePolicy(b) {
 		return unavailable
 	}
 	k, ok := rt.Registry.Get(b.Server.Target.Cluster)
@@ -164,7 +172,7 @@ func previewInlinePolicy(ctx context.Context, b access.Binding, rq access.Reques
 		return unavailable
 	}
 	var next map[string]any
-	raw, err := json.Marshal(value["backupPolicy"])
+	raw, err := json.Marshal(policy)
 	if err != nil || kubejson.Unmarshal(raw, &next) != nil {
 		return unavailable
 	}
@@ -216,7 +224,7 @@ func inlinePolicyDecision(ctx context.Context, k *kube.Client, b access.Binding,
 	if pauseOnly(ids) {
 		return d, pin
 	}
-	uid, ok := approvedScheduleRepository(ctx, k, b, job, previous, pin)
+	uid, ok := approvedScheduleRepository(ctx, k, b, job, previous, b.Server.Object)
 	if !ok {
 		return unavailable, ""
 	}

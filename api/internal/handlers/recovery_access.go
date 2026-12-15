@@ -103,10 +103,13 @@ func stampRecovery(obj *unstructured.Unstructured, key, value string) {
 }
 
 func approvedRepository(ctx context.Context, k *kube.Client, b access.Binding, obj *unstructured.Unstructured) (string, bool) {
-	strategy := strAt(obj, "spec", "strategy")
+	strategy, _, err := unstructured.NestedString(obj.Object, "spec", "strategy")
+	if err != nil {
+		return "", false
+	}
 	if strategy == "volume-snapshot" {
-		_, present, _ := unstructured.NestedMap(obj.Object, "spec", "repoRef")
-		return "", !present
+		_, present, err := unstructured.NestedFieldNoCopy(obj.Object, "spec", "repoRef")
+		return "", err == nil && !present
 	}
 	if strategy != "" && strategy != "restic-snapshot" || k.Typed == nil {
 		return "", false
@@ -130,10 +133,13 @@ func approvedRepository(ctx context.Context, k *kube.Client, b access.Binding, o
 
 // Authorize a fresh selection or verify the existing admission pin. An edit
 // or resume cannot silently retarget a job to a same-named replacement Secret.
-func approvedScheduleRepository(ctx context.Context, k *kube.Client, b access.Binding, job *unstructured.Unstructured, previous, pin string) (string, bool) {
+func approvedScheduleRepository(ctx context.Context, k *kube.Client, b access.Binding, job *unstructured.Unstructured, previous string, live *unstructured.Unstructured) (string, bool) {
 	uid, ok := approvedRepository(ctx, k, b, job)
-	if pin != "" && previous == strAt(job, "spec", "repoRef", "name") && pin != uid {
-		return "", false
+	if live != nil && previous == strAt(job, "spec", "repoRef", "name") {
+		pin, pinned, err := unstructured.NestedString(live.Object, "metadata", "annotations", access.RecoveryDestinationUID)
+		if err != nil || pinned && (pin == "" || pin != uid) {
+			return "", false
+		}
 	}
 	return uid, ok
 }
@@ -262,12 +268,11 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 		}
 	}
 	if !pauseOnly(ids) {
-		var previous, pin string
+		var previous string
 		if live != nil {
 			previous = strAt(live, "spec", "repoRef", "name")
-			pin = live.GetAnnotations()[access.RecoveryDestinationUID]
 		}
-		uid, ok := approvedScheduleRepository(ctx, k, next, obj, previous, pin)
+		uid, ok := approvedScheduleRepository(ctx, k, next, obj, previous, live)
 		if !ok {
 			return false
 		}

@@ -33,7 +33,7 @@ func currentBackupInputs(ctx context.Context, k *kube.Client, backup *unstructur
 		return false
 	}
 	s, err := k.Typed.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
-	return err == nil && isDestination(s) && s.DeletionTimestamp == nil && s.Namespace == ns && s.Name == name && string(s.UID) == uid
+	return err == nil && eligibleRepository(s, ns) && s.Name == name && string(s.UID) == uid
 }
 
 func downloadableBackup(ctx context.Context, k *kube.Client, obj *unstructured.Unstructured) bool {

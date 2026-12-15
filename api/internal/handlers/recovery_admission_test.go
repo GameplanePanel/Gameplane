@@ -69,6 +69,7 @@ func admissionBackup(t *testing.T, k *kube.Client, gs *unstructured.Unstructured
 
 func TestCSIUsesAuthenticatedCreatorAndChecksCopiedReferences(t *testing.T) {
 	rt, user, k, gs := inlineTestPlacement(t, "servers:read", "servers:write", "templates:read", "backups:read", "backups:restore", "backups:write", "schedules:read", "schedules:write", "destinations:read", "destinations:manage")
+	prepareRepository(t, k, "approved")
 	user.Username = "inline-actor"
 	ns := gs.GetNamespace()
 	ctx := t.Context()

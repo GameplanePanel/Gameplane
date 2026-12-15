@@ -106,7 +106,7 @@ type modpackView struct {
 	DownloadsPath       string               `json:"downloadsPath"`
 	BackupAvailable     bool                 `json:"backupAvailable"`
 	// BackupDestination is the name of the backup destination the pre-change
-	// backup goes to (alphabetically first when several exist); empty when none.
+	// backup goes to (policy or first complete default). Empty when none.
 	BackupDestination string `json:"backupDestination,omitempty"`
 }
 
@@ -249,12 +249,13 @@ func samePack(spec, applied map[string]any, hasApplied bool) bool {
 	return true
 }
 
-// backupDestinationName returns the name of the backup destination in the
-// server's namespace (a Secret labelled gameplane.local/backup-destination=true,
-// the same discovery the /backup-destinations routes use, destinations.go),
-// or "" when there is none. When several exist the alphabetically first name
-// wins, matching the operator's choice (gameserver_modpack.go).
+// Scoped changes use the same explicit policy or complete default as recovery
+// points. Only legacy mounts mirror the historical first-labelled-name lookup.
 func (h *registryHandler) backupDestinationName(req *http.Request, target *modTarget) string {
+	if b, ok := access.ServerFrom(req.Context()); ok {
+		name, _ := recoveryPointDestination(req.Context(), target.k, b)
+		return name
+	}
 	if target.k == nil || target.k.Typed == nil {
 		return ""
 	}

@@ -20,6 +20,7 @@ import (
 
 func TestPinnedResticBackupNeedsCurrentRepository(t *testing.T) {
 	rt, user, k, gs := inlineTestPlacement(t, "servers:read", "servers:write", "backups:read", "backups:restore")
+	prepareRepository(t, k, "approved")
 	r := chi.NewRouter()
 	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
 	MountResources(r, rt.Registry, rt.Store)
@@ -62,6 +63,13 @@ func TestPinnedResticBackupNeedsCurrentRepository(t *testing.T) {
 		}
 	}
 	check("current", true)
+	secret := prepareRepository(t, k, "approved")
+	delete(secret.Data, "password")
+	if _, err := k.Typed.CoreV1().Secrets(ns).Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check("incomplete", false)
+	prepareRepository(t, k, "approved")
 	for _, header := range []string{"X-Gameplane-Server-UID", "X-Gameplane-Backup-UID"} {
 		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/backups/saved:download", nil)
 		req.Header.Set(header, "old")

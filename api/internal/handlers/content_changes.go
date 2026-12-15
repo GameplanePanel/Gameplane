@@ -46,13 +46,12 @@ func (h *registryHandler) admitPack(req *http.Request, t *modTarget, id string, 
 	if !backup {
 		return destination, true
 	}
-	name := h.backupDestinationName(req, t)
-	if name == "" {
+	name, uid := recoveryPointDestination(req.Context(), t.k, b)
+	if name == "" || uid == "" {
 		return destination, false
 	}
 	job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"strategy": "restic-snapshot", "repoRef": map[string]any{"name": name}}}}
-	uid, ok := approvedRepository(req.Context(), t.k, b, job)
-	if !ok || uid == "" || !recoveryAllowed(req.Context(), b, "backups.create", access.Projection("backups.create"), job) {
+	if !recoveryAllowed(req.Context(), b, "backups.create", access.Projection("backups.create"), job) {
 		return destination, false
 	}
 	return packDestination{name, uid}, true

@@ -70,6 +70,8 @@ func inlineTestPlacement(t *testing.T, grants ...string) (*access.Runtime, *auth
 
 func TestInlinePolicyPreviewAndSaveAuthorizeTheSameEffects(t *testing.T) {
 	rt, user, k, gs := inlineTestPlacement(t, "servers:read", "servers:write", "schedules:read", "schedules:write", "backups:read", "backups:write")
+	prepareRepository(t, k, "approved")
+	prepareRepository(t, k, "other")
 	r := chi.NewRouter()
 	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
 	MountResources(r, rt.Registry, rt.Store)
@@ -195,6 +197,7 @@ func TestInlinePolicyProvisioningNeverUsesSourceGrantsOrPins(t *testing.T) {
 				}
 			}
 			rt, u, k, src := inlineTestPlacement(t, grants...)
+			prepareRepository(t, k, "approved")
 			ctx := auth.WithUser(access.WithRuntime(t.Context(), rt), u)
 			if tc.block != "" {
 				if _, err := rt.Store.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)

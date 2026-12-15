@@ -62,7 +62,7 @@ func TestSchedulePreviewAndWriteUseLiveInputs(t *testing.T) {
 	secrets := k.Typed.CoreV1().Secrets(ns)
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 		Name: "gitops", Namespace: ns, UID: "repo-uid", Labels: map[string]string{destinationLabel: "true"},
-	}}
+	}, Data: map[string][]byte{"repo": []byte("s3:bucket/gitops"), "password": []byte("secret")}}
 	if _, err := secrets.Create(ctx, secret, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +189,22 @@ func TestSchedulePreviewAndWriteUseLiveInputs(t *testing.T) {
 	saved, err := schedules.Get(ctx, "midnight", metav1.GetOptions{})
 	if err != nil || saved.GetAnnotations()[access.RecoveryDestinationUID] != "repo-uid" || strAt(saved, "spec", "repoRef", "name") != "gitops" {
 		t.Fatalf("named destination lost on resume: %v, %v", saved, err)
+	}
+	// An explicitly empty admission pin cannot become an unpinned legacy
+	// record through an edit, even when the target policy names this Secret.
+	missing := saved.DeepCopy()
+	pins := missing.GetAnnotations()
+	pins[access.RecoveryDestinationUID] = ""
+	missing.SetAnnotations(pins)
+	if _, err := schedules.Update(ctx, missing, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	change := read(path)
+	_ = unstructured.SetNestedField(change.Object, "0 2 * * *", "spec", "schedule")
+	preview("schedules.edit", change, change.GetGeneration(), access.Unavailable)
+	call("PUT", path, change.Object, 403)
+	if _, err := schedules.Update(ctx, saved, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
 	}
 
 	// A re-created repository must never take over a long-lived schedule via

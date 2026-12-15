@@ -15,20 +15,72 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+func eligibleRepository(s *corev1.Secret, namespace string) bool {
+	if s == nil || !isDestination(s) || s.Namespace != namespace || s.Name == "" || s.UID == "" || s.DeletionTimestamp != nil ||
+		!hasSecretKey(s, "repo") || !hasSecretKey(s, "password") {
+		return false
+	}
+	return !isSFTPURL(destinationRepo(s)) || hasSecretKey(s, destinationSSHKeyKey) && hasSecretKey(s, destinationKnownHostsKey)
+}
+
+func listedRepositories(list *corev1.SecretList, namespace string) (map[string]string, string, error) {
+	if list == nil || list.Continue != "" || list.RemainingItemCount != nil && *list.RemainingItemCount != 0 {
+		return nil, "", fmt.Errorf("incomplete backup destination list")
+	}
+	seen := make(map[string]bool, len(list.Items))
+	options := make(map[string]string)
+	var first string
+	for i := range list.Items {
+		s := &list.Items[i]
+		if seen[s.Name] {
+			return nil, "", fmt.Errorf("ambiguous backup destination list")
+		}
+		seen[s.Name] = true
+		if !eligibleRepository(s, namespace) {
+			continue
+		}
+		options[s.Name] = string(s.UID)
+		if first == "" || s.Name < first {
+			first = s.Name
+		}
+	}
+	return options, first, nil
+}
+
+type repositorySelection struct {
+	name, pin        string
+	pinned, explicit bool
+}
+
+// A malformed policy or a dangling pin must never select the default.
+// Returning a pinned empty UID guarantees no live Secret can match it.
+func repositoryPolicy(server *unstructured.Unstructured) repositorySelection {
+	name := strAt(server, "spec", "backupPolicy", "repoRef", "name")
+	_, present, err := unstructured.NestedFieldNoCopy(server.Object, "spec", "backupPolicy")
+	pin, pinned, pinErr := unstructured.NestedString(server.Object, "metadata", "annotations", access.RecoveryDestinationUID)
+	if err != nil || pinErr != nil {
+		return repositorySelection{name, "", true, true}
+	}
+	return repositorySelection{name, pin, pinned, present || pinned}
+}
+
 // GitOps installations may grant get on named repositories without list.
 // Only a complete list can establish the implicit first repository.
 func recoveryDestinations(ctx context.Context, k *kube.Client, b access.Binding, ref string) (map[string]string, string, error) {
-	var approved, pin string
+	var prior repositorySelection
 	existing := b.Server.Target.UID != "" && b.Server.Object != nil
 	if existing {
-		approved = strAt(b.Server.Object, "spec", "backupPolicy", "repoRef", "name")
-		pin = b.Server.Object.GetAnnotations()[access.RecoveryDestinationUID]
+		prior = repositoryPolicy(b.Server.Object)
 	}
+	approved := prior.name
 	options := map[string]string{}
 	// A replacement Secret cannot inherit an existing server's repository
 	// approval. A future server has no policy or default to inherit.
 	result := func() (map[string]string, string, error) {
-		if pin != "" && pin != options[approved] {
+		if prior.pinned && (prior.pin == "" || prior.pin != options[approved]) {
+			delete(options, approved)
+		}
+		if options[approved] == "" {
 			approved = ""
 		}
 		return options, approved, nil
@@ -44,7 +96,7 @@ func recoveryDestinations(ctx context.Context, k *kube.Client, b access.Binding,
 			if err != nil {
 				return nil, "", fmt.Errorf("read named backup destination: %w", err)
 			}
-			if s.Name == ref && s.Namespace == b.Server.Target.Namespace && s.UID != "" && s.DeletionTimestamp == nil && s.Labels[destinationLabel] == "true" {
+			if eligibleRepository(s, b.Server.Target.Namespace) && s.Name == ref {
 				options[s.Name] = string(s.UID)
 			}
 		}
@@ -53,16 +105,11 @@ func recoveryDestinations(ctx context.Context, k *kube.Client, b access.Binding,
 	if err != nil {
 		return nil, "", fmt.Errorf("list backup destinations: %w", err)
 	}
-	var first string
-	for _, s := range list.Items {
-		if s.Namespace == b.Server.Target.Namespace && s.UID != "" && s.DeletionTimestamp == nil && s.Labels[destinationLabel] == "true" {
-			options[s.Name] = string(s.UID)
-			if first == "" || s.Name < first {
-				first = s.Name
-			}
-		}
+	options, first, err := listedRepositories(list, b.Server.Target.Namespace)
+	if err != nil {
+		return nil, "", err
 	}
-	if existing && approved == "" {
+	if existing && !prior.explicit {
 		approved = first
 	}
 	return result()
@@ -93,38 +140,27 @@ func recoveryPointDestination(ctx context.Context, k *kube.Client, dst access.Bi
 	if k == nil || k.Typed == nil || server == nil || dst.Server.Target.UID == "" {
 		return "", ""
 	}
-	eligible := func(s *corev1.Secret) bool {
-		if !isDestination(s) || s.Namespace != ns || s.Name == "" || s.UID == "" || s.DeletionTimestamp != nil ||
-			!hasSecretKey(s, "repo") || !hasSecretKey(s, "password") {
-			return false
-		}
-		return !isSFTPURL(destinationRepo(s)) || hasSecretKey(s, destinationSSHKeyKey) && hasSecretKey(s, destinationKnownHostsKey)
-	}
 	secrets := k.Typed.CoreV1().Secrets(ns)
-	pin, pinned := server.GetAnnotations()[access.RecoveryDestinationUID]
-	if _, present, err := unstructured.NestedFieldNoCopy(server.Object, "spec", "backupPolicy"); err != nil || present || pinned {
-		name := strAt(server, "spec", "backupPolicy", "repoRef", "name")
-		if err != nil || name == "" {
+	prior := repositoryPolicy(server)
+	if prior.explicit {
+		if prior.name == "" || prior.pinned && prior.pin == "" {
 			return "", ""
 		}
-		repo, err := secrets.Get(ctx, name, metav1.GetOptions{})
-		if err != nil || !eligible(repo) || repo.Name != name || pinned && string(repo.UID) != pin {
+		repo, err := secrets.Get(ctx, prior.name, metav1.GetOptions{})
+		if err != nil || !eligibleRepository(repo, ns) || repo.Name != prior.name || prior.pinned && string(repo.UID) != prior.pin {
 			return "", ""
 		}
-		return name, string(repo.UID)
+		return prior.name, string(repo.UID)
 	}
 	list, err := secrets.List(ctx, metav1.ListOptions{LabelSelector: destinationLabel + "=true"})
-	if err != nil || list.Continue != "" {
+	if err != nil {
 		return "", ""
 	}
-	var name, uid string
-	for i := range list.Items {
-		s := &list.Items[i]
-		if eligible(s) && (name == "" || s.Name < name) {
-			name, uid = s.Name, string(s.UID)
-		}
+	options, first, err := listedRepositories(list, ns)
+	if err != nil {
+		return "", ""
 	}
-	return name, uid
+	return first, options[first]
 }
 
 // recoveryOptions lists destination names that this server can use. Repository
@@ -132,7 +168,8 @@ func recoveryPointDestination(ctx context.Context, k *kube.Client, dst access.Bi
 func (h settingsAccess) recoveryOptions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	b, ok := access.ServerFrom(ctx)
-	if !ok || r.URL.Query().Get("expectedUid") != b.Server.Target.UID {
+	expected := r.URL.Query()["expectedUid"]
+	if !ok || len(expected) != 1 || expected[0] == "" || expected[0] != b.Server.Target.UID {
 		http.NotFound(w, r)
 		return
 	}
@@ -164,6 +201,13 @@ func (h settingsAccess) recoveryOptions(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		names = slices.DeleteFunc(names, func(name string) bool { return name != approved && !selected[options[name]] })
+	}
+	live, current := refreshedServerBinding(ctx, k, b)
+	if !current || repositoryPolicy(b.Server.Object) != repositoryPolicy(live.Server.Object) ||
+		managesRepositories(b.Snapshot) && !managesRepositories(live.Snapshot) ||
+		!recoveryAllowed(ctx, live, "backups.create", access.Projection("backups.create"), job) {
+		http.NotFound(w, r)
+		return
 	}
 	writeJSON(w, names)
 }
