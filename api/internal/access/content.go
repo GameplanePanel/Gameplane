@@ -22,6 +22,37 @@ func (s Server) SameContentPolicy(live Server) bool {
 		reflect.DeepEqual(s.templateSpec, live.templateSpec)
 }
 
+// Match registryProviders. A repeated provider name would make the effective
+// installation policy depend on iteration order, so no provider is selectable.
+func contentProviders(rows []any) []map[string]any {
+	seen := make(map[string]bool, len(rows))
+	out := make([]map[string]any, 0, len(rows))
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		name, _ := row["provider"].(string)
+		if name == "" {
+			continue
+		}
+		if seen[name] {
+			return nil
+		}
+		seen[name] = true
+		out = append(out, row)
+	}
+	return out
+}
+
+func providerPackMode(row map[string]any) string {
+	packs, ok := row["modpacks"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	if ref, _ := packs["refEnv"].(string); ref != "" {
+		return "env"
+	}
+	return "deps"
+}
+
 func (s Server) contentAvailable(action string) bool {
 	mods, ok, _ := unstructured.NestedMap(s.templateSpec, "capabilities", "mods")
 	if !ok {
@@ -45,7 +76,8 @@ func (s Server) contentAvailable(action string) bool {
 		}
 	}
 	ids, _, _ := unstructured.NestedMap(mods, "idList")
-	providers, _, _ := unstructured.NestedSlice(mods, "registry", "providers")
+	rows, _, _ := unstructured.NestedSlice(mods, "registry", "providers")
+	providers := contentProviders(rows)
 	switch action {
 	case "content.view":
 		return path != "" || ids != nil || len(providers) > 0
@@ -59,9 +91,27 @@ func (s Server) contentAvailable(action string) bool {
 	case "content.remove":
 		return path != "" || ids != nil
 	case "content.update", "content.install":
-		return ids != nil || path != "" && len(providers) > 0
-	case "content.packInstall", "content.packReplace", "content.packRemove":
-		return len(providers) > 0
+		if ids != nil {
+			return true
+		}
+		for _, p := range providers {
+			only, _ := p["modpacksOnly"].(bool)
+			// Dependency-mode packs install a resolved list of individual
+			// mods. Environment-mode packs use a separate mutation.
+			if path != "" && (!only || providerPackMode(p) == "deps") {
+				return true
+			}
+		}
+	case "content.packInstall", "content.packReplace":
+		for _, p := range providers {
+			if providerPackMode(p) == "env" {
+				return true
+			}
+		}
+	case "content.packRemove":
+		// Removal must still work if a replacement template no longer
+		// offers the installed pack's original provider.
+		return len(rows) > 0
 	}
 	return false
 }

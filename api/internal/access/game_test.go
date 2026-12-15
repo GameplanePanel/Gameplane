@@ -152,3 +152,40 @@ func TestDisplayedModpackModeDisclosesNoProviderSettings(t *testing.T) {
 		t.Fatalf("ambiguous provider displayed: %s", got)
 	}
 }
+
+func TestContentAvailabilityMatchesProviderInstallMode(t *testing.T) {
+	env := map[string]any{"provider": "ftb", "modpacksOnly": true, "modpacks": map[string]any{"refEnv": "PACK"}}
+	deps := map[string]any{"provider": "thunderstore", "modpacksOnly": true, "modpacks": map[string]any{}}
+	plain := map[string]any{"provider": "modrinth"}
+	for _, tc := range []struct {
+		name                     string
+		providers                []any
+		browse, mods, packs, ids bool
+	}{
+		{"environment packs only", []any{env}, true, false, true, false},
+		{"dependency packs", []any{deps}, true, true, false, false},
+		{"single mods", []any{plain}, true, true, false, false},
+		{"mixed", []any{env, plain}, true, true, true, false},
+		{"id list independent", []any{env}, true, true, true, true},
+		{"ambiguous", []any{env, env}, false, false, false, false},
+		{"malformed", []any{"missing object", map[string]any{}}, false, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mods := map[string]any{"path": "mods", "registry": map[string]any{"providers": tc.providers}}
+			if tc.ids {
+				mods["idList"] = map[string]any{"env": "MODS"}
+			}
+			s := Server{Object: &unstructured.Unstructured{}, templateSpec: map[string]any{"capabilities": map[string]any{"mods": mods}}}
+			for action, want := range map[string]bool{
+				"content.view": true, "content.browse": tc.browse,
+				"content.install": tc.mods, "content.update": tc.mods,
+				"content.packInstall": tc.packs, "content.packReplace": tc.packs,
+				"content.packRemove": true,
+			} {
+				if got := s.contentAvailable(action); got != want {
+					t.Errorf("%s = %t, want %t", action, got, want)
+				}
+			}
+		})
+	}
+}

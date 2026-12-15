@@ -40,7 +40,7 @@ func TestContentInstallRechecksSelectedActionAndProvider(t *testing.T) {
 			templates := k.Dynamic.Resource(kube.GVRs["templates"])
 			template := fleetObject("GameTemplate", "", "game", "template-uid")
 			template.Object["spec"] = map[string]any{"capabilities": map[string]any{"mods": map[string]any{
-				"path": "mods", "registry": map[string]any{"providers": []any{"known"}},
+				"path": "mods", "registry": map[string]any{"providers": []any{map[string]any{"provider": "modrinth"}}},
 				"install": map[string]any{"allowedHosts": []any{"approved.test"}},
 			}}}
 			template, err := templates.Create(ctx, template, metav1.CreateOptions{})
@@ -80,7 +80,7 @@ func TestContentInstallRechecksSelectedActionAndProvider(t *testing.T) {
 				if !valid(ctx, id) {
 					t.Fatal("initial content authority was not restored")
 				}
-				if err := unstructured.SetNestedSlice(template.Object, []any{"replacement"}, "spec", "capabilities", "mods", "registry", "providers"); err != nil {
+				if err := unstructured.SetNestedSlice(template.Object, []any{map[string]any{"provider": "curseforge"}}, "spec", "capabilities", "mods", "registry", "providers"); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := templates.Update(ctx, template, metav1.UpdateOptions{}); err != nil {

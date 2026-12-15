@@ -117,28 +117,14 @@ func displayMods(mods map[string]any) map[string]any {
 	providers, found, _ := unstructured.NestedSlice(mods, "registry", "providers")
 	if found {
 		rows := []any{}
-		seen := make(map[string]bool, len(providers))
-		for _, raw := range providers {
-			row, _ := raw.(map[string]any)
-			name, _ := row["provider"].(string)
-			if name == "" {
-				continue
-			}
-			if seen[name] {
-				return out
-			}
-			seen[name] = true
+		for _, row := range contentProviders(providers) {
 			safe := displayFields(row, "provider", "community", "steamAppID", "curseforgeGameID", "nexusGameDomain")
 			if only, ok := row["modpacksOnly"].(bool); ok {
 				safe["modpacksOnly"] = only
 			}
 			// Match registryProviders without disclosing environment names,
 			// key references, installation paths or arbitrary pack metadata.
-			if packs, ok := row["modpacks"].(map[string]any); ok {
-				mode := "deps"
-				if ref, _ := packs["refEnv"].(string); ref != "" {
-					mode = "env"
-				}
+			if mode := providerPackMode(row); mode != "" {
 				safe["modpacks"] = map[string]any{"mode": mode}
 			}
 			rows = append(rows, safe)
