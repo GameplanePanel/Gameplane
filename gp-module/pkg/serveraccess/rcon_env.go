@@ -15,29 +15,13 @@ func RCONAliases(spec map[string]any) (string, map[string]bool, bool) {
 	if env == "" {
 		return "", nil, true
 	}
-	fields, ok := contentRows(spec, "configSchema")
+	bindings, ok := schemaBindings(spec)
 	if !ok {
 		return "", nil, false
 	}
-	keys, seen := map[string]bool{}, map[string]bool{}
-	for _, raw := range fields {
-		row, _ := raw.(map[string]any)
-		key, _ := row["name"].(string)
-		if key == "" || seen[key] {
-			return "", nil, false
-		}
-		seen[key] = true
-		if row["target"] == "file" {
-			continue
-		}
-		name, valid := row["envName"].(string)
-		if !valid && row["envName"] != nil {
-			return "", nil, false
-		}
-		if name == "" {
-			name = key
-		}
-		if name == env {
+	keys := map[string]bool{}
+	for key, binding := range bindings {
+		if binding.env == env {
 			keys[key] = true
 		}
 	}
