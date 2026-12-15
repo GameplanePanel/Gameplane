@@ -62,7 +62,7 @@ func (rt Runtime) RecoveryBinding(ctx context.Context, actor int64, cl, ns, name
 
 // ChildBinding verifies the source/destination of an existing child record.
 func (rt Runtime) ChildBinding(ctx context.Context, actor int64, cl, ns, kind string, obj *unstructured.Unstructured) (Binding, error) {
-	if obj == nil || obj.GetUID() == "" || obj.GetNamespace() != ns {
+	if rt.Store == nil || rt.Registry == nil || obj == nil || obj.GetUID() == "" || obj.GetNamespace() != ns {
 		return Binding{}, errors.New("invalid child identity")
 	}
 	name, _, _ := unstructured.NestedString(obj.Object, "spec", "serverRef", "name")
@@ -87,6 +87,9 @@ func (rt Runtime) ChildBinding(ctx context.Context, actor int64, cl, ns, kind st
 		if err != nil {
 			return Binding{}, fmt.Errorf("resolve CSI recovery backup: %w", err)
 		}
+		if backup == nil {
+			return Binding{}, errors.New("missing CSI recovery backup")
+		}
 		strategy, _, _ := unstructured.NestedString(backup.Object, "spec", "strategy")
 		if strategy != "volume-snapshot" || backup.GetName() != backupName || backup.GetDeletionTimestamp() != nil ||
 			string(backup.GetUID()) != obj.GetAnnotations()[RecoveryBackupUID] || ChildServerUID("backups", backup) != obj.GetAnnotations()[RecoverySourceUID] {
@@ -100,43 +103,49 @@ func (rt Runtime) ChildBinding(ctx context.Context, actor int64, cl, ns, kind st
 	return rt.RecoveryBinding(ctx, actor, cl, ns, name, uid)
 }
 
-// CanViewFailedRestore permits only a historical fleet row for a deleted
+// FailedRestoreSnapshot permits only a historical fleet row for a deleted
 // destination. A direct grant on the old UID cannot survive its deletion.
 // Recheck fleet grants and Blocks without manufacturing a live binding or
 // persisting template suspensions based on the missing server.
-func (rt Runtime) CanViewFailedRestore(ctx context.Context, actor int64, cl, ns string, obj *unstructured.Unstructured) bool {
-	if obj == nil || obj.GetNamespace() != ns || obj.GetUID() == "" {
-		return false
+func (rt Runtime) FailedRestoreSnapshot(ctx context.Context, actor int64, cl, ns string, obj *unstructured.Unstructured) (Snapshot, bool) {
+	caller := auth.UserFromContext(ctx)
+	if rt.Registry == nil || rt.Store == nil || actor <= 0 || caller == nil || caller.ID != actor ||
+		obj == nil || obj.GetNamespace() != ns || ns == "*" || obj.GetUID() == "" {
+		return Snapshot{}, false
 	}
 	phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
 	name, _, _ := unstructured.NestedString(obj.Object, "spec", "serverRef", "name")
 	uid := ChildServerUID("restores", obj)
-	if phase != "Failed" || name == "" || uid == "" {
-		return false
+	if phase != "Failed" || len(validation.IsDNS1123Subdomain(name)) != 0 || uid == "" {
+		return Snapshot{}, false
 	}
 	id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
 	if err != nil {
-		return false
+		return Snapshot{}, false
 	}
 	k, ok := rt.Registry.Get(cl)
-	if !ok {
-		return false
+	if !ok || k == nil || k.Dynamic == nil {
+		return Snapshot{}, false
 	}
 	if _, err := k.GetServer(ctx, ns, name); !apierrors.IsNotFound(err) {
-		return false
+		return Snapshot{}, false
 	}
 	current, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
-	if err != nil || current != id {
-		return false
+	live, ok := rt.Registry.Get(cl)
+	if err != nil || current != id || !ok || live != k {
+		return Snapshot{}, false
 	}
 	t := Target{Cluster: cl, RegistrationUID: id.RegistrationUID, Namespace: ns, NamespaceUID: id.NamespaceUID, Name: name, UID: uid}
 	snap, err := readSnapshot(ctx, rt.Store, actor, t)
 	if err != nil || !snap.HasFleet("backups:read") || (!snap.HasFleet("servers:read") && !snap.HasFleet("servers:inventory")) {
-		return false
+		return Snapshot{}, false
 	}
 	b := Binding{Server: Server{Target: t}, Snapshot: snap}
 	op := sa.Operation{Transport: "HTTP", Name: "GET /fleet/restores"}
-	return RecoveryDecision(ctx, b, "restores.view", op, nil, true).Status == Permitted
+	if RecoveryDecision(ctx, b, "restores.view", op, nil, true).Status != Permitted {
+		return Snapshot{}, false
+	}
+	return snap, true
 }
 
 // ProvisionBinding evaluates effects of provisioning a new GameServer. Its UID

@@ -204,6 +204,7 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 		var (
 			list *unstructured.UnstructuredList
 			err  error
+			read *collectionRead
 		)
 		if cluster(gvr) {
 			list, err = k.Dynamic.Resource(gvr).List(req.Context(), metav1.ListOptions{})
@@ -220,6 +221,7 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 			if !ok {
 				return
 			}
+			read = beginCollection(req.Context(), access.RuntimeFrom(req.Context()), k, scope.RequestedCluster(req), ns)
 			list, err = k.Dynamic.Resource(gvr).Namespace(ns).List(req.Context(), metav1.ListOptions{})
 		}
 		if err == nil && list != nil && gvr.Resource == "gameservers" {
@@ -229,7 +231,7 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 				if !ok {
 					return
 				}
-				projectServers(req.Context(), rt, scope.RequestedCluster(req), ns, list, cfgRules)
+				projectServerRows(req.Context(), rt, scope.RequestedCluster(req), ns, list, cfgRules, read)
 			} else {
 				for i := range list.Items {
 					gateStaleAgent(&list.Items[i])
@@ -249,13 +251,12 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 			}
 			items := []unstructured.Unstructured{}
 			for i := range list.Items {
-				if obj, ok := projectListedRecovery(req.Context(), rt, k, u.ID, scope.RequestedCluster(req), ns, kind, &list.Items[i], "/"+kind); ok {
+				if obj, ok := projectListedRecovery(req.Context(), rt, k, u.ID, scope.RequestedCluster(req), ns, kind, &list.Items[i], "/"+kind, read); ok {
 					items = append(items, *obj)
 				}
 			}
 			list.Items = items
-			list.SetRemainingItemCount(nil)
-			list.SetContinue("")
+			read.finish(req.Context(), list)
 		}
 		writeOrErr(w, req, list, err)
 	}

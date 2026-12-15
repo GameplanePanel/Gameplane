@@ -7,6 +7,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -16,6 +17,12 @@ import (
 // live registration, namespace and SQL principal. Keep the request credential
 // as a ceiling, even if the principal received a broader role in the meantime.
 func currentWorkloadActor(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string) (*auth.User, error) {
+	return currentWorkloadRead(ctx, rt, k, cl, ns, nil)
+}
+
+// verify can check other authorization rows in the same read-only snapshot.
+// Keep all workload and registry requests outside this transaction.
+func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string, verify func(scope.WorkloadIdentity, db.Reader) error) (*auth.User, error) {
 	caller := auth.UserFromContext(ctx)
 	if caller == nil || caller.ID <= 0 {
 		return nil, errScopeDenied
@@ -45,6 +52,11 @@ func currentWorkloadActor(ctx context.Context, rt *access.Runtime, k *kube.Clien
 	actor, err := currentScopeActor(ctx, tx, caller.ID, verified)
 	if err != nil {
 		return nil, fmt.Errorf("read workload authorization: %w", err)
+	}
+	if verify != nil {
+		if err := verify(target, tx); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("finish workload authorization: %w", err)

@@ -79,6 +79,55 @@ func (f fixture) runtime(objects ...runtime.Object) Runtime {
 	return Runtime{Registry: reg, Store: f.replica}
 }
 
+func TestFailedRestoreSnapshotRequiresFleetReaderAndMissingDestination(t *testing.T) {
+	f := newPolicy(t)
+	a := target("gone")
+	a.Namespace = scope.DefaultNamespace
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
+	restore := runtimeObject("Restore", "restore", "restore-uid")
+	restore.SetAnnotations(map[string]string{RecoveryServerUID: a.UID})
+	restore.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": a.Name}}
+	restore.Object["status"] = map[string]any{"phase": "Failed"}
+	rt := f.runtime()
+	assert := func(want bool) Snapshot {
+		t.Helper()
+		snap, ok := rt.FailedRestoreSnapshot(ctx, alex, a.Cluster, a.Namespace, restore)
+		if ok != want || !ok && snap.UserID != 0 || ok && (snap.Target.UID != a.UID || !snap.SameAuthority(f.snap(a))) {
+			t.Fatalf("failed restore snapshot: got %+v, ok=%v, want %v", snap, ok, want)
+		}
+		return snap
+	}
+	f.direct(a, "administrator")
+	assert(false)
+	f.binding(a, "archive-reader", a.Namespace, a.NamespaceUID)
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES('archive-reader','backups:read')")
+	assert(false)
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES('archive-reader','servers:read')")
+	before := assert(true)
+	if _, ok := rt.FailedRestoreSnapshot(auth.WithUser(ctx, &auth.User{ID: alex + 1}), alex, a.Cluster, a.Namespace, restore); ok {
+		t.Fatal("mismatched actor saw a deleted server")
+	}
+	f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('revoke',?,'local','registration-a',?,'namespace-a',?,?,'restores.view','[]')`, alex, a.Namespace, a.Name, a.UID)
+	assert(false)
+	if before.SameAuthority(f.snap(a)) {
+		t.Fatal("new Block did not invalidate the fleet review")
+	}
+	f.exec("DELETE FROM access_blocks")
+	restore.Object["status"] = map[string]any{"phase": "Running"}
+	assert(false)
+	restore.Object["status"] = map[string]any{"phase": "Failed"}
+	restore.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": "invalid/name"}}
+	assert(false)
+	restore.Object["spec"] = map[string]any{"serverRef": map[string]any{"name": a.Name}}
+	rt.Registry.Default().Dynamic = nil
+	assert(false)
+	rt = f.runtime(runtimeObject("GameServer", a.Name, "replacement"))
+	assert(false)
+	rt = f.runtime()
+	assert(true)
+}
+
 func TestProvisionBindingOnlyUsesFuturePlacement(t *testing.T) {
 	const ns = scope.DefaultNamespace
 	f := newPolicy(t)

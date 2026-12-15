@@ -19,10 +19,10 @@ func allowedPlacement(ctx context.Context, u *auth.User, c fleetCluster, ns stri
 	if rt != nil {
 		live, err := currentWorkloadActor(ctx, rt, c.k, c.id, ns)
 		if err != nil {
-			return out, err
+			return fleetPlacement{}, err
 		}
 		if !rbac.InfrastructureAllowed(live, c.id, ns, "servers:create", "servers:write") {
-			return out, nil
+			return fleetPlacement{}, nil
 		}
 		u = live
 	}

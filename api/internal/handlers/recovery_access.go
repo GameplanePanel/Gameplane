@@ -25,8 +25,16 @@ func recoveryAllowed(ctx context.Context, b access.Binding, id string, op sa.Ope
 }
 
 func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, ns, kind string, obj *unstructured.Unstructured, op sa.Operation) (*unstructured.Unstructured, bool) {
+	return projectRecoveryRow(ctx, rt, actor, cl, ns, kind, obj, op, nil)
+}
+
+func projectRecoveryRow(ctx context.Context, rt *access.Runtime, actor int64, cl, ns, kind string, obj *unstructured.Unstructured, op sa.Operation, read *collectionRead) (*unstructured.Unstructured, bool) {
 	b, err := rt.ChildBinding(ctx, actor, cl, ns, kind, obj)
-	if err != nil && kind == "restores" && op == recoveryOp("GET", "/fleet/restores") && rt.CanViewFailedRestore(ctx, actor, cl, ns, obj) {
+	if err != nil && kind == "restores" && op == recoveryOp("GET", "/fleet/restores") {
+		snap, ok := rt.FailedRestoreSnapshot(ctx, actor, cl, ns, obj)
+		if !ok || !read.record(obj, snap) {
+			return nil, false
+		}
 		// No target, backup name or diagnostic message from an unavailable server.
 		history := &unstructured.Unstructured{Object: map[string]any{}}
 		history.SetName(obj.GetName())
@@ -36,7 +44,7 @@ func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, n
 		copyProjection(history, obj, []string{"status", "completionTime"})
 		return history, true
 	}
-	if err != nil || !recoveryAllowed(ctx, b, kind+".view", op, nil) {
+	if err != nil || !recoveryAllowed(ctx, b, kind+".view", op, nil) || !read.record(obj, b.Snapshot) {
 		return nil, false
 	}
 	out := &unstructured.Unstructured{Object: map[string]any{}}
@@ -475,7 +483,7 @@ func grantArchive(r *http.Request, k *kube.Client, kind, name, uid, action strin
 
 // A schedule can be reassigned without changing its UID. Resolve current
 // ownership and project only the current object, never the earlier list row.
-func projectListedRecovery(ctx context.Context, rt *access.Runtime, k *kube.Client, actor int64, cl, ns, kind string, listed *unstructured.Unstructured, path string) (*unstructured.Unstructured, bool) {
+func projectListedRecovery(ctx context.Context, rt *access.Runtime, k *kube.Client, actor int64, cl, ns, kind string, listed *unstructured.Unstructured, path string, read *collectionRead) (*unstructured.Unstructured, bool) {
 	if listed == nil || listed.GetNamespace() != ns || listed.GetName() == "" || listed.GetUID() == "" || k == nil || k.Dynamic == nil {
 		return nil, false
 	}
@@ -483,7 +491,7 @@ func projectListedRecovery(ctx context.Context, rt *access.Runtime, k *kube.Clie
 	if err != nil || current == nil || current.GetNamespace() != ns || current.GetName() != listed.GetName() || current.GetUID() != listed.GetUID() || current.GetDeletionTimestamp() != nil {
 		return nil, false
 	}
-	return projectRecovery(ctx, rt, actor, cl, ns, kind, current, recoveryOp("GET", path))
+	return projectRecoveryRow(ctx, rt, actor, cl, ns, kind, current, recoveryOp("GET", path), read)
 }
 
 func childProjection(r *http.Request, kind string, obj *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
