@@ -91,29 +91,25 @@ func (d CaptureDuty) Allows(t access.Target, nc *kube.NetworkCapture) bool {
 	}
 }
 
-func bindCaptureDownload(ctx context.Context, b access.Binding, rt *access.Runtime, d *CaptureDuty, ids []string) (access.Binding, bool) {
+func bindCaptureDownload(ctx context.Context, b access.Binding, rt *access.Runtime, k *kube.Client, d *CaptureDuty, ids []string) (access.Binding, bool) {
 	t := b.Server.Target
-	k, ok := rt.Registry.Get(t.Cluster)
-	if !ok || len(ids) != 1 || ids[0] == "" || b.Revalidate == nil {
+	if !currentTransferClient(rt, t.Cluster, k) || len(ids) != 1 || ids[0] == "" || b.Revalidate == nil {
 		return b, false
 	}
 	id := ids[0]
 	nc, err := k.GetNetworkCapture(ctx, t.Namespace, id)
-	if err != nil || nc == nil || nc.Name != id || nc.UID == "" || !d.Allows(t, nc) {
+	if err != nil || !currentTransferClient(rt, t.Cluster, k) || nc == nil || nc.Name != id || nc.UID == "" || !d.Allows(t, nc) {
 		return b, false
 	}
 	d.captureUID = nc.UID
 	revalidate := b.Revalidate
 	b.Revalidate = func(check context.Context, person int64) bool {
-		if !revalidate(check, person) {
-			return false
-		}
-		k, ok := rt.Registry.Get(t.Cluster)
-		if !ok {
+		if !revalidate(check, person) || !currentTransferClient(rt, t.Cluster, k) {
 			return false
 		}
 		live, err := k.GetNetworkCapture(check, t.Namespace, id)
-		return err == nil && live != nil && live.Name == id && live.Status.Phase == kube.CapturePhaseCompleted && d.Allows(t, live)
+		return err == nil && currentTransferClient(rt, t.Cluster, k) && live != nil && live.Name == id &&
+			live.Status.Phase == kube.CapturePhaseCompleted && d.Allows(t, live)
 	}
 	return b, true
 }

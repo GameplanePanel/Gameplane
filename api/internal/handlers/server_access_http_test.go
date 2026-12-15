@@ -23,7 +23,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 func TestContentInstallRechecksSelectedActionAndProvider(t *testing.T) {
@@ -117,7 +120,8 @@ func TestBoundDownloadRechecksActorAndCaptureIdentity(t *testing.T) {
 	}
 	backup := newBackupFixture("archive", "Succeeded", "")
 	backup.SetAnnotations(map[string]string{access.RecoveryServerUID: "server-uid"})
-	if _, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Create(ctx, backup, metav1.CreateOptions{}); err != nil {
+	backups := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns)
+	if _, err := backups.Create(ctx, backup, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	captures := k.Dynamic.Resource(kube.GVRNetworkCapture).Namespace(ns)
@@ -132,15 +136,44 @@ func TestBoundDownloadRechecksActorAndCaptureIdentity(t *testing.T) {
 	other := seedUser(t, store, "other-admin", "admin", "other-admin-password")
 	pgBind(t, store, other, "admin")
 	sessions := auth.NewSessionStore(store)
-	cookie, _, err := sessions.Create(ctx, user)
+	cookie, csrf, err := sessions.Create(ctx, user)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Even a replacement presenting identical objects must not receive the
+	// in-flight operation authorized through a different client.
+	replacementClient := &kube.Client{Typed: k.Typed, Dynamic: k.Dynamic}
+	var replaceOn string
+	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", "*", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if a.GetResource().Resource == replaceOn {
+			reg.Set(scope.DefaultCluster, replacementClient)
+			replaceOn = ""
+		}
+		return false, nil, nil
+	})
 	check := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		valid := rbac.StreamGrantValidator(reg)
 		if !auth.RevalidateStreamSession(ctx) || !valid(ctx, user) || valid(ctx, other) {
 			t.Fatal("download was not pinned to the authenticated user")
+		}
+		reg.Set(scope.DefaultCluster, replacementClient)
+		if valid(ctx, user) {
+			t.Fatal("transfer retained another client's authorization")
+		}
+		reg.Set(scope.DefaultCluster, k)
+		if !valid(ctx, user) {
+			t.Fatal("original client was refused")
+		}
+		if strings.HasSuffix(r.URL.Path, ":download") {
+			now := metav1.Now()
+			backup.SetDeletionTimestamp(&now)
+			if _, err := backups.Update(ctx, backup, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if valid(ctx, user) {
+				t.Fatal("deleting backup remained authorized")
+			}
 		}
 		if strings.HasSuffix(r.URL.Path, ":capture-file") {
 			if err := captures.Delete(ctx, nc.GetName(), metav1.DeleteOptions{}); err != nil {
@@ -171,19 +204,42 @@ func TestBoundDownloadRechecksActorAndCaptureIdentity(t *testing.T) {
 	stream := sessions.RevalidateStreams(func(*http.Request) bool { return true }, time.Minute, rbac.StreamGrantValidator(reg))
 	rbacHandler := rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, nil)
 	handler := sessions.Authenticate(rbacHandler(stream(check)))
-	call := func(path string, want int) {
+	call := func(method, path string, want int) {
 		t.Helper()
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(ctx, method, path, nil)
 		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != want {
 			t.Fatalf("%s returned %d %s, want %d", path, rec.Code, rec.Body, want)
 		}
 	}
-	call("/backups/archive:download", http.StatusNoContent)
-	call("/servers/alpha:capture-file?id=capture&id=other", http.StatusNotFound)
-	call("/servers/alpha:capture-file?id=capture", http.StatusNoContent)
+	const download = "/backups/archive:download"
+	const capture = "/servers/alpha:capture-file?id=capture"
+	for _, unavailable := range []*kube.Client{nil, {Typed: k.Typed}} {
+		reg.Set(scope.DefaultCluster, unavailable)
+		call("GET", download, http.StatusNotFound)
+		call("GET", capture, http.StatusNotFound)
+	}
+	reg.Set(scope.DefaultCluster, k)
+	for path, resource := range map[string]string{capture: kube.GVRNetworkCapture.Resource, download: kube.GVRs["backups"].Resource} {
+		replaceOn = resource
+		call("GET", path, http.StatusNotFound)
+		if replaceOn != "" {
+			t.Fatalf("replacement during %s lookup never occurred", resource)
+		}
+		reg.Set(scope.DefaultCluster, k)
+	}
+	for _, query := range []string{"", "server=", "server=alpha&ser%76er=other", "server=alpha&Server=other", "server=bad.name"} {
+		call("POST", "/restores:upload?"+query, http.StatusBadRequest)
+	}
+	call("POST", "/restores:upload?server=unknown", http.StatusNotFound)
+	call("POST", "/restores:upload?server=alpha", http.StatusNoContent)
+	call("GET", download, http.StatusNoContent)
+	call("GET", download, http.StatusNotFound)
+	call("GET", capture+"&id=other", http.StatusNotFound)
+	call("GET", capture, http.StatusNoContent)
 }
 
 // Exercise a real panel session, migration, SQL decisions, middleware, chi

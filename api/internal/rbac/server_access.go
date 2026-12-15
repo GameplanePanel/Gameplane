@@ -87,7 +87,9 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				if r.URL.Path == "/restores:upload" || strings.HasSuffix(r.URL.Path, ":download") {
 					binding, err := archiveBinding(r, rt, u.ID)
 					if err != nil {
-						if errors.Is(err, errArchiveForbidden) {
+						if errors.Is(err, errArchiveTarget) {
+							httperr.WriteMessage(w, r, messages.New("server.bad_request", nil))
+						} else if errors.Is(err, errArchiveForbidden) {
 							http.Error(w, "forbidden", http.StatusForbidden)
 						} else {
 							http.NotFound(w, r)
@@ -111,6 +113,11 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 			}
 			cl := scope.RequestedCluster(r)
 			duty, capture := captureDuty(r, u, name, cl, ns)
+			captureFile := capture && r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+":capture-file"
+			var captureClient *kube.Client
+			if captureFile && rt.Registry != nil {
+				captureClient, _ = rt.Registry.Get(cl)
+			}
 			recordDenial := func(reason string, status int) bool {
 				return !capture || recordCaptureDenial(w, r, auditor, name, reason, status)
 			}
@@ -229,8 +236,8 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 					}
 					return
 				}
-				if r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+":capture-file" {
-					pinned, ok := bindCaptureDownload(ctx, binding, rt, &duty, r.URL.Query()["id"])
+				if captureFile {
+					pinned, ok := bindCaptureDownload(ctx, binding, rt, captureClient, &duty, r.URL.Query()["id"])
 					if !ok {
 						if recordDenial("not_found", http.StatusNotFound) {
 							writeHidden(w, r, name)
@@ -295,6 +302,13 @@ func recoveryRoute(method, path string) bool {
 
 func writeHidden(w http.ResponseWriter, r *http.Request, name string) {
 	httperr.Write(w, r, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
+}
+
+// The server and its child must be read through the same live client. A
+// registration refresh must not splice two lookups into a single transfer.
+func currentTransferClient(rt *access.Runtime, cluster string, pinned *kube.Client) bool {
+	current, ok := rt.Registry.Get(cluster)
+	return ok && current == pinned && pinned != nil && pinned.Dynamic != nil
 }
 
 // serverRoute returns checks that can be made before reading the request
