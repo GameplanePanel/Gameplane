@@ -83,8 +83,16 @@ type scopeRoleChange struct {
 	Before      *workloadRole          `json:"before,omitempty"`
 	After       *workloadRole          `json:"after,omitempty"`
 	Assignments int                    `json:"assignments"`
+	Assignees   []reviewedAssignee     `json:"assignees,omitempty"`
 	Revision    int64                  `json:"revision"`
 	Preview     string                 `json:"preview"`
+}
+
+// The preview can show only assignments checked for bindings:read. Keep
+// the wire projection separate from the stored audit and receipt format.
+type reviewedAssignee struct {
+	UserID int64                  `json:"userId"`
+	Scope  scope.WorkloadIdentity `json:"scope"`
 }
 
 type scopeAssignee struct {
@@ -217,6 +225,9 @@ func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, 
 		return
 	}
 	if previewOnly {
+		for _, assigned := range assignments {
+			change.Assignees = append(change.Assignees, reviewedAssignee{UserID: assigned.UserID, Scope: assigned.Scope})
+		}
 		writeJSON(w, change)
 		return
 	}

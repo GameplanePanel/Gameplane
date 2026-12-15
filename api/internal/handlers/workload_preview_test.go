@@ -283,6 +283,10 @@ func scopePreviewCases(t *testing.T, store *db.Store) {
 	if opt.Code != http.StatusOK || json.Unmarshal(opt.Body.Bytes(), &paused) != nil || len(paused.Targets) != 2 {
 		t.Fatalf("suspended template-only assignment missing from role edit: %d %s", opt.Code, opt.Body)
 	}
+	if paused.Assignments != 1 || len(paused.Assignees) != 1 || paused.Assignees[0].UserID != person || paused.Assignees[0].Scope != paused.Scope ||
+		paused.Scope.Cluster != "remote" || paused.Scope.RegistrationUID != "remote-generation" || paused.Scope.Namespace != ns || paused.Scope.NamespaceUID != "uid-"+ns {
+		t.Fatalf("preview did not identify the affected account and exact scope: %+v", paused.Assignees)
+	}
 	for _, target := range paused.Targets {
 		if !target.Suspended || target.PendingSetup {
 			t.Fatal("wrong dormant assignee state", target)

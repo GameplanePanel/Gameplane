@@ -13,7 +13,7 @@ import { Coverage, RoleDetails } from "./ScopeImpact";
 import { EditorFooter } from "./EditorFooter";
 import { useScopePreview } from "./useScopePreview";
 import {
-  currentDefinition, definitionChoices, inheritedSources, sameIdentity, verifiedScope,
+  currentDefinition, definitionChoices, inheritedSources, sameAssignees, sameIdentity, verifiedScope,
   type Binding, type EditorProps, type InheritedServerRole, type Operation,
   type RoleImpact, type ScopeOptions, type ScopeRole,
 } from "./scopeTypes";
@@ -100,7 +100,7 @@ export function ScopeRoleForm({
     const after = impact.after;
     if (!impact.preview || !verifiedScope(impact.scope, cluster, namespace) ||
         (impact.actorId !== undefined && impact.actorId !== actorId) ||
-        (role?.scope && !sameIdentity(impact.scope, role.scope)) || impact.assignments !== assignments.length ||
+      (role?.scope && !sameIdentity(impact.scope, role.scope)) || !sameAssignees(impact, assignments) ||
         JSON.stringify(currentDefinition(impact.before)) !== JSON.stringify(currentDefinition(role)) ||
         (operation === "delete" ? !!after : !after || after.name !== name || (after.description ?? "") !== description ||
           !after.scope || !verifiedScope(after.scope, cluster, namespace) || !sameIdentity(after.scope, impact.scope) ||

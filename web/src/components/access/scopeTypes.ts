@@ -76,6 +76,7 @@ export interface RoleImpact extends ScopeCoverage {
   after?: ScopeRole;
   scope: Scope;
   assignments: number;
+  assignees?: {userId: number; scope: Scope}[];
   preview: string;
 }
 export interface BindingImpact extends ScopeCoverage {
@@ -117,6 +118,18 @@ export function sameBinding(row: Binding, selected: Binding) {
   return row.userId === selected.userId && row.roleName === selected.roleName &&
     row.cluster === selected.cluster && row.namespace === selected.namespace &&
     row.active === selected.active && sameIdentity(row, selected);
+}
+
+/** The account list and preview can observe different policy revisions. */
+export function sameAssignees(impact: RoleImpact, rows: Binding[]) {
+  const reviewed = impact.assignees ?? [];
+  if (impact.assignments !== rows.length || reviewed.length !== rows.length) return false;
+  const key = (userId: number, scope: Scope) => JSON.stringify([
+    userId, scope.cluster, scope.namespace, scope.registrationUid, scope.namespaceUid ?? "",
+  ]);
+  const pending = new Set(rows.map(row => key(row.userId, row)));
+  return reviewed.every(({userId, scope}) => Number.isSafeInteger(userId) && userId > 0 &&
+    verifiedScope(scope, scope.cluster, scope.namespace) && pending.delete(key(userId, scope)));
 }
 
 export function currentDefinition(role: ScopeRole | undefined) {

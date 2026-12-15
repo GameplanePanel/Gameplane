@@ -529,6 +529,7 @@ it("polls the open scope, keeps an unchanged review and closes it when the autho
         before: role,
         after: role,
         assignments: 1,
+        assignees: [{ userId: 39, scope }],
         ...coverage,
         preview: "same-proof",
       }),
@@ -611,13 +612,14 @@ it("drops an obsolete assignment review and redacts cached rows after an unsucce
 
 it("rejects a changed assignment count and drops a reviewed role when a different person holds it", async () => {
   fixtures();
-  let account = 39, assignments = 2;
+  let account = 39, assignments = 2, reviewed = 40;
+  let placement = scope;
   server.use(
     http.get("/scope-bindings", () => HttpResponse.json([
       {...scope, username:"account-" + account, userId:account, roleName:role.name, active:true},
     ])),
     http.post("/scope-roles/preview", () => HttpResponse.json({
-      scope, before:role, after:role, assignments, preview:"proof",
+      scope, before:role, after:role, assignments, assignees:[{userId:reviewed,scope:placement}], preview:"proof",
     })),
   );
   const {client} = renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games"/>);
@@ -627,6 +629,18 @@ it("rejects a changed assignment count and drops a reviewed role when a differen
   await screen.findByRole("alert");
   expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull();
   assignments = 1;
+  // The count still matches when an account is replaced or a scope
+  // is recreated between the list and preview requests.
+  async function expectChangedAssignment() {
+    await user.click(screen.getByRole("button",{name:"Preview impact"}));
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull();
+  }
+  await expectChangedAssignment();
+  reviewed = 39;
+  placement = {...scope, namespaceUid:"replacement"};
+  await expectChangedAssignment();
+  placement = scope;
   await user.click(screen.getByRole("button",{name:"Preview impact"}));
   await screen.findByRole("button",{name:"Confirm change"});
   expect(screen.getByText(/account-39.*west.*games/)).toBeVisible();
