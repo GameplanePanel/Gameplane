@@ -126,26 +126,6 @@ func webhookDeliveredID(ctx context.Context, tx *sql.Tx) (int64, error) {
 	return cur.LastID, nil
 }
 
-// countUndeliveredBefore returns how many rows a retention sweep with this
-// cutoff removes before the webhook delivered them.
-func countUndeliveredBefore(ctx context.Context, tx *sql.Tx, cutoffStr string) (int64, error) {
-	raw, ok, err := db.ConfigValueTx(ctx, tx, webhookCursorKey)
-	if err != nil || !ok {
-		return 0, err
-	}
-	var cur webhookCursor
-	if err := json.Unmarshal([]byte(raw), &cur); err != nil {
-		return 0, fmt.Errorf("decode audit webhook position: %w", err)
-	}
-	var n int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM audit_events WHERE ts < ? AND id > ?`, cutoffStr, cur.LastID,
-	).Scan(&n); err != nil {
-		return 0, fmt.Errorf("count undelivered audit events: %w", err)
-	}
-	return n, nil
-}
-
 // runDurable is Start for a durable sink.
 func (s *WebhookSink) runDurable(ctx context.Context) {
 	for {

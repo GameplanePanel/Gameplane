@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -128,11 +129,20 @@ var exportMethods = map[string]bool{
 // Unknown or empty values mean "no filter" rather than "match nothing", so a
 // bare /admin/audit/export still exports the whole table.
 func parseStreamFilter(req *http.Request) (audit.StreamFilter, error) {
-	q := req.URL.Query()
+	q, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return audit.StreamFilter{}, errors.New("invalid audit export query")
+	}
 	f := audit.StreamFilter{
 		Since: q.Get("since"),
 		Until: q.Get("until"),
 		Actor: strings.TrimSpace(q.Get("actor")),
+	}
+	if len(q["since"]) > 1 || len(q["until"]) > 1 {
+		return f, errors.New("audit time filters may only be supplied once")
+	}
+	if err := f.ValidateTimeBounds(); err != nil {
+		return f, err
 	}
 
 	if m := strings.ToUpper(strings.TrimSpace(q.Get("method"))); m != "" {
