@@ -105,15 +105,9 @@ func (r *BackupReconciler) recordBackupManifest(ctx context.Context, b *gameplan
 			layout, source = pod.Spec, "Pod"
 		}
 	}
-	tmpl, err := effectiveGameTemplate(ctx, reader, gs)
-	templateFound := err == nil
+	tmpl, templateFound, err := volumeWorkerTemplate(ctx, reader, gs)
 	if err != nil {
-		if _, pinned := gs.Annotations[effectiveTemplateAnnotation]; pinned || !apierrors.IsNotFound(err) {
-			return err
-		}
-		// An unpinned primary-only backup may outlive its catalog entry.
-		// Keep explicit server volumes, without inferring any template extras.
-		tmpl = &gameplanev1alpha1.GameTemplate{}
+		return err
 	}
 	primary := gs.Name + "-data"
 	volumes := map[string]*gameplanev1alpha1.BackupVolumeCoverage{

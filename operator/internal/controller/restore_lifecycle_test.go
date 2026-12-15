@@ -134,6 +134,32 @@ func TestRestoreUsesGamePlacementOnlyForFirstVolumeConsumer(t *testing.T) {
 	}
 }
 
+func TestLegacyRestoreWorkerRequiresAnyRecordedTemplateRevision(t *testing.T) {
+	ctx := t.Context()
+	r, gs, _ := restoreLifecycleFixture(t)
+	gs.Spec.TemplateRef.Name = "retired"
+	gs.Spec.NodeSelector = map[string]string{"rack": "west"}
+	if err := r.Update(ctx, gs); err != nil {
+		t.Fatal(err)
+	}
+	for _, revision := range []string{"", "invalid", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"} {
+		pinned := gs.DeepCopy()
+		pinned.Annotations = map[string]string{effectiveTemplateAnnotation: revision}
+		if _, _, err := volumeWorkerTemplate(ctx, r.apiReader(), pinned); err == nil {
+			t.Fatalf("ignored missing or invalid pinned template %q", revision)
+		}
+	}
+	tmpl, found, err := volumeWorkerTemplate(ctx, r.apiReader(), gs)
+	if err != nil || found || tmpl == nil || tmpl.Name != "" {
+		t.Fatalf("legacy missing template: %+v found=%v err=%v", tmpl, found, err)
+	}
+	lifecyclePasses(t, r, "first", 10)
+	jobs := lifecycleJobs(t, r)
+	if len(jobs) != 1 || jobs[0].Spec.Template.Spec.NodeSelector["rack"] != "west" {
+		t.Fatalf("legacy restore lost server placement: %+v", jobs)
+	}
+}
+
 func TestLegacyTemplateRestoreUsesGamePlacementOnUnboundVolume(t *testing.T) {
 	policy, _, tmpl := gamePolicyFixture(t)
 	tmpl.Name = "legacy-template"

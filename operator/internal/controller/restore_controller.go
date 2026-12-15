@@ -301,13 +301,10 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 	}
 
-	// A pinned snapshot is mandatory once established. Legacy targets retain
-	// the historical missing-template fallback for their initial operation.
-	effective, err := effectiveGameTemplate(ctx, r.apiReader(), &gs)
-	if err != nil && (gs.Annotations[effectiveTemplateAnnotation] != "" || !apierrors.IsNotFound(err)) {
+	tmpl, _, err := volumeWorkerTemplate(ctx, r.apiReader(), &gs)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-	tmpl := *effective
 
 	if rs.Status.Phase == gameplanev1alpha1.RestorePhaseSuspending {
 		if rs.Status.RecoveryPlan == nil && gs.Status.Phase != gameplanev1alpha1.GameServerPhaseSuspended &&
@@ -318,7 +315,7 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		// stopped check below because its own Job mounts the volume read-only
 		// until it finishes, and a Restore already Running never gets here.
 		if r.PreRestoreRecoveryPoint && rs.Status.PreRestoreSnapshot == nil {
-			proceed, res, err := r.reconcileRecoveryPoint(ctx, &rs, &gs, &tmpl, point)
+			proceed, res, err := r.reconcileRecoveryPoint(ctx, &rs, &gs, tmpl, point)
 			if err != nil || !proceed {
 				return res, err
 			}
@@ -374,16 +371,16 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		job.Annotations = map[string]string{restoreTargetAnnotation: rs.Annotations[restoreTargetAnnotation]}
 		job.Spec.Template.Labels = map[string]string{backupRestoreJobLabel: backupRestoreJobValue, restoreUIDLabel: string(rs.UID)}
 		// The restore writes into the data volume as the server last set it up (spec 030, FR-011).
-		appliedFSGroup, err := appliedBackupFSGroup(ctx, r.apiReader(), &gs, &tmpl)
+		appliedFSGroup, err := appliedBackupFSGroup(ctx, r.apiReader(), &gs, tmpl)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 		// It writes as the game's user, so restored files belong to the game again.
-		runAs, err := appliedBackupRunAs(ctx, r.apiReader(), &gs, &tmpl)
+		runAs, err := appliedBackupRunAs(ctx, r.apiReader(), &gs, tmpl)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		job.Spec.Template.Spec = r.buildRestorePodSpec(&rs, &src, &tmpl, appliedFSGroup)
+		job.Spec.Template.Spec = r.buildRestorePodSpec(&rs, &src, tmpl, appliedFSGroup)
 		runAs.apply(&job.Spec.Template.Spec)
 		if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, src.Spec.RepoRef.Name, src.Annotations, &job.Spec.Template.Spec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 			if errors.Is(err, errRefNotOwned) || apierrors.IsNotFound(err) {
@@ -392,7 +389,7 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			return ctrl.Result{}, err
 		}
 		policy := r.GameWorkloadPolicy
-		if err := policy.placeVolumeWorker(ctx, r.apiReader(), &gs, &tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
+		if err := policy.placeVolumeWorker(ctx, r.apiReader(), &gs, tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
 			var rejected workloadPolicyRejection
 			if errors.As(err, &rejected) {
 				return r.fail(ctx, &rs, rejected.Error())

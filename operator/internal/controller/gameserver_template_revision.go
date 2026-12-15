@@ -99,6 +99,20 @@ func effectiveGameTemplate(ctx context.Context, reader client.Reader, gs *gamepl
 	return &tmpl, nil
 }
 
+// volumeWorkerTemplate supports a legacy primary claim whose unpinned
+// catalog entry disappeared. An empty template preserves server overrides
+// without inventing provenance. Pinned snapshots must always be readable.
+func volumeWorkerTemplate(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer) (*gameplanev1alpha1.GameTemplate, bool, error) {
+	tmpl, err := effectiveGameTemplate(ctx, reader, gs)
+	if err == nil {
+		return tmpl, true, nil
+	}
+	if _, pinned := gs.Annotations[effectiveTemplateAnnotation]; pinned || !apierrors.IsNotFound(err) {
+		return nil, false, fmt.Errorf("resolve volume worker template: %w", err)
+	}
+	return &gameplanev1alpha1.GameTemplate{}, false, nil
+}
+
 func (r *GameServerReconciler) saveTemplateSnapshot(ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (string, error) {
 	data, revision, err := templateSnapshot(tmpl)
 	if err != nil {
