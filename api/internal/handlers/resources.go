@@ -560,7 +560,7 @@ func pruneTunnelProviderOnSpecChange(ctx context.Context, k *kube.Client, ns, na
 	// Removing or clearing the tunnel is not a provider switch: no tunnel pod
 	// mounts the Secret then, and the credential DELETE endpoint is the
 	// explicit way to remove a stored credential.
-	if oldProvider == newProvider || newProvider == "" {
+	if oldProvider == newProvider || newProvider == "" || !mayRemoveTunnelCredential(ctx) {
 		return
 	}
 	if err := pruneStaleTunnelProviderKeys(ctx, k, ns, name, updated.GetUID(), newProvider); err != nil {
@@ -824,9 +824,8 @@ var errTemplateRefImmutable = errors.New(
 //   - spec.image: Requires admin privileges. Non-admins choose versions from GameTemplate
 //     catalog versions instead of supplying arbitrary container images.
 //   - spec.env: Non-admins cannot reference arbitrary Secrets (such as backup destination
-//     credentials or auth secrets) via valueFrom.secretKeyRef. Secret references are permitted
-//     only to server-owned Secrets (e.g. matching OwnerReference, gameplane.local/server-name
-//     label, or canonical server credential names).
+//     credentials or auth secrets) via valueFrom.secretKeyRef. Even an
+//     administrator must prove the live UID owns the referenced input.
 func validateAndProtectGameServer(
 	ctx context.Context,
 	k *kube.Client,
@@ -834,6 +833,12 @@ func validateAndProtectGameServer(
 	desired *unstructured.Unstructured,
 	live *unstructured.Unstructured,
 ) error {
+	return validateGameServer(ctx, k, cl, ns, name, desired, live, live)
+}
+
+// A CSI restore has no current target, but copies validated inputs owned by
+// its source. Keep that identity separate from all target admission checks.
+func validateGameServer(ctx context.Context, k *kube.Client, cl, ns, name string, desired, live, inputOwner *unstructured.Unstructured) error {
 	u := auth.UserFromContext(ctx)
 	isAdmin := false
 	if u != nil {
@@ -903,65 +908,8 @@ func validateAndProtectGameServer(
 		}
 	}
 
-	// 4. Validate spec.env for unowned secret/configmap references
-	envSlice, hasEnv, _ := unstructured.NestedSlice(desired.Object, "spec", "env")
-	if hasEnv {
-		for _, item := range envSlice {
-			itemMap, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			valFromRaw, ok := itemMap["valueFrom"]
-			if !ok || valFromRaw == nil {
-				continue
-			}
-			valFrom, ok := valFromRaw.(map[string]any)
-			if !ok {
-				continue
-			}
-			if secRefRaw, ok := valFrom["secretKeyRef"]; ok && secRefRaw != nil {
-				if secRef, ok := secRefRaw.(map[string]any); ok {
-					secName, _ := secRef["name"].(string)
-					if secName == "" {
-						return errors.New("secretKeyRef name must not be empty")
-					}
-					var gsUID types.UID
-					if live != nil {
-						gsUID = live.GetUID()
-					}
-					if !isServerOwnedSecret(ctx, k, ns, name, gsUID, secName) {
-						return fmt.Errorf("secret reference %q in env is not permitted: not a server-owned secret", secName)
-					}
-				}
-			}
-			if cmRefRaw, ok := valFrom["configMapKeyRef"]; ok && cmRefRaw != nil {
-				if cmRef, ok := cmRefRaw.(map[string]any); ok {
-					cmName, _ := cmRef["name"].(string)
-					if cmName == "" {
-						return errors.New("configMapKeyRef name must not be empty")
-					}
-					var gsUID types.UID
-					if live != nil {
-						gsUID = live.GetUID()
-					}
-					if !isServerOwnedConfigMap(ctx, k, ns, name, gsUID, cmName) {
-						return fmt.Errorf("configMap reference %q in env is not permitted: not a server-owned configMap", cmName)
-					}
-				}
-			}
-		}
-	}
-
-	// 5. Validate spec.networking.tunnel.credentialsSecretRef for unowned secret references
-	tunnelSecName, hasTunnelSec, _ := unstructured.NestedString(desired.Object, "spec", "networking", "tunnel", "credentialsSecretRef", "name")
-	if hasTunnelSec && tunnelSecName != "" {
-		var gsUID types.UID
-		if live != nil {
-			gsUID = live.GetUID()
-		}
-		if !isServerOwnedSecret(ctx, k, ns, name, gsUID, tunnelSecName) {
-			return fmt.Errorf("tunnel credentials secret reference %q is not permitted: not a server-owned secret", tunnelSecName)
-		}
+	if err := validateServerReferences(ctx, k, ns, desired, inputOwner); err != nil {
+		return err
 	}
 
 	// Validate tunnel config fields: serverAddr/name are escaped at render time, but pattern validation
@@ -989,64 +937,6 @@ func validateAndProtectGameServer(
 // count as a Gameplane GameServer: a same-named kind of another API group
 // does not make an object server-owned.
 const gameServerAPIVersion = "gameplane.local/v1alpha1"
-
-// isServerOwnedSecret reports whether the given Secret belongs to the named GameServer
-// in the specified namespace by inspecting the Secret's OwnerReferences.
-// An OwnerReference specifying a non-empty UID must match the live GameServer UID;
-// if the GameServer UID is unknown (e.g. during pre-creation validation), an OwnerReference
-// that already specifies a concrete UID cannot match and is rejected.
-func isServerOwnedSecret(ctx context.Context, k *kube.Client, ns, serverName string, gsUID types.UID, secretName string) bool {
-	if secretName == "" || serverName == "" {
-		return false
-	}
-	if k != nil && k.Dynamic != nil {
-		gvr := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-		sec, err := k.Dynamic.Resource(gvr).Namespace(ns).Get(ctx, secretName, metav1.GetOptions{})
-		if err == nil && sec != nil {
-			for _, ref := range sec.GetOwnerReferences() {
-				if ref.APIVersion == gameServerAPIVersion && ref.Kind == "GameServer" && ref.Name == serverName {
-					// A create or clone has no live UID yet. An owner reference that
-					// names a specific GameServer UID must not be accepted on a name match alone.
-					if ref.UID != "" && ref.UID != gsUID {
-						continue
-					}
-					return true
-				}
-			}
-			return false
-		}
-	}
-	return false
-}
-
-// isServerOwnedConfigMap reports whether the given ConfigMap belongs to the named GameServer
-// in the specified namespace by inspecting the ConfigMap's OwnerReferences.
-// An OwnerReference specifying a non-empty UID must match the live GameServer UID;
-// if the GameServer UID is unknown (e.g. during pre-creation validation), an OwnerReference
-// that already specifies a concrete UID cannot match and is rejected.
-func isServerOwnedConfigMap(ctx context.Context, k *kube.Client, ns, serverName string, gsUID types.UID, cmName string) bool {
-	if cmName == "" || serverName == "" {
-		return false
-	}
-	if k != nil && k.Dynamic != nil {
-		gvr := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
-		cm, err := k.Dynamic.Resource(gvr).Namespace(ns).Get(ctx, cmName, metav1.GetOptions{})
-		if err == nil && cm != nil {
-			for _, ref := range cm.GetOwnerReferences() {
-				if ref.APIVersion == gameServerAPIVersion && ref.Kind == "GameServer" && ref.Name == serverName {
-					// A create or clone has no live UID yet. An owner reference that
-					// names a specific GameServer UID must not be accepted on a name match alone.
-					if ref.UID != "" && ref.UID != gsUID {
-						continue
-					}
-					return true
-				}
-			}
-			return false
-		}
-	}
-	return false
-}
 
 // protectOwnership never takes metadata.ownerReferences or metadata.finalizers
 // from the client: it keeps the live object's values, or clears them when

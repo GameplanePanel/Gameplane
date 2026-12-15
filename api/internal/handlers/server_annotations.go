@@ -30,9 +30,10 @@ func protectServerAnnotations(desired, live *unstructured.Unstructured) {
 }
 
 func protectBackupRestoreAnnotations(resource string, desired, live *unstructured.Unstructured) {
-	if resource == "backups" || resource == "restores" {
+	if resource == "backups" || resource == "restores" || resource == "backupschedules" {
 		protectAnnotations(desired, live, func(key string) bool {
-			return strings.HasPrefix(key, "backup.gameplane.local/") || strings.HasPrefix(key, "restore.gameplane.local/")
+			return strings.HasPrefix(key, "gameplane.local/access-") ||
+				strings.HasPrefix(key, "backup.gameplane.local/") || strings.HasPrefix(key, "restore.gameplane.local/")
 		})
 	}
 }

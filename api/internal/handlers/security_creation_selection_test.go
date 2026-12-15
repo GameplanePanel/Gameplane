@@ -168,6 +168,24 @@ func TestCreateAndCloneCheckEverySelectedSecurityField(t *testing.T) {
 			if err != nil || fresh.GetAnnotations()[ownerIDAnnotation] != strconv.FormatInt(owner, 10) {
 				t.Fatalf("caller ownership not stamped: %v, %v", fresh, err)
 			}
+			// Provisioning a template supplies neither schedule nor destination
+			// authority, even to the owner of a clone's source.
+			policy := map[string]any{"schedule": "0 2 * * *", "repoRef": map[string]any{"name": "approved", "key": "repo"}}
+			policySource := src.DeepCopy()
+			if err := unstructured.SetNestedMap(policySource.Object, policy, "spec", "backupPolicy"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = servers.Update(ctx, policySource, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			newServer := fleetObject("GameServer", ns, freshName+"-policy", "")
+			newServer.Object["spec"] = policySource.Object["spec"]
+			post("/servers", newServer, http.StatusForbidden)
+			previewClone(src.GetName(), newServer.GetName(), false)
+			post("/servers/"+src.GetName()+":clone", map[string]string{"newName": newServer.GetName()}, http.StatusForbidden)
+			if _, err = servers.Get(ctx, newServer.GetName(), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Fatalf("unauthorized policy persisted: %v", err)
+			}
 			// The same owner cannot clone a template outside the reviewed placement.
 			otherTemplate := newTemplateObj("unselected", nil, nil)
 			otherTemplate.SetUID("other-template")

@@ -1,0 +1,77 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+// Names, labels and partial owner references cannot authorize access to
+// credentials. A shared resource can affect a different workload too.
+func soleServerOwner(obj metav1.Object, name string, uid types.UID) bool {
+	if name == "" || uid == "" || obj.GetDeletionTimestamp() != nil {
+		return false
+	}
+	refs := obj.GetOwnerReferences()
+	return len(refs) == 1 && refs[0].APIVersion == gameServerAPIVersion && refs[0].Kind == "GameServer" &&
+		refs[0].Name == name && refs[0].UID == uid
+}
+
+// An ordinary creation or clone has no server UID yet. A CSI restore instead
+// has a verified source. The operator rechecks that owner before copying
+// inputs to new, independently owned Secrets and ConfigMaps on the target.
+func validateServerReferences(ctx context.Context, k *kube.Client, ns string, desired, owner *unstructured.Unstructured) error {
+	destination := strAt(desired, "spec", "backupPolicy", "repoRef", "name")
+	type reference struct{ resource, name string }
+	checked := map[reference]bool{}
+	owned := func(resource string, input any) bool {
+		ref, ok := input.(map[string]any)
+		name, _ := ref["name"].(string)
+		if !ok || len(validation.IsDNS1123Subdomain(name)) != 0 ||
+			resource == "secrets" && name == destination || k == nil || k.Dynamic == nil ||
+			owner == nil || owner.GetNamespace() != ns || owner.GetUID() == "" || owner.GetDeletionTimestamp() != nil {
+			return false
+		}
+		gvr := schema.GroupVersionResource{Version: "v1", Resource: resource}
+		id := reference{resource, name}
+		if checked[id] {
+			return true
+		}
+		obj, err := k.Dynamic.Resource(gvr).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil || obj == nil || obj.GetName() != name || obj.GetNamespace() != ns ||
+			!soleServerOwner(obj, owner.GetName(), owner.GetUID()) || resource == "secrets" && obj.GetLabels()[destinationLabel] == "true" {
+			return false
+		}
+		checked[id] = true
+		return true
+	}
+	env, _, err := unstructured.NestedSlice(desired.Object, "spec", "env")
+	if err != nil {
+		return errors.New("invalid server environment")
+	}
+	for _, value := range env {
+		item, ok := value.(map[string]any)
+		if !ok {
+			return errors.New("invalid server environment entry")
+		}
+		if item["valueFrom"] == nil {
+			continue
+		}
+		from, ok := item["valueFrom"].(map[string]any)
+		if !ok || (from["secretKeyRef"] != nil && !owned("secrets", from["secretKeyRef"])) ||
+			(from["configMapKeyRef"] != nil && !owned("configmaps", from["configMapKeyRef"])) {
+			return errors.New("environment reference is not a permitted server-owned input")
+		}
+	}
+	ref, _, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "networking", "tunnel", "credentialsSecretRef")
+	if err != nil || ref != nil && !owned("secrets", ref) {
+		return errors.New("tunnel credentials are not a permitted server-owned input")
+	}
+	return nil
+}

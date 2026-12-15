@@ -371,7 +371,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		if err := newConfigRuleCache(k).validateCloneConfig(ctx, src.Server.Object, clone); err != nil {
 			return false
 		}
-		if err := validateAndProtectGameServer(ctx, k, cl, ns, target, clone, nil); err != nil {
+		if err := validateGameServer(ctx, k, cl, ns, target, clone, nil, src.Server.Object); err != nil {
 			return false
 		}
 		if err := validateSecurityRootRule(ctx, rt.Registry, cl, clone, nil); err != nil {
@@ -383,6 +383,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 			return false
 		}
 		stampRecovery(obj, access.RecoveryDestinationUID, clone.GetAnnotations()[access.RecoveryDestinationUID])
+		stampRecovery(obj, "gameplane.local/access-creator-id", strconv.FormatInt(actor, 10))
 		stampRecovery(obj, "gameplane.local/access-source-generation", strconv.FormatInt(src.Server.Object.GetGeneration(), 10))
 		stampRecovery(obj, "gameplane.local/access-template-uid", string(tmpl.GetUID()))
 		stampRecovery(obj, "gameplane.local/access-template-generation", strconv.FormatInt(tmpl.GetGeneration(), 10))
@@ -399,6 +400,7 @@ func admitStoredRestore(r *http.Request, k *kube.Client, rt *access.Runtime, act
 		return false
 	}
 	stampRecovery(obj, access.RecoveryServerUID, dst.Server.Target.UID)
+	stampRecoveryPoint(ctx, k, dst, obj)
 	return true
 }
 

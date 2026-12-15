@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -19,6 +20,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Provider key names as documented in docs/tunnels.md.
@@ -52,12 +54,17 @@ func tunnelServer(w http.ResponseWriter, req *http.Request, k *kube.Client, ns, 
 	if !ok {
 		return nil, false
 	}
-	query := req.URL.Query()
-	if uid := query.Get("expectedUid"); uid != "" && uid != string(obj.GetUID()) {
+	query, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "invalid credential identity", http.StatusBadRequest)
+		return nil, false
+	}
+	if obj.GetUID() == "" || obj.GetDeletionTimestamp() != nil ||
+		query.Has("expectedUid") && (len(query["expectedUid"]) != 1 || query.Get("expectedUid") != string(obj.GetUID())) {
 		http.NotFound(w, req)
 		return nil, false
 	}
-	if rv := query.Get("resourceVersion"); rv != "" && rv != obj.GetResourceVersion() {
+	if rv := query.Get("resourceVersion"); query.Has("resourceVersion") && (len(query["resourceVersion"]) != 1 || rv == "" || rv != obj.GetResourceVersion()) {
 		http.Error(w, "server changed; refresh the settings", http.StatusConflict)
 		return nil, false
 	}
@@ -92,7 +99,8 @@ func (h *tunnelCredsHandler) put(w http.ResponseWriter, req *http.Request) {
 	}
 
 	var body putReq
-	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&body); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<16))
+	if err := dec.Decode(&body); err != nil || dec.Decode(new(any)) != io.EOF {
 		httperr.WriteMessage(w, req, messages.New("server.tunnel.invalid_request_body", nil))
 		return
 	}
@@ -155,8 +163,8 @@ func (h *tunnelCredsHandler) put(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 
-		// Patch it instead to preserve extra fields. The same patch removes
-		// the keys of every stale tunnel provider, so the Secret only ever
+		// Patch it instead to preserve extra fields. With removal authority
+		// the same patch removes stale provider keys, so the Secret only
 		// holds the credential of the provider just set plus the credential
 		// of the provider the GameServer spec still names as active — the
 		// dashboard saves credentials and spec.networking.tunnel.provider in
@@ -168,7 +176,11 @@ func (h *tunnelCredsHandler) put(w http.ResponseWriter, req *http.Request) {
 			httperr.Write(w, req, apErr)
 			return
 		}
-		patchBytes, mErr := json.Marshal(conditionObjectPatch(tunnelCredentialPatch(body.Provider, activeProvider, body.Values), existing))
+		patch := map[string]any{"stringData": body.Values}
+		if mayRemoveTunnelCredential(req.Context()) {
+			patch = tunnelCredentialPatch(body.Provider, activeProvider, body.Values)
+		}
+		patchBytes, mErr := json.Marshal(conditionObjectPatch(patch, existing))
 		if mErr != nil {
 			httperr.Write(w, req, mErr)
 			return
@@ -252,7 +264,7 @@ func (h *tunnelCredsHandler) get(w http.ResponseWriter, req *http.Request) {
 	}
 	// Check if the Secret exists and infer the provider from its keys.
 	secret, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), secretRef, metav1.GetOptions{})
-	if err != nil {
+	if err != nil || secretRef != name+"-tunnel-auth" || !isServerOwnedSecretObject(secret, name, gs.GetUID()) {
 		// Secret referenced but doesn't exist (missing or deleted).
 		// Report as not configured.
 		writeJSON(w, getResp{
@@ -323,6 +335,10 @@ func (h *tunnelCredsHandler) delete(w http.ResponseWriter, req *http.Request) {
 	// or another server's secret) and deleting it via this endpoint.
 	var checkedSecret *corev1.Secret
 	if ok && secretRef != "" {
+		if secretRef != name+"-tunnel-auth" {
+			httperr.WriteMessage(w, req, messages.New("server.tunnel.secret_not_owned_forbidden", nil))
+			return
+		}
 		existing, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), secretRef, metav1.GetOptions{})
 		if err == nil {
 			if !isServerOwnedSecretObject(existing, name, gs.GetUID()) {
@@ -538,19 +554,17 @@ func getNestedBool(obj map[string]any, path ...string) (bool, bool, error) {
 	return false, false, nil
 }
 
-// isServerOwnedSecretObject reports whether sec has an OwnerReference matching
-// the GameServer's Kind, Name, and UID. Canonical names or labels are not accepted as proof.
+// Replacement and removal have independent permissions. Obsolete credentials
+// survive a provider switch or key rotation if removal is unavailable.
+func mayRemoveTunnelCredential(ctx context.Context) bool {
+	b, ok := access.ServerFrom(ctx)
+	if !ok {
+		return access.RuntimeFrom(ctx) == nil
+	}
+	remove := access.Request{Action: "tunnelCredentials.remove", Operation: sa.Operation{Transport: "HTTP", Name: "DELETE /servers/{name}:tunnel-credentials"}}
+	return b.Snapshot.Decide(remove, b.Server.Gates(ctx)).Status == access.Permitted
+}
+
 func isServerOwnedSecretObject(sec *corev1.Secret, serverName string, gsUID types.UID) bool {
-	if sec == nil || serverName == "" {
-		return false
-	}
-	for _, ref := range sec.OwnerReferences {
-		if ref.APIVersion == gameServerAPIVersion && ref.Kind == "GameServer" && ref.Name == serverName {
-			if ref.UID != "" && ref.UID != gsUID {
-				continue
-			}
-			return true
-		}
-	}
-	return false
+	return sec != nil && !isDestination(sec) && soleServerOwner(sec, serverName, gsUID)
 }

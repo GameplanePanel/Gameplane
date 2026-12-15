@@ -9,6 +9,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -69,6 +70,61 @@ func recoveryDestinations(ctx context.Context, k *kube.Client, b access.Binding,
 
 func managesRepositories(s access.Snapshot) bool {
 	return s.HasFleet("destinations:manage") && s.HasFleet("destinations:read")
+}
+
+// A Restic recovery point contains the destination's current data. Its
+// repository must come from the destination, never from the input Backup.
+// The target operator knows whether recovery points are enabled. An explicit
+// empty pair makes absence verifiable and disallows a later default change.
+func stampRecoveryPoint(ctx context.Context, k *kube.Client, dst access.Binding, restore *unstructured.Unstructured) {
+	name, uid := recoveryPointDestination(ctx, k, dst)
+	pins := restore.GetAnnotations()
+	if pins == nil {
+		pins = make(map[string]string)
+	}
+	pins["gameplane.local/access-recovery-point-name"] = name
+	pins["gameplane.local/access-recovery-point-uid"] = uid
+	restore.SetAnnotations(pins)
+}
+
+func recoveryPointDestination(ctx context.Context, k *kube.Client, dst access.Binding) (string, string) {
+	server := dst.Server.Object
+	ns := dst.Server.Target.Namespace
+	if k == nil || k.Typed == nil || server == nil || dst.Server.Target.UID == "" {
+		return "", ""
+	}
+	eligible := func(s *corev1.Secret) bool {
+		if !isDestination(s) || s.Namespace != ns || s.Name == "" || s.UID == "" || s.DeletionTimestamp != nil ||
+			!hasSecretKey(s, "repo") || !hasSecretKey(s, "password") {
+			return false
+		}
+		return !isSFTPURL(destinationRepo(s)) || hasSecretKey(s, destinationSSHKeyKey) && hasSecretKey(s, destinationKnownHostsKey)
+	}
+	secrets := k.Typed.CoreV1().Secrets(ns)
+	pin, pinned := server.GetAnnotations()[access.RecoveryDestinationUID]
+	if _, present, err := unstructured.NestedFieldNoCopy(server.Object, "spec", "backupPolicy"); err != nil || present || pinned {
+		name := strAt(server, "spec", "backupPolicy", "repoRef", "name")
+		if err != nil || name == "" {
+			return "", ""
+		}
+		repo, err := secrets.Get(ctx, name, metav1.GetOptions{})
+		if err != nil || !eligible(repo) || repo.Name != name || pinned && string(repo.UID) != pin {
+			return "", ""
+		}
+		return name, string(repo.UID)
+	}
+	list, err := secrets.List(ctx, metav1.ListOptions{LabelSelector: destinationLabel + "=true"})
+	if err != nil || list.Continue != "" {
+		return "", ""
+	}
+	var name, uid string
+	for i := range list.Items {
+		s := &list.Items[i]
+		if eligible(s) && (name == "" || s.Name < name) {
+			name, uid = s.Name, string(s.UID)
+		}
+	}
+	return name, uid
 }
 
 // recoveryOptions lists destination names that this server can use. Repository
