@@ -22,10 +22,7 @@ func evaluateServer(ctx context.Context, rt *access.Runtime, actor int64, cl, ns
 	return rt.ServerView(ctx, actor, s)
 }
 
-func projectServers(ctx context.Context, rt *access.Runtime, cl, ns string, list *unstructured.UnstructuredList, cfgRules *configRuleCache) {
-	projectServerRows(ctx, rt, cl, ns, list, cfgRules, beginCollection(ctx, rt, cfgRules.k, cl, ns))
-}
-
+// Call read.finish after the last namespace's rows are collected.
 func projectServerRows(ctx context.Context, rt *access.Runtime, cl, ns string, list *unstructured.UnstructuredList, cfgRules *configRuleCache, read *collectionRead) {
 	items := make([]unstructured.Unstructured, 0, len(list.Items))
 	u := auth.UserFromContext(ctx)
@@ -38,7 +35,6 @@ func projectServerRows(ctx context.Context, rt *access.Runtime, cl, ns string, l
 		}
 	}
 	list.Items = items
-	read.finish(ctx, list)
 }
 
 func projectCurrentServer(ctx context.Context, b access.Binding, cfgRules *configRuleCache) *unstructured.Unstructured {

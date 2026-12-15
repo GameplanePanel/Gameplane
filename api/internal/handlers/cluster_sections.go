@@ -47,7 +47,7 @@ func (h *clusterHandler) inventorySections(ctx context.Context, allowed auth.Clu
 	if err != nil {
 		return out, err
 	}
-	if limit > 0 && (nodes.GetContinue() != "" || int64(len(nodes.Items)) > limit) {
+	if nodes == nil || incompleteInventory(nodes, len(nodes.Items), limit) {
 		return out, errors.New("inventory scope limit reached")
 	}
 	if stats && allowed.Storage {
@@ -55,7 +55,7 @@ func (h *clusterHandler) inventorySections(ctx context.Context, allowed auth.Clu
 		if err != nil {
 			return out, err
 		}
-		if limit > 0 && (pvs.GetContinue() != "" || int64(len(pvs.Items)) > limit) {
+		if pvs == nil || incompleteInventory(pvs, len(pvs.Items), limit) {
 			return out, errors.New("inventory scope limit reached")
 		}
 		s, err := resolveStorageInventory(ctx, h.k, nodes.Items, pvs.Items)

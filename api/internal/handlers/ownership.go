@@ -332,14 +332,35 @@ func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Requ
 		out.SetAPIVersion("gameplane.local/v1alpha1")
 		out.SetKind("GameServerList")
 		cl := scope.RequestedCluster(req)
+		type pending struct {
+			read *collectionRead
+			list *unstructured.UnstructuredList
+		}
+		scopes := make([]pending, 0, len(scope.AllowedNamespaces))
+		seen := map[string]bool{}
 		for _, ns := range scope.AllowedNamespaces {
+			if seen[ns] {
+				continue
+			}
+			seen[ns] = true
+			read := beginCollection(req.Context(), rt, k, cl, ns)
+			if read == nil {
+				continue
+			}
 			list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(req.Context(), metav1.ListOptions{})
 			if err != nil {
 				httperr.Write(w, req, err)
 				return
 			}
-			projectServers(req.Context(), rt, cl, ns, list, newConfigRuleCache(k))
-			out.Items = append(out.Items, list.Items...)
+			if list == nil {
+				continue
+			}
+			projectServerRows(req.Context(), rt, cl, ns, list, newConfigRuleCache(k), read)
+			scopes = append(scopes, pending{read, list})
+		}
+		for _, rows := range scopes {
+			rows.read.finish(req.Context(), rows.list)
+			out.Items = append(out.Items, rows.list.Items...)
 		}
 		writeJSON(w, out)
 		return

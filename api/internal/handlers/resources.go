@@ -232,6 +232,7 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 					return
 				}
 				projectServerRows(req.Context(), rt, scope.RequestedCluster(req), ns, list, cfgRules, read)
+				read.finish(req.Context(), list)
 			} else {
 				for i := range list.Items {
 					gateStaleAgent(&list.Items[i])
