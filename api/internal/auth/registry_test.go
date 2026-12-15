@@ -20,8 +20,8 @@ import (
 func seedConfigRow(t *testing.T, s *db.Store, key, blob string) {
 	t.Helper()
 	_, err := s.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, datetime('now'))
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, blob)
+		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, blob, db.NowTimestamp())
 	if err != nil {
 		t.Fatalf("seed config %s: %v", key, err)
 	}
@@ -72,12 +72,80 @@ func TestRegistry_DefaultsWithoutRow(t *testing.T) {
 	}
 }
 
-func TestRegistry_MalformedRowFailsOpen(t *testing.T) {
-	s := newAuthDB(t)
-	seedConfigRow(t, s, "auth", `{not json`)
-	reg := NewRegistry(s, staticSecrets(nil), nil, "", nil)
-	if !reg.LocalEnabled(context.Background()) {
-		t.Fatal("malformed auth row must degrade to local login, not a lockout")
+func TestRegistryMalformedPolicyDeniesLocalAndOIDC(t *testing.T) {
+	store := newAuthDB(t)
+	ctx := t.Context()
+	idp := newFakeIDP(t, "gameplane")
+	idp.nonce = "helm-after-config-change"
+	helm, err := NewOIDCWithPolicy(ctx, idp.issuer(), "gameplane", "secret", "https://panel.example/callback", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := NewRegistry(store, staticSecrets(secretFor("corp")), helm, "", nil)
+	sessions := NewSessionStore(store)
+	for _, row := range []string{
+		`{not json`, `null`, `{}`, `{"providers":null}`, `{"providers":[{}]}`,
+		`{"providers":[{"kind":"local","enabled":false,"Enabled":true}]}`,
+		`{"providers":[{"kind":"local","enabled":true}],"helmOverride":{"roleRules":true}}`,
+	} {
+		seedConfigRow(t, store, "auth", row)
+		if reg.LocalEnabled(ctx) || len(reg.Enabled(ctx)) != 0 {
+			t.Fatal("malformed policy exposed a sign-in method")
+		}
+		if _, err := reg.HelmRoleOverrides(ctx); err == nil {
+			t.Fatal("malformed policy dropped the Helm restrictions")
+		}
+		for _, name := range []string{HelmProviderName, "corp"} {
+			if client, err := reg.OIDCFor(ctx, name); client != nil || err == nil {
+				t.Fatalf("malformed policy resolved %q", name)
+			}
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, "POST", "/auth/login", nil)
+		NewLocal(store).HandleLogin(sessions, reg).ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("local login under malformed policy = %d", rec.Code)
+		}
+	}
+	if rec := callbackViaIDP(t, helm, sessions, idp.nonce); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("in-flight Helm callback status = %d", rec.Code)
+	}
+	var created bool
+	if err := store.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users) OR EXISTS(SELECT 1 FROM sessions)").Scan(&created); err != nil || created {
+		t.Fatalf("malformed policy created an account or session: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if reg.LocalEnabled(ctx) || len(reg.Enabled(ctx)) != 0 {
+		t.Fatal("failed configuration read restored local login")
+	}
+	if _, err := reg.HelmRoleOverrides(ctx); err == nil {
+		t.Fatal("failed configuration read dropped Helm restrictions")
+	}
+}
+
+func TestRegistryHelmOnlyPolicyDoesNotEnableLocal(t *testing.T) {
+	store := newAuthDB(t)
+	ctx := t.Context()
+	helm := &OIDC{}
+	reg := NewRegistry(store, nil, helm, "", nil)
+	withoutHelm := NewRegistry(store, nil, nil, "", nil)
+	for _, row := range []string{`{"providers":[]}`, `{"helmOverride":{"defaultRole":"deny"}}`} {
+		seedConfigRow(t, store, "auth", row)
+		if methods := reg.Enabled(ctx); len(methods) != 1 || methods[0].Name != HelmProviderName || reg.LocalEnabled(ctx) {
+			t.Fatal("valid Helm-only policy lost Helm or enabled local")
+		}
+		if client, err := reg.OIDCFor(ctx, HelmProviderName); client != helm || err != nil {
+			t.Fatalf("valid Helm provider unavailable: %v", err)
+		}
+		if withoutHelm.LocalEnabled(ctx) || len(withoutHelm.Enabled(ctx)) != 0 {
+			t.Fatal("missing Helm issuer restored local login")
+		}
+	}
+	seedConfigRow(t, store, "auth", `{"providers":[{"kind":"oidc","name":"corp","enabled":true,"issuer":"https://example.test","clientID":"panel"}]}`)
+	if !withoutHelm.LocalEnabled(ctx) {
+		t.Fatal("legacy non-empty list without local lost the implicit login method")
 	}
 }
 
@@ -333,14 +401,11 @@ func TestLocalDisabledAfterInitialLoginCheckRefusesSession(t *testing.T) {
 	}
 }
 
-func TestRegistryPostgresCacheTracksProviderCredentialsAndRedirect(t *testing.T) {
+func TestRegistryCacheTracksProviderCredentialsAndRedirect(t *testing.T) {
 	s := newAuthDB(t)
 	seedExternalURL(t, s)
 	idp := newFakeIDP(t, "gameplane")
 	seedConfigRow(t, s, "auth", authRow(providerRow("corp", idp.issuer(), true)))
-	// The registry uses portable config queries. Select its PostgreSQL cache
-	// policy here so fake issuer discovery and credential rotation run in unit CI.
-	s.Driver = "postgres"
 	secrets := secretFor("corp")
 	registries := []*Registry{
 		NewRegistry(s, staticSecrets(secrets), nil, "", nil),
@@ -377,10 +442,10 @@ func TestRegistryPostgresCacheTracksProviderCredentialsAndRedirect(t *testing.T)
 	}
 	seedConfigRow(t, s, "auth", "malformed")
 	if registries[0].LocalEnabled(t.Context()) {
-		t.Fatal("malformed PostgreSQL policy enabled local login")
+		t.Fatal("malformed policy enabled local login")
 	}
 	if _, err := registries[1].HelmRoleOverrides(t.Context()); err == nil {
-		t.Fatal("malformed PostgreSQL row removed Helm restrictions")
+		t.Fatal("malformed row removed Helm restrictions")
 	}
 }
 

@@ -532,7 +532,7 @@ func (o *OIDC) AttachHelmOverrideFunc(fn func(context.Context) *HelmOverride) {
 
 // attachHelmOverrideReader is AttachHelmOverrideFunc for a reader that can
 // fail. A read error aborts the sign-in with 503, so an unavailable or
-// malformed PostgreSQL auth row never drops the dashboard's restrictions.
+// malformed authentication row never drops the dashboard's restrictions.
 func (o *OIDC) attachHelmOverrideReader(fn func(context.Context) (*HelmOverride, error)) {
 	o.getHelmOverride = fn
 }

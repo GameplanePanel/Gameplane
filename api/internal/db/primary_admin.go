@@ -3,9 +3,10 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/GameplanePanel/gameplane/api/internal/signin"
 )
 
 // ErrLastPrimaryAdmin is returned when a manual administrative change would
@@ -16,12 +17,16 @@ var ErrLastPrimaryAdmin = errors.New("the last primary administrator must retain
 // sign-in already removed the last primary administrator.
 var ErrLastUsableManager = errors.New("the last user manager must retain an enabled sign-in method")
 
-// SignInProvider is the part of an authentication provider that determines
-// whether an existing credential can be used.
-type SignInProvider struct {
-	Kind    string `json:"kind"`
-	Issuer  string `json:"issuer"`
-	Enabled bool   `json:"enabled"`
+// SignInProvider is the shared sign-in provider representation.
+type SignInProvider = signin.Provider
+
+// ParseSignInProviders decodes a persisted row without applying fresh-install defaults.
+func ParseSignInProviders(raw string, helmPresent bool) ([]SignInProvider, error) {
+	cfg, err := signin.Parse(raw, helmPresent)
+	if err != nil {
+		return nil, fmt.Errorf("read sign-in providers: %w", err)
+	}
+	return cfg.Providers, nil
 }
 
 // LocalLoginEnabled uses the first explicit local entry. Older installations
@@ -32,7 +37,9 @@ func LocalLoginEnabled(providers []SignInProvider) bool {
 			return p.Enabled
 		}
 	}
-	return true
+	// An empty list can only designate a Helm-only installation. The
+	// caller handles a missing row before interpreting any provider list.
+	return len(providers) > 0
 }
 
 // EnabledSignIns reads the effective local and OIDC methods in the caller's
@@ -50,21 +57,16 @@ func (s *Store) EnabledSignIns(ctx context.Context, q Reader) (bool, map[string]
 	if err != nil {
 		return false, nil, fmt.Errorf("read enabled sign-in methods: %w", err)
 	}
-	var cfg struct {
-		Providers []SignInProvider `json:"providers"`
-	}
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+	providers, err := ParseSignInProviders(raw, s.HelmOIDCIssuer != "")
+	if err != nil {
 		return false, nil, fmt.Errorf("decode enabled sign-in methods: %w", err)
 	}
-	if len(cfg.Providers) == 0 {
-		return false, nil, errors.New("invalid authentication configuration")
-	}
-	for _, p := range cfg.Providers {
-		if p.Enabled && (p.Kind == "oidc" || p.Kind == "google" || p.Kind == "github") && p.Issuer != "" {
+	for _, p := range providers {
+		if p.Enabled && p.Kind != "local" {
 			issuers[p.Issuer] = true
 		}
 	}
-	return LocalLoginEnabled(cfg.Providers), issuers, nil
+	return LocalLoginEnabled(providers), issuers, nil
 }
 
 // UsablePrimaryAdminCount reads the enabled sign-in methods and protected

@@ -116,6 +116,10 @@ func checkManagerBindings(t *testing.T, s *Store) {
 	exec("INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch) VALUES (3,1,'r','n','s','',0)")
 	exec("INSERT INTO oidc_links(user_id,issuer,subject) VALUES (3,'https://trusted.example','stale')")
 	exec(`INSERT INTO config(key,value) VALUES ('auth','{"providers":[{"kind":"unknown","issuer":"https://other.example","enabled":true}]}')`)
+	if _, err := s.ManagementState(ctx, tx); err == nil {
+		t.Fatal("malformed sign-in settings counted a usable manager")
+	}
+	exec(`UPDATE config SET value='{"providers":[{"kind":"local","enabled":true}]}' WHERE key='auth'`)
 	if err := s.PreserveManagement(ctx, tx, before); !errors.Is(err, ErrLastPrimaryAdmin) {
 		t.Fatalf("lost both primary admins: %v", err)
 	}
@@ -127,11 +131,11 @@ func checkManagerBindings(t *testing.T, s *Store) {
 	if err := s.PreserveManagement(ctx, tx, only); !errors.Is(err, ErrLastUsableManager) {
 		t.Fatalf("counted pending, mismatched, suspended or unlinked manager: %v", err)
 	}
-	exec(`UPDATE config SET value='{"providers":[{"kind":"oidc","issuer":"https://other.example","enabled":true}]}' WHERE key='auth'`)
+	exec(`UPDATE config SET value='{"providers":[{"kind":"oidc","name":"corp","clientID":"panel","issuer":"https://other.example","enabled":true}]}' WHERE key='auth'`)
 	if err := s.PreserveManagement(ctx, tx, only); err != nil {
 		t.Fatalf("enabled provider was ignored: %v", err)
 	}
-	exec(`UPDATE config SET value='{"providers":[{"kind":"oidc","issuer":"https://other.example","enabled":false}]}' WHERE key='auth'`)
+	exec(`UPDATE config SET value='{"providers":[{"kind":"oidc","name":"corp","clientID":"panel","issuer":"https://other.example","enabled":false}]}' WHERE key='auth'`)
 	if err := s.PreserveManagement(ctx, tx, only); !errors.Is(err, ErrLastUsableManager) {
 		t.Fatalf("disabled provider counted: %v", err)
 	}

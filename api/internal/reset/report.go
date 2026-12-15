@@ -181,10 +181,8 @@ func (c Credential) localAdmin(ctx context.Context, q db.Reader, migrated bool) 
 	var raw string
 	err := q.QueryRowContext(ctx, "SELECT value FROM config WHERE key='auth'").Scan(&raw)
 	if err == nil {
-		var config struct {
-			Providers []db.SignInProvider `json:"providers"`
-		}
-		if json.Unmarshal([]byte(raw), &config) != nil || len(config.Providers) == 0 || !db.LocalLoginEnabled(config.Providers) {
+		providers, configErr := db.ParseSignInProviders(raw, false)
+		if configErr != nil || !db.LocalLoginEnabled(providers) {
 			return 0, refused
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {

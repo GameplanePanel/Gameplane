@@ -336,7 +336,22 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if _, err := reset.Checkpoint(ctx, s, reset.LocalPassword("root", "wrong"), input); err == nil {
 		t.Fatal("incorrect recovery password accepted")
 	}
-	exec("INSERT INTO config(key,value,updated_at) VALUES ('auth',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", `{"providers":[{"kind":"oidc","enabled":true,"issuer":"https://id.example"}]}`, db.NowTimestamp())
+	for _, raw := range []string{
+		`{"providers":[{"kind":"local","enabled":true},{"kind":"local","enabled":false}]}`,
+		`{"providers":[{"kind":"oidc","enabled":true,"issuer":"https://id.example"}]}`,
+		`{"providers":[{"kind":"local","enabled":true}],"helmOverride":{"roleRules":123}}`,
+		`{"providers":[{"kind":"local","enabled":true}],"providers":[]}`,
+		`{"providers":null}`,
+	} {
+		exec("INSERT INTO config(key,value,updated_at) VALUES ('auth',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", raw, db.NowTimestamp())
+		if _, err := reset.Checkpoint(ctx, s, local, input); err == nil {
+			t.Fatal("malformed sign-in settings authenticated the recovery password")
+		}
+		if enabled, issuers, err := s.EnabledSignIns(ctx, s.DB); err == nil || enabled || len(issuers) != 0 {
+			t.Fatal("malformed settings allowed management sign-in")
+		}
+	}
+	exec("INSERT INTO config(key,value,updated_at) VALUES ('auth',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", `{"providers":[{"kind":"oidc","name":"corporate","clientID":"gameplane","enabled":true,"issuer":"https://id.example"}]}`, db.NowTimestamp())
 	if _, err := reset.Checkpoint(ctx, s, local, input); err != nil {
 		t.Fatalf("legacy configuration without an explicit local entry blocked recovery: %v", err)
 	}

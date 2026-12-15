@@ -17,6 +17,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/signin"
 )
 
 // ProviderSecretLabel must be set to "true" on a Secret before the
@@ -65,21 +66,10 @@ const (
 	errorBackoffTTL = 30 * time.Second
 )
 
-// RoleMappings lists, per dashboard role, the IdP group values that grant
-// it. A user matching several gets the most privileged (admin > operator >
-// viewer).
-type RoleMappings struct {
-	Admin    []string `json:"admin,omitempty"`
-	Operator []string `json:"operator,omitempty"`
-	Viewer   []string `json:"viewer,omitempty"`
-}
-
-// RoleRule maps one IdP group to one role (spec 034). Rules form an
-// ordered list: the first rule whose group the user is in decides.
-type RoleRule struct {
-	Group string `json:"group"`
-	Role  string `json:"role"`
-}
+// RoleMappings and RoleRule share the stored configuration format with the
+// role management and operator recovery paths.
+type RoleMappings = signin.RoleMappings
+type RoleRule = signin.RoleRule
 
 // rulesFromMappings converts the old per-role keys into rules: every admin
 // group, then every operator group, then every viewer group (research R-2),
@@ -102,17 +92,8 @@ func rulesFromMappings(m *RoleMappings) []RoleRule {
 	return rules
 }
 
-// HelmOverride is the dashboard's override of the Helm provider's role
-// policy: the "helmOverride" object of the auth config row. RoleRules, when
-// set (even empty), replaces the whole Helm rule list and DefaultRole, when
-// set, replaces the Helm fallback (OD-3). RoleMappings is the old per-role
-// form, merged per role as before spec 034. effectiveHelmOverridePolicy
-// applies it.
-type HelmOverride struct {
-	RoleMappings *RoleMappings `json:"roleMappings,omitempty"`
-	RoleRules    *[]RoleRule   `json:"roleRules,omitempty"`
-	DefaultRole  *string       `json:"defaultRole,omitempty"`
-}
+// HelmOverride is the dashboard's override of the Helm provider's role policy.
+type HelmOverride = signin.HelmOverride
 
 // derefRules returns the rule list; nil or empty both mean mapping off.
 func derefRules(r *[]RoleRule) []RoleRule {
@@ -124,30 +105,7 @@ func derefRules(r *[]RoleRule) []RoleRule {
 
 // Provider is one entry of the admin-managed auth config, as consumers
 // (login page, routes) see it.
-type Provider struct {
-	Name        string `json:"name"`
-	Kind        string `json:"kind"` // local|oidc|google|github
-	DisplayName string `json:"displayName,omitempty"`
-	Enabled     bool   `json:"enabled"`
-	Issuer      string `json:"issuer,omitempty"`
-	ClientID    string `json:"clientID,omitempty"`
-	ConfigRef   string `json:"configRef,omitempty"`
-	// Scopes are extra OAuth scopes requested beyond the base
-	// openid/profile/email (e.g. "groups").
-	Scopes []string `json:"scopes,omitempty"`
-	// GroupsClaim names the ID-token claim holding group memberships;
-	// empty means "groups".
-	GroupsClaim string `json:"groupsClaim,omitempty"`
-	// RoleMappings maps IdP groups to dashboard roles. nil disables
-	// mapping entirely: new users get viewer and roles are never touched
-	// again.
-	RoleMappings *RoleMappings `json:"roleMappings,omitempty"`
-	// RoleRules is the ordered group→role list (spec 034). It replaces
-	// RoleMappings; a provider may not set both. nil = not set.
-	RoleRules *[]RoleRule `json:"roleRules,omitempty"`
-	// DefaultRole applies when mapping is on but no rule matches: any role name, "" = viewer, deny refuses the login.
-	DefaultRole string `json:"defaultRole,omitempty"`
-}
+type Provider signin.Provider
 
 // Label returns the login-button text: the admin's display name, or a
 // per-kind fallback that never derives from the issuer (login-privacy —
@@ -277,72 +235,55 @@ func (r *Registry) AttachRoleDecisionCommitter(fn RoleDecisionCommitter) {
 	r.built = map[string]builtEntry{}
 }
 
-// defaultProviders is the provider set of an install whose auth config
-// row was never written: local login enabled. SQLite also uses this
-// default when recovering from a malformed row.
-func defaultProviders() []Provider {
-	return []Provider{{Name: "local", Kind: "local", Enabled: true}}
-}
-
-// snapshot returns the parsed provider list plus the hash of the raw row
-// it came from. PostgreSQL callers distinguish a fresh install from an
-// unavailable or corrupted policy.
+// snapshot returns the provider list and a hash of the raw configuration.
 func (r *Registry) snapshot(ctx context.Context) ([]Provider, [sha256.Size]byte, error) {
 	return r.parseSnapshot(r.store.ConfigValue(ctx, "auth"))
 }
 
-func (r *Registry) parseSnapshot(raw string, ok bool, err error) ([]Provider, [sha256.Size]byte, error) {
-	if err != nil && r.store.Driver == "postgres" {
-		return nil, [sha256.Size]byte{}, err
+// Only a missing row has the fresh-install local sign-in default. Parse all
+// fields on each path so a malformed override cannot be ignored by another
+// provider or by a cached sign-in already in progress.
+func (r *Registry) parseConfig(raw string, ok bool, err error) (signin.Config, error) {
+	if err != nil {
+		return signin.Config{}, fmt.Errorf("read authentication configuration: %w", err)
 	}
 	if !ok {
-		return defaultProviders(), sha256.Sum256(nil), nil
+		return signin.Config{Providers: []signin.Provider{{Name: "local", Kind: "local", Enabled: true}}}, nil
 	}
-	var cfg struct {
-		Providers []Provider `json:"providers"`
+	cfg, err := signin.Parse(raw, r.legacy != nil || r.store.HelmOIDCIssuer != "")
+	if err != nil {
+		return signin.Config{}, fmt.Errorf("%w: %w", ErrUnknownProvider, err)
 	}
-	if json.Unmarshal([]byte(raw), &cfg) != nil || len(cfg.Providers) == 0 {
-		if r.store.Driver == "postgres" {
-			return nil, [sha256.Size]byte{}, errors.New("invalid authentication configuration")
-		}
-		return defaultProviders(), sha256.Sum256(nil), nil
-	}
-	return cfg.Providers, sha256.Sum256([]byte(raw)), nil
+	return cfg, nil
 }
 
-// HelmPolicyOverride returns the helmOverride object of the "auth" config
-// row, which the Helm provider's sign-ins apply on top of the Helm-seeded
-// policy. Returns nil if the auth row is missing, unreadable, malformed, or
-// carries no helmOverride; sign-ins use helmPolicyOverride, which fails
-// closed on PostgreSQL instead.
+func (r *Registry) parseSnapshot(raw string, ok bool, err error) ([]Provider, [sha256.Size]byte, error) {
+	cfg, err := r.parseConfig(raw, ok, err)
+	if err != nil {
+		return nil, [sha256.Size]byte{}, err
+	}
+	providers := make([]Provider, len(cfg.Providers))
+	for i, provider := range cfg.Providers {
+		providers[i] = Provider(provider)
+	}
+	return providers, sha256.Sum256([]byte(raw)), nil
+}
+
+// HelmPolicyOverride is the display projection. Sign-in paths use
+// helmPolicyOverride so failed reads cannot drop the dashboard restrictions.
 func (r *Registry) HelmPolicyOverride(ctx context.Context) *HelmOverride {
 	ov, _ := r.helmPolicyOverride(ctx)
 	return ov
 }
 
-// helmPolicyOverride is HelmPolicyOverride reporting why the row could not
-// be used. An unavailable or malformed PostgreSQL row is an error, so the
-// sign-in callback aborts instead of dropping the dashboard's restrictions;
-// SQLite keeps the fail-open nil.
 func (r *Registry) helmPolicyOverride(ctx context.Context) (*HelmOverride, error) {
 	return r.parseHelmOverride(r.store.ConfigValue(ctx, "auth"))
 }
 
 func (r *Registry) parseHelmOverride(raw string, ok bool, err error) (*HelmOverride, error) {
-	if err != nil && r.store.Driver == "postgres" {
-		return nil, fmt.Errorf("read auth config: %w", err)
-	}
-	if !ok {
-		return nil, nil
-	}
-	var cfg struct {
-		HelmOverride *HelmOverride `json:"helmOverride"`
-	}
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		if r.store.Driver == "postgres" {
-			return nil, fmt.Errorf("parse auth config: %w", err)
-		}
-		return nil, nil
+	cfg, err := r.parseConfig(raw, ok, err)
+	if err != nil {
+		return nil, err
 	}
 	return cfg.HelmOverride, nil
 }
@@ -361,7 +302,7 @@ func (r *Registry) validateHelmPolicy(ctx context.Context, tx *sql.Tx, policy *P
 // HelmRoleOverrides returns the current helmOverride.roleMappings (the old
 // per-role form) from the "auth" config row, or nil if the auth row is
 // missing or carries no helmOverride.roleMappings. An unavailable or
-// malformed PostgreSQL row is an error (see helmPolicyOverride).
+// malformed row is an error (see helmPolicyOverride).
 func (r *Registry) HelmRoleOverrides(ctx context.Context) (*RoleMappings, error) {
 	ov, err := r.helmPolicyOverride(ctx)
 	if err != nil || ov == nil {
@@ -442,6 +383,10 @@ func (r *Registry) validateLocalSignIn(ctx context.Context, tx *sql.Tx) error {
 // OIDCFor resolves the named provider to a ready OIDC client, building
 // (Secret fetch + issuer discovery) lazily and caching per row-hash.
 func (r *Registry) OIDCFor(ctx context.Context, name string) (*OIDC, error) {
+	providers, hash, err := r.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if name == HelmProviderName {
 		if r.legacy == nil {
 			// No Helm flags set: indistinguishable from any other unknown
@@ -449,10 +394,6 @@ func (r *Registry) OIDCFor(ctx context.Context, name string) (*OIDC, error) {
 			return nil, fmt.Errorf("%q: %w", name, ErrUnknownProvider)
 		}
 		return r.legacy, nil
-	}
-	providers, hash, err := r.snapshot(ctx)
-	if err != nil {
-		return nil, err
 	}
 	found := enabledOIDCProvider(providers, name)
 	if found == nil {
