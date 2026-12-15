@@ -87,12 +87,7 @@ func (b Binding) WithControlHints(ctx context.Context, tmpl *unstructured.Unstru
 		return nil
 	}
 	out := tmpl.DeepCopy()
-	fields, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "configSchema")
-	schema, _ := fields.([]any)
-	for _, raw := range schema {
-		field, _ := raw.(map[string]any)
-		delete(field, "contentControl")
-	}
+	redactEffectiveCredentials(out)
 	actions, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "capabilities", "actions")
 	rows, _ := actions.([]any)
 	gates := b.Server.Gates(ctx)
@@ -121,6 +116,51 @@ func (b Binding) WithControlHints(ctx context.Context, tmpl *unstructured.Unstru
 		}
 	}
 	return out
+}
+
+// An effective template is read-only. Key aliases can be populated in the
+// schema, base environment, selected versions or a pack provider's env list.
+func redactEffectiveCredentials(out *unstructured.Unstructured) {
+	unstructured.RemoveNestedField(out.Object, "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
+	spec, _ := out.Object["spec"].(map[string]any)
+	rules, valid := sa.ModConfigurationAliases(spec)
+	schema, _ := spec["configSchema"].([]any)
+	for _, raw := range schema {
+		field, _ := raw.(map[string]any)
+		delete(field, "contentControl")
+		name, _ := field["name"].(string)
+		if field != nil && (!valid || field["type"] == "password" || rules[name].Credential()) {
+			field["type"] = "password"
+			delete(field, "default")
+			delete(field, "enum")
+			delete(field, "placeholder")
+		}
+	}
+	aliases, valid := sa.ModEnvironmentAliases(spec)
+	redact := func(row map[string]any) {
+		env, _ := row["env"].([]any)
+		for _, raw := range env {
+			v, _ := raw.(map[string]any)
+			name, _ := v["name"].(string)
+			if !valid || aliases[name].Credential() {
+				delete(v, "value")
+				delete(v, "valueFrom")
+			}
+		}
+	}
+	redact(spec)
+	versions, _ := spec["versions"].([]any)
+	for _, raw := range versions {
+		v, _ := raw.(map[string]any)
+		redact(v)
+	}
+	providers, _, _ := unstructured.NestedFieldNoCopy(spec, "capabilities", "mods", "registry", "providers")
+	rows, _ := providers.([]any)
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		pack, _ := row["modpacks"].(map[string]any)
+		redact(pack)
+	}
 }
 
 func displayFields(row map[string]any, keys ...string) map[string]any {

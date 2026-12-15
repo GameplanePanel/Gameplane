@@ -42,9 +42,3 @@ func (s Server) ValidVersion(value any) bool {
 	entry, valid := versionEntry(s.templateSpec, id)
 	return valid && entry != nil
 }
-
-// SecretSetting identifies write-only module keys for redacted server projections.
-func (s Server) SecretSetting(id string) bool {
-	field := s.configField("game", id)
-	return field == nil || field["type"] == "password"
-}

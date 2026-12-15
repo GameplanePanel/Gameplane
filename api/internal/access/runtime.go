@@ -27,12 +27,13 @@ type Runtime struct {
 // Server pairs a live object with the verified runtime inputs for decisions.
 // An unavailable template disables only decisions that depend on it.
 type Server struct {
-	Candidate       sa.Candidate
-	Target          Target
-	Object          *unstructured.Unstructured
-	templateSpec    map[string]any
-	templateUID     string
-	image, dataRoot string
+	Candidate        sa.Candidate
+	Target           Target
+	Object           *unstructured.Unstructured
+	settingResources *unstructured.Unstructured
+	templateSpec     map[string]any
+	templateUID      string
+	image, dataRoot  string
 }
 
 // Resolve brackets the live UID lookup with registration/namespace verification.

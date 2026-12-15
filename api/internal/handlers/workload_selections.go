@@ -287,7 +287,7 @@ func placementTemplate(obj unstructured.Unstructured) unstructured.Unstructured 
 		fields []string
 	}{
 		{"versions", []string{"id", "displayName", "loader"}},
-		{"configSchema", []string{"name", "displayName", "type", "description", "required", "enum", "min", "max", "placeholder", "applyOnRestart"}},
+		{"configSchema", []string{"name", "displayName", "type", "description", "required", "enum", "min", "max", "minLength", "maxLength", "placeholder", "applyOnRestart"}},
 	} {
 		entries, found, _ := unstructured.NestedSlice(obj.Object, "spec", group.key)
 		if !found {
@@ -313,7 +313,11 @@ func placementTemplate(obj unstructured.Unstructured) unstructured.Unstructured 
 				} else if control := rule.Control(); control != "" {
 					row["contentControl"] = control
 				}
-				if v, ok := item["default"]; ok && valid && item["type"] != "password" && rule.DisplayDefault(v) {
+				if !valid || item["type"] == "password" || rule.Credential() {
+					row["type"] = "password"
+					delete(row, "enum")
+					delete(row, "placeholder")
+				} else if v, ok := item["default"]; ok && rule.DisplayDefault(v) {
 					row["default"] = v
 				}
 			}

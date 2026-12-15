@@ -2,12 +2,13 @@ package access
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -58,10 +59,69 @@ func (s Server) configField(section, id string) map[string]any {
 // control. Defaults and other schema fields stay private.
 func (s Server) ConfigInput(section, id string) (kind, label string, choices []string) {
 	field := s.configField(section, id)
-	kind, _ = field["type"].(string)
 	label, _ = field["displayName"].(string)
+	if field != nil && s.SecretSetting(id) {
+		return "password", label, nil
+	}
+	kind, _ = field["type"].(string)
 	choices, _, _ = unstructured.NestedStringSlice(field, "enum")
 	return kind, label, choices
+}
+
+// SecretSetting identifies write-only module keys for redacted projections.
+// A provider API key stays secret even if a module presents it as an enum.
+func (s Server) SecretSetting(id string) bool {
+	field := s.configField("game", id)
+	rules, valid := sa.ModConfigurationAliases(s.templateSpec)
+	return field == nil || field["type"] == "password" || !valid || rules[id].Credential()
+}
+
+// WithSettingResources validates a mixed update against the proposed memory
+// limit. All authorization and template inputs still come from the live UID.
+func (s Server) WithSettingResources(desired *unstructured.Unstructured) Server {
+	s.settingResources = desired
+	return s
+}
+
+// Match the operator's resource merge and autoMemoryValue. An omitted
+// override retains the template memory limit even when CPU was overridden.
+func (s Server) memorySetting(percent int64) string {
+	if percent < 1 || percent > 100 {
+		return ""
+	}
+	obj := s.settingResources
+	if obj == nil {
+		obj = s.Object
+	}
+	var value any
+	var found bool
+	var err error
+	if obj != nil {
+		value, found, err = unstructured.NestedFieldNoCopy(obj.Object, "spec", "resources", "limits", "memory")
+	}
+	if err == nil && !found {
+		value, _, err = unstructured.NestedFieldNoCopy(s.templateSpec, "resources", "limits", "memory")
+	}
+	if err != nil || value == nil {
+		return ""
+	}
+	text, _ := value.(string)
+	if n, ok := value.(int64); ok {
+		text = strconv.FormatInt(n, 10)
+	}
+	q, err := resource.ParseQuantity(text)
+	if err != nil || q.Sign() <= 0 {
+		return ""
+	}
+	limit := q.Value()
+	if limit <= 0 || limit > math.MaxInt64/percent {
+		return ""
+	}
+	mib := limit * percent / 100 / (1 << 20)
+	if mib == 0 {
+		return ""
+	}
+	return strconv.FormatInt(mib, 10) + "M"
 }
 
 // ValidSettingValue enforces the module's type, enum, inclusive bounds and
@@ -71,26 +131,37 @@ func (s Server) ValidSettingValue(section, id string, val any) bool {
 	if field == nil || s.Target.Template == "" {
 		return false
 	}
-	if val == nil || val == "" {
-		return field["required"] != true
+	if val == nil {
+		val = field["default"]
+		if val == nil {
+			val = ""
+		}
 	}
 	str, ok := val.(string)
 	if !ok {
 		return false
 	}
+	if str == "" && field["autoFromMemoryLimit"] != nil {
+		percent, _, _ := unstructured.NestedInt64(field, "autoFromMemoryLimit", "percent")
+		str = s.memorySetting(percent)
+	}
+	if str == "" {
+		return field["required"] != true
+	}
 	within := func(n int64, minKey, maxKey string) bool {
-		minimum, minOK, _ := unstructured.NestedInt64(field, minKey)
-		maximum, maxOK, _ := unstructured.NestedInt64(field, maxKey)
-		return (!minOK || n >= minimum) && (!maxOK || n <= maximum)
+		minimum, minOK, minErr := unstructured.NestedInt64(field, minKey)
+		maximum, maxOK, maxErr := unstructured.NestedInt64(field, maxKey)
+		return minErr == nil && maxErr == nil && (!minOK || n >= minimum) && (!maxOK || n <= maximum)
 	}
 	switch field["type"] {
 	case nil, "", "string", "password":
-		return within(int64(utf8.RuneCountInString(str)), "minLength", "maxLength")
+		return within(int64(len(str)), "minLength", "maxLength")
 	case "int":
 		n, err := strconv.ParseInt(str, 10, 64)
 		return err == nil && within(n, "min", "max")
 	case "bool":
-		return str == "true" || str == "false"
+		_, err := strconv.ParseBool(str)
+		return err == nil
 	case "enum":
 		choices, _, err := unstructured.NestedStringSlice(field, "enum")
 		return err == nil && slices.Contains(choices, str)

@@ -87,7 +87,7 @@ func TestPlacementTemplateMarksContentOverridesWithoutEnvironmentDetails(t *test
 	fields := []any{
 		map[string]any{"name": "args", "envName": "PRIVATE_IDS", "contentControl": "modpack", "default": "-port=7777"},
 		map[string]any{"name": "pack", "envName": "PRIVATE_REF", "default": "private-secret"},
-		map[string]any{"name": "auth", "envName": "PRIVATE_AUTH", "type": "password", "default": "private-secret"},
+		map[string]any{"name": "auth", "envName": "PRIVATE_AUTH", "type": "enum", "enum": []any{"private-secret"}, "default": "private-secret", "placeholder": "private-secret"},
 		map[string]any{"name": "file", "envName": "PRIVATE_AUTH", "target": "file", "default": "ordinary", "contentControl": "mods"},
 	}
 	tmpl := fleetObject("GameTemplate", "", "game", "template-uid")
@@ -105,6 +105,9 @@ func TestPlacementTemplateMarksContentOverridesWithoutEnvironmentDetails(t *test
 		if err != nil || len(schema) != len(controls) {
 			t.Fatalf("placement schema: %s %v", raw, err)
 		}
+		if credential := schema[2].(map[string]any); credential["type"] != "password" || credential["enum"] != nil || credential["placeholder"] != nil {
+			t.Fatalf("provider credential treated as a visible choice: %s", raw)
+		}
 		for i, want := range controls {
 			got, set := schema[i].(map[string]any)["contentControl"]
 			if set != (want != "") || set && got != want {
@@ -117,16 +120,16 @@ func TestPlacementTemplateMarksContentOverridesWithoutEnvironmentDetails(t *test
 			}
 		}
 	}
-	check(false, "mods", "modpack", "modpack", "")
+	check(false, "mods", "modpack", "protected", "")
 	ids["mode"], ids["format"] = "append", " -mods={{ids}}"
-	check(true, "appendMods", "modpack", "modpack", "")
+	check(true, "appendMods", "modpack", "protected", "")
 	fields[0].(map[string]any)["default"] = "-mods=private-secret"
-	check(false, "appendMods", "modpack", "modpack", "")
+	check(false, "appendMods", "modpack", "protected", "")
 	packs["versionEnv"] = "PRIVATE_IDS"
-	check(false, "protected", "modpack", "modpack", "")
+	check(false, "protected", "modpack", "protected", "")
 	ids["mode"] = "unknown"
 	check(false, "protected", "protected", "protected", "protected")
-	if fields[0].(map[string]any)["contentControl"] != "modpack" {
+	if fields[0].(map[string]any)["contentControl"] != "modpack" || fields[2].(map[string]any)["type"] != "enum" {
 		t.Fatal("placement hints changed the original schema")
 	}
 }
