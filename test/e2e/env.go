@@ -373,12 +373,8 @@ func (e *Env) portForwardContext(ctx context.Context, t *testing.T, ns, target s
 // waits until the tunnel is usable. It returns the port and a stop func, or
 // an error if the forward never became ready (the caller retries).
 //
-// ctx (the caller's t.Context()) only bounds the child process's maximum
-// lifetime — it is not what tears the forward down in normal use. The
-// returned stop func is the real owner of the process's lifecycle: every
-// caller defers/cleanups it well before the test (and so ctx) ends. Binding
-// to anything shorter-lived than the test itself would risk killing the
-// tunnel out from under an in-flight caller.
+// The caller owns the forward until stop runs. Its context must cover
+// every dependent cleanup as well as the requests in the test body.
 func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort int) (int, func(), error) {
 	local, err := freePort(ctx)
 	if err != nil {
@@ -402,10 +398,10 @@ func (e *Env) tryPortForward(ctx context.Context, ns, target string, remotePort 
 	if err := cmd.Start(); err != nil {
 		return 0, nil, fmt.Errorf("start port-forward: %w", err)
 	}
-	stop := func() {
+	stop := sync.OnceFunc(func() {
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	}
+		_ = cmd.Wait()
+	})
 	// kubectl opens the local listener before the pod tunnel is fully wired,
 	// so a single successful dial can still be followed by a "connection
 	// refused" on the first real request. Require two spaced successes for a
@@ -505,6 +501,22 @@ type APIClient struct {
 func (e *Env) APIClient(t *testing.T, username, password string) *APIClient {
 	t.Helper()
 	return e.apiClientContext(t.Context(), t, username, password)
+}
+
+// cleanupAPIClient keeps the port-forward usable for later t.Cleanup
+// callbacks. Go cancels t.Context before running them. Preserve the test
+// deadline, then reap the forward after the last dependent cleanup.
+func (e *Env) cleanupAPIClient(t *testing.T, username, password string) *APIClient {
+	t.Helper()
+	ctx := context.WithoutCancel(t.Context())
+	if deadline, ok := t.Deadline(); ok {
+		bounded, cancel := context.WithDeadline(ctx, deadline)
+		t.Cleanup(cancel)
+		ctx = bounded
+	}
+	cli := e.apiClientContext(ctx, t, username, password)
+	t.Cleanup(cli.Close)
+	return cli
 }
 
 func (e *Env) apiClientContext(ctx context.Context, t *testing.T, username, password string) *APIClient {
@@ -731,8 +743,8 @@ func (e *Env) OCIPushFromFixture(t *testing.T, jobNS, jobName, fixture string) {
 // with time.UnixNano() so a re-run against a stateful gameplane-system DB
 // (the API PVC isn't wiped between local iterations) doesn't collide.
 //
-// The caller owns cleanup — register `t.Cleanup` to DELETE /users/{id}
-// (best-effort; swallow 404). The helper does not register cleanup
+// Use cleanupAPIClient and register t.Cleanup to DELETE /users/{id}.
+// This helper does not register cleanup
 // itself because some lifecycle tests want to assert on behavior across
 // the user's full lifetime, including delete.
 func (e *Env) CreateUser(t *testing.T, admin *APIClient, role, prefix string) (username, userPhrase, id string) {

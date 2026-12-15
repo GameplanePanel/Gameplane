@@ -208,8 +208,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	clusterID := fmt.Sprintf("e2e-mc-b-%d", time.Now().UnixNano())
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	// --- Register cluster B as a remote target ------------------------------
 	kubeconfig := podReachableKubeconfig(t, clusterBName)
@@ -284,8 +283,7 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	assignE2EWorkloadRole(t, admin, opID, templateRole, clusterID, "*")
 	// Log in with both grants in place. An existing session would pick up
 	// the bindings on its next request.
-	operatorClient := envInstance.APIClient(t, opUsername, opPassword)
-	defer operatorClient.Close()
+	operatorClient := envInstance.cleanupAPIClient(t, opUsername, opPassword)
 
 	// A primary administrator can inspect the remote template catalog at cutover.
 	checkedWorkloadRequest(t, admin, http.MethodGet, "/templates?cluster="+clusterID, nil, http.StatusOK)

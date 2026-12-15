@@ -33,8 +33,7 @@ func TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions(t *testing.T) {
 	gsName := fmt.Sprintf("e2e-scope-gs-%d", suffix)
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	t.Cleanup(admin.Close)
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	// Registered before the user so it runs after the user is deleted
 	// (a role that is still bound can't be deleted).

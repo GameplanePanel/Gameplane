@@ -20,9 +20,8 @@ import (
 // e2e-admin fixture and the throwaway user).
 func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 	admin.retryMutationLimit = true
-	defer admin.Close()
 
 	suffix := time.Now().UnixNano()
 	const grantedNS = "gameplane-games"
@@ -45,10 +44,7 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 		t.Fatalf("create reader role: status=%d body=%s", resp.StatusCode, body)
 	}
 	t.Cleanup(func() {
-		r, _, _ := admin.Delete("/roles/" + readerRole)
-		if r != nil {
-			_ = r.Body.Close()
-		}
+		checkedWorkloadRequest(t, admin, http.MethodDelete, "/roles/"+readerRole, nil, http.StatusNoContent)
 	})
 
 	resp, body, err = admin.Post("/roles", map[string]any{
@@ -64,18 +60,12 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 		t.Fatalf("create empty role: status=%d body=%s", resp.StatusCode, body)
 	}
 	t.Cleanup(func() {
-		r, _, _ := admin.Delete("/roles/" + emptyRole)
-		if r != nil {
-			_ = r.Body.Close()
-		}
+		checkedWorkloadRequest(t, admin, http.MethodDelete, "/roles/"+emptyRole, nil, http.StatusNoContent)
 	})
 
 	userName, userPW, userID := envInstance.CreateUser(t, admin, emptyRole, "e2e-mcp-reads")
 	t.Cleanup(func() {
-		r, _, _ := admin.Delete("/users/" + userID)
-		if r != nil {
-			_ = r.Body.Close()
-		}
+		checkedWorkloadRequest(t, admin, http.MethodDelete, "/users/"+userID, nil, http.StatusNoContent)
 	})
 
 	assignE2EWorkloadRole(t, admin, userID, readerRole, "local", grantedNS)

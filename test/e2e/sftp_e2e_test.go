@@ -227,8 +227,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 	requireAgentReady(t, sftpGamesNS, gsName)
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	t.Cleanup(admin.Close)
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	for _, r := range []struct {
 		name  string

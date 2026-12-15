@@ -242,8 +242,7 @@ func TestAPI_AuditEmitsOnMutation(t *testing.T) {
 // session drives every mutation).
 func TestAPI_DynamicAuthProviders(t *testing.T) {
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	cli := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer cli.Close()
+	cli := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	// Whatever happens below, leave the install with local login enabled —
 	// every other test in this job depends on it.
@@ -977,8 +976,7 @@ func TestAPI_OIDCHelmSeeded_RoleReevaluatedOnGroupChange(t *testing.T) {
 // Budget: one admin login total.
 func TestAPI_OIDCHelmOverride_EffectiveAtLoginTime(t *testing.T) {
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	apiBase, idpBase := oidcHelmPorts(t)
 

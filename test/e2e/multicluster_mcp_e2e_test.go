@@ -38,8 +38,7 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 	_, clusterBName := ensureClusterB(t)
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	suffix := time.Now().UnixNano()
 	const ns = "gameplane-games"

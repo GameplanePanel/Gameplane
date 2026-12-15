@@ -431,8 +431,7 @@ func TestBackupArchives_Download(t *testing.T) {
 	archiveBackup(t, ns, gs, bk)
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	check := func(t *testing.T, name string, files archiveFiles) {
 		t.Helper()

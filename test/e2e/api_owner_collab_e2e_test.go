@@ -26,9 +26,8 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 
 	// Bootstrap and create admin client.
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 	admin.retryMutationLimit = true
-	t.Cleanup(admin.Close)
 
 	// Both accounts have an empty panel role. Ownership and a subsequent
 	// UID-scoped assignment must be sufficient on their own.

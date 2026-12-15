@@ -20,8 +20,7 @@ func TestAPI_CustomRole_Lifecycle(t *testing.T) {
 	t.Parallel()
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	const roleName = "e2e-support"
 	t.Cleanup(func() {
@@ -147,8 +146,7 @@ func TestAPI_PerNamespaceBinding_GrantsScopedAccess(t *testing.T) {
 	t.Parallel()
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	const tmplName = "e2e-binding-tmpl"
 	applyBusyboxTemplate(t, tmplName)

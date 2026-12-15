@@ -22,8 +22,7 @@ func TestAPI_RBAC_ViewerCannotMutate_Matrix(t *testing.T) {
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	viewerName, viewerPW, viewerID := envInstance.CreateUser(t, admin, "viewer", "e2e-rbac-vmatrix")
 	t.Cleanup(func() {
@@ -109,8 +108,7 @@ func TestAPI_RBAC_OperatorCanWriteServers_NotUsers(t *testing.T) {
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	opName, opPW, opID := envInstance.CreateUser(t, admin, "operator", "e2e-rbac-op")
 	t.Cleanup(func() {
@@ -198,8 +196,7 @@ func TestAPI_OperatorCannotInviteUsers(t *testing.T) {
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	opName, opPW, opID := envInstance.CreateUser(t, admin, "operator", "e2e-rbac-op-invite")
 	t.Cleanup(func() {
@@ -242,8 +239,7 @@ func TestAPI_RBAC_OperatorCannotReachCaptures(t *testing.T) {
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	opName, opPW, opID := envInstance.CreateUser(t, admin, "operator", "e2e-rbac-op-cap")
 	t.Cleanup(func() {

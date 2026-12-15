@@ -330,8 +330,7 @@ func (p *gatewayParity) directClient(t *testing.T, leaf gatewayTestLeaf, serverN
 func (p *gatewayParity) register(t *testing.T) {
 	t.Helper()
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	p.admin = envInstance.APIClient(t, adminUsername, adminPassword)
-	t.Cleanup(p.admin.Close)
+	p.admin = envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 	p.expect(t, p.admin, http.MethodPost, "/clusters", map[string]string{"name": p.cluster,
 		"displayName": "Gateway parity test", "kubeconfig": string(podReachableKubeconfig(t, clusterBKindName()))}, http.StatusCreated)
 	t.Cleanup(func() {

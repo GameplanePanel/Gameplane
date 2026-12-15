@@ -69,8 +69,7 @@ func TestAPI_SecurityOverride_PermissionAndRootRule(t *testing.T) {
 	})
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 
 	// The switch starts off, is present, and is reported for the home cluster.
 	resp, body, err := admin.Get("/security-settings?cluster=local")

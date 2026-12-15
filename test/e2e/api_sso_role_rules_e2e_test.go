@@ -233,8 +233,7 @@ func TestAPI_SSORoleRules(t *testing.T) {
 	t.Parallel()
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
 	apiBase, idpBase := oidcHelmPorts(t)
 
 	stamp := time.Now().UnixNano()
