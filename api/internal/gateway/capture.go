@@ -63,7 +63,7 @@ func (h *handler) serveCapture(w http.ResponseWriter, req *http.Request, target 
 		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "https", host, host
-			pr.Out.URL.Path = "/v1/targets/" + target.UID + "/captures/" + target.Capture + "/uids/" + target.CaptureUID + "/file"
+			pr.Out.URL.Path = target.SidecarPath()
 			pr.Out.URL.RawPath, pr.Out.URL.RawQuery = "", ""
 			clean := make(http.Header)
 			for _, name := range []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since"} {
@@ -74,7 +74,7 @@ func (h *handler) serveCapture(w http.ResponseWriter, req *http.Request, target 
 			pr.Out.Header = clean
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			if resp.StatusCode == http.StatusSwitchingProtocols {
+			if resp.StatusCode < 200 || len(resp.Header.Values("Upgrade")) != 0 {
 				return errors.New("unexpected capture upgrade")
 			}
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {

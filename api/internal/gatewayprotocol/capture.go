@@ -14,6 +14,12 @@ type CaptureTarget struct {
 	CaptureUID string
 }
 
+// SidecarPath maps a CapturePath-validated target to the same immutable
+// worker resource for local, node and gateway downloads and cleanup.
+func (target CaptureTarget) SidecarPath() string {
+	return "/v1/targets/" + target.UID + "/captures/" + target.Capture + "/uids/" + target.CaptureUID + "/file"
+}
+
 // CapturePath is the sole private capture-file route; it never accepts a URL.
 func CapturePath(target CaptureTarget) (string, error) {
 	base, err := Path(target.Target, "/status")

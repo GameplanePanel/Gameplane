@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -106,11 +105,5 @@ func (h *captureHandler) proxyNodeCaptureDownload(w http.ResponseWriter, req *ht
 		http.Error(w, "capture artifacts unavailable", http.StatusServiceUnavailable)
 		return http.StatusServiceUnavailable
 	}
-	u := url.URL{Scheme: "https", Host: string(host), Path: "/v1/targets/" + bound.UID + "/captures/" + bound.Capture + "/uids/" + bound.CaptureUID + "/file"}
-	resp, err := h.getCaptureFile(req, u.String())
-	if err != nil {
-		return writeCaptureFetchError(w, req, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	return streamCaptureResponse(w, req, resp, nc.Name)
+	return h.proxyFileDownload(w, req, host, bound)
 }

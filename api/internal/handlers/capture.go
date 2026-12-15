@@ -30,9 +30,11 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
@@ -888,8 +890,9 @@ func (h *captureHandler) captureGet(w http.ResponseWriter, req *http.Request) {
 }
 
 type captureDeleteResp struct {
-	Deleted   bool   `json:"deleted"`
-	CaptureID string `json:"captureId"`
+	Deleted                bool   `json:"deleted"`
+	CaptureID              string `json:"captureId"`
+	FileCleanupUnconfirmed bool   `json:"fileCleanupUnconfirmed,omitempty"`
 }
 
 // captureDelete removes a capture CR. Remote files must acknowledge UID-bound
@@ -964,15 +967,16 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 	// Remote cleanup must succeed before CR deletion; both retain the identities
 	// observed above so a same-name replacement is never touched. Local cleanup
 	// keeps its existing best-effort behavior.
-	var deleteErr error
-	if isRemoteCluster(req) {
-		bound, err := captureTarget(strings.TrimSpace(req.URL.Query().Get("cluster")), gs, nc)
-		if err != nil {
-			if h.auditWriteOrFail(w, req, http.MethodDelete, auditPath, target, "not_found", http.StatusNotFound) {
-				http.NotFound(w, req)
-			}
-			return
+	bound, err := captureTarget(scope.RequestedCluster(req), gs, nc)
+	if err != nil {
+		if h.auditWriteOrFail(w, req, http.MethodDelete, auditPath, target, "not_found", http.StatusNotFound) {
+			http.NotFound(w, req)
 		}
+		return
+	}
+	var deleteErr error
+	reason := ""
+	if isRemoteCluster(req) {
 		if !captureNeverStarted(nc) {
 			if err := h.remoteCaptureCleanup(req, bound); err != nil {
 				if h.auditWriteOrFail(w, req, http.MethodDelete, auditPath, target, "cleanup_failed", http.StatusServiceUnavailable) {
@@ -983,8 +987,8 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 		}
 		deleteErr = deleteCaptureWithUID(req.Context(), k, nc)
 	} else {
-		if nc.Annotations[kube.NodeCaptureNamespaceAnnotation] == "" {
-			h.deleteSidecarCaptureFile(req.Context(), gs.Name, gs.Namespace, captureID)
+		if nc.Annotations[kube.NodeCaptureNamespaceAnnotation] == "" && !captureNeverStarted(nc) && !h.deleteSidecarCaptureFile(req.Context(), bound) {
+			reason = "file_cleanup_unconfirmed"
 		}
 		deleteErr = deleteCaptureWithUID(req.Context(), k, nc)
 		if apierrors.IsNotFound(deleteErr) {
@@ -1006,22 +1010,23 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 	// via auditWriteOrFail regardless, both for consistency and because
 	// only the handler knows the capture-scoped Target ("name:id") the
 	// generic middleware cannot construct from the URL alone.
-	if !h.auditWriteOrFail(w, req, http.MethodDelete, auditPath, target, "", http.StatusOK) {
+	if !h.auditWriteOrFail(w, req, http.MethodDelete, auditPath, target, reason, http.StatusOK) {
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(captureDeleteResp{
-		Deleted:   true,
-		CaptureID: captureID,
+		Deleted:                true,
+		CaptureID:              captureID,
+		FileCleanupUnconfirmed: reason != "",
 	})
 }
 
 // captureDownload downloads the capture file from the sidecar.
 // GET /servers/{name}:capture-file?id={id}
 //
-// Remote files travel through the registered gateway with immutable server
-// and capture identities. The local legacy sidecar path remains supported.
+// Both the direct sidecar and registered gateway require the immutable
+// server and capture identities.
 func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Request) {
 	k, ok := resolveCluster(w, req, h.reg)
 	if !ok {
@@ -1097,7 +1102,8 @@ func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Reques
 	// window — the capture is inaccessible the moment it crosses its
 	// retention deadline, not merely after GC catches up.
 	// The remote gateway applies its own site's retention defaults and maximum.
-	if nc.Status.Phase == kube.CapturePhaseExpired || (!isRemoteCluster(req) && h.isExpired(*nc)) {
+	if nc.Status.Phase == kube.CapturePhaseExpired || (!isRemoteCluster(req) && (h.isExpired(*nc) ||
+		nc.Status.Phase == kube.CapturePhaseCompleted && h.expiryDeadline(*nc).IsZero())) {
 		if !h.auditWriteOrFail(w, req, http.MethodGet, auditPath, target, "expired", http.StatusNotFound) {
 			return
 		}
@@ -1137,7 +1143,13 @@ func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Reques
 		if _, _, node, _ := kube.NodeCaptureService(nc); node {
 			status = h.proxyNodeCaptureDownload(w, req, gs, nc)
 		} else {
-			status = h.proxyFileDownload(w, req, host, captureID)
+			bound, err := captureTarget(scope.RequestedCluster(req), gs, nc)
+			if err != nil {
+				http.NotFound(w, req)
+				status = http.StatusNotFound
+			} else {
+				status = h.proxyFileDownload(w, req, host, bound)
+			}
 		}
 	}
 	if status < http.StatusOK || (status >= http.StatusMultipleChoices && status != http.StatusNotModified) {
@@ -1174,7 +1186,7 @@ func newValidatedHost(name, ns string) (host validatedHost, ok bool) {
 // It returns the status actually written to the client, so the caller can
 // correct the FR-006 audit row (written before the proxy ran, and so
 // necessarily optimistic) with what really happened.
-func (h *captureHandler) proxyFileDownload(w http.ResponseWriter, req *http.Request, host validatedHost, captureID string) int {
+func (h *captureHandler) proxyFileDownload(w http.ResponseWriter, req *http.Request, host validatedHost, bound gatewayprotocol.CaptureTarget) int {
 	if h.tlsClient == nil {
 		httperr.WriteCode(w, req, http.StatusServiceUnavailable, errors.New("agent mTLS not configured"))
 		return http.StatusServiceUnavailable
@@ -1185,7 +1197,7 @@ func (h *captureHandler) proxyFileDownload(w http.ResponseWriter, req *http.Requ
 	u := &url.URL{
 		Scheme: "https",
 		Host:   string(host),
-		Path:   fmt.Sprintf("/captures/%s/file", captureID),
+		Path:   bound.SidecarPath(),
 	}
 
 	resp, err := h.getCaptureFile(req, u.String())
@@ -1194,7 +1206,7 @@ func (h *captureHandler) proxyFileDownload(w http.ResponseWriter, req *http.Requ
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	return streamCaptureResponse(w, req, resp, captureID)
+	return streamCaptureResponse(w, req, resp, bound.Capture)
 }
 
 // getCaptureFile sends the download GET for target to a capture sidecar or
@@ -1226,56 +1238,27 @@ func writeCaptureFetchError(w http.ResponseWriter, req *http.Request, err error)
 	return writeUpstreamError(w, req, err)
 }
 
-// deleteSidecarCaptureFile calls the capture sidecar's DELETE /captures/{id}
-// route directly, using the same newValidatedHost + h.tlsClient pattern
-// proxyFileDownload uses for downloads, rather than routing the cleanup
-// through the operator. It is called from captureDelete so that removing a
-// NetworkCapture through the API also frees the bytes it occupies against
-// the sidecar's volume budget immediately (F-187, F-261), instead of only
-// once the pod is eventually recreated.
-//
-// It never reports failure to the caller: h.tlsClient being unset (agent
-// mTLS not configured), an invalid host, an unreachable sidecar, or any
-// non-2xx/404 response are all logged and swallowed. The CR is the
-// authoritative record of what captures exist; losing this cleanup step
-// only reproduces the pre-existing "file lingers until pod restart"
-// staleness (still documented as a residual case in
-// capture-sidecar/specs.md §8a), not data loss or an inconsistent CR.
-// The sidecar's own DELETE handler already treats "file already absent" as
-// success (204/404), so this call is safe to retry or to run twice for the
-// same id.
-func (h *captureHandler) deleteSidecarCaptureFile(ctx context.Context, serverName, namespace, captureID string) {
-	if h.tlsClient == nil {
-		return
+// Local cleanup is best effort. A missing route or mismatched identity is
+// not proof of absence, and must never trigger a name-only retry.
+func (h *captureHandler) deleteSidecarCaptureFile(ctx context.Context, bound gatewayprotocol.CaptureTarget) bool {
+	host, ok := newValidatedHost(bound.Name, bound.Namespace)
+	if !ok || h.tlsClient == nil {
+		return false
 	}
-	host, ok := newValidatedHost(serverName, namespace)
-	if !ok {
-		slog.Warn("capture delete: invalid server/namespace for sidecar cleanup", "server", serverName, "namespace", namespace, "capture", captureID)
-		return
-	}
-
-	u := &url.URL{
-		Scheme: "https",
-		Host:   string(host),
-		Path:   fmt.Sprintf("/captures/%s", captureID),
-	}
-	upReq, err := http.NewRequestWithContext(ctx, http.MethodDelete, u.String(), nil)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	u := url.URL{Scheme: "https", Host: string(host), Path: bound.SidecarPath()}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u.String(), nil)
 	if err != nil {
-		slog.Error("capture delete: build sidecar cleanup request failed", "capture", captureID, "err", err)
-		return
+		return false
 	}
-
-	resp, err := h.tlsClient.Do(upReq)
+	resp, err := h.tlsClient.Do(req)
 	if err != nil {
-		slog.Warn("capture delete: sidecar unreachable; file will remain until pod restart", "capture", captureID, "err", err)
-		return
+		slog.Warn("capture file cleanup unavailable", "capture", bound.Capture)
+		return false
 	}
 	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		slog.Warn("capture delete: sidecar refused file cleanup", "capture", captureID, "status", resp.StatusCode, "body", string(body))
-	}
+	return len(resp.Header.Values("Upgrade")) == 0 && (resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusGone)
 }
 
 // writeUpstreamError maps transport-level failures to gateway statuses and

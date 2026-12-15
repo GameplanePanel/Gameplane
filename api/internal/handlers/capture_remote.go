@@ -104,7 +104,7 @@ func (h *captureHandler) remoteCaptureCleanup(req *http.Request, target gatewayp
 		return fmt.Errorf("remote capture cleanup: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusGone {
+	if len(resp.Header.Values("Upgrade")) != 0 || resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusGone {
 		return fmt.Errorf("remote capture cleanup returned %d", resp.StatusCode)
 	}
 	return nil

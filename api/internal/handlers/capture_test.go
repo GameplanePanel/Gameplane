@@ -564,8 +564,7 @@ func TestCaptureDownload_PastTTLRefused(t *testing.T) {
 // sidecar-proxied download success path is covered by capture_envtest_test.go
 // against a real sidecar.
 func TestCaptureDownload_ReachableBeforeExpiryReachesProxy(t *testing.T) {
-	srv := newCaptureServerObj("dl-reachable", true)
-	nc := newCompletedNetworkCapture(t, "cap-x", "dl-reachable", time.Minute, 86400)
+	srv, nc := localCaptureObjects(t, "dl-reachable", "cap-x")
 	k := fakeCaptureClient(srv, nc)
 	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
 
