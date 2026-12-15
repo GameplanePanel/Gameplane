@@ -5564,8 +5564,8 @@
     "description": "Clone server dialog: submit button label while the clone is created"
   },
   "web.components.server.clone_server_dialog.creates_a_new_server_with_the_same": {
-    "defaultMessage": "Crée un nouveau serveur avec la même configuration. Les données du monde ne sont pas copiées.",
-    "description": "Clone server dialog: explanation under the Clone server title saying the copy gets the same configuration and that world data is not copied"
+    "defaultMessage": "Copie la configuration sans les données du monde. La capture réseau est désactivée au départ.",
+    "description": "Clone server dialog: the copy has no world data and capture is disabled initially"
   },
   "web.components.server.clone_server_dialog.forbidden": {
     "defaultMessage": "Votre rôle ne permet pas de cloner des serveurs.",
@@ -5586,6 +5586,10 @@
   "web.components.server.clone_server_dialog.new_name": {
     "defaultMessage": "Nouveau nom",
     "description": "Clone server dialog: label above the new name field for the copied server"
+  },
+  "web.components.server.clone_server_dialog.source_changed": {
+    "defaultMessage": "La source ou la destination de sauvegarde a changé. Rouvrez la fenêtre pour vérifier les paramètres.",
+    "description": "Clone server dialog: the server or the destination of its copied backup policy changed after preview"
   },
   "web.components.server.clone_server_dialog.unknown_error": {
     "defaultMessage": "Erreur inconnue",
@@ -5791,9 +5795,9 @@
     "defaultMessage": "Supprimer le serveur",
     "description": "Server actions menu: destructive menu item that opens the delete server dialog; keep it short"
   },
-  "web.components.server.server_actions_menu.requires_owner_or_operator_role": {
-    "defaultMessage": "Rôle propriétaire ou opérateur requis",
-    "description": "Server actions menu: hint shown on a disabled item when the user lacks the owner or operator role"
+  "web.components.server.server_actions_menu.requires_owner_or_admin": {
+    "defaultMessage": "Réservé au propriétaire du serveur ou à un administrateur",
+    "description": "Server actions menu: requirement for transfer, wipe and deletion"
   },
   "web.components.server.server_actions_menu.server_actions": {
     "defaultMessage": "Actions du serveur",
@@ -5801,11 +5805,11 @@
   },
   "web.components.server.server_actions_menu.transfer_ownership": {
     "defaultMessage": "Transférer la propriété",
-    "description": "Server actions menu: menu item that opens the transfer ownership dialog; disabled with a hint for users without the operator role; keep it short"
+    "description": "Server actions menu: menu item that opens the transfer ownership dialog; disabled with a hint for users without owner or admin rights; keep it short"
   },
   "web.components.server.server_actions_menu.wipe_world_data": {
     "defaultMessage": "Effacer les données du monde",
-    "description": "Server actions menu: menu item that opens the wipe world data dialog; disabled with a hint for users without owner or operator rights; keep it short"
+    "description": "Server actions menu: menu item that opens the wipe world data dialog; disabled with a hint for users without owner or admin rights; keep it short"
   },
   "web.components.server.server_sleep_card.afterminutes_minute": {
     "defaultMessage": "{afterMinutes, plural, one {{minutes} minute} other {{minutes} minutes}}",
@@ -5899,9 +5903,21 @@
     "defaultMessage": "Annuler",
     "description": "Transfer server dialog: button that closes the dialog without transferring the server; keep it short"
   },
+  "web.components.server.transfer_server_dialog.confirm_recipient": {
+    "defaultMessage": "Transférer ce serveur à {recipient} ?",
+    "description": "Transfer dialog: {recipient} is an account number with the username when available"
+  },
   "web.components.server.transfer_server_dialog.current_owner": {
     "defaultMessage": "Propriétaire actuel : {owner}.",
     "description": "Transfer server dialog: current owner line; {owner} is the owner username or the unassigned label"
+  },
+  "web.components.server.transfer_server_dialog.list_failed": {
+    "defaultMessage": "Impossible de charger la liste des utilisateurs. Vérifiez vos droits et réessayez.",
+    "description": "Transfer dialog: the permitted directory is unavailable"
+  },
+  "web.components.server.transfer_server_dialog.lookup": {
+    "defaultMessage": "Rechercher",
+    "description": "Transfer dialog: find the exact recipient account"
   },
   "web.components.server.transfer_server_dialog.select_user": {
     "defaultMessage": "Sélectionner un utilisateur…",
@@ -5921,7 +5937,7 @@
   },
   "web.components.server.transfer_server_dialog.transfer_to": {
     "defaultMessage": "Transférer à",
-    "description": "Transfer server dialog: screen-reader name of the list of users to pick as the new owner; not visible on screen"
+    "description": "Transfer server dialog: label for the list of possible new owners"
   },
   "web.components.server.transfer_server_dialog.transferring": {
     "defaultMessage": "Transfert…",
@@ -5931,9 +5947,17 @@
     "defaultMessage": "non attribué",
     "description": "Transfer server dialog: shown when the server has no owner"
   },
-  "web.components.server.transfer_server_dialog.you_need_permission_to_list_users_to": {
-    "defaultMessage": "Vous avez besoin d’une autorisation pour lister les utilisateurs et choisir un destinataire.",
-    "description": "Transfer server dialog: error text shown when the user lacks permission to list users, so no new owner can be picked"
+  "web.components.server.transfer_server_dialog.unavailable": {
+    "defaultMessage": "Impossible de vérifier le serveur ou le destinataire. Vérifiez de nouveau le transfert.",
+    "description": "Transfer dialog: the target or account changed or an identity check failed"
+  },
+  "web.components.server.transfer_server_dialog.user_id": {
+    "defaultMessage": "Identifiant utilisateur",
+    "description": "Transfer dialog: numeric recipient account ID"
+  },
+  "web.components.server.transfer_server_dialog.user_id_hint": {
+    "defaultMessage": "Saisissez l’identifiant numérique du compte du destinataire.",
+    "description": "Transfer dialog: hint for owners without account lookup privileges"
   },
   "web.components.server.wipe_server_dialog.cancel": {
     "defaultMessage": "Annuler",
@@ -11957,10 +11981,10 @@
   },
   "web.routes.tabs.settings.danger.transfer_ownership": {
     "defaultMessage": "Transférer la propriété",
-    "description": "Danger: title of the danger row that hands the server to another user; the text after it explains the user keeps access only as a collaborator"
+    "description": "Danger: title of the danger row that hands the server to another user"
   },
   "web.routes.tabs.settings.danger.transfer_ownership_body": {
-    "defaultMessage": "Confiez ce serveur à un autre utilisateur. Vous ne gardez l’accès que si vous restez collaborateur.",
+    "defaultMessage": "Après le transfert, vos autres permissions déterminent votre accès.",
     "description": "Danger: explanation under the Transfer ownership row"
   },
   "web.routes.tabs.settings.danger.wipe_world": {

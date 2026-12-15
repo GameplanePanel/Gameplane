@@ -131,6 +131,32 @@ describe("ServerActionsMenu", () => {
     expect(screen.getByTestId("clone-dialog")).toBeInTheDocument();
   });
 
+  it("rejects a detached server instead of inferring clone authority from write access", () => {
+    render(<Subject gs={createGameServer({metadata:{uid:undefined}})} />);
+    expect(screen.queryByRole("button",{name:"Server actions"})).toBeNull();
+  });
+
+  it.each([
+    ["Transfer ownership","transfer-dialog"], ["Wipe world data","wipe-dialog"], ["Delete server","delete-dialog"],
+  ])("abandons %s on revocation or replacement",async(label,id)=>{
+    const gs=createGameServer();
+    const {rerender}=render(<Subject gs={gs}/>);
+    await userEvent.click(screen.getByRole("button",{name:"Server actions"}));
+    await userEvent.click(screen.getByText(label));
+    expect(screen.getByTestId(id)).toBeVisible();
+    targetAccess=readerAccess;
+    rerender(<Subject gs={gs}/>);
+    expect(screen.queryByTestId(id)).toBeNull();
+    targetAccess=administratorAccess;
+    rerender(<Subject gs={gs}/>);
+    expect(screen.queryByTestId(id)).toBeNull();
+    await userEvent.click(screen.getByRole("button",{name:"Server actions"}));
+    await userEvent.click(screen.getByText(label));
+    expect(screen.getByTestId(id)).toBeVisible();
+    rerender(<Subject gs={createGameServer({metadata:{uid:"other"}})}/>);
+    expect(screen.queryByTestId(id)).toBeNull();
+  });
+
   it("opens transfer dialog when transfer ownership is clicked", async () => {
     const user = userEvent.setup();
     const gs = createGameServer();
@@ -339,9 +365,11 @@ describe("ServerActionsMenu", () => {
     const user = userEvent.setup();
     render(<Subject gs={createGameServer()} />);
     await user.click(screen.getByRole("button", { name: "Server actions" }));
-    expect(screen.getByText("Clone server").closest("[role='menuitem']")).not.toHaveAttribute("aria-disabled", "true");
+    await waitFor(()=>expect(screen.getByText("Clone server").closest("[role='menuitem']")).not.toHaveAttribute("aria-disabled", "true"));
     for (const label of ["Transfer ownership", "Wipe world data", "Delete server"]) {
-      expect(screen.getByText(label).closest("[role='menuitem']")).toHaveAttribute("aria-disabled", "true");
+      const item=screen.getByText(label).closest("[role='menuitem']");
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item?.querySelector("[title]")).toHaveAttribute("title","Requires server owner or admin");
     }
   });
 

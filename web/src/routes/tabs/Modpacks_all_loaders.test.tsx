@@ -53,7 +53,7 @@ const baseView: ModpackView = {
   missingFiles: [],
   missingFilesUnknown: false,
   downloadsPath: "/data/mods-downloads",
-  backupAvailable: true,
+  backupAvailable: true, backupDestination: "daily", backupDestinationUid: "daily-uid",
 };
 
 const posts: unknown[] = [];

@@ -169,6 +169,7 @@ export interface ModpackView {
   backupAvailable: boolean;
   // Name of the backup destination the pre-change backup uses; absent when none.
   backupDestination?: string;
+  backupDestinationUid?: string;
 }
 
 export interface ModpackInstallBody {

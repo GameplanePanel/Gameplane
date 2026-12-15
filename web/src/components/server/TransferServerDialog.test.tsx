@@ -1,8 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { server } from "@/test/server";
+import { makeUser } from "@/test/factories";
+import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import { TransferServerDialog } from "./TransferServerDialog";
 
 const mockUsers = [
@@ -15,6 +19,7 @@ const mockServer = {
   metadata: {
     name: "test-server",
     namespace: "default",
+    uid: "server-uid",
     annotations: {
       "gameplane.local/owner": "alice",
     },
@@ -38,22 +43,118 @@ vi.mock("@/lib/endpoints", async (importOriginal) => {
   return { ...actual, Servers, Users: { ...actual.Users, list: mockListUsers }, createResourceClient };
 });
 
-function renderWithQuery(component: ReactNode) {
+const actor = (...permissions:string[]) => makeUser({id:77,permissions:{"*":permissions}});
+const submit = () => screen.getByRole("button",{name:"Transfer"});
+const openDialog = () => <TransferServerDialog name="test-server" open onOpenChange={vi.fn()} />;
+function renderWithQuery(component: ReactNode, permissions = ["users:read"], fullSettings=true) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={queryClient}>
-      {component}
-    </QueryClientProvider>,
-  );
+  server.use(http.get("/users/me",()=>HttpResponse.json(actor(...permissions))));
+  const view = (uid="server-uid",canDelete=true) => <QueryClientProvider client={queryClient}>
+    <ResourceTargetProvider target={{cluster:"remote",namespace:"default",name:"test-server",uid}} access={{
+      isOwner:false,canDelete,canWrite:true,canControl:true,canConsole:false,isCollaborator:false,fullSettings,
+    }}>{component}</ResourceTargetProvider>
+  </QueryClientProvider>;
+  return {...render(view()),view,client:queryClient};
 }
 
 describe("TransferServerDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockTransfer.mockResolvedValue(undefined);
     mockGetServer.mockResolvedValue(mockServer);
     mockListUsers.mockResolvedValue(mockUsers);
+  });
+
+  it("uses a reduced directory for users:list without requesting exact lookup or selecting a pending account",async()=>{
+    mockListUsers.mockResolvedValue([...mockUsers,{id:10,username:"pending",provider:"pending"}]);
+    renderWithQuery(openDialog(),["users:list"]);
+    await userEvent.click(await screen.findByRole("button",{name:"Select a user…"}));
+    await screen.findByRole("option",{name:"bob (#2)"});
+    expect(screen.queryByRole("option",{name:/pending/})).toBeNull();
+    expect(screen.queryByRole("option",{name:/alice/})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Look up"})).toBeNull();
+  });
+
+  it("looks up only the requested username, withdraws on edits, and confirms the same ID",async()=>{
+    const names:string[]=[];
+    server.use(http.get("/users/lookup",({request})=>{
+      const username=new URL(request.url).searchParams.get("username")!;
+      names.push(username);
+      return HttpResponse.json({username,id:42});
+    }));
+    renderWithQuery(openDialog(),["users:lookup"]);
+    const name=await screen.findByRole("textbox",{name:"Exact username"});
+    await userEvent.type(name,"river");
+    expect(names).toHaveLength(0);
+    expect(submit()).toBeDisabled();
+    await userEvent.click(screen.getByRole("button",{name:"Look up"}));
+    expect(await screen.findByText("Transfer this server to river (#42)?")).toBeVisible();
+    await userEvent.type(name,"s");
+    expect(submit()).toBeDisabled();
+    expect(screen.queryByText(/#42/)).toBeNull();
+    await userEvent.click(screen.getByRole("button",{name:"Look up"}));
+    await screen.findByText("Transfer this server to rivers (#42)?");
+    await userEvent.click(submit());
+    await waitFor(()=>expect(mockTransfer).toHaveBeenCalledWith("test-server",42,"default"));
+    expect(mockListUsers).not.toHaveBeenCalled();
+    expect(names).toEqual(["river","rivers","rivers"]);
+  });
+
+  it("refuses a replacement account returned at confirmation",async()=>{
+    let id=42;
+    server.use(http.get("/users/lookup",()=>HttpResponse.json({username:"river",id})));
+    renderWithQuery(openDialog(),["users:lookup"]);
+    await userEvent.type(await screen.findByRole("textbox",{name:"Exact username"}),"river");
+    await userEvent.click(screen.getByRole("button",{name:"Look up"}));
+    await screen.findByText("Transfer this server to river (#42)?");
+    id=43;
+    await userEvent.click(submit());
+    await waitFor(()=>expect(screen.queryByText(/Transfer this server to/)).toBeNull());
+    expect(submit()).toBeDisabled();
+    expect(mockTransfer).not.toHaveBeenCalled();
+  });
+
+  it("accepts only a positive, safe account ID without directory permissions, and omits a redacted owner",async()=>{
+    mockGetServer.mockResolvedValue({...mockServer,metadata:{...mockServer.metadata,annotations:undefined}});
+    renderWithQuery(openDialog(),[],false);
+    const input=await screen.findByRole("textbox",{name:"User ID"});
+    expect(screen.queryByText(/Current owner/)).toBeNull();
+    expect(screen.queryByRole("button",{name:"Look up"})).toBeNull();
+    for(const value of ["","0","-1","+2","01","5.2","1e3"," 3","9007199254740992"]){
+      fireEvent.change(input,{target:{value}});
+      expect(submit()).toBeDisabled();
+    }
+    fireEvent.change(input,{target:{value:"42"}});
+    expect(screen.getByText("Transfer this server to #42?")).toBeVisible();
+    await userEvent.click(submit());
+    await waitFor(()=>expect(mockTransfer).toHaveBeenCalledWith("test-server",42,"default"));
+    expect(mockListUsers).not.toHaveBeenCalled();
+  });
+
+  it.each(["directory","role","uid","authority","owner"])("drops the recipient after a change of %s",async reason=>{
+    const {client,view,rerender}=renderWithQuery(openDialog());
+    await userEvent.click(await screen.findByRole("button",{name:"Select a user…"}));
+    await userEvent.click(await screen.findByRole("option",{name:"bob (#2)"}));
+    expect(await screen.findByText("Transfer this server to bob (#2)?")).toBeVisible();
+    if(reason==="directory") {
+      mockListUsers.mockRejectedValue(new Error("Permission denied"));
+      await act(()=>client.invalidateQueries());
+    } else if (reason==="role") {
+      act(()=>{client.setQueryData(["me"],actor("users:lookup"));});
+      expect(await screen.findByRole("textbox",{name:"Exact username"})).toHaveValue("");
+    } else if(reason==="owner") {
+      mockGetServer.mockResolvedValue({...mockServer,metadata:{...mockServer.metadata,annotations:{"gameplane.local/owner":"charlie"}}});
+      await act(()=>client.invalidateQueries());
+    } else {
+      rerender(reason==="uid"?view("new-uid"):view("server-uid",false));
+    }
+    await waitFor(()=>expect(screen.queryByText(/Transfer this server to/)).toBeNull());
+    expect(screen.queryByRole("textbox",{name:"User ID"})).toBeNull();
+    const button=screen.queryByRole("button",{name:"Transfer"});
+    if (button) expect(button).toBeDisabled();
+    expect(mockTransfer).not.toHaveBeenCalled();
   });
 
   it("does not render content when closed", () => {
@@ -93,6 +194,7 @@ describe("TransferServerDialog", () => {
       metadata: {
         name: "test-server",
         namespace: "default",
+        uid:"server-uid",
         annotations: {},
       },
     };
@@ -154,7 +256,7 @@ describe("TransferServerDialog", () => {
     }
 
     const bobOption = await waitFor(() => {
-      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob");
+      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob (#2)");
       if (!option) throw new Error("bob option not found");
       return option;
     });
@@ -162,7 +264,7 @@ describe("TransferServerDialog", () => {
 
     // After selection, the trigger text should update
     await waitFor(() => {
-      const trigger2 = screen.queryByText("bob");
+      const trigger2 = screen.queryByText("bob (#2)");
       expect(trigger2).toBeInTheDocument();
     });
   });
@@ -201,7 +303,7 @@ describe("TransferServerDialog", () => {
     }
 
     const bobOption = await waitFor(() => {
-      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob");
+      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob (#2)");
       if (!option) throw new Error("bob option not found");
       return option;
     });
@@ -245,7 +347,9 @@ describe("TransferServerDialog", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/You need permission to list users/)).toBeInTheDocument();
+      expect(screen.getByText(/Could not load the user list/)).toBeInTheDocument();
+      expect(screen.queryByRole("textbox",{name:"User ID"})).toBeNull();
+      expect(submit()).toBeDisabled();
     });
   });
 
@@ -272,7 +376,7 @@ describe("TransferServerDialog", () => {
     }
 
     const bobOption = await waitFor(() => {
-      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob");
+      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob (#2)");
       if (!option) throw new Error("bob option not found");
       return option;
     });
@@ -312,7 +416,7 @@ describe("TransferServerDialog", () => {
     }
 
     const bobOption = await waitFor(() => {
-      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob");
+      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob (#2)");
       if (!option) throw new Error("bob option not found");
       return option;
     });
@@ -349,7 +453,7 @@ describe("TransferServerDialog", () => {
     }
 
     const bobOption = await waitFor(() => {
-      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob");
+      const option = screen.getAllByRole("option").find((el) => el.textContent === "bob (#2)");
       if (!option) throw new Error("bob option not found");
       return option;
     });

@@ -1,3 +1,4 @@
+import { destinationReferences } from "@/lib/destinations";
 import { httpAction, useServerActionDecisions } from "@/lib/useServerActionDecisions";
 import { hasServerAction, useResourceClient, useResourceTarget, resourceKey, useResourceAccess } from "@/lib/resourceTarget";
 import { useEffect, useRef, useState } from "react";
@@ -128,6 +129,9 @@ export function ModpacksTab({
     refetchInterval: (q) => modpackInFlight(q.state.data) ? 3000 : 10_000,
   });
   const view = readActive && viewQuery.isSuccess ? viewQuery.data : undefined;
+  const destination = view?.backupAvailable === true ? destinationReferences([
+    {name:view.backupDestination,uid:view.backupDestinationUid},
+  ])?.[0] : undefined;
   const viewError = readActive ? viewQuery.error : null;
   if ((!canBrowse || !canView || viewError) && banner) setBanner(null);
   const canInstallDeps = hasDepsMode && verified && canView && canBrowse && !viewError &&
@@ -146,7 +150,7 @@ export function ModpacksTab({
   const currentVersionId = currentVersion?.id;
 
   const installMut = useMutation({
-    mutationFn: (body: ModpackInstallBody) => Servers.installModpack(name, body, ns),
+    mutationFn: (body: ModpackInstallBody) => Servers.installModpack(name, body, ns, destination?.uid),
     onSuccess: (nv, body) => {
       qc.setQueryData(modpackKey, nv);
       void qc.invalidateQueries({ queryKey: ["fleet"] });
@@ -161,7 +165,7 @@ export function ModpacksTab({
   });
 
   const removeMut = useMutation({
-    mutationFn: (backupFirst: boolean) => Servers.removeModpack(name, backupFirst, ns),
+    mutationFn: (backupFirst: boolean) => Servers.removeModpack(name, backupFirst, ns, destination?.uid),
     onSuccess: (nv) => {
       qc.setQueryData(modpackKey, nv);
       void qc.invalidateQueries({ queryKey: ["fleet"] });
@@ -205,7 +209,7 @@ export function ModpacksTab({
   const canRemove = verified && !!activePack && hasServerAction(access, "content.packRemove");
   const readyToChange = canChange && !modpackInFlight(view);
   const readyToRemove = canRemove && (!modpackInFlight(view) || view?.phase === "BackupFailed");
-  const review = JSON.stringify([resourceTarget, currentVersionId, activePack, view?.backupDestination, providers.map(p => [p.provider, modeFor(p.provider)])]);
+  const review = JSON.stringify([resourceTarget, currentVersionId, activePack, destination, providers.map(p => [p.provider, modeFor(p.provider)])]);
   const [previous, setPrevious] = useState(review);
   if (previous !== review) setPrevious(review);
   if (previous !== review || !readyToChange) {
@@ -411,10 +415,10 @@ export function ModpacksTab({
           versionName={versionNameOf(confirm.version)}
           fromVersionName={confirm.mode === "install" ? undefined : activePack?.versionName}
           serverName={name}
-          backupAvailable={allowed("withBackup")}
+          backupAvailable={!!destination && allowed("withBackup")}
           canConfirm={allowed("change")}
           checking={allowed.checking}
-          backupDestination={view?.backupDestination}
+          backupDestination={destination?.name}
           pending={installMut.isPending}
           error={installMut.error ? errMsg(installMut.error, intl) : denied}
           serverVersionChange={serverVersionChange}
@@ -443,10 +447,10 @@ export function ModpacksTab({
           packTitle={activePack.title}
           providerLabel={providerLabel(activePack.provider)}
           serverName={name}
-          backupAvailable={allowed("withBackup")}
+          backupAvailable={!!destination && allowed("withBackup")}
           canConfirm={allowed("change")}
           checking={allowed.checking}
-          backupDestination={view?.backupDestination}
+          backupDestination={destination?.name}
           pending={removeMut.isPending}
           error={confirmErrorText(removeMut.error) ?? denied}
           onConfirm={({ backupFirst }) => removeMut.mutate(backupFirst)}

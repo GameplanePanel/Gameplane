@@ -837,9 +837,10 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     lifecycle: (name: string, verb: LifecycleVerb, ns?: string, cluster?: string) =>
       api<void>(withNS(`/servers/${name}:${verb}`, ns), { method: "POST", cluster }),
     clonePreview: (name: string, newName: string, ns?: string) =>
-      api<{permitted: boolean; sourceGeneration: number}>(withNS(`/servers/${encodeURIComponent(name)}/access/clone?newName=${encodeURIComponent(newName)}`, ns)),
-    clone: (name: string, newName: string, ns?: string, sourceGeneration?: number) =>
-      api<GameServer>(withNS(`/servers/${name}:clone`, ns), { method: "POST", body: {newName, sourceGeneration} }),
+      api<{permitted: boolean; sourceGeneration: number; destinationUid?:string}>(withNS(`/servers/${encodeURIComponent(name)}/access/clone?newName=${encodeURIComponent(newName)}`, ns)),
+    clone: (name: string, newName: string, ns?: string, sourceGeneration?: number, destinationUid?:string) =>
+      api<GameServer>(withNS(`/servers/${name}:clone`, ns), { method: "POST", body: {newName, sourceGeneration},
+        headers: recoveryHeaders(serverUID(name), undefined, destinationUid) }),
     // Suspends the server and asks the operator to wipe its data volume.
     // `confirm` must equal the server name.
     wipeData: (name: string, confirm: string, ns?: string) =>
@@ -954,11 +955,13 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     // Modpack state for the server (active pack, phase, missing CurseForge files).
     modpack: (name: string, ns?: string) => api<ModpackView>(withNS(`/servers/${name}/modpack`, ns)),
     // Install or change the server's modpack (202 + the new view).
-    installModpack: (name: string, body: ModpackInstallBody, ns?: string) =>
-      api<ModpackView>(withNS(`/servers/${name}/modpack`, ns), { method: "POST", body }),
+    installModpack: (name: string, body: ModpackInstallBody, ns?: string, destinationUid?: string) =>
+      api<ModpackView>(withNS(`/servers/${name}/modpack`, ns), { method: "POST", body,
+        headers: recoveryHeaders(serverUID(name), undefined, body.backupFirst ? destinationUid : undefined) }),
     // Remove the active modpack; backupFirst takes a backup before deleting mods (202).
-    removeModpack: (name: string, backupFirst: boolean, ns?: string) =>
-      api<ModpackView>(withNS(`/servers/${name}/modpack?backupFirst=${backupFirst}`, ns), { method: "DELETE" }),
+    removeModpack: (name: string, backupFirst: boolean, ns?: string, destinationUid?: string) =>
+      api<ModpackView>(withNS(`/servers/${name}/modpack?backupFirst=${backupFirst}`, ns), { method: "DELETE",
+        headers: recoveryHeaders(serverUID(name), undefined, backupFirst ? destinationUid : undefined) }),
     // Versions of a modpack, pre-filtered server-side to the MC version and loader (newest first).
     // allLoaders lists every version the server could run, each with the
     // server version entry it needs (serverVersion, serverVersionName).

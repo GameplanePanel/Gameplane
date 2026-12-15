@@ -66,6 +66,22 @@ describe("endpoints", () => {
     expect(c.init.body).toBe(JSON.stringify({ newName: "mc-survival-copy" }));
   });
 
+  it("binds a clone and backup-first modpack actions to the approved destination",async()=>{
+    const {Servers}=createResourceClient({cluster:"east",namespace:"team",name:"alpha",uid:"server"});
+    const header=(name:string)=>new Headers(called().init.headers).get("X-Gameplane-"+name+"-UID");
+    await Servers.clone("alpha","beta","team",4,"destination");
+    expect(header("Server")).toBe("server");
+    expect(header("Destination")).toBe("destination");
+    expect(JSON.parse(String(called().init.body))).toEqual({newName:"beta",sourceGeneration:4});
+    for (const backupFirst of [true,false]) {
+      const expected=backupFirst ? "destination" : null;
+      await Servers.installModpack("alpha",{provider:"registry",project:"pack",version:"1",backupFirst},"team","destination");
+      expect(header("Destination")).toBe(expected);
+      await Servers.removeModpack("alpha",backupFirst,"team","destination");
+      expect(header("Destination")).toBe(expected);
+    }
+  });
+
   it("Servers.create POSTs JSON body", async () => {
     await Servers.create({
       name: "x",

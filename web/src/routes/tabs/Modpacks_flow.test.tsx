@@ -58,7 +58,7 @@ function baseView(over: Partial<ModpackView> = {}): ModpackView {
     missingFiles: [],
     missingFilesUnknown: false,
     downloadsPath: "/data/mods-downloads",
-    backupAvailable: true,
+    backupAvailable: true, backupDestination: "daily", backupDestinationUid: "daily-uid",
     ...over,
   };
 }
@@ -220,6 +220,8 @@ describe("Modpacks install flow (env-mode)", () => {
     fireEvent.click(confirm);
     await waitFor(()=>expect(deletes).toHaveLength(1));
     expect(deletes[0]).toContain("backupFirst=false");
+    const request = fetchMock.mock.calls.find(([,init])=>init?.method==="DELETE");
+    expect(new Headers(request?.[1].headers).get("X-Gameplane-Destination-UID")).toBeNull();
   });
 
   it("installs a CurseForge pack: Install, picker, confirm, then POST with backup", async () => {
@@ -246,6 +248,8 @@ describe("Modpacks install flow (env-mode)", () => {
         },
       ]),
     );
+    const request = fetchMock.mock.calls.find(([url,init])=>url.includes("/servers/s1/modpack") && init?.method==="POST");
+    expect(new Headers(request?.[1].headers).get("X-Gameplane-Destination-UID")).toBe("daily-uid");
     expect(await screen.findByText("Set modpack All The Mods 9. The server is restarting to install it.")).toBeInTheDocument();
   });
 
@@ -304,6 +308,43 @@ describe("Modpacks install flow (env-mode)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     expect(await screen.findByRole("button", { name: "Downgrade and restart" })).toBeInTheDocument();
+  });
+
+  it("requires a fresh confirmation if a backup destination is replaced under the same name", async()=>{
+    const deletes:string[]=[];
+    const options = {deletes,view:baseView({active:installed,phase:"Applied"})};
+    route(options);
+    const {client}=renderTab();
+    fireEvent.click(await screen.findByRole("button",{name:"Remove"}));
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Remove modpack"})).toBeEnabled());
+    expect(screen.getByRole("checkbox")).toBeChecked();
+    options.view = {...options.view,backupDestinationUid:"other-uid"};
+    await act(()=>client.invalidateQueries({queryKey:resourceKey({
+      cluster:"local",namespace:"games",name:"s1",uid:"server-uid",
+    },"modpack")}));
+    await waitFor(()=>expect(screen.queryByRole("button",{name:"Remove modpack"})).toBeNull());
+    expect(deletes).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button",{name:"Remove"}));
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Remove modpack"})).toBeEnabled());
+    fireEvent.click(screen.getByRole("button",{name:"Remove modpack"}));
+    await waitFor(()=>expect(deletes).toHaveLength(1));
+    const request = fetchMock.mock.calls.find(([,init])=>init?.method==="DELETE");
+    expect(deletes[0]).toContain("backupFirst=true");
+    expect(new Headers(request?.[1].headers).get("X-Gameplane-Destination-UID")).toBe("other-uid");
+  });
+
+  it("offers no backup without a verifiable destination even with an allowed preview",async()=>{
+    const deletes:string[]=[];
+    route({deletes,view:baseView({active:installed,phase:"Applied",backupDestinationUid:undefined})});
+    renderTab();
+    fireEvent.click(await screen.findByRole("button",{name:"Remove"}));
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Remove modpack"})).toBeEnabled());
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+    expect(screen.getByText("A backup is unavailable for this change.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"Remove modpack"}));
+    await waitFor(()=>expect(deletes).toHaveLength(1));
+    expect(deletes[0]).toContain("backupFirst=false");
   });
 
   it("removes the pack with backupFirst=false when no backup destination is set", async () => {

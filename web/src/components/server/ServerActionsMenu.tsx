@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { suggestedCloneName, useClonePreview } from "@/lib/useClonePreview";
+import { suggestedCloneName, useClonePreview, type CloneReview } from "@/lib/useClonePreview";
 import {
   ArrowRightLeft,
   Copy,
@@ -37,20 +37,33 @@ export function ServerActionsMenu({ gs, onDeleted, onTransferred, target: explic
   const ns = gs.metadata.namespace;
   const target = useResourceTarget({ name: gs.metadata.name, namespace: ns }, explicitTarget);
   const access = useResourceAccess(explicitAccess);
+  const bound = !!target.uid && !!target.namespace && target.name === gs.metadata.name &&
+    target.namespace === ns && target.uid === gs.metadata.uid;
   const [menuOpen, setMenuOpen] = useState(false);
-  const clonePreview = useClonePreview(target, suggestedCloneName(target.name), menuOpen);
-  const canClone = target.uid ? !clonePreview.isError && clonePreview.data?.permitted === true : access?.availableActions === undefined && access?.canWrite === true;
-  const canManage = access?.canDelete === true;
-  const canDelete = access?.canDelete === true;
-
-  const [cloneOpen, setCloneOpen] = useState(false);
-  const [transferOpen, setTransferOpen] = useState(false);
-  const [wipeOpen, setWipeOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const clonePreview = useClonePreview(target, suggestedCloneName(target.name), bound && menuOpen);
+  const preview = bound && clonePreview.isSuccess && !clonePreview.isFetching ? clonePreview.data : null;
+  const canManage = bound && access?.canDelete === true;
+  const ownerHint = canManage ? undefined : intl.formatMessage({
+    id: "web.components.server.server_actions_menu.requires_owner_or_admin",
+    defaultMessage: "Requires server owner or admin",
+    description: "Server actions menu: requirement for transfer, wipe and deletion",
+  });
+  const [cloneReview,setCloneReview] = useState<CloneReview | null>(null);
+  const [ownerAction,setOwnerAction] = useState<"transfer" | "wipe" | "delete">();
+  const identity = JSON.stringify([target.cluster,target.namespace,target.name,target.uid]);
+  const [previous,setPrevious] = useState(identity);
+  if (identity !== previous) {
+    setPrevious(identity);
+    setCloneReview(null);
+    setMenuOpen(false);
+  } else if (!bound && cloneReview) setCloneReview(null);
+  if (ownerAction && (!canManage || identity !== previous)) setOwnerAction(undefined);
+  const closeOwnerAction = (open:boolean) => { if (!open) setOwnerAction(undefined); };
+  if (!bound) return null;
 
   return (
     <>
-      <DropdownMenu onOpenChange={setMenuOpen}>
+      <DropdownMenu key={identity} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger
           className={buttonVariants({ isIconOnly: true, variant: "ghost" })}
           aria-label={intl.formatMessage({ id: "web.components.server.server_actions_menu.server_actions", defaultMessage: "Server actions", description: "Server actions menu: screen-reader label for the icon-only menu button that opens the server actions; not visible on screen" })}
@@ -61,31 +74,32 @@ export function ServerActionsMenu({ gs, onDeleted, onTransferred, target: explic
           <DropdownMenuItem
             icon={<Copy className="h-4 w-4" />}
             label={intl.formatMessage({ id: "web.components.server.server_actions_menu.clone_server", defaultMessage: "Clone server", description: "Server actions menu: menu item that opens the Clone server dialog; keep it short" })}
-            onSelect={() => setCloneOpen(true)}
-            disabled={!canClone}
-            hint={canClone ? undefined : intl.formatMessage({ id: "web.components.server.clone_server_dialog.forbidden", defaultMessage: "Your role does not allow cloning servers.", description: "Clone server dialog: error when the user\u0027s role may not clone servers" })}
+            onSelect={() => setCloneReview(preview)}
+            disabled={!preview}
+            hint={preview ? undefined : intl.formatMessage({ id: "web.components.server.clone_server_dialog.forbidden", defaultMessage: "Your role does not allow cloning servers.", description: "Clone server dialog: error when the user\u0027s role may not clone servers" })}
           />
           <DropdownMenuItem
             icon={<ArrowRightLeft className="h-4 w-4" />}
-            label={intl.formatMessage({ id: "web.components.server.server_actions_menu.transfer_ownership", defaultMessage: "Transfer ownership", description: "Server actions menu: menu item that opens the transfer ownership dialog; disabled with a hint for users without the operator role; keep it short" })}
-            onSelect={() => setTransferOpen(true)}
+            label={intl.formatMessage({ id: "web.components.server.server_actions_menu.transfer_ownership", defaultMessage: "Transfer ownership", description: "Server actions menu: menu item that opens the transfer ownership dialog; disabled with a hint for users without owner or admin rights; keep it short" })}
+            onSelect={() => setOwnerAction("transfer")}
             disabled={!canManage}
-            hint={canManage ? undefined : intl.formatMessage({ id: "web.components.server.server_actions_menu.requires_owner_or_operator_role", defaultMessage: "Requires owner or operator role", description: "Server actions menu: hint shown on a disabled item when the user lacks the owner or operator role" })}
+            hint={ownerHint}
           />
           <DropdownMenuItem
             icon={<Eraser className="h-4 w-4" />}
-            label={intl.formatMessage({ id: "web.components.server.server_actions_menu.wipe_world_data", defaultMessage: "Wipe world data", description: "Server actions menu: menu item that opens the wipe world data dialog; disabled with a hint for users without owner or operator rights; keep it short" })}
-            onSelect={() => setWipeOpen(true)}
+            label={intl.formatMessage({ id: "web.components.server.server_actions_menu.wipe_world_data", defaultMessage: "Wipe world data", description: "Server actions menu: menu item that opens the wipe world data dialog; disabled with a hint for users without owner or admin rights; keep it short" })}
+            onSelect={() => setOwnerAction("wipe")}
             disabled={!canManage}
-            hint={canManage ? undefined : intl.formatMessage({ id: "web.components.server.server_actions_menu.requires_owner_or_operator_role", defaultMessage: "Requires owner or operator role", description: "Server actions menu: hint shown on a disabled item when the user lacks the owner or operator role" })}
+            hint={ownerHint}
             destructive
           />
           <DropdownMenuSeparator />
           <DropdownMenuItem
             icon={<Trash2 className="h-4 w-4" />}
             label={intl.formatMessage({ id: "web.components.server.server_actions_menu.delete_server", defaultMessage: "Delete server", description: "Server actions menu: destructive menu item that opens the delete server dialog; keep it short" })}
-            onSelect={() => setDeleteOpen(true)}
-            disabled={!canDelete}
+            onSelect={() => setOwnerAction("delete")}
+            disabled={!canManage}
+            hint={ownerHint}
             destructive
           />
         </DropdownMenuContent>
@@ -93,34 +107,36 @@ export function ServerActionsMenu({ gs, onDeleted, onTransferred, target: explic
 
       <CloneServerDialog
         target={target}
-        open={cloneOpen}
-        onOpenChange={setCloneOpen}
+        open={!!cloneReview}
+        review={cloneReview ?? undefined}
+        onOpenChange={open=>{ if(!open) setCloneReview(null); }}
         sourceName={gs.metadata.name}
         ns={ns}
       />
-      <TransferServerDialog
+      {ownerAction === "transfer" && <TransferServerDialog
         target={target}
+        access={access}
         name={gs.metadata.name}
         ns={ns}
-        open={transferOpen}
-        onOpenChange={setTransferOpen}
+        open
+        onOpenChange={closeOwnerAction}
         onTransferred={onTransferred}
-      />
-      <WipeServerDialog
+      />}
+      {ownerAction === "wipe" && <WipeServerDialog
         target={target}
         name={gs.metadata.name}
         ns={ns}
-        open={wipeOpen}
-        onOpenChange={setWipeOpen}
-      />
-      <DeleteServerDialog
+        open
+        onOpenChange={closeOwnerAction}
+      />}
+      {ownerAction === "delete" && <DeleteServerDialog
         target={target}
         name={gs.metadata.name}
         ns={ns}
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
+        open
+        onOpenChange={closeOwnerAction}
         onDeleted={onDeleted}
-      />
+      />}
     </>
   );
 }

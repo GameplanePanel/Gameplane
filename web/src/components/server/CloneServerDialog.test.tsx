@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import userEvent from "@testing-library/user-event";
@@ -37,11 +37,20 @@ const Wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 );
 
+const local = {name:"source", cluster:"local", namespace:"team-a", uid:"source-uid"};
+const submitButton = () => screen.getByRole("button", {name:"Clone server"});
+async function submitPreview() {
+  await waitFor(()=>expect(submitButton()).toBeEnabled());
+  await userEvent.click(submitButton());
+}
+
 describe("CloneServerDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockNavigate.mockClear();
     queryClient.clear();
+    server.use(http.get("/servers/source/access/clone", () =>
+      HttpResponse.json({permitted:true,sourceGeneration:1})));
   });
 
   it("renders when open", () => {
@@ -56,7 +65,7 @@ describe("CloneServerDialog", () => {
     expect(screen.getByRole("heading", { name: "Clone server" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Creates a new server with the same configuration. World data is not copied.",
+        "Copies configuration without world data. Network capture starts off.",
       ),
     ).toBeInTheDocument();
   });
@@ -151,7 +160,7 @@ describe("CloneServerDialog", () => {
     expect(cloneBtn).toBeDisabled();
   });
 
-  it("enables clone button when name is valid", () => {
+  it("requires a verified source even with a valid name", () => {
     render(
       <CloneServerDialog
         open
@@ -163,7 +172,7 @@ describe("CloneServerDialog", () => {
     const input = screen.getByDisplayValue("source-copy") as HTMLInputElement;
     expect(input).toBeInTheDocument();
     const cloneBtn = screen.getByRole("button", { name: "Clone server" });
-    expect(cloneBtn).not.toBeDisabled();
+    expect(cloneBtn).toBeDisabled();
   });
 
   it("calls onOpenChange(false) when Cancel is clicked", async () => {
@@ -205,7 +214,7 @@ describe("CloneServerDialog", () => {
       expect(request.headers.get("X-Gameplane-Server-UID")).toBe(target.uid);
       const name = query.get("newName") ?? "";
       inspected.push(name);
-      return HttpResponse.json({ permitted: name === "reviewed", sourceGeneration: 8 });
+      return HttpResponse.json({ permitted: name === "reviewed", sourceGeneration: 8, destinationUid:"backup-uid" });
     }));
     vi.mocked(Servers.clone).mockResolvedValue({metadata:{name:"reviewed",namespace:"team-a"}} as never);
     render(<CloneServerDialog target={target} open sourceName="source" ns="team-a" onOpenChange={() => {}} />, {wrapper:Wrapper});
@@ -215,7 +224,48 @@ describe("CloneServerDialog", () => {
     fireEvent.change(screen.getByRole("textbox"), {target:{value:"reviewed"}});
     await waitFor(() => expect(submit).toBeEnabled());
     await userEvent.click(submit);
-    expect(Servers.clone).toHaveBeenCalledWith("source","reviewed","team-a",8);
+    await waitFor(()=>expect(Servers.clone).toHaveBeenCalledWith("source","reviewed","team-a",8,"backup-uid"));
+  });
+
+  it.each([
+    {sourceGeneration:9,destinationUid:"original"},
+    {sourceGeneration:8,destinationUid:"replacement"},
+    {sourceGeneration:8,destinationUid:undefined},
+  ])("requires a new review when the clone inputs change (%j)", async change => {
+    const {Servers} = await import("@/lib/endpoints");
+    let result:{sourceGeneration:number;destinationUid?:string} = {sourceGeneration:8,destinationUid:"original"};
+    server.use(http.get("/servers/source/access/clone",()=>HttpResponse.json({permitted:true,...result})));
+    render(<CloneServerDialog target={local} open sourceName="source" onOpenChange={()=>{}}/>,{wrapper:Wrapper});
+    await waitFor(()=>expect(submitButton()).toBeEnabled());
+    fireEvent.change(screen.getByRole("textbox"),{target:{value:"keep-my-name"}});
+    await waitFor(()=>expect(submitButton()).toBeEnabled());
+    await act(()=>queryClient.invalidateQueries());
+    await waitFor(()=>expect(submitButton()).toBeEnabled());
+    expect(screen.getByRole("textbox")).toHaveValue("keep-my-name");
+    result = change;
+    await act(()=>queryClient.invalidateQueries());
+    expect(await screen.findByText(/source or backup destination changed/i)).toBeVisible();
+    expect(submitButton()).toBeDisabled();
+    expect(Servers.clone).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the source when submitting and never clones a replacement", async()=>{
+    const {Servers} = await import("@/lib/endpoints");
+    let generation=3;
+    server.use(http.get("/servers/source/access/clone",()=>HttpResponse.json({permitted:true,sourceGeneration:generation})));
+    render(<CloneServerDialog target={local} open sourceName="source" onOpenChange={()=>{}}/>,{wrapper:Wrapper});
+    await waitFor(()=>expect(submitButton()).toBeEnabled());
+    generation++;
+    await userEvent.click(submitButton());
+    expect(await screen.findByText(/source or backup destination changed/i)).toBeVisible();
+    expect(Servers.clone).not.toHaveBeenCalled();
+  });
+
+  it.each([{},{sourceGeneration:0},{sourceGeneration:1,destinationUid:" "}])("denies an incomplete approval %j", async proof=>{
+    server.use(http.get("/servers/source/access/clone",()=>HttpResponse.json({permitted:true,...proof})));
+    render(<CloneServerDialog target={local} open sourceName="source" onOpenChange={()=>{}}/>,{wrapper:Wrapper});
+    expect(await screen.findByText("Your role does not allow cloning servers.")).toBeVisible();
+    expect(submitButton()).toBeDisabled();
   });
 
   it("accepts namespace prop", () => {
@@ -239,9 +289,8 @@ describe("CloneServerDialog", () => {
       status: {},
     } as never);
 
-    const user = userEvent.setup();
     render(
-      <CloneServerDialog
+      <CloneServerDialog target={local}
         open
         onOpenChange={() => {}}
         sourceName="source"
@@ -250,22 +299,21 @@ describe("CloneServerDialog", () => {
       { wrapper: Wrapper },
     );
 
-    await user.click(screen.getByRole("button", { name: "Clone server" }));
+    await submitPreview();
 
-    expect(mockNavigate).toHaveBeenCalledWith({
+    await waitFor(()=>expect(mockNavigate).toHaveBeenCalledWith({
       to: "/servers/$name",
       params: { name: "source-copy" },
       search: { cluster: "local", ns: "team-a" },
-    });
+    }));
   });
 
   it("keeps the dialog open and shows the conflict message when the name already exists", async () => {
     const { Servers } = await import("@/lib/endpoints");
     vi.mocked(Servers.clone).mockRejectedValue(new APIError(409, "conflict"));
     const onOpenChange = vi.fn();
-    const user = userEvent.setup();
     render(
-      <CloneServerDialog
+      <CloneServerDialog target={local}
         open
         onOpenChange={onOpenChange}
         sourceName="source"
@@ -273,7 +321,7 @@ describe("CloneServerDialog", () => {
       { wrapper: Wrapper },
     );
 
-    await user.click(screen.getByRole("button", { name: "Clone server" }));
+    await submitPreview();
 
     expect(await screen.findByText("A server named source-copy already exists.")).toBeInTheDocument();
     expect(onOpenChange).not.toHaveBeenCalled();
@@ -281,15 +329,15 @@ describe("CloneServerDialog", () => {
   });
 
   it.each([
+    { status: 409, body: "source changed", message: "The source or backup destination changed. Reopen the dialog to review it." },
     { status: 403, body: "", message: "Your role does not allow cloning servers." },
     { status: 500, body: "", message: "Clone failed (500)." },
     { status: 500, body: "disk full", message: "disk full" },
   ])("shows '$message' when the API answers $status", async ({ status, body, message }) => {
     const { Servers } = await import("@/lib/endpoints");
     vi.mocked(Servers.clone).mockRejectedValue(new APIError(status, body));
-    const user = userEvent.setup();
     render(
-      <CloneServerDialog
+      <CloneServerDialog target={local}
         open
         onOpenChange={() => {}}
         sourceName="source"
@@ -297,7 +345,7 @@ describe("CloneServerDialog", () => {
       { wrapper: Wrapper },
     );
 
-    await user.click(screen.getByRole("button", { name: "Clone server" }));
+    await submitPreview();
 
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
@@ -306,9 +354,8 @@ describe("CloneServerDialog", () => {
   it("shows the error text when the request fails without an API response", async () => {
     const { Servers } = await import("@/lib/endpoints");
     vi.mocked(Servers.clone).mockRejectedValue(new Error("network down"));
-    const user = userEvent.setup();
     render(
-      <CloneServerDialog
+      <CloneServerDialog target={local}
         open
         onOpenChange={() => {}}
         sourceName="source"
@@ -316,7 +363,7 @@ describe("CloneServerDialog", () => {
       { wrapper: Wrapper },
     );
 
-    await user.click(screen.getByRole("button", { name: "Clone server" }));
+    await submitPreview();
 
     expect(await screen.findByText("network down")).toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();

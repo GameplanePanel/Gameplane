@@ -86,7 +86,7 @@ const mrVersions: RegistryVersion[] = [
 ];
 function modpackView(over: Partial<ModpackView> = {}): ModpackView {
   return { active: null, phase: "", message: "", backupName: "", keyShared: false, missingFiles: [],
-    missingFilesUnknown: false, downloadsPath: "downloads/", backupAvailable: true, ...over };
+    missingFilesUnknown: false, downloadsPath: "downloads/", backupAvailable: true, backupDestination: "daily", backupDestinationUid: "daily-uid", ...over };
 }
 // Install… -> pick newest version -> Continue -> confirm.
 async function installNewest() {
