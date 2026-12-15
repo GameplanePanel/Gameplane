@@ -29,7 +29,12 @@ async function useAccessReviewFixture(page: Page, screen: "blocks" | "support" |
       if (path === "/access/review") {
         const row = state === "inventory"
           ? { id: "returning", source: "inventory", cluster: "west-lab", namespace: "", unknown: true }
-          : { id: "removed", source: "collaborator", subjectId: 42, cluster: "local", registrationUid, namespace, namespaceUid, server, serverUid, priorRole: "editor", retainedPrimary: "assigned-servers-only", disposition: "access removed" };
+          : {
+            id: "removed", source: "collaborator", subjectId: 42, cluster: "local",
+            registrationUid, namespace, namespaceUid, server, serverUid, priorRole: "editor",
+            retainedPrimary: "@assigned-servers-only", disposition: "pending",
+            currentServers: 1, futureServers: false, unknown: false,
+          };
         return Response.json({ people: 3, servers: 2, scopes: 1, unknown: 1, observations: 0, items: state === "inventory" || state === "target" ? [row] : [] });
       }
       if (state === "inventory" && path === "/access/review/returning/returning/preview") {
@@ -79,7 +84,10 @@ test.describe("Access administration review states @screenshots", () => {
     await page.getByText("Identity details", { exact: true }).click();
     await expect(page.getByText("Cluster registration UID", { exact: true })).toBeVisible();
     await expect(page.getByText("Namespace UID", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Review target" })).toBeVisible();
+    await expect(page.getByText("7cbc9453-8571-4c72-a321-0be3e63931fd", { exact: true })).toBeVisible();
+    const review = page.getByRole("button", { name: "Review target" });
+    await expect(review).toBeVisible();
+    await expect(review).toBeEnabled();
     await capture(page, "877666738-754");
   });
 });

@@ -62,6 +62,22 @@ it.each([false,true])("binds a blank replacement to the pending account and orig
   expect(screen.queryByRole("button",{name:"Preview impact"})).toBeNull();
 });
 
+it("offers replacement only for a pending, fully identified server assignment", async () => {
+  const user = userEvent.setup();
+  const onReplace = vi.fn();
+  const pending = { ...supplemental, source: "collaborator", server: "alpha", serverUid: "uid", disposition: "pending" };
+  const items = [
+    pending,
+    { ...pending, id: "resolved", disposition: "assigned" },
+    { ...pending, id: "removed", disposition: "kept-removed" },
+    { ...pending, id: "ambiguous", serverUid: "" },
+  ];
+  renderWithQuery(<AccessReview person={{ id: pending.subjectId, items }} onReplace={onReplace} />);
+  await user.click(await screen.findByRole("button", { name: "Review assignments" }));
+  await user.click(screen.getByRole("button", { name: "Review target" }));
+  expect(onReplace).toHaveBeenCalledExactlyOnceWith(pending);
+});
+
 it("offers no replacement for incomplete or unverified identities and refuses an inconsistent keep-removed receipt", async () => {
   const user = userEvent.setup();
   const items = [
