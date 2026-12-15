@@ -133,6 +133,37 @@ func TestLifecycle_WipeData(t *testing.T) {
 	})
 }
 
+func TestLifecycleRejectsAmbiguousConfirmationAndCloneTargets(t *testing.T) {
+	k := fakeKubeClient(lifecycleSuspendServer())
+	r := mountLifecycleRouter(k)
+	ctx := auth.WithUser(t.Context(), testAdminUser())
+	for _, tc := range []struct{ action, body string }{
+		{"wipe-data", `{"confirm":"wrong","confirm":"alpha"}`},
+		{"wipe-data", `{"confirm":"wrong","CONFIRM":"alpha"}`},
+		{"wipe-data", `{"confirm":"alpha","remove":"other"}`},
+		{"wipe-data", `{"confirm":"alpha"} {}`},
+		{"wipe-data", `{"confirm":"alpha"}` + strings.Repeat(" ", 1<<16)},
+		{"clone", `{"newName":"beta","newName":"other"}`},
+		{"clone", `{"newName":"beta","sourceGeneration":22,"SourceGeneration":0}`},
+		{"clone", `{"newName":"beta"}` + strings.Repeat(" ", 1<<16)},
+	} {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "POST", "/servers/alpha:"+tc.action, strings.NewReader(tc.body)))
+		if rec.Code != 400 {
+			t.Fatalf("%s got %d %s", tc.action, rec.Code, rec.Body)
+		}
+	}
+	server, err := k.GetServer(ctx, scope.DefaultNamespace, "alpha")
+	if err != nil || server.GetAnnotations()[wipeRequestedAnnotation] != "" {
+		t.Fatalf("wipe requested %v, %v", server, err)
+	}
+	for _, name := range []string{"beta", "other"} {
+		if _, err := k.GetServer(ctx, scope.DefaultNamespace, name); err == nil {
+			t.Fatalf("clone %s created", name)
+		}
+	}
+}
+
 func TestLifecycle_Clone(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
 	r := mountLifecycleRouter(k)

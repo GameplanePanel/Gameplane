@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"reflect"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -10,6 +11,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/ws"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -88,9 +90,47 @@ func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unst
 	return clone, nil
 }
 
+// Recheck the copied fields and destination against live policy just before
+// creating. A source label or credential edit need not change its generation.
+func cloneStillAuthorized(r *http.Request, k *kube.Client, src, clone *unstructured.Unstructured) bool {
+	ctx := r.Context()
+	initial, bound := access.ServerFrom(ctx)
+	rt := access.RuntimeFrom(ctx)
+	if !bound {
+		return rt == nil && ctx.Err() == nil
+	}
+	if rt == nil || !ws.StreamAuthorized(ctx) {
+		return false
+	}
+	target := initial.Server.Target
+	actor, err := currentWorkloadActor(ctx, rt, k, target.Cluster, target.Namespace)
+	if err != nil || actor == nil {
+		return false
+	}
+	live, err := rt.RecoveryBinding(ctx, actor.ID, target.Cluster, target.Namespace, target.Name, target.UID)
+	if err != nil || live.Server.Target.RegistrationUID != target.RegistrationUID || live.Server.Target.NamespaceUID != target.NamespaceUID ||
+		!reflect.DeepEqual(initial.Server.ContentTemplate(), live.Server.ContentTemplate()) {
+		return false
+	}
+	current := live.Server.Object
+	if current.GetGeneration() != src.GetGeneration() || !reflect.DeepEqual(current.GetAnnotations(), src.GetAnnotations()) {
+		return false
+	}
+	check := r.WithContext(auth.WithUser(access.WithBinding(ctx, live), actor))
+	// Reconstruct the proposed object from the current source, before stamping
+	// any private controls. Provision-only users cannot set their own pins.
+	confirmed, refusal := prepareClone(check, rt.Registry, k, current, clone.GetName(), newConfigRuleCache(k))
+	return refusal == nil && reflect.DeepEqual(confirmed.Object, clone.Object)
+}
+
 // A field only participates if the clone carries its value. Configuration
 // aliases use the same Block policy as the native settings endpoint.
 func copySettingsVisible(ctx context.Context, b access.Binding, src *unstructured.Unstructured, fromBackup bool) bool {
+	for _, field := range []string{"mods", "modpack"} {
+		if _, present, err := unstructured.NestedMap(src.Object, "spec", field); err != nil || present && !b.Snapshot.CanCopySetting(ctx, b.Server, "content.view", "", !fromBackup) {
+			return false
+		}
+	}
 	for _, section := range []string{"version", "resources", "networking", "security", "lifecycle", "placement"} {
 		action := "settings." + section + ".view"
 		for _, id := range sa.StaticFields(action) {

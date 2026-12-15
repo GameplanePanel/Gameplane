@@ -13,8 +13,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 
-	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
 
 // patchServerSuspend retries controller write contention without replaying a
@@ -48,10 +48,13 @@ func patchServerSuspend(ctx context.Context, k *kube.Client, original *unstructu
 				fresh.GetAnnotations()[ownerIDAnnotation] != original.GetAnnotations()[ownerIDAnnotation] {
 				return false, lastConflict
 			}
-			if b, ok := access.ServerFrom(ctx); ok && (b.Revalidate == nil || !b.Revalidate(ctx, b.Snapshot.UserID)) {
+			current = fresh
+		}
+		if !ws.StreamAuthorized(ctx) {
+			if lastConflict != nil {
 				return false, lastConflict
 			}
-			current = fresh
+			return false, apierrors.NewForbidden(kube.GVRs["servers"].GroupResource(), name, errors.New("power access changed"))
 		}
 		body, err := json.Marshal(conditionObjectPatch(map[string]any{"spec": map[string]any{"suspend": suspend}}, current))
 		if err != nil {

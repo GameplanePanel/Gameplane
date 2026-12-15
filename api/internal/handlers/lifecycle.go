@@ -1,10 +1,9 @@
 package handlers
 
 import (
-	"encoding/json"
-	"io"
 	"maps"
 	"net/http"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
 
 // wipeRequestedAnnotation matches the operator's
@@ -45,8 +45,8 @@ const idleWakeRequestedAnnotation = "gameplane.local/idle-wake-requested"
 func MountLifecycle(r chi.Router, reg *kube.Registry, auditor ...*audit.Auditor) {
 	r.Post("/servers/{name}:start", patchSuspend(reg, false))
 	r.Post("/servers/{name}:stop", patchSuspend(reg, true))
-	r.Post("/servers/{name}:restart", restartHandler(reg))
-	r.Post("/servers/{name}:wake", wakeHandler(reg))
+	r.Post("/servers/{name}:restart", requestPowerTransition(reg, restartRequestedAnnotation))
+	r.Post("/servers/{name}:wake", requestPowerTransition(reg, idleWakeRequestedAnnotation))
 	r.Post("/servers/{name}:clone", cloneHandler(reg, firstAuditor(auditor)))
 	r.Get("/servers/{name}/access/clone", previewClone(reg))
 	r.Post("/servers/{name}:wipe-data", wipeDataHandler(reg))
@@ -76,8 +76,8 @@ func wipeDataHandler(reg *kube.Registry) http.HandlerFunc {
 			return
 		}
 		var body wipeDataReq
-		if err := json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&body); err != nil {
-			httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
+		req.Body = http.MaxBytesReader(w, req.Body, 1<<16)
+		if !decodeAccessRequest(w, req, &body) {
 			return
 		}
 		if body.Confirm != name {
@@ -124,71 +124,28 @@ func patchSuspend(reg *kube.Registry, suspend bool) http.HandlerFunc {
 	}
 }
 
-// restartHandler stamps a restart-request annotation and returns. The operator
-// owns the recycle: it drains the pod gracefully (module stop sequence), waits
-// until the pod is confirmed gone, then brings a fresh one up and acks the
-// token. Because the token persists on the object until acked, a restart can't
-// be lost to a coalesced reconcile the way the old suspend→wait→resume patch
-// pair could.
-func restartHandler(reg *kube.Registry) http.HandlerFunc {
+// restart and wake are durable, operator-acknowledged annotations. Wake
+// only clears the idle policy's sleep state and must not clear spec.suspend.
+func requestPowerTransition(reg *kube.Registry, annotation string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		k, ok := resolveCluster(w, req, reg)
 		if !ok {
 			return
 		}
-		name := chi.URLParam(req, "name")
 		ns, ok := resolveNS(w, req)
 		if !ok {
 			return
 		}
-		obj, ok := authorizedServer(w, req, k, ns, name)
+		obj, ok := authorizedServer(w, req, k, ns, chi.URLParam(req, "name"))
 		if !ok {
+			return
+		}
+		if obj.GetDeletionTimestamp() != nil || !ws.StreamAuthorized(req.Context()) {
+			http.Error(w, "power access changed", http.StatusForbidden)
 			return
 		}
 		token := strconv.FormatInt(time.Now().UTC().UnixNano(), 10)
-		if !patchAuthorizedServer(w, req, k, obj, map[string]any{
-			"metadata": map[string]any{
-				"annotations": map[string]any{restartRequestedAnnotation: token},
-			},
-		}) {
-			return
-		}
-		w.WriteHeader(http.StatusAccepted)
-	}
-}
-
-// wakeHandler stamps a wake-request annotation on a server the idle policy put
-// to sleep. The operator owns the transition — it clears its own sleep marker,
-// hands the server a full fresh idle period so it doesn't immediately sleep
-// again, and acks the token.
-//
-// Deliberately not a patch of spec.suspend: that field is the user's own power
-// switch and the operator never writes it, so clearing it here would both lie
-// about intent and fail to touch the marker that actually keeps the server
-// down. Waking a server that isn't asleep is a harmless no-op, so this needs no
-// idle-state precondition check. The server identity is still checked and the
-// mutation is conditional on the snapshot that was read.
-func wakeHandler(reg *kube.Registry) http.HandlerFunc {
-	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
-		if !ok {
-			return
-		}
-		name := chi.URLParam(req, "name")
-		ns, ok := resolveNS(w, req)
-		if !ok {
-			return
-		}
-		obj, ok := authorizedServer(w, req, k, ns, name)
-		if !ok {
-			return
-		}
-		token := strconv.FormatInt(time.Now().UTC().UnixNano(), 10)
-		if !patchAuthorizedServer(w, req, k, obj, map[string]any{
-			"metadata": map[string]any{
-				"annotations": map[string]any{idleWakeRequestedAnnotation: token},
-			},
-		}) {
+		if !patchAuthorizedServer(w, req, k, obj, map[string]any{"metadata": map[string]any{"annotations": map[string]any{annotation: token}}}) {
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)
@@ -212,9 +169,11 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor) http.HandlerFunc {
 			return
 		}
 		var body cloneReq
-		dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<16))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&body); err != nil || body.NewName == "" || dec.Decode(new(any)) != io.EOF {
+		req.Body = http.MaxBytesReader(w, req.Body, 1<<16)
+		if !decodeAccessRequest(w, req, &body) {
+			return
+		}
+		if body.NewName == "" {
 			httperr.WriteMessage(w, req, messages.New("server.lifecycle.new_name_required", nil))
 			return
 		}
@@ -228,7 +187,9 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor) http.HandlerFunc {
 		}
 		if b, bound := access.ServerFrom(req.Context()); bound {
 			// Use the same immutable source snapshot that supplied the field decisions.
-			if src.GetUID() != b.Server.Object.GetUID() || src.GetGeneration() != b.Server.Object.GetGeneration() || !maps.Equal(src.GetAnnotations(), b.Server.Object.GetAnnotations()) {
+			if src.GetUID() != b.Server.Object.GetUID() || src.GetGeneration() != b.Server.Object.GetGeneration() || src.GetDeletionTimestamp() != nil ||
+				!maps.Equal(src.GetAnnotations(), b.Server.Object.GetAnnotations()) || !maps.Equal(src.GetLabels(), b.Server.Object.GetLabels()) ||
+				!reflect.DeepEqual(src.Object["spec"], b.Server.Object.Object["spec"]) {
 				http.Error(w, "source changed", http.StatusConflict)
 				return
 			}
@@ -242,6 +203,10 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor) http.HandlerFunc {
 		clone, refusal := prepareClone(req, reg, k, src, body.NewName, configRules)
 		if refusal != nil {
 			refusal.write(w, req, auditor, body.NewName)
+			return
+		}
+		if !cloneStillAuthorized(req, k, src, clone) {
+			http.Error(w, "source or placement changed", http.StatusForbidden)
 			return
 		}
 		// A clone reads as a create: its security row has an empty before.
