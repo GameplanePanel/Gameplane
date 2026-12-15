@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -34,6 +35,7 @@ type scopeVisibility struct {
 type scopeImpact struct {
 	auditTargets []policyTarget
 	reviewed     []scopeReviewedServer
+	subjects     map[int64]scopeSubjectState
 	Counts       scopeCounts        `json:"counts"`
 	Credentials  []credentialImpact `json:"credentials,omitempty"`
 	Coverage     []scopeCoverage    `json:"coverage"`
@@ -111,9 +113,36 @@ func matchingScopeRoles(role *workloadRole, target access.Target) ([]string, boo
 type scopePreviewSubject struct {
 	server   access.Server
 	subject  int64
-	before   access.Snapshot
+	before   access.ScopePreview
 	reviewer access.Snapshot
 	visible  bool
+}
+
+// Include the subject in the receipt even if the inventory is unavailable
+// or there are no servers yet. These inputs stay private to the digest.
+type scopeSubjectState struct {
+	Role, Source                            string
+	PrimaryBinding, Suspended, PendingSetup bool
+}
+
+func scopeSubjectStates(ctx context.Context, tx *sql.Tx, assignments []scopeAssignee) (map[int64]scopeSubjectState, error) {
+	out := make(map[int64]scopeSubjectState)
+	for _, a := range assignments {
+		if _, found := out[a.UserID]; found {
+			continue
+		}
+		var state scopeSubjectState
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(u.role,''), u.role_source, u.suspended<>0,
+			EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id),
+			EXISTS(SELECT 1 FROM user_role_bindings b WHERE b.user_id=u.id AND b.role_name=u.role
+				AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*')
+			FROM users u WHERE u.id=?`, a.UserID).Scan(&state.Role, &state.Source, &state.Suspended, &state.PendingSetup, &state.PrimaryBinding)
+		if err != nil {
+			return nil, fmt.Errorf("read workload review subject: %w", err)
+		}
+		out[a.UserID] = state
+	}
+	return out, nil
 }
 
 // Resolve both sides of the proposed change under the same policy lock. A
@@ -122,6 +151,11 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 	beforeRole, afterRole *workloadRole, assignments []scopeAssignee, previewOnly bool, apply func(context.Context, *sql.Tx) error) (scopeImpact, error) {
 	impact := scopeImpact{Coverage: []scopeCoverage{}, Targets: []policyTarget{}, Partial: inventory.partial, Future: true,
 		Credentials: credentialEffects(inventory.scope, beforeRole, afterRole, false)}
+	states, err := scopeSubjectStates(ctx, tx, assignments)
+	if err != nil {
+		return impact, err
+	}
+	impact.subjects = states
 	incomplete := inventory.partial || !actor.user.IsPrimaryAdmin() && !actor.can(inventory.scope, "servers:inventory") && !actor.can(inventory.scope, "servers:read")
 	var subjects []scopePreviewSubject
 	rowByUID := map[string]int{}
@@ -151,7 +185,7 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 				continue
 			}
 			seen[a.UserID] = true
-			old, err := access.LoadIn(ctx, tx, a.UserID, t)
+			old, err := access.BeginScopePreview(ctx, tx, a.UserID, t)
 			if err != nil {
 				return impact, err
 			}
@@ -160,7 +194,7 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 	}
 	if previewOnly {
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT workload_preview"); err != nil {
-			return impact, err
+			return impact, fmt.Errorf("start provisional workload change: %w", err)
 		}
 	}
 	if err := apply(ctx, tx); err != nil {
@@ -168,20 +202,34 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 	}
 	viewsPartial := incomplete
 	for _, sub := range subjects {
-		next, err := access.LoadIn(ctx, tx, sub.subject, sub.server.Target)
+		changes, err := sub.before.Changes(ctx, tx, sub.server.Gates(ctx))
 		if err != nil {
 			return impact, err
 		}
-		target := policyDelta(ctx, sub.server, sub.subject, sub.before, next)
+		var views []access.Change
+		for _, change := range changes {
+			if change.After.Request.Action == "server.view" {
+				views = append(views, change)
+				break
+			}
+		}
+		state := states[sub.subject]
+		target := changedDecisions(sub.server, sub.subject, changes)
+		target.Suspended, target.PendingSetup = state.Suspended, state.PendingSetup
 		if len(target.Decisions) > 0 {
 			impact.auditTargets = append(impact.auditTargets, target)
 		}
 		if !sub.visible {
 			continue
 		}
-		viewReq := sub.server.Request("server.view", sa.Selector{}, access.Projection("server.view"))
-		gates := sub.server.Gates(ctx)
-		views := []access.Change{{Before: sub.before.Decide(viewReq, gates), After: next.Decide(viewReq, gates)}}
+		if state.Suspended || state.PendingSetup {
+			// A future reactivation can expose permissions, but does not
+			// change current visibility or disclose status to delegates.
+			if actor.user.IsPrimaryAdmin() && len(target.Decisions) > 0 {
+				impact.Targets = append(impact.Targets, target)
+			}
+			continue
+		}
 		if !actor.user.IsPrimaryAdmin() {
 			target.Decisions = access.DelegatePreview(sub.reviewer, target.Decisions)
 			views = access.DelegatePreview(sub.reviewer, views)
@@ -201,7 +249,7 @@ func applyScopePreview(ctx context.Context, tx *sql.Tx, actor scopeActor, invent
 	impact.Counts.NewlyVisible, impact.Counts.LosingVisibility = scopeVisibilityCounts(impact.Coverage, viewsPartial && len(assignments) > 0)
 	if previewOnly {
 		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT workload_preview"); err != nil {
-			return impact, err
+			return impact, fmt.Errorf("undo provisional workload change: %w", err)
 		}
 	}
 	return impact, nil

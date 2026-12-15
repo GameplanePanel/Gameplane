@@ -67,7 +67,7 @@ func scopeReview(ctx context.Context, tx *sql.Tx, actor int64, proposal any, inv
 	if err != nil {
 		return "", err
 	}
-	base, err := policyDigest(proposal)
+	base, err := policyDigest([]any{proposal, impact.subjects})
 	if err != nil {
 		return "", err
 	}
@@ -103,15 +103,15 @@ func scopeReview(ctx context.Context, tx *sql.Tx, actor int64, proposal any, inv
 	}
 	expires := now.Add(15 * time.Minute).Unix()
 	if _, err = tx.ExecContext(ctx, "DELETE FROM workload_preview_receipts WHERE expires_at<=?", now.Unix()); err != nil {
-		return "", err
+		return "", fmt.Errorf("expire scope preview receipts: %w", err)
 	}
 	// Keep the most recent reviews, bounding storage both per account and for
 	// the panel. Exclude this token when finding slots for its refresh.
 	if _, err = tx.ExecContext(ctx, `DELETE FROM workload_preview_receipts WHERE actor_id=? AND token<>? AND token NOT IN (SELECT token FROM workload_preview_receipts WHERE actor_id=? AND token<>? ORDER BY expires_at DESC,token LIMIT 31)`, actor, token, actor, token); err != nil {
-		return "", err
+		return "", fmt.Errorf("prune actor's scope preview receipts: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM workload_preview_receipts WHERE token<>? AND token NOT IN (SELECT token FROM workload_preview_receipts WHERE token<>? ORDER BY expires_at DESC,token LIMIT 2047)`, token, token); err != nil {
-		return "", err
+		return "", fmt.Errorf("prune scope preview receipts: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO workload_preview_receipts(token,actor_id,proposal,reviewed,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(token) DO UPDATE SET expires_at=excluded.expires_at`, token, actor, base, string(raw), expires); err != nil {
 		return "", fmt.Errorf("store scope preview receipt: %w", err)

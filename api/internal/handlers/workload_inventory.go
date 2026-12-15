@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -17,6 +19,7 @@ import (
 type scopeRoleOption struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
+	Revision     int64  `json:"revision"`
 	Template     string `json:"templateIdentity,omitempty"`
 	TemplateName string `json:"templateName,omitempty"`
 }
@@ -131,14 +134,14 @@ func transferableOptions(ctx context.Context, tx *sql.Tx, actor scopeActor, id s
 			out.Groups = append(out.Groups, visible)
 		}
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,name,template_identity FROM server_access_roles WHERE retired=0 AND target_server_uid='' ORDER BY name,id")
+	rows, err := tx.QueryContext(ctx, "SELECT id,name,template_identity,revision FROM server_access_roles WHERE retired=0 AND target_server_uid='' ORDER BY name,id")
 	if err != nil {
 		return out, err
 	}
 	var candidates []scopeRoleOption
 	for rows.Next() {
 		var role scopeRoleOption
-		if err := rows.Scan(&role.ID, &role.Name, &role.Template); err != nil {
+		if err := rows.Scan(&role.ID, &role.Name, &role.Template, &role.Revision); err != nil {
 			_ = rows.Close()
 			return out, err
 		}
@@ -169,9 +172,44 @@ func transferableOptions(ctx context.Context, tx *sql.Tx, actor scopeActor, id s
 
 type scopeBindingRow struct {
 	bindingDTO
+	bindingCapabilities
 	UserID   int64  `json:"userId"`
 	Username string `json:"username"`
 	Active   bool   `json:"active"`
+}
+
+func readScopeBindings(ctx context.Context, q db.Reader, id scope.WorkloadIdentity, subject int64) ([]scopeBindingRow, error) {
+	query := `SELECT u.id,u.username,b.role_name,b.cluster,b.namespace,b.registration_uid,b.namespace_uid
+		FROM user_role_bindings b JOIN users u ON u.id=b.user_id WHERE b.binding_kind='workload'`
+	var args []any
+	switch {
+	case subject > 0:
+		query += " AND b.user_id=?"
+		args = []any{subject}
+	case id.Verified():
+		query += " AND b.cluster=? AND (?='*' OR b.namespace=?)"
+		args = []any{id.Cluster, id.Namespace, id.Namespace}
+	default:
+		return nil, errScopeDenied
+	}
+	rows, err := q.QueryContext(ctx, query+" ORDER BY b.cluster,b.namespace,u.username,b.role_name", args...)
+	if err != nil {
+		return nil, fmt.Errorf("read workload bindings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var candidates []scopeBindingRow
+	for rows.Next() {
+		var row scopeBindingRow
+		row.Kind = "workload"
+		if err := rows.Scan(&row.UserID, &row.Username, &row.RoleName, &row.Cluster, &row.Namespace, &row.RegistrationUID, &row.NamespaceUID); err != nil {
+			return nil, fmt.Errorf("scan workload binding: %w", err)
+		}
+		candidates = append(candidates, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate workload bindings: %w", err)
+	}
+	return candidates, nil
 }
 
 func (h *userHandler) scopeBindings(w http.ResponseWriter, req *http.Request) {
@@ -181,44 +219,54 @@ func (h *userHandler) scopeBindings(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ctx := req.Context()
-	rows, err := h.db.DB.QueryContext(ctx, `SELECT u.id,u.username,b.role_name,b.cluster,b.namespace,b.registration_uid,b.namespace_uid
- FROM user_role_bindings b JOIN users u ON u.id=b.user_id WHERE b.binding_kind='workload' AND b.cluster=? AND (?='*' OR b.namespace=?)
- ORDER BY b.namespace,u.username,b.role_name`, id.Cluster, id.Namespace, id.Namespace)
-	if err != nil {
-		workloadError(w, req, err)
-		return
-	}
-	var candidates []scopeBindingRow
-	var identities []auth.WorkloadGrants
-	for rows.Next() {
-		var row scopeBindingRow
-		row.Kind = "workload"
-		if err := rows.Scan(&row.UserID, &row.Username, &row.RoleName, &row.Cluster, &row.Namespace, &row.RegistrationUID, &row.NamespaceUID); err != nil {
-			_ = rows.Close()
-			workloadError(w, req, err)
-			return
-		}
-		candidates = append(candidates, row)
-		identities = append(identities, auth.WorkloadGrants{Scope: row.identity()})
-	}
-	err = rows.Err()
-	if closeErr := rows.Close(); closeErr != nil {
-		workloadError(w, req, closeErr)
-		return
-	}
+	candidates, err := readScopeBindings(ctx, h.db.DB, id, 0)
 	if err != nil {
 		workloadError(w, req, err)
 		return
 	}
 	resolver, _ := h.clusters.(scope.WorkloadResolver)
-	verified := auth.VerifiedScopes(ctx, resolver, identities)
-	actor := auth.UserFromContext(ctx)
+	live := bindingTargets(ctx, resolver, candidates)
+	caller := auth.UserFromContext(ctx)
+	verified, err := h.verifyCaller(ctx, caller.ID)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	tx, err := h.db.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	actor, err := currentScopeActor(ctx, tx, caller.ID, verified)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
+	if !actor.can(id, "bindings:read") {
+		workloadError(w, req, errScopeDenied)
+		return
+	}
+	candidates, err = readScopeBindings(ctx, tx, id, 0)
+	if err != nil {
+		workloadError(w, req, err)
+		return
+	}
 	out := []scopeBindingRow{}
 	for _, row := range candidates {
-		row.Active = verified[row.identity()] && id.Covers(row.identity())
-		if row.Active || actor.IsPrimaryAdmin() {
-			out = append(out, row)
+		current := live[row.identity()]
+		row.Active = current == row.identity() && id.Covers(current)
+		if !row.Active && !actor.user.IsPrimaryAdmin() {
+			continue
 		}
+		if id.Covers(current) {
+			row.bindingCapabilities, err = actor.bindingActions(ctx, tx, row.UserID, row.bindingDTO, current)
+			if err != nil {
+				workloadError(w, req, err)
+				return
+			}
+		}
+		out = append(out, row)
 	}
 	writeJSON(w, out)
 }

@@ -29,6 +29,32 @@ func ReviewInventory(servers []Server) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// ScopePreview keeps prospective permission snapshots private. In particular,
+// a dormant account's grants may explain a proposed change but must never
+// supply authority for a real request.
+type ScopePreview struct {
+	before Snapshot
+}
+
+// BeginScopePreview captures the state before a provisional assignment or
+// role change. Compare it within the same management transaction.
+func BeginScopePreview(ctx context.Context, q db.Reader, userID int64, t Target) (ScopePreview, error) {
+	before, err := loadPolicy(ctx, q, userID, t, policyChange{previewReactivation: true})
+	if err != nil {
+		return ScopePreview{}, fmt.Errorf("preview current workload access: %w", err)
+	}
+	return ScopePreview{before: before}, nil
+}
+
+// Changes evaluates the proposed state for the same principal and target.
+func (p ScopePreview) Changes(ctx context.Context, q db.Reader, gates Gates) ([]Change, error) {
+	after, err := loadPolicy(ctx, q, p.before.UserID, p.before.Target, policyChange{previewReactivation: true})
+	if err != nil {
+		return nil, fmt.Errorf("preview proposed workload access: %w", err)
+	}
+	return Preview(p.before, after, PreviewRequests(p.before, after), gates), nil
+}
+
 // PreviewRoleImpact includes suspended and pending assignees. Return only
 // coverage and changes so the simulated grants cannot authorize a request.
 func PreviewRoleImpact(ctx context.Context, q db.Reader, userID int64, t Target, prior string, next *db.LiveServerRole, gates Gates) (bool, []Change, error) {

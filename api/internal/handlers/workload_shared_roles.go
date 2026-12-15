@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
-	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -85,5 +84,5 @@ func sharedRoleCeiling(ctx context.Context, tx *sql.Tx, actor scopeActor, a scop
 			return errScopeDenied
 		}
 	}
-	return db.CheckScopeAssignmentGuards(ctx, tx, actor.user.ID, a.UserID, a.Scope.Cluster, a.Scope.Namespace, a.Scope.RegistrationUID, a.Scope.NamespaceUID, actor.user.IsPrimaryAdmin())
+	return actor.checkRecipient(ctx, tx, a.UserID, a.Scope)
 }

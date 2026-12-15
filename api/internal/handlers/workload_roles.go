@@ -59,24 +59,12 @@ func (h *userHandler) listScopeRoles(w http.ResponseWriter, req *http.Request) {
 		workloadError(w, req, err)
 		return
 	}
-	names, err := roleColumn(req.Context(), h.db.DB, `SELECT r.name FROM roles r LEFT JOIN workload_role_scopes s ON r.name=s.role_name
-		WHERE s.role_name IS NULL OR s.cluster=? ORDER BY r.name`, id.Cluster)
+	roles, err := h.scopeRoleProjections(req.Context(), id)
 	if err != nil {
 		workloadError(w, req, err)
 		return
 	}
-	out := []workloadRole{}
-	for _, name := range names {
-		role, err := readWorkloadRole(req.Context(), h.db.DB, name)
-		if err != nil {
-			workloadError(w, req, err)
-			return
-		}
-		if role.assignable(id) {
-			out = append(out, role)
-		}
-	}
-	writeJSON(w, out)
+	writeJSON(w, roles)
 }
 
 type scopeRoleRequest struct {
@@ -121,7 +109,10 @@ func scopeAssignees(ctx context.Context, q db.Reader, name string) ([]scopeAssig
 		}
 		out = append(out, assigned)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate scoped assignments: %w", err)
+	}
+	return out, nil
 }
 
 func (h *userHandler) changeScopeRole(w http.ResponseWriter, req *http.Request, previewOnly bool) {
@@ -313,13 +304,8 @@ func prepareScopeRole(ctx context.Context, tx *sql.Tx, actor scopeActor, id scop
 	if req.Operation == "delete" && len(assignments) > 0 {
 		return change, errScopeChanged
 	}
-	for _, a := range assignments {
-		if !checked[a.Scope] || !id.Covers(a.Scope) || !actor.can(a.Scope, "scopeRoles:edit") || !actor.can(a.Scope, "bindings:read") {
-			return change, errScopeDenied
-		}
-		if err := db.CheckScopeAssignmentGuards(ctx, tx, actor.user.ID, a.UserID, a.Scope.Cluster, a.Scope.Namespace, a.Scope.RegistrationUID, a.Scope.NamespaceUID, actor.user.IsPrimaryAdmin()); err != nil {
-			return change, err
-		}
+	if err := actor.checkAssignees(ctx, tx, id, checked, assignments); err != nil {
+		return change, err
 	}
 	return change, nil
 }

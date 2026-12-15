@@ -116,6 +116,36 @@ func scopePreviewCases(t *testing.T, store *db.Store) {
 		}
 		return p
 	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", person); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,targets,primary_role)
+		VALUES(?,?,'','','','',0,'[]','@assigned-servers-only')`, person, actorID); err != nil {
+		t.Fatal(err)
+	}
+	dormant := preview()
+	checkCount(dormant.Counts.NewlyVisible, 0)
+	if len(dormant.Targets) != 2 {
+		t.Fatalf("dormant recipient missing from review: %+v", dormant)
+	}
+	for _, target := range dormant.Targets {
+		if target.UserID != person || !target.Suspended || !target.PendingSetup || !slices.ContainsFunc(target.Decisions, func(change access.Change) bool {
+			return change.After.Request.Action == "server.view" && change.After.Status == access.Permitted && change.Before.Status == access.Denied
+		}) {
+			t.Fatalf("incorrect reactivation projection: %+v", target)
+		}
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "DELETE FROM member_account_invitations WHERE user_id=?", person); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=0 WHERE id=?", person); err != nil {
+		t.Fatal(err)
+	}
+	body.Preview = dormant.Preview
+	if res := rawBindingRequest(t, router, "POST", path, body); res.Code != http.StatusConflict {
+		t.Fatalf("reactivated recipient accepted stale preview: %d %s", res.Code, res.Body)
+	}
+	body.Preview = ""
 	p := preview()
 	unreachable := true
 	remote.Typed.(*kubefake.Clientset).PrependReactor("get", "namespaces", func(_ ktesting.Action) (bool, runtime.Object, error) {
@@ -148,6 +178,17 @@ func scopePreviewCases(t *testing.T, store *db.Store) {
 		if role.Matches.State != "unknown" || role.Matches.Count != nil {
 			t.Fatal(role)
 		}
+	}
+	// Even with no visible inventory, the confirmation pins its subject.
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET role_source='sso' WHERE id=?", person); err != nil {
+		t.Fatal(err)
+	}
+	body.Preview = unknown.Preview
+	if res := rawBindingRequest(t, router, "POST", path, body); res.Code != http.StatusConflict {
+		t.Fatalf("changed primary source accepted stale preview: %d %s", res.Code, res.Body)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET role_source='manual' WHERE id=?", person); err != nil {
+		t.Fatal(err)
 	}
 	offline = false
 	if p.Partial || len(p.Coverage) != 2 || len(p.Targets) != 2 {

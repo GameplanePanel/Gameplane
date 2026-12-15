@@ -76,7 +76,10 @@ func roleColumn(ctx context.Context, q db.Reader, query, name string) ([]string,
 		}
 		items = append(items, v)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate role entries: %w", err)
+	}
+	return items, nil
 }
 
 func readWorkloadRole(ctx context.Context, q db.Reader, name string) (workloadRole, error) {
@@ -143,9 +146,10 @@ func (h *userHandler) verifyCaller(ctx context.Context, actorID int64) (map[scop
 }
 
 type scopeActor struct {
-	user     *auth.User
-	grants   []auth.WorkloadGrants
-	verified map[scope.WorkloadIdentity]bool
+	user      *auth.User
+	grants    []auth.WorkloadGrants
+	verified  map[scope.WorkloadIdentity]bool
+	templates *access.ScopeTemplates
 }
 
 func currentScopeActor(ctx context.Context, tx *sql.Tx, id int64, verified map[scope.WorkloadIdentity]bool) (scopeActor, error) {
@@ -158,7 +162,7 @@ func currentScopeActor(ctx context.Context, tx *sql.Tx, id int64, verified map[s
 		return scopeActor{}, err
 	}
 	auth.AddWorkloadPerms(perms, grants, verified, rbac.WorkloadPermissionAllowed)
-	return scopeActor{user: &auth.User{ID: id, Perms: perms}, grants: grants, verified: verified}, nil
+	return scopeActor{user: &auth.User{ID: id, Perms: perms}, grants: grants, verified: verified, templates: &access.ScopeTemplates{}}, nil
 }
 
 func (a scopeActor) can(target scope.WorkloadIdentity, key string) bool {
@@ -169,6 +173,37 @@ func (a scopeActor) mayBind(target scope.WorkloadIdentity, verb string) bool {
 	bindView := a.can(target, "bindings:read") || a.user.Can("users:read", false, "", "")
 	roleView := a.can(target, "scopeRoles:read") || a.user.Can("roles:read", false, "", "")
 	return bindView && roleView && (a.can(target, verb) || a.user.Can("users:manage", false, "", ""))
+}
+
+// An indirect change through a live role must observe the same protected
+// account and pending-review boundary as changing the binding itself.
+func (a scopeActor) checkRecipient(ctx context.Context, tx *sql.Tx, subject int64, id scope.WorkloadIdentity) error {
+	if !a.user.IsPrimaryAdmin() {
+		if a.user.ID == subject {
+			return errScopeDenied
+		}
+		protected, err := userIsPrivileged(ctx, tx, subject)
+		if err != nil {
+			return fmt.Errorf("check workload recipient: %w", err)
+		}
+		if protected {
+			return errScopeDenied
+		}
+	}
+	return db.CheckScopeAssignmentGuards(ctx, tx, a.user.ID, subject, id.Cluster, id.Namespace, id.RegistrationUID, id.NamespaceUID, a.user.IsPrimaryAdmin())
+}
+
+func (a scopeActor) checkAssignees(ctx context.Context, tx *sql.Tx, target scope.WorkloadIdentity, checked map[scope.WorkloadIdentity]bool, assignments []scopeAssignee) error {
+	for _, assigned := range assignments {
+		id := assigned.Scope
+		if !checked[id] || !target.Covers(id) || !a.can(id, "scopeRoles:edit") || !a.can(id, "bindings:read") {
+			return errScopeDenied
+		}
+		if err := a.checkRecipient(ctx, tx, assigned.UserID, id); err != nil {
+			return fmt.Errorf("check scope role assignee: %w", err)
+		}
+	}
+	return nil
 }
 
 func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.WorkloadIdentity, proposed workloadRole) (bool, error) {
@@ -200,8 +235,15 @@ func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.Work
 		}
 	}
 	var effects []serveraccess.Grant
+	wanted := make([]inheritedRole, 0, len(proposed.ServerRoles))
 	for _, inherited := range proposed.ServerRoles {
-		effects = append(effects, inherited.Grants...)
+		grants, complete, err := a.templates.Expand(ctx, tx, inherited.ID, inherited.Grants)
+		if err != nil || !complete {
+			return false, err
+		}
+		inherited.Grants = grants
+		effects = append(effects, grants...)
+		wanted = append(wanted, inherited)
 	}
 	blocked, err := access.ScopeBlocks(ctx, tx, a.user.ID, target, effects, proposed.Permissions...)
 	if err != nil {
@@ -222,9 +264,18 @@ func (a scopeActor) canConvey(ctx context.Context, tx *sql.Tx, target scope.Work
 		if err != nil {
 			return false, err
 		}
-		available = append(available, r.ServerRoles...)
+		for _, role := range r.ServerRoles {
+			grants, complete, err := a.templates.Expand(ctx, tx, role.ID, role.Grants)
+			if err != nil {
+				return false, fmt.Errorf("expand delegate server rights: %w", err)
+			}
+			if complete {
+				role.Grants = grants
+				available = append(available, role)
+			}
+		}
 	}
-	for _, role := range proposed.ServerRoles {
+	for _, role := range wanted {
 		if !canConveyServerRole(available, role) {
 			return false, nil
 		}
@@ -243,6 +294,13 @@ func delegatesWorkloadAccess(key string) bool {
 }
 
 func canConveyServerRole(available []inheritedRole, want inheritedRole) bool {
+	if serveraccess.IsBaseRole(want.ID) && !slices.ContainsFunc(available, func(r inheritedRole) bool { return r.ID == want.ID }) {
+		// Other roles do not track future additions to this permanent base.
+		return false
+	}
+	if want.Template != "" && len(want.Grants) == 0 {
+		return false
+	}
 	for _, grant := range want.Grants {
 		switch grant.Action {
 		case "members.invite", "members.edit", "members.remove":
@@ -250,41 +308,60 @@ func canConveyServerRole(available []inheritedRole, want inheritedRole) bool {
 			// member management across the scope's future servers.
 			return false
 		}
-	}
-	// Holding the same live base includes its approved per-template additions.
-	for _, have := range available {
-		if have.ID == want.ID {
-			return true
-		}
-	}
-	if serveraccess.IsBaseRole(want.ID) {
-		// Other roles do not track future additions to this permanent base.
-		return false
-	}
-	for _, grant := range want.Grants {
-		action, ok := serveraccess.Lookup(grant.Action)
-		if !ok || serveraccess.ValidateGrant(grant) != nil {
+		views, err := access.GrantViews(grant)
+		if err != nil || !coversInheritedGrant(available, want.ID, grant, "", false) {
 			return false
 		}
-		selectors := grant.Selectors
-		if action.SelectorKind == serveraccess.NoSelector {
-			selectors = []serveraccess.Selector{{}}
+		origin := want.Template
+		if ref := grant.TemplatePermission; ref != nil {
+			origin = ref.Template
 		}
-		for _, selector := range selectors {
-			if !slices.ContainsFunc(available, func(role inheritedRole) bool {
-				return (role.Template == "" || role.Template == want.Template) &&
-					slices.ContainsFunc(role.Grants, func(have serveraccess.Grant) bool {
-						// A template-local permission may stop matching when its
-						// approved mapping changes. It cannot supply an independent
-						// grant, including actions with no selector of their own.
-						if ref := have.TemplatePermission; ref != nil && (grant.TemplatePermission == nil || *grant.TemplatePermission != *ref) {
-							return false
-						}
-						return have.Action == grant.Action && have.Covers(selector)
-					})
-			}) {
+		for _, view := range views {
+			if !coversInheritedGrant(available, want.ID, view, origin, true) {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+func coversInheritedGrant(available []inheritedRole, roleID string, grant serveraccess.Grant, origin string, prerequisite bool) bool {
+	action, ok := serveraccess.Lookup(grant.Action)
+	if !ok {
+		return false
+	}
+	selectors := grant.Selectors
+	if action.SelectorKind == serveraccess.NoSelector {
+		selectors = []serveraccess.Selector{{}}
+	}
+	for _, selector := range selectors {
+		covered := slices.ContainsFunc(available, func(role inheritedRole) bool {
+			if role.Template != "" && role.ID != roleID {
+				// A same-origin but different optional role may be absent
+				// on a future installation.
+				return false
+			}
+			return slices.ContainsFunc(role.Grants, func(have serveraccess.Grant) bool {
+				if have.Action != grant.Action {
+					return false
+				}
+				want := selector
+				if ref := have.TemplatePermission; ref != nil {
+					if prerequisite && origin == ref.Template {
+						// The required view may have its own reviewed ID.
+						if want.Template == origin {
+							want.Definition = ref.Definition
+						}
+					} else if grant.TemplatePermission == nil || *grant.TemplatePermission != *ref {
+						// Conditional authority cannot supply an independent grant.
+						return false
+					}
+				}
+				return have.Covers(want)
+			})
+		})
+		if !covered {
+			return false
 		}
 	}
 	return true

@@ -128,6 +128,16 @@ func grantsOverlap(block, requested sa.Grant) bool {
 	return false
 }
 
+// GrantViews returns the exact prerequisites, including field or path
+// selectors, that the delegate must hold before passing on a grant.
+func GrantViews(grant sa.Grant) ([]sa.Grant, error) {
+	checks, err := withViews([]sa.Grant{grant})
+	if err != nil {
+		return nil, fmt.Errorf("compute server grant prerequisites: %w", err)
+	}
+	return checks[1:], nil
+}
+
 func withViews(grants []sa.Grant) ([]sa.Grant, error) {
 	out := append([]sa.Grant(nil), grants...)
 	for i := 0; i < len(out); i++ {

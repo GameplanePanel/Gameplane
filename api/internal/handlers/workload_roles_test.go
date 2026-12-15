@@ -47,7 +47,7 @@ func TestScopeRoleOptionsLabelOnlyVisibleTemplateInstallations(t *testing.T) {
 	}
 	for _, role := range opts.ServerRoles {
 		if name, ok := want[role.ID]; ok {
-			if role.TemplateName != name {
+			if role.TemplateName != name || role.Revision <= 0 {
 				t.Fatalf("%s source name = %q, want %q", role.ID, role.TemplateName, name)
 			}
 			delete(want, role.ID)
@@ -309,6 +309,14 @@ func TestRetiredServerRoleRejectsNewIndirectAssignees(t *testing.T) {
 	}
 	if _, err := store.DB.ExecContext(ctx, "UPDATE server_access_roles SET retired=1 WHERE id=?", custom); err != nil {
 		t.Fatal(err)
+	}
+	rr := rawBindingRequest(t, r, http.MethodGet, "/scope-roles"+query, nil)
+	var roles []scopeRoleProjection
+	if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &roles) != nil ||
+		!slices.ContainsFunc(roles, func(v scopeRoleProjection) bool {
+			return v.Name == scoped && !v.Assignable && v.Editable && !v.Deletable
+		}) {
+		t.Fatalf("retired reference still assignable or could not be edited: %d %s", rr.Code, rr.Body)
 	}
 	if got := assign("later"); got != http.StatusNotFound {
 		t.Fatalf("assign via retired reference: %d", got)

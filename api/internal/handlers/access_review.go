@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,13 +16,16 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/reset"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // MountAccessReview exposes the primary administrator's persistent reset queue.
 func MountAccessReview(r chi.Router, store *db.Store, auditor *audit.Auditor, registry *kube.Registry, credentialsNamespace string) {
 	h := serverRolesHandler{store, auditor}
 	r.Get("/access/review", h.review)
-	r.Get("/access/people/{id}", h.personAccess)
+	r.Get("/access/people/{id}", func(w http.ResponseWriter, req *http.Request) {
+		h.personAccess(w, req, registry)
+	})
 	r.Post("/access/review/{id}/preview", h.keepRemoved(true))
 	r.Put("/access/review/{id}", h.keepRemoved(false))
 	observe := func(ctx context.Context, cluster string) ([]reset.Scope, error) {
@@ -223,16 +227,28 @@ func (h serverRolesHandler) keepRemoved(preview bool) http.HandlerFunc {
 	}
 }
 
-func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request) {
+func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request, registry *kube.Registry) {
 	ctx := r.Context()
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
 		writeAccessError(w, r, db.ErrAccessChange)
 		return
 	}
-	tx, err := h.store.BeginUserManagement(ctx)
+	var live map[scope.WorkloadIdentity]scope.WorkloadIdentity
+	if registry != nil {
+		if _, ok := protectedAccessWriter(w, r, h.store.DB); !ok {
+			return
+		}
+		rows, err := readScopeBindings(ctx, h.store.DB, scope.WorkloadIdentity{}, id)
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		live = bindingTargets(ctx, registry, rows)
+	}
+	tx, err := h.store.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
 	if err != nil {
-		httperr.Write(w, r, err)
+		httperr.Write(w, r, fmt.Errorf("begin person access review: %w", err))
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
@@ -256,31 +272,30 @@ func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request)
 		httperr.Write(w, r, err)
 		return
 	}
-	bindings := []bindingDTO{}
-	rows, err := tx.QueryContext(ctx, `SELECT role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid FROM user_role_bindings
-		WHERE user_id=? AND binding_kind='workload' ORDER BY cluster,namespace,role_name`, id)
+	current, err := readScopeBindings(ctx, tx, scope.WorkloadIdentity{}, id)
 	if err != nil {
 		httperr.Write(w, r, err)
 		return
 	}
-	for rows.Next() {
-		var b bindingDTO
-		if err = rows.Scan(&b.RoleName, &b.Cluster, &b.Namespace, &b.Kind, &b.RegistrationUID, &b.NamespaceUID); err != nil {
-			break
+	type personBinding struct {
+		bindingDTO
+		bindingCapabilities
+		Active bool `json:"active"`
+	}
+	bindings := []personBinding{}
+	reviewer := scopeActor{user: actor}
+	for _, b := range current {
+		current := live[b.identity()]
+		actions, err := reviewer.bindingActions(ctx, tx, id, b.bindingDTO, current)
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
 		}
-		bindings = append(bindings, b)
+		bindings = append(bindings, personBinding{b.bindingDTO, actions, current.Verified() && current == b.identity()})
 	}
-	if err == nil {
-		err = rows.Err()
-	}
-	_ = rows.Close()
+	rows, err := tx.QueryContext(ctx, `SELECT cluster,namespace,server_name,registration_uid,namespace_uid,server_uid FROM server_access_memberships WHERE user_id=? ORDER BY cluster,namespace,server_name,server_uid`, id)
 	if err != nil {
-		httperr.Write(w, r, err)
-		return
-	}
-	rows, err = tx.QueryContext(ctx, `SELECT cluster,namespace,server_name,registration_uid,namespace_uid,server_uid FROM server_access_memberships WHERE user_id=? ORDER BY cluster,namespace,server_name,server_uid`, id)
-	if err != nil {
-		httperr.Write(w, r, err)
+		httperr.Write(w, r, fmt.Errorf("read person memberships: %w", err))
 		return
 	}
 	type member struct {
@@ -305,7 +320,7 @@ func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request)
 	}
 	_ = rows.Close()
 	if err != nil {
-		httperr.Write(w, r, err)
+		httperr.Write(w, r, fmt.Errorf("scan person memberships: %w", err))
 		return
 	}
 	for i, m := range members {
@@ -321,20 +336,20 @@ func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request)
 		  (r.target_registration_uid=a.registration_uid AND r.target_namespace_uid=a.namespace_uid AND r.target_server_uid=a.server_uid))
 		WHERE a.user_id=?`, id)
 	if err != nil {
-		httperr.Write(w, r, err)
+		httperr.Write(w, r, fmt.Errorf("read person role names: %w", err))
 		return
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var roleID, roleName string
 		if err := rows.Scan(&roleID, &roleName); err != nil {
-			httperr.Write(w, r, err)
+			httperr.Write(w, r, fmt.Errorf("scan person role name: %w", err))
 			return
 		}
 		roleNames[roleID] = roleName
 	}
 	if err := rows.Err(); err != nil {
-		httperr.Write(w, r, err)
+		httperr.Write(w, r, fmt.Errorf("iterate person role names: %w", err))
 		return
 	}
 	writeJSON(w, map[string]any{"profile": profile, "primary": primary, "bindings": bindings, "memberships": members, "roleNames": roleNames, "review": review})

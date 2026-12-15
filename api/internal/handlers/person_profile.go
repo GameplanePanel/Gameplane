@@ -64,6 +64,7 @@ func readPersonProfile(ctx context.Context, tx *sql.Tx, id int64) (personProfile
 
 func (p *personProfile) readOIDCLinks(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `SELECT issuer, given_name, family_name, picture_url FROM oidc_links WHERE user_id=?
+		AND TRIM(issuer)<>'' AND TRIM(subject)<>''
 		ORDER BY profile_updated_at DESC, issuer, subject`, p.ID)
 	if err != nil {
 		return fmt.Errorf("read account identity providers: %w", err)
@@ -116,7 +117,8 @@ func (p *personProfile) readOIDCLinks(ctx context.Context, tx *sql.Tx) error {
 
 func activeBrowserSessions(ctx context.Context, tx *sql.Tx, id int64) (int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id
-		WHERE s.user_id=? AND s.session_epoch=u.session_epoch AND u.suspended=0`, id)
+		WHERE s.user_id=? AND s.session_epoch=u.session_epoch AND u.suspended=0
+		AND NOT EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)`, id)
 	if err != nil {
 		return 0, fmt.Errorf("read browser sessions: %w", err)
 	}
@@ -132,5 +134,8 @@ func activeBrowserSessions(ctx context.Context, tx *sql.Tx, id int64) (int, erro
 			count++
 		}
 	}
-	return count, rows.Err()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("iterate browser sessions: %w", err)
+	}
+	return count, nil
 }
