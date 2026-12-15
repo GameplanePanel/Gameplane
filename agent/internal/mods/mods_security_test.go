@@ -273,12 +273,25 @@ func TestSwapInArchive_RemoveOldFolderFails(t *testing.T) {
 	if err := os.Chmod(locked, 0o500); err != nil {
 		t.Fatalf("chmod locked: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	t.Cleanup(func() {
+		paths, _ := filepath.Glob(filepath.Join(h.dir, "*", "locked"))
+		for _, path := range paths {
+			_ = os.Chmod(path, 0o755)
+		}
+	})
 	zp := secWriteZip(t, t.TempDir(), "mod.zip", []secEntry{{name: "a.txt", body: "a"}})
-	if err := h.swapInArchive(zp, "Cool", defaultMaxBytes); err == nil {
-		t.Fatal("swap over an undeletable folder: want error")
+	if err := h.swapInArchive(zp, "Cool", defaultMaxBytes); err != nil {
+		t.Fatalf("cleanup failure invalidated published archive: %v", err)
 	}
-	secNoStaging(t, h.dir)
+	assertRemovalFile(t, filepath.Join(h.dir, "Cool", "a.txt"), "a")
+	if _, err := os.Stat(locked); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old directory returned to service: %v", err)
+	}
+	paths, err := filepath.Glob(filepath.Join(h.dir, ".ex-*", "locked", "x.txt"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("cleanup remnants must stay hidden: %v %v", paths, err)
+	}
+	assertRemovalFile(t, paths[0], "x")
 }
 
 func TestUnzipInto_NestedDirectories(t *testing.T) {

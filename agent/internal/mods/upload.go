@@ -148,7 +148,7 @@ func (h *handler) storeUpload(w http.ResponseWriter, req *http.Request, exclusiv
 		switch {
 		case exclusive && errors.Is(err, fs.ErrExist), errors.Is(err, errContentChanged):
 			httpjson.Error(w, http.StatusConflict, "mod already installed")
-		case errors.Is(err, errBadArchive):
+		case errors.Is(err, errBadArchive), errors.Is(err, errSymlinkEntry):
 			httpjson.Error(w, http.StatusBadRequest, "uploaded file is not a valid archive")
 		case errors.Is(err, errTooLarge):
 			httpjson.Error(w, http.StatusRequestEntityTooLarge, "mod exceeds the size limit")

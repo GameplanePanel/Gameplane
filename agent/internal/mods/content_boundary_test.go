@@ -1,6 +1,7 @@
 package mods
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -259,7 +260,10 @@ func TestScopedPublicationRejectsReplacedTemporaryFile(t *testing.T) {
 func TestScopedContentCancellationAndAmbiguousUpload(t *testing.T) {
 	h := newHandler(t.TempDir(), modsSpec("mods", &caps.ModInstall{AllowedHosts: []string{"example.com"}}))
 	router := chi.NewRouter()
-	h.mount(router)
+	router.Route("/v1/targets/{uid}", func(r chi.Router) {
+		r.Use(target.Guard("live"))
+		h.mount(r)
+	})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	h.client = &http.Client{Transport: modTransportFunc(func(req *http.Request) (*http.Response, error) {
@@ -271,8 +275,8 @@ func TestScopedContentCancellationAndAmbiguousUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "POST", "/scoped/mods/install", bytes.NewReader(body)))
-	if rec.Code < 400 {
+	router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "POST", scopedModPath+"install", bytes.NewReader(body)))
+	if rec.Code < 400 || ctx.Err() == nil {
 		t.Fatal("cancelled install succeeded")
 	}
 	for _, names := range [][]string{{"one.jar", "two.jar"}, {"../one.jar"}} {
@@ -290,7 +294,7 @@ func TestScopedContentCancellationAndAmbiguousUpload(t *testing.T) {
 		if err := form.Close(); err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequestWithContext(t.Context(), "POST", "/scoped/mods/upload", &buf)
+		req := httptest.NewRequestWithContext(t.Context(), "POST", scopedModPath+"upload", &buf)
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		resp := httptest.NewRecorder()
 		router.ServeHTTP(resp, req)
@@ -300,5 +304,45 @@ func TestScopedContentCancellationAndAmbiguousUpload(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(h.dir); err != nil || len(entries) > 0 {
 		t.Fatalf("unexpected upload %v %v", entries, err)
+	}
+}
+
+func TestScopedContentRejectsSymlinkArchiveAndExistingSymlink(t *testing.T) {
+	h := newHandler(t.TempDir(), &caps.Mods{Path: "mods", Extract: true, Extensions: []string{".zip"}})
+	var data bytes.Buffer
+	zw := zip.NewWriter(&data)
+	head := &zip.FileHeader{Name: "alias"}
+	head.SetMode(os.ModeSymlink | 0o777)
+	part, err := zw.CreateHeader(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.WriteString(part, "other"); err != nil {
+		t.Fatal(err)
+	}
+	if err = zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := postUploadAt(t, scopedModServer(t, h), scopedModPath+"upload", "file", "bad.zip", data.Bytes()); status != 400 {
+		t.Fatalf("symlink in archive: %d", status)
+	}
+	secNoStaging(t, h.dir)
+	h = newHandler(t.TempDir(), modsSpec("mods", &caps.ModInstall{AllowedHosts: []string{"example.com"}}))
+	h.client = mockHTTPClient("new")
+	if err := os.Mkdir(h.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := secWriteFile(t, filepath.Join(h.dir, "other.jar"), []byte("keep"))
+	link := filepath.Join(h.dir, "same.jar")
+	if err := os.Symlink("other.jar", link); err != nil {
+		t.Fatal(err)
+	}
+	req := installReq{Intent: "url", URL: "https://example.com/same.jar"}
+	if status, _ := do(t, scopedModServer(t, h), "POST", scopedModPath+"install", req); status != 409 {
+		t.Fatalf("install over symlink: %d", status)
+	}
+	assertRemovalFile(t, other, "keep")
+	if dest, err := os.Readlink(link); err != nil || dest != "other.jar" {
+		t.Fatal("replaced existing alias")
 	}
 }
