@@ -2,18 +2,86 @@ package access
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
+
+// ProvisionContentBinding evaluates an install on the future placement. Only
+// the desired template, version, image and data path affect the runtime.
+// Owner, UID, revision annotations and grants from a clone or restore source
+// must never supply authority or select a historical template here.
+func (rt Runtime) ProvisionContentBinding(ctx context.Context, actor int64, cl, ns string, desired *unstructured.Unstructured) (Binding, error) {
+	caller := auth.UserFromContext(ctx)
+	if rt.Registry == nil || rt.Store == nil || caller == nil || caller.ID != actor || actor <= 0 || desired == nil || ns == "*" ||
+		desired.GetNamespace() != "" && desired.GetNamespace() != ns || len(validation.IsDNS1123Subdomain(desired.GetName())) != 0 {
+		return Binding{}, db.ErrAccessConflict
+	}
+	name, _, err := unstructured.NestedString(desired.Object, "spec", "templateRef", "name")
+	if err != nil || len(validation.IsDNS1123Subdomain(name)) != 0 {
+		return Binding{}, db.ErrAccessConflict
+	}
+	obj := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"templateRef": map[string]any{"name": name}}}}
+	obj.SetNamespace(ns)
+	obj.SetName(desired.GetName())
+	for _, path := range [][]string{{"spec", "version"}, {"spec", "image"}, {"spec", "storage", "mountPath"}} {
+		v, found, err := unstructured.NestedString(desired.Object, path...)
+		if err != nil {
+			return Binding{}, db.ErrAccessConflict
+		}
+		if found {
+			if err := unstructured.SetNestedField(obj.Object, v, path...); err != nil {
+				return Binding{}, fmt.Errorf("set provisioning runtime: %w", err)
+			}
+		}
+	}
+	id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
+	if err != nil {
+		return Binding{}, fmt.Errorf("verify content placement: %w", err)
+	}
+	k, ok := rt.Registry.Get(cl)
+	if !ok || k == nil || k.Dynamic == nil {
+		return Binding{}, db.ErrAccessConflict
+	}
+	tmpl, err := k.EffectiveGameTemplate(ctx, obj)
+	if err != nil {
+		return Binding{}, fmt.Errorf("resolve provisioning template: %w", err)
+	}
+	if tmpl == nil || tmpl.GetUID() == "" {
+		return Binding{}, db.ErrAccessConflict
+	}
+	spec, found, err := unstructured.NestedMap(tmpl.Object, "spec")
+	if err != nil || !found {
+		return Binding{}, db.ErrAccessConflict
+	}
+	image, root := effectiveRuntime(obj, spec)
+	if image == "" || root == "" {
+		return Binding{}, db.ErrAccessConflict
+	}
+	b, err := rt.ProvisionBinding(ctx, actor, cl, ns, obj.GetName())
+	if err != nil {
+		return Binding{}, err
+	}
+	current, ok := rt.Registry.Get(cl)
+	if !ok || current != k || id.RegistrationUID != b.Server.Target.RegistrationUID || id.NamespaceUID != b.Server.Target.NamespaceUID {
+		return Binding{}, db.ErrAccessConflict
+	}
+	b.Server.Object, b.Server.templateSpec, b.Server.templateUID = obj, spec, string(tmpl.GetUID())
+	b.Server.image, b.Server.dataRoot = image, root
+	return b, nil
+}
 
 // SameContentPolicy checks that a resolved download still has the same
 // effective template, loader version and runtime paths.
 func (s Server) SameContentPolicy(live Server) bool {
 	if s.Object == nil || live.Object == nil || s.templateSpec == nil ||
-		s.Target.Template != live.Target.Template || s.image != live.image || s.dataRoot != live.dataRoot {
+		s.Target.Template != live.Target.Template || s.templateUID != live.templateUID || s.image != live.image || s.dataRoot != live.dataRoot {
 		return false
 	}
 	version, found, err := unstructured.NestedString(s.Object.Object, "spec", "version")

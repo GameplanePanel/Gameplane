@@ -43,6 +43,14 @@ func readPolicy(ctx context.Context, store *db.Store, userID int64, target Targe
 		return Snapshot{}, fmt.Errorf("begin access snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if change.provision {
+		if _, mcp := auth.MCPTokenFromContext(ctx); mcp {
+			return Snapshot{}, db.ErrAccessConflict
+		}
+		if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
+			return Snapshot{}, fmt.Errorf("verify provisioning credential: %w", err)
+		}
+	}
 	s, err := loadPolicy(ctx, tx, userID, target, change)
 	if err != nil {
 		return Snapshot{}, err

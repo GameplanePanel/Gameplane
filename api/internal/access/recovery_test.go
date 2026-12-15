@@ -135,6 +135,113 @@ func TestProvisionBindingOnlyUsesFuturePlacement(t *testing.T) {
 	}
 }
 
+func TestProvisionContentBindingUsesLiveDestinationPolicy(t *testing.T) {
+	const ns = scope.DefaultNamespace
+	f := newPolicy(t)
+	old := target("survival")
+	old.Namespace = ns
+	f.direct(old, "administrator")
+	desired := runtimeObject("GameServer", old.Name, old.UID)
+	desired.SetAnnotations(map[string]string{"gameplane.local/owner-id": "39", kube.EffectiveTemplateRevisionAnnotation: "copied-revision"})
+	desired.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": "game"}}
+	template := runtimeObject("GameTemplate", "game", "fresh")
+	template.SetNamespace("")
+	template.Object["spec"] = map[string]any{
+		"image": "default", "versions": []any{
+			map[string]any{"id": "plain", "loader": "plain", "image": "plain-image"},
+			map[string]any{"id": "modded", "loader": "fabric", "image": "fresh-image", "default": true},
+		},
+		"capabilities": map[string]any{"mods": map[string]any{
+			"loaders":  map[string]any{"fabric": map[string]any{"path": "mods"}},
+			"registry": map[string]any{"providers": []any{map[string]any{"provider": "modrinth", "modpacks": map[string]any{"refEnv": "PACK"}}}},
+		}},
+	}
+	rt := f.runtime(template)
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
+	load := func() Binding {
+		t.Helper()
+		b, err := rt.ProvisionContentBinding(ctx, alex, old.Cluster, ns, desired)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.Server.Target.UID != "" || b.Server.Target.OwnerID != 0 || b.Server.Object.GetUID() != "" || len(b.Server.Object.GetAnnotations()) != 0 || b.Snapshot.HasServerRole("administrator") {
+			t.Fatalf("copied source authority: %+v", b.Server.Target)
+		}
+		return b
+	}
+	check := func(want string) {
+		t.Helper()
+		b := load()
+		for _, action := range []string{"content.install", "content.packInstall"} {
+			if result := ContentDecision(ctx, b, action, Projection(action), true, []Request{req("power.restart")}); result.Status != want {
+				t.Fatalf("%s got %+v, want %s", action, result, want)
+			}
+			if result := ContentDecision(ctx, b, action, Projection(action), false, nil); result.Status == Permitted {
+				t.Fatalf("unverified content permitted on new server: %+v", result)
+			}
+		}
+	}
+	check(Denied)
+	f.exec("INSERT INTO server_access_roles(id,name,grants) VALUES('install','Content installer',?)", grantsJSON(t, []sa.Grant{
+		{Action: "server.view"}, {Action: "content.view"}, {Action: "content.browse"}, {Action: "content.install"}, {Action: "content.packInstall"},
+	}))
+	f.binding(old, "installers", ns, old.NamespaceUID, "install")
+	check(Denied)
+	f.exec("INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES('installers','power-user')")
+	check(Permitted)
+	b := load()
+	if b.Server.image != "fresh-image" || b.Server.dataRoot != "/data" || b.Server.templateUID != "fresh" {
+		t.Fatal("missing destination template, image or path")
+	}
+	f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+		VALUES('install-block',?,'local','registration-a',?,'namespace-a','content.browse','[]')`, alex, ns)
+	check(Denied)
+	f.exec("DELETE FROM access_blocks")
+	spec := desired.Object["spec"].(map[string]any)
+	spec["image"] = "override"
+	spec["version"] = "plain"
+	check(Unavailable)
+	if live := load(); live.Server.image != "override" || b.Server.SameContentPolicy(live.Server) {
+		t.Fatal("selected version or image did not affect provisioning")
+	}
+	spec["version"] = "unknown"
+	if _, err := rt.ProvisionContentBinding(ctx, alex, old.Cluster, ns, desired); err == nil {
+		t.Fatal("unknown version accepted")
+	}
+	delete(spec, "version")
+	desired.SetNamespace("other")
+	if _, err := rt.ProvisionContentBinding(ctx, alex, old.Cluster, ns, desired); err == nil {
+		t.Fatal("wrong namespace accepted")
+	}
+	desired.SetNamespace("")
+	if _, err := rt.ProvisionContentBinding(auth.WithMCPToken(ctx, 7), alex, old.Cluster, ns, desired); err == nil {
+		t.Fatal("MCP could provision content")
+	}
+	if _, err := rt.ProvisionContentBinding(auth.WithSFTPCaller(ctx, auth.SFTPCaller{SessionID: 1, Cluster: old.Cluster}), alex, old.Cluster, ns, desired); err == nil {
+		t.Fatal("SFTP could provision content")
+	}
+	k, _ := rt.Registry.Get(old.Cluster)
+	templates := k.Dynamic.Resource(kube.GVRs["templates"])
+	if err := templates.Delete(ctx, "game", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.ProvisionContentBinding(ctx, alex, old.Cluster, ns, desired); err == nil {
+		t.Fatal("removed template accepted")
+	}
+	template.SetUID("replacement")
+	if _, err := templates.Create(ctx, template, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	delete(spec, "image")
+	if b.Server.SameContentPolicy(load().Server) {
+		t.Fatal("replacement template matched prior placement")
+	}
+	f.exec("UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", alex)
+	if _, err := rt.ProvisionContentBinding(ctx, alex, old.Cluster, ns, desired); err == nil {
+		t.Fatal("stale credential could provision content")
+	}
+}
+
 func TestRestoreChildUsesVerifiedCSISourceOnlyBeforeDestinationEstablished(t *testing.T) {
 	const ns = scope.DefaultNamespace
 	ctx := t.Context()

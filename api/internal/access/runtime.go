@@ -31,6 +31,7 @@ type Server struct {
 	Target          Target
 	Object          *unstructured.Unstructured
 	templateSpec    map[string]any
+	templateUID     string
 	image, dataRoot string
 }
 
@@ -73,6 +74,7 @@ func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.Wo
 	}
 	tmpl, err := k.EffectiveGameTemplate(ctx, obj)
 	if err == nil && tmpl != nil && tmpl.GetDeletionTimestamp() == nil {
+		s.templateUID = string(tmpl.GetUID())
 		s.templateSpec, _, _ = unstructured.NestedMap(tmpl.Object, "spec")
 		s.image, s.dataRoot = effectiveRuntime(obj, s.templateSpec)
 		if s.image != "" && s.dataRoot != "" {
