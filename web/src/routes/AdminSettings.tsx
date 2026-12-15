@@ -67,7 +67,8 @@ import { APIError, Telemetry, type TelemetryInfo } from "@/lib/api";
 import { TELEMETRY_STATEMENT_URL } from "@/lib/links";
 import { Auth, AuthProviders, Cluster, ModRegistries, Notifications, type SinkSecretBody } from "@/lib/endpoints";
 import { LegacyBackupSettings } from "@/components/clusters/LegacyBackupSettings";
-import { adminSettingsNav, can, canOpenAdminSettings, canUseConfigSection, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, canOpenAdminSettings, canUseConfigSection, hasWorkloadView, useMe } from "@/lib/auth";
+import { DESTINATION_NAMESPACE } from "@/lib/destinations";
 import type { ClusterInfo, User } from "@/types";
 import {
   hasManagedRegistryReference,
@@ -214,8 +215,8 @@ function AuthorizedSettings({ me }: { me: User }) {
           {data && section === "auth" && (canUseConfigSection(me, "auth", "manage")
             ? <AuthSection initial={data.auth} general={data.general} installTimeSettings={data.installTimeSettings} />
             : authProviders)}
-          {section === "backups"                   && <LegacyBackupSettings />}
-          {section === "modules"                   && <ModuleSourcesPanel />}
+          {section === "backups" && hasWorkloadView(me, ["destinations:read"], DESTINATION_NAMESPACE) && <LegacyBackupSettings me={me} />}
+          {section === "modules" && navigation.showModuleSources && <ModuleSourcesPanel />}
           {data && section === "modRegistries" && <ModRegistriesSection initial={data.modRegistries} />}
           {section === "dnsZones" && navigation.showDnsZones && <ZoneList />}
           {data && section === "notifications" && <NotificationsSection initial={data.notifications} />}

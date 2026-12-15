@@ -22,7 +22,8 @@ import { ProjectedGrantPicker, RolePermissionDetails } from "./ProjectedGrantPic
 import { ServerIdentityDetails } from "./ServerIdentityDetails";
 import { serverRoleLabels, ServerRoleChoices } from "./ServerRoleChoices";
 import { AccessRow, assignmentOrigin, SourceBadge, type InheritedKind } from "./AccessRow";
-import { EnrollmentNotice, matchesEnrollment, MemberInviteAccount, MemberSetup, type AccountDraft, type Enrollment } from "./MemberInviteAccount";
+import { EnrollmentNotice, matchesEnrollment, MemberInviteAccount, type AccountDraft, type Enrollment } from "./MemberInviteAccount";
+import { AccountSetupButton } from "./AccountSetup";
 import { LocalServerRoles } from "./LocalServerRoles";
 import { ImpactComparison, ImpactPanel } from "./ImpactPanel";
 
@@ -235,9 +236,9 @@ function ServerMemberPanel({target, templateForReview, initialUser, reviewId, on
                 {assignedRoles.map(role => <Chip key={role.id} size="sm" variant="soft">{labels.get(role.id) ?? role.name}</Chip>)}
               </div>}
               {member.assignment && canInvite && options.management?.inviteAccounts && ((member.enrollment === "manual" && options.management.setupLinks) || (member.enrollment === "email" && options.management.emailInvites)) &&
-                <MemberSetup key={JSON.stringify([member.username,member.enrollment,member.assignment])}
-                  userId={member.userId} mode={member.enrollment}
-                  renew={() => request<Enrollment>(base+"/"+member.userId+"/invitation", {method:"POST"})} />}
+                <AccountSetupButton key={JSON.stringify([member.username,member.enrollment,member.assignment])}
+                  target={{id:member.userId, username:member.username, mode:member.enrollment}}
+                  renewMember={() => request<Enrollment>(base+"/"+member.userId+"/invitation", {method:"POST"})} />}
               {!member.assignment && <p className="text-xs text-muted">{intl.formatMessage(copy.hiddenDetails)}</p>}
             </AccessRow>;
           })}

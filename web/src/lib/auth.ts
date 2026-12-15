@@ -138,10 +138,22 @@ export function canOpenAdminSettings(me: User | undefined) {
   return configSections.some((section) => canUseConfigSection(me, section));
 }
 
+/** Navigation may lead to any granted workload cluster. The target page
+ * checks the particular registration before issuing a workload request. */
+export function hasWorkloadView(me: User | undefined, keys: string[], namespace = "*", cluster?: string) {
+  const clusters = cluster ? [cluster] : Object.keys(me?.permissionsByCluster ?? {local: {}});
+  return clusters.some(id => keys.some(key => can(me, key, namespace, id)));
+}
+
+export function canOpenModules(me: User | undefined, cluster?: string) {
+  return hasWorkloadView(me, ["modules:read", "modules:catalog:read", "modules:installed:read", "moduleSources:read"], "*", cluster);
+}
+
 export function adminSettingsNav(me: User | undefined) {
   return {
     showAdminSections: can(me, "config:read") && can(me, "config:manage"),
     showDnsZones: can(me, "*"),
+    showModuleSources: hasWorkloadView(me, ["modules:read", "moduleSources:read"]),
   };
 }
 

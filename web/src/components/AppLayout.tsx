@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { APIError } from "@/lib/api";
 import { Clusters, Auth } from "@/lib/endpoints";
-import { useMe, can, canOpenAdminSettings, canOpenUsers, canUseConfigSection } from "@/lib/auth";
+import { useMe, can, canOpenAdminSettings, canOpenModules, canOpenUsers, canUseConfigSection } from "@/lib/auth";
 import { useInstallation } from "@/lib/useInstallation";
 import type { User } from "@/types";
 import { useEffect, useState } from "react";
@@ -220,7 +220,9 @@ export function AppLayout() {
       items: [
         { to: "/", label: intl.formatMessage({ id: "web.components.app_layout.dashboard", defaultMessage: "Dashboard", description: "Sidebar: navigation link to the dashboard" }), icon: LayoutDashboard },
         { to: "/servers", label: intl.formatMessage({ id: "web.components.app_layout.servers", defaultMessage: "Servers", description: "Sidebar: navigation link to the servers list" }), icon: Server },
-        { to: "/modules", label: intl.formatMessage({ id: "web.components.app_layout.modules", defaultMessage: "Modules", description: "Sidebar: navigation link to modules" }), icon: Package },
+        ...(canOpenModules(me, installation.data?.standalone === false ? "local" : undefined)
+          ? [{ to: "/modules", label: intl.formatMessage({ id: "web.components.app_layout.modules", defaultMessage: "Modules", description: "Sidebar: navigation link to modules" }), icon: Package }]
+          : []),
         { to: "/backups", label: intl.formatMessage({ id: "web.components.app_layout.backups", defaultMessage: "Backups", description: "Sidebar: navigation link to backups" }), icon: Archive },
       ],
     },

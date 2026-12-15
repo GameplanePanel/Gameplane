@@ -1714,11 +1714,15 @@ export interface ModuleEntry {
 export interface SourceRef {
   name: string;
   type: ModuleSourceType;
+  versions?: string[];
+  latestVersion?: string;
 }
 
 export interface ModuleSource {
   metadata: ObjectMeta;
   spec: ModuleSourceSpec;
+  // A projected URL may omit private recipient data. Never send it over a changed transport.
+  urlRedacted?: boolean;
   status?: {
     lastSync?: string;
     modules?: ModuleEntry[];
@@ -1745,6 +1749,8 @@ export interface Module {
     phase?: ModulePhase;
     appliedVersion?: string;
     appliedDigest?: string;
+    verifiedDigest?: string;
+    verifyPolicy?: string;
     appliedTemplate?: string;
     previousVersion?: string;
     previousDigest?: string;

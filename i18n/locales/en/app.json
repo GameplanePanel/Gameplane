@@ -1648,7 +1648,7 @@
     "description": "Explain a passwordless invitation without email when the inviter cannot issue a private setup link."
   },
   "web.access.account_setup.renew_hint": {
-    "defaultMessage": "Create a new one-time link to share privately with {username}. The previous link will stop working.",
+    "defaultMessage": "Review {username}’s current access before sharing a new one-time link privately. The previous link will stop working.",
     "description": "Ask before creating a replacement private link for {username}."
   },
   "web.access.account_setup.resend": {
@@ -1656,7 +1656,7 @@
     "description": "Send the account’s setup link again by email."
   },
   "web.access.account_setup.resend_hint": {
-    "defaultMessage": "{username} hasn’t set a password yet. You can send a new setup link to the original email address. A new link expires in one hour. The previous link will stop working.",
+    "defaultMessage": "Review {username}’s current access before sending a new setup link to the original email address. The new link expires in one hour. The previous link will stop working.",
     "description": "Ask before issuing a replacement link for {username} to the account’s original invitation email."
   },
   "web.access.account_setup.send": {
@@ -2502,10 +2502,6 @@
   "web.access.member_invite.link_invalid": {
     "defaultMessage": "This setup link is unavailable or has expired. Ask the person who invited you for a new link.",
     "description": "A setup link is invalid, used, expired, or its account no longer supports enrollment"
-  },
-  "web.access.member_invite.manage_setup": {
-    "defaultMessage": "Account setup",
-    "description": "Issue or check a pending member’s invitation to their original destination"
   },
   "web.access.member_invite.manual": {
     "defaultMessage": "Share this one-time password setup link privately. It expires in one hour.",
@@ -7027,6 +7023,10 @@
     "defaultMessage": "Certificate identity",
     "description": "Source dialog: label above the certificate identity field, shown for keyless verification; it names the identity that signed the bundle"
   },
+  "web.components.modules.source_dialog.change_credential": {
+    "defaultMessage": "To change the recipient, choose a different Secret or clear this field.",
+    "description": "Module source editor hint for administrators changing a recipient. Secret refers to a Kubernetes Secret."
+  },
   "web.components.modules.source_dialog.clone_url": {
     "defaultMessage": "Clone URL",
     "description": "Source dialog: label above the clone URL field, shown for git sources, where the repository is fetched from"
@@ -7054,6 +7054,10 @@
   "web.components.modules.source_dialog.dockerconfigjson_secret_in_the_operator": {
     "defaultMessage": "dockerconfigjson Secret in the operator namespace (optional).",
     "description": "Source dialog: hint under the pull secret field saying it is an optional dockerconfigjson Secret in the operator namespace; dockerconfigjson is a technical term, usually left untranslated"
+  },
+  "web.components.modules.source_dialog.drop_credential": {
+    "defaultMessage": "Clear this option to change the source address or TLS settings.",
+    "description": "Module source editor hint while retaining a saved credential."
   },
   "web.components.modules.source_dialog.edit_source_title": {
     "defaultMessage": "Edit source {name}",
@@ -7095,6 +7099,10 @@
     "defaultMessage": "Issuer embedded in the signing certificate.",
     "description": "Source dialog: hint under the OIDC issuer field saying it is the issuer embedded in the signing certificate"
   },
+  "web.components.modules.source_dialog.keep_credential": {
+    "defaultMessage": "Keep existing credential",
+    "description": "Module source editor checkbox retaining a credential on the original recipient."
+  },
   "web.components.modules.source_dialog.keyed_secret_required": {
     "defaultMessage": "keyed verification needs a public key secret name",
     "description": "Source dialog: validation error when keyed verification has no public key secret name"
@@ -7102,6 +7110,10 @@
   "web.components.modules.source_dialog.keyless_identity_required": {
     "defaultMessage": "keyless verification needs an issuer and identity",
     "description": "Source dialog: validation error when keyless verification has no issuer or identity"
+  },
+  "web.components.modules.source_dialog.link_credential": {
+    "defaultMessage": "Only a primary administrator can link a new credential.",
+    "description": "Module source editor hint for delegated editors."
   },
   "web.components.modules.source_dialog.main": {
     "defaultMessage": "master",
@@ -12523,10 +12535,6 @@
     "defaultMessage": "All sources",
     "description": "Modules: source filter option that shows every source"
   },
-  "web.routes.modules.catalog_entry_the_entry_can_be_re": {
-    "defaultMessage": "catalog entry. The entry can be re-uploaded later.",
-    "description": "Modules: end of the remove-upload dialog text saying the catalog entry can be re-uploaded later"
-  },
   "web.routes.modules.categories": {
     "defaultMessage": "Categories",
     "description": "Modules: accessible label for the group of category filters"
@@ -12538,10 +12546,6 @@
   "web.routes.modules.deletes_the_module_resource_and_its": {
     "defaultMessage": "Deletes the Module resource and its managed GameTemplate. Game servers using this template must be removed first.",
     "description": "Modules: explanation in the uninstall dialog: deletes the Module resource and its managed GameTemplate, and game servers using it must be removed first"
-  },
-  "web.routes.modules.deletes_the_uploaded_bundle_backing_the": {
-    "defaultMessage": "Deletes the uploaded bundle backing the",
-    "description": "Modules: opening words of the remove-upload dialog text, followed by the module name in monospace and the rest of the sentence"
   },
   "web.routes.modules.failed_to_load_module_catalog": {
     "defaultMessage": "Failed to load module catalog.",
@@ -12582,6 +12586,10 @@
   "web.routes.modules.remove_upload": {
     "defaultMessage": "Remove upload",
     "description": "Modules: confirm button of the remove-upload dialog; keep it short"
+  },
+  "web.routes.modules.remove_uploaded_bundle": {
+    "defaultMessage": "Delete the uploaded bundle for {name} from {source} on {cluster}. You can upload it again later.",
+    "description": "Confirm deleting one named package from one upload source on the selected workload cluster."
   },
   "web.routes.modules.remove_uploaded_module": {
     "defaultMessage": "Remove uploaded module?",

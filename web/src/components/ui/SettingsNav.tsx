@@ -110,6 +110,7 @@ export function SettingsNav({
   active,
   onSelect,
   showAdminSections,
+  showModuleSources = false,
   showThemeSources = false,
   showDnsZones = true,
 }: {
@@ -117,15 +118,17 @@ export function SettingsNav({
   onSelect: (key: SettingsSectionKey) => void;
   /** false hides the Server group (it needs config:manage), leaving only the Account group. */
   showAdminSections: boolean;
+  /** The workload source view is independent of panel configuration. */
+  showModuleSources?: boolean;
   /** true (themes:manage) lists the Theme sources entry in the Server group, with or without showAdminSections. */
   showThemeSources?: boolean;
   /** false hides DNS zones, which needs the admin wildcard ("*") on a cluster, not config:manage alone. */
   showDnsZones?: boolean;
 }) {
   const intl = useOptionalIntl();
-  // Theme sources follows themes:manage only; the other Server entries follow config:manage.
   const visibleServerItems = serverItems.filter((item) => {
     if (item.key === "themeSources") return showThemeSources;
+    if (item.key === "modules") return showAdminSections && showModuleSources;
     if (item.key === "dnsZones") return showAdminSections && showDnsZones;
     return showAdminSections;
   });

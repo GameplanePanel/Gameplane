@@ -32,6 +32,29 @@ async function enterProvider(name = "corp") {
 }
 
 describe("AdminSettings sections", () => {
+  it.each(["modules", "backups"])("does not use panel configuration authority to open the %s workload bookmark", async section => {
+    const previous = window.location.href;
+    const read = vi.fn(() => HttpResponse.json({items:[]}));
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({
+        permissionsByCluster: {local: {"*": ["config:read", "config:manage"]}},
+      }))),
+      http.get("/modules/sources", read),
+      http.get("/clusters", read),
+    );
+    window.history.replaceState({}, "", "/admin?section=" + section);
+    try {
+      renderWithQuery(<AdminSettingsPage />);
+      await screen.findByRole("button", {name: "General"});
+      expect(screen.queryByRole("button", {name: "Module sources"})).toBeNull();
+      expect(screen.queryByRole("button", {name: "Add source"})).toBeNull();
+      expect(screen.queryByText("Backup destinations moved")).toBeNull();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState({}, "", previous);
+    }
+  });
+
   it("does not read unrelated sections or expose auth writes to an editor with one section view", async () => {
     const share = vi.fn();
     server.use(

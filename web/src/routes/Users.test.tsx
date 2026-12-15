@@ -497,6 +497,7 @@ describe("account setup renewal", () => {
     await user.click(await screen.findByRole("menuitem", {name: "Account setup"}));
     const dialog = within(await screen.findByRole("dialog", {name: "Account setup"}));
     expect(dialog.getByText(/previous link will stop working/i)).toBeVisible();
+    expect(dialog.getByText(/Review alice’s current access/)).toBeVisible();
     expect(issue).not.toHaveBeenCalled();
     await user.click(dialog.getByRole("button", {name: enrollment === "manual" ? "Create setup link" : "Resend invitation"}));
     if (enrollment === "manual") expect(await dialog.findByLabelText("Private setup link")).toHaveValue("https://panel.test/login#invite=new");

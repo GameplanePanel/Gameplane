@@ -592,7 +592,7 @@ async function uploadBundle(
 }
 
 export const ModuleSources = {
-  list: (cluster = "local") => api<List<ModuleSource>>("/modules/sources", { cluster }),
+  list: (cluster = "local") => api<List<ModuleSource> & { canLinkCredential?: boolean }>("/modules/sources", { cluster }),
   create: (name: string, spec: ModuleSourceSpec, cluster = "local") =>
     api<ModuleSource>("/modules/sources", { cluster, method: "POST", body: { name, ...spec } }),
   update: (name: string, spec: ModuleSourceSpec, cluster = "local") =>

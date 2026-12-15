@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -17,7 +17,8 @@ const uninstall = vi.fn();
 const removeUpload = vi.fn();
 const listSources = vi.fn();
 const archetypes = vi.fn();
-vi.mock("@/lib/endpoints", () => ({
+vi.mock("@/lib/endpoints", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/endpoints")>(),
   Modules: {
     catalog: () => catalog(),
     install: (body: unknown) => install(body),
@@ -107,9 +108,13 @@ afterEach(() => {
   archetypes.mockReset();
 });
 
-// Provide default mock for listSources to avoid hanging
-vi.mocked(listSources).mockResolvedValue({
-  items: [{ metadata: { name: "default" }, spec: { type: "oci" } }],
+beforeEach(() => {
+  listSources.mockResolvedValue({
+    items: [
+      { metadata: { name: "default" }, spec: { type: "oci" } },
+      { metadata: { name: "uploads" }, spec: { type: "upload" }, status: { modules: [{name:"custom-game"}] } },
+    ],
+  });
 });
 
 describe("ModulesPage", () => {
@@ -222,6 +227,38 @@ describe("ModulesPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /upgrade/i }));
 
     await waitFor(() => expect(upgrade).toHaveBeenCalledWith("terraria", "1.1.0"));
+  });
+
+  it("uses the latest offered by the actual installation source, including when another catalog is newer", async () => {
+    const entry = {
+      ...TERRARIA_UPGRADE, latestVersion: "3",
+      sources: [
+        {name:"default",type:"oci",versions:["1.0.0","2"],latestVersion:"2"},
+        {name:"other",type:"git",versions:["3"],latestVersion:"3"},
+      ],
+    };
+    catalog.mockResolvedValue({items:[entry]});
+    const {client} = renderPage();
+    await screen.findByText(/v2 available/);
+    await userEvent.click(screen.getByRole("button",{name:"Upgrade"}));
+    await waitFor(() => expect(upgrade).toHaveBeenCalledWith("terraria","2"));
+    catalog.mockResolvedValue({items:[{...entry,sources:[entry.sources[1]]}]});
+    await client.invalidateQueries({queryKey:["modules-catalog"]});
+    await waitFor(() => expect(screen.queryByRole("button",{name:"Upgrade"})).toBeNull());
+    expect(screen.queryByText(/v3 available/)).toBeNull();
+  });
+
+  it("forgets a pending removal if another upload source replaces the reviewed one", async () => {
+    catalog.mockResolvedValue({items:[CUSTOM_UPLOADED]});
+    const {client} = renderPage();
+    await userEvent.click(await screen.findByRole("button",{name:"Remove upload"}));
+    await screen.findByRole("alertdialog");
+    listSources.mockResolvedValue({items:[{
+      metadata:{name:"uploads",uid:"new"},spec:{type:"upload"},status:{modules:[{name:"custom-game"}]},
+    }]});
+    await client.invalidateQueries({queryKey:["module-sources"]});
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(removeUpload).not.toHaveBeenCalled();
   });
 
   it("uninstalls after confirmation", async () => {

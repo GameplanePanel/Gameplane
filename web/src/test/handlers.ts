@@ -500,8 +500,8 @@ export const handlers = [
       ],
     }),
   ),
-  http.get("/modules/sources", () =>
-    HttpResponse.json({ items: [makeModuleSource()] }),
+  http.get("/modules/sources", ({cookies}) =>
+    HttpResponse.json({ items: [makeModuleSource()], canLinkCredential: !cookies.e2e_me_role || cookies.e2e_me_role === "admin" }),
   ),
   // Module builder archetypes catalog
   http.get("/modules/builder/archetypes", () =>
@@ -1508,9 +1508,9 @@ export function buildScreenshotHandlers() {
     }),
     http.get("/modules/sources", ({ cookies }) => {
       if (cookies.e2e_modules_variant === "design") {
-        return HttpResponse.json({ items: screenshotDesignSources });
+        return HttpResponse.json({ items: screenshotDesignSources, canLinkCredential: true });
       }
-      return HttpResponse.json({ items: [makeModuleSource()] });
+      return HttpResponse.json({ items: [makeModuleSource()], canLinkCredential: true });
     }),
     http.get("/modules/:name", ({ params }) =>
       HttpResponse.json(makeModule({ metadata: { name: String(params.name) } })),

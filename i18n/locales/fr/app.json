@@ -1224,7 +1224,7 @@
     "description": "Explain a passwordless invitation without email when the inviter cannot issue a private setup link."
   },
   "web.access.account_setup.renew_hint": {
-    "defaultMessage": "Créez un nouveau lien à usage unique à transmettre en privé à {username}. Le lien précédent cessera de fonctionner.",
+    "defaultMessage": "Vérifiez les accès actuels de {username} avant de lui transmettre en privé un nouveau lien à usage unique. Le lien précédent cessera de fonctionner.",
     "description": "Ask before creating a replacement private link for {username}."
   },
   "web.access.account_setup.resend": {
@@ -1232,7 +1232,7 @@
     "description": "Send the account’s setup link again by email."
   },
   "web.access.account_setup.resend_hint": {
-    "defaultMessage": "{username} n’a pas encore défini de mot de passe. Vous pouvez envoyer un nouveau lien de configuration à l’adresse e-mail d’origine. Il expire dans une heure. Le lien précédent cessera de fonctionner.",
+    "defaultMessage": "Vérifiez les accès actuels de {username} avant d’envoyer un nouveau lien de configuration à l’adresse e-mail d’origine. Ce lien expire dans une heure. Le lien précédent cessera de fonctionner.",
     "description": "Ask before issuing a replacement link for {username} to the account’s original invitation email."
   },
   "web.access.account_setup.send": {
@@ -2110,10 +2110,6 @@
   "web.access.member_invite.link_invalid": {
     "defaultMessage": "Ce lien de configuration est indisponible ou a expiré. Demandez un nouveau lien à la personne qui vous a invité.",
     "description": "A setup link is invalid, used, expired, or its account no longer supports enrollment"
-  },
-  "web.access.member_invite.manage_setup": {
-    "defaultMessage": "Configuration du compte",
-    "description": "Issue or check a pending member’s invitation to their original destination"
   },
   "web.access.member_invite.done": {
     "defaultMessage": "Terminé",
@@ -4411,6 +4407,10 @@
     "defaultMessage": "Identité du certificat",
     "description": "Source dialog: label above the certificate identity field, shown for keyless verification; it names the identity that signed the bundle"
   },
+  "web.components.modules.source_dialog.change_credential": {
+    "defaultMessage": "Pour changer de destinataire, choisissez un autre Secret ou effacez ce champ.",
+    "description": "Module source editor hint for administrators changing a recipient. Secret refers to a Kubernetes Secret."
+  },
   "web.components.modules.source_dialog.clone_url": {
     "defaultMessage": "URL de clonage",
     "description": "Source dialog: label above the clone URL field, shown for git sources, where the repository is fetched from"
@@ -4438,6 +4438,10 @@
   "web.components.modules.source_dialog.dockerconfigjson_secret_in_the_operator": {
     "defaultMessage": "Secret dockerconfigjson dans l'espace de noms de l'opérateur (facultatif).",
     "description": "Source dialog: hint under the pull secret field saying it is an optional dockerconfigjson Secret in the operator namespace; dockerconfigjson is a technical term, usually left untranslated"
+  },
+  "web.components.modules.source_dialog.drop_credential": {
+    "defaultMessage": "Décochez cette option pour modifier l’adresse de la source ou les paramètres TLS.",
+    "description": "Module source editor hint while retaining a saved credential."
   },
   "web.components.modules.source_dialog.edit_source_title": {
     "defaultMessage": "Modifier la source {name}",
@@ -4479,6 +4483,10 @@
     "defaultMessage": "Émetteur intégré au certificat de signature.",
     "description": "Source dialog: hint under the OIDC issuer field saying it is the issuer embedded in the signing certificate"
   },
+  "web.components.modules.source_dialog.keep_credential": {
+    "defaultMessage": "Conserver les identifiants actuels",
+    "description": "Module source editor checkbox retaining a credential on the original recipient."
+  },
   "web.components.modules.source_dialog.keyed_secret_required": {
     "defaultMessage": "La vérification par clé nécessite un nom de secret de clé publique",
     "description": "Source dialog: validation error when keyed verification has no public key secret name"
@@ -4486,6 +4494,10 @@
   "web.components.modules.source_dialog.keyless_identity_required": {
     "defaultMessage": "La vérification sans clé nécessite un émetteur et une identité",
     "description": "Source dialog: validation error when keyless verification has no issuer or identity"
+  },
+  "web.components.modules.source_dialog.link_credential": {
+    "defaultMessage": "Seul un administrateur principal peut associer de nouveaux identifiants.",
+    "description": "Module source editor hint for delegated editors."
   },
   "web.components.modules.source_dialog.main": {
     "defaultMessage": "master",
@@ -9287,10 +9299,6 @@
     "defaultMessage": "Toutes les sources",
     "description": "Modules: source filter option that shows every source"
   },
-  "web.routes.modules.catalog_entry_the_entry_can_be_re": {
-    "defaultMessage": "du catalogue. L'entrée pourra être réimportée plus tard.",
-    "description": "Modules: end of the remove-upload dialog text saying the catalog entry can be re-uploaded later"
-  },
   "web.routes.modules.categories": {
     "defaultMessage": "Catégories",
     "description": "Modules: accessible label for the group of category filters"
@@ -9302,10 +9310,6 @@
   "web.routes.modules.deletes_the_module_resource_and_its": {
     "defaultMessage": "Supprime la ressource Module et son GameTemplate géré. Les serveurs de jeu qui utilisent ce template doivent être supprimés au préalable.",
     "description": "Modules: explanation in the uninstall dialog: deletes the Module resource and its managed GameTemplate, and game servers using it must be removed first"
-  },
-  "web.routes.modules.deletes_the_uploaded_bundle_backing_the": {
-    "defaultMessage": "Supprime le bundle importé à l'origine de l'entrée",
-    "description": "Modules: opening words of the remove-upload dialog text, followed by the module name in monospace and the rest of the sentence"
   },
   "web.routes.modules.failed_to_load_module_catalog": {
     "defaultMessage": "Échec du chargement du catalogue de modules.",
@@ -9346,6 +9350,10 @@
   "web.routes.modules.remove_upload": {
     "defaultMessage": "Supprimer l'import",
     "description": "Modules: confirm button of the remove-upload dialog; keep it short"
+  },
+  "web.routes.modules.remove_uploaded_bundle": {
+    "defaultMessage": "Supprimer le bundle de {name} importé dans la source {source} du cluster {cluster}. Vous pourrez le réimporter plus tard.",
+    "description": "Confirm deleting one named package from one upload source on the selected workload cluster."
   },
   "web.routes.modules.remove_uploaded_module": {
     "defaultMessage": "Supprimer le module importé ?",

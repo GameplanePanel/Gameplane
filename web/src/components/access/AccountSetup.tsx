@@ -38,8 +38,13 @@ export function renewalTarget(actor: User | undefined, person: Candidate | undef
   }
 }
 
-export function AccountSetupDialog({ target, initial, onClose }: {
+interface Renewal {
   target: SetupTarget;
+  /** Server membership invitations must renew through their original server UID. */
+  renewMember?: () => Promise<Enrollment>;
+}
+
+export function AccountSetupDialog({ target, renewMember, initial, onClose }: Renewal & {
   /** No initial receipt for a renewal. Null means a malformed creation response. */
   initial?: Enrollment | null;
   onClose: () => void;
@@ -50,7 +55,7 @@ export function AccountSetupDialog({ target, initial, onClose }: {
   const receipt = initial === null || replacement === undefined ? initial : replacement;
   const renew = useMutation({
     gcTime: 0,
-    mutationFn: () => api<Enrollment>("/users/" + target.id + "/invitation", {method: "POST"}),
+    mutationFn: renewMember ?? (() => api<Enrollment>("/users/" + target.id + "/invitation", {method: "POST"})),
     onSuccess: account => {
       setReplacement(account ?? null);
       renew.reset();
@@ -73,16 +78,16 @@ export function AccountSetupDialog({ target, initial, onClose }: {
                 <p className="text-sm wrap-anywhere">{email
                   ? intl.formatMessage({
                       id: "web.access.account_setup.resend_hint",
-                      defaultMessage: "{username} hasn’t set a password yet. You can send a new setup link to the original email address. A new link expires in one hour. The previous link will stop working.",
+                      defaultMessage: "Review {username}’s current access before sending a new setup link to the original email address. The new link expires in one hour. The previous link will stop working.",
                       description: "Ask before issuing a replacement link for {username} to the account’s original invitation email.",
                     }, {username: target.username})
                   : intl.formatMessage({
                       id: "web.access.account_setup.renew_hint",
-                      defaultMessage: "Create a new one-time link to share privately with {username}. The previous link will stop working.",
+                      defaultMessage: "Review {username}’s current access before sharing a new one-time link privately. The previous link will stop working.",
                       description: "Ask before creating a replacement private link for {username}.",
                     }, {username: target.username})}</p>
               ) : receipt && matchesEnrollment(receipt, target.id, target.mode) ? (
-                <EnrollmentNotice general account={receipt} busy={renew.isPending} onRetry={issue} />
+                <EnrollmentNotice general={!renewMember} account={receipt} busy={renew.isPending} onRetry={issue} />
               ) : (
                 <p role="alert">{intl.formatMessage({
                   id: "web.access.account_setup.invalid_receipt",
@@ -111,11 +116,11 @@ export function AccountSetupDialog({ target, initial, onClose }: {
   );
 }
 
-export function AccountSetupButton({ target }: { target: SetupTarget }) {
+export function AccountSetupButton({ target, renewMember }: Renewal) {
   const intl = useOptionalIntl();
   const [open, setOpen] = useState(false);
   return <>
-    <Button size="sm" onPress={() => setOpen(true)}>{intl.formatMessage(accountSetupLabel)}</Button>
-    {open && <AccountSetupDialog target={target} onClose={() => setOpen(false)} />}
+    <Button size="sm" variant={renewMember ? "outline" : "primary"} onPress={() => setOpen(true)}>{intl.formatMessage(accountSetupLabel)}</Button>
+    {open && <AccountSetupDialog target={target} renewMember={renewMember} onClose={() => setOpen(false)} />}
   </>;
 }

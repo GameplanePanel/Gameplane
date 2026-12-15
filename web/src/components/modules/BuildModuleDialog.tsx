@@ -31,6 +31,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { APIError } from "@/lib/api";
+import { validModuleName } from "@/lib/modulePermissions";
 import {
   ModuleBuilder,
   type BuilderPortDef,
@@ -45,6 +46,8 @@ interface BuildModuleDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sources: string[];
+  sourceUIDs?: ReadonlyMap<string, string | undefined>;
+  disabled?: boolean;
   onInstalled?: () => Promise<void> | void;
 }
 
@@ -95,21 +98,19 @@ function getArchetypeIcon(id: string) {
   return iconMap[id] || Box; // Default to Box for unknown archetypes
 }
 
-function isValidDns1123(name: string): boolean {
-  if (!name || name.length > 63) return false;
-  return /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(name);
-}
-
 export function BuildModuleDialog({
   open,
   onOpenChange,
   sources,
+  sourceUIDs,
+  disabled,
   onInstalled,
   cluster = "local",
 }: BuildModuleDialogProps) {
   const intl = useOptionalIntl();
   const { data: archetypesData, isLoading: archetypesLoading, error: archetypesError } = useQuery({
     queryKey: ["builder-archetypes", cluster],
+    enabled: open && !disabled,
     queryFn: () => ModuleBuilder.archetypes(cluster),
   });
 
@@ -138,6 +139,7 @@ export function BuildModuleDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [targetSource, setTargetSource] = useState(sources[0] ?? "");
+  const [targetUID, setTargetUID] = useState(sourceUIDs?.get(targetSource));
   const validationSeqRef = useRef(0);
 
   const nameInputId = useId();
@@ -148,12 +150,9 @@ export function BuildModuleDialog({
   const storageSizeInputId = useId();
   const storageMountPathInputId = useId();
 
-  const [resetFor, setResetFor] = useState<{ open: boolean; sources: string[] }>({
-    open: false,
-    sources,
-  });
-  if (open !== resetFor.open || sources !== resetFor.sources) {
-    setResetFor({ open, sources });
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) {
       setStep(1);
       setArchetype(""); // Will be set to first archetype once they load
@@ -174,8 +173,16 @@ export function BuildModuleDialog({
       setPreviewResult(null);
       setError(null);
       setTargetSource(sources[0] ?? "");
+      setTargetUID(sourceUIDs?.get(sources[0]));
     }
   }
+
+  // A changed upload list must not erase a draft or choose a different recipient.
+  if (open && targetSource && (!sources.includes(targetSource) || sourceUIDs?.get(targetSource) !== targetUID)) {
+    setTargetSource("");
+    setTargetUID(undefined);
+  }
+  const blocked = disabled || !!archetypesError;
 
   // Once archetypes are loaded and user hasn't selected one, auto-select the first
   if (archetypesData && !archetype && archetypesData.archetypes.length > 0) {
@@ -223,8 +230,8 @@ export function BuildModuleDialog({
     setPorts(ports.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
   }
 
-  async function goToStep2() {
-    if (!isValidDns1123(name)) {
+  function goToStep2() {
+    if (!validModuleName(name)) {
       setError(intl.formatMessage({ id: "web.components.modules.build_module_dialog.module_name_invalid", defaultMessage: "Module name must be a valid lowercase DNS-1123 label.", description: "Build module dialog: validation error when the module name is not a valid DNS-1123 label" }));
       return;
     }
@@ -237,6 +244,7 @@ export function BuildModuleDialog({
   }
 
   async function goToStep3() {
+    if (blocked || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -279,6 +287,7 @@ export function BuildModuleDialog({
   }
 
   async function revalidate(mYaml: string, tYaml: string, mem: string) {
+    if (blocked || busy) return;
     const seq = ++validationSeqRef.current;
     try {
       const [valRes, prevRes] = await Promise.all([
@@ -311,6 +320,7 @@ export function BuildModuleDialog({
   }
 
   async function handleDownloadArchive() {
+    if (blocked || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -336,7 +346,8 @@ export function BuildModuleDialog({
   }
 
   async function handleInstallToCluster() {
-    if (!targetSource) {
+    if (blocked || busy) return;
+    if (!sources.includes(targetSource)) {
       setError(intl.formatMessage({ id: "web.components.modules.build_module_dialog.upload_destination_required", defaultMessage: "Please select an upload source destination.", description: "Build module dialog: validation error when no upload source destination is chosen" }));
       return;
     }
@@ -361,7 +372,7 @@ export function BuildModuleDialog({
     }
   }
 
-  const isDnsValid = isValidDns1123(name);
+  const isDnsValid = validModuleName(name);
   const isImagePinned = /@sha256:[a-f0-9]{64}$/.test(image);
 
   return (
@@ -872,7 +883,11 @@ export function BuildModuleDialog({
                       <div className="mt-1">
                         <Select
                           value={targetSource}
-                          onChange={(v) => setTargetSource((v ?? targetSource) as string)}
+                          onChange={(v) => {
+                            const source = String(v ?? "");
+                            setTargetSource(source);
+                            setTargetUID(sourceUIDs?.get(source));
+                          }}
                           className="w-full"
                           aria-label={intl.formatMessage({ id: "web.components.modules.build_module_dialog.cluster_destination_source", defaultMessage: "Cluster destination source", description: "Build module dialog: label above the dropdown that picks where the module is uploaded in the cluster; shown only when sources exist" })}
                         >
@@ -925,13 +940,13 @@ export function BuildModuleDialog({
                   <Button
                     size="sm"
                     onPress={goToStep2}
-                    isDisabled={!isDnsValid || busy || archetypesLoading || !!archetypesError || !image}
+                    isDisabled={!isDnsValid || busy || archetypesLoading || blocked || !image}
                   >{intl.formatMessage({ id: "web.components.modules.build_module_dialog.continue_to_container_ports", defaultMessage: "Continue to Container & Ports", description: "Build module dialog: button on step 1 that moves on to the container and ports step; keep it short" })}<ChevronRight className="ml-1 h-3.5 w-3.5" />
                   </Button>
                 )}
 
                 {step === 2 && (
-                  <Button size="sm" onPress={goToStep3} isDisabled={busy}>
+                  <Button size="sm" onPress={() => void goToStep3()} isDisabled={busy || blocked}>
                     {busy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}{intl.formatMessage({ id: "web.components.modules.build_module_dialog.continue_to_review_export", defaultMessage: "Continue to Review & Export", description: "Build module dialog: button on step 2 that moves on to the review and export step; keep it short" })}<ChevronRight className="ml-1 h-3.5 w-3.5" />
                   </Button>
                 )}
@@ -941,8 +956,8 @@ export function BuildModuleDialog({
                     <Button
                       variant="outline"
                       size="sm"
-                      onPress={handleDownloadArchive}
-                      isDisabled={busy}
+                      onPress={() => void handleDownloadArchive()}
+                      isDisabled={busy || blocked}
                     >
                       {busy ? (
                         <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -952,8 +967,8 @@ export function BuildModuleDialog({
                     {sources.length > 0 && (
                       <Button
                         size="sm"
-                        onPress={handleInstallToCluster}
-                        isDisabled={busy || !targetSource}
+                        onPress={() => void handleInstallToCluster()}
+                        isDisabled={busy || blocked || !sources.includes(targetSource)}
                       >
                         {busy ? (
                           <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Button, Input } from "@heroui/react";
 import { defineMessages } from "react-intl";
 import { ClusterField } from "@/components/clusters/ClusterSection";
@@ -130,23 +130,5 @@ export function EnrollmentNotice({account, onRetry, busy, general}: {
       <Input fullWidth readOnly value={account.setupUrl} onFocus={event => event.target.select()} />
     </ClusterField>}
     {(account.status === "emailFailed" || (!general && account.status === "sending")) && <Button variant="outline" size="sm" isDisabled={busy} onPress={onRetry}>{intl.formatMessage({id:"web.access.member_invite.retry_email",defaultMessage:"Retry invitation email",description:"Retry or confirm delivery of the pending account invitation"})}</Button>}
-  </div>;
-}
-
-export function MemberSetup({renew, userId, mode}: {
-  renew: () => Promise<Enrollment>; userId: number; mode: "manual" | "email";
-}) {
-  const intl = useOptionalIntl();
-  const request = useMutation({mutationFn: async () => {
-    const result = await renew();
-    if (!result || !matchesEnrollment(result, userId, mode)) throw new Error(intl.formatMessage(m.denied));
-    return result;
-  }, gcTime:0});
-  return <div className="space-y-2">
-    <Button size="sm" variant="outline" isDisabled={request.isPending} onPress={() => request.mutate()}>
-      {intl.formatMessage({id:"web.access.member_invite.manage_setup",defaultMessage:"Account setup",description:"Issue or check a pending member’s invitation to their original destination"})}
-    </Button>
-    {request.data && <EnrollmentNotice account={request.data} onRetry={() => request.mutate()} busy={request.isPending} />}
-    {request.error && <p role="alert" className="text-sm text-danger">{request.error.message}</p>}
   </div>;
 }

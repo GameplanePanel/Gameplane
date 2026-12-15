@@ -133,6 +133,9 @@ it("previews a pending new account and permits renewal after private setup becom
   enabled = true;
   await act(async () => { await client.invalidateQueries(); });
   await user.click(await screen.findByRole("button",{name:"Account setup"}));
+  expect(await screen.findByText(/Review player’s current access/)).toBeVisible();
+  expect(issue).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button",{name:"Create setup link"}));
   expect(await screen.findByLabelText("Private setup link")).toHaveValue(setupUrl);
   expect(issue).toHaveBeenCalledOnce();
   expect(save).toHaveBeenCalledExactlyOnceWith({
@@ -198,6 +201,8 @@ it.each(["account", "delivery", "url", "withdrawal"])("checks %s before showing 
   );
   const {client} = renderWithQuery(<ServerMembers target={target}/>);
   await userEvent.click(await screen.findByRole("button", {name:"Account setup"}));
+  expect(await screen.findByText(/Review alex’s current access/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", {name: enrollment === "email" ? "Resend invitation" : "Create setup link"}));
   if (kind === "withdrawal") {
     await screen.findByLabelText("Private setup link");
     enrollment = "email";

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { screen } from "@testing-library/react";
+import { makeUser } from "@/test/factories";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { setCurrentCluster } from "@/lib/cluster";
@@ -14,7 +15,7 @@ describe("LegacyBackupSettings", () => {
     setCurrentCluster("east");
     const reads = vi.fn(() => HttpResponse.json({ items: [] }));
     server.use(http.get("/clusters", () => HttpResponse.json({ items: [{ name: "local" }, { name: "east", displayName: "East" }] })), http.get("/backup-destinations", reads));
-    renderWithQuery(<LegacyBackupSettings />);
+    renderWithQuery(<LegacyBackupSettings me={makeUser()} />);
     expect(await screen.findByRole("link", { name: "Open local configuration" })).toHaveAttribute("href", "/clusters/local?tab=configuration");
     expect(reads).not.toHaveBeenCalled();
   });
@@ -23,7 +24,7 @@ describe("LegacyBackupSettings", () => {
     setCurrentCluster("east");
     const reads = vi.fn(() => HttpResponse.json({ items: [] }));
     server.use(http.get("/admin/installation", () => HttpResponse.json({ standalone: true, localCluster: false })), http.get("/clusters", () => HttpResponse.json({ items: [{ name: "east", displayName: "East" }] })), http.get("/backup-destinations", reads));
-    renderWithQuery(<LegacyBackupSettings />);
+    renderWithQuery(<LegacyBackupSettings me={makeUser()} />);
     expect(await screen.findByRole("link", { name: "Open East configuration" })).toHaveAttribute("href", "/clusters/east?tab=configuration");
     expect(reads).not.toHaveBeenCalled();
   });
@@ -31,7 +32,7 @@ describe("LegacyBackupSettings", () => {
   it("does not substitute a remembered remote when local is unavailable on a combined installation", async () => {
     setCurrentCluster("east");
     server.use(http.get("/clusters", () => HttpResponse.json({ items: [{ name: "east", displayName: "East" }] })));
-    renderWithQuery(<LegacyBackupSettings />);
+    renderWithQuery(<LegacyBackupSettings me={makeUser()} />);
     expect(await screen.findByRole("link", { name: "Choose a cluster" })).toHaveAttribute("href", "/clusters");
   });
 
@@ -39,7 +40,7 @@ describe("LegacyBackupSettings", () => {
     setCurrentCluster(selection);
     const reads = vi.fn(() => HttpResponse.json({ items: [] }));
     server.use(http.get("/admin/installation", () => HttpResponse.json({ standalone: true, localCluster: false })), http.get("/clusters", () => HttpResponse.json({ items: [] })), http.get("/backup-destinations", reads));
-    renderWithQuery(<LegacyBackupSettings />);
+    renderWithQuery(<LegacyBackupSettings me={makeUser()} />);
     expect(await screen.findByRole("link", { name: "Choose a cluster" })).toHaveAttribute("href", "/clusters");
     expect(reads).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Add destination" })).not.toBeInTheDocument();
