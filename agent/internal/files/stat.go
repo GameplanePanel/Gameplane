@@ -50,15 +50,15 @@ func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 	httpjson.Write(w, http.StatusOK, e)
 }
 
-func (h *handler) statEntry(comps []string) (Entry, error) {
+func (h *handler) statInfo(comps []string) (unix.Stat_t, error) {
 	rootFD, err := openRoot(h.root)
 	if err != nil {
-		return Entry{}, err
+		return unix.Stat_t{}, err
 	}
 	defer closeFD(rootFD)
 	dirFD, name, err := h.locate(rootFD, comps)
 	if err != nil {
-		return Entry{}, err
+		return unix.Stat_t{}, err
 	}
 	defer closeFD(dirFD)
 	var st unix.Stat_t
@@ -69,11 +69,20 @@ func (h *handler) statEntry(comps []string) (Entry, error) {
 		err = unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	}
 	if err != nil {
-		return Entry{}, fmt.Errorf("stat %q: %w", name, err)
+		return unix.Stat_t{}, fmt.Errorf("stat %q: %w", name, err)
+	}
+	return st, nil
+}
+
+func (h *handler) statEntry(comps []string) (Entry, error) {
+	st, err := h.statInfo(comps)
+	if err != nil {
+		return Entry{}, err
 	}
 	mode := fileModeFromStat(st.Mode)
-	path := "/"
-	if name != "" {
+	path, name := "/", ""
+	if len(comps) > 0 {
+		name = comps[len(comps)-1]
 		path = entryPath(comps[:len(comps)-1], name)
 	}
 	return Entry{

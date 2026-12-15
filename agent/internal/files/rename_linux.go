@@ -80,6 +80,15 @@ func (h *handler) renamePath(from, to []string, overwrite bool) error {
 		if err := h.entryEffects(srcDir, parentsOf(from), srcName, relative(to), true); err != nil {
 			return err
 		}
+		// The directory coverage proof below is valid only for the source
+		// inspected above. A game process may replace it during the walk.
+		var current unix.Stat_t
+		if err := unix.Fstatat(srcDir, srcName, &current, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if current.Dev != st.Dev || current.Ino != st.Ino || current.Mode != st.Mode {
+			return os.ErrPermission
+		}
 		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 			// The kernel moves the whole directory in one syscall. Require
 			// coverage for children that a game process adds during the walk.

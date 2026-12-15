@@ -33,7 +33,7 @@ func (h *handler) stream(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if offset > h.maxUploadBytes || (req.ContentLength > 0 && offset+req.ContentLength > h.maxUploadBytes) {
+	if offset > h.maxUploadBytes || req.ContentLength > h.maxUploadBytes-offset {
 		http.Error(w, "upload exceeds size limit", http.StatusRequestEntityTooLarge)
 		return
 	}
@@ -83,7 +83,10 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 	defer closeFD(rootFD)
 	parents := parentsOf(comps)
 	name := comps[len(comps)-1]
-	dirFD, err := h.walkDirs(rootFD, parents, true, false)
+	if offset > 0 && !h.allowed(relative(comps), "upload", "write", "read") {
+		return os.ErrPermission
+	}
+	dirFD, err := h.writeParent(rootFD, parents, name, offset == 0)
 	if err != nil {
 		return err
 	}

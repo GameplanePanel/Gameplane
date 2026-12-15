@@ -47,20 +47,8 @@ func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error
 			return errBadPath
 		}
 		seen[name] = true
-		loc := append(slices.Clone(parents), name)
-		if !h.allowed(relative(loc), "upload") {
-			return os.ErrPermission
-		}
-		entry, err := h.statEntry(loc)
-		switch {
-		case errors.Is(err, unix.ENOENT):
-			if !h.allowed(relative(loc), "create", "list") {
-				return os.ErrPermission
-			}
-		case err != nil:
+		if err := h.checkUploadTarget(parents, name); err != nil {
 			return err
-		case entry.Dir || !h.allowed(relative(loc), "write", "read"):
-			return os.ErrPermission
 		}
 		file, err := os.CreateTemp(h.root, ".upload-stage-")
 		if err != nil {
@@ -86,6 +74,13 @@ func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error
 	if len(staged) == 0 {
 		return errBadPath
 	}
+	// Recheck as one selection after the last byte arrives. A destination
+	// may have changed while the client was sending another part.
+	for _, part := range staged {
+		if err := h.checkUploadTarget(parents, part.name); err != nil {
+			return err
+		}
+	}
 	if err := h.makeDirs(parents); err != nil {
 		return err
 	}
@@ -100,6 +95,26 @@ func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error
 		if err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (h *handler) checkUploadTarget(parents []string, name string) error {
+	loc := append(slices.Clone(parents), name)
+	target := relative(loc)
+	if !h.allowed(target, "upload") {
+		return os.ErrPermission
+	}
+	st, err := h.statInfo(loc)
+	switch {
+	case errors.Is(err, unix.ENOENT):
+		if !h.allowed(target, "create", "list") {
+			return os.ErrPermission
+		}
+	case err != nil:
+		return err
+	case st.Mode&unix.S_IFMT != unix.S_IFREG || !h.allowed(target, "write", "read"):
+		return os.ErrPermission
 	}
 	return nil
 }

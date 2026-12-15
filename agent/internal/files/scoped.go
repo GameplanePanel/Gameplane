@@ -24,7 +24,7 @@ func (h *handler) mountScoped(r chi.Router) {
 		mount := func(r chi.Router, method, name string, op fileOperation) {
 			r.MethodFunc(method, "/"+name, func(w http.ResponseWriter, req *http.Request) {
 				policy, err := sa.DecodeFilePolicy(req.Header.Get(sa.FilePolicyHeader))
-				if err != nil || policy.UID != chi.URLParam(req, "uid") {
+				if err != nil || len(req.Header.Values(sa.FilePolicyHeader)) != 1 || policy.UID != chi.URLParam(req, "uid") {
 					http.Error(w, "forbidden", http.StatusForbidden)
 					return
 				}
@@ -148,41 +148,47 @@ func relative(comps []string) string {
 	return strings.Join(comps, "/")
 }
 
+// removalType returns the kind authorized by the view check. The removal
+// syscall must refuse the other kind even if an entry changes after this probe.
+func (h *handler) removalType(fd int, parents []string, name, dest string) (removeKind, error) {
+	if h.policy != nil && len(parents) >= 128 {
+		return removeAny, errArchiveLimit
+	}
+	if h.reviewRemaining != nil {
+		if *h.reviewRemaining <= 0 {
+			return removeAny, errArchiveLimit
+		}
+		*h.reviewRemaining--
+	}
+	source := strings.TrimPrefix(entryPath(parents, name), "/")
+	if !h.allowed(source, "delete") || dest != "" && (!h.allowed(source, "rename") || !h.allowed(dest, "rename")) {
+		return removeAny, os.ErrPermission
+	}
+	var st unix.Stat_t
+	if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return removeAny, err
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		if !h.allowed(source, "list") || dest != "" && !h.allowed(dest, "mkdir", "list") {
+			return removeAny, os.ErrPermission
+		}
+		return removeDir, nil
+	}
+	if !h.allowed(source, "read") || dest != "" && !h.allowed(dest, "create", "list") {
+		return removeAny, os.ErrPermission
+	}
+	return removeFile, nil
+}
+
 // entryEffects checks the source removal plus, for a move, its resulting
 // destination. It traverses O_NOFOLLOW directory descriptors only.
 func (h *handler) entryEffects(fd int, parents []string, name, dest string, descend bool) error {
 	if h.policy == nil {
 		return nil
 	}
-	if len(parents) >= 128 {
-		return errArchiveLimit
-	}
-	if h.reviewRemaining != nil {
-		if *h.reviewRemaining <= 0 {
-			return errArchiveLimit
-		}
-		*h.reviewRemaining--
-	}
-	source := strings.TrimPrefix(entryPath(parents, name), "/")
-	if !h.allowed(source, "delete") || dest != "" && (!h.allowed(source, "rename") || !h.allowed(dest, "rename")) {
-		return os.ErrPermission
-	}
-	var st unix.Stat_t
-	if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	kind, err := h.removalType(fd, parents, name, dest)
+	if err != nil || kind != removeDir || !descend {
 		return err
-	}
-	dir := st.Mode&unix.S_IFMT == unix.S_IFDIR
-	if dir {
-		if !h.allowed(source, "list") || dest != "" && !h.allowed(dest, "mkdir", "list") {
-			return os.ErrPermission
-		}
-	} else {
-		if !h.allowed(source, "read") || dest != "" && !h.allowed(dest, "create", "list") {
-			return os.ErrPermission
-		}
-	}
-	if !dir || !descend {
-		return nil
 	}
 	child, err := h.openChild(fd, parents, name, dirFlags)
 	if err != nil {

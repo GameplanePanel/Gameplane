@@ -198,15 +198,24 @@ func (h *handler) walkDirs(rootFD int, comps []string, create, target bool) (int
 	if err != nil {
 		return -1, fmt.Errorf("open root dir: %w", err)
 	}
+	checked := false
 	for i, name := range comps {
 		next, oerr := h.openChild(cur, comps[:i], name, dirFlags)
 		if errors.Is(oerr, unix.ENOENT) && create {
-			// Once an ancestor is missing all later components will need creation.
-			for j := i + 1; j <= len(comps); j++ {
-				if !h.allowed(relative(comps[:j]), "mkdir", "list") {
-					closeFD(cur)
-					return -1, os.ErrPermission
+			// Validate the entire missing suffix before creating its first
+			// directory. This request's selector projection is immutable.
+			if h.policy != nil && !checked {
+				for j := i + 1; j <= len(comps); j++ {
+					if !h.allowed(relative(comps[:j]), "mkdir", "list") {
+						closeFD(cur)
+						return -1, os.ErrPermission
+					}
 				}
+				checked = true
+			}
+			if h.policy != nil && h.ctx.Err() != nil {
+				closeFD(cur)
+				return -1, os.ErrPermission
 			}
 			merr := unix.Mkdirat(cur, name, dirMode)
 			if merr != nil && !errors.Is(merr, unix.EEXIST) {
@@ -491,6 +500,19 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 	return nil
 }
 
+// A missing parent implies a new file. An overwrite-only caller may use
+// existing parents, but cannot cause mkdir side effects on a refused write.
+func (h *handler) writeParent(rootFD int, parents []string, name string, create bool) (int, error) {
+	if create && h.policy != nil && !h.allowed(strings.TrimPrefix(entryPath(parents, name), "/"), "create", "list") {
+		fd, err := h.walkDirs(rootFD, parents, false, false)
+		if errors.Is(err, unix.ENOENT) {
+			return -1, os.ErrPermission
+		}
+		return fd, err
+	}
+	return h.walkDirs(rootFD, parents, create, false)
+}
+
 // storeIn opens the directory comps (creating missing ancestors when create is
 // set) and stores name in it atomically via storeFile.
 func (h *handler) storeIn(comps []string, name, prefix string, create bool, mode storeMode, fill func(io.Writer) error) error {
@@ -499,7 +521,7 @@ func (h *handler) storeIn(comps []string, name, prefix string, create bool, mode
 		return err
 	}
 	defer closeFD(rootFD)
-	dirFD, err := h.walkDirs(rootFD, comps, create, false)
+	dirFD, err := h.writeParent(rootFD, comps, name, create)
 	if err != nil {
 		return err
 	}
@@ -591,14 +613,27 @@ func (h *handler) removePath(comps []string, recursive bool, kind removeKind) er
 	}
 	defer closeFD(parentFD)
 	parents := parentsOf(comps)
-	if err := h.entryEffects(parentFD, parents, name, "", recursive); err != nil {
-		return err
-	}
 	if !recursive {
+		if h.policy != nil {
+			checked, err := h.removalType(parentFD, parents, name, "")
+			if err != nil {
+				return err
+			}
+			h.fire("remove", parents, name)
+			if kind != removeAny && kind != checked {
+				return os.ErrPermission
+			}
+			return removeOnly(parentFD, name, checked)
+		}
 		h.fire("remove", parents, name)
 		return removeOnly(parentFD, name, kind)
 	}
-	if err = h.checkNoDotAt(parentFD, parents, name); err != nil {
+	if h.policy != nil {
+		err = h.entryEffects(parentFD, parents, name, "", true)
+	} else {
+		err = h.checkNoDotAt(parentFD, parents, name)
+	}
+	if err != nil {
 		return err
 	}
 	return h.removeTree(parentFD, parents, name)
@@ -642,18 +677,14 @@ func (h *handler) checkNoDotAt(dirFD int, parents []string, name string) error {
 // removeTree removes name inside dirFD, recursing into real directories only.
 // A missing entry is not an error (os.RemoveAll semantics).
 func (h *handler) removeTree(dirFD int, parents []string, name string) error {
-	if err := h.entryEffects(dirFD, parents, name, "", false); err != nil {
-		return err
-	}
-	var st unix.Stat_t
-	err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	kind, err := h.removalType(dirFD, parents, name, "")
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("stat %q: %w", name, err)
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+	if kind == removeFile {
 		err = unix.Unlinkat(dirFD, name, 0)
 		if err != nil && !errors.Is(err, unix.ENOENT) {
 			return fmt.Errorf("remove %q: %w", name, err)
