@@ -143,6 +143,33 @@ func TestServerAccessOpenAPI(t *testing.T) {
 			}
 		}
 	})
+	t.Run("registration and policy versions", func(t *testing.T) {
+		for _, route := range []string{"/clusters/{name}", "/clusters/{name}/gateway", "/clusters/{name}/kubeconfig", "/cluster/kubeconfig", "/cluster/nodes:join", "/security-settings"} {
+			path := contractAt(t, paths, route)
+			name, stale := "X-Gameplane-Registration-UID", "409"
+			if route == "/security-settings" {
+				name, stale = "X-Gameplane-Policy-Version", "412"
+			}
+			for _, method := range []string{"get", "put", "post", "delete"} {
+				if path[method] == nil {
+					continue
+				}
+				op := contractAt(t, path, method)
+				header := contractParameters(t, doc, path, op)["header "+name]
+				if header == nil || header["required"] == true {
+					t.Errorf("%s %s missing optional %s", method, route, name)
+				}
+				contractAt(t, op, "responses", stale)
+			}
+		}
+		contractAt(t, doc, "components", "schemas", "RootPolicy", "properties", "policyVersion")
+		props := contractAt(t, paths, "/clusters", "get", "responses", "200", "content", "application/json", "schema", "properties")
+		contractAt(t, props, "canRegister")
+		for _, field := range []string{"registrationUID", "registrationActions", "clusterOps", "canViewInventory", "canViewHealth", "canReadSftp"} {
+			contractAt(t, props, "items", "items", "properties", field)
+		}
+		contractAt(t, paths, "/servers/{name}", "put", "responses", "409")
+	})
 	t.Run("invitations", func(t *testing.T) {
 		checkInvitationContract(t, doc, paths)
 	})

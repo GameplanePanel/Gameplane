@@ -30,6 +30,16 @@ components:
       in: header
       description: "The GameServer UID selected in the indicated registration and namespace."
       schema: { type: string, minLength: 1 }
+    RegistrationUID:
+      name: X-Gameplane-Registration-UID
+      in: header
+      description: "The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch."
+      schema: { type: string, minLength: 1 }
+    PolicyVersion:
+      name: X-Gameplane-Policy-Version
+      in: header
+      description: "Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy."
+      schema: { type: string, minLength: 1 }
     SftpRegistrationVersion:
       name: X-Gameplane-Registration-Version
       in: header
@@ -95,6 +105,7 @@ components:
       required: [cluster, allowRootOverrides, present, canEnable, canDisable]
       properties:
         cluster: { type: string }
+        policyVersion: { type: string, description: "Opaque registration and ConfigMap revision when present." }
         allowRootOverrides: { type: boolean }
         present: { type: boolean, description: "False when the settings ConfigMap is missing." }
         canEnable: { type: boolean }
@@ -1570,6 +1581,7 @@ paths:
         "404": { description: "Target is unavailable or hidden" }
   '/clusters/{name}/gateway':
     parameters:
+      - { "$ref": "#/components/parameters/RegistrationUID" }
       -
         name: "name"
         in: "path"
@@ -1591,12 +1603,17 @@ paths:
                 clientKey: { type: "string" }
       responses:
         "204": { description: "Gateway configuration saved" }
+        '400': { description: Malformed or duplicate registration UID or invalid request }
+        '409': { description: Registration changed since selection }
     delete:
       summary: "Remove the selected registration gateway"
       responses:
         "204": { description: "Gateway removed" }
+        '400': { description: Malformed or duplicate registration UID or invalid request }
+        '409': { description: Registration changed since selection }
   '/clusters/{name}/kubeconfig':
     parameters:
+      - { "$ref": "#/components/parameters/RegistrationUID" }
       -
         name: "name"
         in: "path"
@@ -1615,6 +1632,8 @@ paths:
                 kubeconfig: { type: "string" }
       responses:
         "204": { description: "Replacement credential recorded" }
+        '400': { description: Malformed or duplicate registration UID or invalid request }
+        '409': { description: Registration changed since selection }
   '/clusters/{name}/sftp':
     parameters:
       -
@@ -3306,6 +3325,7 @@ paths:
   '/cluster/kubeconfig':
     parameters:
       - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/RegistrationUID" }
     post:
       summary: "Issue a read-only local kubeconfig"
       description: "Requires kubeconfig issuance for the current local registration."
@@ -3315,9 +3335,12 @@ paths:
           content:
             "application/yaml":
               schema: { type: "string" }
+        '400': { description: Malformed or duplicate registration UID or invalid request }
+        '409': { description: Registration changed since selection }
   '/cluster/nodes:join':
     parameters:
       - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/RegistrationUID" }
     post:
       summary: "Issue a local node join command"
       description: "Requires node-join issuance for the current local registration."
@@ -3334,6 +3357,8 @@ paths:
                   caCertHash: { type: "string" }
                   endpoint: { type: "string" }
                   expiresAt: { type: "string" }
+        '400': { description: Malformed or duplicate registration UID or invalid request }
+        '409': { description: Registration changed since selection }
   '/cluster/stats':
     parameters:
       - { "$ref": "#/components/parameters/Cluster" }
@@ -3441,14 +3466,27 @@ paths:
             "application/json":
               schema:
                 type: "object"
-                required: ["items"]
+                required: ["items","canRegister"]
                 properties:
+                  canRegister: { type: boolean }
                   items:
                     type: "array"
                     items:
                       type: "object"
+                      required: [name, displayName, phase, canViewInventory, canViewHealth, canReadSftp, accessScopes, registrationActions]
                       additionalProperties: true
                       properties:
+                        name: { type: string }
+                        displayName: { type: string }
+                        phase: { type: string }
+                        registrationUID: { type: string, description: "Only for a caller with registration read access." }
+                        registrationActions:
+                          type: array
+                          items: { type: string, enum: ["cluster:remove", "cluster:configureGateway", "cluster:replaceKubeconfig", "cluster:joinNode", "cluster:issueKubeconfig"] }
+                        clusterOps: { type: boolean, description: "Local installation support for credential issuance. Only returned to an authorized issuer." }
+                        canViewInventory: { type: boolean }
+                        canViewHealth: { type: boolean }
+                        canReadSftp: { type: boolean }
                         accessScopes:
                           type: "array"
                           items: { type: "string" }
@@ -3476,6 +3514,7 @@ paths:
               schema: { type: "object", additionalProperties: true }
   '/clusters/{name}':
     parameters:
+      - { "$ref": "#/components/parameters/RegistrationUID" }
       -
         name: "name"
         in: "path"
@@ -3486,6 +3525,8 @@ paths:
       description: "Requires removal authority on the current registration UID."
       responses:
         "204": { description: "Registration removed" }
+        '400': { description: Malformed or duplicate registration UID or invalid request }
+        '409': { description: Registration changed since selection }
   '/events':
     parameters:
       - { "$ref": "#/components/parameters/Cluster" }
@@ -3819,6 +3860,7 @@ paths:
   '/security-settings':
     parameters:
       - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/PolicyVersion" }
     get:
       summary: Read the root override policy for the selected cluster
       description: >-
@@ -3832,6 +3874,8 @@ paths:
           content:
             application/json:
               schema: { "$ref": "#/components/schemas/RootPolicy" }
+        '400': { description: Invalid policy version header }
+        '412': { description: The policy revision changed before or during preview }
         '403': { description: Policy view unavailable }
         '502': { description: Cluster read failed }
     put:
@@ -3856,9 +3900,10 @@ paths:
           content:
             application/json:
               schema: { "$ref": "#/components/schemas/RootPolicy" }
-        '400': { description: Empty or unreadable body }
+        '400': { description: Empty or unreadable body or invalid policy version header }
         '403': { description: Missing permission or changed registration }
         '409': { description: Missing settings ConfigMap }
+        '412': { description: Policy or registration changed since selection }
         '422': { description: Invalid policy }
         '502': { description: Kubernetes read or update failed }
   '/servers':
@@ -3903,7 +3948,8 @@ paths:
         - { "$ref": "#/components/parameters/DestinationUID" }
       responses:
         '200': { description: Updated projection }
-        '403': { description: "Missing authorization, stale revision or protected change" }
+        '403': { description: "Missing authorization, identity or required version, or protected change" }
+        '409': { description: "The server revision changed. Read the current version and review changes before retrying." }
   '/servers/{name}/actions/run':
     parameters:
       - { "$ref": "#/components/parameters/ServerUID" }

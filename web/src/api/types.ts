@@ -1223,7 +1223,10 @@ export interface paths {
     "/clusters/{name}/gateway": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
             path: {
                 name: string;
             };
@@ -1234,7 +1237,10 @@ export interface paths {
         put: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
                 path: {
                     name: string;
                 };
@@ -1258,6 +1264,20 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         post?: never;
@@ -1265,7 +1285,10 @@ export interface paths {
         delete: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
                 path: {
                     name: string;
                 };
@@ -1275,6 +1298,20 @@ export interface paths {
             responses: {
                 /** @description Gateway removed */
                 204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1290,7 +1327,10 @@ export interface paths {
     "/clusters/{name}/kubeconfig": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
             path: {
                 name: string;
             };
@@ -1301,7 +1341,10 @@ export interface paths {
         put: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
                 path: {
                     name: string;
                 };
@@ -1317,6 +1360,20 @@ export interface paths {
             responses: {
                 /** @description Replacement credential recorded */
                 204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -6106,7 +6163,10 @@ export interface paths {
                 /** @description Workload cluster registration. The configured default applies when omitted. */
                 cluster?: components["parameters"]["Cluster"];
             };
-            header?: never;
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -6122,7 +6182,10 @@ export interface paths {
                     /** @description Workload cluster registration. The configured default applies when omitted. */
                     cluster?: components["parameters"]["Cluster"];
                 };
-                header?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -6136,6 +6199,20 @@ export interface paths {
                     content: {
                         "application/yaml": string;
                     };
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -6151,7 +6228,10 @@ export interface paths {
                 /** @description Workload cluster registration. The configured default applies when omitted. */
                 cluster?: components["parameters"]["Cluster"];
             };
-            header?: never;
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -6167,7 +6247,10 @@ export interface paths {
                     /** @description Workload cluster registration. The configured default applies when omitted. */
                     cluster?: components["parameters"]["Cluster"];
                 };
-                header?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -6187,6 +6270,20 @@ export interface paths {
                             expiresAt?: string;
                         };
                     };
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -6600,9 +6697,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            canRegister: boolean;
                             items: ({
+                                name: string;
+                                displayName: string;
+                                phase: string;
+                                /** @description Only for a caller with registration read access. */
+                                registrationUID?: string;
+                                registrationActions: ("cluster:remove" | "cluster:configureGateway" | "cluster:replaceKubeconfig" | "cluster:joinNode" | "cluster:issueKubeconfig")[];
+                                /** @description Local installation support for credential issuance. Only returned to an authorized issuer. */
+                                clusterOps?: boolean;
+                                canViewInventory: boolean;
+                                canViewHealth: boolean;
+                                canReadSftp: boolean;
                                 /** @description Managed namespace names, including * when the caller can read cluster-wide roles or assignments. */
-                                accessScopes?: string[];
+                                accessScopes: string[];
                             } & {
                                 [key: string]: unknown;
                             })[];
@@ -6656,7 +6765,10 @@ export interface paths {
     "/clusters/{name}": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+            };
             path: {
                 name: string;
             };
@@ -6672,7 +6784,10 @@ export interface paths {
         delete: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+                    "X-Gameplane-Registration-UID"?: components["parameters"]["RegistrationUID"];
+                };
                 path: {
                     name: string;
                 };
@@ -6682,6 +6797,20 @@ export interface paths {
             responses: {
                 /** @description Registration removed */
                 204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Malformed or duplicate registration UID or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registration changed since selection */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -8104,7 +8233,10 @@ export interface paths {
                 /** @description Workload cluster registration. The configured default applies when omitted. */
                 cluster?: components["parameters"]["Cluster"];
             };
-            header?: never;
+            header?: {
+                /** @description Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy. */
+                "X-Gameplane-Policy-Version"?: components["parameters"]["PolicyVersion"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -8119,7 +8251,10 @@ export interface paths {
                     cluster?: components["parameters"]["Cluster"];
                     preview?: "disable";
                 };
-                header?: never;
+                header?: {
+                    /** @description Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy. */
+                    "X-Gameplane-Policy-Version"?: components["parameters"]["PolicyVersion"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -8134,8 +8269,22 @@ export interface paths {
                         "application/json": components["schemas"]["RootPolicy"];
                     };
                 };
+                /** @description Invalid policy version header */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Policy view unavailable */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The policy revision changed before or during preview */
+                412: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -8160,7 +8309,10 @@ export interface paths {
                     /** @description Workload cluster registration. The configured default applies when omitted. */
                     cluster?: components["parameters"]["Cluster"];
                 };
-                header?: never;
+                header?: {
+                    /** @description Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy. */
+                    "X-Gameplane-Policy-Version"?: components["parameters"]["PolicyVersion"];
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -8181,7 +8333,7 @@ export interface paths {
                         "application/json": components["schemas"]["RootPolicy"];
                     };
                 };
-                /** @description Empty or unreadable body */
+                /** @description Empty or unreadable body or invalid policy version header */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -8197,6 +8349,13 @@ export interface paths {
                 };
                 /** @description Missing settings ConfigMap */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Policy or registration changed since selection */
+                412: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -8381,8 +8540,15 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Missing authorization, stale revision or protected change */
+                /** @description Missing authorization, identity or required version, or protected change */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The server revision changed. Read the current version and review changes before retrying. */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -14320,6 +14486,8 @@ export interface components {
     schemas: {
         RootPolicy: {
             cluster: string;
+            /** @description Opaque registration and ConfigMap revision when present. */
+            policyVersion?: string;
             allowRootOverrides: boolean;
             /** @description False when the settings ConfigMap is missing. */
             present: boolean;
@@ -15080,6 +15248,10 @@ export interface components {
         ExpectedTemplateServerUID: string;
         /** @description The GameServer UID selected in the indicated registration and namespace. */
         ServerUID: string;
+        /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
+        RegistrationUID: string;
+        /** @description Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy. */
+        PolicyVersion: string;
         /** @description Opaque registrationVersion from the SFTP view. Use for every write to protect against registration replacement. */
         SftpRegistrationVersion: string;
         /** @description Opaque endpointVersion from the SFTP view. Supply with the registration version to prevent stale edits. */
