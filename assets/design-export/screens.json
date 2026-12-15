@@ -2885,7 +2885,7 @@
     "name": "Screen/Users & RBAC — Invite with explicit access",
     "width": 1440,
     "height": 900,
-    "hash": "f1ae8d105181af458560c385ad39eaa7e00cbef36fee8fa2b901cc29b7a9d982"
+    "hash": "b228860f07eff02fa01dcc9ee16750b148dfae27b0561c98383582ff378f4f5a"
   },
   {
     "file": "319096369-1890",
@@ -3158,5 +3158,13 @@
     "width": 1228,
     "height": 296,
     "hash": "a42d221c1b1f07306a2481a8e292d7973060a6f944c04dfba58d3839cd1eaa7e"
+  },
+  {
+    "file": "1545853368-6",
+    "figId": "1545853368:6",
+    "name": "Gameplane/Users & RBAC — Account invitation and renewal",
+    "width": 1128,
+    "height": 818,
+    "hash": "6132bff87140410c48fdf164766f6ebcab003c1a3ad813174c675f24896c34ef"
   }
 ]
