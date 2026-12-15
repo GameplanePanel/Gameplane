@@ -105,17 +105,25 @@ func currentWorkloadRead(ctx context.Context, rt *access.Runtime, k *kube.Client
 			}
 		}
 	}
+	// MCP may list redacted metadata through the historical capture grant.
+	// Project only the matching backend view, never the management key.
+	holds := func(u *auth.User, key, namespace string) bool {
+		if mcp && (key == "captures:server:read" || key == "captures:node:read") {
+			return rbac.InfrastructureAllowed(u, cl, namespace, key, "captures:manage")
+		}
+		return u.Can(key, true, cl, namespace)
+	}
 	for _, group := range rbac.Catalog {
 		for _, permission := range group.Permissions {
 			key := permission.Key
 			if !rbac.WorkloadPermissionAllowed(key, false) || mcp && !mcpWorkloadView(key) {
 				continue
 			}
-			if !caller.Can(key, true, cl, ns) || !actor.user.Can(key, true, cl, ns) {
+			if !holds(caller, key, ns) || !holds(actor.user, key, ns) {
 				continue
 			}
 			targetNS := ns
-			if caller.Can(key, true, cl, "*") && actor.user.Can(key, true, cl, "*") {
+			if holds(caller, key, "*") && holds(actor.user, key, "*") {
 				targetNS = "*"
 			} else if !rbac.WorkloadPermissionAllowed(key, true) {
 				continue
@@ -137,7 +145,7 @@ func mcpWorkloadView(key string) bool {
 	case "servers:read", "servers:inventory", "templates:read", "templates:use",
 		"destinations:read", "destinations:use", "backups:read", "schedules:read",
 		"cluster:read", "cluster:health:read", "cluster:nodes:read", "cluster:storage:read", "cluster:usage:read",
-		"modules:read", "modules:installed:read", "moduleSources:read", "captures:server:read":
+		"modules:read", "modules:installed:read", "moduleSources:read", "captures:server:read", "captures:node:read":
 		return true
 	}
 	return false

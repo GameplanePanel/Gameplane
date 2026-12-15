@@ -52,10 +52,17 @@ func captureAuthorityCurrent(ctx context.Context, k *kube.Client) bool {
 	if !bound {
 		return access.RuntimeFrom(ctx) == nil
 	}
-	if _, checked := rbac.CaptureFrom(ctx); !checked {
+	requested, checked := rbac.CaptureFrom(ctx)
+	if !checked {
 		return false
 	}
 	u, t := auth.UserFromContext(ctx), b.Server.Target
+	if _, token := auth.MCPTokenFromContext(ctx); token {
+		// The MCP allowlist admits only the metadata collection. Its rows
+		// carry no management controls or raw filters, even for admins.
+		return requested == rbac.CaptureOperation(u, t.Cluster, t.Namespace, "read") &&
+			requested == rbac.CaptureOperation(live, t.Cluster, t.Namespace, "read")
+	}
 	for _, op := range []string{"read", "enable", "disable", "start", "stop", "download", "delete"} {
 		before := rbac.CaptureOperation(u, t.Cluster, t.Namespace, op)
 		after := rbac.CaptureOperation(live, t.Cluster, t.Namespace, op)
@@ -262,6 +269,9 @@ func captureFilterView(ctx context.Context, nc *kube.NetworkCapture) string {
 		return value
 	}
 	u, t := auth.UserFromContext(ctx), b.Server.Target
+	if _, token := auth.MCPTokenFromContext(ctx); token {
+		return configRedactedMarker
+	}
 	full := rbac.CaptureDuty{Server: u.Can("captures:manage", true, t.Cluster, t.Namespace), Node: u.Can("captures:manage", true, t.Cluster, "")}
 	if full.Allows(t, nc) {
 		return value

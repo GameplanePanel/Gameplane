@@ -17,7 +17,9 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
 )
@@ -140,12 +142,83 @@ func TestMCPAdministratorKeepsReadsWithoutMutationHints(t *testing.T) {
 	if rr := tokenProjection(t.Context(), r, token, "POST", "/servers/arena:capture-start"); rr.Code != 403 {
 		t.Fatalf("write %d %s", rr.Code, rr.Body)
 	}
-	nc := newCaptureNetworkCapture("sample", "arena", "Running")
-	nc.SetUID("capture-uid")
-	nc.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: gs.GetAPIVersion(), Kind: "GameServer", Name: "arena", UID: gs.GetUID()}})
-	nc.SetAnnotations(map[string]string{kube.CaptureBackendAnnotation: "server"})
-	k.Dynamic = fleetTestClient(gs, nc).Dynamic
-	if body := get("/servers/arena:captures"); !strings.Contains(body, "sample") || !strings.Contains(body, `"stop":false`) || strings.Contains(body, `"download":true`) || strings.Contains(body, `"delete":true`) {
-		t.Fatal(body)
+	seedTokenCaptures(t, k, gs)
+	checkCaptureMetadata(t, get("/servers/arena:captures"), "server-sample", "node-sample")
+	if rr := tokenProjection(t.Context(), r, token, "GET", "/servers/arena:capture-file?id=server-sample"); rr.Code != 403 {
+		t.Fatalf("raw file %d %s", rr.Code, rr.Body)
+	}
+}
+
+func seedTokenCaptures(t *testing.T, k *kube.Client, gs *unstructured.Unstructured) {
+	t.Helper()
+	objects := []runtime.Object{gs}
+	for _, backend := range []string{"server", "node"} {
+		nc := newCaptureNetworkCapture(backend+"-sample", gs.GetName(), "Running")
+		nc.SetUID(types.UID(backend + "-capture"))
+		nc.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: gs.GetAPIVersion(), Kind: "GameServer", Name: gs.GetName(), UID: gs.GetUID()}})
+		nc.SetAnnotations(map[string]string{kube.CaptureBackendAnnotation: backend})
+		if err := unstructured.SetNestedField(nc.Object, "host 192.0.2.14", "spec", "filter"); err != nil {
+			t.Fatal(err)
+		}
+		objects = append(objects, nc)
+	}
+	k.Dynamic = fleetTestClient(objects...).Dynamic
+}
+
+func checkCaptureMetadata(t *testing.T, body string, expected ...string) {
+	t.Helper()
+	var result captureListResp
+	if json.Unmarshal([]byte(body), &result) != nil || len(result.Captures) != len(expected) || result.Total != len(expected) || strings.Contains(body, "192.0.2.14") {
+		t.Fatalf("unexpected metadata %s", body)
+	}
+	ids := make([]string, 0, len(result.Captures))
+	for _, row := range result.Captures {
+		if row.Filter != configRedactedMarker ||
+			row.Controls == nil || *row.Controls != (captureItemControls{}) {
+			t.Fatalf("unexpected capture projection %#v", row)
+		}
+		ids = append(ids, row.CaptureID)
+	}
+	slices.Sort(ids)
+	slices.Sort(expected)
+	if !slices.Equal(ids, expected) {
+		t.Fatalf("capture ids = %v, want %v", ids, expected)
+	}
+}
+
+func TestMCPRechecksOnlyGrantedCaptureMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		grant string
+		rows  []string
+	}{
+		{"captures:server:read", []string{"server-sample"}},
+		{"captures:node:read", []string{"node-sample"}},
+		{"captures:manage", []string{"server-sample", "node-sample"}},
+	} {
+		t.Run(tc.grant, func(t *testing.T) {
+			ctx := t.Context()
+			rt, u, k, gs := inlineTestPlacement(t, tc.grant)
+			seedTokenCaptures(t, k, gs)
+			r, _, _, token := readOnlyCaller(t, rt, u.ID)
+			list := func() *httptest.ResponseRecorder {
+				return tokenProjection(ctx, r, token, "GET", "/servers/arena:captures")
+			}
+			rr := list()
+			if rr.Code != http.StatusOK {
+				t.Fatalf("read %d %s", rr.Code, rr.Body)
+			}
+			checkCaptureMetadata(t, rr.Body.String(), tc.rows...)
+			revoked := false
+			k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "networkcaptures", func(clienttesting.Action) (bool, runtime.Object, error) {
+				if _, err := rt.Store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='inline-manager' AND permission=?", tc.grant); err != nil {
+					t.Fatal(err)
+				}
+				revoked = true
+				return false, nil, nil
+			})
+			if rr := list(); !revoked || rr.Code != http.StatusForbidden || strings.Contains(rr.Body.String(), "-sample") {
+				t.Fatalf("revoked=%v status=%d %s", revoked, rr.Code, rr.Body)
+			}
+		})
 	}
 }
