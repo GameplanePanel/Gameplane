@@ -61,6 +61,10 @@ func TestManifestLimitAndConcurrentReplacement(t *testing.T) {
 	}
 	h := &handler{}
 	h.updateManifestInRoot(root, func(mods map[string]*ModMeta) {
+		if mods["a.jar"] == nil {
+			t.Fatal("lost the reviewed manifest before the swap")
+		}
+		delete(mods, "a.jar")
 		if err := root.Rename(manifestName, "original"); err != nil {
 			t.Fatal(err)
 		}
