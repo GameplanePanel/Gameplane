@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -96,6 +98,39 @@ type NetworkCapture struct {
 
 	Spec   NetworkCaptureSpec   `json:"spec,omitempty"`
 	Status NetworkCaptureStatus `json:"status,omitempty"`
+}
+
+// CaptureOwnedBy verifies all server identity evidence. A matching owner
+// cannot override a second reference to a different server or generation.
+func CaptureOwnedBy(nc *NetworkCapture, namespace, server string, uid types.UID) bool {
+	if nc == nil || nc.DeletionTimestamp != nil || uid == "" || namespace == "" || server == "" ||
+		nc.Namespace != namespace || nc.Spec.ServerRef.Name != server {
+		return false
+	}
+	matched := false
+	for _, ref := range nc.OwnerReferences {
+		if ref.Kind != "GameServer" {
+			continue
+		}
+		if matched || ref.APIVersion != "gameplane.local/v1alpha1" || ref.Name != server || ref.UID != uid {
+			return false
+		}
+		matched = true
+	}
+	return matched
+}
+
+// CaptureBackend returns the worker binding recorded by the controller.
+// Before the controller starts, only the allowed backend may be available.
+func CaptureBackend(nc *NetworkCapture) string {
+	switch {
+	case nc.Annotations[NodeCaptureNamespaceAnnotation] != "" || slices.Contains(nc.Finalizers, "gameplane.local/node-capture-cleanup"):
+		return "node"
+	case nc.Annotations["gameplane.local/capture-pod-uid"] != "":
+		return "server"
+	default:
+		return nc.Annotations[CaptureBackendAnnotation]
+	}
 }
 
 // CaptureConfiguration mirrors operator/api/v1alpha1.CaptureConfiguration
@@ -252,6 +287,9 @@ func (c *Client) CreateNetworkCapture(
 			if getErr != nil {
 				return fmt.Errorf("re-fetch after conflict: %w", getErr)
 			}
+			if fresh.GetUID() != created.GetUID() || fresh.GetDeletionTimestamp() != nil {
+				return errors.New("capture changed while initializing its status")
+			}
 			latest = fresh
 		}
 		// Never write Pending over a phase the reconciler has already
@@ -344,6 +382,16 @@ func (c *Client) ListNetworkCaptures(ctx context.Context, ns, serverName string)
 // cannot both write the annotation; the loser re-reads and returns the
 // winner's object.
 func (c *Client) StopNetworkCapture(ctx context.Context, ns, name string, expected ...types.UID) (*NetworkCapture, error) {
+	return c.stopCapture(ctx, ns, name, expected, nil)
+}
+
+// StopReviewedCapture keeps every retry on the live server and backend
+// the caller was allowed to stop, even while the operator updates status.
+func (c *Client) StopReviewedCapture(ctx context.Context, nc *NetworkCapture) (*NetworkCapture, error) {
+	return c.stopCapture(ctx, nc.Namespace, nc.Name, []types.UID{nc.UID}, nc)
+}
+
+func (c *Client) stopCapture(ctx context.Context, ns, name string, expected []types.UID, reviewed *NetworkCapture) (*NetworkCapture, error) {
 	res := c.Dynamic.Resource(GVRNetworkCapture).Namespace(ns)
 	var out *NetworkCapture
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -354,6 +402,17 @@ func (c *Client) StopNetworkCapture(ctx context.Context, ns, name string, expect
 		if len(expected) > 0 && u.GetUID() != expected[0] {
 			return apierrors.NewConflict(GVRNetworkCapture.GroupResource(), name, errors.New("capture identity changed"))
 		}
+		if reviewed != nil {
+			var live NetworkCapture
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &live); err != nil {
+				return err
+			}
+			if live.Name != name || live.Namespace != ns || live.DeletionTimestamp != nil ||
+				live.Spec.ServerRef != reviewed.Spec.ServerRef || !reflect.DeepEqual(live.OwnerReferences, reviewed.OwnerReferences) ||
+				CaptureBackend(&live) != CaptureBackend(reviewed) {
+				return errors.New("capture target changed before stop")
+			}
+		}
 		if _, ok := u.GetAnnotations()[CaptureStopRequestedAnnotation]; !ok {
 			metadata := map[string]any{
 				"annotations": map[string]any{
@@ -362,6 +421,9 @@ func (c *Client) StopNetworkCapture(ctx context.Context, ns, name string, expect
 			}
 			if rv := u.GetResourceVersion(); rv != "" {
 				metadata["resourceVersion"] = rv
+			}
+			if uid := u.GetUID(); uid != "" {
+				metadata["uid"] = string(uid)
 			}
 			patch := map[string]any{"metadata": metadata}
 			patchBytes, err := json.Marshal(patch)

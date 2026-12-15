@@ -133,12 +133,9 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 	auditPath := fmt.Sprintf("/servers/%s:capture-start", name)
-	cfg := h.cfg
-	if isRemoteCluster(req) {
-		cfg, ok = h.requireCaptureConfig(w, req, ns, name, auditPath)
-		if !ok {
-			return
-		}
+	cfg, ok := h.requireCaptureConfig(w, req, ns, name, auditPath)
+	if !ok {
+		return
 	}
 
 	var body captureStartReq
@@ -201,6 +198,15 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
+	backend := ""
+	if b, bound := access.ServerFrom(req.Context()); bound {
+		var allowed bool
+		backend, allowed = captureWorkloadBackend(req.Context(), k, b.Server.Object)
+		if !allowed || gs.DeletionTimestamp != nil || b.Server.Target.UID != string(gs.UID) || b.Server.Object.GetResourceVersion() != gs.ResourceVersion {
+			h.captureBackendDenied(w, req, name)
+			return
+		}
+	}
 	if !isCaptureEnabled(gs) {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "capture_not_enabled", http.StatusBadRequest) {
 			return
@@ -269,12 +275,12 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 	// isn't statically bounded to int32 range, so guard the narrowing
 	// conversion below explicitly rather than relying on the comparison above
 	// to have done it.
-	if ttl < 0 || ttl > math.MaxInt32 {
+	if ttl > 604800 {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "ttl_exceeded", http.StatusBadRequest) {
 			return
 		}
 		httperr.WriteCode(w, req, http.StatusBadRequest,
-			fmt.Errorf("ttlSecondsAfterFinished %d is out of range [0, %d]", ttl, int64(math.MaxInt32)))
+			fmt.Errorf("ttlSecondsAfterFinished %d is out of range [60, 604800]", ttl))
 		return
 	}
 
@@ -287,15 +293,6 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 	maxSize := resource.NewQuantity(body.MaxSizeBytes, resource.BinarySI)
 	ttl32 := int32(ttl)
 
-	backend := ""
-	if b, bound := access.ServerFrom(req.Context()); bound {
-		var allowed bool
-		backend, allowed = captureWorkloadBackend(req.Context(), k, b.Server.Object)
-		if !allowed || b.Server.Target.UID != string(gs.UID) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-	}
 	created, err := k.CreateNetworkCapture(req.Context(), ns, captureID, name, gs.UID, filterPtr, maxDuration, maxSize, &ttl32, backend)
 	if err != nil {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "create_failed", http.StatusInternalServerError) {
@@ -399,7 +396,7 @@ func (h *captureHandler) captureEnable(w http.ResponseWriter, req *http.Request)
 	}
 
 	if _, allowed := captureWorkloadBackend(req.Context(), k, u); !allowed {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		h.captureBackendDenied(w, req, name)
 		return
 	}
 	patched, err := h.patchCaptureEnabled(req.Context(), k, ns, name, true)
@@ -458,6 +455,10 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	if _, allowed := captureWorkloadBackend(req.Context(), k, u); !allowed {
+		h.captureBackendDenied(w, req, name)
+		return
+	}
 	if enabled, _, _ := unstructured.NestedBool(u.Object, "spec", "capture", "enabled"); !enabled {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "already_disabled", http.StatusConflict) {
 			return
@@ -466,10 +467,6 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	if _, allowed := captureWorkloadBackend(req.Context(), k, u); !allowed {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
 	// Request a stop of every capture still Pending/Running before
 	// clearing the capability, reusing kube.StopNetworkCapture
 	// (kube/capture.go). That only sets the stop-requested annotation; the
@@ -528,7 +525,7 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 // stopActiveCaptures requests an asynchronous stop for each verified UID.
 func stopActiveCaptures(ctx context.Context, k *kube.Client, captures []kube.NetworkCapture) error {
 	for _, c := range captures {
-		if _, err := k.StopNetworkCapture(ctx, c.Namespace, c.Name, c.UID); err != nil {
+		if _, err := k.StopReviewedCapture(ctx, &c); err != nil {
 			return fmt.Errorf("stop network capture %s: %w", c.Name, err)
 		}
 	}
@@ -677,7 +674,7 @@ func (h *captureHandler) captureStop(w http.ResponseWriter, req *http.Request) {
 	// then sets phase=Completed, so the response normally still reports
 	// Pending/Running. A repeat stop while the operator has not caught up
 	// yet is an idempotent no-op that returns 200 again.
-	stopped, err := k.StopNetworkCapture(req.Context(), ns, body.CaptureID, nc.UID)
+	stopped, err := k.StopReviewedCapture(req.Context(), nc)
 	if err != nil {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, target, "stop_failed", http.StatusInternalServerError) {
 			return
@@ -742,7 +739,7 @@ func (h *captureHandler) captureList(w http.ResponseWriter, req *http.Request) {
 	}
 	auditPath := fmt.Sprintf("/servers/%s:captures", name)
 
-	if _, err := k.GetGameServer(req.Context(), ns, name); err != nil {
+	if _, err := captureServer(req.Context(), k, ns, name); err != nil {
 		if apierrors.IsNotFound(err) {
 			if !h.auditWriteOrFail(w, req, http.MethodGet, auditPath, name, "server_not_found", http.StatusNotFound) {
 				return
@@ -841,14 +838,14 @@ func (h *captureHandler) captureGet(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	captureID := req.URL.Query().Get("id")
+	captureID := selectedCaptureID(req)
 
 	if captureID == "" {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("id is required"))
 		return
 	}
 
-	if _, err := k.GetGameServer(req.Context(), ns, name); err != nil {
+	if _, err := captureServer(req.Context(), k, ns, name); err != nil {
 		if apierrors.IsNotFound(err) {
 			httperr.WriteCode(w, req, http.StatusNotFound, errors.New("not found"))
 		} else {
@@ -909,7 +906,7 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 	if !ok {
 		return
 	}
-	captureID := req.URL.Query().Get("id")
+	captureID := selectedCaptureID(req)
 	auditPath := fmt.Sprintf("/servers/%s:capture", name)
 	target := fmt.Sprintf("%s:%s", name, captureID)
 
@@ -921,7 +918,7 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	gs, err := k.GetGameServer(req.Context(), ns, name)
+	gs, err := captureServer(req.Context(), k, ns, name)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			if !h.auditWriteOrFail(w, req, http.MethodDelete, auditPath, target, "server_not_found", http.StatusNotFound) {
@@ -989,7 +986,10 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 		if nc.Annotations[kube.NodeCaptureNamespaceAnnotation] == "" {
 			h.deleteSidecarCaptureFile(req.Context(), gs.Name, gs.Namespace, captureID)
 		}
-		deleteErr = k.DeleteNetworkCapture(req.Context(), ns, captureID, nc.UID)
+		deleteErr = deleteCaptureWithUID(req.Context(), k, nc)
+		if apierrors.IsNotFound(deleteErr) {
+			deleteErr = nil
+		}
 	}
 
 	if deleteErr != nil {
@@ -1032,7 +1032,7 @@ func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Reques
 	if !ok {
 		return
 	}
-	captureID := req.URL.Query().Get("id")
+	captureID := selectedCaptureID(req)
 	auditPath := fmt.Sprintf("/servers/%s:capture-file", name)
 	target := fmt.Sprintf("%s:%s", name, captureID)
 
@@ -1044,7 +1044,7 @@ func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
-	gs, err := k.GetGameServer(req.Context(), ns, name)
+	gs, err := captureServer(req.Context(), k, ns, name)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			if !h.auditWriteOrFail(w, req, http.MethodGet, auditPath, target, "server_not_found", http.StatusNotFound) {
@@ -1113,6 +1113,10 @@ func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
+	if !ws.StreamAuthorized(req.Context()) {
+		h.captureBackendDenied(w, req, target)
+		return
+	}
 	// FR-006: the audit write happens BEFORE any response byte (including
 	// WriteHeader) reaches the client — a failed audit write aborts the
 	// download outright rather than letting an unaudited file stream
@@ -1339,7 +1343,8 @@ func buildAgentHTTPClient(caBundle, clientCert, clientKey string) *http.Client {
 	}
 
 	return &http.Client{
-		Timeout: 0,
+		Timeout:       0,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
 			TLSClientConfig: tlsCfg,
 			// Without a dial timeout a dropped connection attempt hangs for
@@ -1385,7 +1390,10 @@ func (h *captureHandler) hasActiveCapture(ctx context.Context, k *kube.Client, g
 		return false, err
 	}
 	for _, c := range captures {
-		if c.Status.Phase == kube.CapturePhasePending || c.Status.Phase == kube.CapturePhaseRunning {
+		if b, bound := access.ServerFrom(ctx); bound && !(rbac.CaptureDuty{Node: true, Server: true}).Allows(b.Server.Target, &c) {
+			continue
+		}
+		if c.Status.Phase == "" || c.Status.Phase == kube.CapturePhasePending || c.Status.Phase == kube.CapturePhaseRunning {
 			return true, nil
 		}
 	}
@@ -1401,7 +1409,7 @@ func (h *captureHandler) resolveCapture(ctx context.Context, k *kube.Client, ns,
 	if err != nil {
 		return nil, err
 	}
-	if nc == nil || nc.Spec.ServerRef.Name != name || !permittedCapture(ctx, nc) {
+	if nc == nil || nc.Name != captureID || nc.Namespace != ns || nc.Spec.ServerRef.Name != name || !permittedCapture(ctx, nc) {
 		return nil, errCaptureNotFound
 	}
 	return nc, nil

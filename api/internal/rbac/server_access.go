@@ -187,6 +187,9 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				return
 			}
 			binding := access.Binding{Server: server, Snapshot: snap, Revalidate: func(check context.Context, id int64) bool {
+				if id != snap.UserID {
+					return false
+				}
 				live, err := rt.Resolve(check, cl, ns, name)
 				if err != nil || live.Target.UID != server.Target.UID || live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
 					return false
@@ -204,7 +207,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 					return
 				}
 				if r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+":capture-file" {
-					pinned, ok := bindCaptureDownload(ctx, binding, rt, duty, r.URL.Query().Get("id"))
+					pinned, ok := bindCaptureDownload(ctx, binding, rt, &duty, r.URL.Query()["id"])
 					if !ok {
 						if recordDenial("not_found", http.StatusNotFound) {
 							writeHidden(w, r, name)

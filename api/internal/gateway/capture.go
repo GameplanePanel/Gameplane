@@ -9,10 +9,11 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 func (h *handler) serveCapture(w http.ResponseWriter, req *http.Request, target gatewayprotocol.CaptureTarget) {
-	if req.URL.RawPath != "" || req.URL.RawQuery != "" || target.Cluster != h.cfg.Cluster || !h.namespaceAllowed(target.Namespace) || (req.Method != http.MethodGet && req.Method != http.MethodDelete) || req.Header.Get("Upgrade") != "" {
+	if req.URL.RawPath != "" || req.URL.RawQuery != "" || target.Cluster != h.cfg.Cluster || !h.namespaceAllowed(target.Namespace) || (req.Method != http.MethodGet && req.Method != http.MethodDelete) || !validUpgrade(req.Header, false) {
 		http.NotFound(w, req)
 		return
 	}
@@ -73,6 +74,9 @@ func (h *handler) serveCapture(w http.ResponseWriter, req *http.Request, target 
 			pr.Out.Header = clean
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if resp.StatusCode == http.StatusSwitchingProtocols {
+				return errors.New("unexpected capture upgrade")
+			}
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
 				return errors.New("capture redirects are not supported")
 			}
@@ -93,15 +97,8 @@ func (h *handler) serveCapture(w http.ResponseWriter, req *http.Request, target 
 }
 
 func captureMatches(nc *kube.NetworkCapture, target gatewayprotocol.CaptureTarget) bool {
-	if nc == nil || string(nc.UID) != target.CaptureUID || nc.DeletionTimestamp != nil || nc.Spec.ServerRef.Name != target.Name {
-		return false
-	}
-	for _, owner := range nc.OwnerReferences {
-		if owner.APIVersion == "gameplane.local/v1alpha1" && owner.Kind == "GameServer" && owner.Name == target.Name && string(owner.UID) == target.UID {
-			return true
-		}
-	}
-	return false
+	return kube.CaptureOwnedBy(nc, target.Namespace, target.Name, types.UID(target.UID)) &&
+		nc.Name == target.Capture && string(nc.UID) == target.CaptureUID
 }
 
 func (h *handler) captureExpired(nc *kube.NetworkCapture) bool {

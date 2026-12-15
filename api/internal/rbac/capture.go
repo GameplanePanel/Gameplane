@@ -3,18 +3,22 @@ package rbac
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // CaptureDuty carries the backends allowed by the current operation and target.
-type CaptureDuty struct{ Server, Node bool }
+type CaptureDuty struct {
+	Server, Node bool
+	// The handler performs a second read. Downloads cannot follow a
+	// replacement between the initial permission check and that read.
+	captureUID types.UID
+}
 type captureKey struct{}
 
 // CaptureOperation resolves backend-specific authority including its metadata view.
@@ -74,19 +78,10 @@ func CaptureFrom(ctx context.Context) (CaptureDuty, bool) {
 
 // Allows checks the capture's persisted backend and its trusted server owner.
 func (d CaptureDuty) Allows(t access.Target, nc *kube.NetworkCapture) bool {
-	if nc == nil || nc.DeletionTimestamp != nil || t.UID == "" || nc.Spec.ServerRef.Name != t.Name || nc.Namespace != t.Namespace ||
-		!slices.ContainsFunc(nc.OwnerReferences, func(r metav1.OwnerReference) bool {
-			return string(r.UID) == t.UID && r.Kind == "GameServer" && r.Name == t.Name && r.APIVersion == "gameplane.local/v1alpha1"
-		}) {
+	if !kube.CaptureOwnedBy(nc, t.Namespace, t.Name, types.UID(t.UID)) || d.captureUID != "" && d.captureUID != nc.UID {
 		return false
 	}
-	switch {
-	case nc.Annotations[kube.NodeCaptureNamespaceAnnotation] != "" || slices.Contains(nc.Finalizers, "gameplane.local/node-capture-cleanup"):
-		return d.Node
-	case nc.Annotations["gameplane.local/capture-pod-uid"] != "":
-		return d.Server
-	}
-	switch nc.Annotations[kube.CaptureBackendAnnotation] {
+	switch kube.CaptureBackend(nc) {
 	case "node":
 		return d.Node
 	case "server":
@@ -96,16 +91,18 @@ func (d CaptureDuty) Allows(t access.Target, nc *kube.NetworkCapture) bool {
 	}
 }
 
-func bindCaptureDownload(ctx context.Context, b access.Binding, rt *access.Runtime, d CaptureDuty, id string) (access.Binding, bool) {
+func bindCaptureDownload(ctx context.Context, b access.Binding, rt *access.Runtime, d *CaptureDuty, ids []string) (access.Binding, bool) {
 	t := b.Server.Target
 	k, ok := rt.Registry.Get(t.Cluster)
-	if !ok || id == "" {
+	if !ok || len(ids) != 1 || ids[0] == "" || b.Revalidate == nil {
 		return b, false
 	}
+	id := ids[0]
 	nc, err := k.GetNetworkCapture(ctx, t.Namespace, id)
-	if err != nil || !d.Allows(t, nc) || nc.UID == "" {
+	if err != nil || nc == nil || nc.Name != id || nc.UID == "" || !d.Allows(t, nc) {
 		return b, false
 	}
+	d.captureUID = nc.UID
 	revalidate := b.Revalidate
 	b.Revalidate = func(check context.Context, person int64) bool {
 		if !revalidate(check, person) {
@@ -116,7 +113,7 @@ func bindCaptureDownload(ctx context.Context, b access.Binding, rt *access.Runti
 			return false
 		}
 		live, err := k.GetNetworkCapture(check, t.Namespace, id)
-		return err == nil && live.UID == nc.UID && live.Status.Phase == kube.CapturePhaseCompleted && d.Allows(t, live)
+		return err == nil && live != nil && live.Name == id && live.Status.Phase == kube.CapturePhaseCompleted && d.Allows(t, live)
 	}
 	return b, true
 }

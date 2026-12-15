@@ -2,14 +2,41 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+func selectedCaptureID(req *http.Request) string {
+	ids := req.URL.Query()["id"]
+	if len(ids) != 1 {
+		return ""
+	}
+	return ids[0]
+}
+
+func captureServer(ctx context.Context, k *kube.Client, ns, name string) (*kube.GameServer, error) {
+	gs, err := k.GetGameServer(ctx, ns, name)
+	if err != nil {
+		return nil, err
+	}
+	if b, ok := access.ServerFrom(ctx); ok && (gs.DeletionTimestamp != nil || b.Server.Target.UID == "" ||
+		gs.Namespace != b.Server.Target.Namespace || gs.Name != b.Server.Target.Name || string(gs.UID) != b.Server.Target.UID) {
+		return nil, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
+	}
+	return gs, nil
+}
+
+func (h *captureHandler) captureBackendDenied(w http.ResponseWriter, req *http.Request, target string) {
+	if h.auditWriteOrFail(w, req, req.Method, req.URL.Path, target, "capture_backend_forbidden", http.StatusForbidden) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+	}
+}
 
 func permittedCapture(ctx context.Context, nc *kube.NetworkCapture) bool {
 	d, checked := rbac.CaptureFrom(ctx)
@@ -56,7 +83,7 @@ func captureWorkloadBackend(ctx context.Context, k *kube.Client, obj *unstructur
 		return "", true
 	}
 	b, ok := access.ServerFrom(ctx)
-	if !ok || string(obj.GetUID()) != b.Server.Target.UID {
+	if !ok || obj.GetDeletionTimestamp() != nil || string(obj.GetUID()) != b.Server.Target.UID || obj.GetResourceVersion() != b.Server.Object.GetResourceVersion() {
 		return "", false
 	}
 	if d.Node && d.Server {
@@ -69,7 +96,10 @@ func captureWorkloadBackend(ctx context.Context, k *kube.Client, obj *unstructur
 func currentCaptureBackend(ctx context.Context, k *kube.Client, obj *unstructured.Unstructured) string {
 	node, _, _ := unstructured.NestedBool(obj.Object, "spec", "capture", "nodeDiagnostic")
 	if !node {
-		pod, err := k.Typed.CoreV1().Pods(obj.GetNamespace()).Get(ctx, obj.GetName()+"-0", metav1.GetOptions{})
+		if k == nil || k.Typed == nil {
+			return ""
+		}
+		pod, err := k.ServerPod(ctx, obj.GetNamespace(), obj.GetName(), obj.GetUID())
 		if err != nil {
 			return ""
 		}
@@ -82,11 +112,12 @@ func currentCaptureBackend(ctx context.Context, k *kube.Client, obj *unstructure
 }
 
 type captureControls struct {
-	Read    bool  `json:"read"`
-	Enabled *bool `json:"enabled,omitempty"`
-	Enable  bool  `json:"enable"`
-	Disable bool  `json:"disable"`
-	Start   bool  `json:"start"`
+	EditRetention bool  `json:"editRetention"`
+	Read          bool  `json:"read"`
+	Enabled       *bool `json:"enabled,omitempty"`
+	Enable        bool  `json:"enable"`
+	Disable       bool  `json:"disable"`
+	Start         bool  `json:"start"`
 }
 
 func workloadCaptureControls(ctx context.Context, k *kube.Client, u *auth.User, b access.Binding) captureControls {
@@ -97,6 +128,7 @@ func workloadCaptureControls(ctx context.Context, k *kube.Client, u *auth.User, 
 	if !c.Read {
 		return c
 	}
+	c.EditRetention = canSetCaptureRetention(ctx, k, u, b)
 	var mode string
 	resolved := false
 	allows := func(d rbac.CaptureDuty) bool {

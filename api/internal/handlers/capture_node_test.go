@@ -177,6 +177,9 @@ func TestNodeExceptionLocalAdministratorCannotEscalateRemoteCaptureGrant(t *test
 
 func TestNodeExceptionCannotBeGrantedByGenericEditOrClone(t *testing.T) {
 	src := newServerObj("gameplane-games", "alpha")
+	if err := unstructured.SetNestedMap(src.Object, map[string]any{"enabled": true, "retentionSeconds": int64(1800)}, "spec", "capture"); err != nil {
+		t.Fatal(err)
+	}
 	if err := unstructured.SetNestedField(src.Object, true, "spec", "capture", "nodeDiagnostic"); err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +198,12 @@ func TestNodeExceptionCannotBeGrantedByGenericEditOrClone(t *testing.T) {
 	}
 	if enabled, _, _ := unstructured.NestedBool(clone.Object, "spec", "capture", "nodeDiagnostic"); enabled {
 		t.Fatal("clone inherited node exception")
+	}
+	if enabled, _, _ := unstructured.NestedBool(clone.Object, "spec", "capture", "enabled"); enabled {
+		t.Fatal("clone inherited capture opt-in")
+	}
+	if ttl, _, _ := unstructured.NestedInt64(clone.Object, "spec", "capture", "retentionSeconds"); ttl != 1800 {
+		t.Fatalf("allowed retention lost: %d", ttl)
 	}
 }
 

@@ -18,11 +18,93 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 )
+
+func TestBoundDownloadRechecksActorAndCaptureIdentity(t *testing.T) {
+	const ns = scope.DefaultNamespace
+	ctx := t.Context()
+	store := newTestStore(t)
+	reg := bindingTestRegistry()
+	k, _ := reg.Get(scope.DefaultCluster)
+	server := fleetObject("GameServer", ns, "alpha", "server-uid")
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, server, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	backup := newBackupFixture("archive", "Succeeded", "")
+	backup.SetAnnotations(map[string]string{access.RecoveryServerUID: "server-uid"})
+	if _, err := k.Dynamic.Resource(kube.GVRs["backups"]).Namespace(ns).Create(ctx, backup, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	captures := k.Dynamic.Resource(kube.GVRNetworkCapture).Namespace(ns)
+	nc := newCompletedNetworkCapture(t, "capture", "alpha", time.Minute, 3600)
+	nc.SetUID("first")
+	nc.SetAnnotations(map[string]string{kube.CaptureBackendAnnotation: "server"})
+	nc.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: server.GetAPIVersion(), Kind: "GameServer", Name: server.GetName(), UID: server.GetUID()}})
+	if _, err := captures.Create(ctx, nc, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	user := bindingTestAdmin(t, store)
+	other := seedUser(t, store, "other-admin", "admin", "other-admin-password")
+	pgBind(t, store, other, "admin")
+	sessions := auth.NewSessionStore(store)
+	cookie, _, err := sessions.Create(ctx, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		valid := rbac.StreamGrantValidator(reg)
+		if !auth.RevalidateStreamSession(ctx) || !valid(ctx, user) || valid(ctx, other) {
+			t.Fatal("download was not pinned to the authenticated user")
+		}
+		if strings.HasSuffix(r.URL.Path, ":capture-file") {
+			if err := captures.Delete(ctx, nc.GetName(), metav1.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if valid(ctx, user) {
+				t.Fatal("deleted capture remained authorized")
+			}
+			nc.SetUID("replacement")
+			if _, err := captures.Create(ctx, nc, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			replacement, err := k.GetNetworkCapture(ctx, ns, nc.GetName())
+			if err != nil || replacement == nil || replacement.UID != "replacement" {
+				t.Fatalf("missing replacement capture: %+v %v", replacement, err)
+			}
+			if valid(ctx, user) || permittedCapture(ctx, replacement) {
+				t.Fatal("replacement capture authorized at handoff or revalidation")
+			}
+			// A new credential check also rejects a changed fleet permission.
+			pgBind(t, store, user, "viewer")
+			if auth.RevalidateStreamSession(ctx) {
+				t.Fatal("revoked download authority remained active")
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	stream := sessions.RevalidateStreams(func(*http.Request) bool { return true }, time.Minute, rbac.StreamGrantValidator(reg))
+	rbacHandler := rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, nil)
+	handler := sessions.Authenticate(rbacHandler(stream(check)))
+	call := func(path string, want int) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s returned %d %s, want %d", path, rec.Code, rec.Body, want)
+		}
+	}
+	call("/backups/archive:download", http.StatusNoContent)
+	call("/servers/alpha:capture-file?id=capture&id=other", http.StatusNotFound)
+	call("/servers/alpha:capture-file?id=capture", http.StatusNoContent)
+}
 
 // Exercise a real panel session, migration, SQL decisions, middleware, chi
 // handlers and Kubernetes mutations in one fixture covering Alex's namespace.
@@ -129,7 +211,15 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec("INSERT INTO role_permissions(role_name, permission) VALUES ('assigned-only','captures:server:read')")
-	if _, err := k.Typed.CoreV1().Pods(ns).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "staging-0", Namespace: ns}}, metav1.CreateOptions{}); err != nil {
+	controller := true
+	set := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "staging", Namespace: ns, UID: "uid-staging-set",
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "staging", UID: "uid-staging", Controller: &controller}}}}
+	if _, err := k.Typed.AppsV1().StatefulSets(ns).Create(ctx, set, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "staging-0", Namespace: ns, UID: "uid-staging-pod",
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: set.Name, UID: set.UID, Controller: &controller}}}}
+	if _, err := k.Typed.CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range []struct{ name, backend, owner string }{
