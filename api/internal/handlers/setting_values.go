@@ -94,7 +94,7 @@ func networkDestination(s string, frp bool) bool {
 		// Mirror frpLiteralServerCIDR, including IPv4-mapped IPv6. A
 		// private relay on the LAN is a supported target.
 		ip := addr.Unmap()
-		return !frp || !(ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast())
+		return !frp || !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() && !ip.IsMulticast()
 	}
 	return dnsName(strings.ToLower(strings.TrimSuffix(s, ".")))
 }
