@@ -1,7 +1,8 @@
 import { http, HttpResponse } from "msw";
 import type { FleetIssue, FleetItem, FleetResult } from "@/lib/fleet";
-import type { User } from "@/types";
-import { makeBackup, makeClusterStats, makeClusterView, makeRestore, makeSchedule, makeServer, makeTemplate } from "./factories";
+import type { GameServer, User } from "@/types";
+import { makeBackup, makeClusterStats, makeClusterView, makeDestination, makeRestore, makeSchedule, makeServer, makeTemplate } from "./factories";
+import { fixtureActions } from "./serverActions";
 
 type Resource = { metadata: { name: string; namespace?: string; uid?: string; annotations?: Record<string, string> } };
 
@@ -13,6 +14,21 @@ async function fixture(request: Request, path: string) {
 }
 
 export const fleetHandlers = [
+  http.get("/servers/:name/template", async ({ params, request }) => {
+    const response = await fixture(request, `/servers/${encodeURIComponent(String(params.name))}${new URL(request.url).search}`);
+    if (!response.ok) return new HttpResponse(null, { status: response.status });
+    const resource = await response.json() as GameServer;
+    return fixture(request, "/templates/" + encodeURIComponent(resource.spec.templateRef.name));
+  }),
+  http.get("/servers/:name/access/recovery-options", () => HttpResponse.json([makeDestination().name])),
+  http.post("/servers/:name/access/preview", async ({ params, request }) => {
+    const { expectedUid, requests } = await request.json() as { expectedUid: string; requests: { action: string }[] };
+    const response = await fixture(request, `/servers/${encodeURIComponent(String(params.name))}/access${new URL(request.url).search}`);
+    if (!response.ok) return new HttpResponse(null, { status: response.status });
+    const { target, availableActions } = await response.json() as { target: { uid: string }; availableActions?: string[] };
+    if (!expectedUid || expectedUid !== target.uid) return new HttpResponse(null, { status: 409 });
+    return HttpResponse.json(requests.map(({ action }) => ({ status: availableActions?.includes(action) ? "permitted" : "denied" })));
+  }),
   http.get("/servers/:name/capabilities", async ({ params, request }) => {
     const url = new URL(request.url);
     const cluster = url.searchParams.get("cluster") || "local";
@@ -41,9 +57,11 @@ export const fleetHandlers = [
     const permissions = [...(user.permissions?.["*"] ?? []), ...(user.permissions?.[namespace] ?? [])];
     const has = (perm: string) => permissions.includes("*") || permissions.includes(perm);
     const isOwner = resource.metadata.annotations?.["gameplane.local/owner-id"] === String(user.id);
-    const isCollaborator = (resource.metadata.annotations?.["gameplane.local/collaborators"] ?? "").split(",").includes(String(user.id));
+    const availableActions = fixtureActions(has, isOwner);
     return HttpResponse.json({ target: { cluster, namespace, name: String(params.name), uid: resource.metadata.uid }, permissions,
-      canViewMembers: isOwner || has("*") || has("members.view"), canWrite: has("servers:write"), canControl: isOwner || isCollaborator || has("servers:write"), canConsole: isOwner || isCollaborator || has("servers:console"), canDelete: isOwner || has("*"), isOwner, isCollaborator });
+      availableActions, fullSettings: has("servers:read") && has("servers:write"), canViewMembers: availableActions.includes("members.view"),
+      canWrite: has("servers:write"), canControl: availableActions.some(id => id.startsWith("power.")),
+      canConsole: availableActions.includes("console.send"), canDelete: isOwner || has("*"), isOwner, isCollaborator: false });
   }),
   http.get("/fleet/:kind", async ({ params, request, cookies }) => {
     const kind = String(params.kind);
@@ -110,7 +128,7 @@ export const fleetHandlers = [
       const key = `${cluster}/${ns}/${target.name}`;
       if (items.has(key)) return;
       items.set(key, { target, resource, permissions: perms,
-        ...(kind === "servers" ? { access: { canWrite: has(perms, "servers:write"), canControl: owner || has(perms, "servers:write"), canConsole: owner || has(perms, "servers:console"), canDelete: owner || has(perms, "servers:write"), isOwner: owner, isCollaborator: false } } : {}),
+        ...(kind === "servers" ? { access: { canWrite: has(perms, "servers:write"), canControl: owner || has(perms, "servers:write"), canConsole: owner || has(perms, "servers:console"), canDelete: owner || has(perms, "*"), canViewMembers: owner || has(perms, "*"), isOwner: owner, isCollaborator: false } } : {}),
       });
     };
     for (const namespace of namespaces) {

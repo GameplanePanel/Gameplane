@@ -198,7 +198,7 @@ export const handlers = [
     if (isColonAction(params)) return;
     const cluster = new URL(request.url).searchParams.get("cluster") || "local";
     const namespace = new URL(request.url).searchParams.get("namespace") || "gameplane-games";
-    return HttpResponse.json(makeServer({ metadata: { name: String(params.name), namespace,
+    return HttpResponse.json(makeServer({ metadata: { name: String(params.name), namespace, uid: [cluster, namespace, params.name].join("/"),
       ...(cookies.e2e_multicluster === "1" ? { uid: `${cluster}-servers-uid` } : {}),
     } }));
   }),
@@ -241,7 +241,7 @@ export const handlers = [
   }),
   http.post(/\/servers\/[^/]+:wipe-data$/, () => new HttpResponse(null, { status: 202 })),
   http.post(/\/servers\/[^/]+:transfer$/, () => new HttpResponse(null, { status: 204 })),
-  http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 204 })),
+  http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 410 })),
 
   // Tunnel credentials: GET returns configured status, PUT sets credentials, DELETE removes.
   http.get(/\/servers\/[^/]+:tunnel-credentials$/, () =>
@@ -856,7 +856,10 @@ export function buildSsoOnlyHandlers() {
 const wsOrigin = typeof window !== "undefined" ? window.location.origin.replace(/^http/, "ws") : "ws://localhost:5173";
 
 export function buildScreenshotHandlers() {
-  const data = getScreenshotData();
+  const screenshot = getScreenshotData();
+  const data = { ...screenshot, servers: screenshot.servers.map(server => ({
+    ...server, metadata: { ...server.metadata, uid: server.metadata.uid ?? ["local", server.metadata.namespace, server.metadata.name].join("/") },
+  })) };
   const survivalUID = data.servers.find(server => server.metadata.name === "mc-survival")?.metadata.uid;
   const survivalRoles = [
     {id:"power-user", name:"Power User", grants:[{action:"server.view"}, {action:"power.restart"}]},
@@ -876,6 +879,12 @@ export function buildScreenshotHandlers() {
     },
   });
   return [
+    http.get("/servers/mc-survival/template", ({ cookies }) => {
+      if (cookies.e2e_server_variant === "jvm-adopting" || cookies.e2e_server_variant === "jvm-adopted") {
+        return HttpResponse.json(screenshotJvmTemplate);
+      }
+    }),
+
     ...fleetHandlers,
     http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true })),
     http.get("/servers/mc-survival/access/members/options", () => HttpResponse.json({
@@ -997,12 +1006,6 @@ export function buildScreenshotHandlers() {
       return HttpResponse.json(template ?? makeTemplate({ metadata: { name } }));
     }),
 
-    http.get("/servers/mc-survival/template", ({ cookies }) => {
-      if (cookies.e2e_server_variant === "jvm-adopting" || cookies.e2e_server_variant === "jvm-adopted") {
-        return HttpResponse.json(screenshotJvmTemplate);
-      }
-    }),
-
     // Servers: all 5 screenshot servers
     http.get("/servers", () =>
       HttpResponse.json({
@@ -1014,7 +1017,7 @@ export function buildScreenshotHandlers() {
       const name = String(params.name);
       const server = data.servers.find((s) => s.metadata.name === name);
       if (!server) {
-        return HttpResponse.json(makeServer({ metadata: { name, ...(name === "test-server-no-shares" ? { annotations: { "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" } } : {}) } }));
+        return HttpResponse.json(makeServer({ metadata: { name, uid: "local/gameplane-games/" + name, ...(name === "test-server-no-shares" ? { annotations: { "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" } } : {}) } }));
       }
       if (name === "mc-survival" && cookies.e2e_server_variant) {
         const variant = cookies.e2e_server_variant;
@@ -1194,7 +1197,7 @@ export function buildScreenshotHandlers() {
     }),
     http.post(/\/servers\/[^/]+:wipe-data$/, () => new HttpResponse(null, { status: 202 })),
     http.post(/\/servers\/[^/]+:transfer$/, () => new HttpResponse(null, { status: 204 })),
-    http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 204 })),
+    http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 410 })),
 
     // Tunnel credentials
     http.get(/\/servers\/[^/]+:tunnel-credentials$/, () =>

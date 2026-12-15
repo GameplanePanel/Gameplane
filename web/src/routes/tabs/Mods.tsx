@@ -25,7 +25,7 @@ import { ModsByIdTab } from "./ModIDs";
 // one.
 export function ModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate; gs?: GameServer; ns?: string }) {
   const access = useResourceAccess();
-  if (!hasServerAction(access, "content.view", true)) {
+  if (!hasServerAction(access, "content.view")) {
     const registry = tmpl?.spec.capabilities?.mods?.registry?.providers?.some(p => !p.modpacksOnly);
     if (!registry || !hasServerAction(access, "content.browse")) return null;
     return <BrowseForm name={name} ns={ns} pending={false} />;
@@ -75,8 +75,11 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
   const { data, isFetching, isError, error: listError, refetch } = useQuery({
     queryKey: resourceKey(resourceTarget, "mods", name, ns),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.mods(name, ns),
+    refetchInterval: 10_000,
+    retry: false,
   });
   const mods = !isError ? data : undefined;
+  if (isError && banner) setBanner(null);
   const canRemove = can("remove") && !!mods;
   if (confirmRemove && (!canRemove || !mods?.includes(confirmRemove))) setConfirmRemove(null);
   if (browsing && (!canOpen || isError)) setBrowsing(false);
@@ -250,7 +253,7 @@ function FileModsTab({ name, tmpl, gs, ns }: { name: string; tmpl?: GameTemplate
           <Button variant="ghost" size="sm" onPress={() => void refetch()} isDisabled={isFetching} aria-label={intl.formatMessage({ id: "web.routes.tabs.mods.refresh", defaultMessage: "Refresh", description: "Mods tab: icon-only button that reloads the mod list and checks for updates; read by screen readers; keep it short" })}>
             <RotateCw className={cn("h-3 w-3", isFetching && "animate-spin")} />
           </Button>
-          {canBrowse && (
+          {canBrowse && !isError && (
             <Button
               variant="outline"
               size="sm"

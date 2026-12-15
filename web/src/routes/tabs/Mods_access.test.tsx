@@ -59,11 +59,31 @@ describe("Mod permissions and revision checks", () => {
     expect(screen.queryByRole("button", { name: /install|save changes|remove|^add$/i })).toBeNull();
   });
 
-  it("does not unlock either kind of edit from legacy write and control flags", async () => {
-    server.use(http.get(list, () => selection("existing", '"v1"')));
-    renderWithQuery(tab());
+  it.each([true, false])("withdraws installed data when the action projection disappears (ID list %s)", async (ids) => {
+    server.use(
+      http.get(list, () => selection("existing", '"v1"')),
+      http.get("/servers/example/mods", () => HttpResponse.json([{ name: "existing", size: 1 }])),
+    );
+    const { client, rerender } = renderWithQuery(tab(edit, ids));
     expect(await screen.findByText("existing")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /save changes|remove|^add$/i })).toBeNull();
+    rerender(<QueryClientProvider client={client}>{tab(undefined, ids)}</QueryClientProvider>);
+    expect(screen.queryByText("existing")).toBeNull();
+    expect(screen.queryByRole("button", { name: /save changes|remove|^add$|install/i })).toBeNull();
+  });
+
+  it("removes installed file names from both the list and an open dialog on a denied refresh", async () => {
+    let denied = false;
+    server.use(http.get("/servers/example/mods", () => denied
+      ? new HttpResponse(null, { status: 403 }) : HttpResponse.json([{ name: "restricted.jar", size: 1 }])));
+    const { client } = renderWithQuery(tab(edit, false));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove restricted.jar" }));
+    await screen.findByRole("dialog");
+    denied = true;
+    await act(async () => { await client.refetchQueries({ queryKey: resourceKey(target, "mods") }); });
+    await screen.findByText("Couldn’t load mods");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText(/restricted\.jar/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /remove|check updates|install/i })).toBeNull();
   });
 
   it.each([undefined, "*", 'W/"weak"'])("requires a strong revision before editing an ID list (%s)", async (tag) => {

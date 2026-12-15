@@ -17,7 +17,6 @@ import { useServerActionDecisions } from "@/lib/useServerActionDecisions";
 import { useServerCapabilities } from "@/lib/useServerCapabilities";
 import { fileRequest } from "./tabs/fileActionPreview";
 import { resolveConsoleMode, serverHasMods, serverHasModpacks } from "@/lib/capabilities";
-import { getServerTemplate } from "@/lib/serverTemplate";
 import { can as hasPanelPermission, useMe } from "@/lib/auth";
 import { PhaseChip } from "@/components/ui/PhaseChip";
 import { GameIcon } from "@/components/ui/GameIcon";
@@ -113,12 +112,18 @@ function ResolveServerDetail({ target, file, openMembers, openEvents, expectedUi
   if (server.error || access.error) return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_could_not_be_loaded_at_its", defaultMessage: "This server could not be loaded at its recorded cluster. Check your access and the site's connection.", description: "Server detail: error card shown when the server or the user's access to it cannot be loaded at its recorded cluster; a retry button is on the card" })} onRetry={retry} /></div>;
   if (!server.data || !access.data) return <div className="p-6"><LoadingCard message={intl.formatMessage({ id: "web.routes.server_detail.loading_server", defaultMessage: "Loading server…", description: "Server detail: loading text shown while the server and the user's access to it are being fetched" })} /></div>;
   const authorized = access.data.target;
-  if (authorized.cluster !== resolved.cluster || authorized.namespace !== resolved.namespace || authorized.name !== resolved.name || (resolved.uid && authorized.uid !== resolved.uid)) {
+  if (!resolved.uid || !resolved.namespace || server.data.metadata.name !== target.name || (target.namespace && target.namespace !== resolved.namespace) ||
+      authorized?.cluster !== resolved.cluster || authorized.namespace !== resolved.namespace || authorized.name !== resolved.name || authorized.uid !== resolved.uid) {
     return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_changed_while_it_was_being", defaultMessage: "This server changed while it was being loaded. Reload its current identity before continuing.", description: "Server detail: error card shown when the server's identity no longer matches the one the link was for; asks the user to reload its current identity" })} onRetry={retry} /></div>;
   }
   if(expectedUid && expectedUid!==resolved.uid) return <ErrorCard message={intl.formatMessage({id:"web.access.uid_changed",defaultMessage:"This server identity has changed. Refresh the assignment before continuing.",description:"A saved server access link references a different UID"})}/>;
+  // Missing actions must not select a child component’s legacy permission
+  // fallback. Preserve only separately verified membership and owner flags.
+  const verified = Array.isArray(access.data.availableActions) ? access.data : {
+    ...access.data, availableActions: access.data.canViewMembers ? ["members.view"] : [],
+  };
   return (
-    <ResourceTargetProvider target={resolved} access={access.data}>
+    <ResourceTargetProvider target={resolved} access={verified}>
       <ServerDetailView key={JSON.stringify(resourceKey(resolved))} lookupTarget={target} file={file} openMembers={openMembers} openEvents={openEvents} />
     </ResourceTargetProvider>
   );
@@ -149,7 +154,8 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
     if (next === "files" && file === undefined) navigateFile("/");
     else if (next !== "files" && file !== undefined) navigateFile();
   }
-  const { data: me } = useMe();
+  const identity = useMe();
+  const me = identity.isError ? undefined : identity.data;
 
   const { data: gs } = useQuery({
     queryKey: resourceKey(lookupTarget, "server"),
@@ -160,16 +166,14 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
   const templateName = gs?.spec.templateRef.name;
   const template = useQuery({
     queryKey: resourceKey(target, "template", templateName, access?.availableActions, gs?.status?.templateRevision?.effective),
-    queryFn: ({ signal }) => access?.availableActions !== undefined
-      ? client.withSignal(signal).Servers.effectiveTemplate(name, ns)
-      : getServerTemplate(client.withSignal(signal), name, ns, templateName as string),
+    queryFn: ({ signal }) => client.withSignal(signal).Servers.effectiveTemplate(name, ns),
     enabled: !!templateName,
-    refetchInterval: requestedTab === "overview" && access?.availableActions !== undefined ? 10_000 : false,
+    refetchInterval: requestedTab === "overview" ? 10_000 : false,
     retry: false,
   });
   const tmpl = template.isError ? undefined : template.data;
 
-  const catalogVisible = access?.availableActions === undefined || resourceCan(access.permissions ?? [], "templates:read");
+  const catalogVisible = hasPanelPermission(me, "templates:read", "*", clusterId);
   const { gameCodes } = useGameCodes(clusterId, catalogVisible);
   const directFile = file && !file.endsWith("/") && hasServerAction(access, "files.read", false) ? file : undefined;
   const directFileAccess = useServerActionDecisions(target, directFile ? { read: fileRequest("read", directFile, "file") } : {});
@@ -220,9 +224,9 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
   const version = gs?.status?.agent?.gameVersion;
   const uptime = formatUptime(gs?.status?.startedAt, intl);
 
-  const can = (action: string, fallback = true) => hasServerAction(access, action, fallback);
-  const consoleAvailable = (can("console.send", !!access?.canConsole) && (!tmpl || resolveConsoleMode(tmpl) !== "none")) ||
-    can("logs.live", false) || can("logs.history", false);
+  const can = (action: string) => hasServerAction(access, action);
+  const consoleAvailable = (can("console.send") && (!tmpl || resolveConsoleMode(tmpl) !== "none")) ||
+    can("logs.live") || can("logs.history");
   // Mods only appears when this server actually has a mod directory — the
   // template declares the capability AND (for the per-loader model) the
   // active version's loader maps to one. Hidden for e.g. vanilla servers.
@@ -247,16 +251,16 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
       return modsAvailable && (can("content.view") || (can("content.browse") && registry));
     }
     if (t.key === "modpacks") {
-      if (can("content.view") && can("content.packRemove", false)) return true;
+      if (can("content.view") && can("content.packRemove")) return true;
       const activeSupported = tmpl?.spec.capabilities?.mods?.registry?.providers?.some(
         p => p.modpacks?.mode === "env" || p.modpacks?.refEnv,
       );
       return modpacksAvailable && (can("content.browse") || (can("content.view") && activeSupported));
     }
     if (t.key === "capture") return captureTabVisible;
-    if (t.key === "access") return can("members.view", access?.canViewMembers === true);
+    if (t.key === "access") return can("members.view");
     if (t.key === "settings" && access?.availableActions) {
-      return access.fullSettings || access.canDelete || canReadCapture || access.availableActions.some((id) => id.startsWith("settings.") && id.endsWith(".view"));
+      return access.fullSettings || access.canDelete || access.isOwner || canReadCapture || access.availableActions.some((id) => id.startsWith("settings.") && id.endsWith(".view"));
     }
     return true;
   });
@@ -336,35 +340,35 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button
+            {can("power.restart") && <Button
               variant="outline"
               className="rounded-full"
               onPress={() => act.mutate("restart")}
-              isDisabled={!can("power.restart", !!access?.canControl) || !running || act.isPending}
+              isDisabled={!running || act.isPending}
             >
-              <RotateCw className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.restart", defaultMessage: "Restart", description: "Server detail: header button that restarts the running server; disabled without control access; keep it short" })}</Button>
-            <Button
+              <RotateCw className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.restart", defaultMessage: "Restart", description: "Server detail: header button that restarts the running server; disabled without control access; keep it short" })}</Button>}
+            {can("power.stop") && <Button
               variant="outline"
               className="rounded-full"
               onPress={() => act.mutate("stop")}
-              isDisabled={!can("power.stop", !!access?.canControl) || (!running && !asleep && !provisioning) || act.isPending}
+              isDisabled={(!running && !asleep && !provisioning) || act.isPending}
             >
-              <Square className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.stop", defaultMessage: "Stop", description: "Server detail: header button that stops the running server, or puts a sleeping server to sleep fully; keep it short" })}</Button>
-            {asleep && (
+              <Square className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.stop", defaultMessage: "Stop", description: "Server detail: header button that stops the running server, or puts a sleeping server to sleep fully; keep it short" })}</Button>}
+            {asleep && can("power.wake") && (
               <Button
                 variant="primary"
                 className="rounded-full"
                 onPress={() => act.mutate("wake")}
-                isDisabled={!can("power.wake", !!access?.canControl) || act.isPending}
+                isDisabled={act.isPending}
               >
                 <Sunrise className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.wake", defaultMessage: "Wake", description: "Server detail: header button that wakes a sleeping server; disabled without control access; keep it short" })}</Button>
             )}
-            {canStart && (
+            {canStart && can("power.start") && (
               <Button
                 variant="outline"
                 className="rounded-full"
                 onPress={() => act.mutate("start")}
-                isDisabled={!can("power.start", !!access?.canControl) || act.isPending}
+                isDisabled={act.isPending}
               >
                 <Play className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.server_detail.start", defaultMessage: "Start", description: "Server detail: header button that starts a stopped server; keep it short" })}</Button>
             )}

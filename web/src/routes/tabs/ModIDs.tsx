@@ -73,6 +73,7 @@ export function ModsByIdTab({
     queryKey: resourceKey(resourceTarget, "mod-ids", name, ns),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.reviewModIDs(name, ns),
     refetchInterval: 10_000,
+    retry: false,
   });
   // Keep an edit across transient failures, but do not expose a cached list
   // once this server denies the underlying read.

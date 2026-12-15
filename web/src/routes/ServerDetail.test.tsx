@@ -6,7 +6,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { makeClient, renderWithQuery } from "@/test/render";
-import { makeServer, makeTemplate, makeUser } from "@/test/factories";
+import { makeServer as serverFixture, makeTemplate, makeUser } from "@/test/factories";
 
 // Router APIs the route reaches into.
 const navigate = vi.fn();
@@ -33,15 +33,25 @@ vi.mock("./tabs/Settings", () => ({ SettingsTab: () => <div>settings-tab</div> }
 
 import { ServerDetailPage } from "./ServerDetail";
 
+function makeServer(overrides: Parameters<typeof serverFixture>[0] = {}) {
+  return serverFixture({ ...overrides, metadata: { uid: "alpha-uid", ...overrides.metadata } });
+}
+
 let targetCanWrite = true;
+let showLogs = true;
 beforeEach(() => {
   searchParams = {};
   targetCanWrite = true;
+  showLogs = true;
   navigate.mockClear();
-  server.use(http.get("/servers/:name/access", ({ request, params }) => {
+  server.use(http.get("/servers/:name/template", () => HttpResponse.json(makeTemplate())), http.get("/servers/:name/access", ({ request, params }) => {
     const url = new URL(request.url);
     return HttpResponse.json({
-      target: { cluster: url.searchParams.get("cluster") ?? "local", namespace: url.searchParams.get("namespace") ?? "gameplane-games", name: params.name },
+      target: { cluster: url.searchParams.get("cluster") ?? "local", namespace: url.searchParams.get("namespace") ?? "gameplane-games", name: params.name, uid: "alpha-uid" },
+      availableActions: ["server.view", "files.list", "content.view", "players.count", "backups.view",
+        ...(showLogs ? ["logs.history", "logs.live"] : []),
+        ...(targetCanWrite ? ["power.start", "power.stop", "power.restart", "power.wake", "console.send"] : [])],
+      fullSettings: targetCanWrite,
       canWrite: targetCanWrite, canControl: targetCanWrite, canConsole: targetCanWrite,
       canDelete: targetCanWrite, isOwner: false, isCollaborator: false,
       permissions: targetCanWrite ? ["servers:read", "servers:write", "servers:console", "captures:manage"] : ["servers:read"],
@@ -65,9 +75,8 @@ describe("ServerDetailPage lifecycle buttons", () => {
       http.post(/\/servers\/[^/]+:stop$/, writes),
     );
     renderWithQuery(<ServerDetailPage />);
-    const stop = await screen.findByRole("button", { name: /^Stop$/i });
-    expect(stop).toBeDisabled();
-    await userEvent.click(stop);
+    await screen.findByText("overview-tab");
+    expect(screen.queryByRole("button", { name: /^Stop$/i })).toBeNull();
     expect(writes).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("tab", { name: "Capture" })).not.toBeInTheDocument());
   });
@@ -472,6 +481,7 @@ describe("ServerDetailPage dynamic tabs", () => {
         target, availableActions: ["server.view", "files.read", "players.count"], canControl:false, canWrite:false,
         canDelete:false, canConsole:false, isOwner:false, isCollaborator:false, permissions:[],
       })),
+      http.get("/users/me", () => HttpResponse.json(makeUser({ role: "assigned", permissions: {} }))),
       http.get("/templates", catalog),
       http.get("/servers/alpha/template", template),
       http.post("/servers/alpha/access/preview", async ({ request }) => {
@@ -498,9 +508,10 @@ describe("ServerDetailPage dynamic tabs", () => {
   });
 
   it("hides the Console tab and button when the template has no console", async () => {
+    showLogs = false;
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -536,7 +547,7 @@ describe("ServerDetailPage dynamic tabs", () => {
   it("shows the Mods tab when the template declares mods", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -551,15 +562,15 @@ describe("ServerDetailPage dynamic tabs", () => {
     await waitFor(() => expect(screen.getByText("mods-tab")).toBeInTheDocument());
   });
 
-  it("shows the Mods tab to a collaborator who cannot read the template catalog", async () => {
-    // A collaborator without templates:read gets 403 from the catalog; the
+  it("shows the Mods tab to a member who cannot read the template catalog", async () => {
+    // A member without templates:read gets 403 from the catalog; the
     // server-scoped template read still gives the tabs their template (#1063).
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
       http.get("/servers/alpha/access", () => HttpResponse.json({
-        target: { cluster: "local", namespace: "gameplane-games", name: "alpha" },
-        canWrite: false, canControl: true, canConsole: true, canDelete: false, isOwner: false, isCollaborator: true,
-        permissions: [],
+        target: { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" },
+        canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+        availableActions: ["server.view", "content.view"], permissions: [],
       })),
       http.get("/templates/:name", () => HttpResponse.json({ detail: "forbidden" }, { status: 403 })),
       http.get("/servers/alpha/template", () =>
@@ -577,7 +588,7 @@ describe("ServerDetailPage dynamic tabs", () => {
   it("keeps the Logs tab available even when the template logs only to stdout", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -598,9 +609,11 @@ describe("ServerDetailPage clone action", () => {
   async function openMenu(user: ReturnType<typeof userEvent.setup>) {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer({ metadata: { name: "alpha" } }))),
+      http.get("/servers/alpha/access/clone", () => HttpResponse.json({ permitted: targetCanWrite, sourceGeneration: 1 })),
     );
     renderWithQuery(<ServerDetailPage />);
     await user.click(await screen.findByRole("button", { name: "Server actions" }));
+    if (targetCanWrite) await waitFor(() => expect(screen.getByText("Clone server").closest("[role=menuitem]")).not.toHaveAttribute("aria-disabled", "true"));
   }
 
   it("shows Clone server in the actions menu", async () => {
@@ -641,6 +654,7 @@ describe("ServerDetailPage clone action", () => {
     await openMenu(user);
     await user.click(screen.getByText("Clone server"));
     await screen.findByLabelText("New name");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Clone server" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Clone server" }));
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith({
@@ -662,6 +676,7 @@ describe("ServerDetailPage clone action", () => {
     await openMenu(user);
     await user.click(screen.getByText("Clone server"));
     await screen.findByLabelText("New name");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Clone server" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "Clone server" }));
     expect(
       await screen.findByText("A server named alpha-copy already exists."),
@@ -717,7 +732,7 @@ describe("ServerDetailPage failure states", () => {
   it("shows the Modpacks tab when the template supports it", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -755,7 +770,7 @@ describe("ServerDetailPage failure states", () => {
   it("hides Modpacks when the template does not declare the capability", async () => {
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -772,10 +787,11 @@ describe("ServerDetailPage failure states", () => {
   });
 
   it("falls back to Overview tab when the requested tab becomes unavailable", async () => {
+    showLogs = false;
     let consoleAvailable = true;
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -794,10 +810,9 @@ describe("ServerDetailPage failure states", () => {
 
     // Simulate the template being updated to remove console support
     consoleAvailable = false;
-    server.resetHandlers();
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -809,7 +824,7 @@ describe("ServerDetailPage failure states", () => {
     // The template query has no polling interval of its own (unlike the
     // server query's 5s refetchInterval), so nothing re-fetches it after
     // swapping handlers — invalidate it explicitly to simulate the refetch.
-    await client.invalidateQueries({ queryKey: resourceKey({ cluster: "local", namespace: "gameplane-games", name: "alpha" }, "template") });
+    await client.invalidateQueries({ queryKey: resourceKey({ cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" }, "template") });
 
     // Wait for template refetch and fallback to overview
     await waitFor(() =>
@@ -899,7 +914,7 @@ describe("ServerDetailPage capture tab", () => {
 
   it("hides Capture for an opted-in server when its cluster disables capture", async () => {
     const capabilities = vi.fn(() => HttpResponse.json({
-      target: {cluster: "local", namespace: "gameplane-games", name: "alpha"},
+      target: {cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid"},
       capture: {enabled: false, files: false, state: "unsupported"},
     }));
     server.use(

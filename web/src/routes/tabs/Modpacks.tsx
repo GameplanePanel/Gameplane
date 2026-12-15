@@ -85,8 +85,8 @@ export function ModpacksTab({
   const { Servers } = resourceClient;
   const qc = useQueryClient();
   const access = useResourceAccess();
-  const canView = hasServerAction(access, "content.view", true);
-  const canBrowse = hasServerAction(access, "content.browse", true);
+  const canView = hasServerAction(access, "content.view");
+  const canBrowse = hasServerAction(access, "content.browse");
   const verified = !!resourceTarget.uid && !!resourceTarget.namespace;
 
   const providers = tmpl?.spec.capabilities?.mods?.registry?.providers ?? [];
@@ -100,8 +100,7 @@ export function ModpacksTab({
   const readActive = canView && (hasEnvMode || hasServerAction(access, "content.packRemove"));
   // Older scoped responses redact refEnv to an empty object. Only an
   // explicit dependency mode can authorize the per-file URL installation path.
-  const canInstallDeps = providers.some(p => modeFor(p.provider) === "deps") &&
-    verified && canView && canBrowse && hasServerAction(access, "content.installUrl");
+  const hasDepsMode = providers.some(p => modeFor(p.provider) === "deps");
 
   const [banner, setBanner] = useState<Banner | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // project id being installed (deps mode)
@@ -118,16 +117,21 @@ export function ModpacksTab({
   const { data: server } = useQuery({
     queryKey: serverKey,
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.get(name, ns),
+    enabled: canView || canBrowse,
   });
 
   const viewQuery = useQuery({
     queryKey: modpackKey,
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.modpack(name, ns),
     enabled: readActive,
+    retry: false,
     refetchInterval: (q) => modpackInFlight(q.state.data) ? 3000 : 10_000,
   });
   const view = readActive && viewQuery.isSuccess ? viewQuery.data : undefined;
   const viewError = readActive ? viewQuery.error : null;
+  if ((!canBrowse || !canView || viewError) && banner) setBanner(null);
+  const canInstallDeps = hasDepsMode && verified && canView && canBrowse && !viewError &&
+    hasServerAction(access, "content.installUrl");
 
   const gv = activeVersion(tmpl, server);
   const loaderLabel = gv?.loader ? gv.loader.charAt(0).toUpperCase() + gv.loader.slice(1) : "";

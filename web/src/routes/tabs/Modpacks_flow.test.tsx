@@ -156,13 +156,14 @@ describe("Modpacks install flow (env-mode)", () => {
     expect(screen.queryByRole("button", { name: "Change version" })).toBeNull();
   });
 
-  it("requires an action projection even if legacy control and write are true", async () => {
+  it("requires an action projection even if legacy control and write are true", () => {
     route({ view: baseView({ active: installed }) });
     baseRenderWithQuery(<ResourceTargetProvider target={{ cluster: "local", namespace: "games", name: "s1", uid: "uid" }}
       access={{ canWrite: true, canControl: true, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
       <ModpacksTab name="s1" tmpl={curseforgeTmpl()} />
     </ResourceTargetProvider>);
-    await waitFor(() => expect(screen.getAllByText(pack.title)).toHaveLength(2));
+    expect(screen.queryByText(pack.title)).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => url.includes("/servers/s1/mod"))).toBe(false);
     expect(screen.queryByRole("button", { name: /Install|Change version|Remove/ })).toBeNull();
   });
 

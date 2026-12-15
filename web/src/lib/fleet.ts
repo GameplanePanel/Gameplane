@@ -17,6 +17,7 @@ export interface FleetTarget {
 
 export interface FleetAccess {
   power?: string[];
+  canViewMembers?: boolean;
   canWrite: boolean;
   canControl: boolean;
   canConsole: boolean;
