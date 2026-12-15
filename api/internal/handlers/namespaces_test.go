@@ -390,7 +390,26 @@ func TestInventoryDiscoveryRequiresLiveHTTPVisibility(t *testing.T) {
 	if _, err := resource.Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	// The old UID's Block cannot hide a new server when this independent
-	// namespace-wide HTTP permission still applies.
+	// Only the restricted name is held pending primary-admin review.
+	// A different name can still make the namespace discoverable.
+	check(nil)
+	sibling := fleetObject("GameServer", ns, "sibling", "sibling-uid")
+	if _, err := resource.Create(t.Context(), sibling, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{ns})
+	if err := resource.Delete(t.Context(), sibling.GetName(), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+	// A hold never retargets the stored rule. Releasing that exact
+	// rule restores the independent inventory grant for the new UID.
+	result, err := store.DB.ExecContext(t.Context(), "DELETE FROM access_blocks WHERE id='view' AND server_uid='server-uid'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("original Block changed: %d rows, %v", n, err)
+	}
 	check([]string{ns})
 }
