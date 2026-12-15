@@ -10,6 +10,63 @@ Changes that are not released yet live in
 They are folded into this file when a version is released; see
 [`docs/contributing.md`](docs/contributing.md#changelog-entries).
 
+## [0.6.3] — 2026-12-15
+
+A pre-v1 release that adds custom game versions (spec 050) and refreshes
+the official game modules: Factorio servers now run the current Stable
+2.1.25, so up-to-date clients can join again. Nothing changes for installs
+on the default `oci` module source; the one breaking upgrade note only
+affects installs that set `defaultModuleSource.type: git`.
+
+### Upgrade Notes
+
+- **Breaking: default git module source moves to the v0.6.3 module tag:** the
+  chart's `defaultModuleSource.git.ref` now points at the module repository's
+  `v0.6.3` tag instead of `v0.6.0`. This only affects installs that set
+  `defaultModuleSource.type: git`; the default `oci` source is unaffected. A
+  git source serves one version per module, so these modules change version:
+  7-days-to-die 2.1.0, ark-survival-evolved 2.0.3, beammp 1.0.1, cs2 1.2.0,
+  dayz 1.1.2, enshrouded 1.1.0, euro-truck-simulator-2 1.0.1, factorio 1.1.3,
+  farming-simulator-25 1.0.1, fivem 1.0.1, garrys-mod 2.0.3, minecraft-java
+  2.16.0, minecraft-proxy 1.1.1, mount-and-blade-2-bannerlord 1.1.2,
+  nuclear-option 1.1.2, palworld 1.5.0, rust 1.1.1, satisfactory 1.1.2, squad
+  1.1.2, terraria 2.2.4, the-isle 1.1.2, tmodloader 1.0.3 and valheim 2.4.1.
+  The source only serves the version at its ref, so after the chart upgrade
+  an installed Module of these games shows `Failed` with `VersionUnavailable`
+  until you repin it to the new version, which clears it. Repinning first
+  does not help, because the old ref does not serve the new version. Repin
+  right after `helm upgrade`, or move to the `oci` source.
+
+### Added
+
+- **Custom game version in the version picker:** You can now type a game
+  version that is not in a template's list, such as Minecraft 1.7.10, and
+  pick a loader. The server then runs as if that version were in the picker.
+  This works in the New Server wizard, in Settings → Version, and as a target
+  for modpacks with "All loaders". Templates offer it through the new
+  `GameTemplate.spec.customVersion` field, and servers record the choice in
+  `GameServer.spec.customVersion`; Gameplane does not check that the typed
+  version exists. Module authors: see "Custom version" in
+  [docs/module-authoring.md](https://github.com/GameplanePanel/Gameplane/blob/v0.6.3/docs/module-authoring.md).
+  Minecraft Java gets it from module minecraft-java 2.15.0 (PR #1271).
+
+### Changed
+
+- **Official modules updated (module v0.6.3):** Factorio's Stable channel
+  moves from 2.0.77 to 2.1.25 (factorio 1.1.3), so clients on the current
+  Stable release can join; its Mods browser filters on game version 2.1.
+  minecraft-java 2.16.0 adds 26.4 for Vanilla, Fabric and Forge. New default
+  image versions for cs2 1.2.0 (wrapper 5.0.1, Steam Runtime 4),
+  7-days-to-die 2.1.0, enshrouded 1.1.0 (Enshrouded 1.0 server support) and
+  palworld 1.5.0 (upstream now defaults `MOD_ENABLED=True` from 2.8.0); new
+  images for ark-survival-evolved 2.0.3 and minecraft-proxy 1.1.1; refreshed
+  image digests for every other official module. Existing servers keep the
+  version entry they picked; only new servers get the new defaults. The
+  chart's `git` module source now pins module tag `v0.6.3`.
+- **Component pointers:** the MCP server, tunnel, audit syslog bridge,
+  capture sidecar, SFTP and DNS components move to their latest `master`
+  (CI changes only, no behaviour change).
+
 ## [0.6.2] — 2026-12-14
 
 A pre-v1 patch release with the fixes and dependency updates merged since
@@ -2798,6 +2855,7 @@ testing. Not yet recommended for unattended production workloads — see
   runner (retry + longer readiness window), eliminating a cascade of flaky
   API e2e failures.
 
+[0.6.3]: https://github.com/GameplanePanel/gameplane/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/GameplanePanel/gameplane/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/GameplanePanel/gameplane/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/GameplanePanel/gameplane/compare/v0.5.0...v0.6.0
