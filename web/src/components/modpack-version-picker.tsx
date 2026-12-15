@@ -118,8 +118,8 @@ export function ModpackVersionPicker({
     enabled: open,
   });
 
-  const versions = versionsQ.data ?? [];
-  const selected = versions.find((v) => v.id === selectedId) ?? versions[0];
+  const versions = versionsQ.isSuccess ? versionsQ.data : [];
+  const selected = selectedId === undefined ? versions[0] : versions.find((v) => v.id === selectedId);
   const selectedOlder = selected ? isOlderThan(versions, selected.id, pinnedVersionId) : false;
   const dialogTitle = confirmLabel
     ? intl.formatMessage({ id: "web.components.modpack_version_picker.change_version", defaultMessage: "Change version", description: "Modpack version picker: dialog title when changing the version of the modpack already on the server" })

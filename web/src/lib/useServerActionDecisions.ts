@@ -169,5 +169,7 @@ export function useServerActionDecisions(target: ResourceTarget, requests: Reque
   for (const query of queries) {
     if (!query.isError && query.data) Object.assign(decisions, query.data);
   }
-  return (key: string, legacy = false) => modern ? decisions[key] === true : legacy;
+  const allowed = (key: string, legacy = false) => modern ? decisions[key] === true : legacy;
+  // A pending preview must not initialize an editable choice as if it were denied.
+  return Object.assign(allowed, { checking: queries.some(query => query.isPending) });
 }

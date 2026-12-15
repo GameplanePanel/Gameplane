@@ -90,6 +90,7 @@ export type ModRegistryProvider =
   | "curseforge"
   | "hangar"
   | "factorio"
+  | "ftb"
   | "steam"
   | "spigot"
   | "github"
@@ -99,6 +100,7 @@ export type ModRegistryProvider =
 // One declared registry provider on a template.
 export interface ModProviderDecl {
   provider: ModRegistryProvider;
+  modpacksOnly?: boolean;
   community?: string;
   // Required (>0) when provider is "steam" — facets Workshop browse/search
   // to this Steam app id. Ignored otherwise.
@@ -117,6 +119,8 @@ export interface ModProviderDecl {
 // provider. refEnv set = env-mode install (e.g. Minecraft/itzg
 // MODRINTH_MODPACK); empty = deps-mode (resolve + install the pack's deps).
 export interface ModpackDecl {
+  // Effective-template responses disclose the workflow without exposing environment variables.
+  mode?: "env" | "deps";
   refEnv?: string;
   env?: { name: string; value?: string }[];
 }

@@ -243,7 +243,12 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
     if (t.key === "players") return can("players.count") || can("players.roster") || can("players.bans") || can("players.operators") || can("allowlist.view");
     if (t.key === "backups") return can("backups.view") || can("restores.view") || can("schedules.view");
     if (t.key === "mods") return modsAvailable && (can("content.view") || can("content.browse"));
-    if (t.key === "modpacks") return modpacksAvailable && can("content.view");
+    if (t.key === "modpacks") {
+      const activeSupported = tmpl?.spec.capabilities?.mods?.registry?.providers?.some(
+        p => p.modpacks?.mode === "env" || p.modpacks?.refEnv,
+      );
+      return modpacksAvailable && (can("content.browse") || (can("content.view") && activeSupported));
+    }
     if (t.key === "capture") return captureTabVisible;
     if (t.key === "access") return can("members.view", access?.canViewMembers === true);
     if (t.key === "settings" && access?.availableActions) {
@@ -429,7 +434,7 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents }: { loo
           )}
           {tab === "files"    && <FilesTab name={name} ns={ns} path={file} onNavigate={navigateFile} />}
           {tab === "mods"     && <ModsTab    name={name} ns={ns} tmpl={tmpl} gs={gs} />}
-          {tab === "modpacks" && <ModpacksTab name={name} ns={ns} tmpl={tmpl} onOpenFiles={() => selectTab("files")} />}
+          {tab === "modpacks" && <ModpacksTab name={name} ns={ns} tmpl={tmpl} onOpenFiles={can("files.list") ? () => selectTab("files") : undefined} />}
           {tab === "players"  && <PlayersTab name={name} ns={ns} />}
           {tab === "backups"  && <BackupsTab name={name} ns={ns} onOpenBackupSettings={() => {
             setOpenScheduledBackups(true);

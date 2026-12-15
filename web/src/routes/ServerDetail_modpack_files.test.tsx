@@ -11,6 +11,7 @@ import { makeServer, makeTemplate, makeUser } from "@/test/factories";
 // assertion is on the navigation that switching to the Files tab performs.
 const navigate = vi.fn();
 let searchParams = {};
+let filesAllowed = true;
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to, ...rest }: { children: ReactNode; to: string } & Record<string, unknown>) => (
     <a href={to} {...rest}>{children}</a>
@@ -40,6 +41,7 @@ beforeEach(() => {
       return HttpResponse.json({
         target: { cluster: url.searchParams.get("cluster") ?? "local", namespace: url.searchParams.get("namespace") ?? "gameplane-games", name: params.name },
         canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: false, isCollaborator: false,
+        availableActions: ["server.view", "content.view", ...(filesAllowed ? ["files.list"] : [])],
         permissions: ["servers:read", "servers:write", "servers:console", "captures:manage"],
       });
     }),
@@ -48,10 +50,11 @@ beforeEach(() => {
 });
 
 describe("ServerDetailPage modpack Open Files", () => {
-  it("switches to the Files tab from the missing-files notice", async () => {
+  it.each([false, true])("links from the missing-files notice only with list access (%s)", async (permitted) => {
+    filesAllowed = permitted;
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
-      http.get("/templates/:name", ({ params }) =>
+      http.get("/servers/:name/template", ({ params }) =>
         HttpResponse.json(
           makeTemplate({
             metadata: { name: String(params.name) },
@@ -60,7 +63,7 @@ describe("ServerDetailPage modpack Open Files", () => {
               capabilities: {
                 mods: {
                   loaders: { forge: { path: "modpacks" } },
-                  registry: { providers: [{ provider: "curseforge", modpacks: { refEnv: "CURSEFORGE_MODPACK" } }] },
+                  registry: { providers: [{ provider: "curseforge", modpacks: { mode: "env" } }] },
                 },
               },
             },
@@ -90,6 +93,12 @@ describe("ServerDetailPage modpack Open Files", () => {
     const modpacksTab = await screen.findByRole("tab", { name: "Modpacks" });
     await userEvent.click(modpacksTab);
 
+    await screen.findByText("Example Mod");
+    if (!permitted) {
+      expect(screen.queryByRole("button", { name: "Open Files" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Files" })).not.toBeInTheDocument();
+      return;
+    }
     await userEvent.click(await screen.findByRole("button", { name: "Open Files" }));
 
     await waitFor(() => expect(screen.getByText("files-tab")).toBeInTheDocument());

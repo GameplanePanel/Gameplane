@@ -6891,6 +6891,10 @@
     "defaultMessage": "Takes a backup to this server's backup destination. The server version changes right away; the pack is installed only after the backup succeeds.",
     "description": "Modpack confirm dialog: help text under the back-up checkbox when the change also switches the server version and the cluster has no named destination; the server version changes immediately, the modpack is installed only after the backup succeeds"
   },
+  "web.components.modpack_confirm_dialog.backup_unavailable": {
+    "defaultMessage": "A backup is unavailable for this change.",
+    "description": "The backup option cannot be used for the selected modpack change"
+  },
   "web.components.modpack_confirm_dialog.cancel": {
     "defaultMessage": "Cancel",
     "description": "Modpack confirm dialog: button that closes the dialog without changing the modpack"
@@ -6902,6 +6906,10 @@
   "web.components.modpack_confirm_dialog.change_title": {
     "defaultMessage": "Switch to {versionName}?",
     "description": "Modpack confirm dialog: title when switching the modpack to a newer version; {versionName} is the version name"
+  },
+  "web.components.modpack_confirm_dialog.checking": {
+    "defaultMessage": "Checking the change and backup options…",
+    "description": "Modpack dialog while previewing the exact requested changes"
   },
   "web.components.modpack_confirm_dialog.downgrade_and_restart": {
     "defaultMessage": "Downgrade and restart",
@@ -6931,9 +6939,9 @@
     "defaultMessage": "Install {packTitle}?",
     "description": "Modpack confirm dialog: title when installing a modpack; {packTitle} is the modpack title"
   },
-  "web.components.modpack_confirm_dialog.no_backup_destination": {
-    "defaultMessage": "No backup destination is set for this server's cluster.",
-    "description": "Modpack confirm dialog: help text under the disabled back-up checkbox when the cluster has no backup destination"
+  "web.components.modpack_confirm_dialog.lost_backup": {
+    "defaultMessage": "The selected backup is no longer available. Clear the checkbox to continue without a backup.",
+    "description": "A reviewed backup became unavailable before confirmation"
   },
   "web.components.modpack_confirm_dialog.provider_version": {
     "defaultMessage": "{providerLabel} · {versionName}",
@@ -8066,6 +8074,10 @@
   "web.components.registry_browser.curseforge_needs_shared_key": {
     "defaultMessage": "CurseForge packs for Minecraft 1.16.5 need the shared CurseForge key. An admin can turn on “Share the CurseForge key with game servers” in Settings → Mod registries.",
     "description": "Registry browser: muted hint under the modpack switch explaining CurseForge is hidden until an admin shares the CurseForge key with game servers"
+  },
+  "web.components.registry_browser.download_count": {
+    "defaultMessage": "{count, plural, one {{amount} download} other {{amount} downloads}}",
+    "description": "Downloads of a mod or modpack, with the number formatted in compact notation"
   },
   "web.components.registry_browser.in_app_browse_isn_t_available_for_this": {
     "defaultMessage": "In-app browse isn’t available for this server.",
@@ -14671,6 +14683,10 @@
     "defaultMessage": "Tech",
     "description": "Modpacks: category filter chip for technology modpacks"
   },
+  "web.routes.tabs.modpacks.change_unavailable": {
+    "defaultMessage": "This modpack change is unavailable. Review your access and the selected version.",
+    "description": "Modpack change or removal did not pass the exact authorization preview"
+  },
   "web.routes.tabs.modpacks.continue": {
     "defaultMessage": "Continue",
     "description": "Modpacks: button that continues from the version picker to the confirmation step"
@@ -14711,13 +14727,13 @@
     "defaultMessage": "Minecraft {version}",
     "description": "Modpacks: label for the server's Minecraft version in the active modpack card; {version} is the version number"
   },
+  "web.routes.tabs.modpacks.none": {
+    "defaultMessage": "No modpack is active.",
+    "description": "Read-only modpack state when the registry is unavailable to the viewer"
+  },
   "web.routes.tabs.modpacks.pick_a_pack_and_a_version": {
     "defaultMessage": "Pick a pack and a version. The server pins that version and restarts to install it; a restart never upgrades it.",
     "description": "Modpacks tab: hint under the modpacks heading for registries that pin one version of a pack; the server restarts to install it and a restart never upgrades it"
-  },
-  "web.routes.tabs.modpacks.requires_operator_role": {
-    "defaultMessage": "Requires operator role",
-    "description": "Modpacks: tooltip on a disabled install control for users without the operator role"
   },
   "web.routes.tabs.mods.a_registry": {
     "defaultMessage": "a registry",

@@ -11327,6 +11327,10 @@
     "defaultMessage": "Technologie",
     "description": "Modpacks: category filter chip for technology modpacks"
   },
+  "web.routes.tabs.modpacks.change_unavailable": {
+    "defaultMessage": "Cette modification du modpack est indisponible. Vérifiez vos droits d’accès et la version sélectionnée.",
+    "description": "Modpack change or removal did not pass the exact authorization preview"
+  },
   "web.routes.tabs.modpacks.dismiss": {
     "defaultMessage": "fermer",
     "description": "Modpacks tab: icon-only button that closes the result banner; read by screen readers; keep it short"
@@ -11354,10 +11358,6 @@
   "web.routes.tabs.modpacks.installing_a_modpack_either_pins_it_on": {
     "defaultMessage": "Installer un modpack l'épingle sur le serveur (et le redémarre) ou ajoute tous ses mods, selon le registre.",
     "description": "Modpacks tab: hint under the modpacks heading saying an install either pins the modpack and restarts the server, or adds all its mods, depending on the registry"
-  },
-  "web.routes.tabs.modpacks.requires_operator_role": {
-    "defaultMessage": "Nécessite le rôle opérateur",
-    "description": "Modpacks: tooltip on a disabled install control for users without the operator role"
   },
   "web.routes.tabs.mods.a_registry": {
     "defaultMessage": "un registre",
@@ -14846,6 +14846,10 @@
   "web.routes.tabs.modpacks.minecraft_version": {
     "defaultMessage": "Minecraft {version}"
   },
+  "web.routes.tabs.modpacks.none": {
+    "defaultMessage": "Aucun modpack actif.",
+    "description": "Read-only modpack state when the registry is unavailable to the viewer"
+  },
   "web.logs.history.open": {
     "defaultMessage": "Sortie antérieure"
   },
@@ -15221,6 +15225,10 @@
     "defaultMessage": "Enregistre une sauvegarde dans la destination de ce serveur. La version du serveur change immédiatement. Le pack ne sera installé qu’une fois la sauvegarde réussie.",
     "description": "Modpack confirm dialog: help text under the back-up checkbox when the change also switches the server version and the cluster has no named destination; the server version changes immediately, the modpack is installed only after the backup succeeds"
   },
+  "web.components.modpack_confirm_dialog.backup_unavailable": {
+    "defaultMessage": "Aucune sauvegarde n’est disponible pour cette modification.",
+    "description": "The backup option cannot be used for the selected modpack change"
+  },
   "web.cluster_configuration.backups_moved_description": {
     "defaultMessage": "Les destinations de sauvegarde sont propres à chaque cluster. Ouvrez l’onglet Configuration du cluster pour les gérer."
   },
@@ -15330,6 +15338,10 @@
   },
   "web.components.modpack_confirm_dialog.install_title": {
     "defaultMessage": "Installer {packTitle} ?"
+  },
+  "web.components.modpack_confirm_dialog.lost_backup": {
+    "defaultMessage": "La sauvegarde sélectionnée n’est plus disponible. Décochez la case pour continuer sans sauvegarde.",
+    "description": "A reviewed backup became unavailable before confirmation"
   },
   "web.components.backups.backup_detail_drawer.consistency": {
     "defaultMessage": "Cohérence obtenue"
@@ -15500,6 +15512,10 @@
   "web.components.modpack_confirm_dialog.change_title": {
     "defaultMessage": "Passer à {versionName} ?"
   },
+  "web.components.modpack_confirm_dialog.checking": {
+    "defaultMessage": "Vérification de la modification et des options de sauvegarde…",
+    "description": "Modpack dialog while previewing the exact requested changes"
+  },
   "web.nodes.uptime": {
     "defaultMessage": "Temps de fonctionnement"
   },
@@ -15575,8 +15591,9 @@
   "web.components.registry_browser.curseforge_needs_shared_key": {
     "defaultMessage": "Les packs CurseForge pour Minecraft 1.16.5 nécessitent la clé CurseForge partagée. Un administrateur peut activer « Partager la clé CurseForge avec les serveurs de jeu » dans Paramètres → Registres de mods."
   },
-  "web.components.modpack_confirm_dialog.no_backup_destination": {
-    "defaultMessage": "Aucune destination de sauvegarde n’est définie pour le cluster de ce serveur."
+  "web.components.registry_browser.download_count": {
+    "defaultMessage": "{count, plural, one {{amount} téléchargement} other {{amount} téléchargements}}",
+    "description": "Downloads of a mod or modpack, with the number formatted in compact notation"
   },
   "web.components.backups.backup_detail_drawer.coverage_recorded": {
     "defaultMessage": "Enregistré : {time}"
