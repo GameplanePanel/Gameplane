@@ -61,6 +61,26 @@ export const INVALID_BPF_FILTER_FIXTURE = "tcp prot 8080 foo";
 // the next handler, which keeps `name:verb` URLs for the regex handlers.
 const isColonAction = (params: PathParams) => String(params.name).includes(":");
 
+const assignedServersOnly = {
+  name: "@assigned-servers-only", description: "Assigned servers only", builtin: true,
+  permissions: [], transferable: true, editable: false, deletable: false,
+};
+
+const readSecuritySettings = http.get("/security-settings", ({ request }) => {
+  const cluster = new URL(request.url).searchParams.get("cluster") ?? "local";
+  return HttpResponse.json({ cluster, allowRootOverrides: false, present: true });
+});
+
+// The default site has neither telemetry stream enabled.
+const readTelemetry = http.get("/admin/telemetry", () => HttpResponse.json({
+  destination: { kind: "default", host: "telemetry.example.org" },
+  operatorDisabled: false,
+  consent: { basic: false, extended: false, source: "default" },
+  installId: null,
+  preview: null,
+  status: { lastAttemptAt: null, lastSuccessAt: null, lastOutcome: "never", lastIdRotationAt: null },
+}));
+
 export const handlers = [
   http.get("/servers/:name/logs/pod/history", () => HttpResponse.json({ text: "", source: "game" })),
   http.get("/servers/:name/logs/history", () => HttpResponse.json({ text: "" })),
@@ -466,10 +486,7 @@ export const handlers = [
   http.delete("/backup-destinations/:name", () => new HttpResponse(null, { status: 204 })),
 
   // Security settings (per-cluster root-override toggle)
-  http.get("/security-settings", ({ request }) => {
-    const cluster = new URL(request.url).searchParams.get("cluster") ?? "local";
-    return HttpResponse.json({ cluster, allowRootOverrides: false, present: true });
-  }),
+  readSecuritySettings,
   http.put("/security-settings", async ({ request }) => {
     const body = (await request.json().catch(() => null)) as {
       allowRootOverrides?: boolean;
@@ -688,6 +705,7 @@ export const handlers = [
   // Roles + permission catalog (custom RBAC).
   http.get("/roles", () =>
     HttpResponse.json([
+      assignedServersOnly,
       {
         name: "admin", transferable: true, editable: false, deletable: false,
         description: "Full access to all resources, including users, roles, and global config.",
@@ -809,18 +827,7 @@ export const handlers = [
   http.get("/users/me/themes", () => HttpResponse.json([])),
   http.get("/admin/registries/curseforge/share", () => HttpResponse.json({share:false, managedKey:false, keySource:""})),
   http.post("/admin/telemetry/notice", () => new HttpResponse(null, { status: 204 })),
-  // Admin Settings -> Telemetry (spec 022): matches the default config
-  // (basic off, extended off), so the section renders the default destination.
-  http.get("/admin/telemetry", () =>
-    HttpResponse.json({
-      destination: { kind: "default", host: "telemetry.example.org" },
-      operatorDisabled: false,
-      consent: { basic: false, extended: false, source: "default" },
-      installId: null,
-      preview: null,
-      status: { lastAttemptAt: null, lastSuccessAt: null, lastOutcome: "never", lastIdRotationAt: null },
-    }),
-  ),
+  readTelemetry,
   http.post("/admin/notifications/sinks/:name/test", () =>
     HttpResponse.json({ delivered: true }),
   ),
@@ -903,6 +910,8 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     }),
 
     ...fleetHandlers,
+    readSecuritySettings,
+    readTelemetry,
     http.get("/admin/telemetry/notice", () => HttpResponse.json({pending:false})),
     http.get("/users/me/themes", () => HttpResponse.json([])),
     http.get("/admin/registries/curseforge/share", () => HttpResponse.json({share:false, managedKey:false, keySource:""})),
@@ -1662,6 +1671,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     // compatibility grants available to the panel administrator.
     http.get("/roles", () =>
       HttpResponse.json([
+        assignedServersOnly,
         {
           name: "admin", transferable: true, editable: false, deletable: false,
           description: "Full access to all resources, including users, roles, and global config.",

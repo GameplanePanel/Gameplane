@@ -77,15 +77,19 @@ async function useScheduleControls(page: Page, suspend: boolean): Promise<void> 
       const request = new Request(resource, options);
       const path = new URL(request.url).pathname;
       if (path === "/servers/mc-survival/access/preview" && request.method === "POST") {
-        const preview = await request.json() as { requests: { action: string }[] };
+        const preview = await request.json() as { expectedUid:string; requests: { action: string; resource?: {uid:string} }[] };
+        if (preview.expectedUid !== "c61f171c-6304-4e0c-a2aa-20983fb2bfe2") return new Response(null, {status:409});
         const actions = new Set(["power.restart", "power.stop", "backups.create", "backups.download", ...scheduleActions]);
-        return Response.json(preview.requests.map(({ action }) => ({ status: actions.has(action) ? "permitted" : "denied" })));
+        return Response.json(preview.requests.map(({ action, resource }) => ({
+          status: actions.has(action) && (!action.startsWith("schedules.") || resource?.uid === "daily-schedule")
+            ? "permitted" : "denied",
+        })));
       }
       const response = await fetchFromNetwork(request);
       if (!response.ok || request.method !== "GET") return response;
       if (path === "/servers/mc-survival/access") {
         const access = await response.json() as object;
-        return Response.json({ ...access, availableActions: ["events.view", "power.restart", "power.stop", "console.send", "logs.live", "files.list", "content.view", "players.count", "backups.view", ...scheduleActions], fullSettings: true });
+        return Response.json({ ...access, availableActions: ["events.view", "power.restart", "power.stop", "console.send", "logs.live", "files.list", "content.view", "players.count", "backups.view", "backups.create", "backups.download", "restores.view", ...scheduleActions], fullSettings: true });
       }
       if (path === "/schedules" && suspended) {
         const schedules = await response.json() as { items: { metadata: { uid?: string }; spec: object; status?: object }[] };

@@ -21,6 +21,11 @@ describe("browser projection fixtures", () => {
     expect(await get(path+"/modpack?"+scope)).toMatchObject({active:null,backupAvailable:false});
     expect(await get("/access/review")).toMatchObject({items:[],people:0});
     expect(await get("/admin/telemetry/notice")).toEqual({pending:false});
+    expect(await get("/admin/telemetry")).toMatchObject({consent:{basic:false,extended:false}});
+    expect(await get("/security-settings?preview=disable")).toMatchObject({cluster:"local",allowRootOverrides:false,present:true});
+    expect(await get("/roles")).toContainEqual(expect.objectContaining({
+      name:"@assigned-servers-only",builtin:true,transferable:true,permissions:[],editable:false,deletable:false,
+    }));
     expect(await get("/users/me/themes")).toEqual([]);
     expect(await get("/admin/registries/curseforge/share")).toEqual({share:false,managedKey:false,keySource:""});
     scope.set("expectedUid",uid);

@@ -74,14 +74,18 @@ describe("AppLayout", () => {
     // React Query pauses retries when the test document is unfocused.
     focusManager.setFocused(true);
     client.setQueryDefaults(["me"], { retryDelay: 0, networkMode: "always" });
-    // Once sign-in succeeds GlobalSearch mounts. The default fleet fixture
-    // makes its own /users/me read that can reach the next case's handler.
-    client.setQueryDefaults(["fleet", "servers"], { enabled: false });
+    // GlobalSearch passes enabled explicitly, so a query default cannot
+    // suppress its fetch. Answer it here to avoid the general fleet mock's
+    // nested /users/me request escaping into the following test.
+    const search = vi.fn();
     const calls = vi.fn();
     let retrying = false;
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
-    server.use(http.get("/users/me", async () => {
+    server.use(http.get("/fleet/servers", () => {
+      search();
+      return HttpResponse.json(fleetServers([]));
+    }), http.get("/users/me", async () => {
       calls();
       // Keep all automatic attempts in the failure phase. Otherwise a
       // retry-count regression waits forever on the manual retry promise.
@@ -95,6 +99,7 @@ describe("AppLayout", () => {
       expect(calls).toHaveBeenCalledTimes(attempts);
       expect(client.getQueryState(["me"])?.fetchFailureCount).toBe(attempts);
       expect(screen.queryByTestId("outlet")).toBeNull();
+      expect(search).not.toHaveBeenCalled();
       retrying = true;
       fireEvent.click(retry);
       await waitFor(() => {
@@ -104,6 +109,7 @@ describe("AppLayout", () => {
       expect(screen.queryByText("Can't reach the control plane")).toBeNull();
       release();
       await screen.findByTestId("outlet");
+      await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
       expect(calls).toHaveBeenCalledTimes(attempts + 1);
     } finally {
       release();

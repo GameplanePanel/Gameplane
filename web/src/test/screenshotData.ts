@@ -453,6 +453,7 @@ export const screenshotServers: GameServer[] = [
     metadata: {
       name: "test-server-02",
       namespace: "default",
+      uid: "test-server-02-uid",
       annotations: { "gameplane.local/node": "node-01" },
     },
     spec: { templateRef: { name: "minecraft-modded" }, version: "1.21-fabric" },
@@ -960,7 +961,7 @@ export const screenshotUsers: User[] = [
 
 export const screenshotSchedules = [
   makeSchedule({
-    metadata: { name: "test-server-01-daily", namespace: "default" },
+    metadata: { name: "test-server-01-daily", namespace: "gameplane-games" },
     spec: {
       serverRef: { name: "mc-survival" },
       schedule: "0 3 * * *",
@@ -979,7 +980,7 @@ export const screenshotSchedules = [
 
 export const screenshotRestores = [
   makeRestore({
-    metadata: { name: "restore-test-server-01-1", namespace: "default" },
+    metadata: { name: "restore-test-server-01-1", namespace: "gameplane-games" },
     spec: {
       backupRef: { name: "mc-survival-nightly-0713" },
       serverRef: { name: "mc-survival" },
