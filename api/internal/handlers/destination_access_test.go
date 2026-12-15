@@ -178,6 +178,7 @@ func TestDestinationRejectsAmbiguousBodiesAndMaskedPasswords(t *testing.T) {
 		`{"name":"repo","url":"s3:safe","password":"p","unknown":true}`,
 		`{"name":"repo","url":"s3:safe","password":"p"}{}`,
 		`{"name":"repo","url":"rest:https://user:***@host/repo","password":"p"}`,
+		`{"name":"repo","url":"rest:https://user:***","password":"p"}`,
 	} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "POST", "/backup-destinations", strings.NewReader(body)))

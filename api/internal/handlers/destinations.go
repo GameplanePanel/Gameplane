@@ -426,11 +426,12 @@ func redactRepoURL(repo string) string {
 	}
 	at := strings.LastIndexByte(rest, '@')
 	laterAt := strings.Contains(repo[len(visible):], "@")
-	if at > colon && (!laterAt || strings.Contains(rest[at:], "/")) {
+	if at > colon && !laterAt {
 		return visible[:start+colon] + ":***" + rest[at:]
 	}
-	// A malformed password can itself contain an unescaped '?' or '#'.
-	// Never expose its prefix when the @ lies after that delimiter.
+	// A malformed password can itself contain an unescaped '@', '/',
+	// '?' or '#'. If the last @ lies after a query or fragment marker
+	// we cannot distinguish the apparent host and path from a password.
 	if laterAt {
 		return visible[:start+colon] + ":***"
 	}
