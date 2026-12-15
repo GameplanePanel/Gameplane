@@ -35,6 +35,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
@@ -141,8 +142,10 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 	}
 
 	var body captureStartReq
-	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&body); err != nil {
-		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid request body"))
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<16) {
+		if h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "invalid_body", http.StatusBadRequest) {
+			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid request body"))
+		}
 		return
 	}
 
@@ -242,7 +245,7 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 	// cluster maximum below: the per-server field is a per-server *default*,
 	// not a per-server cap.
 	ttl := body.TTLSecondsAfterFinish
-	if ttl <= 0 {
+	if ttl == 0 {
 		ttl = cfg.DefaultRetentionSeconds
 		if gs.Spec.Capture != nil && gs.Spec.Capture.RetentionSeconds != nil {
 			ttl = int64(*gs.Spec.Capture.RetentionSeconds)
@@ -633,8 +636,10 @@ func (h *captureHandler) captureStop(w http.ResponseWriter, req *http.Request) {
 	auditPath := fmt.Sprintf("/servers/%s:capture-stop", name)
 
 	var body captureStopReq
-	if err := json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&body); err != nil {
-		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid request body"))
+	if !strictjson.DecodeNonNullBody(w, req, &body, 1<<16) {
+		if h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "invalid_body", http.StatusBadRequest) {
+			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid request body"))
+		}
 		return
 	}
 

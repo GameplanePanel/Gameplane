@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -91,6 +92,46 @@ func TestRetentionUsesOwnedWorkloadAndPreservesOptIn(t *testing.T) {
 	_ = unstructured.SetNestedField(changed.Object, false, "spec", "capture", "enabled")
 	if err := validateAndProtectGameServer(auth.WithUser(ctx, u), k, "local", ns, "arena", changed, live); err == nil {
 		t.Fatal("generic update disabled capture")
+	}
+}
+
+func TestCaptureMutationsRejectAmbiguousInstructions(t *testing.T) {
+	k := fakeCaptureClient(newCaptureServerObj("fresh", true), newCaptureServerObj("busy", true),
+		newCaptureNetworkCapture("cap-busy", "busy", "Running"))
+	store := newTestStore(t)
+	router := mountCaptureTestRouter(k, captureTestCfg, audit.New(store))
+	const start = `{"maxDurationSeconds":60,"maxSizeBytes":1024}`
+	const stop = `{"captureId":"cap-busy"}`
+	for _, op := range []struct {
+		path, body, additional string
+	}{
+		{"fresh:capture-start", start, `"MaXDurationSeconds":1`},
+		{"busy:capture-stop", stop, `"captureID":"other"`},
+	} {
+		bodies := []string{
+			"null", op.body + " {}", op.body + strings.Repeat(" ", 1<<16),
+			"{" + op.additional + "," + op.body[1:],
+			`{"unknown":true,` + op.body[1:],
+			`{"filter":null,` + op.body[1:],
+		}
+		for i, body := range bodies {
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/servers/"+op.path, strings.NewReader(body))
+			router.ServeHTTP(rr, req)
+			if rr.Code != http.StatusBadRequest {
+				t.Fatalf("%s case %d accepted ambiguous body: %d %s", op.path, i, rr.Code, rr.Body)
+			}
+		}
+		var count int
+		if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM audit_events WHERE path=? AND reason='invalid_body' AND status=400", "/servers/"+op.path).Scan(&count); err != nil || count != len(bodies) {
+			t.Fatalf("%s recorded %d of %d invalid bodies: %v", op.path, count, len(bodies), err)
+		}
+	}
+	if rows, err := k.ListNetworkCaptures(t.Context(), scope.DefaultNamespace, "fresh"); err != nil || len(rows) != 0 {
+		t.Fatalf("malformed request started a capture: %v %v", rows, err)
+	}
+	if _, set := getCaptureObj(t, k, "cap-busy").GetAnnotations()[kube.CaptureStopRequestedAnnotation]; set {
+		t.Fatal("malformed request stopped the existing capture")
 	}
 }
 

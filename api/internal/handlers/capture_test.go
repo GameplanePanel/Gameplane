@@ -697,6 +697,10 @@ func TestCaptureStart_TTLTooSmallRejected(t *testing.T) {
 		serverOverride *int64
 	}{
 		{
+			name: "negative request cannot select defaults",
+			ttl:  -1,
+		},
+		{
 			name: "explicit request at boundary minus 1",
 			ttl:  59,
 		},
