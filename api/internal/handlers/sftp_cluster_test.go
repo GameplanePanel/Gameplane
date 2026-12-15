@@ -16,8 +16,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/ssh"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -89,8 +92,8 @@ func TestSFTPClusterUnit_CreateListRevoke(t *testing.T) {
 	env := newSFTPClusterTestEnv(t, "")
 
 	rr := env.do(t, http.MethodPost, "/clusters/remote-a/sftp-token", "", false)
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("create: status %d body %s", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusCreated || rr.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("create: status %d cache policy %q", rr.Code, rr.Header().Get("Cache-Control"))
 	}
 	created := sftpClusterTestDecode[struct {
 		ID      int64  `json:"id"`
@@ -217,6 +220,37 @@ func TestSFTPClusterUnit_PutEndpointAndGet(t *testing.T) {
 	}
 }
 
+func TestSFTPClusterUnit_CanonicalFingerprintOnWriteOnly(t *testing.T) {
+	env := newSFTPClusterTestEnv(t, "")
+	// A decoder that ignores trailing bits would accept this for the all-zero digest.
+	legacy := "SHA256:" + strings.Repeat("A", 42) + "B"
+	_, err := env.sessions.SetSFTPClusterEndpoint(t.Context(), auth.SFTPClusterEndpoint{
+		Cluster: "remote-a", Address: "old.example", HostKeyFingerprint: legacy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/clusters/remote-a/sftp"
+	for _, invalid := range []string{
+		legacy, sftpClusterTestFP + "=", sftpClusterTestFP + "A", sftpClusterTestFP[:len(sftpClusterTestFP)-1],
+		"SHA256:" + strings.Repeat("_", 42) + "A", "sha256:" + strings.Repeat("A", 43),
+		"SHA256:A\r\n" + strings.Repeat("A", 42),
+	} {
+		raw, err := json.Marshal(sftpEndpointReq{Address: "new.example", HostKeyFingerprint: invalid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rr := env.do(t, http.MethodPut, path, string(raw), false)
+		if rr.Code != http.StatusBadRequest || sftpProblemID(t, rr) != "server.sftp.fingerprint_invalid" {
+			t.Fatalf("accepted invalid fingerprint %q: %d %s", invalid, rr.Code, rr.Body)
+		}
+	}
+	view := sftpClusterTestDecode[sftpClusterView](t, env.do(t, http.MethodGet, path, "", false))
+	if view.HostKeyFingerprint == nil || *view.HostKeyFingerprint != legacy || view.Address == nil || *view.Address != "old.example" {
+		t.Fatal("validation lost or rewrote a stored display value")
+	}
+}
+
 func TestSFTPClusterUnit_LocalWithoutAddressOrKey(t *testing.T) {
 	env := newSFTPClusterTestEnv(t, "")
 	local := sftpClusterTestDecode[sftpClusterView](t, env.do(t, http.MethodGet, "/clusters/"+scope.DefaultCluster+"/sftp", "", false))
@@ -241,6 +275,9 @@ func TestSFTPClusterUnit_PutEndpointValidation(t *testing.T) {
 		{"md5 fingerprint", `{"address":"files.example.com:2222","hostKeyFingerprint":"MD5:aa:bb"}`, "server.sftp.fingerprint_invalid"},
 		{"short fingerprint", `{"address":"files.example.com:2222","hostKeyFingerprint":"SHA256:abc"}`, "server.sftp.fingerprint_invalid"},
 		{"invalid json", `{not json`, "server.common.invalid_json"},
+		{"duplicate address", `{"Address":"hidden.example","address":"files.example","hostKeyFingerprint":"` + fp + `"}`, "server.common.invalid_json"},
+		{"extra field", `{"address":"files.example","hostKeyFingerprint":"` + fp + `","cluster":"local"}`, "server.common.invalid_json"},
+		{"second value", `{"address":"files.example","hostKeyFingerprint":"` + fp + `"} {}`, "server.common.invalid_json"},
 	}
 	for _, tc := range cases {
 		rr := env.do(t, http.MethodPut, "/clusters/remote-a/sftp", tc.body, false)
@@ -289,6 +326,7 @@ func TestSFTPClusterUnit_SFTPSessionAndMissingCallerRefused(t *testing.T) {
 func TestSFTPClusterUnit_ValidSFTPAddress(t *testing.T) {
 	ok := []string{"files.example.com", "files.example.com:2222", "203.0.113.7:30222", "[2001:db8::1]:2222", "[2001:db8::1]"}
 	bad := []string{"", " ", "a b", "http://x", "x/y", "user@x", "x?y", ":2222", "x:0", "x:65536", "x:port", "2001:db8::1", "[::1]:x"}
+	bad = append(bad, "files.example:", "files.example:+22", "files.\nexample", "files\rhost", "files\u00a0host", "host\x00name", "[host]:22", "[host]", "[127.0.0.1]", "[::1]:", "[broken", "host]")
 	for _, a := range ok {
 		if !validSFTPAddress(a) {
 			t.Errorf("address %q should be valid", a)
@@ -301,6 +339,131 @@ func TestSFTPClusterUnit_ValidSFTPAddress(t *testing.T) {
 	}
 	if validSFTPAddress(strings.Repeat("a", 256)) {
 		t.Error("an address over 255 characters should be invalid")
+	}
+}
+
+func TestClusterSFTPMetadataRechecksAfterSlowFingerprint(t *testing.T) {
+	ctx := t.Context()
+	store, reg := newTestStore(t), bindingTestRegistry()
+	seedRole(t, store, "sftp-inspector", "sftp:endpoint:read", "sftp:tokens:read", "sftp:tokens:issue")
+	actor := seedUser(t, store, "service-reader", "sftp-inspector", "")
+	pgBind(t, store, actor, "sftp-inspector")
+	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+	token, _, err := sessions.CreateSFTPServiceToken(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var change func(context.Context)
+	deps := sftpClusterDeps{
+		sessions: sessions, defaultCluster: "local", localAddress: "service.example",
+		exists: func(context.Context, string) (bool, error) { return true, nil },
+		localFingerprint: func(c context.Context) (string, error) {
+			if change != nil {
+				change(c)
+				change = nil
+			}
+			return sftpClusterTestFP, nil
+		},
+	}
+	r := chi.NewRouter()
+	r.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil))
+	r.Route("/clusters", func(r chi.Router) { mountSFTPClusterRoutes(r, deps) })
+	get := func(name string, want int) string {
+		t.Helper()
+		cookie, _, err := sessions.Create(ctx, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/clusters/"+name+"/sftp", nil)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+		req.Header.Set("Accept", "application/problem+json")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != want || change != nil {
+			t.Fatalf("get %s status %d after fingerprint=%v", name, rec.Code, change == nil)
+		}
+		return rec.Body.String()
+	}
+	if raw := get("local", 200); !strings.Contains(raw, token.Prefix) || !strings.Contains(raw, sftpClusterTestFP) || !strings.Contains(raw, `"issueToken":true`) {
+		t.Fatalf("missing authorized sections: %s", raw)
+	}
+	change = func(c context.Context) {
+		if _, err := store.DB.ExecContext(c, `DELETE FROM role_permissions WHERE role_name='sftp-inspector' AND permission='sftp:tokens:read'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if raw := get("local", 200); strings.Contains(raw, token.Prefix) || strings.Contains(raw, `"tokens"`) || !strings.Contains(raw, sftpClusterTestFP) || !strings.Contains(raw, `"issueToken":false`) {
+		t.Fatalf("section remained visible without its view: %s", raw)
+	}
+	change = func(c context.Context) {
+		if err := sessions.DeleteForUser(c, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if revoked, unknown := get("local", 404), get("absent", 404); revoked != unknown || strings.Contains(revoked, sftpClusterTestFP) || !strings.Contains(revoked, "server.not_found") {
+		t.Fatalf("revoked and missing responses differ: %s vs %s", revoked, unknown)
+	}
+}
+
+func TestSFTPClusterReplacementAfterAdmission(t *testing.T) {
+	ctx := t.Context()
+	store, reg := newTestStore(t), bindingTestRegistry()
+	actor := bindingTestAdmin(t, store)
+	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+	token, _, err := sessions.CreateSFTPServiceToken(ctx, "remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := reg.Management()
+	replacement := newCluster("remote", nil, nil)
+	replacement.SetUID("another-registration")
+	nextRegistration := fakeKubeClientWithClusters(replacement)
+	app := chi.NewRouter()
+	app.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil))
+	admitted := 0
+	app.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			admitted++
+			reg.SetManagement(nextRegistration)
+			next.ServeHTTP(w, r)
+		})
+	})
+	MountClustersWithSFTP(app, reg, old, "system", SFTPClusterMount{Sessions: sessions})
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/clusters/remote/sftp", ""},
+		{"PUT", "/clusters/remote/sftp", `{"address":"files.example.org","hostKeyFingerprint":"` + sftpClusterTestFP + `"}`},
+		{"POST", "/clusters/remote/sftp-token", ""},
+		{"DELETE", "/clusters/remote/sftp-token/" + idPath(token.ID), ""},
+	} {
+		reg.SetManagement(old)
+		cookie, csrf, err := sessions.Create(ctx, actor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(ctx, tc.method, tc.path, strings.NewReader(tc.body))
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
+		req.Header.Set("Accept", "application/problem+json")
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || sftpProblemID(t, rec) != httperr.IDNotFound {
+			t.Fatalf("%s %s: %d %s", tc.method, tc.path, rec.Code, rec.Body)
+		}
+	}
+	if admitted != 4 {
+		t.Fatalf("expected all requests to reach handlers, got %d", admitted)
+	}
+	if _, found, err := sessions.GetSFTPClusterEndpoint(ctx, "remote"); err != nil || found {
+		t.Fatalf("replacement endpoint changed: %v", err)
+	}
+	if tokens, err := sessions.ListSFTPServiceTokens(ctx, "remote"); err != nil || len(tokens) != 0 {
+		t.Fatalf("replacement received a service token: %v", err)
+	}
+	reg.SetManagement(old)
+	if tokens, err := sessions.ListSFTPServiceTokens(ctx, "remote"); err != nil || len(tokens) != 1 || tokens[0].ID != token.ID || tokens[0].RevokedAt != nil {
+		t.Fatalf("original token changed: %+v %v", tokens, err)
 	}
 }
 
@@ -324,7 +487,7 @@ func TestSFTPClusterUnit_HostKeyFingerprint(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("fingerprint = %q, %v; want %q", got, err, want)
 	}
-	if !sftpFingerprintPattern.MatchString(got) {
+	if !validSFTPHostKeyFingerprint(got) {
 		t.Fatalf("fingerprint %q does not match the accepted format", got)
 	}
 	if _, err := sftpHostKeyFingerprint([]byte("not a key")); err == nil {
@@ -340,5 +503,11 @@ func TestSFTPClusterUnit_HostKeyFingerprint(t *testing.T) {
 	}
 	if known, err := clusterExists("default", nil)(t.Context(), "default"); err != nil || !known {
 		t.Fatalf("local cluster: %v, %v", known, err)
+	}
+	if fp, err := localSFTPFingerprint(&kube.Client{}, "ns", "host")(t.Context()); err != nil || fp != "" {
+		t.Fatalf("unavailable Secret store: %q, %v", fp, err)
+	}
+	if known, err := clusterExists("default", &kube.Client{})(t.Context(), "remote-a"); err != nil || known {
+		t.Fatalf("unavailable registration store: %v, %v", known, err)
 	}
 }

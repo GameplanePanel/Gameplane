@@ -9,11 +9,14 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
 )
 
 type sftpDutyKey struct{}
 type sftpRegistrationDuties struct {
 	cluster string
+	uid     string
 	keys    map[string]bool
 }
 
@@ -26,6 +29,30 @@ func SFTPRequestDuty(ctx context.Context, cluster, key string) bool {
 		return false
 	}
 	return SFTPClusterDuty(auth.UserFromContext(ctx), cluster, key)
+}
+
+// CurrentSFTPDuties rechecks the browser and registration once after the
+// fingerprint and service-token reads. A view can shrink during dispatch.
+func CurrentSFTPDuties(ctx context.Context, cluster string) (func(string) bool, error) {
+	admitted := func(key string) bool { return SFTPRequestDuty(ctx, cluster, key) }
+	rt := access.RuntimeFrom(ctx)
+	if rt == nil {
+		return admitted, nil
+	}
+	deny := func(string) bool { return false }
+	bound, ok := ctx.Value(sftpDutyKey{}).(sftpRegistrationDuties)
+	if !ok || bound.cluster != cluster || rt.Registry == nil {
+		return deny, nil
+	}
+	uid, err := rt.Registry.RegistrationUID(ctx, cluster)
+	if err != nil || uid == "" || uid != bound.uid {
+		return deny, nil
+	}
+	policy, err := ReadClusterSFTPPolicy(ctx, rt, auth.UserFromContext(ctx))
+	if err != nil {
+		return deny, fmt.Errorf("recheck SFTP registration view: %w", err)
+	}
+	return func(key string) bool { return admitted(key) && policy.Allows(cluster, uid, key) }, nil
 }
 
 func sftpManagementRoute(method, path string) (cluster string, required []string) {
@@ -79,7 +106,7 @@ func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Ha
 	}
 	uid, err := rt.Registry.RegistrationUID(r.Context(), cluster)
 	if err != nil {
-		http.NotFound(w, r)
+		httperr.WriteMessage(w, r, messages.New(httperr.IDNotFound, nil))
 		return
 	}
 	policy, err := ReadClusterSFTPPolicy(r.Context(), rt, u)
@@ -88,7 +115,7 @@ func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Ha
 		return
 	}
 	if !policy.CanRead(cluster, uid) {
-		http.NotFound(w, r)
+		httperr.WriteMessage(w, r, messages.New(httperr.IDNotFound, nil))
 		return
 	}
 	keys := map[string]bool{}
@@ -101,6 +128,6 @@ func dispatchSFTPManagement(w http.ResponseWriter, r *http.Request, next http.Ha
 			return
 		}
 	}
-	ctx := context.WithValue(r.Context(), sftpDutyKey{}, sftpRegistrationDuties{cluster, keys})
+	ctx := context.WithValue(r.Context(), sftpDutyKey{}, sftpRegistrationDuties{cluster: cluster, uid: uid, keys: keys})
 	next.ServeHTTP(w, r.WithContext(auth.WithSFTPRegistration(ctx, cluster, uid)))
 }

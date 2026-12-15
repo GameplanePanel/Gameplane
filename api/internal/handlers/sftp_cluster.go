@@ -3,15 +3,18 @@ package handlers
 import (
 	"context"
 	"crypto"
-	"encoding/json"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
-	"regexp"
+	"net/netip"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/ssh"
@@ -57,7 +60,14 @@ type sftpClusterDeps struct {
 // sftpHostKeyDataKey is the Secret key the chart writes the SFTP host key under.
 const sftpHostKeyDataKey = "host_key"
 
-var sftpFingerprintPattern = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
+func validSFTPHostKeyFingerprint(fp string) bool {
+	body, ok := strings.CutPrefix(fp, "SHA256:")
+	if !ok || len(body) != base64.RawStdEncoding.EncodedLen(sha256.Size) {
+		return false
+	}
+	digest, err := base64.RawStdEncoding.Strict().DecodeString(body)
+	return err == nil && len(digest) == sha256.Size
+}
 
 // sftpHostKeyFingerprint returns the OpenSSH SHA256 fingerprint of the public half of a PEM private host key.
 func sftpHostKeyFingerprint(pemData []byte) (string, error) {
@@ -81,10 +91,11 @@ func sftpHostKeyFingerprint(pemData []byte) (string, error) {
 // unreadable key is logged and reported as "" so the cluster view still loads.
 func localSFTPFingerprint(k *kube.Client, ns, secretName string) func(ctx context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		if k == nil {
+		secrets := k.Secrets(ns)
+		if secrets == nil {
 			return "", nil
 		}
-		secret, err := k.Secrets(ns).Get(ctx, secretName, metav1.GetOptions{})
+		secret, err := secrets.Get(ctx, secretName, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return "", nil
 		}
@@ -94,6 +105,9 @@ func localSFTPFingerprint(k *kube.Client, ns, secretName string) func(ctx contex
 		}
 		if err != nil {
 			return "", fmt.Errorf("read sftp host key secret: %w", err)
+		}
+		if secret == nil || secret.DeletionTimestamp != nil {
+			return "", nil
 		}
 		data := secret.Data[sftpHostKeyDataKey]
 		if len(data) == 0 {
@@ -114,47 +128,52 @@ func clusterExists(defaultID string, k *kube.Client) func(ctx context.Context, n
 		if name == defaultID {
 			return true, nil
 		}
-		if k == nil {
+		registrations := k.Clusters()
+		if registrations == nil {
 			return false, nil
 		}
-		_, err := k.Clusters().Get(ctx, name, metav1.GetOptions{})
+		registration, err := registrations.Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return false, nil
 		}
 		if err != nil {
 			return false, fmt.Errorf("get cluster %s: %w", name, err)
 		}
-		return true, nil
+		return registration != nil && registration.GetName() == name && registration.GetNamespace() == "" &&
+			registration.GetUID() != "" && registration.GetDeletionTimestamp() == nil, nil
 	}
 }
 
 // validSFTPAddress accepts host, host:port, [v6]:port. The address is shown to users, so it carries no path,
 // userinfo or scheme.
 func validSFTPAddress(addr string) bool {
-	if addr == "" || len(addr) > 255 || strings.ContainsAny(addr, " \t/\\@?#") {
+	if addr == "" || len(addr) > 255 || strings.ContainsAny(addr, "/\\@?#") ||
+		strings.ContainsFunc(addr, unicode.IsSpace) || strings.ContainsFunc(addr, unicode.IsControl) {
 		return false
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		// A bracketed IPv6 literal without a port; any other colon means a bare IPv6 address, which needs brackets.
 		if strings.HasPrefix(addr, "[") && strings.HasSuffix(addr, "]") {
-			return net.ParseIP(addr[1:len(addr)-1]) != nil
+			ip, err := netip.ParseAddr(addr[1 : len(addr)-1])
+			return err == nil && ip.Is6()
 		}
-		if strings.Contains(addr, ":") {
+		if strings.ContainsAny(addr, ":[]") {
 			return false
 		}
-		host, port = addr, ""
+		return true
 	}
-	if host == "" {
+	if host == "" || port == "" {
 		return false
 	}
-	if port != "" {
-		n, convErr := strconv.Atoi(port)
-		if convErr != nil || n < 1 || n > 65535 {
+	if strings.HasPrefix(addr, "[") {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || !ip.Is6() {
 			return false
 		}
 	}
-	return true
+	n, convErr := strconv.ParseUint(port, 10, 16)
+	return convErr == nil && n > 0
 }
 
 // splitSFTPAddress splits a validated host, host:port or [v6]:port address. Without a port, defaultPort applies.
@@ -292,13 +311,12 @@ func (h *sftpClusterHandler) get(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	view := sftpClusterView{sftpRegistrationView: sftpRegistrationView{Cluster: name, Local: name == h.d.defaultCluster}}
 	rights := &view.Capabilities
-	rights.ViewEndpoint = rbac.SFTPRequestDuty(ctx, name, "sftp:endpoint:read")
-	rights.ViewTokens = rbac.SFTPRequestDuty(ctx, name, "sftp:tokens:read")
-	rights.EditEndpoint = rights.ViewEndpoint && !view.Local && rbac.SFTPRequestDuty(ctx, name, "sftp:endpoint:edit")
-	rights.IssueToken = rights.ViewTokens && rbac.SFTPRequestDuty(ctx, name, "sftp:tokens:issue")
-	rights.RevokeToken = rights.ViewTokens && rbac.SFTPRequestDuty(ctx, name, "sftp:tokens:revoke")
-	if rights.ViewEndpoint {
+	if rbac.SFTPRequestDuty(ctx, name, "sftp:endpoint:read") {
 		address, fp, err := h.endpoint(ctx, name)
+		if errors.Is(err, sql.ErrNoRows) {
+			httperr.WriteMessage(w, req, messages.New(httperr.IDNotFound, nil))
+			return
+		}
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
@@ -310,9 +328,13 @@ func (h *sftpClusterHandler) get(w http.ResponseWriter, req *http.Request) {
 			view.HostKeyFingerprint = &fp
 		}
 	}
-	if rights.ViewTokens {
+	if rbac.SFTPRequestDuty(ctx, name, "sftp:tokens:read") {
 		view.Tokens = []auth.SFTPServiceToken{}
 		tokens, err := h.d.sessions.ListSFTPServiceTokens(ctx, name)
+		if errors.Is(err, sql.ErrNoRows) {
+			httperr.WriteMessage(w, req, messages.New(httperr.IDNotFound, nil))
+			return
+		}
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
@@ -321,6 +343,23 @@ func (h *sftpClusterHandler) get(w http.ResponseWriter, req *http.Request) {
 			if t.RevokedAt == nil {
 				view.Tokens = append(view.Tokens, t)
 			}
+		}
+	}
+	allowed, err := rbac.CurrentSFTPDuties(ctx, name)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	rights.ViewEndpoint = allowed("sftp:endpoint:read")
+	rights.ViewTokens = allowed("sftp:tokens:read")
+	rights.EditEndpoint = rights.ViewEndpoint && !view.Local && allowed("sftp:endpoint:edit")
+	rights.IssueToken = rights.ViewTokens && allowed("sftp:tokens:issue")
+	rights.RevokeToken = rights.ViewTokens && allowed("sftp:tokens:revoke")
+	if !rights.ViewTokens {
+		view.Tokens = nil
+		if !rights.ViewEndpoint {
+			httperr.WriteMessage(w, req, messages.New(httperr.IDNotFound, nil))
+			return
 		}
 	}
 	if !rights.ViewEndpoint {
@@ -341,7 +380,7 @@ func (h *sftpClusterHandler) putEndpoint(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	var body sftpEndpointReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !strictJSONBody(w, req, &body, 1<<20) {
 		httperr.WriteMessage(w, req, messages.New("server.common.invalid_json", nil))
 		return
 	}
@@ -351,22 +390,31 @@ func (h *sftpClusterHandler) putEndpoint(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	fp := strings.TrimSpace(body.HostKeyFingerprint)
-	if !sftpFingerprintPattern.MatchString(fp) {
+	if !validSFTPHostKeyFingerprint(fp) {
 		httperr.WriteMessage(w, req, messages.New("server.sftp.fingerprint_invalid", nil))
 		return
 	}
 	ep, err := h.d.sessions.SetSFTPClusterEndpoint(req.Context(), auth.SFTPClusterEndpoint{
 		Cluster: name, Address: address, HostKeyFingerprint: fp,
 	})
-	if errors.Is(err, auth.ErrCredentialSessionChanged) {
-		accountDenied(w, req)
-		return
-	}
-	if err != nil {
-		httperr.Write(w, req, err)
+	if sftpRegistrationWriteFailed(w, req, err) {
 		return
 	}
 	writeJSON(w, ep)
+}
+
+func sftpRegistrationWriteFailed(w http.ResponseWriter, req *http.Request, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, auth.ErrCredentialSessionChanged):
+		accountDenied(w, req)
+	case errors.Is(err, sql.ErrNoRows), apierrors.IsNotFound(err):
+		httperr.WriteMessage(w, req, messages.New(httperr.IDNotFound, nil))
+	default:
+		httperr.Write(w, req, err)
+	}
+	return true
 }
 
 // createToken mints a service token for a cluster. The token is returned once. Two active tokens per cluster
@@ -377,18 +425,14 @@ func (h *sftpClusterHandler) createToken(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	tok, raw, err := h.d.sessions.CreateSFTPServiceToken(req.Context(), name)
-	if errors.Is(err, auth.ErrCredentialSessionChanged) {
-		accountDenied(w, req)
-		return
-	}
 	if errors.Is(err, auth.ErrSFTPServiceTokenLimit) {
 		httperr.WriteMessage(w, req, messages.New("server.sftp.token_limit_reached", nil))
 		return
 	}
-	if err != nil {
-		httperr.Write(w, req, err)
+	if sftpRegistrationWriteFailed(w, req, err) {
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSONCreated(w, sftpTokenCreated{SFTPServiceToken: tok, Token: raw})
 }
 
@@ -403,16 +447,11 @@ func (h *sftpClusterHandler) revokeToken(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	err := h.d.sessions.RevokeSFTPServiceToken(req.Context(), name, id)
-	if errors.Is(err, auth.ErrCredentialSessionChanged) {
-		accountDenied(w, req)
-		return
-	}
 	if errors.Is(err, auth.ErrSFTPNotFound) {
 		httperr.WriteMessage(w, req, messages.New("server.sftp.token_not_found", nil))
 		return
 	}
-	if err != nil {
-		httperr.Write(w, req, err)
+	if sftpRegistrationWriteFailed(w, req, err) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

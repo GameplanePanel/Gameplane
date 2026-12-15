@@ -125,7 +125,7 @@ func TestSFTPClusterEnvtest_RemoteTokensStayPerCluster(t *testing.T) {
 		ID int64 `json:"id"`
 	}](t, rr)
 
-	fp := "SHA256:" + strings.Repeat("C", 43)
+	fp := "SHA256:" + strings.Repeat("C", 42) + "A"
 	rr = sftpClusterEnvtestDo(t, h, http.MethodPut, "/clusters/"+remoteA+"/sftp",
 		`{"address":"sftp.`+remoteA+`.example.com:2222","hostKeyFingerprint":"`+fp+`"}`, false)
 	if rr.Code != http.StatusOK {
