@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,9 +88,11 @@ type fleetInventory struct {
 }
 
 type fleetPlacement struct {
-	Cluster   string                      `json:"cluster"`
-	Namespace string                      `json:"namespace"`
-	Templates []unstructured.Unstructured `json:"templates"`
+	Cluster          string                      `json:"cluster"`
+	Namespace        string                      `json:"namespace"`
+	Templates        []unstructured.Unstructured `json:"templates"`
+	TemplatesLimited bool                        `json:"templatesLimited"`
+	SecurityFields   []string                    `json:"securityFields"`
 }
 
 type fleetIssue struct {
@@ -142,7 +145,10 @@ type fleetFilter struct {
 }
 
 func parseFleetFilter(req *http.Request) (fleetFilter, error) {
-	q := req.URL.Query()
+	q, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return fleetFilter{}, errors.New("invalid fleet filters")
+	}
 	f := fleetFilter{cluster: strings.TrimSpace(q.Get("cluster")), namespace: strings.TrimSpace(q.Get("namespace")), limit: fleetMaxItems}
 	for _, key := range []string{"cluster", "namespace", "limit"} {
 		if len(q[key]) > 1 {
@@ -388,6 +394,7 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 	defer cancel()
 	cfgRules := newConfigRuleCache(s.cluster.k)
 	continuation := ""
+	tokens := map[string]bool{}
 	seen := map[string]bool{}
 	for scanned := 0; ; {
 		if ctx.Err() != nil {
@@ -453,10 +460,11 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 		if list.GetContinue() == "" {
 			return out
 		}
-		if list.GetContinue() == continuation {
+		if tokens[list.GetContinue()] {
 			return fail("limit")
 		}
 		continuation = list.GetContinue()
+		tokens[continuation] = true
 	}
 }
 
@@ -760,24 +768,14 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 		for _, ns := range placement.namespaces {
-			templates := result.templates
-			if !u.Can("templates:read", true, placement.cluster.id, "") {
-				ids, err := selectedUIDs(ctx, serverpolicy.RuntimeFrom(ctx), u, placement.cluster.id, ns, "templates:use")
-				if err != nil {
-					out.Partial = true
-					out.Issues = append(out.Issues, *fleetSafeIssue(placement.cluster.id, ns, "unavailable"))
-					continue
-				}
-				visible := []unstructured.Unstructured{}
-				for _, obj := range templates {
-					if ids[string(obj.GetUID())] && obj.GetDeletionTimestamp() == nil {
-						visible = append(visible, placementTemplate(obj))
-					}
-				}
-				templates = visible
-				if len(templates) == 0 {
-					continue
-				}
+			item, err := allowedPlacement(ctx, u, placement.cluster, ns, result.templates)
+			if err != nil {
+				out.Partial = true
+				out.Issues = append(out.Issues, *fleetSafeIssue(placement.cluster.id, ns, "unavailable"))
+				continue
+			}
+			if len(item.Templates) == 0 {
+				continue
 			}
 			if len(out.Items) >= f.limit || remaining == 0 {
 				out.Partial = true
@@ -786,13 +784,13 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 				writeJSON(w, out)
 				return
 			}
-			if len(templates) > remaining {
-				templates = templates[:remaining]
+			if len(item.Templates) > remaining {
+				item.Templates = item.Templates[:remaining]
 				out.Partial = true
 				out.Issues = append(out.Issues, *fleetSafeIssue(placement.cluster.id, ns, "limit"))
 			}
-			remaining -= len(templates)
-			out.Items = append(out.Items, fleetPlacement{Cluster: placement.cluster.id, Namespace: ns, Templates: templates})
+			remaining -= len(item.Templates)
+			out.Items = append(out.Items, item)
 		}
 	}
 	out.TotalReturned = len(out.Items)
@@ -807,6 +805,7 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 	ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 	defer cancel()
 	continuation := ""
+	tokens := map[string]bool{}
 	seen := map[string]bool{}
 	for {
 		if ctx.Err() != nil {
@@ -824,8 +823,9 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 		}
 		for i := range min(len(list.Items), fleetPageSize) {
 			obj := list.Items[i]
-			if !seen[obj.GetName()] {
+			if obj.GetNamespace() == "" && obj.GetName() != "" && obj.GetDeletionTimestamp() == nil && !seen[obj.GetName()] {
 				seen[obj.GetName()] = true
+				clearTemplateControls(&obj)
 				items = append(items, obj)
 			}
 		}
@@ -836,9 +836,10 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 			sort.Slice(items, func(i, j int) bool { return items[i].GetName() < items[j].GetName() })
 			return items, ""
 		}
-		if list.GetContinue() == continuation {
+		if tokens[list.GetContinue()] {
 			return items, "limit"
 		}
 		continuation = list.GetContinue()
+		tokens[continuation] = true
 	}
 }
