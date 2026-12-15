@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"reflect"
+	"slices"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -136,6 +137,9 @@ func cloneStillAuthorized(r *http.Request, k *kube.Client, src, clone *unstructu
 // A field only participates if the clone carries its value. Configuration
 // aliases use the same Block policy as the native settings endpoint.
 func copySettingsVisible(ctx context.Context, b access.Binding, src *unstructured.Unstructured, fromBackup bool) bool {
+	if fromBackup && !canCopyLiveReferences(ctx, b, src) {
+		return false
+	}
 	for _, field := range []string{"mods", "modpack"} {
 		if _, present, err := unstructured.NestedMap(src.Object, "spec", field); err != nil || present && !b.Snapshot.CanCopySetting(ctx, b.Server, "content.view", "", !fromBackup) {
 			return false
@@ -157,9 +161,49 @@ func copySettingsVisible(ctx context.Context, b access.Binding, src *unstructure
 	if err != nil {
 		return false
 	}
-	for key := range values {
-		if !b.Snapshot.CanCopySetting(ctx, b.Server, "settings.game.view", key, !fromBackup) {
+	protected, err := kube.ProtectedConfigKeys(src.GetAnnotations())
+	if err != nil {
+		return false
+	}
+	for key, value := range values {
+		// A volume snapshot does not contain the source's live password
+		// settings. Require a positive redacted view for each one copied.
+		password := value != nil && value != "" && (b.Server.SecretSetting(key) || slices.Contains(protected, key))
+		if !b.Snapshot.CanCopySetting(ctx, b.Server, "settings.game.view", key, !fromBackup || password) {
 			return false
+		}
+	}
+	return true
+}
+
+// CSI duplicates source-owned objects that do not travel in the backup.
+// A tunnel has its own redacted view and replacement operation. Arbitrary
+// environment references are available only through full server settings.
+func canCopyLiveReferences(ctx context.Context, b access.Binding, src *unstructured.Unstructured) bool {
+	_, has, err := unstructured.NestedMap(src.Object, "spec", "networking", "tunnel", "credentialsSecretRef")
+	if err != nil {
+		return false
+	}
+	if has {
+		const replace = "tunnelCredentials.replace"
+		op := access.Request{Action: replace, Operation: access.Projection(replace)}
+		if !b.Snapshot.CanCopySetting(ctx, b.Server, "settings.networking.view", "tunnel.credentials", true) ||
+			b.Snapshot.Decide(op, b.Server.Gates(ctx)).Status != access.Permitted {
+			return false
+		}
+	}
+	env, _, err := unstructured.NestedSlice(src.Object, "spec", "env")
+	if err != nil {
+		return false
+	}
+	for _, raw := range env {
+		row, ok := raw.(map[string]any)
+		from, _, err := unstructured.NestedMap(row, "valueFrom")
+		if !ok || err != nil {
+			return false
+		}
+		if from["secretKeyRef"] != nil || from["configMapKeyRef"] != nil {
+			return b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write")
 		}
 	}
 	return true

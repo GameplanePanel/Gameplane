@@ -96,27 +96,36 @@ func (h *registryHandler) admitInitialContent(r *http.Request, k *kube.Client, o
 	if !valid {
 		return false
 	}
-	if len(choice.ids) == 0 && choice.pack == nil {
-		return prepareContentEnvironment(ctx, k, obj, nil, false)
-	}
 	cl, ns := scope.RequestedCluster(r), obj.GetNamespace()
-	current := func(ctx context.Context) (access.Binding, bool) {
+	currentPlacement := func(ctx context.Context) (*auth.User, bool) {
 		actor, err := currentWorkloadActor(ctx, rt, k, cl, ns)
-		if err != nil || actor == nil || !rbac.InfrastructureAllowed(actor, cl, ns, "servers:create", "servers:write") {
+		if err != nil || actor == nil || !rbac.InfrastructureAllowed(actor, cl, ns, "servers:create", "servers:write") ||
+			auth.UserFromContext(ctx).Can("servers:write", true, cl, ns) && !actor.Can("servers:write", true, cl, ns) {
+			return nil, false
+		}
+		check := r.WithContext(auth.WithUser(ctx, actor))
+		checked := obj.DeepCopy()
+		return actor, checkProvisionTemplate(check, k, ns, checked) == nil && maps.Equal(checked.GetAnnotations(), obj.GetAnnotations())
+	}
+	if len(choice.ids) == 0 && choice.pack == nil {
+		if !prepareContentEnvironment(ctx, k, obj, nil, false) {
+			return false
+		}
+		_, ok := currentPlacement(ctx)
+		return ok && (!csi || source != nil && sourceCopyCurrent(ctx, rt, *source, true))
+	}
+	current := func(ctx context.Context) (access.Binding, bool) {
+		actor, ok := currentPlacement(ctx)
+		if !ok {
 			return access.Binding{}, false
 		}
 		actorCtx := auth.WithUser(ctx, actor)
-		check := r.WithContext(actorCtx)
-		checked := obj.DeepCopy()
-		if checkProvisionTemplate(check, k, ns, checked) != nil || !maps.Equal(checked.GetAnnotations(), obj.GetAnnotations()) {
-			return access.Binding{}, false
-		}
 		b, err := rt.ProvisionContentBinding(actorCtx, actor.ID, cl, ns, obj)
 		if err != nil || csi && (source == nil || !source.Server.SameContentRuntime(b.Server)) ||
 			!safeInitialEnvironment(b.Server.ContentTemplate(), obj) {
 			return access.Binding{}, false
 		}
-		return b, h.permitInitialEffects(check, k, b, choice)
+		return b, h.permitInitialEffects(r.WithContext(actorCtx), k, b, choice)
 	}
 	b, ok := current(ctx)
 	if !ok {
@@ -134,13 +143,10 @@ func (h *registryHandler) admitInitialContent(r *http.Request, k *kube.Client, o
 			return false
 		}
 	}
-	if source != nil && !sourceContentCurrent(ctx, rt, *source, csi) {
-		return false
-	}
 	live, ok := current(ctx)
 	a, z := b.Server.Target, live.Server.Target
 	return ok && ctx.Err() == nil && a.RegistrationUID == z.RegistrationUID && a.NamespaceUID == z.NamespaceUID &&
-		b.Server.SameContentPolicy(live.Server)
+		b.Server.SameContentPolicy(live.Server) && (source == nil || sourceCopyCurrent(ctx, rt, *source, csi))
 }
 
 func (h *registryHandler) permitInitialEffects(r *http.Request, k *kube.Client, b access.Binding, choice initialContent) bool {
@@ -164,11 +170,16 @@ func (h *registryHandler) permitInitialEffects(r *http.Request, k *kube.Client, 
 	return ok && prov.modpacks != nil && prov.modpacks.refEnv != "" && h.modpacksBlockedReason(r.Context(), target, prov) == ""
 }
 
-func sourceContentCurrent(ctx context.Context, rt *access.Runtime, prior access.Binding, csi bool) bool {
+func sourceCopyCurrent(ctx context.Context, rt *access.Runtime, prior access.Binding, csi bool) bool {
 	t := prior.Server.Target
 	next, err := rt.RecoveryBinding(ctx, prior.Snapshot.UserID, t.Cluster, t.Namespace, t.Name, t.UID)
 	if err != nil || next.Server.Target.RegistrationUID != t.RegistrationUID || next.Server.Target.NamespaceUID != t.NamespaceUID ||
-		!prior.Server.SameContentPolicy(next.Server) {
+		prior.Server.Target.Template != next.Server.Target.Template {
+		return false
+	}
+	// Some legacy catalog entries have no spec. They can supply neither
+	// content nor schema grants. A transition to or from that state fails.
+	if !prior.Server.SameContentRuntime(next.Server) && (prior.Server.ContentTemplate() != nil || next.Server.ContentTemplate() != nil) {
 		return false
 	}
 	old, cur := prior.Server.Object, next.Server.Object
