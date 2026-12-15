@@ -261,6 +261,26 @@ func TestTemplateKeyChangesRequireExactAuthorityAndRecipient(t *testing.T) {
 	}
 }
 
+func TestTemplateRCONInputsRetainExactGrantKey(t *testing.T) {
+	tmpl := modpackTestTemplate("game")
+	for _, key := range []string{"password", "Game.Console", "server_password"} {
+		ref := map[string]any{"name": "app-login", "key": key}
+		if err := unstructured.SetNestedMap(tmpl.Object, ref, "spec", "rcon", "passwordSecretRef"); err != nil {
+			t.Fatal(err)
+		}
+		inputs, valid := templateCredentialInputs(tmpl)
+		if !valid || inputs.links["rcon"] != "app-login" || inputs.rconKey != key {
+			t.Fatalf("lost RCON reference or key for %q", key)
+		}
+	}
+	for _, key := range []string{"", "bad/key", "untrimmed "} {
+		_ = unstructured.SetNestedField(tmpl.Object, key, "spec", "rcon", "passwordSecretRef", "key")
+		if _, valid := templateCredentialInputs(tmpl); valid {
+			t.Fatalf("accepted invalid RCON key %q", key)
+		}
+	}
+}
+
 func TestTemplateSecretLinksCheckDutyAndLivePurpose(t *testing.T) {
 	for _, purpose := range []string{"provider", "rcon"} {
 		for _, condition := range []string{"missing", "allowed", "owner", "role", "reserved", "cross-link", "env-link", "previous-recipient", "rcon-grant", "generated-grant"} {

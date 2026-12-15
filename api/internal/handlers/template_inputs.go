@@ -150,14 +150,14 @@ func templateCredentialInputs(tmpl *unstructured.Unstructured) (templateInputs, 
 	return in, true
 }
 
-func (in templateInputs) readProviderInputs(data map[string]any) bool {
+func (in *templateInputs) readProviderInputs(data map[string]any) bool {
 	rcon, has, err := unstructured.NestedString(data, "rcon", "passwordSecretRef", "name")
 	if err != nil || has && len(validation.IsDNS1123Subdomain(rcon)) != 0 {
 		return false
 	}
 	if has {
 		in.rconKey, _, err = unstructured.NestedString(data, "rcon", "passwordSecretRef", "key")
-		if err != nil || in.rconKey == "" {
+		if err != nil || len(validation.IsConfigMapKey(in.rconKey)) != 0 {
 			return false
 		}
 		in.links["rcon"] = rcon
