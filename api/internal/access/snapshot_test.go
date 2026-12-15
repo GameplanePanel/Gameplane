@@ -162,6 +162,46 @@ func TestSameAuthorityRequiresCurrentServerAndEffectiveGrants(t *testing.T) {
 	}
 }
 
+func TestSameAuthorityWithAdminAndReviewedSelectors(t *testing.T) {
+	f := newPolicy(t)
+	a := target("reviewed")
+	a.Template = fileOrigin
+	a.Definitions = map[string]string{"config": "v1", "other": "unchanged"}
+	f.saveMapping(f.nextMapping(fileMapping("v1", "files.read", "config", "subtree"), 1))
+	custom := sa.Grant{
+		Action:             "files.read",
+		TemplatePermission: &sa.PermissionReference{Template: fileOrigin, ID: "config", Definition: "v1"},
+		Selectors:          []sa.Selector{{Template: fileOrigin, Definition: "v1", Path: "config/a", Mode: "exact"}},
+	}
+	f.direct(a, "", custom)
+	f.binding(a, "zone", "*", "", "viewer", "power-user")
+	f.binding(a, "games", a.Namespace, a.NamespaceUID, "viewer")
+	f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('zone','servers:write'),('games','servers:read')")
+	f.exec("UPDATE users SET role='admin' WHERE id=?", alex)
+	f.exec("INSERT INTO user_role_bindings(user_id,role_name,binding_kind) VALUES (?,'admin','primary')", alex)
+	original := f.snap(a)
+	if !original.PrimaryAdmin || !original.HasServerRole("viewer") || !original.HasServerRole("power-user") {
+		t.Fatalf("missing primary or inherited authority: %+v", original)
+	}
+	// Different insertion orders in maps and SQL must produce the same decision inputs.
+	a.Definitions = map[string]string{"other": "unchanged", "config": "v1"}
+	f.exec("DELETE FROM workload_role_inheritance WHERE role_name='zone'")
+	f.exec("INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES ('zone','power-user'),('zone','viewer')")
+	if !original.SameAuthority(f.snap(a)) {
+		t.Fatal("unchanged assignments compared differently after reordering")
+	}
+	custom.Selectors[0].Path = "config/b"
+	f.exec("UPDATE server_access_memberships SET grants=? WHERE user_id=?", grantsJSON(t, []sa.Grant{custom}), alex)
+	current := f.snap(a)
+	if original.SameAuthority(current) {
+		t.Fatal("a changed selected path reused its old review")
+	}
+	f.exec("DELETE FROM user_role_bindings WHERE user_id=? AND binding_kind='primary'", alex)
+	if downgraded := f.snap(a); downgraded.PrimaryAdmin || current.SameAuthority(downgraded) {
+		t.Fatal("lost primary administrator binding ignored")
+	}
+}
+
 func TestAlexAndImmutableTargetsAcrossReplicas(t *testing.T) {
 	f := newPolicy(t)
 	survival, staging, production := target("survival"), target("staging"), target("production")
