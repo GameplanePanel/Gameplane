@@ -198,7 +198,7 @@ func TestClusterCleanupLeavesCredentialsReusedByCurrentRegistration(t *testing.T
 			t.Fatal(err)
 		}
 		if name == gateway {
-			h.cleanupGatewayCredential(ctx, "remote", name)
+			h.cleanupGatewayCredential(ctx, "remote", created)
 		} else {
 			h.cleanupKubeconfigCredential(ctx, "remote", created)
 		}

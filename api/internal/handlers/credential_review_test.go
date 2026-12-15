@@ -149,6 +149,99 @@ type stalledGatewayCredentialRead struct {
 	gatewayName string
 }
 
+// Replace a managed credential after the registration operation, before
+// cleanup can re-read the Secret by name. Ownership labels remain identical.
+type gatewayCleanupRace struct {
+	kube.ClusterStore
+	swap func(context.Context, string)
+	fail bool
+}
+
+func (s gatewayCleanupRace) Update(ctx context.Context, obj *unstructured.Unstructured, opts metav1.UpdateOptions, subresources ...string) (*unstructured.Unstructured, error) {
+	if s.fail {
+		s.swap(ctx, gatewayCredentialName(obj))
+		return nil, apierrors.NewBadRequest("rejected registration change")
+	}
+	current, err := s.ClusterStore.Update(ctx, obj, opts, subresources...)
+	if err == nil {
+		s.swap(ctx, "")
+	}
+	return current, err
+}
+
+func (s gatewayCleanupRace) Delete(ctx context.Context, name string, opts metav1.DeleteOptions, subresources ...string) error {
+	if err := s.ClusterStore.Delete(ctx, name, opts, subresources...); err != nil {
+		return err
+	}
+	s.swap(ctx, "")
+	return nil
+}
+
+func TestGatewayCleanupRequiresIdentityFromBeforePointerChange(t *testing.T) {
+	for _, mode := range []string{"rotate", "remove", "delete", "same-uid", "failed-stage"} {
+		t.Run(mode, func(t *testing.T) {
+			home, _, router, _ := registeredRotationFixture(t)
+			ctx := t.Context()
+			const path = "/clusters/remote/gateway"
+			in := gatewayCertificateRequest(t)
+			if rec := doClusters(t, router, http.MethodPut, path, in); rec.Code != http.StatusNoContent {
+				t.Fatalf("setup got %d", rec.Code)
+			}
+			initial, err := home.Clusters().Get(ctx, "remote", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			original := gatewayCredentialName(initial)
+			credentials := home.Secrets(standaloneTestNamespace)
+			var replacement *corev1.Secret
+			home.ClusterStore = gatewayCleanupRace{ClusterStore: home.ClusterStore, fail: mode == "failed-stage", swap: func(check context.Context, name string) {
+				if name == "" {
+					name = original
+				}
+				old, err := credentials.Get(check, name, metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if mode == "same-uid" {
+					old.Annotations = map[string]string{"owner": "replacement"}
+					replacement, err = credentials.Update(check, old, metav1.UpdateOptions{})
+				} else {
+					if err := credentials.Delete(check, name, metav1.DeleteOptions{}); err != nil {
+						t.Fatal(err)
+					}
+					replacement, err = credentials.Create(check, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: old.Labels}}, metav1.CreateOptions{})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}}
+			requestPath, method, expected := path, http.MethodPut, http.StatusNoContent
+			switch mode {
+			case "delete":
+				requestPath, method = "/clusters/remote", http.MethodDelete
+			case "remove", "same-uid":
+				method = http.MethodDelete
+			case "failed-stage":
+				expected = http.StatusBadRequest
+			}
+			rec := doClusters(t, router, method, requestPath, in)
+			if rec.Code != expected || replacement == nil {
+				t.Fatalf("mutation got %d, replacement attempted=%v", rec.Code, replacement != nil)
+			}
+			live, err := credentials.Get(ctx, replacement.Name, metav1.GetOptions{})
+			if err != nil || live.UID != replacement.UID || live.ResourceVersion != replacement.ResourceVersion {
+				t.Fatalf("cleanup touched a replacement: %v", err)
+			}
+			if mode == "failed-stage" {
+				current, err := home.Clusters().Get(ctx, "remote", metav1.GetOptions{})
+				if err != nil || gatewayCredentialName(current) != original || replacement.Name == original {
+					t.Fatalf("failed stage lost original pointer: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func (s stalledGatewayCredentialRead) Get(ctx context.Context, name string, opts metav1.GetOptions) (*corev1.Secret, error) {
 	if name == s.gatewayName {
 		<-ctx.Done()

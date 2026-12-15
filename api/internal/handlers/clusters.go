@@ -522,7 +522,7 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 	// Pin deletion to the registration we read. A health update may advance
 	// resourceVersion; a new registration with this name must survive.
 	originalUID := u.GetUID()
-	var kubeconfigSecret *corev1.Secret
+	var kubeconfigSecret, gatewaySecret *corev1.Secret
 	ctx := req.Context()
 	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current, err := h.k.Clusters().Get(ctx, name, metav1.GetOptions{})
@@ -532,6 +532,7 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 		if current == nil || current.GetUID() != originalUID || current.GetDeletionTimestamp() != nil {
 			return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name)
 		}
+		gatewaySecret = h.captureGatewayCredential(ctx, name, current)
 		secretName, _, _ := unstructured.NestedString(current.Object, "spec", "kubeconfigSecret", "name")
 		kubeconfigSecret, err = clusterKubeconfigSecret(ctx, h.k, h.namespace, name, secretName)
 		if err != nil && !apierrors.IsNotFound(err) {
@@ -543,7 +544,6 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 		if err := h.k.Clusters().Delete(ctx, name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(current)}); err != nil {
 			return err
 		}
-		u = current
 		return nil
 	})
 	if err != nil {
@@ -557,7 +557,7 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), 5*time.Second)
 	defer cancel()
 	// Only remove credentials this API owns; external GitOps credentials survive.
-	h.cleanupGatewayCredential(cleanupCtx, name, gatewayCredentialName(u))
+	h.cleanupGatewayCredential(cleanupCtx, name, gatewaySecret)
 
 	// Clean up the fixed-name or immutable rotated credential captured before
 	// deletion. Legacy fixed names predate managed-by; rotated names require it.
