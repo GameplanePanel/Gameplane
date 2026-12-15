@@ -669,7 +669,7 @@
     "name": "Screen/Admin Settings — Authentication (Admin mapping warning)",
     "width": 1440,
     "height": 2488,
-    "hash": "ca7d5d835b2fa07b28fba3a4544068ae76531126bbebca6c51162fe39b03aa9e"
+    "hash": "8a58d0452d174e07616b64e134a2aadb8ef0e4535b83dc4422ee206df02a25e8"
   },
   {
     "file": "o4LH8W",
@@ -1485,7 +1485,7 @@
     "name": "Screen/Admin Settings — Authentication (Role rules)",
     "width": 1440,
     "height": 2600,
-    "hash": "58a76c15288f05d53ded165cba648c7c253cf3bd7ffdd93592bb996625f20252"
+    "hash": "ae218abafcd4055db1fd90c02eb74fab37eb85193b8a0fa2e6f6d6e4fbeaef38"
   },
   {
     "file": "mrF6f",
@@ -1493,7 +1493,7 @@
     "name": "Screen/Admin Settings — Authentication (Role rules empty, not overridden)",
     "width": 888,
     "height": 649,
-    "hash": "27430ec383fb1e44456b7df4b5e6617393ee9b9caad69ee2ae9f4bc755aba173"
+    "hash": "26c37707ab80551e7b024f881e6748b3c05c48a7865975ca8c0957b82ed2625b"
   },
   {
     "file": "rJt1I",
@@ -3230,5 +3230,13 @@
     "width": 390,
     "height": 444,
     "hash": "c191aea6b0c80e91e3035980b3bbd498e2798fc2a28628088e4ec3e19f9d391d"
+  },
+  {
+    "file": "2091746295-1",
+    "figId": "2091746295:1",
+    "name": "Gameplane/Dialog/Confirm Admin Fallback",
+    "width": 440,
+    "height": 304,
+    "hash": "a67a75891e42d152b8a416629ae118351ce72a231072253290eaca1dcf5fbbeb"
   }
 ]
