@@ -210,13 +210,14 @@ func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	if !ws.StreamAuthorized(req.Context()) {
+	streamCtx := req.Context()
+	if !ws.StreamAuthorized(streamCtx) {
 		h.archiveRevoked(w, req, auditPath, target)
 		return
 	}
 	body := &uploadBodyReader{
 		r: req.Body, remaining: req.ContentLength,
-		authorize: func() bool { return ws.StreamAuthorized(req.Context()) },
+		authorize: func() bool { return ws.StreamAuthorized(streamCtx) },
 	}
 	reason, msg = h.sendUpload(req, ns, gs, restoreName, string(restoreUID), receiver, req.ContentLength, body)
 	if reason != "" {

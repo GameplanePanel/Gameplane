@@ -180,19 +180,19 @@ func TestStopCaptureRejectsRetargetingBetweenRetries(t *testing.T) {
 				if writes == 0 {
 					return false, nil, nil
 				}
-				copy := *capture
+				current := *capture
 				switch change {
 				case "server":
-					copy.Spec.ServerRef.Name = "replacement"
+					current.Spec.ServerRef.Name = "replacement"
 				case "owner":
-					copy.OwnerReferences = []metav1.OwnerReference{{Kind: "GameServer", UID: "stale"}}
+					current.OwnerReferences = []metav1.OwnerReference{{Kind: "GameServer", UID: "stale"}}
 				case "backend":
-					copy.Annotations = map[string]string{NodeCaptureNamespaceAnnotation: "diagnostics"}
+					current.Annotations = map[string]string{NodeCaptureNamespaceAnnotation: "diagnostics"}
 				case "deleting":
 					now := metav1.Now()
-					copy.DeletionTimestamp = &now
+					current.DeletionTimestamp = &now
 				}
-				obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&copy)
+				obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&current)
 				return true, &unstructured.Unstructured{Object: obj}, err
 			})
 			if _, err := c.StopReviewedCapture(t.Context(), capture); err == nil || writes != 1 {

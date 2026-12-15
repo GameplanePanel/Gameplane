@@ -220,6 +220,9 @@ func TestRemoteResponseRejectsAmbiguousUpgradeRequests(t *testing.T) {
 		req.Header.Set("X-Stream-Protocol-Version", "v4.channel.k8s.io")
 		resp, err := transport.RoundTrip(req)
 		if err == nil || resp != nil || !body.closed || body.read != 0 {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
 			t.Errorf("upgrade on %s (%q) was accepted", tc.path, tc.upgrades)
 		}
 	}

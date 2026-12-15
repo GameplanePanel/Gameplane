@@ -34,7 +34,7 @@ func TestRetentionUsesOwnedWorkloadAndPreservesOptIn(t *testing.T) {
 		if err := unstructured.SetNestedMap(desired.Object, capture, "spec", "capture"); err != nil {
 			t.Fatal(err)
 		}
-		rr := doWithUser(t, r, http.MethodPut, "/servers/arena", desired.Object, u)
+		rr := doWithUserContext(ctx, t, r, http.MethodPut, "/servers/arena", desired.Object, u)
 		if rr.Code != want {
 			t.Fatalf("save capture %#v: %d %s want %d", capture, rr.Code, rr.Body, want)
 		}

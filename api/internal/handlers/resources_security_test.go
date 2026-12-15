@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,11 @@ import (
 
 func doWithUser(t *testing.T, h http.Handler, method, path string, body any, user *auth.User) *httptest.ResponseRecorder {
 	t.Helper()
+	return doWithUserContext(t.Context(), t, h, method, path, body, user)
+}
+
+func doWithUserContext(ctx context.Context, t *testing.T, h http.Handler, method, path string, body any, user *auth.User) *httptest.ResponseRecorder {
+	t.Helper()
 	var r *bytes.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -25,7 +31,7 @@ func doWithUser(t *testing.T, h http.Handler, method, path string, body any, use
 	} else {
 		r = bytes.NewReader(nil)
 	}
-	req := httptest.NewRequestWithContext(t.Context(), method, path, r)
+	req := httptest.NewRequestWithContext(ctx, method, path, r)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

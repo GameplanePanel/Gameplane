@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 
@@ -134,7 +135,7 @@ func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, dat
 			return errCredentialPrecondition
 		}
 		err := c.verifyReference(req, conditions.unreferenced, data)
-		if err == errCredentialReference && conditions.unreferenced {
+		if errors.Is(err, errCredentialReference) && conditions.unreferenced {
 			return errCredentialPrecondition
 		}
 		return err
