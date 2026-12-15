@@ -101,7 +101,7 @@ func verifiedFileSelector(srv Server, g sa.Grant, s sa.Selector) bool {
 		return false
 	}
 	if ref := g.TemplatePermission; ref != nil {
-		return srv.Target.Template == ref.Template && srv.Target.Definitions[ref.ID] == ref.Definition
+		return srv.Target.Template == ref.Template && !srv.Target.Unverified[ref.ID] && srv.Target.Definitions[ref.ID] == ref.Definition
 	}
 	if s.Template == "" {
 		return true

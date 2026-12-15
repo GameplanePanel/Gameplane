@@ -151,7 +151,7 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			return
 		}
 		var body memberChange
-		if !decodeInvitationRequest(w, r, &body) {
+		if !decodeAccessRequest(w, r, &body) {
 			return
 		}
 		if operation != "" && body.Operation != operation {
@@ -329,7 +329,7 @@ func checkNewMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t 
 		writeAccessError(w, r, err)
 		return memberImpact{}, false
 	}
-	if !actor.CanTransfer(rights) {
+	if !actor.CurrentSelections(nil, body.Grants) || !actor.CanTransfer(rights) {
 		return memberImpact{}, accountDenied(w, r)
 	}
 	changes, err := access.PreviewNewServerMembership(ctx, tx, t, role, body.DirectAssignment, gates)
@@ -357,6 +357,9 @@ func checkMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, userI
 	if found == (body.Operation == "invite") {
 		writeAccessError(w, r, db.ErrAccessConflict)
 		return memberImpact{}, false
+	}
+	if !actor.CurrentSelections(before.Grants, body.Grants) {
+		return memberImpact{}, accountDenied(w, r)
 	}
 	// Both the existing superior assignment and the entire replacement
 	// are checked. Unavailable actions are still checked at their ceiling.

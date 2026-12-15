@@ -254,7 +254,7 @@ func (s Snapshot) covers(g sa.Grant, want sa.Selector) bool {
 	if ref == nil || len(g.Selectors) == 0 {
 		return g.Covers(want)
 	}
-	if ref.Template != s.Target.Template || ref.Definition != s.Target.Definitions[ref.ID] {
+	if ref.Template != s.Target.Template || s.Target.Unverified[ref.ID] || ref.Definition != s.Target.Definitions[ref.ID] {
 		return false
 	}
 	// The approval row and effective definition verified this particular

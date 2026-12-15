@@ -84,16 +84,15 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 		}
 		for rows.Next() {
 			var id, definition, data string
-			var g sa.Grant
 			if err := rows.Scan(&id, &definition, &data); err != nil {
 				_ = rows.Close()
 				return nil, fmt.Errorf("read transferable contribution: %w", err)
 			}
-			if err := json.Unmarshal([]byte(data), &g); err != nil {
+			g, err := db.DecodePublishedGrant(sa.PermissionReference{Template: t.Template, ID: id, Definition: definition}, data)
+			if err != nil {
 				_ = rows.Close()
 				return nil, fmt.Errorf("decode contribution: %w", err)
 			}
-			g.TemplatePermission = &sa.PermissionReference{Template: t.Template, ID: id, Definition: definition}
 			out = append(out, g)
 		}
 		err = rows.Err()
@@ -114,6 +113,25 @@ func TransferSet(ctx context.Context, q db.Reader, t Target, a DirectAssignment,
 // intersecting Blocks. A narrow path grant cannot forward a larger subtree.
 func (s Snapshot) CanTransfer(grants []sa.Grant) bool {
 	return s.transferable(grants, false)
+}
+
+// CurrentSelections requires fresh references when choosing custom grants.
+// An existing, compatible selection may stay on an otherwise unrelated edit.
+// CanTransfer separately enforces the actor's ceiling for the whole assignment.
+func (s Snapshot) CurrentSelections(before, next []sa.Grant) bool {
+	for _, g := range next {
+		ref := g.TemplatePermission
+		if ref == nil || (ref.Template == s.Target.Template && ref.Definition != "" && s.approved[ref.ID].definition == ref.Definition) {
+			continue
+		}
+		if !slices.ContainsFunc(before, func(old sa.Grant) bool {
+			return old.TemplatePermission != nil && *old.TemplatePermission == *ref &&
+				old.Action == g.Action && slices.Equal(old.Selectors, g.Selectors)
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // CanRemove lets the primary administrator clean up an obsolete qualified
@@ -186,6 +204,23 @@ func PreviewRequests(before, after Snapshot) []Request {
 			for _, g := range entry.grants {
 				for _, sel := range g.Selectors {
 					if sel.Mode == "subtree" {
+						// A more specific Block can leave the root permitted
+						// while denying a child covered by this same grant.
+						for _, b := range s.blocks {
+							if b.action != g.Action || (b.role != "" && !s.roles[b.role]) {
+								continue
+							}
+							for _, child := range b.selectors {
+								if child.Template != "" && child.Template != sel.Template && !b.stale {
+									continue
+								}
+								child.Template, child.Definition = sel.Template, sel.Definition
+								child.Mode = "exact"
+								if (sa.Grant{Action: g.Action, Selectors: []sa.Selector{sel}}).Covers(child) {
+									add(g.Action, child)
+								}
+							}
+						}
 						sel.Mode = "exact"
 					}
 					add(g.Action, sel)

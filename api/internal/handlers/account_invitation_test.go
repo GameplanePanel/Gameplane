@@ -36,7 +36,7 @@ func TestInvitationRejectsConflictingSelections(t *testing.T) {
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/users/invitations", bytes.NewBufferString(payload.body))
 		w := httptest.NewRecorder()
-		if decodeInvitationRequest(w, req, payload.dst) || w.Code != http.StatusBadRequest {
+		if decodeAccessRequest(w, req, payload.dst) || w.Code != http.StatusBadRequest {
 			t.Fatalf("ambiguous invitation accepted: %s", payload.body)
 		}
 	}

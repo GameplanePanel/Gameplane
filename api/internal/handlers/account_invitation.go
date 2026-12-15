@@ -15,7 +15,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
-	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 type invitationTarget struct {
@@ -39,22 +38,6 @@ type invitationImpact struct {
 }
 
 type invitationResolver func(context.Context, string, string, string) (access.Server, error)
-
-// encoding/json merges repeated fields, including different spellings of a
-// struct field. A preview must describe one unambiguous recipient and grant.
-func decodeInvitationRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
-	var raw json.RawMessage
-	if !decodeAccessRequest(w, r, &raw) {
-		return false
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) || dec.Decode(dst) != nil {
-		writeAccessError(w, r, db.ErrAccessChange)
-		return false
-	}
-	return true
-}
 
 func mountInvitations(r chi.Router, h membershipHandler) {
 	resolve := func(ctx context.Context, cluster, ns, name string) (access.Server, error) {
@@ -87,7 +70,7 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			return
 		}
 		var body invitationRequest
-		if !decodeInvitationRequest(w, r, &body) {
+		if !decodeAccessRequest(w, r, &body) {
 			return
 		}
 		create := len(body.Account) != 0

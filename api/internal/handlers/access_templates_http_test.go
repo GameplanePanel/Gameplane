@@ -145,6 +145,7 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	router.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg, OperatorNamespace: publicationOperatorNS}, rbac.NewFileAccess(reg, reg)))
 	MountTemplateReview(router, store, auditor)
 	MountServerRoles(router, store, auditor)
+	MountServerMembers(router, store, auditor)
 	call := func(token, csrf, method, path string, body any, status int, out any) {
 		t.Helper()
 		raw, err := json.Marshal(body)
@@ -265,6 +266,29 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 		t.Fatal("preview included names outside its affected accounts")
 	}
 	change["preview"] = preview.Preview
+	for _, body := range []json.RawMessage{
+		json.RawMessage(`{"operation":"approve","id":"pause"}`),
+		json.RawMessage(`{"operation":"reject","base":"viewer"}`),
+		json.RawMessage(`{"operation":"withdraw","id":"field"}`),
+		json.RawMessage(`{"operation":"publish-role","id":"referee","base":"viewer"}`),
+		json.RawMessage(`{"operation":"publish-permission","id":"pause","base":"operator"}`),
+		json.RawMessage(`{"operation":"reapprove","id":"pause","base":"administrator"}`),
+		json.RawMessage(`{"operation":"activate-recommendation","id":"pause","base":"viewer"}`),
+		json.RawMessage(`{"operation":"withdraw-declared","id":"pause","base":"operator"}`),
+		json.RawMessage(`{"operation":"withdraw-recommendation","id":"pause","base":"operator"}`),
+		json.RawMessage(`{"operation":"publish-permission"}`),
+		json.RawMessage(`{"operation":"withdraw-declared"}`),
+		json.RawMessage(`{"operation":"reject","Operation":"approve","preview":"` + preview.Preview + `"}`),
+		json.RawMessage(`{"operation":"publish-permission","id":"field","ID":"pause"}`),
+		json.RawMessage(`{"operation":"approve","preview":"stale","preview":"` + preview.Preview + `"}`),
+	} {
+		call(adminToken, adminCSRF, "POST", path+"/preview", body, 400, nil)
+		call(adminToken, adminCSRF, "PUT", path, body, 400, nil)
+	}
+	var approvals int
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM access_template_reviews").Scan(&approvals); err != nil || approvals != 0 {
+		t.Fatalf("ambiguous request wrote %d template reviews: %v", approvals, err)
+	}
 	call(authorToken, authorCSRF, "GET", path, nil, 403, nil)
 	call(authorToken, authorCSRF, "POST", path+"/preview", change, 403, nil)
 	call(authorToken, authorCSRF, "PUT", path, change, 403, nil)
@@ -418,6 +442,82 @@ func TestProtectedTemplatePublicationAcrossInstallations(t *testing.T) {
 	if len(remaining.Policy.Declared) != 0 || len(remaining.Policy.Permissions) != 2 {
 		t.Fatalf("source withdrawal altered separately published permissions: %+v", remaining.Policy)
 	}
+	// A direct custom selection follows an explicit, compatible reapproval.
+	// The other installation is still running the prior implementation.
+	custom := seedUser(t, store, "custom-referee", assignedServersOnly, "custom-referee-password")
+	const members = "/servers/arena/access/members"
+	invite := map[string]any{"operation": "invite", "userId": custom, "grants": []sa.Grant{{Action: "server.view"}, pause}}
+	for _, suffix := range []string{"", "?cluster=away"} {
+		delete(invite, "preview")
+		call(adminToken, adminCSRF, "POST", members+"/preview"+suffix, invite, http.StatusOK, &reviewed)
+		invite["preview"] = reviewed.Preview
+		call(adminToken, adminCSRF, "POST", members+suffix, invite, http.StatusNoContent, nil)
+	}
+	servers := local.Dynamic.Resource(kube.GVRs["servers"]).Namespace(scope.DefaultNamespace)
+	live, err := servers.Get(t.Context(), "arena", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedField(live.Object, "registry.example/arena:next", "spec", "image"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := servers.Update(t.Context(), live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reapprove := map[string]string{"operation": "reapprove", "id": "pause"}
+	preview.Targets = nil
+	call(adminToken, adminCSRF, "POST", path+"/preview?server=arena", reapprove, http.StatusOK, &preview)
+	changes := map[string]bool{}
+	for _, target := range preview.Targets {
+		if target.UserID != custom {
+			continue
+		}
+		for _, delta := range target.Decisions {
+			if delta.After.Request.Action != "actions.run" || delta.After.Request.Selector.ActionID != "pause-match" {
+				continue
+			}
+			gain, loss := delta.After, delta.Before
+			if target.Cluster == "away" {
+				gain, loss = delta.Before, delta.After
+			}
+			if gain.Status == access.Permitted && loss.Status != access.Permitted && len(gain.Grants) == 1 &&
+				gain.Grants[0].Kind == "direct-grant" && gain.Grants[0].Permission == "pause" {
+				changes[target.Cluster] = true
+			}
+		}
+	}
+	if !changes["local"] || !changes["away"] {
+		t.Fatalf("custom grant transitions across versions: %v", changes)
+	}
+	reapprove["preview"] = preview.Preview
+	call(adminToken, adminCSRF, "PUT", path+"?server=arena", reapprove, http.StatusNoContent, nil)
+	rt := access.Runtime{Store: store, Registry: reg, OperatorNamespace: publicationOperatorNS}
+	for _, cluster := range []string{"local", "away"} {
+		srv, err := rt.Resolve(t.Context(), cluster, scope.DefaultNamespace, "arena")
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := access.Load(t.Context(), store, custom, srv.Target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := srv.Request("actions.run", sa.Selector{ActionID: "pause-match"}, access.Projection("actions.run"))
+		actual := snap.Decide(req, srv.Gates(auth.WithUser(t.Context(), &auth.User{ID: custom})))
+		if (actual.Status == access.Permitted) != (cluster == "local") {
+			t.Fatalf("reapproved command on %s: %+v", cluster, actual)
+		}
+	}
+	delete(invite, "preview")
+	invite["userId"] = seedUser(t, store, "new-referee", assignedServersOnly, "new-referee-password")
+	call(adminToken, adminCSRF, "POST", members+"/preview", invite, http.StatusForbidden, nil)
+	library.TemplateGrants = nil
+	call(adminToken, adminCSRF, "GET", "/access/roles", nil, 200, &library)
+	if len(library.TemplateGrants) != 2 || library.TemplateGrants[1].TemplatePermission == nil ||
+		library.TemplateGrants[1].TemplatePermission.Definition == pause.TemplatePermission.Definition {
+		t.Fatal("expected the reapproved selector in the picker")
+	}
+	invite["grants"] = []sa.Grant{{Action: "server.view"}, library.TemplateGrants[1]}
+	call(adminToken, adminCSRF, "POST", members+"/preview", invite, http.StatusOK, nil)
 	withdraw := map[string]string{"operation": "withdraw"}
 	call(adminToken, adminCSRF, "POST", "/access/templates/renamed-release/preview?cluster=away", withdraw, 200, &preview)
 	withdraw["preview"] = preview.Preview

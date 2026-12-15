@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -31,8 +32,9 @@ func (s Snapshot) PersistSuspensions(ctx context.Context, ex db.Execer) error {
 }
 
 type approved struct {
-	grant      sa.Grant
-	definition string
+	grant        sa.Grant
+	definition   string
+	predecessors []string
 }
 
 type contribution struct {
@@ -74,6 +76,10 @@ func (s *Snapshot) readTemplate(ctx context.Context, q db.Reader) error {
 
 func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[string]approved, error) {
 	t := s.Target
+	review, err := ReadPublication(ctx, q, t.Template)
+	if err != nil {
+		return nil, fmt.Errorf("load approved permission history: %w", err)
+	}
 	rows, err := q.QueryContext(ctx, `SELECT p.permission_id,p.definition,p.grant_json,p.approval_epoch,COALESCE(o.departure,'')
 		FROM access_template_permissions p LEFT JOIN access_template_observations o ON
 		o.registration_uid=? AND o.namespace_uid=? AND o.server_uid=? AND o.template_identity=p.template_identity
@@ -103,7 +109,14 @@ func (s *Snapshot) approvedPermissions(ctx context.Context, q db.Reader) (map[st
 		}
 		p.grant, err = db.DecodePublishedGrant(sa.PermissionReference{Template: t.Template, ID: id, Definition: p.definition}, raw)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode approved permission: %w", err)
+		}
+		if perm, found := review.Permissions[id]; found {
+			if perm.Definition != p.definition || perm.Epoch != epoch ||
+				perm.Grant.Action != p.grant.Action || !slices.Equal(perm.Grant.Selectors, p.grant.Selectors) {
+				return nil, fmt.Errorf("permission %q differs from its template review", id)
+			}
+			p.predecessors = review.predecessors[id]
 		}
 		current[id] = p
 	}
@@ -121,23 +134,57 @@ func (s Snapshot) qualifiedGrant(g sa.Grant) (sa.Grant, bool) {
 		return g, true
 	}
 	p, ok := s.approved[ref.ID]
-	if !ok || ref.Template != s.Target.Template || ref.Definition != p.definition || g.Action != p.grant.Action {
+	if !ok || ref.Template != s.Target.Template || s.Target.Unverified[ref.ID] {
 		return sa.Grant{}, false
 	}
+	return p.qualify(g)
+}
+
+func (p approved) qualify(g sa.Grant) (sa.Grant, bool) {
+	ref := g.TemplatePermission
+	if ref == nil || g.Action != p.grant.Action || sa.ValidateGrant(g) != nil {
+		return sa.Grant{}, false
+	}
+	changed := ref.Definition != p.definition
+	if changed && !slices.Contains(p.predecessors, ref.Definition) {
+		return sa.Grant{}, false
+	}
+	// Never rewrite the persisted assignment or the caller's preview input.
+	current := *ref
+	current.Definition = p.definition
+	g.TemplatePermission = &current
 	if len(g.Selectors) == 0 {
 		g.Selectors = p.grant.Selectors
 		return g, true
 	}
 	selected := make([]sa.Selector, 0, len(g.Selectors))
+	complete := true
 	for _, sel := range g.Selectors {
-		if p.grant.Covers(sel) {
-			selected = append(selected, sel)
+		if sel.Template != ref.Template || sel.Definition != ref.Definition {
+			complete = false
+			continue
 		}
+		sel.Definition = p.definition
+		if p.grant.Covers(sel) {
+			if !slices.Contains(selected, sel) {
+				selected = append(selected, sel)
+			}
+			continue
+		}
+		// If the publication narrowed to a child of the stored selection,
+		// keep only the overlap. Never replace a disjoint or narrower choice.
+		if changed && len(p.grant.Selectors) == 1 &&
+			(sa.Grant{Action: g.Action, Selectors: []sa.Selector{sel}}).Covers(p.grant.Selectors[0]) {
+			if !slices.Contains(selected, p.grant.Selectors[0]) {
+				selected = append(selected, p.grant.Selectors[0])
+			}
+			continue
+		}
+		complete = false
 	}
 	if len(selected) == 0 {
 		return sa.Grant{}, false
 	}
-	complete := len(selected) == len(g.Selectors)
 	g.Selectors = selected
 	return g, complete
 }

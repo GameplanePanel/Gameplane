@@ -411,7 +411,7 @@ func AcceptMemberInvitation(rt *access.Runtime, registry *auth.Registry) http.Ha
 			Token    string `json:"token"`
 			Password string `json:"password"`
 		}
-		if !decodeInvitationRequest(w, r, &body) {
+		if !decodeAccessRequest(w, r, &body) {
 			return
 		}
 		if len(body.Password) < auth.MinPasswordLen {

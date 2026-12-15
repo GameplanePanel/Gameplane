@@ -74,7 +74,18 @@ func TestScopePreviewWithControllerStatusBetweenListAndGet(t *testing.T) {
 	}
 	body.Operation = "revoke"
 	token := preview(path+"/preview", body)
-	route := path + "/status-reader/" + ns + "?kind=workload&cluster=remote&preview=" + token
+	revoke := path + "/status-reader/" + ns + "?kind=workload&cluster=remote&preview="
+	// A policy writer between preview and confirm must invalidate the receipt
+	// even though harmless controller heartbeats leave it stable.
+	commitScopeRole(t, router, "create", "second-reader", query, map[string]any{"permissions": []string{"servers:inventory"}})
+	if w := rawBindingRequest(t, router, "DELETE", revoke+token, nil); w.Code != http.StatusConflict {
+		t.Fatalf("accepted revoke after concurrent policy change: %d %s", w.Code, w.Body)
+	}
+	fresh := preview(path+"/preview", body)
+	if fresh == token || preview(path+"/preview", body) != fresh {
+		t.Fatal("receipt did not distinguish a policy change from status updates")
+	}
+	route := revoke + fresh
 	uid = types.UID("replacement")
 	if w := rawBindingRequest(t, router, "DELETE", route, nil); w.Code != 409 {
 		t.Fatalf("replaced UID accepted: %d", w.Code)

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
@@ -80,11 +82,16 @@ func (h serverRolesHandler) library(w http.ResponseWriter, r *http.Request) {
 }
 
 // decodeAccessRequest enforces the same payload boundary for preview and save.
+// Reject repeated keys, including different spellings that encoding/json would
+// merge into a single struct field, before interpreting the intended change.
 func decodeAccessRequest(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err == nil && errors.Is(dec.Decode(new(any)), io.EOF) {
-		return true
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err == nil && strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(v); err == nil && errors.Is(dec.Decode(new(any)), io.EOF) {
+			return true
+		}
 	}
 	httperr.WriteMessage(w, r, messages.New("server.bad_request", nil))
 	return false

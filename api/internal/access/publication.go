@@ -22,6 +22,14 @@ type Publication struct {
 	Recommendations map[string][]string            `json:"activatedRecommendations"`
 	Roles           map[string]sa.DeclaredRole     `json:"roles"`
 	LastDecision    string                         `json:"lastDecision,omitempty"`
+	// Only an explicit panel review can attest that a previous selection
+	// still covers this permission. This history never comes from clients.
+	predecessors map[string][]string
+}
+
+type storedPublication struct {
+	Publication
+	Predecessors map[string][]string `json:"predecessors,omitempty"`
 }
 
 // PublishedPermission pins the reviewed definition and reapproval generation.
@@ -36,6 +44,18 @@ type PublicationChange struct {
 	Operation string `json:"operation"`
 	ID        string `json:"id,omitempty"`
 	Base      string `json:"base,omitempty"`
+}
+
+func (change PublicationChange) validSelection() bool {
+	switch change.Operation {
+	case "approve", "reject", "withdraw":
+		return change.ID == "" && change.Base == ""
+	case "publish-role", "publish-permission", "reapprove":
+		return change.ID != "" && change.Base == ""
+	case "activate-recommendation", "withdraw-recommendation", "withdraw-declared":
+		return change.ID == "" && sa.IsBaseRole(change.Base)
+	}
+	return false
 }
 
 // PreviewPublication uses the same evaluator and alternate in-memory policy
@@ -64,12 +84,12 @@ func (s *Snapshot) applyPublication(ctx context.Context, q db.Reader, p Publicat
 	current := map[string]approved{}
 	for _, id := range slices.Sorted(maps.Keys(p.Permissions)) {
 		perm := p.Permissions[id]
-		if perm.Definition != s.Target.Definitions[id] {
+		if perm.Definition == "" || s.Target.Unverified[id] || perm.Definition != s.Target.Definitions[id] {
 			continue
 		}
 		var n int
 		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_template_suspensions WHERE registration_uid=? AND namespace_uid=? AND server_uid=? AND template_identity=? AND permission_id=? AND approval_epoch=?`, s.Target.RegistrationUID, s.Target.NamespaceUID, s.Target.UID, p.Identity, id, perm.Epoch).Scan(&n); err != nil {
-			return err
+			return fmt.Errorf("check proposed permission suspension: %w", err)
 		}
 		if n != 0 {
 			continue
@@ -86,11 +106,11 @@ func (s *Snapshot) applyPublication(ctx context.Context, q db.Reader, p Publicat
 			continue
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
+			return fmt.Errorf("check proposed permission observation: %w", err)
 		}
 		g := perm.Grant
 		g.TemplatePermission = &sa.PermissionReference{Template: p.Identity, ID: id, Definition: perm.Definition}
-		current[id] = approved{g, perm.Definition}
+		current[id] = approved{grant: g, definition: perm.Definition, predecessors: p.predecessors[id]}
 	}
 	var links []contribution
 	for id, r := range p.Roles {
@@ -130,29 +150,89 @@ func ReadPublication(ctx context.Context, q db.Reader, identity string) (Publica
 		return p, nil
 	}
 	if err != nil {
-		return p, err
+		return p, fmt.Errorf("read template review: %w", err)
 	}
-	err = json.Unmarshal([]byte(raw), &p)
-	return p, err
+	var stored storedPublication
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return p, fmt.Errorf("decode template review: %w", err)
+	}
+	p = stored.Publication
+	p.predecessors = stored.Predecessors
+	if p.Identity != identity || p.Identity == "" || p.Permissions == nil || p.Declared == nil || p.Roles == nil || p.Recommendations == nil {
+		return Publication{}, errors.New("invalid stored template review")
+	}
+	for id, perm := range p.Permissions {
+		if !validMapping(p.Identity, id, perm) {
+			return Publication{}, errors.New("invalid stored template permission")
+		}
+	}
+	return p, nil
+}
+
+func validMapping(identity, id string, p PublishedPermission) bool {
+	g := p.Grant
+	action, ok := sa.Lookup(g.Action)
+	if !ok || g.TemplatePermission != nil || p.Epoch <= 0 || p.Definition == "" {
+		return false
+	}
+	if action.SelectorKind != sa.NoSelector && (len(g.Selectors) != 1 ||
+		g.Selectors[0].Template != identity || g.Selectors[0].Definition != p.Definition) {
+		return false
+	}
+	g.TemplatePermission = &sa.PermissionReference{Template: identity, ID: id, Definition: p.Definition}
+	return sa.ValidateGrant(g) == nil
+}
+
+// Carry existing choices across a reviewed implementation change only if
+// each successive declaration remains within the prior action and selector.
+// A broader or disjoint mapping needs a new custom selection.
+func (p *Publication) updatePredecessors(id string, prior, next PublishedPermission) {
+	if prior.Definition == "" || prior.Definition == next.Definition {
+		return
+	}
+	if prior.Grant.Action == next.Grant.Action {
+		var want sa.Selector
+		if len(next.Grant.Selectors) != 0 {
+			want = next.Grant.Selectors[0]
+			want.Definition = prior.Definition
+		}
+		if prior.Grant.Covers(want) {
+			if p.predecessors == nil {
+				p.predecessors = make(map[string][]string)
+			}
+			history := slices.Clone(p.predecessors[id])
+			history = slices.DeleteFunc(history, func(def string) bool { return def == next.Definition })
+			p.predecessors[id] = append(history, prior.Definition)
+			return
+		}
+	}
+	delete(p.predecessors, id)
+	if len(p.predecessors) == 0 {
+		p.predecessors = nil
+	}
 }
 
 // Propose computes the replacement in memory. A package or reinstallation
 // cannot approve itself. Recommendations never activate as a side effect.
 func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int64) (Publication, error) {
-	if c.Identity != p.Identity || c.Identity == "" {
+	if c.Identity != p.Identity || c.Identity == "" || !change.validSelection() {
 		return p, db.ErrAccessChange
 	}
 	p.Permissions = maps.Clone(p.Permissions)
 	p.Declared = maps.Clone(p.Declared)
 	p.Roles = maps.Clone(p.Roles)
 	p.Recommendations = maps.Clone(p.Recommendations)
+	p.predecessors = maps.Clone(p.predecessors)
 	available := map[string]sa.PermissionDefinition{}
 	for _, d := range c.Permissions {
+		if _, duplicate := available[d.ID]; duplicate {
+			return p, db.ErrAccessChange
+		}
 		available[d.ID] = d
 	}
 	publish := func(id string) error {
 		d, ok := available[id]
-		if !ok || d.Definition == "" {
+		if !ok || d.Definition == "" || sa.ValidateLocalSelector(d.Action, d.Selector) != nil {
 			return db.ErrAccessChange
 		}
 		g := sa.Grant{Action: d.Action}
@@ -161,14 +241,18 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 			sel.Template, sel.Definition = c.Identity, d.Definition
 			g.Selectors = []sa.Selector{sel}
 		}
-		if err := sa.ValidateGrant(g); err != nil {
-			return fmt.Errorf("%w: %w", db.ErrAccessChange, err)
-		}
 		generation := epoch
-		if previous := p.Permissions[id]; previous.Definition == d.Definition && change.Operation != "reapprove" {
+		previous := p.Permissions[id]
+		if previous.Definition == d.Definition && change.Operation != "reapprove" {
 			generation = previous.Epoch
 		}
-		p.Permissions[id] = PublishedPermission{d.Definition, g, generation}
+		next := PublishedPermission{d.Definition, g, generation}
+		if !validMapping(p.Identity, id, next) || previous.Definition == next.Definition &&
+			(previous.Grant.Action != g.Action || !slices.Equal(previous.Grant.Selectors, g.Selectors)) {
+			return db.ErrAccessChange
+		}
+		p.updatePredecessors(id, previous, next)
+		p.Permissions[id] = next
 		return nil
 	}
 	requirePublished := func(ids []string) bool {
@@ -233,6 +317,7 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 		delete(p.Declared, change.Base)
 	case "withdraw":
 		clear(p.Permissions)
+		p.predecessors = nil
 		clear(p.Declared)
 		clear(p.Roles)
 		clear(p.Recommendations)
@@ -247,32 +332,32 @@ func (p Publication) Propose(c sa.Candidate, change PublicationChange, epoch int
 // SavePublication materializes a reviewed replacement under the policy lock.
 // Previously referenced withdrawn roles retain their IDs and lose their grants.
 func SavePublication(ctx context.Context, tx *sql.Tx, p Publication) error {
-	raw, err := json.Marshal(p)
+	raw, err := json.Marshal(storedPublication{Publication: p, Predecessors: p.predecessors})
 	if err != nil {
-		return err
+		return fmt.Errorf("encode template review: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO access_template_reviews(template_identity,policy) VALUES (?,?) ON CONFLICT(template_identity) DO UPDATE SET policy=excluded.policy`, p.Identity, string(raw)); err != nil {
-		return err
+		return fmt.Errorf("save template review: %w", err)
 	}
 	for _, query := range []string{"DELETE FROM access_template_permissions WHERE template_identity=?", "DELETE FROM access_template_contributions WHERE template_identity=?", "DELETE FROM access_template_role_permissions WHERE template_identity=?", "UPDATE server_access_roles SET retired=1 WHERE template_identity=?"} {
 		if _, err := tx.ExecContext(ctx, query, p.Identity); err != nil {
-			return err
+			return fmt.Errorf("replace previously published template entries: %w", err)
 		}
 	}
 	for id, perm := range p.Permissions {
 		raw, err := json.Marshal(perm.Grant)
 		if err != nil {
-			return err
+			return fmt.Errorf("encode published template permission: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO access_template_permissions(template_identity,permission_id,definition,grant_json,approval_epoch) VALUES (?,?,?,?,?)", p.Identity, id, perm.Definition, string(raw), perm.Epoch); err != nil {
-			return err
+			return fmt.Errorf("save published template permission: %w", err)
 		}
 	}
 	for source, links := range map[string]map[string][]string{"declared": p.Declared, "recommendation": p.Recommendations} {
 		for base, ids := range links {
 			for _, id := range ids {
 				if _, err := tx.ExecContext(ctx, "INSERT INTO access_template_contributions(template_identity,base_id,permission_id,source) VALUES (?,?,?,?)", p.Identity, base, id, source); err != nil {
-					return err
+					return fmt.Errorf("save template base contribution: %w", err)
 				}
 			}
 		}
@@ -281,20 +366,26 @@ func SavePublication(ctx context.Context, tx *sql.Tx, p Publication) error {
 		result, err := tx.ExecContext(ctx, `INSERT INTO server_access_roles(id,name,grants,template_identity) VALUES (?,?,'[]',?)
 		 ON CONFLICT(id) DO UPDATE SET name=excluded.name,retired=0,revision=server_access_roles.revision+1 WHERE server_access_roles.template_identity=excluded.template_identity`, key, role.DisplayName, p.Identity)
 		if err != nil {
-			return err
+			return fmt.Errorf("save published template role: %w", err)
 		}
 		n, err := result.RowsAffected()
-		if err != nil || n != 1 {
+		if err != nil {
+			return fmt.Errorf("check saved template role: %w", err)
+		}
+		if n != 1 {
 			return db.ErrAccessConflict
 		}
 		for _, id := range role.Permissions {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO access_template_role_permissions(role_id,template_identity,permission_id) VALUES (?,?,?)", key, p.Identity, id); err != nil {
-				return err
+				return fmt.Errorf("save published role permission: %w", err)
 			}
 		}
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1")
-	return err
+	if err != nil {
+		return fmt.Errorf("advance template review revision: %w", err)
+	}
+	return nil
 }
 
 // SaveReviewedDepartures records the effective targets included in a fresh
@@ -307,13 +398,13 @@ func SaveReviewedDepartures(ctx context.Context, tx *sql.Tx, before, after Publi
 		}
 		for id, marker := range t.Departures {
 			perm, ok := after.Permissions[id]
-			if !ok || perm.Definition != t.Definitions[id] || marker == "" || before.Permissions[id].Epoch == perm.Epoch {
+			if !ok || t.Unverified[id] || perm.Definition == "" || perm.Definition != t.Definitions[id] || marker == "" || before.Permissions[id].Epoch == perm.Epoch {
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO access_template_observations
 				(registration_uid,namespace_uid,server_uid,template_identity,permission_id,approval_epoch,departure)
 				VALUES (?,?,?,?,?,?,?)`, t.RegistrationUID, t.NamespaceUID, t.UID, t.Template, id, perm.Epoch, marker); err != nil {
-				return err
+				return fmt.Errorf("save reviewed template departure: %w", err)
 			}
 		}
 	}
