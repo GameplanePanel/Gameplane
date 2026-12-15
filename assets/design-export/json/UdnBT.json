@@ -481,7 +481,7 @@
                               "height": 17,
                               "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                               "layoutAlignSelf": "STRETCH",
-                              "text": "At least one identity provider must stay enabled — the last enabled provider can't be turned off.",
+                              "text": "Keep one provider enabled. For a new issuer or client, choose a new name. Verify sign-in before removing the old provider.",
                               "font": ["Geist", 400, 12],
                               "lineHeight": {"value": 139.9999976158142, "unit": "PERCENT"},
                               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}

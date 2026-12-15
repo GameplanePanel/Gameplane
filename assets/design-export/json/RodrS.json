@@ -453,7 +453,7 @@
                                       "height": 36,
                                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                                       "layoutAlignSelf": "STRETCH",
-                                      "text": "Network packet capture requires admin access. Captures contain real player data (IP addresses, chat, credentials) and are not redacted.",
+                                      "text": "Downloading a capture exposes raw player traffic, including IP addresses, chat and credentials. It requires download permission for the capture backend.",
                                       "font": ["Geist", 400, 12],
                                       "lineHeight": {"value": 150, "unit": "PERCENT"},
                                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
@@ -641,10 +641,10 @@
                                       "type": "TEXT",
                                       "x": 0,
                                       "y": 46,
-                                      "width": 250,
+                                      "width": 245,
                                       "height": 16,
                                       "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                                      "text": "Cluster maximum: 24 hours (86,400 seconds)",
+                                      "text": "Cluster maximum: 7 days (604,800 seconds)",
                                       "font": ["Geist", 400, 12],
                                       "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                                     }
