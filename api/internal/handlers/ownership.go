@@ -24,6 +24,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -263,8 +264,12 @@ func (h *ownershipHandler) setCollaborators(w http.ResponseWriter, req *http.Req
 	if _, ok := requireOwnerOrAdmin(w, req, h.reg, k, ns, name); !ok {
 		return
 	}
-	w.Header().Set("Link", "</servers/"+name+"/access/members>; rel=\"successor-version\"")
-	http.Error(w, "Collaborator assignments have been retired. Use the server access members endpoint.", http.StatusGone)
+	cluster, err := scope.ResolveCluster(req, h.reg)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	rbac.RetiredCollaborators(w, cluster, ns, name)
 }
 
 // getOwnedServers returns GameServers visible to the caller on the selected cluster.

@@ -89,12 +89,16 @@ func TestOwnership_RetiredCollaborators(t *testing.T) {
 	k := fakeKubeClient(obj)
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
+	reg.Set("west", k)
+	admin := testAdminUser()
+	admin.Perms["west"] = admin.Perms[scope.DefaultCluster]
 	r := chi.NewRouter()
 	MountOwnership(r, reg, store)
 	for _, body := range []any{map[string]any{"userIds": []int64{9}}, map[string]any{"usernames": []string{"replacement"}}, map[string]any{"userIds": []int64{}}} {
-		response := doWithUser(t, r, "PUT", "/servers/alpha:collaborators", body, testAdminUser())
-		if response.Code != http.StatusGone || response.Header().Get("Link") == "" {
-			t.Fatalf("retired route: %d %s", response.Code, response.Body)
+		response := doWithUser(t, r, "PUT", "/servers/alpha:collaborators?cluster=west&namespace=gameplane-games", body, admin)
+		const want = `</servers/alpha/access/members?cluster=west&namespace=gameplane-games>; rel="successor-version"`
+		if response.Code != http.StatusGone || response.Header().Get("Link") != want {
+			t.Fatalf("retired route: %d %s %s", response.Code, response.Header().Get("Link"), response.Body)
 		}
 		if got := serverAnnotations(t, k, "alpha")[collaboratorsAnnotation]; got != "9" {
 			t.Fatal("retired route changed workload evidence", got)

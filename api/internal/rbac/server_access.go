@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -16,6 +17,15 @@ import (
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
+
+// RetiredCollaborators directs authorized clients to the same workload
+// placement. An unqualified successor could select a local namesake.
+func RetiredCollaborators(w http.ResponseWriter, cluster, namespace, name string) {
+	query := url.Values{"cluster": {cluster}, "namespace": {namespace}}
+	link := "/servers/" + url.PathEscape(name) + "/access/members?" + query.Encode()
+	w.Header().Set("Link", "<"+link+">; rel=\"successor-version\"")
+	http.Error(w, "Collaborator assignments have been retired. Use this server's access members endpoint.", http.StatusGone)
+}
 
 // MiddlewareWithServerAccess uses the live UID policy for server dispatch.
 // Handlers for projected collections authorize each returned UID.
@@ -195,8 +205,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				return
 			}
 			if dispatch == "retired" {
-				w.Header().Set("Link", "</servers/"+name+"/access/members>; rel=\"successor-version\"")
-				http.Error(w, "Collaborator assignments have been retired. Use this server's access members endpoint.", http.StatusGone)
+				RetiredCollaborators(w, cl, ns, name)
 				return
 			}
 			binding := access.Binding{Server: server, Snapshot: snap, Revalidate: func(check context.Context, id int64) bool {
