@@ -114,6 +114,14 @@ that serve as provider credentials. The preview omits private inputs to
 the digest. Loader display names can change without revoking a grant.
 The panel owns approvals and Blocks. The CLI never publishes a grant.
 
+`pkg/serveraccess.TemplatePasswords` maps schema keys and their effective
+environment names to password, RCON and mod-provider credential inputs. A
+file-only field has no environment alias. The panel and operator both use
+these classifications. Missing or ambiguous bindings cannot declassify a
+stored credential. `CredentialReserved` screens infrastructure names, types
+and purpose labels before a Secret can supply a game. `ServerCredentialReserved`
+keeps controller outputs separate from incoming references.
+
 ## Theme packages (`theme`)
 
 - **Commands** (`cmd/gp-module/theme.go`, logic in `internal/theme/`): `init <name> [--dark] [--light] [--from-preset pink|legacy]` scaffolds `<name>/theme.yaml` and an empty `theme.css` and never overwrites an existing `theme.yaml`; `from-export <export.json> --name <name> [--version]` converts a spec 016 `gameplane-theme` v1 export, expanding custom colors with `themepkg.Derive` into the mode the derivation implies (dark for a dark surface) and copying `customCss` to `theme.css` only when the overlay is enabled; `validate [dir] [--json]` prints each failure with its rule id and line, and `lowContrast` as a warning; `preview <dir> [--port 8787] [--mode light|dark]` validates, then serves the embedded sample page on `127.0.0.1` until stopped; `package <dir> [--out <oci-layout-dir>] [--push <registry>]` validates, then writes an OCI image layout or pushes `<registry>/<name>:<version>` through ORAS with the Docker config credentials.

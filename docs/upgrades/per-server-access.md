@@ -27,6 +27,9 @@ Before upgrading clients, check these workflows.
 - Check the [target repository](../disaster-recovery.md#restore-one-server) before using a panel Restic restore. A recovery point now requires a writable, approved destination on the target when `backups.preRestoreRecoveryPoint.enabled` is true. For installations using named Secret reads, include the destination in `nativeRBAC.backupDestinationNames` and select it in the target's backup policy.
 - Before cloning or restoring a server with mods, move legacy environment overrides to the server's mod list or pack selection. Check the selected provider, version and destination permissions. A new server starts with its own content request and no pending backup request from its source.
 - Update OIDC clients by adding a provider with a new name and a different Secret reference. Verify sign-in before retiring the old provider. Review module pull credentials as a primary administrator before linking them to a new source or recipient.
+- Review each [external RCON grant](../module-authoring.md#authorize-an-external-rcon-secret) against the live GameServer UID and exact key. Check for shared owners, service labels or reused credentials before rollout. A controller will refuse a conflicting generated Secret. Preserve the existing object while identifying its consumers and move each use to its own credential.
+- For [template changes](../../operator/specs.md#template-revision-admission), clear protected inputs before changing their environment target or provider. Re-enter fresh credentials on the new revision. A module update cannot turn a stored password into an ordinary field.
+- Inventory outstanding CSI restores and live input references before the window. When a plan references a replaced Secret, ConfigMap or server, review the current sources and submit a fresh restore. Do not edit a controller's copy plan or identity annotations to force a retry.
 
 ### Prepare the inventory
 

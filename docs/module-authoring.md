@@ -356,6 +356,12 @@ local kind registry legitimately live there.
 
 ### Module source credentials
 
+The panel requires a primary administrator to link a credential to a new
+Git, HTTP or OCI source, change the destination or replace the reference.
+This includes adding a source again after removing it. A source editor can
+keep an existing link when the source and recipient stay the same. These
+panel permissions apply in addition to the operator's destination checks.
+
 For a private Git or HTTP source, an administrator authorizes the destination
 on the referenced Secret in `operator.moduleNamespace` (the release namespace
 by default). For the Git source above, annotate its existing credential with
@@ -921,11 +927,21 @@ Materialization rules:
   the GameServer (phase `Failed`, message on the `Ready` condition)
   instead of materializing a pod that ignores user intent. Fixing
   `spec.config` recovers automatically.
-- **`password` fields never appear inline in the pod spec.** Values
-  are stored in an owned `<server>-config` Secret and injected via
-  `SecretKeyRef`.
-- **Precedence**: template `env` < schema-resolved config <
-  GameServer `spec.env` — an explicit env override always wins.
+- **Keep credentials private.** Declare `type: password` for credentials.
+  For environment fields the operator writes the value to the owned
+  `<server>-config` Secret and uses `secretKeyRef`. It applies that rule
+  to fields feeding `rcon.passwordEnv` or a provider's `apiKeyEnv` too.
+  Use a valid Kubernetes Secret key for each such field. Keep passwords
+  out of defaults, examples, choices and placeholder text.
+- Before changing a populated password field's target, console variable or
+  provider, clear the protected value on the old revision. Apply the revision,
+  then supply a fresh credential for that recipient. Check raw environment
+  overrides as well. Reusing a credential variable for a modpack project ID
+  prevents legacy pack discovery.
+- **Ordinary environment precedence** runs from template and version
+  defaults to schema-resolved config and then explicit `spec.env` values.
+  Gameplane reserves managed content and console variables. Select packs,
+  IDs and passwords through their dedicated controls.
 - **`target: file` fields feed `configFiles` templates** instead of
   becoming env vars — see the next section.
 - **`envName` exports a field under another env var name.** By default
@@ -1223,6 +1239,14 @@ operator retries until the grant matches. Each server needs its own
 annotation, including a server recreated with the same name. A template
 that explicitly references `<server>-rcon` also requires a grant. Generated
 credentials continue to work automatically.
+
+Use a dedicated Secret. An unowned Secret can carry grants for several
+servers. The generated name `<server>-rcon` also permits a Secret owned
+solely by that GameServer. Leave the grant off automatically generated
+passwords. Adding a grant reserves the Secret for explicit use and prevents
+automatic rotation or removal. The operator checks the exact key, Secret UID,
+resource version and type. A backup destination, tunnel credential, panel
+service Secret or other server's credential cannot supply this password.
 
 Removing the annotation blocks starts and pod-template updates that use the
 reference. An existing GameServer can still stop. Its ordinary scale-down
@@ -1946,6 +1970,12 @@ data:
   username: <base64-encoded-username>
   token: <base64-encoded-api-token>
 ```
+
+Use one independent namespace Secret per provider. It must have no owner
+references or RCON grants. Keep it separate from server environment inputs,
+tunnel and backup credentials, generated Secrets and panel infrastructure.
+A missing optional Secret permits an anonymous install. An existing Secret
+reserved for a different consumer prevents the workload from starting.
 
 The agent mounts the Secret read-only at `/etc/gameplane/mod-creds/factorio/`
 and transparently appends `username` and `token` query parameters to download
