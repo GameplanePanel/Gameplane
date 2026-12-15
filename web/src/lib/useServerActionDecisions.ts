@@ -140,7 +140,12 @@ function useDecisionRefresh(client: QueryClient, {cluster, namespace, name, uid}
 // Changing that query key would temporarily clear the writable set and drop a
 // pending autosave on exit. File policy is still rechecked on every refresh.
 function navigationActions(group: Requests, available?: string[]) {
-  return Object.values(group).every(request => request.action.startsWith("files."))
+  const actions = Object.values(group).map(request => request.action);
+  if (actions.every(action => action.startsWith("logs.") || action === "console.send")) {
+    // A separate download decision must not reset an active command or stream.
+    return available?.filter(action => actions.includes(action)).sort();
+  }
+  return actions.every(action => action.startsWith("files."))
     ? available?.filter(id => id.startsWith("files."))
     : available;
 }

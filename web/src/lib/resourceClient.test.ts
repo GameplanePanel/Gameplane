@@ -93,6 +93,21 @@ describe("immutable resource transport", () => {
     await api("/modules/catalog");
     expect(fetchMock.mock.lastCall![0]).toBe("/modules/catalog");
   });
+  it("pins log downloads and upgrades to one server UID and rejects conflicting pins", () => {
+    const target = { cluster: "east", namespace: "games", name: "same", uid: "new/id" };
+    const { Logs } = createResourceClient(target);
+    const request = createRequestClient(target);
+    for (const path of [Logs.downloadURL("same"), Logs.fileStreamPath("same"), Logs.podStreamPath("same")]) {
+      const url = new URL(path, "http://test");
+      expect(url.searchParams.get("namespace")).toBe("games");
+      expect(url.searchParams.get("cluster")).toBe("east");
+      expect(url.searchParams.getAll("expectedUID")).toEqual(["new/id"]);
+      expect(() => request.url(path + "&expectedUID=new%2Fid")).toThrow(/server UID/);
+      url.searchParams.set("expectedUID", "old");
+      expect(() => request.url(url.pathname + url.search)).toThrow(/server UID/);
+    }
+    expect(Logs.downloadURL("other")).not.toContain("expectedUID");
+  });
   it("cancels JSON and raw reads and scopes stream/download paths", async () => {
     const controller = new AbortController();
     const client = createResourceClient({ cluster: "site", namespace: "games" }).withSignal(controller.signal);

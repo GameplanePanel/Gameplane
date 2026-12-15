@@ -6,7 +6,7 @@ import { screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
-import { makeServer, makeTemplate } from "@/test/factories";
+import { makeTemplate } from "@/test/factories";
 
 // xterm + WebSocket integration is exercised by e2e; in jsdom we mock
 // xterm with instance capture (so tests can drive onData/onMessage/onStatus
@@ -126,13 +126,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const target = {name:"alpha",cluster:"local",namespace:"games",uid:"alpha-uid"};
+const consoleRights = ["console.send","logs.live","logs.history","logs.download"];
+function consoleFor(actions = consoleRights, current = target) {
+  return <ResourceTargetProvider target={current} access={{
+    availableActions:actions, canWrite:true, canControl:true, canConsole:true,
+    canDelete:false, isOwner:false, isCollaborator:false,
+  }}><ConsoleTab name="alpha" ns="games" /></ResourceTargetProvider>;
+}
 async function renderConsole(mode: "rcon" | "pty", {open = true, waitForHistory = true} = {}) {
-  const tmplName = mode === "pty" ? "terraria" : "minecraft-vanilla";
   server.use(
-    http.get("/servers/alpha", () =>
-      HttpResponse.json(makeServer({ spec: { templateRef: { name: tmplName } } })),
-    ),
-    http.get(`/templates/${tmplName}`, () =>
+    http.post("/servers/alpha/access/preview", async ({request}) => {
+      const {expectedUid,requests} = await request.json() as {expectedUid:string; requests:{ action:string }[]};
+      expect(["alpha-uid","remote-instance"]).toContain(expectedUid);
+      return HttpResponse.json(requests.map(({action}) => ({
+        status: consoleRights.includes(action) ? "permitted" : "denied",
+      })));
+    }),
+    http.get("/servers/alpha/template", () =>
       HttpResponse.json(
         makeTemplate({
           spec: {
@@ -144,8 +155,8 @@ async function renderConsole(mode: "rcon" | "pty", {open = true, waitForHistory 
       ),
     ),
   );
-  const utils = renderWithQuery(<ConsoleTab name="alpha" />);
-  const path = mode === "pty" ? "/ws/servers/alpha/console-pty" : "/ws/servers/alpha/console";
+  const utils = renderWithQuery(consoleFor());
+  const path = (mode === "pty" ? "/ws/servers/alpha/console-pty" : "/ws/servers/alpha/console") + "?namespace=games&expectedUID=alpha-uid";
   await waitFor(() => expect(mocks.wsCalls.map((c) => c.path)).toContain(path));
   const call = mocks.wsCalls.find((c) => c.path === path);
   const opts = call?.opts as WSOpts;
@@ -157,26 +168,54 @@ async function renderConsole(mode: "rcon" | "pty", {open = true, waitForHistory 
 }
 
 describe("ConsoleTab", () => {
+  it("requires a live output grant alongside console.send, including after a stale authorization refresh", async () => {
+    const {client, term, rerender} = await renderConsole("pty");
+    const input = screen.getByPlaceholderText(/Type a command/);
+    await userEvent.type(input, "draft");
+    const connected = mocks.wsCalls.length;
+    rerender(<QueryClientProvider client={client}>{consoleFor([...consoleRights,"files.list"])}</QueryClientProvider>);
+    expect(input).toHaveValue("draft");
+    expect(mocks.wsCalls).toHaveLength(connected);
+    expect(term.dispose).not.toHaveBeenCalled();
+    rerender(<QueryClientProvider client={client}>{consoleFor(["console.send"])}</QueryClientProvider>);
+    expect(await screen.findByText("No console available")).toBeVisible();
+    expect(screen.queryByRole("button",{name:"Send"})).toBeNull();
+    expect(mocks.wsHandle.close).toHaveBeenCalled();
+    expect(term.dispose).toHaveBeenCalled();
+    rerender(<QueryClientProvider client={client}><ConsoleTab name="alpha" /></QueryClientProvider>);
+    expect(screen.queryByRole("button",{name:"Send"})).toBeNull();
+    expect(mocks.wsCalls).toHaveLength(connected);
+  });
+
+  it("withdraws command controls while leaving authorized output when the effective template fails", async () => {
+    const {client, term} = await renderConsole("pty");
+    server.use(http.get("/servers/alpha/template", () => new HttpResponse(null, {status:403})));
+    await act(async () => { await client.invalidateQueries({predicate: q => q.queryKey.includes("console-mode")}); });
+    expect(await screen.findByText("Read-only")).toBeVisible();
+    expect(screen.queryByRole("button",{name:"Send"})).toBeNull();
+    expect(term.dispose).toHaveBeenCalled();
+    expect(mocks.wsCalls.at(-1)?.path).toContain("/logs/pod?");
+  });
+
   it("opens only the permitted PTY transport while history and downloads remain unavailable", async () => {
     const target={name:"alpha",cluster:"west",namespace:"games",uid:"alpha-uid"};
     let permit = true;
     let permitDownload = false;
     const approvals:string[]=[];
     server.use(
-      http.get("/servers/alpha",()=>HttpResponse.json(makeServer({spec:{templateRef:{name:"terraria"}}}))),
       http.get("/servers/alpha/template",()=>HttpResponse.json(makeTemplate({spec:{...makeTemplate().spec,consoleMode:"pty",rcon:undefined}}))),
       http.post("/servers/alpha/access/preview",async({request})=>{
         const {expectedUid,requests}=await request.json() as {expectedUid:string;requests:{action:string;operation:{name:string}}[]};
         expect(expectedUid).toBe(target.uid);
         return HttpResponse.json(requests.map(r=>{
-          const allowed=permit && r.action==="console.send" && r.operation.name.endsWith("/console-pty");
+          const allowed = permit && (r.action === "logs.live" || (r.action==="console.send" && r.operation.name.endsWith("/console-pty")));
           if(allowed) approvals.push(r.operation.name);
           return {status:allowed || (permitDownload && r.action === "logs.download") ? "permitted" : "denied"};
         }));
       }),
     );
     const rendered = () => <ResourceTargetProvider target={target} access={{
-      canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,availableActions:["console.send"],
+      canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false,availableActions:["console.send","logs.live","logs.download"],
     }}><ConsoleTab name="alpha" ns="games"/></ResourceTargetProvider>;
     const {client, rerender}=renderWithQuery(rendered());
     await waitFor(()=>expect(mocks.wsCalls.some(c=>c.path.includes("/console-pty"))).toBe(true));
@@ -196,6 +235,19 @@ describe("ConsoleTab", () => {
     await waitFor(()=>expect(mocks.wsHandle.close).toHaveBeenCalled());
   });
 
+  it("ignores late open, status, resize and input callbacks from a revoked PTY", async () => {
+    const {term, opts, unmount} = await renderConsole("pty");
+    const resize = term.onResize.mock.calls[0][0] as () => void;
+    const onData = term.onData.mock.calls[0][0] as (chunk:string) => void;
+    unmount();
+    mocks.wsHandle.send.mockClear();
+    opts.onOpen?.();
+    opts.onStatus?.("open",{attempt:0});
+    resize();
+    onData("stale");
+    expect(mocks.wsHandle.send).not.toHaveBeenCalled();
+  });
+
   it("attaches the live console while a pod history request is pending", async () => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
@@ -205,6 +257,7 @@ describe("ConsoleTab", () => {
     }));
     const { term, opts } = await renderConsole("pty", {waitForHistory: false});
     expect(mocks.wsCalls.length).toBeGreaterThan(0);
+    opts.onMessage?.("");
     opts.onMessage?.(JSON.stringify({kind: "stdout", body: btoa("live output")}));
     expect(term.write).not.toHaveBeenCalled();
     release();
@@ -215,7 +268,6 @@ describe("ConsoleTab", () => {
   it("shows live pod output in a read-only terminal without opening a command socket", async () => {
     const target = {cluster: "west", namespace: "games", name: "alpha", uid: "pinned"};
     server.use(
-      http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
       http.get("/servers/alpha/template", () => HttpResponse.json(makeTemplate())),
       http.post("/servers/alpha/access/preview", async ({request}) => {
         const {requests} = await request.json() as {requests: {action: string}[]};
@@ -241,7 +293,7 @@ describe("ConsoleTab", () => {
     act(() => setCurrentCluster("remote-1"));
     expect(mocks.wsCalls).toHaveLength(calls);
     expect(term.dispose).not.toHaveBeenCalled();
-    rerender(<QueryClientProvider client={client}><ResourceTargetProvider target={{ cluster: "remote-1", namespace: "games", name: "alpha", uid: "remote-instance" }}><ConsoleTab name="alpha" ns="games" /></ResourceTargetProvider></QueryClientProvider>);
+    rerender(<QueryClientProvider client={client}>{consoleFor(consoleRights, { ...target, cluster: "remote-1", uid: "remote-instance" })}</QueryClientProvider>);
     await waitFor(() => expect(mocks.wsCalls.length).toBeGreaterThan(calls));
     const remote = new URL(mocks.wsCalls.at(-1)!.path, "http://test");
     expect(remote.searchParams.get("cluster")).toBe("remote-1");
@@ -255,31 +307,24 @@ describe("ConsoleTab", () => {
 
   it("renders an empty-state when the template has no console", async () => {
     server.use(
-      http.get("/servers/alpha", () =>
-        HttpResponse.json(
-          makeServer({ spec: { templateRef: { name: "noop" } } }),
-        ),
-      ),
-      http.get("/templates/noop", () =>
+      http.post("/servers/alpha/access/preview", () => HttpResponse.json([{status:"denied"}])),
+      http.get("/servers/alpha/template", () =>
         HttpResponse.json(makeTemplate({ spec: { ...makeTemplate().spec, consoleMode: "none", rcon: undefined } })),
       ),
     );
-    renderWithQuery(<ConsoleTab name="alpha" />);
+    renderWithQuery(consoleFor(["console.send","logs.live"]));
     expect(await screen.findByText("No console available")).toBeInTheDocument();
     expect(screen.getByText(/doesn't expose a console/i)).toBeInTheDocument();
   });
 
-  it("shows loading until both server + template arrive", async () => {
+  it("shows loading until the server's effective template arrives", async () => {
     server.use(
-      http.get("/servers/alpha", () =>
-        HttpResponse.json(makeServer({ spec: { templateRef: { name: "minecraft-vanilla" } } })),
-      ),
-      http.get("/templates/minecraft-vanilla", async () => {
+      http.get("/servers/alpha/template", async () => {
         await new Promise((r) => setTimeout(r, 50));
         return HttpResponse.json(makeTemplate({ spec: { ...makeTemplate().spec, consoleMode: "rcon" } }));
       }),
     );
-    renderWithQuery(<ConsoleTab name="alpha" />);
+    renderWithQuery(consoleFor());
     expect(screen.getByText(/Loading console/i)).toBeInTheDocument();
   });
 
@@ -322,7 +367,7 @@ describe("ConsoleTab", () => {
 
   it("opens the RCON socket when consoleMode is rcon", async () => {
     await renderConsole("rcon");
-    expect(mocks.wsCalls.map((c) => c.path)).toContain("/ws/servers/alpha/console");
+    expect(mocks.wsCalls.map((c) => c.path)).toContain("/ws/servers/alpha/console?namespace=games&expectedUID=alpha-uid");
   });
 
   it("echoes RCON keystrokes and sends a command on Enter", async () => {

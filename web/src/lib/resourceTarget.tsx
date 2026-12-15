@@ -63,10 +63,11 @@ export function ResourceTargetProvider({ target, access, children }: {
   children: ReactNode;
 }) {
   const { cluster, namespace, name, uid } = target;
-  const value = useMemo<ResourceContextValue>(() => {
-    const captured = Object.freeze({ cluster, namespace, name, uid });
-    return { target: captured, access, client: endpoints.createResourceClient(captured) };
-  }, [cluster, namespace, name, uid, access]);
+  // A permission poll changes the context without restarting unrelated reads,
+  // sockets or saves. Only a change of target needs a new request client.
+  const captured = useMemo(() => Object.freeze({ cluster, namespace, name, uid }), [cluster, namespace, name, uid]);
+  const client = useMemo(() => endpoints.createResourceClient(captured), [captured]);
+  const value = useMemo(() => ({ target: captured, access, client }), [captured, access, client]);
   return <ResourceContext.Provider value={value}>{children}</ResourceContext.Provider>;
 }
 

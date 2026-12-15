@@ -535,7 +535,7 @@ describe("ServerDetailPage dynamic tabs", () => {
     expect(screen.queryByRole("tab", {name:"Console"})).not.toBeInTheDocument();
   });
 
-  it("hides the Console tab and button when the template has no console", async () => {
+  it("hides the Console tab and button when the template has no console and no log grant is present", async () => {
     showLogs = false;
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
@@ -550,10 +550,7 @@ describe("ServerDetailPage dynamic tabs", () => {
     );
     renderWithQuery(<ServerDetailPage />);
     await screen.findByRole("heading", { level: 1, name: "alpha" });
-    // The Console tab defaults to visible while the template query is still
-    // loading (consoleAvailable = !tmpl || ...), so this waitFor genuinely
-    // exercises the template resolving and the tab disappearing rather than
-    // trivially matching a role that never existed.
+    // A stale console.send entry cannot substitute for the required output grant.
     await waitFor(() =>
       expect(screen.queryByRole("tab", { name: "Console" })).not.toBeInTheDocument(),
     );
@@ -611,6 +608,27 @@ describe("ServerDetailPage dynamic tabs", () => {
     const modsTab = await screen.findByRole("tab", { name: "Mods" });
     await userEvent.click(modsTab);
     await waitFor(() => expect(screen.getByText("mods-tab")).toBeInTheDocument());
+  });
+
+  it.each(["projected", "full"])("offers download-only Logs while the %s template supports it", async kind => {
+    const target = {cluster:"west", namespace:"games",name:"alpha",uid:"alpha-uid"};
+    searchParams = {cluster:"west", ns:"games"};
+    let ready = true;
+    server.use(
+      http.get("/servers/alpha",()=>HttpResponse.json(makeServer({metadata:target}))),
+      http.get("/servers/alpha/access",()=>HttpResponse.json({target,availableActions:["server.view","logs.download"]})),
+      http.get("/servers/alpha/template",()=>HttpResponse.json({
+        ...makeTemplate(), spec:ready ? kind === "projected" ? {hasGameLog:true} : {logPath:"/game/server.log"} : {},
+      })),
+    );
+    const {client} = renderWithQuery(<ServerDetailPage/>);
+    await userEvent.click(await screen.findByRole("tab",{name:"Logs"}));
+    expect(screen.getByText("logs-tab")).toBeVisible();
+    expect(screen.queryByRole("tab",{name:"Console"})).toBeNull();
+    ready = false;
+    await client.invalidateQueries({queryKey:resourceKey(target,"template")});
+    await waitFor(() => expect(screen.queryByRole("tab",{name:"Logs"})).toBeNull());
+    expect(screen.queryByText("logs-tab")).toBeNull();
   });
 
   it("keeps the Logs tab available even when the template logs only to stdout", async () => {
@@ -815,7 +833,6 @@ describe("ServerDetailPage failure states", () => {
   });
 
   it("falls back to Overview tab when the requested tab becomes unavailable", async () => {
-    showLogs = false;
     let consoleAvailable = true;
     server.use(
       http.get("/servers/alpha", () => HttpResponse.json(makeServer())),
@@ -849,10 +866,12 @@ describe("ServerDetailPage failure states", () => {
         ),
       ),
     );
-    // The template query has no polling interval of its own (unlike the
-    // server query's 5s refetchInterval), so nothing re-fetches it after
-    // swapping handlers — invalidate it explicitly to simulate the refetch.
-    await client.invalidateQueries({ queryKey: resourceKey({ cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" }, "template") });
+    // Read-only output stays available with a console-disabled template.
+    const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" };
+    await client.invalidateQueries({ queryKey: resourceKey(target, "template") });
+    expect(screen.getByText("console-tab")).toBeVisible();
+    showLogs = false;
+    await client.invalidateQueries({ queryKey: resourceKey(target, "access") });
 
     // Wait for template refetch and fallback to overview
     await waitFor(() =>

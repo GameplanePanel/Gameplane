@@ -66,7 +66,12 @@ function History({ name, ns, source }: Props) {
         };
       });
     }).catch((cause: unknown) => {
-      if (!controller.signal.aborted) setError(cause instanceof APIError && cause.status === 409 ? "changed" : "failed");
+      if (controller.signal.aborted) return;
+      if (cause instanceof APIError && [401, 403, 404, 409].includes(cause.status)) {
+        pendingScroll.current = undefined;
+        setPage(undefined);
+      }
+      setError(cause instanceof APIError && cause.status === 409 ? "changed" : "failed");
     }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
     });

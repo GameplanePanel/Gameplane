@@ -27,16 +27,16 @@ const STATUS_LABEL: Record<WSStatus, MessageDescriptor> = defineMessages({
 // Commands kept for Up/Down recall in the input bar; per mount, not persisted.
 const HISTORY_LIMIT = 100;
 
-// ConsoleShell is the M8 chrome from design.pen frame Xn5ns: a header
+// ConsoleShell is the M8 chrome from design export Xn5ns: a header
 // toolbar (connection indicator + Clear/Download/Fullscreen) bracketing the
 // xterm host, and a dedicated command-input bar. All behavior comes from the
 // useConsoleTerminal handle; this component is presentation + local input.
-export function ConsoleShell({ handle, canDownload = true, readOnly = false, canSend = true }: {
-  handle: ConsoleHandle; canDownload?: boolean; readOnly?: boolean; canSend?: boolean;
+export function ConsoleShell({ handle, canDownload, readOnly, canSend }: {
+  handle: ConsoleHandle; canDownload: boolean; readOnly: boolean; canSend: boolean;
 }) {
   const intl = useOptionalIntl();
   const { hostRef, status, clear, download, toggleFullscreen, sendCommand } = handle;
-  const sendReady = canSend && handle.historyStatus !== "loading";
+  const sendReady = !readOnly && canSend && status === "open" && handle.historyStatus !== "loading";
   const [cmd, setCmd] = useState("");
   // history holds sent commands, oldest first. histIdx is the entry being
   // shown while browsing (null = editing a fresh line), and draft keeps the

@@ -1,10 +1,10 @@
-import { httpAction, useServerActionDecisions } from "@/lib/useServerActionDecisions";
+import { httpAction, useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
 import { useQuery } from "@tanstack/react-query";
 import "@xterm/xterm/css/xterm.css";
 
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { ErrorCard } from "@/components/ui/ErrorCard";
-import { useResourceTarget, useResourceClient, resourceKey, useResourceAccess, resourceCan } from "@/lib/resourceTarget";
+import { useResourceTarget, useResourceClient, resourceKey, useResourceAccess, hasServerAction } from "@/lib/resourceTarget";
 import { createRequestClient } from "@/lib/api";
 import { resolveConsoleMode } from "@/lib/capabilities";
 import { getServerTemplate } from "@/lib/serverTemplate";
@@ -13,44 +13,48 @@ import { ConsoleShell } from "./ConsoleShell";
 import { useConsoleTerminal, type ConsoleProtocol } from "./useConsoleTerminal";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
-export function ConsoleTab({ name, ns }: { name: string; ns?: string }) {
+export function ConsoleTab({ name, ns, revision }: { name: string; ns?: string; revision?: string }) {
   const intl = useOptionalIntl();
   const target = useResourceTarget({ name, namespace: ns });
   const client = useResourceClient(target);
   const access = useResourceAccess();
-  const { data: gs } = useQuery({
-    queryKey: resourceKey(target, "server"),
-    queryFn: ({ signal }) => client.withSignal(signal).Servers.get(name, ns),
+  const pinned = !!target.uid && !!target.namespace;
+  const can = (action: string) => pinned && hasServerAction(access, action);
+  const wantsInput = can("console.send") && can("logs.live");
+  // Store only the effective mode. Changes to unrelated permissions do not
+  // invalidate the transport or drop a command that is still being edited.
+  const template = useQuery({
+    queryKey: resourceKey(target, "console-mode", revision),
+    queryFn: async ({signal}) => resolveConsoleMode(await getServerTemplate(client.withSignal(signal), name, ns)),
+    enabled: wantsInput, retry: false, refetchInterval: 10_000, gcTime: 0,
   });
-  const templateName = gs?.spec.templateRef.name;
-  const { data: tmpl } = useQuery({
-    queryKey: resourceKey(target, "template", templateName, access?.availableActions),
-    queryFn: ({ signal }) => access?.availableActions !== undefined
-      ? client.withSignal(signal).Servers.effectiveTemplate(name, ns)
-      : getServerTemplate(client.withSignal(signal), name, ns, templateName!),
-    enabled: !!templateName,
-  });
-  const mode = resolveConsoleMode(tmpl);
+  const waitingForMode = wantsInput && template.isPending;
+  const mode = wantsInput && template.isSuccess ? template.data : "none";
   const channel = mode === "pty" ? "/ws/servers/{name}/console-pty" : "/ws/servers/{name}/console";
-  const allows = useServerActionDecisions(target, {
-    ...(tmpl && mode !== "none" ? {terminal: {action: "console.send", operation: {transport: "WebSocket" as const, name: channel}}} : {}),
-    live: {action: "logs.live", operation: {transport: "WebSocket", name: "/ws/servers/{name}/logs/pod"}},
-    history: httpAction("logs.history", "GET /servers/{name}/logs/pod/history"),
-    download: httpAction("logs.download", "GET /servers/{name}/logs/download"),
-  });
-  const terminal = !!tmpl && mode !== "none" && allows("terminal", access?.canConsole ?? true);
-  const live = allows("live", resourceCan(access?.permissions ?? [], "servers:read"));
-  const history = allows("history", !access || resourceCan(access.permissions ?? [], "servers:read"));
-  const download = allows("download", !access || resourceCan(access.permissions ?? [], "servers:read"));
+  const output: Record<string, ActionRequest> = {};
+  if (mode === "rcon" || mode === "pty") {
+    output.terminal = {action: "console.send", operation: {transport: "WebSocket", name: channel}};
+  }
+  if (can("logs.live")) output.live = {action: "logs.live", operation: {transport: "WebSocket", name: "/ws/servers/{name}/logs/pod"}};
+  if (can("logs.history")) output.history = httpAction("logs.history", "GET /servers/{name}/logs/pod/history");
+  const requests = [output];
+  if (can("logs.download") && (output.live || output.history)) {
+    requests.push({download: httpAction("logs.download", "GET /servers/{name}/logs/download")});
+  }
+  const allows = useServerActionDecisions(target, waitingForMode ? [] : requests);
+  const live = allows("live");
+  const terminal = live && allows("terminal");
+  const history = allows("history");
+  const download = allows("download");
 
-  if (!gs || (!tmpl && !live && (!history || access?.availableActions === undefined))) {
+  if (waitingForMode || (allows.checking && !live && !history)) {
     return (
       <div className="p-4">
         <LoadingCard message={intl.formatMessage({ id: "web.routes.tabs.console.loading_console", defaultMessage: "Loading console…", description: "Console tab: loading text shown while the console is being prepared" })} />
       </div>
     );
   }
-  if (!terminal && !live && (!history || (!access && mode === "none"))) {
+  if (!live && !history) {
     return (
       <div className="p-4">
         <ErrorCard
@@ -69,7 +73,7 @@ export function ConsoleTab({ name, ns }: { name: string; ns?: string }) {
   const loadHistory = history && !outputPath
     ? (signal: AbortSignal) => client.withSignal(signal).Logs.history(name, "pod", "", ns).then((page) => page.text)
     : undefined;
-  return <ConsoleSurface key={JSON.stringify([target, wsPath, outputPath, !!loadHistory])} canDownload={download}
+  return <ConsoleSurface key={JSON.stringify([target, wsPath, outputPath, history])} canDownload={download}
     protocol={{name, wsPath, outputPath, loadHistory, attach: mode === "pty" ? attachPty : attachRcon}} />;
 }
 

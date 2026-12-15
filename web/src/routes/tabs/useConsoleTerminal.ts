@@ -129,7 +129,7 @@ export function useConsoleTerminal(proto: ConsoleProtocol): ConsoleHandle {
     const reportStatus = (next: WSStatus) => { if (!disposed) setStatus(next); };
     if (wsPath) sock = openWS(wsPath, {
       onMessage: (data) => {
-        if (disposed || typeof data !== "string") return;
+        if (disposed || typeof data !== "string" || !data) return;
         if (!pendingHistory) {
           att.onMessage(data);
           return;
@@ -141,11 +141,13 @@ export function useConsoleTerminal(proto: ConsoleProtocol): ConsoleHandle {
         while (queuedChars > 256_000) queuedChars -= pendingFrames.shift()!.length;
       },
       onStatus: (next) => {
+        if (disposed) return;
         if (commandConnected && next !== "open") att.onSocketClose?.();
         commandConnected = next === "open";
         reportStatus(next);
       },
       onOpen: () => {
+        if (disposed) return;
         commandConnected = true;
         att.onSocketOpen?.();
       },
@@ -155,8 +157,8 @@ export function useConsoleTerminal(proto: ConsoleProtocol): ConsoleHandle {
       onStatus: wsPath ? undefined : reportStatus,
     }) : undefined;
 
-    const dataDisp = term.onData((d) => { if (commandConnected && !pendingHistory) att.onData(d); });
-    const resizeDisp = term.onResize(() => att.onTermResize?.());
+    const dataDisp = term.onData((d) => { if (!disposed && commandConnected && !pendingHistory) att.onData(d); });
+    const resizeDisp = term.onResize(() => { if (!disposed) att.onTermResize?.(); });
 
     return () => {
       // Mark disposed first so any in-flight rAF/observer callback no-ops.

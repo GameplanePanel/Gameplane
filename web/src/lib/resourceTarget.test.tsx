@@ -10,6 +10,23 @@ const access = { canWrite: false, canControl: true, canConsole: true, canDelete:
 function wrapper({ children }: { children: ReactNode }) { return <ResourceTargetProvider target={target} access={access}>{children}</ResourceTargetProvider>; }
 
 describe("resource identity", () => {
+  it("keeps the resource client across updated grants and replaces it on a new UID", () => {
+    let current = target;
+    let policy = access;
+    const {result, rerender} = renderHook(() => ({
+      client: useResourceClient(), explicit: useResourceClient(current), authority: useResourceAccess(),
+    }), { wrapper: ({children}) => <ResourceTargetProvider target={current} access={policy}>{children}</ResourceTargetProvider> });
+    const before = result.current;
+    policy = {...access, canControl:false};
+    rerender();
+    expect(result.current.authority?.canControl).toBe(false);
+    expect(result.current.client).toBe(before.client);
+    expect(result.current.explicit).toBe(before.explicit);
+    current = {...target, uid:"replacement"};
+    rerender();
+    expect(result.current.client).not.toBe(before.client);
+    expect(result.current.explicit.Logs.downloadURL("same")).toContain("expectedUID=replacement");
+  });
   it("constructs a fully scoped deep link without a global selector", () => {
     expect(serverLink(target)).toEqual({ to: "/servers/$name", params: { name: "same" }, search: { cluster: "remote", ns: "games" } });
   });

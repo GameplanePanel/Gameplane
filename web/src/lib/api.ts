@@ -499,8 +499,8 @@ export function createRequestClient(input: ResourceScope & { name?: string; uid?
       }
       parsed.searchParams.set("namespace", scope.namespace);
     }
-    if (prefix && expectedUid && parsed.pathname.startsWith(`/ws${prefix}/`)) {
-      // The browser WebSocket constructor cannot send the HTTP UID header.
+    if (prefix && expectedUid && (parsed.pathname.startsWith(`/ws${prefix}/`) || parsed.pathname === `${prefix}/logs/download`)) {
+      // Browser upgrades and download navigations cannot send the UID header.
       const requested = parsed.searchParams.getAll("expectedUID");
       if (requested.length > 1 || (requested.length === 1 && requested[0] !== expectedUid)) {
         throw new Error("The request server UID does not match its resource.");

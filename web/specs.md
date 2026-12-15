@@ -308,12 +308,13 @@ The server detail view includes the following panels and tabs.
    - Uses HeroUI Button, Card (line 3)
 
 3. **Console** (`web/src/routes/tabs/Console.tsx`)
-   - A single xterm surface combines recent output and the command bar. PTY uses the interactive channel with an optional authorized history snapshot. RCON pairs command replies with the live pod tail when allowed. The console is read-only for users with output access alone. Older pages and source-specific diagnostics remain in Logs.
+   - A single xterm surface combines recent output and the command bar. PTY uses the interactive channel with an optional authorized history snapshot. RCON pairs command replies with the live pod tail when allowed. Input requires both `console.send` and `logs.live`, a supported transport on this server's effective template, and a permitted preview for that transport. The console is read-only for users with output access alone. A disconnected terminal keeps the unsent draft and waits for an explicit submission after reconnecting.
    - RCON text replies normalize LF and CRLF to terminal CRLF, preserving indentation and content so each line starts in column zero. PTY output retains its raw terminal line endings and control sequences.
    - Command bar under the terminal (`ConsoleShell.tsx`): Send or Enter submits; ArrowUp/ArrowDown recall the last 100 commands sent from this tab (consecutive repeats collapsed), and ArrowDown past the newest restores the unsent line. History lives per mount and is not persisted
 
 4. **Logs** (`web/src/routes/tabs/Logs.tsx`)
-   - Read permitted pod or game-file output, search loaded lines and download only authorized sources. Live streams and historical output use separate permissions.
+   - The server's effective actions gate live output and filters (`logs.live`), Earlier output and paging (`logs.history`), and Download (`logs.download`) independently. Losing history access drops any replayed output and reopens an authorized live stream. Losing live access closes the socket.
+   - The full effective template indicates a configured log file through `spec.logPath`. The scoped projection provides `spec.hasGameLog: true` without exposing a path. Either allows the Game log choice beside Container output and makes the file eligible for download. A download-only grant shows Game log and Download, without opening a socket or reading history. No configured file means no file download. WebSocket upgrades and browser downloads carry the current server UID as `expectedUID`.
 
 5. **Files** (`web/src/routes/tabs/Files.tsx`)
    - Monaco is lazy-loaded. Folder and file creation, deletion, upload and download require operation-specific decisions. Destructive actions ask for confirmation.

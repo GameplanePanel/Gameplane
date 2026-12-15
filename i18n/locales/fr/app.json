@@ -11128,8 +11128,8 @@
     "description": "Logs: tab label of the WARN log level filter"
   },
   "web.routes.tabs.logs.lines": {
-    "defaultMessage": "lignes",
-    "description": "Logs tab: word lines after the count shown beside the log; the number is how many lines remain after filtering"
+    "defaultMessage": "{count, plural, one {# ligne} other {# lignes}}",
+    "description": "Logs tab: number of log lines remaining after filtering"
   },
   "web.routes.tabs.logs.log_level": {
     "defaultMessage": "Niveau de journal",

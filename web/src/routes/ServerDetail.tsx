@@ -16,7 +16,7 @@ import { useGameCodes } from "@/lib/useGameCodes";
 import { useServerActionDecisions } from "@/lib/useServerActionDecisions";
 import { useServerCapabilities } from "@/lib/useServerCapabilities";
 import { fileRequest } from "./tabs/fileActionPreview";
-import { resolveConsoleMode, serverHasMods, serverHasModpacks } from "@/lib/capabilities";
+import { serverHasMods, serverHasModpacks } from "@/lib/capabilities";
 import { can as hasPanelPermission, useMe } from "@/lib/auth";
 import { PhaseChip } from "@/components/ui/PhaseChip";
 import { GameIcon } from "@/components/ui/GameIcon";
@@ -169,7 +169,7 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents, openPol
     queryKey: resourceKey(target, "template", templateName, access?.availableActions, gs?.status?.templateRevision?.effective),
     queryFn: ({ signal }) => client.withSignal(signal).Servers.effectiveTemplate(name, ns),
     enabled: !!templateName,
-    refetchInterval: requestedTab === "overview" ? 10_000 : false,
+    refetchInterval: ["overview","logs"].includes(requestedTab) ? 10_000 : false,
     retry: false,
   });
   const tmpl = template.isError ? undefined : template.data;
@@ -226,8 +226,10 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents, openPol
   const uptime = formatUptime(gs?.status?.startedAt, intl);
 
   const can = (action: string) => hasServerAction(access, action);
-  const consoleAvailable = (can("console.send") && (!tmpl || resolveConsoleMode(tmpl) !== "none")) ||
-    can("logs.live") || can("logs.history");
+  const hasGameLog = tmpl?.spec.hasGameLog === true ||
+    (typeof tmpl?.spec.logPath === "string" && !!tmpl.spec.logPath.trim());
+  // Command input also requires logs.live. Output alone supports read-only use.
+  const consoleAvailable = can("logs.live") || can("logs.history");
   // Mods only appears when this server actually has a mod directory — the
   // template declares the capability AND (for the per-loader model) the
   // active version's loader maps to one. Hidden for e.g. vanilla servers.
@@ -243,7 +245,7 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents, openPol
     captureCapabilities.data.state === "ready" && captureCapabilities.data.enabled;
   const visibleTabs = tabs.filter((t) => {
     if (t.key === "console") return consoleAvailable;
-    if (t.key === "logs") return can("logs.live") || can("logs.history");
+    if (t.key === "logs") return can("logs.live") || can("logs.history") || (hasGameLog && can("logs.download"));
     if (t.key === "files") return can("files.list") || (!!directFile && directFileAccess("read"));
     if (t.key === "players") return can("players.count") || can("players.roster") || can("players.bans") || can("players.operators") || can("allowlist.view");
     if (t.key === "backups") return can("backups.view") || can("restores.view") || can("schedules.view");
@@ -431,12 +433,12 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents, openPol
               onOpenConsole={consoleAvailable ? () => setTab("console") : undefined}
             />
           )}
-          {tab === "console"  && <ConsoleTab name={name} ns={ns} />}
+          {tab === "console"  && <ConsoleTab name={name} ns={ns} revision={gs?.status?.templateRevision?.effective} />}
           {tab === "logs"     && (
             <LogsTab
               name={name}
               ns={ns}
-              logPath={tmpl?.spec.logPath}
+              hasGameLog={hasGameLog}
               phase={phase}
               progressMessage={progressMessage}
             />

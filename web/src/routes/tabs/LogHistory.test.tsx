@@ -53,6 +53,20 @@ describe("LogHistory scroll position", () => {
     expect(screen.queryByRole("button", { name: "Load older" })).not.toBeInTheDocument();
   });
 
+  it.each([401, 403, 404, 409])("clears text and sources when the next history read returns %i", async (status) => {
+    server.use(http.get("/servers/alpha/logs/pod/history", ({request}) =>
+      new URL(request.url).searchParams.get("before") ? new HttpResponse(null, {status})
+        : HttpResponse.json({ text:"protected output", source:"sensitive source", before:"next" })));
+    render(<LogHistory name="alpha" source="pod" />);
+    await userEvent.click(screen.getByRole("button", {name:"Earlier output"}));
+    await screen.findByText("protected output");
+    await userEvent.click(screen.getByRole("button", {name:"Load older"}));
+    await screen.findByText(status === 409 ? /earlier output expired/ : /Could not load log history/);
+    expect(screen.queryByText("protected output")).toBeNull();
+    expect(screen.queryByText("sensitive source")).toBeNull();
+    expect(screen.queryByRole("button", {name:"Load older"})).toBeNull();
+  });
+
   it("resets the log scroll position after closing and reopening history", async () => {
     server.use(http.get("/servers/alpha/logs/pod/history", () => HttpResponse.json({ text: "first\nlatest" })));
     const { container } = render(<LogHistory name="alpha" source="pod" />);

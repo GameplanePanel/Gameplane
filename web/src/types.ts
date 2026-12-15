@@ -409,6 +409,8 @@ export interface GameTemplate {
     // DNS SRV records published for servers of this template (spec 046).
     srv?: GameTemplateSRV[];
     logPath?: string;
+    /** Effective template projection for readers who cannot see the file path. */
+    hasGameLog?: boolean;
     consoleMode?: "rcon" | "pty" | "none";
     // authentication: whether the console requires a password (default true).
     // false means no password Secret is minted (e.g. Nuclear Option's loopback port).
