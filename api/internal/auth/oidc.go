@@ -50,6 +50,7 @@ const (
 	resultRefusedDeny      = "refused_deny"
 	resultRefusedMissing   = "refused_missing_role"
 	resultSuspended        = "refused_suspended"
+	resultPendingSetup     = "refused_pending"
 )
 
 // sourceNew is the audit source= value for a user this sign-in creates.
@@ -89,7 +90,7 @@ type RoleAssignmentOutcome = RoleDecisionOutcome
 
 // Refused reports whether the sign-in must be refused with the generic 403.
 func (o *RoleDecisionOutcome) Refused() bool {
-	return o != nil && (o.Result == resultRefusedDeny || o.Result == resultRefusedMissing || o.Result == resultSuspended)
+	return o != nil && (o.Result == resultRefusedDeny || o.Result == resultRefusedMissing || o.Result == resultSuspended || o.Result == resultPendingSetup)
 }
 
 // ProviderPolicy carries a provider's group→role mapping configuration
@@ -158,7 +159,7 @@ func NewOIDCWithPolicy(
 	}
 	provider, err := oidc.NewProvider(oidc.ClientContext(ctx, oidcHTTPClient), issuer)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("discover OIDC provider: %w", err)
 	}
 	// The browser is sent to the authorization endpoint and the client secret
 	// to the token endpoint: both come from the discovery document, so check
@@ -610,7 +611,7 @@ func (o *OIDC) HandleCallbackAt(sessions *SessionStore, cookiePath string) http.
 		}
 		clearCookieAt(w, oidcNonceCookie, cookiePath)
 		var claims oidcProfile
-		if err := idt.Claims(&claims); err != nil {
+		if err := idt.Claims(&claims); err != nil || claims.Sub == "" || claims.Sub != idt.Subject || idt.Issuer == "" {
 			slog.Warn("oidc claim parse", "err", err)
 			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid id_token claims"))
 			return
@@ -811,6 +812,9 @@ func (o *OIDC) evaluateSignIn(ctx context.Context, tx *sql.Tx, issuer string, p 
 	case u.suspended:
 		out.Result = resultSuspended
 		return u, out, nil
+	case u.pendingSetup:
+		out.Result = resultPendingSetup
+		return u, out, nil
 	case !mappingOn:
 		// Mapping off: the stored role and source are never touched.
 		out.NewRole = u.Role
@@ -850,10 +854,11 @@ func lookupLinkedUser(ctx context.Context, tx *sql.Tx, issuer, sub string) (*Use
 	var source string
 	var suspended int
 	err := tx.QueryRowContext(ctx, `
-		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.session_epoch, u.suspended
+		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.session_epoch, u.suspended,
+			EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)
 		FROM users u JOIN oidc_links l ON l.user_id = u.id
 		WHERE l.issuer = ? AND l.subject = ?`, issuer, sub,
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &source, &u.sessionEpoch, &suspended)
+	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &source, &u.sessionEpoch, &suspended, &u.pendingSetup)
 	if err != nil {
 		return nil, "", fmt.Errorf("read OIDC identity: %w", err)
 	}
@@ -955,6 +960,9 @@ func (o *OIDC) resolveOrLinkUserProfile(
 		if u.suspended {
 			return u, &RoleAssignmentOutcome{PreviousRole: u.Role, NewRole: role, Result: resultSuspended}, nil
 		}
+		if u.pendingSetup {
+			return u, &RoleAssignmentOutcome{PreviousRole: u.Role, NewRole: role, Result: resultPendingSetup}, nil
+		}
 		refreshProfileOrWarn(ctx, tx, u, issuer, p)
 		outcome := &RoleAssignmentOutcome{
 			PreviousRole: u.Role, NewRole: u.Role, Applied: true, MatchedGroup: "none",
@@ -1012,10 +1020,9 @@ func (o *OIDC) syncUserRole(ctx context.Context, tx *sql.Tx, userID int64, newRo
 //   - applied: the role changed;
 //   - unchanged: the role already matched and the source moved from sso_pending to sso (OD-6);
 //     an sso user whose role already matches gets no Result (nothing to audit);
-//   - guard_last_manager: the demotion would strip the install's LAST user who can manage
-//     users, so it is skipped (Applied false, no error) and the sign-in still succeeds.
-//     Otherwise a group-mapping mistake at the IdP could have the sole admin demote themselves
-//     by logging in, locking everyone out of user administration;
+//   - guard_last_manager: a delegated manager keeps the role if the demotion
+//     would remove the last assigned or last usable manager. A verified
+//     primary admin demotion remains authoritative even for the final admin.
 //   - kept_manual: with honorManual, a user an admin set by hand keeps the role.
 //
 // Namespace-scoped bindings are deliberately left alone — the IdP owns the primary role, not
@@ -1063,7 +1070,11 @@ func (o *OIDC) syncSSORole(ctx context.Context, tx *sql.Tx, userID int64, newRol
 			if err != nil {
 				return out, fmt.Errorf("count user managers: %w", err)
 			}
-			if count <= 1 {
+			state, err := o.db.ManagementState(ctx, tx)
+			if err != nil {
+				return out, fmt.Errorf("read management access before role resync: %w", err)
+			}
+			if count <= 1 || state.OnlyManager(userID) {
 				slog.Warn("oidc role resync skipped: would remove last user-manager", "user", userID)
 				out.Result = resultGuardLastManager
 				return out, nil // Applied false, no error

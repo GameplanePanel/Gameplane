@@ -188,11 +188,7 @@ func TestHandleCallback_RoleMappingFirstLogin(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_RoleMappingResync — the user's IdP groups change
-// between logins; the second login demotes both users.role and the '*'
-// binding. The IdP is authoritative when mappings are configured. A
-// second user-manager is seeded so the last-admin lockout guard (covered
-// by its own tests below) doesn't block the demotion under test.
+// A role resync updates both the protected binding and the primary role.
 func TestHandleCallback_RoleMappingResync(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.groups = []string{"gp-admins"}
@@ -210,14 +206,6 @@ func TestHandleCallback_RoleMappingResync(t *testing.T) {
 	store := newAuthDB(t)
 	o.AttachStore(store)
 	sessions := NewSessionStore(store)
-
-	// With a second user-manager present, demoting the OIDC user can't
-	// strip the install's last admin, so the resync applies.
-	if _, err := store.DB.ExecContext(context.Background(),
-		`INSERT INTO users(username, display_name, email, role) VALUES ('root2', 'Root Two', 'root2@x', 'admin')`,
-	); err != nil {
-		t.Fatalf("seed second admin: %v", err)
-	}
 
 	idp.nonce = "nonce-1"
 	if rr := callbackViaIDP(t, o, sessions, "nonce-1"); rr.Code != http.StatusFound {
@@ -276,21 +264,26 @@ func TestHandleCallback_NoMappingKeepsManualPromotion(t *testing.T) {
 		t.Fatalf("first login code=%d body=%q", rr.Code, rr.Body)
 	}
 
-	// Manual promotion, as the users handler would do it.
-	if _, err := store.DB.ExecContext(context.Background(), `UPDATE users SET role = 'admin' WHERE email = ?`, idp.email); err != nil {
+	// A hand-set primary role always updates the protected binding as well.
+	var userID int64
+	if err := store.DB.QueryRowContext(t.Context(), `UPDATE users SET role='admin',role_source='manual' WHERE email=? RETURNING id`, idp.email).Scan(&userID); err != nil {
 		t.Fatalf("promote: %v", err)
+	}
+	if err := store.SetClusterRoleBinding(t.Context(), nil, userID, "local", "admin"); err != nil {
+		t.Fatal(err)
 	}
 
 	idp.nonce = "nonce-2"
 	if rr := callbackViaIDP(t, o, sessions, "nonce-2"); rr.Code != http.StatusFound {
 		t.Fatalf("second login code=%d body=%q", rr.Code, rr.Body)
 	}
-	var role string
-	if err := store.DB.QueryRowContext(context.Background(), `SELECT role FROM users WHERE email = ?`, idp.email).Scan(&role); err != nil {
+	var role, source string
+	if err := store.DB.QueryRowContext(t.Context(), `SELECT role,role_source FROM users WHERE id=?`, userID).Scan(&role, &source); err != nil {
 		t.Fatalf("user: %v", err)
 	}
-	if role != "admin" {
-		t.Fatalf("role=%q, manual promotion must survive re-login", role)
+	perms, err := sessions.LoadPerms(t.Context(), userID)
+	if err != nil || role != "admin" || source != "manual" || !(&User{Perms: perms}).IsPrimaryAdmin() {
+		t.Fatalf("manual promotion lost: role=%q source=%q err=%v", role, source, err)
 	}
 }
 
@@ -341,9 +334,7 @@ func TestHandleCallback_ResyncDemotesFinalSSOAdmin(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_ResyncDemotesWhenAnotherManagerExists — the inverse
-// of the lockout guard: with a second admin present, the same demotion
-// login applies as normal.
+// Authoritative admin demotion also applies when another administrator can sign in.
 func TestHandleCallback_ResyncDemotesWhenAnotherManagerExists(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.groups = []string{"gp-admins"}
@@ -367,11 +358,13 @@ func TestHandleCallback_ResyncDemotesWhenAnotherManagerExists(t *testing.T) {
 		t.Fatalf("first login code=%d body=%q", rr.Code, rr.Body)
 	}
 
-	// A second user-manager exists, so the guard must not fire.
-	if _, err := store.DB.ExecContext(context.Background(),
-		`INSERT INTO users(username, display_name, email, role) VALUES ('root2', 'Root Two', 'root2@x', 'admin')`,
-	); err != nil {
-		t.Fatalf("seed second admin: %v", err)
+	seedUser(t, store, "root2", "root-two-password", "admin")
+	var backup int64
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT id FROM users WHERE username='root2'").Scan(&backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClusterRoleBinding(t.Context(), nil, backup, "local", "admin"); err != nil {
+		t.Fatal(err)
 	}
 
 	idp.groups = []string{"gp-view"}
@@ -392,6 +385,9 @@ func TestHandleCallback_ResyncDemotesWhenAnotherManagerExists(t *testing.T) {
 	}
 	if role != "viewer" || bindingRole != "viewer" {
 		t.Fatalf("role=%q binding=%q, want viewer/viewer (another manager exists)", role, bindingRole)
+	}
+	if n, err := store.UsablePrimaryAdminCount(t.Context(), store.DB); err != nil || n != 1 {
+		t.Fatalf("usable backup administrators: %d, %v", n, err)
 	}
 }
 
@@ -515,13 +511,18 @@ func TestHandleCallback_BootstrapAdminAndOIDCCoexist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
-	if _, err := store.DB.ExecContext(context.Background(),
+	var bootstrapUserID int64
+	if err := store.DB.QueryRowContext(t.Context(),
 		`INSERT INTO users(username, display_name, email, role, pw_hash)
-		 VALUES ('bootstrap-admin', 'Bootstrap Admin', 'bootstrap@local', 'admin', ?)`,
+		 VALUES ('bootstrap-admin', 'Bootstrap Admin', 'bootstrap@local', 'admin', ?) RETURNING id`,
 		bootstrapHash,
-	); err != nil {
+	).Scan(&bootstrapUserID); err != nil {
 		t.Fatalf("seed bootstrap admin: %v", err)
 	}
+	if err := store.SetClusterRoleBinding(t.Context(), nil, bootstrapUserID, "local", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	store.HelmOIDCIssuer = idp.issuer()
 
 	// OIDC user logs in and becomes admin via role mapping.
 	rr := callbackViaIDP(t, o, NewSessionStore(store), "nonce-oidc")
@@ -547,10 +548,8 @@ func TestHandleCallback_BootstrapAdminAndOIDCCoexist(t *testing.T) {
 	}
 
 	// Verify the bootstrap admin has no OIDC link.
-	var bootstrapUserID int64
-	if err := store.DB.QueryRowContext(context.Background(),
-		`SELECT id FROM users WHERE username = ?`, "bootstrap-admin").Scan(&bootstrapUserID); err != nil {
-		t.Fatalf("query bootstrap id: %v", err)
+	if n, err := store.UsablePrimaryAdminCount(t.Context(), store.DB); err != nil || n != 2 {
+		t.Fatalf("usable local and SSO administrators: %d, %v", n, err)
 	}
 	var oidcLinkCount int
 	if err := store.DB.QueryRowContext(context.Background(),
@@ -577,12 +576,7 @@ func TestHandleCallback_BootstrapAdminAndOIDCCoexist(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_NoMappingNeverReEvaluates — with no role mappings
-// configured (nil or absent), an existing user's role is never re-evaluated
-// on subsequent logins, even if role mappings are added later (SC-008).
-// This test extends the existing TestHandleCallback_NoMappingKeepsManualPromotion
-// by checking that without mappings, even an automatic role assignment is
-// preserved.
+// With no mapping, later sign-ins retain the original automatic role.
 func TestHandleCallback_NoMappingNeverReEvaluates(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 
@@ -627,9 +621,7 @@ func TestHandleCallback_NoMappingNeverReEvaluates(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_FirstLoginRoleAssignmentWithAudit — on first OIDC login,
-// the user's role is assigned via role mapping and the outcome tracks
-// PreviousRole="new_user" and Applied=true (FR-014, T008, T009).
+// A first assignment records its origin and resulting role in the audit event.
 func TestHandleCallback_FirstLoginRoleAssignmentWithAudit(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.nonce = "nonce-first"
@@ -649,6 +641,8 @@ func TestHandleCallback_FirstLoginRoleAssignmentWithAudit(t *testing.T) {
 	store := newAuthDB(t)
 	o.AttachStore(store)
 
+	rec := &decisionRecorder{}
+	o.AttachAuditWriteSyncFunc(rec.write)
 	rr := callbackViaIDP(t, o, NewSessionStore(store), "nonce-first")
 	if rr.Code != http.StatusFound {
 		t.Fatalf("login code=%d body=%q", rr.Code, rr.Body)
@@ -674,6 +668,10 @@ func TestHandleCallback_FirstLoginRoleAssignmentWithAudit(t *testing.T) {
 	}
 	if bindingRole != "operator" {
 		t.Fatalf("binding role=%q want operator", bindingRole)
+	}
+	if len(rec.provenance) != 1 || rec.provenance[0].SubjectID == 0 || rec.provenance[0].BeforeRole != "new_user" ||
+		rec.provenance[0].AfterRole != role || rec.provenance[0].OperationID == "" {
+		t.Fatalf("missing audit of first assignment: %+v", rec.provenance)
 	}
 }
 
@@ -793,9 +791,7 @@ func TestHandleCallback_RoleNoChangeOnResync(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_FirstLoginAuditEventEmitted — on first OIDC login,
-// an audit event is emitted with the FR-014 format:
-// "oidc role assigned: provider=<provider_name> matched=<group_or_none> from=new_user to=<role>"
+// A first sign-in records the provider, selected rule and resulting role.
 func TestHandleCallback_FirstLoginAuditEventEmitted(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.nonce = "nonce-audit1"
@@ -848,9 +844,7 @@ func TestHandleCallback_FirstLoginAuditEventEmitted(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_ReLoginAuditEventEmitted — on a subsequent login with
-// a role change, an audit event is emitted with the FR-014 format:
-// "oidc role assigned: provider=<provider_name> matched=<group> from=<old_role> to=<new_role>"
+// A subsequent sign-in records each role change.
 func TestHandleCallback_ReLoginAuditEventEmitted(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.groups = []string{"gp-view"}
@@ -1159,12 +1153,6 @@ func TestHandleCallback_HelmOverride_LiveRead_SC007(t *testing.T) {
 		t.Fatalf("login 1: role=%q want admin (base policy: helm-admins -> admin)", role)
 	}
 
-	// syncUserRole refuses to demote the install's LAST user-manager (see
-	// oidc.go's last-admin lockout guard), and the OIDC user from login 1
-	// is currently the only one. Seed a second local admin so the demotion
-	// below actually applies instead of being silently skipped.
-	seedUser(t, store, "backup-admin", "pw-backup-admin", "admin")
-
 	// === Login 2: Override with empty admin list ===
 	// User still has groups ["helm-admins"], but override makes Admin = [],
 	// so the user no longer matches admin and gets default viewer role.
@@ -1203,11 +1191,7 @@ func TestHandleCallback_HelmOverride_LiveRead_SC007(t *testing.T) {
 	}
 }
 
-// TestHandleCallback_HelmOverrideMappingsReEvaluateWithoutHelmMappings —
-// with no Helm-seeded role mappings, a dashboard helmOverride that supplies
-// mappings is the effective policy: later logins re-evaluate the role
-// against it and audit the change, and the last user-manager keeps their
-// role until another user-manager exists.
+// A dashboard override applies immediately, even without a seeded role mapping.
 func TestHandleCallback_HelmOverrideMappingsReEvaluateWithoutHelmMappings(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.groups = []string{"ovr-admins"}
@@ -1273,7 +1257,6 @@ func TestHandleCallback_HelmOverrideMappingsReEvaluateWithoutHelmMappings(t *tes
 	}
 
 	// Login 3 keeps the already applied mapping without another change event.
-	seedUser(t, store, "backup-admin", "pw-backup-admin", "admin")
 	idp.nonce = "nonce-ovr-3"
 	if rr := callbackViaIDP(t, o, sessions, "nonce-ovr-3"); rr.Code != http.StatusFound {
 		t.Fatalf("login 3: code=%d body=%q", rr.Code, rr.Body)
@@ -1289,102 +1272,27 @@ func TestHandleCallback_HelmOverrideMappingsReEvaluateWithoutHelmMappings(t *tes
 	}
 }
 
-// TestHandleCallback_AuditEventRecordsCorrectPath verifies that role-assignment
-// audit events record the actual request path, supporting both per-provider paths
-// (e.g., /auth/oidc/corp/callback) and legacy path (/auth/oidc/callback).
 func TestHandleCallback_AuditEventRecordsCorrectPath(t *testing.T) {
-	idp := newFakeIDP(t, "client-1")
-	idp.nonce = "nonce-path-test"
-	idp.groups = []string{"gp-admins"}
-
-	o, err := NewOIDCWithPolicy(context.Background(), idp.issuer(), "client-1", "secret",
-		"https://app/cb", &ProviderPolicy{
-			RoleMappings: &RoleMappings{
-				Admin: []string{"gp-admins"},
-			},
-		})
-	if err != nil {
-		t.Fatalf("NewOIDCWithPolicy: %v", err)
-	}
-	store := newAuthDB(t)
-	o.AttachStore(store)
-
-	SetFastHashParams(t)
+	f := newSignInFixture(t, &ProviderPolicy{Rules: []RoleRule{{Group: "gp-admins", Role: "admin"}}})
 	rec := &auditWriteRecorder{}
-	o.AttachAuditWriteSyncFunc(rec.write)
-	o.SetProviderName("corp")
-
-	// Test with a per-provider callback path
-	perProviderPath := "/auth/oidc/corp/callback"
-	rr := httptest.NewRecorder()
-	req, err := http.NewRequestWithContext(context.Background(), "GET",
-		"https://app/auth/oidc/corp/callback?code=authcode&state=statevalue", nil)
-	if err != nil {
-		t.Fatalf("NewRequest: %v", err)
-	}
-
-	// Set up the OIDC state and nonce cookies for the per-provider path.
-	http.SetCookie(rr, &http.Cookie{Name: oidcStateCookie, Value: "statevalue", Path: "/auth/oidc/corp"})
-	http.SetCookie(rr, &http.Cookie{Name: oidcNonceCookie, Value: "nonce-path-test", Path: "/auth/oidc/corp"})
-
-	// Extract the cookies from the response and add them to the request.
-	for _, c := range rr.Result().Cookies() {
-		req.AddCookie(c)
-	}
-
-	// Simulate the OIDC exchange and ID token verification via callbackViaIDP.
-	sessions := NewSessionStore(store)
-	rr = callbackViaIDP(t, o, sessions, "nonce-path-test")
-	if rr.Code != http.StatusFound {
-		t.Fatalf("callback code=%d body=%q", rr.Code, rr.Body)
-	}
-
-	// Verify that the audit event was recorded with the request path.
-	if len(rec.paths) != 1 {
-		t.Fatalf("audit paths=%v, want 1", rec.paths)
-	}
-	if len(rec.reasons) != 1 {
-		t.Fatalf("audit reasons=%v, want 1", rec.reasons)
-	}
-
-	// The emitRoleDecisionAudit helper is called from the closure in HandleCallbackAt,
-	// which has access to req.URL.Path. By calling emitRoleDecisionAudit directly with
-	// the desired path, we can verify the path is correctly used.
-	user := &User{ID: 1, Username: "testuser", Role: "admin"}
-	outcome := &RoleDecisionOutcome{
-		PreviousRole: "new_user",
-		NewRole:      "admin",
-		Applied:      true,
-		MatchedGroup: "gp-admins",
-		Result:       "applied",
-	}
-
-	// Test emitRoleDecisionAudit directly with a per-provider path.
-	rec2 := &auditWriteRecorder{}
-	o.AttachAuditWriteSyncFunc(rec2.write)
-	if err := o.emitRoleDecisionAudit(t.Context(), user, perProviderPath, "testuser@example.com", outcome, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	if len(rec2.paths) != 1 {
-		t.Fatalf("direct call paths=%v, want 1", rec2.paths)
-	}
-	if rec2.paths[0] != perProviderPath {
-		t.Fatalf("audit path=%q, want %q", rec2.paths[0], perProviderPath)
-	}
-
-	// Test with legacy path.
-	legacyPath := "/auth/oidc/callback"
-	rec3 := &auditWriteRecorder{}
-	o.AttachAuditWriteSyncFunc(rec3.write)
-	if err := o.emitRoleDecisionAudit(t.Context(), user, legacyPath, "testuser@example.com", outcome, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	if len(rec3.paths) != 1 {
-		t.Fatalf("legacy paths=%v, want 1", rec3.paths)
-	}
-	if rec3.paths[0] != legacyPath {
-		t.Fatalf("legacy audit path=%q, want %q", rec3.paths[0], legacyPath)
+	f.o.AttachAuditWriteSyncFunc(rec.write)
+	for index, tc := range []struct {
+		path, cookiePath, nonce, group, role string
+	}{
+		{"/auth/oidc/corp/callback", "/auth/oidc/corp", "named-provider", "gp-admins", "admin"},
+		{"/auth/oidc/callback", "/", "legacy-provider", "unmatched", "viewer"},
+	} {
+		f.idp.nonce = tc.nonce
+		f.idp.groups = []string{tc.group}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path+"?state=active&code="+f.idp.code, nil)
+		req.AddCookie(&http.Cookie{Name: oidcStateCookie, Value: "active"})
+		req.AddCookie(&http.Cookie{Name: oidcNonceCookie, Value: tc.nonce})
+		rr := httptest.NewRecorder()
+		f.o.HandleCallbackAt(f.sessions, tc.cookiePath)(rr, req)
+		if rr.Code != http.StatusFound || len(rec.paths) != index+1 || rec.paths[index] != tc.path ||
+			!strings.Contains(rec.reasons[index], "role="+tc.role+" ") || !strings.HasSuffix(rec.reasons[index], "result=applied") {
+			t.Fatalf("callback %q: code=%d audit paths=%v reasons=%v", tc.path, rr.Code, rec.paths, rec.reasons)
+		}
+		f.wantStored(tc.role, "sso")
 	}
 }

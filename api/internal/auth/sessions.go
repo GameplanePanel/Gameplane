@@ -61,6 +61,7 @@ type User struct {
 	sessionEpoch  int64
 	browserDigest string
 	suspended     bool
+	pendingSetup  bool
 }
 
 // SessionStore manages session lifecycle for authenticated users.
@@ -93,14 +94,31 @@ func sessionDigest(raw string) string {
 // values that need to go back on the response (raw session cookie value +
 // CSRF token). Only the digest of the session value is persisted.
 func (s *SessionStore) Create(ctx context.Context, userID int64) (session, csrf string, err error) {
+	return insertBrowserSession(ctx, s.db.DB, userID, nil)
+}
+
+func insertBrowserSession(ctx context.Context, ex db.Execer, userID int64, epoch *int64) (session, csrf string, err error) {
 	session = randomToken()
 	csrf = randomToken()
-	_, err = s.db.DB.ExecContext(ctx,
-		`INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch)
-		 VALUES (?, ?, ?, ?, (SELECT session_epoch FROM users WHERE id = ?))`,
-		sessionDigest(session), userID, csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), userID,
-	)
-	return
+	query := `INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch)
+		SELECT ?,id,?,?,session_epoch FROM users u WHERE u.id=? AND ` + credentialAccount
+	args := []any{sessionDigest(session), csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), userID}
+	if epoch != nil {
+		query += " AND u.session_epoch=?"
+		args = append(args, *epoch)
+	}
+	result, err := ex.ExecContext(ctx, query, args...)
+	if err != nil {
+		return "", "", fmt.Errorf("create browser session: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return "", "", fmt.Errorf("check browser sign-in: %w", err)
+	}
+	if n != 1 {
+		return "", "", errSessionInvalid
+	}
+	return session, csrf, nil
 }
 
 // createAtEpoch issues a local or SSO browser session bound to the epoch seen
@@ -118,22 +136,9 @@ func (s *SessionStore) createAtEpoch(ctx context.Context, userID, epoch int64) (
 		signedIn, userID, epoch, signedIn); err != nil {
 		return "", "", fmt.Errorf("record browser sign-in: %w", err)
 	}
-	session = randomToken()
-	csrf = randomToken()
-	result, err := tx.ExecContext(ctx,
-		`INSERT INTO sessions(token, user_id, csrf_token, expires_at, session_epoch)
-		SELECT ?,id,?,?,session_epoch FROM users WHERE id=? AND suspended=0 AND session_epoch=?`,
-		sessionDigest(session), csrf, time.Now().Add(sessionTTL).UTC().Format(time.RFC3339), userID, epoch,
-	)
+	session, csrf, err = insertBrowserSession(ctx, tx, userID, &epoch)
 	if err != nil {
-		return "", "", fmt.Errorf("create browser session: %w", err)
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return "", "", fmt.Errorf("check browser sign-in: %w", err)
-	}
-	if n != 1 {
-		return "", "", errSessionInvalid
+		return "", "", fmt.Errorf("authorize browser session: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return "", "", fmt.Errorf("commit browser sign-in: %w", err)
@@ -386,7 +391,7 @@ func (s *SessionStore) lookup(ctx context.Context, token string) (*User, string,
 	err := s.db.DB.QueryRowContext(ctx, `
 		SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, s.csrf_token, s.expires_at, s.session_epoch
 		FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token = ? AND s.session_epoch = u.session_epoch AND u.suspended = 0`, digest,
+		WHERE s.token = ? AND s.session_epoch = u.session_epoch AND `+credentialAccount, digest,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &csrf, &expires, &u.sessionEpoch)
 	if err != nil {
 		return nil, "", err

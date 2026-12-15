@@ -34,7 +34,7 @@ func TestLocalRoleScopeAndLifecycle(t *testing.T) {
 	}
 	admin := bindingTestAdmin(t, store)
 	lead := seedUser(t, store, "role-manager", "@assigned-servers-only", "")
-	member := seedUser(t, store, "role-recipient", "@assigned-servers-only", "")
+	member := seedUser(t, store, "role-recipient", "@assigned-servers-only", "recipient-password")
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
 		VALUES (?,'local-generation',?,'server-arena','local',?,'arena','[{"action":"server.view"},{"action":"members.view"},{"action":"members.invite"},{"action":"power.restart"}]')`, lead, "uid-"+ns, ns); err != nil {
 		t.Fatal(err)

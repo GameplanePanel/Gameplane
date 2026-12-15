@@ -17,6 +17,10 @@ func TestPostgresAtomicInvitation(t *testing.T) {
 	atomicInvitationCases(t, newPostgresHandlerStore(t))
 }
 
+func TestPostgresAccountEnrollment(t *testing.T) {
+	accountEnrollmentCases(t, newPostgresHandlerStore(t))
+}
+
 func TestPostgresWorkloadScopePreview(t *testing.T) {
 	t.Run("mixed scope and visibility", func(t *testing.T) { scopePreviewCases(t, newPostgresHandlerStore(t)) })
 	t.Run("receipt lifecycle", func(t *testing.T) { scopeReceiptLifecycle(t, newPostgresHandlerStore(t)) })

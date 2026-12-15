@@ -169,6 +169,39 @@ func TestRoles_PrimaryAdminRetainsManagerPermission(t *testing.T) {
 	}
 }
 
+func TestRoleEditCannotLeaveOnlyPendingManagers(t *testing.T) {
+	store := newTestStore(t)
+	ctx := t.Context()
+	seedRole(t, store, "active", "users:manage")
+	pgBind(t, store, seedUser(t, store, "available", "active", "manager-password"), "active")
+	pgBind(t, store, seedUser(t, store, "awaiting", "admin", ""), "admin")
+	seedUser(t, store, "missing-binding", "admin", "manager-password")
+	change := func() int {
+		t.Helper()
+		tx, err := store.BeginUserManagement(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		w := httptest.NewRecorder()
+		h := roleHandler{db: store}
+		if !h.replaceRolePermissions(w, pgGuardRequest(t, pgPrimaryAdmin()), tx, "active", []string{"servers:read"}, nil) {
+			return w.Code
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return http.StatusOK
+	}
+	if status := change(); status != http.StatusConflict || !roleHasPermission(t, store, "active", "users:manage") {
+		t.Fatalf("lost the last usable manager: %d", status)
+	}
+	pgBind(t, store, seedUser(t, store, "another", "admin", "another-password"), "admin")
+	if status := change(); status != http.StatusOK || roleHasPermission(t, store, "active", "users:manage") {
+		t.Fatalf("could not delegate to a usable manager: %d", status)
+	}
+}
+
 func TestRoles_ConcurrentManagerGuardAfterAuthorization(t *testing.T) {
 	store := newTestStore(t)
 	// A persisted primary administrator would itself count as another
@@ -186,7 +219,8 @@ func TestRoles_ConcurrentManagerGuardAfterAuthorization(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback() }()
 		w := httptest.NewRecorder()
-		if !replaceRolePermissions(w, req, tx, role, []string{"servers:read"}, nil) {
+		h := roleHandler{db: store}
+		if !h.replaceRolePermissions(w, req, tx, role, []string{"servers:read"}, nil) {
 			return w.Code
 		}
 		if err := tx.Commit(); err != nil {

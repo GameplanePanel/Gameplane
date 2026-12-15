@@ -191,7 +191,7 @@ func (h *configHandler) put(w http.ResponseWriter, req *http.Request) {
 	if section == "auth" {
 		auditEvents = h.detectAuthAuditEvents(req.Context(), canon)
 		if err := h.saveAuth(req.Context(), canon); err != nil {
-			if errors.Is(err, db.ErrLastPrimaryAdmin) {
+			if errors.Is(err, db.ErrLastPrimaryAdmin) || errors.Is(err, db.ErrLastUsableManager) {
 				httperr.WriteCode(w, req, http.StatusConflict, err)
 				return
 			}
@@ -492,7 +492,7 @@ func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage) err
 	if err := h.checkAuthRoles(ctx, tx, canon); err != nil {
 		return err
 	}
-	before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
+	before, err := h.db.ManagementState(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -506,7 +506,7 @@ func (h *configHandler) saveAuth(ctx context.Context, canon json.RawMessage) err
 	); err != nil {
 		return fmt.Errorf("write auth config: %w", err)
 	}
-	if err := h.db.PreservePrimaryAdmin(ctx, tx, before); err != nil {
+	if err := h.db.PreserveManagement(ctx, tx, before); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

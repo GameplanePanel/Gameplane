@@ -393,6 +393,42 @@ func TestSignIn_SSOUserRefusedOnMissingRole(t *testing.T) {
 	f.wantLastEvent("oidc role decision: provider=corp rule=1 group=ops role=ghost source=sso result=refused_missing_role", http.StatusForbidden)
 }
 
+func TestSignIn_LastUsableDelegatedManagerIgnoresPendingBackup(t *testing.T) {
+	ctx := t.Context()
+	f := newSignInFixture(t, &ProviderPolicy{Rules: []RoleRule{{Group: "manage", Role: "managers"}}})
+	f.store.HelmOIDCIssuer = f.idp.issuer()
+	f.seedRole("managers")
+	if _, err := f.store.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES('managers','users:manage')"); err != nil {
+		t.Fatal(err)
+	}
+	f.mustLogin("manage")
+	var pending int64
+	if err := f.store.DB.QueryRowContext(ctx, "INSERT INTO users(username,role) VALUES('pending','managers') RETURNING id").Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetClusterRoleBinding(ctx, nil, pending, "local", "managers"); err != nil {
+		t.Fatal(err)
+	}
+	f.mustLogin("other")
+	f.wantStored("managers", db.RoleSourceSSO)
+	f.wantLastEvent("oidc role decision: provider=corp rule=default group=- role=viewer source=sso result=guard_last_manager", http.StatusOK)
+	if f.bindingRole() != "managers" {
+		t.Fatal("pending backup permitted removal of the last usable manager")
+	}
+	hash, err := HashPassword(ctx, "backup-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.DB.ExecContext(ctx, "UPDATE users SET pw_hash=? WHERE id=?", hash, pending); err != nil {
+		t.Fatal(err)
+	}
+	f.mustLogin("other")
+	f.wantStored("viewer", db.RoleSourceSSO)
+	if f.bindingRole() != "viewer" {
+		t.Fatal("activated backup did not allow the delegated manager's demotion")
+	}
+}
+
 // A verified lower mapping applies even to the final SSO primary admin.
 func TestSignIn_FinalPrimaryAdminDemotionAudited(t *testing.T) {
 	f := newSignInFixture(t, &ProviderPolicy{Rules: []RoleRule{{Group: "adm", Role: "admin"}}})

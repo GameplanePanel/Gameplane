@@ -8,7 +8,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -27,6 +29,7 @@ import (
 )
 
 type newMemberAccount struct {
+	Role  string `json:"role"`
 	Email string `json:"email,omitempty"`
 }
 
@@ -91,7 +94,30 @@ type memberEnrollment struct {
 	token    string
 }
 
-func resolveMemberSubject(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t access.Target, body memberChange, cfg enrollmentConfig) (memberEnrollment, bool) {
+// A setup link belongs only to the unclaimed account and exact primary
+// assignment created with it. An existing, unrelated pending account cannot
+// qualify through a matching name or email.
+const pendingAccountCredential = `u.email=i.email AND u.session_epoch=i.session_epoch
+	AND u.role=i.primary_role AND u.role_source='manual' AND u.suspended=0 AND COALESCE(u.pw_hash,'')=''
+	AND EXISTS(SELECT 1 FROM user_role_bindings b WHERE b.user_id=u.id AND b.role_name=u.role
+		AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*')
+	AND NOT EXISTS(SELECT 1 FROM oidc_links l WHERE l.user_id=u.id)
+	AND EXISTS(SELECT 1 FROM users issuer WHERE issuer.id=i.issuer_id AND issuer.suspended=0)`
+
+const pendingMemberCredential = pendingAccountCredential + ` AND i.targets IS NULL AND u.role=?`
+
+// The provider can be disabled between the initial check and taking the
+// user-management lock. Issue and redeem only under the committed policy.
+func localEnrollmentEnabled(w http.ResponseWriter, r *http.Request, store *db.Store, tx *sql.Tx) bool {
+	enabled, _, err := store.EnabledSignIns(r.Context(), tx)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return false
+	}
+	return enabled || accountDenied(w, r)
+}
+
+func (h membershipHandler) resolveMemberSubject(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t access.Target, body memberChange, cfg enrollmentConfig) (memberEnrollment, bool) {
 	ctx := r.Context()
 	var e memberEnrollment
 	if body.Operation == "invite" {
@@ -104,11 +130,11 @@ func resolveMemberSubject(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t 
 		}
 		if body.NewAccount != nil {
 			email := body.NewAccount.Email
-			if !identifierRE.MatchString(body.Subject) || email != "" && !bareEmail(email) {
+			if body.NewAccount.Role != assignedServersOnly || !identifierRE.MatchString(body.Subject) || email != "" && !bareEmail(email) {
 				writeAccessError(w, r, db.ErrAccessChange)
 				return e, false
 			}
-			if !authorizeManualAccount(w, r, tx, createUserReq{Username: body.Subject, Email: email, Role: assignedServersOnly}) {
+			if !authorizeManualAccount(w, r, tx, createUserReq{Username: body.Subject, Email: email, Role: body.NewAccount.Role}) {
 				return e, false
 			}
 			if email != "" && cfg.smtp == nil {
@@ -119,11 +145,7 @@ func resolveMemberSubject(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t 
 	var err error
 	switch {
 	case body.UserID > 0 && body.Subject == "" && body.NewAccount == nil:
-		if body.Operation != "invite" {
-			e.UserID = body.UserID
-			return e, true
-		}
-		err = tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id=?", body.UserID).Scan(&e.UserID)
+		e.UserID = body.UserID
 	case body.UserID == 0 && body.Subject != "" && body.Operation != "invite":
 		err = tx.QueryRowContext(ctx, `SELECT m.user_id FROM server_access_memberships m JOIN users u ON u.id=m.user_id
 			WHERE u.username=? AND m.registration_uid=? AND m.namespace_uid=? AND m.server_uid=?`, body.Subject, t.RegistrationUID, t.NamespaceUID, t.UID).Scan(&e.UserID)
@@ -141,11 +163,15 @@ func resolveMemberSubject(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t 
 		return e, false
 	}
 	if body.NewAccount != nil {
-		if body.NewAccount.Email != "" {
-			writeAccessError(w, r, db.ErrAccessConflict)
+		// A name claimed after preview must not redirect an invitation.
+		writeAccessError(w, r, db.ErrAccessConflict)
+		return e, false
+	}
+	if body.Operation == "invite" {
+		if _, err := activeGrantRecipient(ctx, h.store, tx, e.UserID); err != nil {
+			writeAccessError(w, r, err)
 			return e, false
 		}
-		e.Status = "existing"
 	}
 	return e, true
 }
@@ -153,7 +179,7 @@ func resolveMemberSubject(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t 
 func (h membershipHandler) createMemberAccount(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actorID int64, t access.Target, body memberChange, cfg enrollmentConfig) (memberEnrollment, bool) {
 	ctx := r.Context()
 	email := body.NewAccount.Email
-	created, err := (&userHandler{db: h.store}).insertManualAccount(ctx, tx, createUserReq{Username: body.Subject, Email: email, Role: assignedServersOnly}, "")
+	created, err := (&userHandler{db: h.store}).insertManualAccount(ctx, tx, createUserReq{Username: body.Subject, Email: email, Role: body.NewAccount.Role}, "")
 	if err != nil {
 		writeAccessError(w, r, err)
 		return memberEnrollment{}, false
@@ -163,14 +189,14 @@ func (h membershipHandler) createMemberAccount(w http.ResponseWriter, r *http.Re
 		writeAccessError(w, r, err)
 		return memberEnrollment{}, false
 	}
-	return issueMemberSetup(w, r, tx, t, created.ID, email, cfg)
+	return h.issueMemberSetup(w, r, tx, t, created.ID, email, cfg)
 }
 
-func issueMemberSetup(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t access.Target, subject int64, email string, cfg enrollmentConfig) (memberEnrollment, bool) {
+func (h membershipHandler) issueMemberSetup(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t access.Target, subject int64, email string, cfg enrollmentConfig) (memberEnrollment, bool) {
 	ctx := r.Context()
 	e := memberEnrollment{UserID: subject}
 	actor, ok := primaryActor(w, r, tx)
-	if !ok {
+	if !ok || cfg.loginURL != "" && !localEnrollmentEnabled(w, r, h.store, tx) {
 		return e, false
 	}
 	canSetPassword := panelCan(actor, "users:create", "users:manage") && cfg.loginURL != ""
@@ -180,18 +206,12 @@ func issueMemberSetup(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t acce
 	}
 	var attemptedAt, expiresAt int64
 	var delivered int
-	err := tx.QueryRowContext(ctx, `SELECT i.attempted_at,i.expires_at,i.delivered FROM member_account_invitations i JOIN users u ON u.id=i.user_id JOIN users issuer ON issuer.id=i.issuer_id
-		WHERE i.user_id=? AND (i.issuer_id=? OR ?) AND i.registration_uid=? AND i.namespace_uid=? AND i.server_uid=? AND i.email=? AND u.email=i.email
-		AND u.session_epoch=i.session_epoch AND u.role=? AND u.role_source='manual' AND u.suspended=0 AND (u.pw_hash IS NULL OR u.pw_hash='')
-		AND NOT EXISTS(SELECT 1 FROM oidc_links l WHERE l.user_id=u.id)`, subject, actor.ID, actor.IsPrimaryAdmin(), t.RegistrationUID, t.NamespaceUID, t.UID, email, assignedServersOnly).Scan(&attemptedAt, &expiresAt, &delivered)
+	err := tx.QueryRowContext(ctx, `SELECT i.attempted_at,i.expires_at,i.delivered FROM member_account_invitations i JOIN users u ON u.id=i.user_id
+		WHERE i.user_id=? AND (i.issuer_id=? OR ?) AND i.registration_uid=? AND i.namespace_uid=? AND i.server_uid=? AND i.email=? AND
+		((i.targets IS NULL AND i.primary_role=? AND i.server_uid<>'') OR (i.targets IS NOT NULL AND i.server_uid='')) AND `+pendingAccountCredential,
+		subject, actor.ID, actor.IsPrimaryAdmin(), t.RegistrationUID, t.NamespaceUID, t.UID, email, assignedServersOnly).Scan(&attemptedAt, &expiresAt, &delivered)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Never send a setup link or change an existing account's contact address.
-		if email != "" {
-			writeAccessError(w, r, db.ErrAccessConflict)
-			return e, false
-		}
-		e.Status = "existing"
-		return e, true
+		return e, accountDenied(w, r)
 	}
 	if err != nil {
 		writeAccessError(w, r, err)
@@ -218,8 +238,8 @@ func issueMemberSetup(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t acce
 		return e, false
 	}
 	e.token = base64.RawURLEncoding.EncodeToString(secret[:])
-	_, err = tx.ExecContext(ctx, "UPDATE member_account_invitations SET token_hash=?,expires_at=?,attempted_at=?,delivered=0 WHERE user_id=?",
-		inviteDigest(e.token), now.Add(time.Hour).Unix(), now.Unix(), e.UserID)
+	_, err = tx.ExecContext(ctx, "UPDATE member_account_invitations SET token_hash=?,expires_at=?,attempted_at=?,delivered=0,token_issuer_id=? WHERE user_id=?",
+		inviteDigest(e.token), now.Add(time.Hour).Unix(), now.Unix(), actor.ID, e.UserID)
 	if err != nil {
 		writeAccessError(w, r, err)
 		return e, false
@@ -284,6 +304,17 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	if !actor.PrimaryAdmin {
+		pending, err := pendingMemberReviews(ctx, tx, id, t)
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		if id == u.ID || pending != 0 {
+			accountDenied(w, r)
+			return
+		}
+	}
 	a, found, err := access.DirectMembership(ctx, tx, id, t)
 	if err != nil {
 		httperr.Write(w, r, err)
@@ -291,6 +322,10 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 	}
 	if !found {
 		http.NotFound(w, r)
+		return
+	}
+	if (len(a.Grants) == 0) == (len(a.RoleIDs) == 0) {
+		accountDenied(w, r)
 		return
 	}
 	rights, err := access.TransferSet(ctx, tx, t, a, a.RoleIDs)
@@ -316,11 +351,11 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 	if !invitationScopeAllowed(w, r, tx, id, t) {
 		return
 	}
-	e, ok := issueMemberSetup(w, r, tx, t, id, email, cfg)
+	e, ok := h.issueMemberSetup(w, r, tx, t, id, email, cfg)
 	if !ok {
 		return
 	}
-	if e.Status == "existing" || e.Status == "pending" && !e.changed {
+	if e.Status == "pending" && !e.changed {
 		accountDenied(w, r)
 		return
 	}
@@ -353,7 +388,8 @@ func AcceptMemberInvitation(rt *access.Runtime, registry *auth.Registry) http.Ha
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		w.Header().Set("Cache-Control", "no-store")
-		if !registry.LocalEnabled(ctx) || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if !registry.LocalEnabled(ctx) || err != nil || media != "application/json" {
 			accountDenied(w, r)
 			return
 		}
@@ -361,7 +397,7 @@ func AcceptMemberInvitation(rt *access.Runtime, registry *auth.Registry) http.Ha
 			Token    string `json:"token"`
 			Password string `json:"password"`
 		}
-		if !decodeAccessRequest(w, r, &body) {
+		if !decodeInvitationRequest(w, r, &body) {
 			return
 		}
 		if len(body.Password) < auth.MinPasswordLen {
@@ -377,29 +413,18 @@ func AcceptMemberInvitation(rt *access.Runtime, registry *auth.Registry) http.Ha
 			return
 		}
 		digest := inviteDigest(body.Token)
-		const valid = `SELECT u.id,i.registration_uid,i.namespace_uid,i.server_uid
-			FROM member_account_invitations i JOIN users u ON u.id=i.user_id
-			JOIN users issuer ON issuer.id=i.issuer_id
-			JOIN server_access_memberships m ON m.user_id=i.user_id AND m.registration_uid=i.registration_uid
-				AND m.namespace_uid=i.namespace_uid AND m.server_uid=i.server_uid
-			WHERE i.token_hash=? AND i.expires_at>? AND issuer.suspended=0
-			AND u.email=i.email AND u.session_epoch=i.session_epoch AND u.role=? AND u.role_source='manual' AND u.suspended=0 AND (u.pw_hash IS NULL OR u.pw_hash='')
-			AND NOT EXISTS(SELECT 1 FROM oidc_links l WHERE l.user_id=u.id)`
-		var id int64
-		var target access.Target
-		pending := func(q db.Reader) bool {
-			err := q.QueryRowContext(ctx, valid, digest, time.Now().Unix(), assignedServersOnly).
-				Scan(&id, &target.RegistrationUID, &target.NamespaceUID, &target.UID)
-			if errors.Is(err, sql.ErrNoRows) {
-				return accountDenied(w, r)
-			}
-			if err != nil {
-				httperr.Write(w, r, err)
-				return false
-			}
-			return true
+		pending, err := readPendingSetup(ctx, store.DB, 0, digest)
+		if errors.Is(err, sql.ErrNoRows) {
+			accountDenied(w, r)
+			return
 		}
-		if !pending(store.DB) {
+		if err != nil {
+			httperr.Write(w, r, err)
+			return
+		}
+		servers, ok := pending.resolve(ctx, rt)
+		if !ok {
+			accountDenied(w, r)
 			return
 		}
 		hash, err := auth.HashPassword(ctx, body.Password)
@@ -419,17 +444,19 @@ func AcceptMemberInvitation(rt *access.Runtime, registry *auth.Registry) http.Ha
 			return
 		}
 		defer func() { _ = tx.Rollback() }()
-		if !pending(tx) || !invitationScopeAllowed(w, r, tx, id, target) {
+		if !pending.confirm(w, r, tx, store, digest, pending.tokenIssuer, servers) {
 			return
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE users SET pw_hash=?,session_epoch=session_epoch+1,updated_at=? WHERE id=?", hash, db.NowTimestamp(), id); err == nil {
-			_, err = tx.ExecContext(ctx, "DELETE FROM member_account_invitations WHERE user_id=?", id)
+		if _, err = tx.ExecContext(ctx, "UPDATE users SET pw_hash=?,session_epoch=session_epoch+1,updated_at=? WHERE id=?", hash, db.NowTimestamp(), pending.subject); err != nil {
+			httperr.Write(w, r, fmt.Errorf("initialize invited account: %w", err))
+			return
 		}
-		if err == nil {
-			err = tx.Commit()
+		if _, err = tx.ExecContext(ctx, "DELETE FROM member_account_invitations WHERE user_id=?", pending.subject); err != nil {
+			httperr.Write(w, r, fmt.Errorf("consume account invitation: %w", err))
+			return
 		}
-		if err != nil {
-			httperr.Write(w, r, err)
+		if err = tx.Commit(); err != nil {
+			httperr.Write(w, r, fmt.Errorf("complete account setup: %w", err))
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

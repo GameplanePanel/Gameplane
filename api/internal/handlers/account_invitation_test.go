@@ -22,6 +22,25 @@ func TestAtomicInvitation(t *testing.T) {
 	atomicInvitationCases(t, store)
 }
 
+func TestInvitationRejectsConflictingSelections(t *testing.T) {
+	for _, payload := range []struct {
+		body string
+		dst  any
+	}{
+		{`{"account":{"username":"one","role":"admin"},"account":{"username":"two","role":"viewer"}}`, &invitationRequest{}},
+		{`{"targets":[{"roleIds":["administrator"],"roleIds":["viewer"]}]}`, &invitationRequest{}},
+		{`{"newAccount":{"role":"admin"},"newAccount":{"role":"@assigned-servers-only"}}`, &memberChange{}},
+		{`{"userId":1,"USERID":2}`, &memberChange{}},
+		{`{"grants":[{"action":"members.edit","action":"server.view"}]}`, &memberChange{}},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/users/invitations", bytes.NewBufferString(payload.body))
+		w := httptest.NewRecorder()
+		if decodeInvitationRequest(w, req, payload.dst) || w.Code != http.StatusBadRequest {
+			t.Fatalf("ambiguous invitation accepted: %s", payload.body)
+		}
+	}
+}
+
 func atomicInvitationCases(t *testing.T, store *db.Store) {
 	ctx := t.Context()
 	caller := &auth.User{Username: "invitation-admin"}
@@ -76,6 +95,20 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 	const users = "SELECT COUNT(*) FROM users WHERE username='invited'"
 	const members = "SELECT COUNT(*) FROM server_access_memberships"
 	body := invitationRequest{Account: account, Targets: []invitationTarget{target, other}}
+	for _, raw := range []string{
+		`{"username":"invited"}`,
+		`{"username":"invited","role":""}`,
+		`{"username":"invited","role":"viewer","role":"@assigned-servers-only"}`,
+	} {
+		for _, preview := range []bool{true, false} {
+			w := call(preview, invitationRequest{Account: json.RawMessage(raw), Targets: body.Targets})
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("invalid account choice %s: %d", raw, w.Code)
+			}
+		}
+		count(users, 0)
+		count(members, 0)
+	}
 	probe := func() string {
 		t.Helper()
 		w := call(true, body)
@@ -144,6 +177,74 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 			t.Fatalf("unqualified invitation target: %+v", target)
 		}
 	}
+	// Separate grants cannot attach to the pending account just created.
+	// A linked OIDC account can receive an invitation only if that provider
+	// still works when the grant commits.
+	existing := invitationRequest{Username: "invited", Targets: []invitationTarget{target}}
+	existing.Targets[0].Name, existing.Targets[0].UID = "three", "uid-three"
+	existing.Targets[0].DirectAssignment = access.DirectAssignment{RoleIDs: []string{"viewer"}}
+	refuseExisting := func() {
+		t.Helper()
+		for _, preview := range []bool{true, false} {
+			if w := call(preview, existing); w.Code != http.StatusNotFound {
+				t.Fatalf("ineligible bulk invitation: %d %s", w.Code, w.Body)
+			}
+		}
+		count(members, 2)
+	}
+	refuseExisting()
+	existing.Username = "linked-player"
+	linked := seedUser(t, store, existing.Username, "operator", "")
+	if err := store.SetClusterRoleBinding(ctx, nil, linked, scope.DefaultCluster, "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO oidc_links(user_id,issuer,subject,email) VALUES (?,'https://login.example','player','')", linked); err != nil {
+		t.Fatal(err)
+	}
+	refuseExisting()
+	store.HelmOIDCIssuer = "https://login.example"
+	if _, err := store.DB.ExecContext(ctx, "UPDATE oidc_links SET subject='' WHERE user_id=?", linked); err != nil {
+		t.Fatal(err)
+	}
+	refuseExisting()
+	if _, err := store.DB.ExecContext(ctx, "UPDATE oidc_links SET subject='player' WHERE user_id=?", linked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO oidc_links(user_id,issuer,subject,email)
+		SELECT id,'https://login.example','stale','' FROM users WHERE username='invited'`); err != nil {
+		t.Fatal(err)
+	}
+	existing.Username = "invited"
+	refuseExisting()
+	existing.Username = "linked-player"
+	reviewExisting := func() {
+		t.Helper()
+		w := call(true, existing)
+		var result struct{ Preview string }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Preview == "" {
+			t.Fatalf("linked invitation preview: %d %s", w.Code, w.Body)
+		}
+		existing.Preview = result.Preview
+	}
+	reviewExisting()
+	store.HelmOIDCIssuer = ""
+	refuseExisting()
+	store.HelmOIDCIssuer = "https://login.example"
+	reviewExisting()
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET suspended=1 WHERE id=?", linked); err != nil {
+		t.Fatal(err)
+	}
+	refuseExisting()
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET suspended=0 WHERE id=?", linked); err != nil {
+		t.Fatal(err)
+	}
+	reviewExisting()
+	if w := call(false, existing); w.Code != http.StatusOK {
+		t.Fatalf("linked invitation save: %d %s", w.Code, w.Body)
+	}
+	count(members, 3)
+	count("SELECT COUNT(*) FROM users WHERE username='linked-player' AND role='operator'", 1)
+	count("SELECT COUNT(*) FROM server_access_member_roles WHERE server_uid='uid-three' AND role_id='viewer'", 1)
 	leadID := seedUser(t, store, "bulk-inviter-without-lookup", assignedServersOnly, "")
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
 		VALUES (?,'cluster-uid','ns-uid','uid-one',?,?,?,'[{"action":"server.view"},{"action":"members.view"},{"action":"members.invite"}]')`,

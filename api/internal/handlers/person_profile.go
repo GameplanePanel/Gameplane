@@ -17,6 +17,7 @@ type personProvider struct {
 }
 
 type personProfile struct {
+	Enrollment     string           `json:"enrollment,omitempty"`
 	ID             int64            `json:"id"`
 	Username       string           `json:"username"`
 	DisplayName    string           `json:"displayName,omitempty"`

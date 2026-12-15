@@ -12,6 +12,10 @@ import (
 // leave the installation without a usable primary administrator.
 var ErrLastPrimaryAdmin = errors.New("the last primary administrator must retain an enabled sign-in method")
 
+// ErrLastUsableManager protects delegated management when a prior authoritative
+// sign-in already removed the last primary administrator.
+var ErrLastUsableManager = errors.New("the last user manager must retain an enabled sign-in method")
+
 // SignInProvider is the part of an authentication provider that determines
 // whether an existing credential can be used.
 type SignInProvider struct {
@@ -56,7 +60,7 @@ func (s *Store) EnabledSignIns(ctx context.Context, q Reader) (bool, map[string]
 		return false, nil, errors.New("invalid authentication configuration")
 	}
 	for _, p := range cfg.Providers {
-		if p.Enabled && p.Kind != "local" && p.Issuer != "" {
+		if p.Enabled && (p.Kind == "oidc" || p.Kind == "google" || p.Kind == "github") && p.Issuer != "" {
 			issuers[p.Issuer] = true
 		}
 	}
@@ -68,52 +72,83 @@ func (s *Store) EnabledSignIns(ctx context.Context, q Reader) (bool, map[string]
 // OIDC method must match an actual linked issuer. A pending account or a
 // delegated user manager does not provide break-glass panel administration.
 func (s *Store) UsablePrimaryAdminCount(ctx context.Context, q Reader) (int, error) {
+	state, err := s.ManagementState(ctx, q)
+	if err != nil {
+		return 0, fmt.Errorf("count usable primary administrators: %w", err)
+	}
+	return state.primaryAdmins, nil
+}
+
+// ManagementState counts distinct users who can sign in and exercise primary
+// authority. The older role counts include pending accounts and are retained
+// for rejecting removal of the last assigned user-management permission.
+type ManagementState struct {
+	primaryAdmins int
+	managers      map[int64]bool
+}
+
+// OnlyManager reports whether id is the sole usable manager.
+func (m ManagementState) OnlyManager(id int64) bool {
+	return len(m.managers) == 1 && m.managers[id]
+}
+
+// ManagementState uses the same binding and wildcard rules as LoadPrimaryPerms.
+func (s *Store) ManagementState(ctx context.Context, q Reader) (ManagementState, error) {
+	state := ManagementState{managers: make(map[int64]bool)}
 	local, issuers, err := s.EnabledSignIns(ctx, q)
 	if err != nil {
-		return 0, fmt.Errorf("check primary administrator sign-in methods: %w", err)
+		return state, fmt.Errorf("check management sign-in methods: %w", err)
 	}
 	rows, err := q.QueryContext(ctx, `
-		SELECT u.id, CASE WHEN COALESCE(u.pw_hash, '') <> '' THEN 1 ELSE 0 END, COALESCE(l.issuer, '')
+		SELECT u.id, COALESCE(u.pw_hash, '') <> '', COALESCE(l.issuer, ''), rp.permission
 		FROM users u
 		JOIN user_role_bindings b ON b.user_id = u.id AND b.role_name = u.role
 		JOIN roles r ON r.name = u.role
 		JOIN role_permissions rp ON rp.role_name = r.name
-		LEFT JOIN oidc_links l ON l.user_id = u.id
-		WHERE u.suspended = 0 AND r.builtin = 1 AND u.role = 'admin' AND rp.permission = '*'
-		  AND b.binding_kind = 'primary' AND b.cluster = 'local' AND b.namespace = '*'`)
+		LEFT JOIN oidc_links l ON l.user_id = u.id AND l.subject <> ''
+		WHERE u.suspended = 0 AND b.binding_kind = 'primary'
+		  AND NOT EXISTS (SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)
+		  AND b.cluster = 'local' AND b.namespace = '*' AND `+managerPermission)
 	if err != nil {
-		return 0, fmt.Errorf("read primary admin identities: %w", err)
+		return state, fmt.Errorf("read management identities: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	usable := make(map[int64]bool)
+	admins := make(map[int64]bool)
 	for rows.Next() {
 		var id int64
-		var hasPassword int
-		var issuer string
-		if err := rows.Scan(&id, &hasPassword, &issuer); err != nil {
-			return 0, fmt.Errorf("read primary admin method: %w", err)
+		var hasPassword bool
+		var issuer, permission string
+		if err := rows.Scan(&id, &hasPassword, &issuer, &permission); err != nil {
+			return state, fmt.Errorf("read management sign-in method: %w", err)
 		}
-		if local && hasPassword == 1 || issuers[issuer] {
-			usable[id] = true
+		if local && hasPassword || issuers[issuer] {
+			state.managers[id] = true
+			if permission == "*" {
+				admins[id] = true
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterate primary admin methods: %w", err)
+		return state, fmt.Errorf("iterate management sign-in methods: %w", err)
 	}
-	return len(usable), nil
+	state.primaryAdmins = len(admins)
+	return state, nil
 }
 
-// PreservePrimaryAdmin checks the resulting state before the mutation commits.
-func (s *Store) PreservePrimaryAdmin(ctx context.Context, q Reader, before int) error {
-	if before == 0 {
+// PreserveManagement checks the resulting state before a panel change commits.
+func (s *Store) PreserveManagement(ctx context.Context, q Reader, before ManagementState) error {
+	if len(before.managers) == 0 {
 		return nil
 	}
-	after, err := s.UsablePrimaryAdminCount(ctx, q)
+	after, err := s.ManagementState(ctx, q)
 	if err != nil {
-		return err
+		return fmt.Errorf("check remaining management access: %w", err)
 	}
-	if after == 0 {
+	if before.primaryAdmins > 0 && after.primaryAdmins == 0 {
 		return ErrLastPrimaryAdmin
+	}
+	if len(after.managers) == 0 {
+		return ErrLastUsableManager
 	}
 	return nil
 }

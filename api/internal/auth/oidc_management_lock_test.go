@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -38,25 +37,29 @@ func TestOIDCProfileFailureStillCommitsRoleSync(t *testing.T) {
 
 func TestOIDCResyncWaitsForConcurrentUserManagement(t *testing.T) {
 	store := newAuthDB(t)
-	ctx := context.Background()
-	for _, name := range []string{"oidc-admin", "other-admin"} {
-		if _, err := store.DB.ExecContext(ctx,
-			`INSERT INTO users(username, display_name, email, role) VALUES (?, ?, ?, 'admin')`, name, name, name+"@example.com"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var userID int64
-	if err := store.DB.QueryRowContext(ctx, `SELECT id FROM users WHERE username = 'oidc-admin'`).Scan(&userID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.DB.ExecContext(ctx, `INSERT INTO oidc_links(user_id, issuer, subject, email) VALUES (?, 'test', 'subject', 'admin@example.com')`, userID); err != nil {
-		t.Fatal(err)
-	}
+	ctx := t.Context()
+	store.HelmOIDCIssuer = "https://login.example"
 	o := &OIDC{}
 	o.AttachStore(store)
+	p := oidcProfile{Sub: "subject", Email: "admin@example.com", Name: "Admin"}
+	user, _, err := o.applySignIn(ctx, store.HelmOIDCIssuer, p, Decision{Role: "admin"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedUser(t, store, "other-admin", "other-admin-password", "admin")
+	var backup int64
+	if err := store.DB.QueryRowContext(ctx, "SELECT id FROM users WHERE username='other-admin'").Scan(&backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClusterRoleBinding(ctx, nil, backup, "local", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := store.UsablePrimaryAdminCount(ctx, store.DB); err != nil || n != 2 {
+		t.Fatalf("expected two usable administrators before resync: %d %v", n, err)
+	}
 
 	// A manual management operation owns the guard while it removes the
-	// other administrator. OIDC must wait before reading the manager count.
+	// other administrator. OIDC must wait before changing the binding.
 	tx, err := store.BeginUserManagement(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +73,7 @@ func TestOIDCResyncWaitsForConcurrentUserManagement(t *testing.T) {
 	done := make(chan result, 1)
 	go func() {
 		close(started)
-		_, outcome, err := o.resolveOrLinkUser(ctx, "test", "subject", "admin@example.com", "Admin", "viewer", "viewers", true)
+		_, outcome, err := o.applySignIn(ctx, store.HelmOIDCIssuer, p, Decision{Role: "viewer"}, true)
 		done <- result{outcome, err}
 	}()
 	<-started
@@ -80,7 +83,7 @@ func TestOIDCResyncWaitsForConcurrentUserManagement(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 		// Bound this negative assertion; do not release the guard early.
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM users WHERE username = 'other-admin'`); err != nil {
+	if err := store.DeleteUserTx(ctx, tx, backup); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -100,5 +103,9 @@ func TestOIDCResyncWaitsForConcurrentUserManagement(t *testing.T) {
 	count, err := store.UserManagerCount(ctx)
 	if err != nil || count != 0 {
 		t.Fatalf("manager count=%d err=%v, want zero after authoritative demotion", count, err)
+	}
+	var binding string
+	if err := store.DB.QueryRowContext(ctx, "SELECT role_name FROM user_role_bindings WHERE user_id=? AND binding_kind='primary'", user.ID).Scan(&binding); err != nil || binding != "viewer" {
+		t.Fatalf("binding after management race: %q, %v", binding, err)
 	}
 }

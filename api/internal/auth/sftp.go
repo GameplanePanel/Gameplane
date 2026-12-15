@@ -171,7 +171,7 @@ func (s *SessionStore) verifySFTPPassword(ctx context.Context, username, pw stri
 	err := s.db.DB.QueryRowContext(ctx, `
 		SELECT u.id, u.session_epoch, p.hash
 		FROM users u LEFT JOIN sftp_passwords p ON p.user_id = u.id
-		WHERE u.username = ? AND u.suspended = 0`, username,
+		WHERE u.username = ? AND `+credentialAccount, username,
 	).Scan(&id, &ep, &hash)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !hash.Valid) {
 		if derr := VerifyDummy(ctx, pw); errors.Is(derr, ErrPasswordBusy) {
@@ -200,7 +200,7 @@ func (s *SessionStore) SFTPUserByName(ctx context.Context, username string) (*Us
 		ep int64
 	)
 	err := s.db.DB.QueryRowContext(ctx,
-		`SELECT id, username, display_name, email, role, session_epoch FROM users WHERE username = ? AND suspended = 0`, username,
+		`SELECT id, username, display_name, email, role, session_epoch FROM users u WHERE username = ? AND `+credentialAccount, username,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &ep)
 	if err != nil {
 		return nil, 0, fmt.Errorf("load sftp user and session epoch: %w", err)

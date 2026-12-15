@@ -41,6 +41,8 @@ func MountUsers(r chi.Router, store *db.Store, sessions *auth.SessionStore, clus
 		r.Get("/", h.list)
 		r.Post("/", h.create)
 		r.Get("/lookup", h.exactAccount)
+		r.Get("/invitations/options", h.invitationOptions)
+		r.Post("/{id}/invitation", h.renewAccountInvitation)
 		r.Get("/me", h.me)
 		r.Get("/me/preferences", h.getPreferences)
 		r.Put("/me/preferences", h.putPreferences)
@@ -74,13 +76,16 @@ type userHandler struct {
 }
 
 type userDTO struct {
-	Editable    *bool  `json:"editable,omitempty"`
-	ID          int64  `json:"id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-	Email       string `json:"email"`
-	Role        string `json:"role"`
-	Provider    string `json:"provider"`
+	Setup             *memberEnrollment `json:"account,omitempty"`
+	Enrollment        string            `json:"enrollment,omitempty"`
+	AccessResetNotice bool              `json:"accessResetNotice,omitempty"`
+	Editable          *bool             `json:"editable,omitempty"`
+	ID                int64             `json:"id"`
+	Username          string            `json:"username"`
+	DisplayName       string            `json:"displayName"`
+	Email             string            `json:"email"`
+	Role              string            `json:"role"`
+	Provider          string            `json:"provider"`
 	// RoleSource is where the role came from (spec 034): "sso" (sign-in
 	// applies the SSO rules), "sso_pending" (returned to SSO control, applied
 	// at the next sign-in) or "manual" (set by hand, kept by sign-in).
@@ -145,6 +150,14 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
+	options, err := accountEnrollmentHints(req.Context(), h.db, h.db.DB, actor, 0)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	for i := range out {
+		out[i].Enrollment = options[out[i].ID]
+	}
 	if accountMutationDuty(actor) {
 		ctx := withAccountOwners(req.Context())
 		editableRoles := map[string]bool{}
@@ -184,6 +197,9 @@ type createUserReq struct {
 }
 
 func (h *userHandler) create(w http.ResponseWriter, req *http.Request) {
+	if refuseTokenCaller(w, req) {
+		return
+	}
 	var body createUserReq
 	if !decodeManualAccount(req.Body, &body) {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
@@ -203,6 +219,13 @@ func (h *userHandler) create(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	account, err := h.insertManualAccount(req.Context(), tx, body, hash)
+	cfg := memberEnrollmentConfig()
+	if err == nil && hash == "" {
+		account.Setup, ok = (membershipHandler{h.db, h.auditor}).startAccountSetup(w, req, tx, account, nil, cfg)
+		if !ok {
+			return
+		}
+	}
 	if err == nil {
 		var after *primaryAssignment
 		after, err = readPrimaryAssignment(req.Context(), tx, account.ID)
@@ -213,6 +236,10 @@ func (h *userHandler) create(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
+	}
+	if account.Setup != nil {
+		account.Setup.deliver(req.Context(), h.db, cfg, account.Username)
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	writeJSON(w, account)
 }
@@ -250,17 +277,8 @@ func authorizeManualAccount(w http.ResponseWriter, req *http.Request, tx *sql.Tx
 	if !allowed {
 		return false
 	}
-	duty := "users:invite"
-	if body.Password != "" {
-		duty = "users:create"
-	}
-	if !panelCan(actor, duty, "users:manage") || !panelCan(actor, "users:lookup", "users:read") {
-		accountDenied(w, req)
-		return false
-	}
-	if body.Role != assignedServersOnly && (!panelCan(actor, "users:assignRole", "users:manage") || !panelCan(actor, "roles:read")) {
-		accountDenied(w, req)
-		return false
+	if !manualAccountDuties(actor, body.Role, body.Password != "") {
+		return accountDenied(w, req)
 	}
 	if ok, err := (db.Roles{Reader: tx}).PanelRoleExists(req.Context(), body.Role); err != nil {
 		httperr.Write(w, req, err)
@@ -284,13 +302,13 @@ func (h *userHandler) insertManualAccount(ctx context.Context, tx *sql.Tx, body 
 		`INSERT INTO users(username, display_name, email, role, pw_hash) VALUES (?, ?, ?, ?, ?) RETURNING id, created_at`,
 		body.Username, body.DisplayName, body.Email, body.Role, nullable(hash),
 	).Scan(&id, &createdAt); err != nil {
-		return userDTO{}, err
+		return userDTO{}, fmt.Errorf("insert manual account: %w", err)
 	}
 	// Mirror the primary role into a cluster-wide ("*") role binding so
 	// RBAC resolves the new user's permissions. Without this the user has
 	// no effective permissions at all.
 	if err := h.db.SetClusterRoleBinding(ctx, tx, id, scope.DefaultCluster, body.Role); err != nil {
-		return userDTO{}, err
+		return userDTO{}, fmt.Errorf("set manual account primary role: %w", err)
 	}
 	provider := "pending"
 	if hash != "" {
@@ -324,12 +342,18 @@ func (h *userHandler) me(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
+	notice, err := auth.AccessResetNotice(req.Context(), h.db.DB, u.ID)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
 	prefsDTO := preferencesDTO(prefs)
 	h.attachInstalledTheme(req.Context(), u.ID, prefsDTO, prefs)
 	writeJSON(w, userDTO{
 		ID: u.ID, Username: u.Username, DisplayName: u.DisplayName,
 		Email: u.Email, Role: u.Role, RoleSource: source, Permissions: auth.PermsToJSON(u.Perms),
 		PermissionsByCluster: auth.PermsByClusterToJSON(u.Perms),
+		AccessResetNotice:    notice,
 		Preferences:          prefsDTO,
 	})
 }
@@ -713,7 +737,7 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 	// One transaction removes the account and every row tied to it (SSO
 	// links, preferences, sessions, bindings) and revokes its share links:
 	// sqlite runs without FK cascade, so nothing else would.
-	before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
+	before, err := h.db.ManagementState(ctx, tx)
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -893,6 +917,16 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
+	if body.Role != nil || body.RoleSource != nil || body.Email != nil {
+		// Changing the recipient or authority cancels the old secret, even
+		// when another edit later restores the original values.
+		if _, err := tx.ExecContext(ctx, `UPDATE member_account_invitations SET token_hash=NULL, expires_at=0
+			WHERE user_id=? AND (primary_role<>COALESCE(?, primary_role) OR email<>COALESCE(?, email) OR ?)`,
+			id, body.Role, body.Email, body.RoleSource != nil); err != nil {
+			httperr.Write(w, req, fmt.Errorf("revoke pending account setup: %w", err))
+			return
+		}
+	}
 	if body.DisplayName != nil {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?`,
@@ -911,7 +945,7 @@ func (h *userHandler) update(w http.ResponseWriter, req *http.Request) {
 	}
 	if body.Role != nil {
 		// Keep sessions active. Requests reload permissions and streams revalidate them.
-		before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
+		before, err := h.db.ManagementState(ctx, tx)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
@@ -1061,7 +1095,7 @@ func (h *userHandler) resetPassword(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {
+	if err := h.sessions.DeleteForUserWith(ctx, tx, id); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}

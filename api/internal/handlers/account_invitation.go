@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -39,6 +40,52 @@ type invitationImpact struct {
 
 type invitationResolver func(context.Context, string, string, string) (access.Server, error)
 
+// encoding/json merges repeated fields, including different spellings of a
+// struct field. A preview must describe one unambiguous recipient and grant.
+func decodeInvitationRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
+	var raw json.RawMessage
+	if !decodeAccessRequest(w, r, &raw) {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if !uniqueInvitationFields(json.NewDecoder(bytes.NewReader(raw))) || dec.Decode(dst) != nil {
+		writeAccessError(w, r, db.ErrAccessChange)
+		return false
+	}
+	return true
+}
+
+func uniqueInvitationFields(dec *json.Decoder) bool {
+	token, err := dec.Token()
+	if err != nil {
+		return false
+	}
+	switch token {
+	case json.Delim('{'):
+		seen := make(map[string]bool)
+		for dec.More() {
+			key, err := dec.Token()
+			name, ok := key.(string)
+			name = strings.ToUpper(name)
+			if err != nil || !ok || seen[name] || !uniqueInvitationFields(dec) {
+				return false
+			}
+			seen[name] = true
+		}
+	case json.Delim('['):
+		for dec.More() {
+			if !uniqueInvitationFields(dec) {
+				return false
+			}
+		}
+	default:
+		return true
+	}
+	_, err = dec.Token()
+	return err == nil
+}
+
 func mountInvitations(r chi.Router, h membershipHandler) {
 	resolve := func(ctx context.Context, cluster, ns, name string) (access.Server, error) {
 		rt := access.RuntimeFrom(ctx)
@@ -70,7 +117,7 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			return
 		}
 		var body invitationRequest
-		if !decodeAccessRequest(w, r, &body) {
+		if !decodeInvitationRequest(w, r, &body) {
 			return
 		}
 		create := len(body.Account) != 0
@@ -79,6 +126,7 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			return
 		}
 		var account createUserReq
+		var cfg enrollmentConfig
 		var hash string
 		if create {
 			if !decodeManualAccount(bytes.NewReader(body.Account), &account) {
@@ -89,6 +137,13 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			hash, ok = validateManualAccount(w, r, account)
 			if !ok {
 				return
+			}
+			if hash == "" {
+				cfg = memberEnrollmentConfig()
+				if account.Email != "" && cfg.smtp == nil {
+					accountDenied(w, r)
+					return
+				}
 			}
 		} else if !identifierRE.MatchString(body.Username) {
 			writeAccessError(w, r, db.ErrAccessChange)
@@ -134,6 +189,9 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			if !authorizeManualAccount(w, r, tx, account) {
 				return
 			}
+			if hash == "" && cfg.loginURL != "" && !localEnrollmentEnabled(w, r, h.store, tx) {
+				return
+			}
 			var exists bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE username=?)", account.Username).Scan(&exists); err != nil {
 				writeAccessError(w, r, err)
@@ -153,6 +211,10 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 				return
 			}
 			if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE username=?", body.Username).Scan(&subject); err != nil {
+				writeAccessError(w, r, err)
+				return
+			}
+			if _, err := activeGrantRecipient(ctx, h.store, tx, subject); err != nil {
 				writeAccessError(w, r, err)
 				return
 			}
@@ -203,8 +265,9 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			writeAccessError(w, r, db.ErrAccessConflict)
 			return
 		}
+		var created userDTO
 		if create {
-			created, err := (&userHandler{db: h.store}).insertManualAccount(ctx, tx, account, hash)
+			created, err = (&userHandler{db: h.store}).insertManualAccount(ctx, tx, account, hash)
 			if err != nil {
 				writeAccessError(w, r, err)
 				return
@@ -215,6 +278,16 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			change := memberChange{Operation: "invite", DirectAssignment: body.Targets[i].DirectAssignment}
 			if err := saveMember(ctx, tx, server.Target, subject, change); err != nil {
 				writeAccessError(w, r, err)
+				return
+			}
+		}
+		// Install the new setup link only after all assignments are saved.
+		// A later assignment change revokes any outstanding link.
+		var enrollment *memberEnrollment
+		if create && hash == "" {
+			var ok bool
+			enrollment, ok = h.startAccountSetup(w, r, tx, created, servers, cfg)
+			if !ok {
 				return
 			}
 		}
@@ -231,7 +304,13 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			writeAccessError(w, r, err)
 			return
 		}
-		writeJSON(w, map[string]int64{"id": subject})
+		out := map[string]any{"id": subject}
+		if enrollment != nil {
+			enrollment.deliver(ctx, h.store, cfg, created.Username)
+			w.Header().Set("Cache-Control", "no-store")
+			out["account"] = enrollment
+		}
+		writeJSON(w, out)
 	}
 }
 

@@ -63,6 +63,56 @@ func TestUsers_Create_ExplicitViewerInvitationIsPending(t *testing.T) {
 	}
 }
 
+func TestUsersMeAccessResetNoticeIsPersonal(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	self := seedUser(t, store, "notice-self", assignedServersOnly, "notice-password")
+	other := seedUser(t, store, "notice-other", "viewer", "other-password")
+	sessions := auth.NewSessionStore(store)
+	token, _, err := sessions.Create(ctx, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	router.Use(sessions.Authenticate)
+	MountUsers(router, store, sessions, testClusterLister{})
+	check := func(want bool) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/users/me", nil)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		var body map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || rr.Code != http.StatusOK {
+			t.Fatalf("status %d, err=%v", rr.Code, err)
+		}
+		value, exists := body["accessResetNotice"]
+		if exists != want || want && value != true || strings.Contains(rr.Body.String(), "secret-review") {
+			t.Fatalf("notice want %t without private metadata, got %s", want, rr.Body)
+		}
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := store.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const add = `INSERT INTO access_reset_review(id,subject_id,source,cluster,namespace,server_name) VALUES (?,?,?,'secret-review-cluster','secret-review-space','secret-review-server')`
+	check(false)
+	exec(add, "secret-review-other", other, "collaborator")
+	exec(add, "secret-review-inventory", self, "inventory")
+	exec(add, "secret-review-returned", self, "returning-observation")
+	check(false)
+	for _, source := range []string{"collaborator", "supplemental"} {
+		exec(add, "secret-review-self", self, source)
+		check(true)
+		exec("UPDATE access_reset_review SET disposition='keep-removed' WHERE id='secret-review-self'")
+		check(true)
+		exec("DELETE FROM access_reset_review WHERE id='secret-review-self'")
+		check(false)
+	}
+}
+
 func TestUsers_Me(t *testing.T) {
 	t.Run("unauthenticated returns 401", func(t *testing.T) {
 		srv, _, _ := newUsersServer(t, nil) // no caller middleware

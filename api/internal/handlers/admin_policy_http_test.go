@@ -38,10 +38,7 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	}
 	signin := func(name, role string) login {
 		t.Helper()
-		var id int64
-		if err := store.DB.QueryRowContext(ctx, "INSERT INTO users(username,display_name,email,role) VALUES (?,?,?,?) RETURNING id", name, name, name+"@example.com", role).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
+		id := seedUser(t, store, name, role, "active-account-password")
 		if err := store.SetClusterRoleBinding(ctx, nil, id, "local", role); err != nil {
 			t.Fatal(err)
 		}

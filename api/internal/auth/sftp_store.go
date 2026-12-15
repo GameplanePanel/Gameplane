@@ -646,8 +646,10 @@ func insertSFTPSession(ctx context.Context, ex db.Execer, session SFTPSession, d
 	id := newRandomID()
 	tokenRef := sql.NullInt64{Int64: serviceTokenID, Valid: serviceTokenID != 0}
 	result, err := ex.ExecContext(ctx, `INSERT INTO sftp_sessions(id,user_id,cluster,credential,digest,session_epoch,expires_at,service_token_id,registration_uid)
- SELECT ?,?,?,?,?,?,?,?,? WHERE CAST(? AS BIGINT)=0 OR EXISTS(SELECT 1 FROM sftp_service_tokens WHERE id=? AND cluster=? AND registration_uid=? AND revoked_at IS NULL)`,
-		id, session.UserID, session.Cluster, session.Credential, digest, session.SessionEpoch, session.ExpiresAt.UTC().Format(time.RFC3339), tokenRef, uid, serviceTokenID, serviceTokenID, session.Cluster, uid)
+ SELECT ?,u.id,?,?,?,u.session_epoch,?,?,? FROM users u WHERE u.id=? AND u.session_epoch=? AND `+credentialAccount+`
+ AND (CAST(? AS BIGINT)=0 OR EXISTS(SELECT 1 FROM sftp_service_tokens WHERE id=? AND cluster=? AND registration_uid=? AND revoked_at IS NULL))`,
+		id, session.Cluster, session.Credential, digest, session.ExpiresAt.UTC().Format(time.RFC3339), tokenRef, uid, session.UserID, session.SessionEpoch,
+		serviceTokenID, serviceTokenID, session.Cluster, uid)
 	if err != nil {
 		return 0, fmt.Errorf("insert sftp session: %w", err)
 	}
@@ -674,7 +676,7 @@ func (s *SessionStore) LookupSFTPSession(ctx context.Context, digest string) (*U
 		SELECT s.id, s.user_id, s.cluster, s.credential, s.session_epoch, s.expires_at,
 		       u.username,COALESCE(u.display_name,''),COALESCE(u.email,''),u.role,s.registration_uid
 		FROM sftp_sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.digest = ? AND s.revoked_at IS NULL AND s.session_epoch = u.session_epoch AND u.suspended = 0
+		WHERE s.digest = ? AND s.revoked_at IS NULL AND s.session_epoch = u.session_epoch AND `+credentialAccount+`
          AND (s.service_token_id IS NULL OR EXISTS(SELECT 1 FROM sftp_service_tokens t WHERE t.id=s.service_token_id AND t.cluster=s.cluster AND t.registration_uid=s.registration_uid AND t.revoked_at IS NULL))`,
 		digest,
 	).Scan(&sess.ID, &sess.UserID, &sess.Cluster, &sess.Credential, &sess.SessionEpoch, &expires,
@@ -764,7 +766,7 @@ func sftpSessionLive(ctx context.Context, tx *sql.Tx, cluster, uid, digest strin
 		SELECT s.expires_at
 		FROM sftp_sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.cluster = ? AND s.revoked_at IS NULL AND s.session_epoch = u.session_epoch
-		  AND s.registration_uid=? AND s.digest = ? AND u.suspended = 0
+		  AND s.registration_uid=? AND s.digest = ? AND `+credentialAccount+`
          AND (s.service_token_id IS NULL OR EXISTS(SELECT 1 FROM sftp_service_tokens t WHERE t.id=s.service_token_id AND t.cluster=s.cluster AND t.registration_uid=s.registration_uid AND t.revoked_at IS NULL))`, cluster, uid, digest)
 	if err != nil {
 		return false, fmt.Errorf("check sftp sessions: %w", err)

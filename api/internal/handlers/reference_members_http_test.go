@@ -27,7 +27,7 @@ func TestReferenceMemberDutiesThroughHTTP(t *testing.T) {
 	seedRole(t, store, "shift-account-lookup", "users:lookup")
 	lead := seedUser(t, store, "shift-lead", "shift-account-lookup", "")
 	pgBind(t, store, lead, "shift-account-lookup")
-	newMember := seedUser(t, store, "teammate", "@assigned-servers-only", "")
+	newMember := seedUser(t, store, "teammate", "@assigned-servers-only", "teammate-password")
 	owner := seedUser(t, store, "arena-owner", "@assigned-servers-only", "")
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_roles(id,name,grants) VALUES('match-observer','Match observer','[{"action":"server.view"}]')`); err != nil {
 		t.Fatal(err)
@@ -104,6 +104,33 @@ func TestReferenceMemberDutiesThroughHTTP(t *testing.T) {
 		t.Fatal("missing assignment preview", err)
 	}
 	invite["preview"] = preview.Preview
+	// A valid preview cannot be redeemed while the selected account is
+	// suspended. Both ID and exact-name invitations conceal that state.
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", newMember); err != nil {
+		t.Fatal(err)
+	}
+	pending := seedUser(t, store, "not-activated", assignedServersOnly, "")
+	for _, subject := range []struct {
+		id   int64
+		name string
+	}{{newMember, "teammate"}, {pending, "not-activated"}, {9001, "unknown"}} {
+		for _, selector := range []map[string]any{{"subject": subject.name}, {"userId": subject.id}} {
+			selector["operation"], selector["grants"], selector["preview"] = "invite", invite["grants"], preview.Preview
+			call("POST", path+"/preview", selector, http.StatusNotFound)
+			call("POST", path, selector, http.StatusNotFound)
+		}
+	}
+	var added int
+	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM server_access_memberships WHERE user_id IN (?,?)", newMember, pending).Scan(&added); err != nil || added != 0 {
+		t.Fatalf("ineligible memberships=%d err=%v", added, err)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=0 WHERE id=?", newMember); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(call("POST", path+"/preview", invite, 200)), &preview); err != nil || preview.Preview == "" {
+		t.Fatal("missing renewed assignment preview", err)
+	}
+	invite["preview"] = preview.Preview
 	call("POST", path, invite, 204)
 	if data := call("GET", path, nil, 200); !strings.Contains(data, "teammate") {
 		t.Fatal("invited account missing")
@@ -130,6 +157,43 @@ func TestReferenceMemberDutiesThroughHTTP(t *testing.T) {
 	memberPath := path + "/" + strconv.FormatInt(newMember, 10)
 	remove := map[string]any{"operation": "remove", "userId": newMember}
 	setDuty("members.edit")
+	checkEditable := func(want bool) {
+		t.Helper()
+		data := call("GET", path, nil, http.StatusOK)
+		var rows []struct {
+			ID       int64 `json:"userId"`
+			Editable *bool `json:"editable"`
+		}
+		if err := json.Unmarshal([]byte(data), &rows); err != nil || len(rows) != 2 || strings.Contains(data, "review-privileged") {
+			t.Fatalf("membership listing %s, err=%v", data, err)
+		}
+		for _, row := range rows {
+			expected := row.ID == newMember && want
+			if row.Editable == nil || *row.Editable != expected {
+				t.Fatalf("member %d editable want %v, got %s", row.ID, expected, data)
+			}
+		}
+	}
+	checkEditable(true)
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace,server_name)
+		VALUES('review-privileged','collaborator',?,'local',?,'sibling')`, newMember, ns); err != nil {
+		t.Fatal(err)
+	}
+	checkEditable(true)
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE access_reset_review SET server_name='arena' WHERE id='review-privileged'"); err != nil {
+		t.Fatal(err)
+	}
+	checkEditable(false)
+	call("POST", path+"/preview", edit, http.StatusForbidden)
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE access_reset_review SET source='supplemental',namespace='*',server_name='' WHERE id='review-privileged'"); err != nil {
+		t.Fatal(err)
+	}
+	checkEditable(false)
+	call("POST", path+"/preview", edit, http.StatusForbidden)
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE access_reset_review SET disposition='keep-removed' WHERE id='review-privileged'"); err != nil {
+		t.Fatal(err)
+	}
+	checkEditable(true)
 	if err := json.Unmarshal([]byte(call("POST", path+"/preview", edit, 200)), &preview); err != nil {
 		t.Fatal(err)
 	}

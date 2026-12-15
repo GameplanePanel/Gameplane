@@ -13,6 +13,55 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+func TestLastUsableManagerProtectedWithPendingBackup(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	seedRole(t, store, "managers", "users:manage")
+	actor := seedUser(t, store, "session-admin", "admin", "session-password")
+	manager := seedUser(t, store, "manager", "managers", "manager-password")
+	backup := seedUser(t, store, "pending", "managers", "")
+	for id, role := range map[int64]string{actor: "admin", manager: "managers", backup: "managers"} {
+		pgBind(t, store, id, role)
+	}
+	sessions := auth.NewSessionStore(store)
+	cookie, csrf, err := sessions.Create(ctx, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The admin's existing session is still valid, but the password was
+	// removed. Only the delegated manager can sign in again.
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET pw_hash=NULL WHERE id=?", actor); err != nil {
+		t.Fatal(err)
+	}
+	router := chi.NewRouter()
+	router.Use(sessions.Authenticate, rbac.Middleware(nil))
+	MountUsers(router, store, sessions, testClusterLister{})
+	call := func(method, suffix, body string, want int) {
+		t.Helper()
+		path := "/users/" + strconv.FormatInt(manager, 10) + suffix
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Gameplane-CSRF", csrf)
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		if rr.Code != want {
+			t.Fatalf("%s %s returned %d %s, want %d", method, path, rr.Code, rr.Body, want)
+		}
+	}
+	call("PATCH", "", `{"role":"viewer"}`, http.StatusConflict)
+	call("DELETE", "", "", http.StatusConflict)
+	call("POST", "/disable", "", http.StatusConflict)
+	state, err := store.ManagementState(ctx, store.DB)
+	if err != nil || !state.OnlyManager(manager) {
+		t.Fatalf("last usable manager lost access: %v, %v", state, err)
+	}
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET pw_hash=(SELECT pw_hash FROM users WHERE id=?) WHERE id=?", manager, backup); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/disable", "", http.StatusNoContent)
+}
+
 func TestAccountSuspensionThroughAuthenticatedRoutes(t *testing.T) {
 	store := newTestStore(t)
 	ctx := t.Context()

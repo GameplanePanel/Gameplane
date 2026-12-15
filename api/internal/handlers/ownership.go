@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -28,9 +27,8 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-// Owner annotations record which user a GameServer belongs to. Ownership
-// is informational (display + transfer + audit), and can grant per-server
-// access to the owner and collaborators.
+// Owner annotations identify the account with independent owner authority.
+// Legacy collaborator annotations are retained only as review evidence.
 const (
 	ownerIDAnnotation           = "gameplane.local/owner-id"
 	ownerAnnotation             = "gameplane.local/owner"
@@ -62,7 +60,7 @@ func stampOwner(obj *unstructured.Unstructured, req *http.Request) {
 }
 
 // requireOwnerOrAdmin admits the caller to an owner-only server operation
-// (ownership transfer, collaborator edits, data wipe) only when they own
+// (ownership transfer, the retired collaborator route, data wipe) only when they own
 // the server or hold the admin wildcard ("*") in the target cluster and
 // namespace. rbac.Middleware applies the same rule before the handler
 // runs; this repeats it at the handler. It returns the live server so the
@@ -167,36 +165,6 @@ type transferReq struct {
 	UserID int64 `json:"userId"`
 }
 
-// Do not orphan a server on a suspended, unactivated or sign-in-disabled
-// identity. Treat an ineligible target like an unknown account.
-func (h *ownershipHandler) transferRecipient(ctx context.Context, q db.Reader, id int64) (string, error) {
-	local, issuers, err := h.db.EnabledSignIns(ctx, q)
-	if err != nil {
-		return "", fmt.Errorf("read sign-in methods for transfer: %w", err)
-	}
-	rows, err := q.QueryContext(ctx, `SELECT u.username, COALESCE(u.pw_hash,'')<>'', COALESCE(l.issuer,'')
-		FROM users u LEFT JOIN oidc_links l ON l.user_id=u.id
-		WHERE u.id=? AND u.suspended=0`, id)
-	if err != nil {
-		return "", fmt.Errorf("load transfer recipient: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var name, issuer string
-		var credential bool
-		if err := rows.Scan(&name, &credential, &issuer); err != nil {
-			return "", fmt.Errorf("read transfer recipient: %w", err)
-		}
-		if local && credential || issuers[issuer] {
-			return name, nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("iterate transfer recipients: %w", err)
-	}
-	return "", sql.ErrNoRows
-}
-
 // transfer reassigns a server's owner annotations to another user after
 // validating the target exists. The audit middleware records the actor.
 func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
@@ -218,7 +186,7 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.ownership.user_id_required", nil))
 		return
 	}
-	username, err := h.transferRecipient(req.Context(), h.db.DB, body.UserID)
+	username, err := activeGrantRecipient(req.Context(), h.db, h.db.DB, body.UserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
 		return

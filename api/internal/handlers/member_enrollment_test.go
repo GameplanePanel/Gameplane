@@ -28,13 +28,18 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	lead := seedUser(t, store, "shift-lead", "member-inviter", "")
 	pgBind(t, store, lead, "member-inviter")
 	ns := scope.DefaultNamespace
-	target := access.Target{Cluster: "local", RegistrationUID: "reg", Namespace: ns, NamespaceUID: "ns", Name: "arena", UID: "arena-uid"}
+	target := access.Target{Cluster: "local", RegistrationUID: "local-generation", Namespace: ns, NamespaceUID: "uid-" + ns, Name: "arena", UID: "arena-uid"}
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
-		VALUES (?,'reg','ns','arena-uid','local',?,'arena','[{"action":"server.view"},{"action":"members.view"},{"action":"members.invite"}]')`, lead, ns); err != nil {
+		VALUES (?,?,?,'arena-uid','local',?,'arena','[{"action":"server.view"},{"action":"members.view"},{"action":"members.invite"}]')`, lead, target.RegistrationUID, target.NamespaceUID, ns); err != nil {
 		t.Fatal(err)
 	}
 	actor := lead
 	rt := &access.Runtime{Store: store, Registry: bindingTestRegistry()}
+	local := rt.Registry.Default().Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
+	arena := fleetObject("GameServer", ns, target.Name, target.UID)
+	if _, err := local.Create(ctx, arena, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -73,7 +78,23 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 		}
 	}
 	const path = "/servers/arena/access/members"
-	body := map[string]any{"operation": "invite", "subject": "new-player", "newAccount": map[string]string{}}
+	body := map[string]any{"operation": "invite", "subject": "new-player", "grants": []map[string]string{{"action": "server.view"}}}
+	for _, invalid := range []json.RawMessage{
+		json.RawMessage(`{}`),
+		json.RawMessage(`{"role":null}`),
+		json.RawMessage(`{"role":""}`),
+		json.RawMessage(`{"role":"viewer"}`),
+		json.RawMessage(`{"role":"admin"}`),
+		json.RawMessage(`{"role":"viewer","role":"@assigned-servers-only"}`),
+		json.RawMessage(`{"role":"admin","Role":"@assigned-servers-only"}`),
+	} {
+		body["newAccount"] = invalid
+		call(r, path+"/preview", target.UID, body, http.StatusBadRequest)
+		call(r, path, target.UID, body, http.StatusBadRequest)
+	}
+	count("SELECT COUNT(*) FROM users WHERE username=?", "new-player", 0)
+	count("SELECT COUNT(*) FROM member_account_invitations WHERE issuer_id=?", lead, 0)
+	body["newAccount"] = newMemberAccount{Role: assignedServersOnly}
 	// Use a concrete, transferable grant. A denied proposal must roll back
 	// even the new pending account.
 	body["grants"] = []map[string]string{{"action": "power.stop"}}
@@ -126,6 +147,15 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	// Even an issuer allowed to create passwords on this server may not take
 	// over an account that has since received access elsewhere.
 	if _, err := store.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES ('member-inviter','users:create')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace)
+		VALUES('invitation-hold','supplemental',?,'local','*')`, id); err != nil {
+		t.Fatal(err)
+	}
+	call(r, renewPath, target.UID, nil, http.StatusForbidden)
+	count("SELECT COUNT(*) FROM member_account_invitations WHERE user_id=? AND token_hash IS NOT NULL", id, 0)
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM access_reset_review WHERE id='invitation-hold'"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
@@ -221,15 +251,15 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	t.Setenv("GAMEPLANE_INVITE_SMTP_TLS", "none")
 	actor = lead
 	body["subject"] = "email-player"
-	body["newAccount"] = map[string]string{"email": "player@example.test"}
+	body["newAccount"] = newMemberAccount{Role: assignedServersOnly, Email: "player@example.test"}
 	call(r, path+"/preview", target.UID, body, 403)
 	t.Setenv("GAMEPLANE_INVITE_SMTP_TLS", "starttls")
 	preview()
 	count("SELECT COUNT(*) FROM users WHERE username=?", "email-player", 0)
 	count("SELECT COUNT(*) FROM member_account_invitations WHERE email=?", "player@example.test", 0)
-	body["newAccount"] = map[string]string{"email": "wrong@example.test"}
+	body["newAccount"] = newMemberAccount{Role: assignedServersOnly, Email: "wrong@example.test"}
 	confirm(409)
-	body["newAccount"] = map[string]string{"email": "player@example.test"}
+	body["newAccount"] = newMemberAccount{Role: assignedServersOnly, Email: "player@example.test"}
 	account = confirm(200)
 	emailID := account.UserID
 	if account.Status != "emailFailed" || account.SetupURL != "" || emailID == 0 {
@@ -240,7 +270,7 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	if renewed.UserID != emailID || renewed.Status != "emailFailed" || renewed.SetupURL != "" {
 		t.Fatal("email retry changed the recipient or returned the secret")
 	}
-	body["newAccount"] = map[string]string{"email": "wrong@example.test"}
+	body["newAccount"] = newMemberAccount{Role: assignedServersOnly, Email: "wrong@example.test"}
 	call(r, path+"/preview", target.UID, body, 409)
 	body["subject"] = "shift-lead"
 	call(r, path+"/preview", target.UID, body, 409)
@@ -258,6 +288,43 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 		accept(emailToken, http.StatusForbidden)
 		count("SELECT COUNT(*) FROM users WHERE id=? AND pw_hash IS NULL", emailID, 1)
 		count("SELECT COUNT(*) FROM member_account_invitations WHERE token_hash=?", inviteDigest(emailToken), 1)
+	}
+	// Renewal and public acceptance must agree on the exact pending
+	// account, primary binding and explicit direct assignment. These are
+	// independent changes, each with the original token still in place.
+	for _, change := range []struct{ apply, restore string }{
+		{"UPDATE users SET suspended=1 WHERE id=?", "UPDATE users SET suspended=0 WHERE id=?"},
+		{"UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", "UPDATE users SET session_epoch=session_epoch-1 WHERE id=?"},
+		{"UPDATE users SET role_source='sso_pending' WHERE id=?", "UPDATE users SET role_source='manual' WHERE id=?"},
+		{"UPDATE users SET role='viewer' WHERE id=?", "UPDATE users SET role='@assigned-servers-only' WHERE id=?"},
+		{"UPDATE users SET email='changed@example.test' WHERE id=?", "UPDATE users SET email='player@example.test' WHERE id=?"},
+		{"UPDATE user_role_bindings SET role_name='viewer' WHERE user_id=?", "UPDATE user_role_bindings SET role_name='@assigned-servers-only' WHERE user_id=?"},
+		{"UPDATE server_access_memberships SET grants='[]' WHERE user_id=?", `UPDATE server_access_memberships SET grants='[{"action":"server.view"}]' WHERE user_id=?`},
+		{"INSERT INTO oidc_links(user_id,issuer,subject,email) VALUES (?,'https://login.example','player','')", "DELETE FROM oidc_links WHERE user_id=?"},
+	} {
+		if _, err := store.DB.ExecContext(ctx, change.apply, emailID); err != nil {
+			t.Fatal(err)
+		}
+		checkRefused()
+		if _, err := store.DB.ExecContext(ctx, change.restore, emailID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	actor = admin
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET suspended=1 WHERE id=?", lead); err != nil {
+		t.Fatal(err)
+	}
+	checkRefused()
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET suspended=0 WHERE id=?", lead); err != nil {
+		t.Fatal(err)
+	}
+	actor = lead
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO config(key,value) VALUES ('auth','{"providers":[{"kind":"local","enabled":false}]}')`); err != nil {
+		t.Fatal(err)
+	}
+	checkRefused()
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM config WHERE key='auth'"); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
 		VALUES (?,'reg','ns','second-uid','local',?,'second','[{"action":"server.view"}]')`, emailID, ns); err != nil {
@@ -285,15 +352,38 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 	if err := servers.Delete(ctx, other.GetName(), metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='member-inviter' AND permission='users:invite'"); err != nil {
+		t.Fatal(err)
+	}
+	checkRefused()
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES ('member-inviter','users:invite')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Delete(ctx, arena.GetName(), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	replacement := arena.DeepCopy()
+	replacement.SetUID("replacement")
+	if _, err := local.Create(ctx, replacement, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	accept(emailToken, http.StatusForbidden)
+	if err := local.Delete(ctx, arena.GetName(), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.Create(ctx, arena, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	accept(emailToken, http.StatusNoContent)
 	accept(emailToken, http.StatusForbidden)
+	count("SELECT COUNT(*) FROM member_account_invitations WHERE user_id=?", emailID, 0)
 	if _, err := store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name='member-inviter' AND permission='users:lookup'"); err != nil {
 		t.Fatal(err)
 	}
 	for _, subject := range []string{"new-player", "unknown-player"} {
 		for _, endpoint := range []string{path + "/preview", path} {
 			call(r, endpoint, target.UID, map[string]any{"operation": "invite", "subject": subject, "grants": body["grants"]}, 403)
-			call(r, endpoint, target.UID, map[string]any{"operation": "invite", "subject": subject, "newAccount": newMemberAccount{}, "grants": body["grants"]}, 403)
+			call(r, endpoint, target.UID, map[string]any{"operation": "invite", "subject": subject, "newAccount": newMemberAccount{Role: assignedServersOnly}, "grants": body["grants"]}, 403)
 		}
 	}
 	for _, userID := range []int64{id, 9001} {

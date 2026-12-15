@@ -30,6 +30,7 @@ func TestFinalOIDCAdminDemotionClosesRemoteConsoleAcrossReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newSignInFixtureWithStore(t, &ProviderPolicy{Rules: []RoleRule{{Group: "adm", Role: "admin"}}}, signInStore)
+	signInStore.HelmOIDCIssuer = f.idp.issuer()
 	login := f.login("adm")
 	if login.Code != http.StatusFound {
 		t.Fatal(login.Code, login.Body)
@@ -45,6 +46,9 @@ func TestFinalOIDCAdminDemotionClosesRemoteConsoleAcrossReplicas(t *testing.T) {
 	}
 	if cookie == nil {
 		t.Fatal("IdP callback issued no session")
+	}
+	if n, err := signInStore.UsablePrimaryAdminCount(t.Context(), signInStore.DB); err != nil || n != 1 {
+		t.Fatalf("expected one usable primary administrator before demotion, got %d, %v", n, err)
 	}
 	sessions := NewSessionStore(streamStore)
 	canConsole := func(u *User) bool { return u != nil && u.Can("servers:console", true, "remote", "gameplane-games") }

@@ -71,12 +71,22 @@ func (h *userHandler) profile(w http.ResponseWriter, req *http.Request) {
 	if panelCan(actor, "users:manage", "users:resetPassword") {
 		out["localCredential"] = local != 0
 	}
+	if suspended == 0 && local == 0 {
+		options, err := accountEnrollmentHints(req.Context(), h.db, h.db.DB, actor, id)
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		if mode := options[id]; mode != "" {
+			out["enrollment"] = mode
+		}
+	}
 	writeJSON(w, out)
 }
 
-func (h *userHandler) preserveAdmin(w http.ResponseWriter, req *http.Request, tx *sql.Tx, before int) bool {
-	err := h.db.PreservePrimaryAdmin(req.Context(), tx, before)
-	if errors.Is(err, db.ErrLastPrimaryAdmin) {
+func (h *userHandler) preserveAdmin(w http.ResponseWriter, req *http.Request, tx *sql.Tx, before db.ManagementState) bool {
+	err := h.db.PreserveManagement(req.Context(), tx, before)
+	if errors.Is(err, db.ErrLastPrimaryAdmin) || errors.Is(err, db.ErrLastUsableManager) {
 		httperr.WriteCode(w, req, http.StatusConflict, err)
 	} else if err != nil {
 		httperr.Write(w, req, err)
@@ -158,7 +168,7 @@ func (h *userHandler) setSuspended(suspend bool) http.HandlerFunc {
 				}
 			}
 		}
-		before, err := h.db.UsablePrimaryAdminCount(ctx, tx)
+		before, err := h.db.ManagementState(ctx, tx)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
@@ -169,6 +179,14 @@ func (h *userHandler) setSuspended(suspend bool) http.HandlerFunc {
 			UPDATE users SET suspended = ?, session_epoch = session_epoch + 1, updated_at = ? WHERE id = ?`, state, db.NowTimestamp(), id); err != nil {
 			httperr.Write(w, req, err)
 			return
+		}
+		if suspend {
+			// Suspending either party cancels the secret even after re-enable.
+			if _, err := tx.ExecContext(ctx, `UPDATE member_account_invitations SET token_hash=NULL,expires_at=0
+				WHERE user_id=? OR issuer_id=? OR token_issuer_id=?`, id, id, id); err != nil {
+				httperr.Write(w, req, err)
+				return
+			}
 		}
 		if !h.preserveAdmin(w, req, tx, before) {
 			return

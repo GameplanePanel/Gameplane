@@ -119,3 +119,19 @@ func TestReturningReviewRequiresCurrentAdminAndFreshInventory(t *testing.T) {
 		t.Fatalf("unexpected new access: %d err=%v", n, err)
 	}
 }
+
+func TestPendingReviewItemsRequireIntactEvidence(t *testing.T) {
+	ctx := t.Context()
+	store := newTestStore(t)
+	const subject int64 = 1<<35 + 17
+	if _, err := store.DB.ExecContext(ctx, `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace,evidence)
+		VALUES('pending-large','supplemental',?,'local','*','{}'),('pending-bad','collaborator',1,'local','games','invalid')`, subject); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := reviewItems(ctx, store.DB, subject); err != nil || len(rows) != 1 || rows[0].Disposition != "pending" {
+		t.Fatalf("large subject ID review items %+v, err=%v", rows, err)
+	}
+	if rows, err := reviewItems(ctx, store.DB, 0); err == nil || rows != nil || !strings.Contains(err.Error(), "decode access review evidence") {
+		t.Fatalf("corrupt evidence returned partial results %+v, err=%v", rows, err)
+	}
+}

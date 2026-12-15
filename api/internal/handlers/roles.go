@@ -376,7 +376,7 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if body.Permissions != nil && !replaceRolePermissions(w, req, tx, name, *body.Permissions, choices) {
+	if body.Permissions != nil && !h.replaceRolePermissions(w, req, tx, name, *body.Permissions, choices) {
 		return
 	}
 	if body.Description != nil {
@@ -565,12 +565,17 @@ func validatePermissions(perms []string) (string, bool) {
 
 // replaceRolePermissions checks lockout and changes the role under the same
 // user-management lock. The caller has already checked the delegation ceiling.
-func replaceRolePermissions(w http.ResponseWriter, req *http.Request, tx *sql.Tx, name string, permissions []string, choices panelChoiceSet) bool {
+func (h *roleHandler) replaceRolePermissions(w http.ResponseWriter, req *http.Request, tx *sql.Tx, name string, permissions []string, choices panelChoiceSet) bool {
 	if msg, err := userManagementGuard(req, db.Roles{Reader: tx}, name, permissions); err != nil {
 		httperr.Write(w, req, err)
 		return false
 	} else if msg != "" {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New(msg))
+		return false
+	}
+	before, err := h.db.ManagementState(req.Context(), tx)
+	if err != nil {
+		httperr.Write(w, req, err)
 		return false
 	}
 	if _, err := tx.ExecContext(req.Context(),
@@ -580,6 +585,14 @@ func replaceRolePermissions(w http.ResponseWriter, req *http.Request, tx *sql.Tx
 	}
 	if err := insertPermissions(req, tx, name, permissions); err != nil {
 		httperr.Write(w, req, err)
+		return false
+	}
+	if err := h.db.PreserveManagement(req.Context(), tx, before); err != nil {
+		if errors.Is(err, db.ErrLastPrimaryAdmin) || errors.Is(err, db.ErrLastUsableManager) {
+			httperr.WriteCode(w, req, http.StatusConflict, err)
+		} else {
+			httperr.Write(w, req, err)
+		}
 		return false
 	}
 	if err := saveRoleSelections(req.Context(), tx, name, choices); err != nil {

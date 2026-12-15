@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -102,9 +103,9 @@ func (h serverRolesHandler) returningInventory(observe func(context.Context, str
 
 func reviewItems(ctx context.Context, q db.Reader, subject int64) ([]reset.Item, error) {
 	rows, err := q.QueryContext(ctx, `SELECT evidence,observed_at,disposition FROM access_reset_review WHERE disposition='pending'
-	 AND (subject_id=? OR ?=0) ORDER BY cluster,namespace,server_name,subject_id,id`, subject, subject)
+	 AND (subject_id=? OR CAST(? AS BIGINT)=0) ORDER BY cluster,namespace,server_name,subject_id,id`, subject, subject)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list pending access reviews: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := []reset.Item{}
@@ -113,15 +114,18 @@ func reviewItems(ctx context.Context, q db.Reader, subject int64) ([]reset.Item,
 		var item reset.Item
 		var observed, status string
 		if err := rows.Scan(&raw, &observed, &status); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan access review evidence: %w", err)
 		}
 		if err := json.Unmarshal([]byte(raw), &item); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decode access review evidence: %w", err)
 		}
 		item.Observed, item.Disposition = observed, status
 		out = append(out, item)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending access reviews: %w", err)
+	}
+	return out, nil
 }
 
 func (h serverRolesHandler) review(w http.ResponseWriter, r *http.Request) {
@@ -232,7 +236,8 @@ func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, ok := protectedAccessWriter(w, r, tx); !ok {
+	actor, ok := protectedAccessWriter(w, r, tx)
+	if !ok {
 		return
 	}
 	profile, primary, err := readPersonProfile(ctx, tx, id)
@@ -240,6 +245,12 @@ func (h serverRolesHandler) personAccess(w http.ResponseWriter, r *http.Request)
 		writeAccessError(w, r, err)
 		return
 	}
+	options, err := accountEnrollmentHints(ctx, h.store, tx, actor, id)
+	if err != nil {
+		httperr.Write(w, r, err)
+		return
+	}
+	profile.Enrollment = options[id]
 	review, err := reviewItems(ctx, tx, id)
 	if err != nil {
 		httperr.Write(w, r, err)

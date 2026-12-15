@@ -58,7 +58,7 @@ func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Uns
 		return "", id, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := h.transferRecipient(ctx, tx, next); err != nil {
+	if _, err := activeGrantRecipient(ctx, h.db, tx, next); err != nil {
 		return "", id, err
 	}
 	// Invalidate any account ceiling review that started before this transfer.

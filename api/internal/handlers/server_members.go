@@ -49,6 +49,19 @@ type memberChange struct {
 	Preview string `json:"preview,omitempty"`
 }
 
+const pendingMemberReviewScope = `disposition='pending' AND source IN ('collaborator','supplemental') AND cluster=?
+	AND (namespace='*' OR namespace=?) AND (server_name='' OR server_name=?)`
+
+func pendingMemberReviews(ctx context.Context, tx db.Reader, subject int64, t access.Target) (int, error) {
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE subject_id=? AND `+pendingMemberReviewScope,
+		subject, t.Cluster, t.Namespace, t.Name).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count pending membership reviews: %w", err)
+	}
+	return count, nil
+}
+
 func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 	b, ok := access.ServerFrom(r.Context())
 	if !ok {
@@ -62,7 +75,7 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 		httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
 		return
 	}
-	tx, err := h.store.BeginUserManagement(ctx)
+	tx, err := h.store.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
 	if err != nil {
 		httperr.Write(w, r, err)
 		return
@@ -70,12 +83,12 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = tx.Rollback() }()
 	user := auth.UserFromContext(ctx)
 	canInvitePanelAccounts := user != nil && panelCan(user, "users:lookup", "users:read") && panelCan(user, "users:invite", "users:manage")
-	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,CASE WHEN ? AND (i.issuer_id=? OR ?) AND i.user_id IS NOT NULL AND u.email=i.email AND u.session_epoch=i.session_epoch
-		AND u.role=? AND u.role_source='manual' AND u.suspended=0 AND (u.pw_hash IS NULL OR u.pw_hash='') AND NOT EXISTS(SELECT 1 FROM oidc_links l WHERE l.user_id=u.id)
-		THEN CASE WHEN i.email='' THEN 'manual' ELSE 'email' END ELSE '' END
+	rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,CASE WHEN ? AND (i.issuer_id=? OR ?) AND i.user_id IS NOT NULL AND `+pendingMemberCredential+`
+		THEN CASE WHEN i.email='' THEN 'manual' ELSE 'email' END ELSE '' END,
+		EXISTS(SELECT 1 FROM access_reset_review WHERE subject_id=u.id AND `+pendingMemberReviewScope+`)
 		FROM server_access_memberships m JOIN users u ON u.id=m.user_id LEFT JOIN member_account_invitations i ON i.user_id=m.user_id AND i.registration_uid=m.registration_uid
 		AND i.namespace_uid=m.namespace_uid AND i.server_uid=m.server_uid WHERE m.registration_uid=? AND m.namespace_uid=? AND m.server_uid=? ORDER BY u.username,u.id`,
-		canInvitePanelAccounts, b.Snapshot.UserID, b.Snapshot.PrimaryAdmin, assignedServersOnly, t.RegistrationUID, t.NamespaceUID, t.UID)
+		canInvitePanelAccounts, b.Snapshot.UserID, b.Snapshot.PrimaryAdmin, assignedServersOnly, t.Cluster, t.Namespace, t.Name, t.RegistrationUID, t.NamespaceUID, t.UID)
 	if err != nil {
 		httperr.Write(w, r, err)
 		return
@@ -85,13 +98,16 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 		Username   string                   `json:"username"`
 		Assignment *access.DirectAssignment `json:"assignment,omitempty"`
 		Enrollment string                   `json:"enrollment,omitempty"`
+		Editable   bool                     `json:"editable"`
 	}
 	out := []member{}
 	for rows.Next() {
 		var m member
-		if err = rows.Scan(&m.ID, &m.Username, &m.Enrollment); err != nil {
+		var pending bool
+		if err = rows.Scan(&m.ID, &m.Username, &m.Enrollment, &pending); err != nil {
 			break
 		}
+		m.Editable = b.Snapshot.PrimaryAdmin || (m.ID != b.Snapshot.UserID && !pending)
 		out = append(out, m)
 	}
 	if err == nil {
@@ -113,9 +129,12 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 			writeAccessError(w, r, err)
 			return
 		}
-		if b.Snapshot.PrimaryAdmin || b.Snapshot.CanTransfer(rights) {
+		canTransfer := b.Snapshot.CanTransfer(rights)
+		if b.Snapshot.PrimaryAdmin || canTransfer {
 			out[i].Assignment = &a
-		} else {
+		}
+		out[i].Editable = out[i].Editable && b.Snapshot.CanRemove(rights)
+		if !out[i].Editable || !canTransfer {
 			out[i].Enrollment = ""
 		}
 	}
@@ -132,7 +151,7 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			return
 		}
 		var body memberChange
-		if !decodeAccessRequest(w, r, &body) {
+		if !decodeInvitationRequest(w, r, &body) {
 			return
 		}
 		if operation != "" && body.Operation != operation {
@@ -188,14 +207,14 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		enrollment, ok := resolveMemberSubject(w, r, tx, t, body, enrollmentCfg)
+		enrollment, ok := h.resolveMemberSubject(w, r, tx, t, body, enrollmentCfg)
 		if !ok {
 			return
 		}
 		subject := enrollment.UserID
 		var impact memberImpact
 		if enrollment.Status == "new" {
-			impact, ok = checkNewMemberChange(w, r, tx, t, actor, gates, body, assignedServersOnly)
+			impact, ok = checkNewMemberChange(w, r, tx, t, actor, gates, body, body.NewAccount.Role)
 		} else {
 			impact, ok = checkMemberChange(w, r, tx, u.ID, subject, t, actor, gates, body)
 		}
@@ -282,6 +301,15 @@ func checkMemberOperation(w http.ResponseWriter, r *http.Request, tx *sql.Tx, us
 		return actor, access.Gates{}, false
 	}
 	key := "members." + operation
+	gates := memberGates(ctx, server)
+	if actor.Decide(access.Request{Action: key, Operation: access.Projection(key)}, gates).Status != access.Permitted {
+		httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+		return actor, access.Gates{}, false
+	}
+	return actor, gates, true
+}
+
+func memberGates(ctx context.Context, server access.Server) access.Gates {
 	gates := server.Gates(ctx)
 	resolve := gates.Resolve
 	// This handler enforces the complete delegation and review check below.
@@ -291,11 +319,7 @@ func checkMemberOperation(w http.ResponseWriter, r *http.Request, tx *sql.Tx, us
 		}
 		return resolve(req, a)
 	}
-	if actor.Decide(access.Request{Action: key, Operation: access.Projection(key)}, gates).Status != access.Permitted {
-		httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
-		return actor, access.Gates{}, false
-	}
-	return actor, gates, true
+	return gates
 }
 
 func checkNewMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, t access.Target, actor access.Snapshot, gates access.Gates, body memberChange, role string) (memberImpact, bool) {
@@ -351,9 +375,8 @@ func checkMemberChange(w http.ResponseWriter, r *http.Request, tx *sql.Tx, userI
 			return memberImpact{}, false
 		}
 	}
-	var pending int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE disposition='pending' AND source IN ('collaborator','supplemental') AND subject_id=? AND cluster=? AND
-		(namespace='*' OR namespace=?) AND (server_name='' OR server_name=?)`, subject, t.Cluster, t.Namespace, t.Name).Scan(&pending); err != nil {
+	pending, err := pendingMemberReviews(ctx, tx, subject, t)
+	if err != nil {
 		httperr.Write(w, r, err)
 		return memberImpact{}, false
 	}

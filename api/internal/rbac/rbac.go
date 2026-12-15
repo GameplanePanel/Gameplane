@@ -588,6 +588,10 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 		// Combined account invitations require exact directory lookup as well as the handler’s per-server transfer checks.
 		return u.Can("users:lookup", false, "", "") || u.Can("users:read", false, "", "")
 	}
+	if method == http.MethodGet && p == "/users/invitations/options" {
+		return (u.Can("users:invite", false, "", "") || u.Can("users:manage", false, "", "")) &&
+			(u.Can("users:lookup", false, "", "") || u.Can("users:read", false, "", ""))
+	}
 	if p == "/users" && method == http.MethodGet {
 		return u.Can("users:list", false, "", "") || u.Can("users:read", false, "", "")
 	}
@@ -599,6 +603,9 @@ func allow(u *auth.User, method, path, cluster, ns string) bool {
 	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
 	if len(parts) >= 3 && parts[0] == "users" && parts[1] != "me" {
 		switch {
+		case len(parts) == 3 && parts[2] == "invitation" && method == http.MethodPost:
+			return (u.Can("users:invite", false, "", "") || u.Can("users:manage", false, "", "")) &&
+				(u.Can("users:lookup", false, "", "") || u.Can("users:read", false, "", ""))
 		case len(parts) == 3 && parts[2] == "reset-password" && method == http.MethodPost:
 			return u.Can("users:manage", false, "", "") || u.Can("users:resetPassword", false, "", "")
 		case len(parts) == 3 && parts[2] == "mcp-tokens" && method == http.MethodGet:

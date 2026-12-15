@@ -33,8 +33,6 @@ func checkLastAdminAcrossReplicas(t *testing.T, a, b *Store) {
 		role := "admin"
 		if name == "delegate" {
 			role = "helpdesk"
-		}
-		if name == "delegate" {
 			if _, err := a.DB.ExecContext(ctx, "INSERT INTO roles(name) VALUES ('helpdesk')"); err != nil {
 				t.Fatal(err)
 			}
@@ -62,6 +60,7 @@ func checkLastAdminAcrossReplicas(t *testing.T, a, b *Store) {
 	if n, err := a.UsablePrimaryAdminCount(ctx, a.DB); err != nil || n != 2 {
 		t.Fatalf("usable primary admins = %d, %v; want two", n, err)
 	}
+	checkManagerBindings(t, a)
 	// Either replica may win. One removes the local sign-in method and the
 	// other suspends the linked OIDC admin. Exactly one may commit.
 	start := make(chan struct{})
@@ -92,13 +91,59 @@ func checkLastAdminAcrossReplicas(t *testing.T, a, b *Store) {
 	}
 }
 
+// Both the PostgreSQL and SQLite replica tests call this with two eligible
+// primary admins, a passwordless admin, a helpdesk user and an untrusted link.
+func checkManagerBindings(t *testing.T, s *Store) {
+	t.Helper()
+	ctx := t.Context()
+	tx, err := s.BeginUserManagement(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := tx.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := s.ManagementState(ctx, tx)
+	if err != nil || before.primaryAdmins != 2 || len(before.managers) != 3 {
+		t.Fatalf("initial management state = %+v, %v", before, err)
+	}
+	exec("UPDATE users SET suspended=1 WHERE id=1")
+	exec("UPDATE user_role_bindings SET role_name='viewer' WHERE user_id=2 AND binding_kind='primary'")
+	exec("INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch) VALUES (3,1,'r','n','s','',0)")
+	exec("INSERT INTO oidc_links(user_id,issuer,subject) VALUES (3,'https://trusted.example','stale')")
+	exec(`INSERT INTO config(key,value) VALUES ('auth','{"providers":[{"kind":"unknown","issuer":"https://other.example","enabled":true}]}')`)
+	if err := s.PreserveManagement(ctx, tx, before); !errors.Is(err, ErrLastPrimaryAdmin) {
+		t.Fatalf("lost both primary admins: %v", err)
+	}
+	only, err := s.ManagementState(ctx, tx)
+	if err != nil || !only.OnlyManager(4) || only.OnlyManager(2) {
+		t.Fatalf("only the eligible delegated manager should remain: %+v, %v", only, err)
+	}
+	exec("DELETE FROM user_role_bindings WHERE user_id=4")
+	if err := s.PreserveManagement(ctx, tx, only); !errors.Is(err, ErrLastUsableManager) {
+		t.Fatalf("counted pending, mismatched, suspended or unlinked manager: %v", err)
+	}
+	exec(`UPDATE config SET value='{"providers":[{"kind":"oidc","issuer":"https://other.example","enabled":true}]}' WHERE key='auth'`)
+	if err := s.PreserveManagement(ctx, tx, only); err != nil {
+		t.Fatalf("enabled provider was ignored: %v", err)
+	}
+	exec(`UPDATE config SET value='{"providers":[{"kind":"oidc","issuer":"https://other.example","enabled":false}]}' WHERE key='auth'`)
+	if err := s.PreserveManagement(ctx, tx, only); !errors.Is(err, ErrLastUsableManager) {
+		t.Fatalf("disabled provider counted: %v", err)
+	}
+}
+
 func applyAdminChange(ctx context.Context, s *Store, disableLocal bool) error {
 	tx, err := s.BeginUserManagement(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	before, err := s.UsablePrimaryAdminCount(ctx, tx)
+	before, err := s.ManagementState(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -111,7 +156,7 @@ func applyAdminChange(ctx context.Context, s *Store, disableLocal bool) error {
 	if err != nil {
 		return err
 	}
-	if err := s.PreservePrimaryAdmin(ctx, tx, before); err != nil {
+	if err := s.PreserveManagement(ctx, tx, before); err != nil {
 		return err
 	}
 	return tx.Commit()

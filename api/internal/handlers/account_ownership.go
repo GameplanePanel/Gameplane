@@ -137,6 +137,10 @@ func accountWithoutWorkloadAccess(ctx context.Context, q db.Reader, id int64, ex
 	if outside {
 		return false, nil
 	}
+	return accountWithoutOwnership(ctx, q, id)
+}
+
+func accountWithoutOwnership(ctx context.Context, q db.Reader, id int64) (bool, error) {
 	rt := access.RuntimeFrom(ctx)
 	if rt == nil {
 		// SQL-only callers have no workload backend.

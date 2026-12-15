@@ -18,6 +18,38 @@ import (
 
 const assignedServersOnly = "@assigned-servers-only"
 
+// An existing invitee or ownership recipient needs a usable sign-in method.
+// Recheck in the management transaction and hide ineligible accounts just
+// like unknown ones. A new, pending account has a separate enrollment path.
+func activeGrantRecipient(ctx context.Context, store *db.Store, q db.Reader, id int64) (string, error) {
+	local, issuers, err := store.EnabledSignIns(ctx, q)
+	if err != nil {
+		return "", fmt.Errorf("read sign-in methods for grant: %w", err)
+	}
+	rows, err := q.QueryContext(ctx, `SELECT u.username, COALESCE(u.pw_hash,'')<>'', COALESCE(l.issuer,'')
+		FROM users u LEFT JOIN oidc_links l ON l.user_id=u.id AND l.subject<>''
+		WHERE u.id=? AND u.suspended=0
+			AND NOT EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)`, id)
+	if err != nil {
+		return "", fmt.Errorf("load grant recipient: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var name, issuer string
+		var credential bool
+		if err := rows.Scan(&name, &credential, &issuer); err != nil {
+			return "", fmt.Errorf("read grant recipient: %w", err)
+		}
+		if local && credential || issuers[issuer] {
+			return name, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("iterate grant recipients: %w", err)
+	}
+	return "", sql.ErrNoRows
+}
+
 func panelCan(actor *auth.User, keys ...string) bool {
 	for _, key := range keys {
 		if actor.Can(key, false, "", "") {

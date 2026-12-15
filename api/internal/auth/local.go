@@ -232,7 +232,7 @@ func (l *Local) fetchUser(ctx context.Context, username string) (*User, string, 
 	)
 	err := l.db.DB.QueryRowContext(ctx,
 		`SELECT id, username, display_name, email, role, COALESCE(pw_hash, ''), session_epoch
-		 FROM users WHERE username = ? AND suspended = 0`,
+		 FROM users u WHERE username = ? AND `+credentialAccount,
 		username,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &hash, &u.sessionEpoch)
 	if errors.Is(err, sql.ErrNoRows) {
