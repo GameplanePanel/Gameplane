@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,6 +43,14 @@ func TestAccessPolicyReadErrorsRetainOperationAndCause(t *testing.T) {
 	check(deleteUnusedLocalRole(t.Context(), tx, "expired"), sql.ErrTxDone, "local server role")
 	_, err = readPrimaryAssignment(t.Context(), store.DB, 9999)
 	check(err, sql.ErrNoRows, "primary assignment")
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "/roles", nil)
+	_, _, err = roleBuiltin(req, tx, "viewer")
+	check(err, sql.ErrTxDone, "panel role kind")
+	check(insertPermissions(req, tx, "viewer", []string{"servers:read"}), sql.ErrTxDone, "insert panel permission")
+	_, err = panelRoleAssignments(t.Context(), tx, "viewer")
+	check(err, sql.ErrTxDone, "panel role assignees")
+	_, err = (&roleHandler{db: store}).loadRoles(req.WithContext(ctx))
+	check(err, context.Canceled, "panel role snapshot")
 }
 
 func TestPolicyAuditFailureRollsBackScopeChange(t *testing.T) {

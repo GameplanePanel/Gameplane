@@ -71,32 +71,44 @@ func scopeReview(ctx context.Context, tx *sql.Tx, actor int64, proposal any, inv
 	if err != nil {
 		return "", err
 	}
-	now := time.Now()
 	if !previewOnly {
-		var raw string
-		err = tx.QueryRowContext(ctx, `SELECT reviewed FROM workload_preview_receipts WHERE token=? AND actor_id=? AND proposal=? AND expires_at>?`, presented, actor, base, now.Unix()).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", errScopeChanged
-		}
-		if err != nil {
-			return "", fmt.Errorf("read scope preview receipt: %w", err)
-		}
-		var previous scopeReceipt
-		if err = json.Unmarshal([]byte(raw), &previous); err != nil {
-			return "", fmt.Errorf("decode scope preview receipt: %w", err)
-		}
-		if !r.covers(previous) {
-			return "", errScopeChanged
-		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM workload_preview_receipts WHERE token=?", presented); err != nil {
-			return "", fmt.Errorf("consume scope preview receipt: %w", err)
-		}
-		return presented, nil
+		return consumeReview(ctx, tx, actor, base, presented, r)
 	}
 	token, err := policyDigest([]any{actor, base, r})
 	if err != nil {
 		return "", err
 	}
+	return saveReview(ctx, tx, actor, base, token, r)
+}
+
+// consumeReview runs inside the user's change transaction. Failed writes
+// roll back consumption. The database lock serializes concurrent confirmations.
+func consumeReview(ctx context.Context, tx *sql.Tx, actor int64, base, presented string, r scopeReceipt) (string, error) {
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT reviewed FROM workload_preview_receipts WHERE token=? AND actor_id=? AND proposal=? AND expires_at>?`, presented, actor, base, time.Now().Unix()).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errScopeChanged
+	}
+	if err != nil {
+		return "", fmt.Errorf("read scope preview receipt: %w", err)
+	}
+	var previous scopeReceipt
+	if err = json.Unmarshal([]byte(raw), &previous); err != nil {
+		return "", fmt.Errorf("decode scope preview receipt: %w", err)
+	}
+	if !r.covers(previous) {
+		return "", errScopeChanged
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM workload_preview_receipts WHERE token=?", presented); err != nil {
+		return "", fmt.Errorf("consume scope preview receipt: %w", err)
+	}
+	return presented, nil
+}
+
+// saveReview commits the receipt only. Callers may not leave proposed
+// changes in the transaction used to record a review.
+func saveReview(ctx context.Context, tx *sql.Tx, actor int64, base, token string, r scopeReceipt) (string, error) {
+	now := time.Now()
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return "", fmt.Errorf("encode scope preview receipt: %w", err)

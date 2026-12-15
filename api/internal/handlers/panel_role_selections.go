@@ -120,7 +120,7 @@ func panelChoiceCeiling(ctx context.Context, tx db.Reader, u *auth.User, key str
 	// cannot supply the right to grant targets on a primary role.
 	var ownRole string
 	if err := tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id=?", u.ID).Scan(&ownRole); err != nil {
-		return false, err
+		return false, fmt.Errorf("read panel role for selection ceiling: %w", err)
 	}
 	own, err := readTargetSelections(ctx, tx, ownRole)
 	if err != nil {

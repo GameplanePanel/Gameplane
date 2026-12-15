@@ -91,7 +91,7 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 	}
 	tx, err := h.db.DB.BeginTx(ctx, opts)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("begin panel role snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var actor *auth.User
@@ -106,7 +106,7 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 		`SELECT name, description, builtin FROM roles r WHERE NOT EXISTS (
 			SELECT 1 FROM workload_role_scopes s WHERE s.role_name=r.name) ORDER BY name`)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list panel roles: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	byName := map[string]*roleDTO{}
@@ -115,14 +115,14 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 		var d roleDTO
 		var builtin int
 		if err := rows.Scan(&d.Name, &d.Description, &builtin); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan panel role: %w", err)
 		}
 		d.Builtin = builtin != 0
 		d.Permissions = []string{}
 		out = append(out, d)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("iterate panel roles: %w", err)
 	}
 	for i := range out {
 		byName[out[i].Name] = &out[i]
@@ -131,20 +131,20 @@ func (h *roleHandler) loadRoles(req *http.Request) ([]roleDTO, error) {
 	pRows, err := tx.QueryContext(ctx,
 		`SELECT role_name, permission FROM role_permissions`)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list panel permissions: %w", err)
 	}
 	defer func() { _ = pRows.Close() }()
 	for pRows.Next() {
 		var name, perm string
 		if err := pRows.Scan(&name, &perm); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan panel permission: %w", err)
 		}
 		if d := byName[name]; d != nil {
 			d.Permissions = append(d.Permissions, perm)
 		}
 	}
 	if err := pRows.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("iterate panel permissions: %w", err)
 	}
 	for i := range out {
 		sort.Strings(out[i].Permissions)
@@ -203,6 +203,7 @@ func roleWriter(w http.ResponseWriter, req *http.Request, tx *sql.Tx, duty, name
 }
 
 type roleCreateReq struct {
+	Operation       string          `json:"operation,omitempty"`
 	Name            string          `json:"name"`
 	Description     string          `json:"description"`
 	Permissions     []string        `json:"permissions"`
@@ -212,7 +213,10 @@ type roleCreateReq struct {
 
 func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 	var body roleCreateReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !decodeAccessRequest(w, req, &body) {
+		return
+	}
+	if body.Operation != "" && body.Operation != "create" {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
 	}
@@ -245,10 +249,17 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := tx.ExecContext(req.Context(),
-		`INSERT INTO roles(name, description, builtin) VALUES (?, ?, 0)`,
-		body.Name, body.Description); err != nil {
-		// A duplicate name is a client error, not a 500.
+	created, err := tx.ExecContext(req.Context(),
+		`INSERT INTO roles(name, description, builtin) VALUES (?, ?, 0) ON CONFLICT(name) DO NOTHING`,
+		body.Name, body.Description)
+	if err != nil {
+		httperr.Write(w, req, fmt.Errorf("create panel role: %w", err))
+		return
+	}
+	if n, err := created.RowsAffected(); err != nil {
+		httperr.Write(w, req, fmt.Errorf("check panel role creation: %w", err))
+		return
+	} else if n == 0 {
 		httperr.WriteMessage(w, req, messages.New("server.roles.role_already_exists", nil))
 		return
 	}
@@ -257,7 +268,8 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 		workloadError(w, req, err)
 		return
 	}
-	if err := checkIssuancePreview(id, actor.ID, body.Name, body.IssuancePreview, nil, &workloadRole{Permissions: body.Permissions, Selections: choices}); err != nil {
+	planned := &workloadRole{Permissions: body.Permissions, Selections: choices}
+	if _, err := reviewIssuance(req.Context(), tx, id, actor.ID, body.Name, nil, planned, false, body.IssuancePreview); err != nil {
 		workloadError(w, req, err)
 		return
 	}
@@ -281,6 +293,8 @@ func (h *roleHandler) create(w http.ResponseWriter, req *http.Request) {
 }
 
 type roleUpdateReq struct {
+	Operation       string          `json:"operation,omitempty"`
+	Name            string          `json:"name,omitempty"`
 	Description     *string         `json:"description,omitempty"`
 	Permissions     *[]string       `json:"permissions,omitempty"`
 	Selections      *panelChoiceSet `json:"selections,omitempty"`
@@ -290,7 +304,10 @@ type roleUpdateReq struct {
 func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
 	var body roleUpdateReq
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+	if !decodeAccessRequest(w, req, &body) {
+		return
+	}
+	if body.Operation != "" && body.Operation != "edit" || body.Name != "" && body.Name != name {
 		httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 		return
 	}
@@ -365,10 +382,6 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 			workloadError(w, req, err)
 			return
 		}
-		if err := checkIssuancePreview(id, actor.ID, name, body.IssuancePreview, &before, &workloadRole{Permissions: *body.Permissions, Selections: choices}); err != nil {
-			workloadError(w, req, err)
-			return
-		}
 		body.Selections = &choices
 	}
 	if err := sharedEditAllowed(req, tx, name, body, scopes, live); err != nil {
@@ -376,14 +389,21 @@ func (h *roleHandler) update(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if body.Permissions != nil && !h.replaceRolePermissions(w, req, tx, name, *body.Permissions, choices) {
-		return
+	if body.Permissions != nil {
+		planned := &workloadRole{Permissions: *body.Permissions, Selections: choices}
+		if _, err := reviewIssuance(req.Context(), tx, id, actor.ID, name, &before, planned, false, body.IssuancePreview); err != nil {
+			workloadError(w, req, err)
+			return
+		}
+		if !h.replaceRolePermissions(w, req, tx, name, *body.Permissions, choices) {
+			return
+		}
 	}
 	if body.Description != nil {
 		if _, err := tx.ExecContext(req.Context(),
 			`UPDATE roles SET description = ?, updated_at = ? WHERE name = ?`,
 			*body.Description, db.NowTimestamp(), name); err != nil {
-			httperr.Write(w, req, err)
+			httperr.Write(w, req, fmt.Errorf("update panel role description: %w", err))
 			return
 		}
 	}
@@ -454,7 +474,7 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 	var inUse int
 	if err := tx.QueryRowContext(req.Context(),
 		`SELECT COUNT(*) FROM user_role_bindings WHERE role_name = ? AND binding_kind IN ('primary','workload')`, name).Scan(&inUse); err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("check panel role assignments: %w", err))
 		return
 	}
 	if inUse > 0 {
@@ -467,11 +487,11 @@ func (h *roleHandler) del(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if _, err := tx.ExecContext(req.Context(), `DELETE FROM role_permissions WHERE role_name = ?`, name); err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("delete panel role permissions: %w", err))
 		return
 	}
 	if _, err := tx.ExecContext(req.Context(), `DELETE FROM roles WHERE name = ?`, name); err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("delete panel role: %w", err))
 		return
 	}
 	if err := h.commitPanelRole(req, tx, actor, name, http.StatusNoContent, "roles:delete", &before, nil); err != nil {
@@ -489,7 +509,7 @@ func roleBuiltin(req *http.Request, q db.Reader, name string) (builtin, found bo
 		return false, false, nil
 	}
 	if err != nil {
-		return false, false, err
+		return false, false, fmt.Errorf("read panel role kind: %w", err)
 	}
 	return b != 0, true, nil
 }
@@ -580,7 +600,7 @@ func (h *roleHandler) replaceRolePermissions(w http.ResponseWriter, req *http.Re
 	}
 	if _, err := tx.ExecContext(req.Context(),
 		`DELETE FROM role_permissions WHERE role_name = ?`, name); err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("clear panel role permissions: %w", err))
 		return false
 	}
 	if err := insertPermissions(req, tx, name, permissions); err != nil {
@@ -601,7 +621,7 @@ func (h *roleHandler) replaceRolePermissions(w http.ResponseWriter, req *http.Re
 	}
 	if _, err := tx.ExecContext(req.Context(),
 		`UPDATE roles SET updated_at = ? WHERE name = ?`, db.NowTimestamp(), name); err != nil {
-		httperr.Write(w, req, err)
+		httperr.Write(w, req, fmt.Errorf("update panel role timestamp: %w", err))
 		return false
 	}
 	return true
@@ -657,7 +677,7 @@ func insertPermissions(req *http.Request, tx *sql.Tx, role string, perms []strin
 	for _, p := range dedupSorted(perms) {
 		if _, err := tx.ExecContext(req.Context(),
 			`INSERT INTO role_permissions(role_name, permission) VALUES (?, ?)`, role, p); err != nil {
-			return err
+			return fmt.Errorf("insert panel permission: %w", err)
 		}
 	}
 	return nil

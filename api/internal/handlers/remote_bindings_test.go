@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,7 +53,12 @@ func rawBindingRequest(t *testing.T, r http.Handler, method, path string, body a
 
 func createRemoteRole(t *testing.T, r http.Handler, name string, permissions []string) {
 	t.Helper()
-	rr := remoteBindingRequest(t, r, http.MethodPost, "/roles", map[string]any{"name": name, "permissions": permissions})
+	body := map[string]any{"name": name, "permissions": permissions}
+	if slices.Contains(permissions, "cluster:manage") {
+		body["operation"] = "create"
+		body["issuancePreview"] = reviewPanelIssuance(t, r, body).Preview
+	}
+	rr := remoteBindingRequest(t, r, http.MethodPost, "/roles", body)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create role: status=%d body=%s", rr.Code, rr.Body)
 	}
