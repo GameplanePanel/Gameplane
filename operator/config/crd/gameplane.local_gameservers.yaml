@@ -1088,6 +1088,26 @@ spec:
                 x-kubernetes-validations:
                 - message: config values must be at most 4096 characters
                   rule: self.all(k, self[k].size() <= 4096)
+              customVersion:
+                description: |-
+                  CustomVersion runs a typed game version through the template's
+                  spec.customVersion rule instead of a catalog entry (spec 050). It is
+                  never set together with Version.
+                properties:
+                  loader:
+                    description: Loader is one of the template's customVersion.loaders[].loader.
+                    maxLength: 40
+                    pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                    type: string
+                  version:
+                    description: Version is the typed game version, e.g. "1.7.10".
+                    maxLength: 32
+                    pattern: ^[0-9a-z]([0-9a-z.-]*[0-9a-z])?$
+                    type: string
+                required:
+                - loader
+                - version
+                type: object
               env:
                 description: Env is appended to (and overrides) the template's env
                   vars.
@@ -2618,6 +2638,9 @@ spec:
             required:
             - templateRef
             type: object
+            x-kubernetes-validations:
+            - message: choose a catalog version or a custom version, not both
+              rule: '!(has(self.version) && self.version != '''' && has(self.customVersion))'
           status:
             description: GameServerStatus is the observed state of a GameServer.
             properties:

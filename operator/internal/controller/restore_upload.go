@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"golang.org/x/mod/semver"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/GameplanePanel/gameplane/gameversion"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
@@ -95,9 +96,18 @@ func (t uploadTarget) archiveTarget() uploadArchiveTarget {
 	}
 	return uploadArchiveTarget{
 		TemplateName: t.gs.Spec.TemplateRef.Name,
-		GameVersion:  t.gs.Spec.Version,
+		GameVersion:  t.gameVersion(),
 		VolumeNames:  names,
 	}
+}
+
+// gameVersion is the server's game version as manifests record it: the
+// catalog id from spec.version, or a custom entry's "<version>+<loader>".
+func (t uploadTarget) gameVersion() string {
+	if t.gs.Spec.CustomVersion != nil {
+		return gameversion.ID(gameversion.Selection{Version: t.gs.Spec.CustomVersion.Version, Loader: t.gs.Spec.CustomVersion.Loader})
+	}
+	return t.gs.Spec.Version
 }
 
 // uploadArchiveTarget is what an archive is checked against.
@@ -226,16 +236,34 @@ func legacyArchiveLayout(kind string, archiveVolumes, targetNames []string) bool
 }
 
 // archiveGameVersionOlder reports whether the archive's game version sorts
-// before the server's. Versions that are not semver-comparable never warn.
+// before the server's. Only the leading release numbers are compared, and
+// only when the rest of each value is empty, a catalog loader suffix
+// ("-paper") or a custom entry's loader ("+forge", spec 050), so
+// 1.21.4-paper and 1.21.4+forge are the same game version. Pre-releases,
+// release candidates, snapshots and other values never warn.
 func archiveGameVersionOlder(archive, target string) bool {
-	if archive == "" || target == "" {
+	a, okA := comparableGameRelease(archive)
+	b, okB := comparableGameRelease(target)
+	if !okA || !okB {
 		return false
 	}
-	a, b := "v"+strings.TrimPrefix(archive, "v"), "v"+strings.TrimPrefix(target, "v")
-	if !semver.IsValid(a) || !semver.IsValid(b) {
-		return false
+	return gameversion.Compare(a, b) < 0
+}
+
+// gameReleaseRe splits a manifest game version into its release numbers
+// and an optional catalog ("-letters") or custom ("+loader") loader suffix.
+var gameReleaseRe = regexp.MustCompile(`^v?([0-9]+(?:\.[0-9]+)*)(?:-[a-z]+|\+[a-z0-9]([a-z0-9-]*[a-z0-9])?)?$`)
+
+func comparableGameRelease(s string) (gameversion.Version, bool) {
+	m := gameReleaseRe.FindStringSubmatch(s)
+	if m == nil {
+		return gameversion.Version{}, false
 	}
-	return semver.Compare(a, b) < 0
+	v, ok := gameversion.Parse(m[1])
+	if !ok || v.Weekly {
+		return gameversion.Version{}, false
+	}
+	return v, true
 }
 
 // chooseStagingStorageClass returns the configured class, or else the

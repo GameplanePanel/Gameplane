@@ -5,10 +5,12 @@ WORKDIR /src
 # (../netguard); copy it first so `go mod download` and the build resolve it.
 # i18n (module locales, spec 019) is copied ahead of the operator importing it.
 # bundlefetch (spec 043, shared OCI/cosign/fetch code) is copied after netguard,
-# which it replaces against as well.
+# which it replaces against as well. gameversion (spec 050, custom game
+# versions) is stdlib-only.
 COPY netguard/ ./netguard/
 COPY i18n/ ./i18n/
 COPY bundlefetch/ ./bundlefetch/
+COPY gameversion/ ./gameversion/
 COPY operator/go.mod operator/go.sum* ./operator/
 WORKDIR /src/operator
 RUN go mod download

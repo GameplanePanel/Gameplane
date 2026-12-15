@@ -20,6 +20,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
+	"github.com/GameplanePanel/gameplane/gameversion"
 )
 
 // errNoRegistry signals that a server's template declares no browsable mod
@@ -208,19 +209,22 @@ func (h *registryHandler) versions(w http.ResponseWriter, req *http.Request) {
 		// FR-014: keep only the pack versions this server's template can run,
 		// each naming the template version it runs on. An entry the key check
 		// blocks is never offered; its verdict is computed once per entry.
-		selected, _, _ := unstructured.NestedString(target.server.Object, "spec", "version")
 		prov, _ := pickProvider(target.template, req.URL.Query().Get("provider"))
 		ctx := req.Context()
 		unblocked := map[string]bool{}
-		for _, e := range templateVersionEntries(target.template) {
-			if id := entryID(e); id != "" {
-				if _, seen := unblocked[id]; !seen {
-					unblocked[id] = h.blockedReasonFor(ctx, target, prov, e) == ""
-				}
+		allowed := func(entry map[string]any) bool {
+			id := entryID(entry)
+			if id == "" {
+				return false
 			}
+			ok, seen := unblocked[id]
+			if !seen {
+				ok = h.blockedReasonFor(ctx, target, prov, entry) == ""
+				unblocked[id] = ok
+			}
+			return ok
 		}
-		allowed := func(entry map[string]any) bool { return unblocked[entryID(entry)] }
-		res = matchServerVersionsAllowed(target.template, selected, res, allowed)
+		res = matchServerVersionsFrom(target.template, serverVersionEntry(target.template, target.server), res, allowed)
 	}
 	writeJSON(w, res)
 }
@@ -299,8 +303,37 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 	// The server runs the entry it has now, unless serverVersion switches it
 	// (FR-014, OD-13 B); the key check and the audit row follow that entry.
 	currentID := currentServerVersionID(target)
-	runEntry := activeVersionEntry(target.template, currentID)
+	runEntry := serverVersionEntry(target.template, target.server)
 	var serverSwitch string
+	var customSwitch *registry.CustomVersion
+	if body.ServerVersion != "" && body.CustomVersion != nil {
+		httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_both_set", nil))
+		return
+	}
+	if body.CustomVersion != nil && gameversion.ID(gameversion.Selection{Version: body.CustomVersion.Version, Loader: body.CustomVersion.Loader}) != currentID {
+		// A custom version switch (spec 050) needs servers:write like a
+		// catalog switch (OD-14 A).
+		if !auth.UserFromContext(req.Context()).Can("servers:write", true, target.cluster, target.namespace) {
+			httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_forbidden", nil))
+			return
+		}
+		entry, err := h.customVersionTarget(req.Context(), target, prov, body)
+		if errors.Is(err, errServerVersionMismatch) {
+			httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_mismatch", nil))
+			return
+		}
+		if errors.Is(err, errNoRegistry) {
+			h.writeResolveErr(w, req, err)
+			return
+		}
+		if err != nil {
+			httperr.WriteCode(w, req, http.StatusBadGateway, err)
+			return
+		}
+		runEntry = entry
+		customSwitch = body.CustomVersion
+		serverSwitch = currentID + "->" + entryID(entry)
+	}
 	if body.ServerVersion != "" && body.ServerVersion != currentID {
 		// Changing a server's version needs servers:write in its namespace,
 		// as in Settings; an owner or collaborator grant is not enough.
@@ -349,9 +382,19 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
 		// SetNestedMap only fails on a non-map parent; spec is always a map here.
 		_ = unstructured.SetNestedMap(current.Object, spec, "spec", "modpack")
-		if serverSwitch != "" {
+		switch {
+		case customSwitch != nil:
+			// The server switches to the custom version in the same write as
+			// the pack; spec.version and spec.customVersion never coexist.
+			_ = unstructured.SetNestedMap(current.Object, map[string]any{
+				"version": customSwitch.Version,
+				"loader":  customSwitch.Loader,
+			}, "spec", "customVersion")
+			unstructured.RemoveNestedField(current.Object, "spec", "version")
+		case serverSwitch != "":
 			// The server switches to the matching version in the same write as the pack.
 			_ = unstructured.SetNestedField(current.Object, body.ServerVersion, "spec", "version")
+			unstructured.RemoveNestedField(current.Object, "spec", "customVersion")
 		}
 		// A removal whose backup failed leaves its request behind, and an
 		// adopted legacy pin would hold back the new pack; installing a pack
@@ -394,8 +437,7 @@ func (h *registryHandler) resolve(ctx context.Context, target *modTarget, provid
 	if !ok {
 		return nil, "", "", errNoRegistry
 	}
-	selected, _, _ := unstructured.NestedString(target.server.Object, "spec", "version")
-	loader, gameVersion := activeVersion(target.template, selected)
+	loader, gameVersion := entryLoaderGameVersion(serverVersionEntry(target.template, target.server))
 	return p, loader, gameVersion, nil
 }
 
@@ -581,10 +623,9 @@ func activeVersionEntry(tmpl *unstructured.Unstructured, selected string) map[st
 	return first
 }
 
-// activeVersion returns the selected entry's loader id and clean game-version
-// token. Both may be empty.
-func activeVersion(tmpl *unstructured.Unstructured, selected string) (loader, gameVersion string) {
-	m := activeVersionEntry(tmpl, selected)
+// entryLoaderGameVersion returns an entry's loader id and clean game-version
+// token (serverVersionEntry). Both may be empty, also for a nil entry.
+func entryLoaderGameVersion(m map[string]any) (loader, gameVersion string) {
 	if m == nil {
 		return "", ""
 	}

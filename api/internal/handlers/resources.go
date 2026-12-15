@@ -686,6 +686,9 @@ func validateAndProtectGameServer(
 	if err := validateSnapshotDataSource(ctx, k, cl, ns, desired, live); err != nil {
 		return err
 	}
+	if err := validateCustomVersion(ctx, k, desired, live); err != nil {
+		return err
+	}
 
 	// 1. Validate spec.capture
 	captureRaw, hasCapture, _ := unstructured.NestedFieldNoCopy(desired.Object, "spec", "capture")

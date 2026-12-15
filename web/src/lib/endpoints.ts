@@ -21,6 +21,7 @@ import type {
   ExtendedUser,
   GameServer,
   GameServerSecuritySpec,
+  CustomVersionSelection,
   GameTemplate,
   InstalledMod,
   ModID,
@@ -92,6 +93,8 @@ export interface ServerCreate {
   templateRef: { name: string };
   // Selects a GameTemplate.spec.versions[].id; flows into spec.version.
   version?: string;
+  // Spec 050: a typed version; never set together with `version`.
+  customVersion?: CustomVersionSelection;
   config?: Record<string, string>;
   storage?: { size?: string };
   networking?: {

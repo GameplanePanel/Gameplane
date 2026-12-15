@@ -44,6 +44,13 @@ Versions with neither are dropped. Each kept version carries:
 - `serverVersion` (string): the matching template version id, e.g. `"26.1.2-neoforge"`.
 - `serverVersionName` (string): that entry's `displayName`, e.g. `"26.1.2 · NeoForge"`.
 
+A version neither an exact nor a closest entry runs is kept as a custom version target (spec 050
+FR-007) when the template's `spec.customVersion` rule accepts one of its game versions with one of its
+loaders and an image covers it. Such a version carries, instead of `serverVersion`:
+
+- `customVersion` (object): `{ "version": "1.7.10", "loader": "forge" }`.
+- `serverVersionName` (string): `"1.7.10 · Forge"`.
+
 CurseForge versions carry `loaders` derived from their `gameVersions` tags (`Forge`, `NeoForge`, `Fabric`,
 `Quilt`, lower-cased) in every mode.
 
@@ -103,8 +110,14 @@ Request:
   server's current version, the API checks the entry exists and that `version` is among the pack's
   versions for that entry's loader and Minecraft version, or else among the pack's versions for that
   loader with that entry as a closest entry (OD-15) (400 `server.modpack.server_version_mismatch`
-  otherwise; 403 `server.modpack.server_version_forbidden` without servers:write in the namespace, OD-14 A), then writes `spec.version` together with `spec.modpack` in one update. The audit row
+  otherwise; 403 `server.modpack.server_version_forbidden` without servers:write in the namespace, OD-14 A), then writes `spec.version` together with `spec.modpack` in one update (removing `spec.customVersion`). The audit row
   records the old and new server version.
+- `customVersion` (optional, spec 050 FR-007): `{ "version", "loader" }`, never with `serverVersion`
+  (400 `server.modpack.server_version_both_set`). When it differs from the server's current version, the
+  API checks the template's rule accepts it and that `version` is among the pack's versions for that
+  loader and game version (400 `server.modpack.server_version_mismatch` otherwise; the servers:write check
+  above applies), then writes `spec.customVersion`, removes `spec.version` and writes `spec.modpack` in
+  one update.
 - Same provider + project as the active pack = version change; else install. Neither
   empties the mods folder (OD-7 B); only DELETE does.
 - 409 `server.modpack.key_required` when the provider is blocked for this server (see

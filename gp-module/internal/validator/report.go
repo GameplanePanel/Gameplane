@@ -36,6 +36,9 @@ const (
 	RuleLocaleInvalid           = "locale-invalid"
 	RuleLocaleIDInvalid         = "locale-id-invalid"
 	RuleLocaleNeedsReview       = "locale-needs-review"
+	// Spec 050: GameTemplate.spec.customVersion.
+	RuleCustomVersionInvalid       = "custom-version-invalid"
+	RuleCustomVersionLoaderUnknown = "custom-version-loader-unknown"
 )
 
 // ToolVersion is the gp-module release. cmd/gp-module surfaces it via

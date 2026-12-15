@@ -323,7 +323,7 @@
                   "x": 24,
                   "y": 24,
                   "width": 627,
-                  "height": 304,
+                  "height": 384,
                   "layout": {
                     "mode": "VERTICAL",
                     "gap": 12,
@@ -369,7 +369,7 @@
                       "x": 0,
                       "y": 76,
                       "width": 627,
-                      "height": 228,
+                      "height": 308,
                       "layout": {
                         "mode": "VERTICAL",
                         "gap": 12,
@@ -888,6 +888,93 @@
                                   "height": 14,
                                   "fills": [{"type": "SOLID", "color": "#9E98A6"}],
                                   "text": "Loader: vanilla",
+                                  "font": ["Geist", 400, 11],
+                                  "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "name": "VRow Custom",
+                          "type": "FRAME",
+                          "x": 0,
+                          "y": 240,
+                          "width": 627,
+                          "height": 68,
+                          "layout": {
+                            "mode": "HORIZONTAL",
+                            "gap": 12,
+                            "padding": [0, 0, 0, 0],
+                            "primary": "MIN",
+                            "counter": "MIN",
+                            "sizing": ["FIXED", "HUG"]
+                          },
+                          "layoutAlignSelf": "STRETCH",
+                          "children": [
+                            {
+                              "name": "VCard Custom",
+                              "type": "FRAME",
+                              "x": 0,
+                              "y": 0,
+                              "width": 627,
+                              "height": 68,
+                              "fills": [{"type": "SOLID", "color": "#000000", "opacity": 0}],
+                              "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+                              "strokeWeight": 1,
+                              "effects": [{"type": "DROP_SHADOW", "radius": 4, "visible": true}],
+                              "cornerRadius": 24,
+                              "layout": {
+                                "mode": "VERTICAL",
+                                "gap": 4,
+                                "padding": [16, 16, 16, 16],
+                                "primary": "MIN",
+                                "counter": "MIN",
+                                "sizing": ["HUG", "FIXED"]
+                              },
+                              "layoutGrow": 1,
+                              "variables": {"cornerRadius": "radius/3xl", "strokes/0/color": "border/border"},
+                              "children": [
+                                {
+                                  "name": "TitleRow",
+                                  "type": "FRAME",
+                                  "x": 16,
+                                  "y": 16,
+                                  "width": 595,
+                                  "height": 18,
+                                  "layout": {
+                                    "mode": "HORIZONTAL",
+                                    "gap": 0,
+                                    "padding": [0, 0, 0, 0],
+                                    "primary": "SPACE_BETWEEN",
+                                    "counter": "CENTER",
+                                    "sizing": ["FIXED", "HUG"]
+                                  },
+                                  "layoutAlignSelf": "STRETCH",
+                                  "children": [
+                                    {
+                                      "name": "Title",
+                                      "type": "TEXT",
+                                      "x": 0,
+                                      "y": 0,
+                                      "width": 102,
+                                      "height": 18,
+                                      "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                      "text": "Custom version",
+                                      "font": ["Geist", 500, 14],
+                                      "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "foreground/foreground"}
+                                    }
+                                  ]
+                                },
+                                {
+                                  "name": "LoaderLine",
+                                  "type": "TEXT",
+                                  "x": 16,
+                                  "y": 38,
+                                  "width": 154,
+                                  "height": 14,
+                                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                                  "text": "Type any version, pick a loader",
                                   "font": ["Geist", 400, 11],
                                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                                 }

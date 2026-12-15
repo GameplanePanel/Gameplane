@@ -171,6 +171,9 @@ export interface ModpackInstallBody {
   // Template version id the server should run after the install, set only
   // when the picked pack version needs a different server version.
   serverVersion?: string;
+  // Custom version the server should run after the install (spec 050),
+  // never together with serverVersion.
+  customVersion?: CustomVersionSelection;
 }
 
 export interface CurseForgeShare {
@@ -317,6 +320,39 @@ export interface GameVersion {
   // Clean upstream version token (e.g. "1.21.4") passed to a mod registry
   // to filter results; distinct from `id` (a Gameplane selector).
   gameVersion?: string;
+  // Set only on an entry resolved from the template's customVersion rule
+  // (spec 050); never part of a template catalog.
+  custom?: boolean;
+}
+
+// A template's rule for typed game versions (GameTemplate.spec.customVersion,
+// spec 050).
+export interface CustomVersionRule {
+  displayName?: string;
+  placeholder?: string;
+  pattern: string;
+  versionEnv: string;
+  loaders: CustomVersionLoader[];
+  images: CustomVersionImage[];
+  snapshotImages?: CustomVersionImage[];
+}
+
+export interface CustomVersionLoader {
+  loader: string;
+  displayName: string;
+  env?: EnvVar[];
+}
+
+export interface CustomVersionImage {
+  below?: string;
+  image: string;
+}
+
+// A typed game version and the loader to run it with
+// (GameServer.spec.customVersion, spec 050).
+export interface CustomVersionSelection {
+  version: string;
+  loader: string;
 }
 
 // A search hit from the mod-registry browse endpoint, normalized across
@@ -362,6 +398,10 @@ export interface RegistryVersion {
   // the server runs to host this pack version. Absent otherwise.
   serverVersion?: string;
   serverVersionName?: string;
+  // All-loaders browse only: the custom version the server runs to host this
+  // pack version when no catalog entry can (spec 050); then serverVersion is
+  // absent and serverVersionName labels the custom version.
+  customVersion?: CustomVersionSelection;
   files: RegistryFile[];
 }
 
@@ -378,6 +418,7 @@ export interface GameTemplate {
     image: string;
     command?: string[];
     versions?: GameVersion[];
+    customVersion?: CustomVersionRule;
     env?: EnvVar[];
     resources?: ResourceRequirements;
     // Ports the game listens on. wakeProtocol picks the wake sentinel's parser
@@ -675,6 +716,9 @@ export interface GameServer {
     // Selects a GameTemplate.spec.versions[].id (image + per-loader mod
     // volume). Omit to use the template's default version.
     version?: string;
+    // A typed game version run through the template's customVersion rule
+    // (spec 050); never set together with `version`.
+    customVersion?: CustomVersionSelection;
     config?: Record<string, string>;
     env?: EnvVar[];
     probes?: ProbeSet;

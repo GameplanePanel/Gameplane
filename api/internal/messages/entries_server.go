@@ -114,6 +114,42 @@ var serverEntries = []Entry{
 		Status:      http.StatusConflict,
 	},
 	{
+		ID:          "server.custom_version.both_set",
+		English:     "choose a catalog version or a custom version, not both",
+		Description: "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when the body sets both spec.version and spec.customVersion (spec 050).",
+		Status:      http.StatusBadRequest,
+	},
+	{
+		ID:          "server.custom_version.invalid",
+		English:     "{version} is not a version this game accepts",
+		Description: "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when spec.customVersion.version does not match the template's customVersion pattern (spec 050). {version} is the typed version.",
+		Status:      http.StatusBadRequest,
+	},
+	{
+		ID:          "server.custom_version.no_image",
+		English:     "no image of this game can run version {version}",
+		Description: "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when no image range of the template's customVersion rule covers the typed version, for example a weekly snapshot on a template without snapshot images (spec 050). {version} is the typed version.",
+		Status:      http.StatusBadRequest,
+	},
+	{
+		ID:          "server.custom_version.not_supported",
+		English:     "this game does not accept a custom version",
+		Description: "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when spec.customVersion is set but the server's template has no customVersion rule, or its rule is invalid (spec 050).",
+		Status:      http.StatusBadRequest,
+	},
+	{
+		ID:          "server.custom_version.unknown_loader",
+		English:     "loader {loader} is not offered for a custom version of this game",
+		Description: "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when spec.customVersion.loader is not one of the template's customVersion loaders (spec 050). {loader} is the requested loader.",
+		Status:      http.StatusBadRequest,
+	},
+	{
+		ID:          "server.modpack.server_version_both_set",
+		English:     "choose a catalog server version or a custom version, not both",
+		Description: "API error from the modpack API (registry.go:installModpack) when the install body sets both serverVersion and customVersion (spec 050).",
+		Status:      http.StatusBadRequest,
+	},
+	{
 		ID:          "server.modpack.not_found",
 		English:     "this server has no modpack",
 		Description: "API error from the modpack API (registry_modpack.go:removeModpack) when there is no modpack to remove.",
