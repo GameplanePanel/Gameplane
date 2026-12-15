@@ -40,7 +40,7 @@ func rulesFromTemplate(tmpl *unstructured.Unstructured) configRules {
 	if !valid {
 		return configRules{failClosed: true}
 	}
-	rules := configRules{password: map[string]bool{}, required: map[string]bool{}, ordinary: map[string]bool{}, secretEnv: map[string]bool{}}
+	rules := configRules{password: env.passwordFields, required: map[string]bool{}, ordinary: map[string]bool{}, secretEnv: env.passwordEnv}
 	for name, alias := range env.raw {
 		if alias.Credential() {
 			rules.secretEnv[name] = true
@@ -62,7 +62,7 @@ func rulesFromTemplate(tmpl *unstructured.Unstructured) configRules {
 		case "password":
 			delete(rules.ordinary, name)
 		}
-		if m["type"] != "password" && !env.config[name].Credential() {
+		if !rules.password[name] && !env.config[name].Credential() {
 			continue
 		}
 		delete(rules.ordinary, name)

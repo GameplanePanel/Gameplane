@@ -16,8 +16,9 @@ import (
 )
 
 type contentEnvironment struct {
-	raw    map[string]sa.ContentAlias
-	config map[string]sa.ContentConfigRule
+	raw                         map[string]sa.ContentAlias
+	config                      map[string]sa.ContentConfigRule
+	passwordEnv, passwordFields map[string]bool
 }
 
 func contentEnvironmentFor(tmpl *unstructured.Unstructured) (contentEnvironment, bool) {
@@ -30,7 +31,29 @@ func contentEnvironmentFor(tmpl *unstructured.Unstructured) (contentEnvironment,
 	}
 	env, ok := sa.ModEnvironmentAliases(spec)
 	fields, valid := sa.ModConfigurationAliases(spec)
-	return contentEnvironment{env, fields}, ok && valid
+	passwords, keys, typed := sa.PasswordAliases(spec)
+	rcon, aliases, console := sa.RCONAliases(spec)
+	if !ok || !valid || !typed || !console {
+		return contentEnvironment{}, false
+	}
+	if rcon != "" {
+		passwords[rcon] = true
+	}
+	maps.Copy(keys, aliases)
+	return contentEnvironment{raw: env, config: fields, passwordEnv: passwords, passwordFields: keys}, true
+}
+
+// Raw overrides bypass the write-only setting and the operator's Secret
+// handling. Preserve an unchanged list on existing servers, never on copies.
+func (e contentEnvironment) rawPassword(env []any) bool {
+	for _, raw := range env {
+		row, _ := raw.(map[string]any)
+		name, _ := row["name"].(string)
+		if e.passwordEnv[name] {
+			return true
+		}
+	}
+	return false
 }
 
 func (e contentEnvironment) configured(config map[string]any) sa.ContentAlias {
@@ -74,7 +97,7 @@ func prepareContentEnvironment(ctx context.Context, k *kube.Client, desired, sou
 	}
 	tmpl, err := k.EffectiveGameTemplate(ctx, desired)
 	next, ok := contentEnvironmentFor(tmpl)
-	if err != nil || !ok || next.configured(config) != 0 {
+	if err != nil || !ok || next.rawPassword(env) || next.configured(config) != 0 {
 		return false
 	}
 	if source == nil {
@@ -83,7 +106,7 @@ func prepareContentEnvironment(ctx context.Context, k *kube.Client, desired, sou
 	}
 	tmpl, err = k.EffectiveGameTemplate(ctx, source)
 	old, ok := contentEnvironmentFor(tmpl)
-	if err != nil || !ok || old.configured(config) != 0 || csi && (!maps.Equal(old.raw, next.raw) || !maps.Equal(old.config, next.config)) {
+	if err != nil || !ok || old.rawPassword(env) || old.configured(config) != 0 || csi && (!maps.Equal(old.raw, next.raw) || !maps.Equal(old.config, next.config)) {
 		return false
 	}
 	for key, kind := range old.raw {
@@ -114,7 +137,7 @@ func safeInitialEnvironment(tmpl, obj *unstructured.Unstructured) bool {
 	env, _, envErr := unstructured.NestedSlice(obj.Object, "spec", "env")
 	config, _, configErr := unstructured.NestedMap(obj.Object, "spec", "config")
 	raw, valid := e.rawEffects(env)
-	return ok && envErr == nil && configErr == nil && valid && raw == 0 && e.configured(config) == 0
+	return ok && envErr == nil && configErr == nil && valid && raw == 0 && !e.rawPassword(env) && e.configured(config) == 0
 }
 
 // A provider key is a panel credential even if an older config exposed it
@@ -199,7 +222,7 @@ func rawContentDiff(r *http.Request, b access.Binding, desired *unstructured.Uns
 	e, ok := contentEnvironmentFor(b.Server.ContentTemplate())
 	previous, valid := e.rawEffects(before)
 	next, current := e.rawEffects(after)
-	if !ok || !valid || !current || next != 0 {
+	if !ok || !valid || !current || next != 0 || e.rawPassword(before) || e.rawPassword(after) {
 		return false
 	}
 	if previous == 0 {

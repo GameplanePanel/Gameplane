@@ -5,7 +5,6 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +12,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"reflect"
 	"strings"
 	"time"
 
@@ -23,7 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	kubejson "k8s.io/apimachinery/pkg/util/json"
+	kubejson "sigs.k8s.io/json"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -124,6 +122,7 @@ func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 			httperr.Write(w, req, err)
 			return
 		}
+		tmpl = catalogTemplate(tmpl)
 		if scoped {
 			ctx, cl := req.Context(), b.Server.Target.Cluster
 			current, err := currentWorkloadActor(ctx, access.RuntimeFrom(ctx), k, cl, "*")
@@ -208,6 +207,14 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 		)
 		if cluster(gvr) {
 			list, err = k.Dynamic.Resource(gvr).List(req.Context(), metav1.ListOptions{})
+			if err == nil && list != nil {
+				if !currentTemplateReader(w, req, k) {
+					return
+				}
+				for i := range list.Items {
+					list.Items[i] = *catalogTemplate(&list.Items[i])
+				}
+			}
 		} else {
 			ns, ok := resolveNS(w, req)
 			if !ok {
@@ -258,6 +265,12 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 		)
 		if cluster(gvr) {
 			obj, err = k.Dynamic.Resource(gvr).Get(req.Context(), name, metav1.GetOptions{})
+			if err == nil && obj != nil {
+				if !currentTemplateReader(w, req, k) {
+					return
+				}
+				obj = catalogTemplate(obj)
+			}
 		} else {
 			ns, ok := resolveNS(w, req)
 			if !ok {
@@ -305,8 +318,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		if rejectRetiredAnnotations(w, obj) {
 			return
 		}
-		if cluster(gvr) && !allowTemplateWrite(req, obj, nil) {
-			httperr.WriteCode(w, req, http.StatusForbidden, errTemplateAdmin)
+		if cluster(gvr) && !admitTemplateChange(w, req, k, obj, nil) {
 			return
 		}
 		// A client-set ownerReference can make the Kubernetes garbage collector
@@ -349,6 +361,9 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		var created *unstructured.Unstructured
 		if cluster(gvr) {
 			created, err = k.Dynamic.Resource(gvr).Create(req.Context(), obj, metav1.CreateOptions{})
+			if err == nil && created != nil {
+				created = catalogTemplate(created)
+			}
 		} else {
 			ns, ok := resolveNS(w, req)
 			if !ok {
@@ -426,15 +441,6 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		obj.SetName(name)
 		if rejectRetiredAnnotations(w, obj) {
 			return
-		}
-		if gvr.Resource == "gametemplates" {
-			if blocked, err := managedTemplateBlocked(req, k, name); err != nil {
-				httperr.Write(w, req, err)
-				return
-			} else if blocked != "" {
-				httperr.WriteCode(w, req, http.StatusConflict, errors.New(blocked))
-				return
-			}
 		}
 		// For GameServers, preserve ownership annotations from the live object
 		// so clients can't mutate them via PUT, and validate sensitive spec fields.
@@ -514,8 +520,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			}
 			protectOwnership(obj, liveOther)
 			protectBackupRestoreAnnotations(gvr.Resource, obj, liveOther)
-			if cluster(gvr) && !allowTemplateWrite(req, obj, liveOther) {
-				httperr.WriteCode(w, req, http.StatusForbidden, errTemplateAdmin)
+			if cluster(gvr) && !admitTemplateChange(w, req, k, obj, liveOther) {
 				return
 			}
 			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, liveOther, content) {
@@ -526,6 +531,9 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		var updated *unstructured.Unstructured
 		if cluster(gvr) {
 			updated, err = k.Dynamic.Resource(gvr).Update(req.Context(), obj, metav1.UpdateOptions{})
+			if err == nil && updated != nil {
+				updated = catalogTemplate(updated)
+			}
 		} else {
 			ns, ok := resolveNS(w, req)
 			if !ok {
@@ -603,19 +611,18 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 			return
 		}
 		name := chi.URLParam(req, "name")
-		if gvr.Resource == "gametemplates" {
-			if blocked, err := managedTemplateBlocked(req, k, name); err != nil {
-				httperr.Write(w, req, err)
-				return
-			} else if blocked != "" {
-				httperr.WriteCode(w, req, http.StatusConflict, errors.New(blocked))
-				return
-			}
-		}
 		var err error
 		var ns string
 		if cluster(gvr) {
-			err = k.Dynamic.Resource(gvr).Delete(req.Context(), name, metav1.DeleteOptions{})
+			live, getErr := k.Dynamic.Resource(gvr).Get(req.Context(), name, metav1.GetOptions{})
+			if getErr != nil {
+				httperr.Write(w, req, getErr)
+				return
+			}
+			if !admitTemplateChange(w, req, k, nil, live) {
+				return
+			}
+			err = k.Dynamic.Resource(gvr).Delete(req.Context(), name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(live)})
 		} else {
 			var ok bool
 			ns, ok = resolveNS(w, req)
@@ -684,66 +691,6 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 
 var errTemplateAdmin = errors.New("creating a template or changing its workload configuration requires templates:admin on this cluster")
 
-// The route already requires read and create/edit authority. Only presentation
-// fields are safe to change without the separate workload authoring duty.
-// Comparing the remainder also protects new fields and omissions on PUT.
-func allowTemplateWrite(req *http.Request, desired, live *unstructured.Unstructured) bool {
-	u := auth.UserFromContext(req.Context())
-	if u.Can("templates:admin", true, scope.RequestedCluster(req), "") {
-		return true
-	}
-	if u == nil || live == nil || !reflect.DeepEqual(live.GetLabels(), desired.GetLabels()) ||
-		!reflect.DeepEqual(live.GetAnnotations(), desired.GetAnnotations()) {
-		return false
-	}
-	configuration := func(obj *unstructured.Unstructured) ([]byte, error) {
-		spec, ok, err := unstructured.NestedMap(obj.Object, "spec")
-		if err != nil || !ok {
-			return nil, errTemplateAdmin
-		}
-		for _, key := range []string{"displayName", "description", "accentColor", "categories", "icon"} {
-			delete(spec, key)
-		}
-		// The HTTP decoder and dynamic client use different Go number types.
-		return json.Marshal(spec)
-	}
-	before, err := configuration(live)
-	if err != nil {
-		return false
-	}
-	after, err := configuration(desired)
-	if err != nil || !bytes.Equal(before, after) {
-		return false
-	}
-	if desired.GetResourceVersion() == "" {
-		desired.SetResourceVersion(live.GetResourceVersion())
-	}
-	return desired.GetResourceVersion() == live.GetResourceVersion()
-}
-
-// managedTemplateBlocked returns a non-empty reason when the named
-// GameTemplate is managed by a Module (gameplane.local/managed-by=Module).
-// In that case, direct mutations via /templates are refused — the user
-// must go through /modules to install/upgrade/uninstall.
-func managedTemplateBlocked(req *http.Request, k *kube.Client, name string) (string, error) {
-	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return "", nil // create / new — guard doesn't apply
-		}
-		return "", err
-	}
-	if tmpl.GetLabels()["gameplane.local/managed-by"] == "Module" {
-		modName := tmpl.GetLabels()["gameplane.local/module-name"]
-		if modName == "" {
-			modName = name
-		}
-		return "GameTemplate \"" + name + "\" is managed by Module \"" + modName +
-			"\"; mutate via /modules instead", nil
-	}
-	return "", nil
-}
-
 func cluster(gvr schema.GroupVersionResource) bool {
 	return gvr.Resource == "gametemplates"
 }
@@ -797,8 +744,12 @@ func decode(r io.ReadCloser) (*unstructured.Unstructured, error) {
 	// generations and retention values as floats can lose identity or turn an
 	// unchanged field into an apparent change to the pruning policy.
 	var raw map[string]any
-	if err := kubejson.Unmarshal(data, &raw); err != nil {
+	problems, err := kubejson.UnmarshalStrict(data, &raw, kubejson.DisallowDuplicateFields)
+	if err != nil {
 		return nil, fmt.Errorf("decode resource: %w", err)
+	}
+	if len(problems) != 0 {
+		return nil, apierrors.NewBadRequest("a resource field was supplied more than once")
 	}
 	if raw == nil {
 		return nil, errors.New("a resource object is required")

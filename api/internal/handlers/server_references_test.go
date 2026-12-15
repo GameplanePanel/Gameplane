@@ -262,7 +262,7 @@ func TestGenericEnvironmentChecksActualSecretPurpose(t *testing.T) {
 }
 
 func TestTunnelCredentialsCannotRepurposeEnvironmentSecret(t *testing.T) {
-	for _, condition := range []string{"env", "gateway", "rcon"} {
+	for _, condition := range []string{"env", "gateway", "rcon", "granted"} {
 		t.Run(condition, func(t *testing.T) {
 			f := aliasFixture(t)
 			sec := ownedTunnelAuthSecret(f.src.GetNamespace(), "arena", string(f.src.GetUID()), map[string]string{"token": "retained"})
@@ -272,6 +272,8 @@ func TestTunnelCredentialsCannotRepurposeEnvironmentSecret(t *testing.T) {
 				_ = unstructured.SetNestedSlice(f.src.Object, []any{serverEnvFromSecret(sec.Name)}, "spec", "env")
 			case "gateway":
 				sec.Labels = map[string]string{clusterGatewayLabel: "true"}
+			case "granted":
+				sec.Annotations = map[string]string{"gameplane.local/rcon-server-server-uid": "password"}
 			case "rcon":
 				_ = unstructured.SetNestedField(f.tmpl.Object, sec.Name, "spec", "rcon", "passwordSecretRef", "name")
 				if _, err := f.k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), f.tmpl, metav1.UpdateOptions{}); err != nil {

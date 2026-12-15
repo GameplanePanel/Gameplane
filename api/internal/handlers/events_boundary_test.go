@@ -37,6 +37,8 @@ func TestEventStreamAuthorizationAtHandoff(t *testing.T) {
 			rt := &access.Runtime{Registry: reg, Store: store}
 			tmpl := fleetObject("GameTemplate", "", "catalog", "template-uid")
 			tmpl.SetResourceVersion("1")
+			tmpl.SetAnnotations(map[string]string{lastAppliedManifest: "private-manifest"})
+			tmpl.Object["spec"] = map[string]any{"configSchema": []any{map[string]any{"name": "API_PASSWORD", "type": "password", "default": "private-value"}}}
 			fw := watch.NewFakeWithChanSize(10, false)
 			fw.Add(tmpl)
 			if mode == "wrong frame" {
@@ -114,6 +116,9 @@ func TestEventStreamAuthorizationAtHandoff(t *testing.T) {
 				want = 0
 			}
 			body := w.Body.String()
+			if strings.Contains(body, "private-") || want > 0 && !strings.Contains(body, configRedactedMarker) {
+				t.Fatalf("watch failed to preserve redaction: %s", body)
+			}
 			if !opened || strings.Count(body, "data: ") != want || want > 0 && !strings.Contains(body, `"eventType":"ADDED"`) {
 				t.Fatalf("watch opened %t, want %d frames, got HTTP %d %s", opened, want, w.Code, body)
 			}

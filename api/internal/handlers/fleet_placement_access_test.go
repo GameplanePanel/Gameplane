@@ -39,8 +39,10 @@ func TestFleetPlacementShowsOnlyCurrentSelectedControls(t *testing.T) {
 				}
 			}
 			tmpl := fleetObject("GameTemplate", "", "game", "template-uid")
+			tmpl.SetAnnotations(map[string]string{lastAppliedManifest: "private-manifest"})
 			tmpl.Object["spec"] = map[string]any{"image": "raw-image", "configSchema": []any{
 				map[string]any{"name": "LAUNCH", "envName": "MODS", "contentControl": "spoofed", "type": "string"},
+				map[string]any{"name": "PASSWORD", "type": "password", "default": "private-value", "placeholder": "private-hint"},
 			}, "capabilities": map[string]any{"mods": map[string]any{"idList": map[string]any{"env": "MODS"}}}}
 			if _, err := k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), tmpl, metav1.UpdateOptions{}); err != nil {
 				t.Fatal(err)
@@ -72,6 +74,9 @@ func TestFleetPlacementShowsOnlyCurrentSelectedControls(t *testing.T) {
 				return
 			}
 			limited := mode == "limited"
+			if strings.Contains(rec.Body.String(), "private-") || !limited && !strings.Contains(rec.Body.String(), configRedactedMarker) {
+				t.Fatalf("placement failed to preserve redaction %s", rec.Body)
+			}
 			if len(out.Items) != 1 || !strings.Contains(rec.Body.String(), "templatesLimited") || out.Items[0].TemplatesLimited != limited ||
 				strings.Contains(rec.Body.String(), "spoofed") || strings.Contains(rec.Body.String(), "raw-image") == limited ||
 				strings.Contains(rec.Body.String(), `"contentControl":"mods"`) != limited {

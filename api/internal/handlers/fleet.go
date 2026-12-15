@@ -825,8 +825,7 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 			obj := list.Items[i]
 			if obj.GetNamespace() == "" && obj.GetName() != "" && obj.GetDeletionTimestamp() == nil && !seen[obj.GetName()] {
 				seen[obj.GetName()] = true
-				clearTemplateControls(&obj)
-				items = append(items, obj)
+				items = append(items, *catalogTemplate(&obj))
 			}
 		}
 		if len(list.Items) > fleetPageSize {

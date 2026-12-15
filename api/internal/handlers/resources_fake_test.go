@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -158,6 +159,22 @@ func TestResources_ManagedTemplateBlocked(t *testing.T) {
 	rr = do(t, r, "DELETE", "/templates/minecraft", nil)
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("delete managed: got %d", rr.Code)
+	}
+}
+
+func TestResourceDecoderRejectsAmbiguousCredentialInputs(t *testing.T) {
+	for _, body := range []string{
+		`{"spec":{"env":[],"env":[{"name":"CF_API_KEY","value":"secondary"}]}}`,
+		`{"metadata":{"name":"first","n\u0061me":"second"}}`,
+		`{"spec":{}}{"spec":{}}`,
+		`null`,
+	} {
+		if _, err := decode(io.NopCloser(strings.NewReader(body))); err == nil {
+			t.Fatalf("accepted ambiguous request %s", body)
+		}
+	}
+	if _, err := decode(io.NopCloser(strings.NewReader(`{"spec":{"config":{"key":"one","KEY":"two"}}}`))); err != nil {
+		t.Fatalf("conflated case-sensitive configuration keys: %v", err)
 	}
 }
 

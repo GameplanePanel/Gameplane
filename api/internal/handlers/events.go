@@ -203,6 +203,9 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 				u = u.DeepCopy()
 				newConfigRuleCache(k).redact(ctx, u)
 			}
+			if event.kind == "templates" {
+				u = catalogTemplate(u)
+			}
 			b, mErr := json.Marshal(map[string]any{"kind": event.kind, "eventType": event.typ, "object": u.Object})
 			if mErr != nil {
 				continue

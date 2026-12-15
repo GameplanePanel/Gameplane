@@ -51,23 +51,22 @@ func serverCredentialUses(ctx context.Context, k *kube.Client, owner, desired *u
 	if err != nil || tmpl == nil || tmpl.GetDeletionTimestamp() != nil {
 		return out, false
 	}
-	out.reserved[strAt(tmpl, "spec", "rcon", "passwordSecretRef", "name")] = true
-	registry, _, err := unstructured.NestedMap(tmpl.Object, "spec", "capabilities", "mods", "registry")
-	if err != nil {
+	inputs, valid := templateCredentialInputs(tmpl)
+	if !valid {
 		return out, false
 	}
-	providers, _, err := unstructured.NestedSlice(registry, "providers")
-	if err != nil {
-		return out, false
-	}
-	for _, raw := range append(providers, registry) {
-		p, ok := raw.(map[string]any)
-		name, _, err := unstructured.NestedString(p, "credentialsSecretRef", "name")
-		if !ok || err != nil {
-			return out, false
-		}
+	for _, name := range inputs.links {
 		out.reserved[name] = true
 	}
+	for name := range inputs.envRefs {
+		out.environment[name] = true
+	}
+	// Older provider contracts could include one explicit registry-wide link.
+	name, _, err := unstructured.NestedString(tmpl.Object, "spec", "capabilities", "mods", "registry", "credentialsSecretRef", "name")
+	if err != nil {
+		return out, false
+	}
+	out.reserved[name] = true
 	return out, true
 }
 

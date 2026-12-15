@@ -6,6 +6,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -63,7 +64,7 @@ func validateServerReferences(ctx context.Context, k *kube.Client, ns string, de
 				uses = &found
 			}
 			typ, _, typeErr := unstructured.NestedString(obj.Object, "type")
-			if !uses.unchanged && (typeErr != nil || serviceCredential(name, typ, obj.GetLabels()) || !uses.available(owner.GetName(), name, tunnel)) {
+			if !uses.unchanged && (typeErr != nil || sa.HasRCONGrant(obj.GetAnnotations()) || serviceCredential(name, typ, obj.GetLabels()) || !uses.available(owner.GetName(), name, tunnel)) {
 				return false
 			}
 		}

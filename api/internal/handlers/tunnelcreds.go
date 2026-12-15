@@ -580,7 +580,7 @@ func mayRemoveTunnelCredential(ctx context.Context) bool {
 }
 
 func isServerOwnedSecretObject(sec *corev1.Secret, serverName string, gsUID types.UID) bool {
-	return sec != nil && !serviceCredential(sec.Name, string(sec.Type), sec.Labels) && soleServerOwner(sec, serverName, gsUID)
+	return sec != nil && !sa.HasRCONGrant(sec.Annotations) && !serviceCredential(sec.Name, string(sec.Type), sec.Labels) && soleServerOwner(sec, serverName, gsUID)
 }
 
 func tunnelActionCurrent(ctx context.Context, k *kube.Client, gs *unstructured.Unstructured, remove bool) bool {
