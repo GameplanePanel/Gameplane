@@ -99,7 +99,9 @@ func (h clustersHandler) replaceKubeconfig(w http.ResponseWriter, req *http.Requ
 	// Loading uses the same bounded and validated transport as startup.
 	// It rechecks the live UID/version before publication; the poll/watch can
 	// retry if a concurrent health update or removal defeats this refresh.
-	_ = kube.RefreshRegisteredCluster(cleanupCtx, h.k, h.reg, h.namespace, name, registration.GetUID())
+	refreshCtx, stopRefresh := context.WithTimeout(context.WithoutCancel(req.Context()), 5*time.Second)
+	defer stopRefresh()
+	_ = kube.RefreshRegisteredCluster(refreshCtx, h.k, h.reg, h.namespace, name, registration.GetUID())
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -156,15 +158,29 @@ func ownedKubeconfigSecretName(cluster, name string) bool {
 }
 
 func (h clustersHandler) cleanupKubeconfigCredential(ctx context.Context, cluster string, secret *corev1.Secret) bool {
-	if secret == nil || !ownedKubeconfigSecretName(cluster, secret.Name) || secret.Labels[kube.ClusterKubeconfigLabel] != "true" || (secret.Name != clusterKubeconfigSecretName(cluster) && secret.Labels[ManagedByLabel] != managedByValue) {
+	if secret == nil || !apiKubeconfigCredential(secret, h.namespace, cluster, secret.Name) {
 		return false
 	}
-	if !h.credentialDetached(ctx, cluster, secret.Name, "kubeconfigSecret", "name") {
+	// Reserve part of the bounded cleanup budget for a fresh attempt after
+	// a stalled read. Both attempts must prove the same Secret is detached.
+	first, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if h.removeDetachedKubeconfig(first, cluster, secret) {
+		return true
+	}
+	return errors.Is(first.Err(), context.DeadlineExceeded) && ctx.Err() == nil && h.removeDetachedKubeconfig(ctx, cluster, secret)
+}
+
+func (h clustersHandler) removeDetachedKubeconfig(ctx context.Context, cluster string, secret *corev1.Secret) bool {
+	current, err := clusterKubeconfigSecret(ctx, h.k, h.namespace, cluster, secret.Name)
+	if err != nil || current.UID != secret.UID || current.ResourceVersion != secret.ResourceVersion ||
+		!h.credentialDetached(ctx, cluster, secret.Name) {
 		return false
 	}
 	// UID/resourceVersion preconditions make stale cleanup harmless.
 	if err := h.k.Secrets(h.namespace).Delete(ctx, secret.Name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(secret)}); err != nil && !apierrors.IsNotFound(err) {
 		slog.Warn("kubeconfig credential cleanup failed", "cluster", cluster)
+		return false
 	}
 	return true
 }

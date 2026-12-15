@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -14,9 +15,11 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
+	ktesting "k8s.io/client-go/testing"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -59,7 +62,21 @@ func fakeKubeClientWithClusters(objs ...runtime.Object) *kube.Client {
 		kube.GVRCluster: "ClusterList",
 	}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scm, gvkr, objs...)
-	return &kube.Client{Dynamic: dyn, Typed: kubefake.NewClientset()}
+	client := kubefake.NewClientset()
+	// The fake tracker does not generate the identity used by conditional deletes.
+	sequence := 0
+	client.PrependReactor("create", "secrets", func(action ktesting.Action) (bool, runtime.Object, error) {
+		secret := action.(ktesting.CreateAction).GetObject().(*corev1.Secret)
+		sequence++
+		if secret.UID == "" {
+			secret.UID = types.UID("secret-" + strconv.Itoa(sequence))
+		}
+		if secret.ResourceVersion == "" {
+			secret.ResourceVersion = strconv.Itoa(sequence)
+		}
+		return false, nil, nil
+	})
+	return &kube.Client{Dynamic: dyn, Typed: client}
 }
 
 func newCluster(name string, spec, status map[string]any) *unstructured.Unstructured {

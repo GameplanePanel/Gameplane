@@ -74,7 +74,26 @@ func deleteClusterKubeconfigSecret(ctx context.Context, k *kube.Client, ns, clus
 	if err != nil {
 		return err
 	}
+	h := clustersHandler{k: k, namespace: ns}
+	if !h.credentialDetached(ctx, cluster, secretName) {
+		return apierrors.NewConflict(corev1.Resource("secrets"), secretName, errors.New("credential may still be in use"))
+	}
 	return k.Secrets(ns).Delete(ctx, secretName, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(secret)})
+}
+
+func identifiedCredential(secret *corev1.Secret, ns, name string) bool {
+	return secret != nil && secret.Namespace == ns && secret.Name == name && secret.UID != "" &&
+		secret.ResourceVersion != "" && secret.DeletionTimestamp == nil
+}
+
+func apiKubeconfigCredential(secret *corev1.Secret, ns, cluster, name string) bool {
+	if !identifiedCredential(secret, ns, name) || !ownedKubeconfigSecretName(cluster, name) || secret.Labels[kube.ClusterKubeconfigLabel] != "true" {
+		return false
+	}
+	// A legacy fixed name can predate managed-by. Never adopt an explicitly
+	// different manager, or an unlabeled immutable rotation.
+	manager, marked := secret.Labels[ManagedByLabel]
+	return manager == managedByValue || !marked && name == clusterKubeconfigSecretName(cluster)
 }
 
 func clusterKubeconfigSecret(ctx context.Context, k *kube.Client, ns, cluster, secretName string) (*corev1.Secret, error) {
@@ -89,13 +108,7 @@ func clusterKubeconfigSecret(ctx context.Context, k *kube.Client, ns, cluster, s
 		return nil, err
 	}
 
-	// Only delete if it carries the kubeconfig label.
-	if secret.Labels[kube.ClusterKubeconfigLabel] != "true" {
-		return nil, apierrors.NewNotFound(corev1.Resource("secrets"), secretName)
-	}
-	// Legacy API secrets preceded the managed-by label. Rotated names are new
-	// and must have explicit ownership before they qualify for cleanup.
-	if secretName != clusterKubeconfigSecretName(cluster) && secret.Labels[ManagedByLabel] != managedByValue {
+	if !apiKubeconfigCredential(secret, ns, cluster, secretName) {
 		return nil, apierrors.NewNotFound(corev1.Resource("secrets"), secretName)
 	}
 
@@ -124,19 +137,50 @@ func (h clustersHandler) registrationMatches(ctx context.Context, name string, o
 		h.managementCurrent(ctx) && rbac.RegistrationMatches(ctx, name, string(obj.GetUID()))
 }
 
-// An ambiguous write or a replacement registration may still refer to this
-// Secret. Preserve it unless we can demonstrate the pointer was detached.
-func (h clustersHandler) credentialDetached(ctx context.Context, cluster, name string, path ...string) bool {
-	current, err := h.k.Clusters().Get(ctx, cluster, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return true
-	}
-	if err != nil || current == nil || current.GetName() != cluster || current.GetNamespace() != "" {
-		slog.Warn("cannot verify credential reference during cleanup", "cluster", cluster)
+// A replacement or another registration can reference a fixed-name Secret
+// through either field. Unreadable or incomplete evidence preserves it.
+func (h clustersHandler) credentialDetached(ctx context.Context, cluster, name string) bool {
+	store := h.k.Clusters()
+	if store == nil || !h.managementCurrent(ctx) {
 		return false
 	}
-	ref, _, err := unstructured.NestedString(current.Object, append([]string{"spec"}, path...)...)
-	return err == nil && ref != name
+	detached := func(obj *unstructured.Unstructured) bool {
+		if obj == nil || obj.GetName() == "" || obj.GetNamespace() != "" {
+			return false
+		}
+		kc, _, err := unstructured.NestedString(obj.Object, "spec", "kubeconfigSecret", "name")
+		if err != nil || kc == name {
+			return false
+		}
+		gateway, _, err := unstructured.NestedString(obj.Object, "spec", "agentGateway", "tlsSecretRef", "name")
+		return err == nil && gateway != name
+	}
+	opts := metav1.ListOptions{Limit: 200}
+	seen := map[string]bool{}
+	for {
+		page, err := store.List(ctx, opts)
+		if err != nil || page == nil {
+			slog.Warn("cannot verify registration credential references", "cluster", cluster)
+			return false
+		}
+		for i := range page.Items {
+			if !detached(&page.Items[i]) {
+				return false
+			}
+		}
+		opts.Continue = page.GetContinue()
+		if opts.Continue == "" {
+			break
+		}
+		if seen[opts.Continue] {
+			return false
+		}
+		seen[opts.Continue] = true
+	}
+	// The original name can be reused during enumeration.
+	current, err := store.Get(ctx, cluster, metav1.GetOptions{})
+	return h.managementCurrent(ctx) && (apierrors.IsNotFound(err) ||
+		err == nil && detached(current) && current.GetName() == cluster)
 }
 
 // clusterRegistryView is the public projection of a remote cluster. Never includes kubeconfig data.

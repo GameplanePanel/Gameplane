@@ -260,17 +260,32 @@ func TestHistoricalTypedSettingsKeepFieldAndCredentialRestrictions(t *testing.T)
 }
 
 func TestEnvWithoutConfigMasksUnknownOrMalformedAliases(t *testing.T) {
-	for _, broken := range []bool{false, true} {
-		f := aliasFixture(t)
-		setEnvVars(f.src, []envKV{{Name: "CF_API_KEY", Value: "sensitive-env"}})
-		unstructured.RemoveNestedField(f.src.Object, "spec", "config")
-		if broken {
-			_ = unstructured.SetNestedField(f.src.Object, "missing", "spec", "templateRef", "name")
-		}
-		newConfigRuleCache(f.k).redact(t.Context(), f.src)
-		env, _, _ := unstructured.NestedSlice(f.src.Object, "spec", "env")
-		if len(env) != 1 || env[0].(map[string]any)["value"] != configRedactedMarker {
-			t.Fatalf("broken=%v, env %v", broken, env)
-		}
+	for _, scenario := range []string{"known", "missing", "malformed"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := aliasFixture(t)
+			setEnvVars(f.src, []envKV{{Name: "CF_API_KEY", Value: "sensitive-env"}, {Name: "VISIBLE", Value: "ordinary"}})
+			unstructured.RemoveNestedField(f.src.Object, "spec", "config")
+			want := configRedactedMarker
+			switch scenario {
+			case "known":
+				want = "ordinary"
+			case "missing":
+				if err := unstructured.SetNestedField(f.src.Object, "missing", "spec", "templateRef", "name"); err != nil {
+					t.Fatal(err)
+				}
+			case "malformed":
+				if err := unstructured.SetNestedField(f.tmpl.Object, "invalid", "spec", "configSchema"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), f.tmpl, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			newConfigRuleCache(f.k).redact(t.Context(), f.src)
+			env, _, err := unstructured.NestedSlice(f.src.Object, "spec", "env")
+			if err != nil || len(env) != 2 || env[0].(map[string]any)["value"] != configRedactedMarker || env[1].(map[string]any)["value"] != want {
+				t.Fatalf("env %v, err %v", env, err)
+			}
+		})
 	}
 }

@@ -150,8 +150,8 @@ func (h clustersHandler) cleanupGatewayCredential(ctx context.Context, cluster, 
 			return
 		}
 	}
-	check := func(*corev1.Secret) error {
-		if !h.credentialDetached(ctx, cluster, secretName, "agentGateway", "tlsSecretRef", "name") {
+	check := func(secret *corev1.Secret) error {
+		if !identifiedCredential(secret, h.namespace, secretName) || !h.credentialDetached(ctx, cluster, secretName) {
 			return apierrors.NewNotFound(corev1.Resource("secrets"), secretName)
 		}
 		return nil
