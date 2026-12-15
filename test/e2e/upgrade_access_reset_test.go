@@ -77,7 +77,7 @@ func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, apiImage, ad
 	if out, err := envInstance.Kubectl(ctx, "cp", local, ns+"/"+name+":/work/api"); err != nil {
 		t.Fatalf("copy candidate CLI: %v %s", err, out)
 	}
-	run := func(input string, cmd ...string) []byte {
+	execute := func(input string, cmd ...string) ([]byte, string, error) {
 		t.Helper()
 		args := []string{"--context", envInstance.Context, "exec", "-i", "-n", ns, name, "--"}
 		c := exec.CommandContext(ctx, "kubectl", append(args, cmd...)...)
@@ -85,8 +85,13 @@ func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, apiImage, ad
 		var diagnostic bytes.Buffer
 		c.Stderr = &diagnostic
 		out, err := c.Output()
+		return out, diagnostic.String(), err
+	}
+	run := func(input string, cmd ...string) []byte {
+		t.Helper()
+		out, diagnostic, err := execute(input, cmd...)
 		if err != nil {
-			t.Fatalf("maintenance %s: %v %s", cmd[0], err, diagnostic.String())
+			t.Fatalf("maintenance %s: %v %s", cmd[0], err, diagnostic)
 		}
 		return out
 	}
@@ -96,9 +101,12 @@ with sqlite3.connect("file:/data/gameplane.db?mode=ro", uri=True) as src, sqlite
     src.backup(dst)
     assert dst.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 with open("/work/recovery.db","rb") as backup: print(hashlib.file_digest(backup,"sha256").hexdigest())`)))
+	command := func(op string, extra ...string) []string {
+		return append([]string{"/work/api", "access-reset", op, "--local-admin", admin, "--db-dsn=file:/data/gameplane.db", "--namespace=" + ns}, extra...)
+	}
 	cli := func(op string, extra ...string) []byte {
 		t.Helper()
-		return run(password+"\n", append([]string{"/work/api", "access-reset", op, "--local-admin", admin, "--db-dsn=file:/data/gameplane.db", "--namespace=" + ns}, extra...)...)
+		return run(password+"\n", command(op, extra...)...)
 	}
 	var report struct {
 		Digest, AuditHash string
@@ -147,7 +155,27 @@ with sqlite3.connect("file:/work/recovery.db?mode=ro",uri=True) as db:
 	if err := json.Unmarshal(raw, &checkpoint); err != nil || checkpoint.Version != 2 || len(checkpoint.Policy) != 64 {
 		t.Fatalf("read activated policy checkpoint: %v", err)
 	}
-	run(string(raw), "python3", "-c", `import sys,pathlib; pathlib.Path("/work/checkpoint.json").write_bytes(sys.stdin.buffer.read())`)
+	// Compare the CLI result to the retained fence and the committed row,
+	// independently of the code shared by checkpoint and verify-recovery.
+	run(string(raw), "python3", "-c", `import json,pathlib,sqlite3,sys
+checkpoint=json.load(sys.stdin)
+assert set(checkpoint) == {"version","boundary","policy","auditId","auditHash"}
+fence=json.loads(pathlib.Path("/work/fence.json").read_text())
+assert json.loads(checkpoint["boundary"]) == fence
+assert len(bytes.fromhex(checkpoint["policy"])) == 32
+with sqlite3.connect("file:/data/gameplane.db?mode=ro",uri=True) as db:
+    row=db.execute("SELECT id,hash,method,path,status FROM audit_events ORDER BY id DESC LIMIT 1").fetchone()
+    assert row == (checkpoint["auditId"],checkpoint["auditHash"],"ACTIVATE","/access/reset",200)
+    assert row[0] > fence["auditId"] and len(bytes.fromhex(row[1])) == 32
+    assert db.execute("SELECT COUNT(*) FROM audit_events WHERE method='ACTIVATE' AND id>?",(fence["auditId"],)).fetchone() == (1,)
+pathlib.Path("/work/checkpoint.json").write_text(json.dumps(checkpoint))
+del checkpoint["version"]
+pathlib.Path("/work/legacy.json").write_text(json.dumps(checkpoint))`)
+	out, diagnostic, err := execute(password+"\n", command("verify-recovery", "--checkpoint-file=/work/legacy.json")...)
+	if err == nil || len(out) != 0 || !strings.Contains(diagnostic, "unsupported recovery checkpoint version") ||
+		!strings.Contains(diagnostic, "trusted live installation") {
+		t.Fatal("recovery must refuse an unversioned checkpoint with a refresh instruction")
+	}
 	if verified := cli("verify-recovery", "--checkpoint-file=/work/checkpoint.json"); !bytes.Equal(verified, raw) {
 		t.Fatal("the independently saved checkpoint does not match the post-activation database and workload inventory")
 	}
