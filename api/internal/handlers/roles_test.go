@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,7 +104,8 @@ func TestRoles_Catalog(t *testing.T) {
 		t.Fatalf("catalog want 200 got %d body=%s", status, body)
 	}
 	var out struct {
-		Groups []struct {
+		GrantableKeys []string `json:"grantableKeys"`
+		Groups        []struct {
 			Resource    string `json:"resource"`
 			Permissions []struct {
 				Key        string `json:"key"`
@@ -114,8 +116,75 @@ func TestRoles_Catalog(t *testing.T) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(out.Groups) == 0 {
-		t.Fatal("empty catalog")
+	if len(out.Groups) == 0 || len(out.GrantableKeys) != 126 || slices.Contains(out.GrantableKeys, "*") {
+		t.Fatalf("unexpected panel role options: %+v", out)
+	}
+	for _, group := range out.Groups {
+		for _, permission := range group.Permissions {
+			if !slices.Contains(out.GrantableKeys, permission.Key) {
+				t.Errorf("missing primary administrator grant %s", permission.Key)
+			}
+		}
+	}
+}
+
+func TestRolesCatalogChecksLivePanelAuthority(t *testing.T) {
+	store, reg := newTestStore(t), bindingTestRegistry()
+	seedRole(t, store, "panel-author", "roles:read", "roles:create", "servers:security", "config:auth:read",
+		"roles:manage", "bindings:assign", "bindings:revoke", "scopeRoles:create", "scopeRoles:edit", "scopeRoles:delete")
+	seedRole(t, store, "whole-local", "servers:read", "servers:security", "cluster:usage:read")
+	holder := seedUser(t, store, "panel-author", "panel-author", "")
+	pgBind(t, store, holder, "panel-author")
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid)
+		VALUES(?, 'whole-local', 'local','*','workload','local-generation')`, holder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO workload_permission_targets(role_name, permission, target_uid) VALUES
+		('panel-author','servers:security','runAsUser'),('whole-local','servers:security','fsGroup')`); err != nil {
+		t.Fatal(err)
+	}
+	h, sessions := bindingTestRouter(t, store, holder, reg)
+	u := loadedBindingUser(t, sessions, holder)
+	if !u.Can("servers:read", true, "local", "*") {
+		t.Fatal("fixture missing independent workload authority")
+	}
+	keys := func() []string {
+		t.Helper()
+		w := rawBindingRequest(t, h, "GET", "/roles/permissions", nil)
+		var res struct {
+			GrantableKeys []string `json:"grantableKeys"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &res) != nil || res.GrantableKeys == nil {
+			t.Fatalf("catalog: %d %s", w.Code, w.Body)
+		}
+		return res.GrantableKeys
+	}
+	got := keys()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"config:auth:read", "roles:create", "roles:read", "servers:security"}) {
+		t.Fatalf("incorrect grant ceiling %v", got)
+	}
+	w := rawBindingRequest(t, h, "GET", "/roles/permissions/options?key=servers:security", nil)
+	var options map[string][]fleetTargetOption
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &options) != nil || len(options["servers:security"]) != 1 || options["servers:security"][0].ID != "runAsUser" {
+		t.Fatalf("panel options included supplemental selectors: %d %s", w.Code, w.Body)
+	}
+	for _, tc := range []struct {
+		permission string
+		want       int
+	}{
+		{"servers:read", 403}, {"roles:manage", 403}, {"bindings:assign", 403}, {"config:auth:read", 201},
+	} {
+		w := rawBindingRequest(t, h, "POST", "/roles", map[string]any{"name": "created", "permissions": []string{tc.permission}})
+		if w.Code != tc.want {
+			t.Fatalf("%s: %d %s", tc.permission, w.Code, w.Body)
+		}
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "DELETE FROM role_permissions WHERE role_name='panel-author' AND permission IN ('roles:manage','roles:create')"); err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(); len(got) != 0 {
+		t.Fatalf("read-only role offered grants: %v", got)
 	}
 }
 

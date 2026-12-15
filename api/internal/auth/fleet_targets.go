@@ -12,6 +12,16 @@ import (
 // SelectedFleetTargets returns only choices contributed by a live assignment
 // covering the verified workload identity. Call under the caller's snapshot.
 func SelectedFleetTargets(ctx context.Context, q db.Reader, userID int64, target scope.WorkloadIdentity, key string) (map[string]bool, error) {
+	return selectedTargets(ctx, q, userID, target, key, true)
+}
+
+// SelectedPrimaryTargets excludes supplemental assignments. A choice held
+// on one workload cannot be delegated as part of a panel role.
+func SelectedPrimaryTargets(ctx context.Context, q db.Reader, userID int64, target scope.WorkloadIdentity, key string) (map[string]bool, error) {
+	return selectedTargets(ctx, q, userID, target, key, false)
+}
+
+func selectedTargets(ctx context.Context, q db.Reader, userID int64, target scope.WorkloadIdentity, key string, includeWorkloads bool) (map[string]bool, error) {
 	out := map[string]bool{}
 	if !target.Verified() {
 		return out, nil
@@ -52,6 +62,9 @@ func SelectedFleetTargets(ctx context.Context, q db.Reader, userID int64, target
 		if found {
 			add(selected)
 		}
+	}
+	if !includeWorkloads {
+		return out, nil
 	}
 	grants, err := ReadWorkloadGrants(ctx, q, userID)
 	if err != nil {

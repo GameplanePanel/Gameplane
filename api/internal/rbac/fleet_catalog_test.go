@@ -49,8 +49,8 @@ captures:server:stop captures:server:download captures:server:delete`},
 			if got := p.Scope.AllowsWorkloadBinding(true); got != (list.scope == FleetNamespace) || got != Namespaced(key) {
 				t.Errorf("%s: exact-namespace eligibility = %t, Namespaced = %t", key, got, Namespaced(key))
 			}
-			if list.baseline && !ValidPermission(key) {
-				t.Errorf("existing primary assignments must still accept %s", key)
+			if !ValidPermission(key) {
+				t.Errorf("panel role save rejects contract key %s", key)
 			}
 		}
 	}
@@ -60,6 +60,25 @@ captures:server:stop captures:server:download captures:server:delete`},
 	}
 	if _, ok := LookupFleetPermission("*"); ok || !ValidPermission("themes:manage") {
 		t.Error("protected wildcard or existing theme-source behavior changed")
+	}
+	for _, groups := range [][]PermGroup{Catalog, EditorCatalog} {
+		counts := map[string]int{}
+		for _, group := range groups {
+			for _, option := range group.Permissions {
+				counts[option.Key]++
+				if !seen[option.Key] && option.Key != "themes:manage" || option.Namespaced != Namespaced(option.Key) {
+					t.Errorf("unexpected key or incorrect scope: %+v", option)
+				}
+			}
+		}
+		for key := range seen {
+			if counts[key] != 1 {
+				t.Errorf("expected one editor option for %s, got %d", key, counts[key])
+			}
+		}
+		if counts["themes:manage"] != 1 || counts["*"] != 0 {
+			t.Error("editor changed the theme duty or exposed wildcard grants")
+		}
 	}
 	var previous string
 	for _, p := range catalog {

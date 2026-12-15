@@ -26,10 +26,27 @@ type panelOptions struct {
 // Resolve live choices before opening the SQL writer. Generations in these
 // options identify exact targets; delete/recreate cannot revive an old choice.
 func (h *roleHandler) optionsFor(ctx context.Context, keys []string) (panelOptions, error) {
-	u := auth.UserFromContext(ctx)
 	out := panelOptions{Options: map[string][]fleetTargetOption{}}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	caller := auth.UserFromContext(ctx)
+	if caller == nil {
+		return out, errScopeDenied
+	}
+	perms, err := auth.LoadPrimaryPerms(ctx, h.db.DB, caller.ID)
+	if err != nil {
+		return out, err
+	}
+	u := &auth.User{ID: caller.ID, Perms: perms}
+	if !panelCan(u, "roles:read") || !panelCan(u, "roles:manage", "roles:create", "roles:edit") {
+		return out, errScopeDenied
+	}
 	var local []string
-	for _, key := range keys {
+	for _, key := range dedupSorted(keys) {
+		if !panelKeyGrantable(u, key) {
+			continue
+		}
 		if panelWorkloadChoice(key) {
 			local = append(local, key)
 		}
@@ -51,7 +68,7 @@ func (h *roleHandler) optionsFor(ctx context.Context, keys []string) (panelOptio
 			return out, err
 		}
 
-		options, err := (&userHandler{db: h.db, clusters: h.clusters}).fleetTargetOptions(ctx, id, local)
+		options, err := (&userHandler{db: h.db, clusters: h.clusters}).targetOptions(ctx, u, id, local, auth.SelectedPrimaryTargets)
 		if err != nil {
 			return out, err
 		}

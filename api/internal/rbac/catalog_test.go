@@ -72,6 +72,9 @@ func TestEditorCatalogBroadGrants(t *testing.T) {
 		"cluster:manage":  "sftp:tokens:issue",
 		"modules:manage":  "moduleSources:create",
 		"servers:write":   "servers:create",
+		"config:read":     "config:auth:read",
+		"config:manage":   "security:rootOverrides:enable",
+		"cluster:read":    "cluster:usage:read",
 	}
 	for _, group := range EditorCatalog {
 		for _, p := range group.Permissions {

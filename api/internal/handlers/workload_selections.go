@@ -64,14 +64,22 @@ type fleetTargetOption struct {
 }
 
 func (h *userHandler) fleetTargetOptions(ctx context.Context, id scope.WorkloadIdentity, keys []string) (map[string][]fleetTargetOption, error) {
+	return h.targetOptions(ctx, auth.UserFromContext(ctx), id, keys, auth.SelectedFleetTargets)
+}
+
+type targetSelectionReader func(context.Context, db.Reader, int64, scope.WorkloadIdentity, string) (map[string]bool, error)
+
+func (h *userHandler) targetOptions(ctx context.Context, u *auth.User, id scope.WorkloadIdentity, keys []string, read targetSelectionReader) (map[string][]fleetTargetOption, error) {
 	out := map[string][]fleetTargetOption{}
-	u := auth.UserFromContext(ctx)
+	if u == nil || !id.Verified() {
+		return nil, errScopeDenied
+	}
 	reg, _ := h.clusters.(*kube.Registry)
 	for _, key := range keys {
 		if key != "templates:use" && key != "destinations:use" && key != "servers:security" {
 			continue
 		}
-		allowed, err := auth.SelectedFleetTargets(ctx, h.db.DB, u.ID, id, key)
+		allowed, err := read(ctx, h.db.DB, u.ID, id, key)
 		if err != nil {
 			return nil, err
 		}
@@ -89,7 +97,7 @@ func (h *userHandler) fleetTargetOptions(ctx context.Context, id scope.WorkloadI
 			continue
 		}
 		k, ok := reg.Get(id.Cluster)
-		if !ok {
+		if !ok || k == nil || k.Typed == nil || key == "templates:use" && k.Dynamic == nil {
 			return nil, errScopeChanged
 		}
 		if key == "templates:use" {
@@ -97,8 +105,11 @@ func (h *userHandler) fleetTargetOptions(ctx context.Context, id scope.WorkloadI
 			if err != nil {
 				return nil, err
 			}
+			if list == nil {
+				return nil, errScopeChanged
+			}
 			for _, v := range list.Items {
-				if grant(string(v.GetUID())) && v.GetDeletionTimestamp() == nil {
+				if grant(string(v.GetUID())) && v.GetName() != "" && v.GetNamespace() == "" && v.GetDeletionTimestamp() == nil {
 					name, _, _ := unstructured.NestedString(v.Object, "spec", "displayName")
 					if name == "" {
 						name = v.GetName()
@@ -117,8 +128,11 @@ func (h *userHandler) fleetTargetOptions(ctx context.Context, id scope.WorkloadI
 			if err != nil {
 				return nil, err
 			}
+			if list == nil {
+				return nil, errScopeChanged
+			}
 			for _, v := range list.Items {
-				if grant(string(v.UID)) && v.DeletionTimestamp == nil {
+				if grant(string(v.UID)) && v.Name != "" && v.Namespace == ns && v.Labels[destinationLabel] == "true" && v.DeletionTimestamp == nil {
 					out[key] = append(out[key], fleetTargetOption{ID: string(v.UID), Name: v.Name, Namespace: ns})
 				}
 			}
@@ -229,8 +243,11 @@ func checkProvisionTemplate(req *http.Request, k *kube.Client, ns string, obj *u
 	if name == "" {
 		return errors.New("a template is required")
 	}
+	if k == nil || k.Dynamic == nil {
+		return errScopeDenied
+	}
 	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil || tmpl.GetDeletionTimestamp() != nil {
+	if err != nil || tmpl == nil || tmpl.GetName() != name || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil {
 		return errScopeDenied
 	}
 	if u.Can("templates:read", true, cl, "") {

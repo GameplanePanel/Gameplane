@@ -62,9 +62,8 @@ type PermGroup struct {
 	Permissions []Permission `json:"permissions"`
 }
 
-// Catalog lists permissions accepted by the live role editor. Spec 039 also
-// registers fleet operations whose handlers are still being introduced. Add
-// those keys here only together with their enforcement and projections.
+// Catalog lists permissions accepted by the live role editor, including all
+// Spec 039 fleet permissions and the independent theme-source duty.
 // The RBAC rule table (rbac.go) and the seeded built-in roles
 // (migrations/sqlite/003_roles.sql and its postgres/ twin) must only reference keys that appear here;
 // the cross-checks in the tests enforce that.
@@ -133,6 +132,13 @@ var Catalog = []PermGroup{
 		{Key: "cluster:joinNode", Label: "Issue a local node join command"},
 		{Key: "cluster:issueKubeconfig", Label: "Issue a local read kubeconfig"},
 		{Key: "cluster:replaceKubeconfig", Label: "Replace a selected registration credential"},
+		{Key: "cluster:health:read", Label: "View cluster status and version"},
+		{Key: "cluster:nodes:read", Label: "View cluster nodes"},
+		{Key: "cluster:storage:read", Label: "View cluster storage"},
+		{Key: "cluster:usage:read", Label: "View aggregate capacity and usage"},
+		{Key: "security:rootOverrides:read", Label: "View the cluster root override policy"},
+		{Key: "security:rootOverrides:enable", Label: "Enable root overrides on the cluster"},
+		{Key: "security:rootOverrides:disable", Label: "Disable root overrides on the cluster"},
 		{Key: "cluster:read", Label: "View nodes, version, and storage", Namespaced: false},
 		{Key: "cluster:manage", Label: "Add nodes and mint kubeconfig", Namespaced: false},
 	}},
@@ -188,6 +194,22 @@ var Catalog = []PermGroup{
 		{Key: "audit:read", Label: "View the audit log", Namespaced: false},
 	}},
 	{Resource: "config", Label: "Global settings", Permissions: []Permission{
+		{Key: "config:general:read", Label: "View general settings"},
+		{Key: "config:general:manage", Label: "Change general settings"},
+		{Key: "config:notifications:read", Label: "View notification settings"},
+		{Key: "config:notifications:manage", Label: "Change notification settings"},
+		{Key: "config:notifications:test", Label: "Send a test notification"},
+		{Key: "config:notifications:replaceCredential", Label: "Replace a notification credential"},
+		{Key: "config:notifications:removeCredential", Label: "Remove a notification credential"},
+		{Key: "config:telemetry:read", Label: "View telemetry settings"},
+		{Key: "config:telemetry:manage", Label: "Change telemetry settings"},
+		{Key: "config:i18n:read", Label: "View language settings"},
+		{Key: "config:i18n:manage", Label: "Change language settings"},
+		{Key: "config:modRegistries:read", Label: "View mod registry settings"},
+		{Key: "config:modRegistries:manage", Label: "Change mod registry settings"},
+		{Key: "config:modRegistries:replaceCredential", Label: "Replace a mod registry credential"},
+		{Key: "config:modRegistries:removeCredential", Label: "Remove a mod registry credential"},
+		{Key: "config:auth:read", Label: "View redacted sign-in settings"},
 		{Key: "config:read", Label: "View global settings", Namespaced: false},
 		{Key: "config:manage", Label: "Change global settings", Namespaced: false},
 	}},

@@ -69,8 +69,43 @@ type roleDTO struct {
 	Selections   panelChoiceSet `json:"selections,omitempty"`
 }
 
-func (h *roleHandler) catalog(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{"groups": rbac.EditorCatalog})
+func (h *roleHandler) catalog(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	caller := auth.UserFromContext(ctx)
+	if caller == nil {
+		accountDenied(w, req)
+		return
+	}
+	perms, err := auth.LoadPrimaryPerms(ctx, h.db.DB, caller.ID)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	actor := &auth.User{ID: caller.ID, Perms: perms}
+	if !panelCan(actor, "roles:read") {
+		accountDenied(w, req)
+		return
+	}
+	keys := []string{}
+	_, token := auth.MCPTokenFromContext(ctx)
+	_, sftp := auth.SFTPCallerFromContext(ctx)
+	if !token && !sftp && panelCan(actor, "roles:create", "roles:edit", "roles:manage") {
+		for _, group := range rbac.EditorCatalog {
+			for _, option := range group.Permissions {
+				if panelKeyGrantable(actor, option.Key) {
+					keys = append(keys, option.Key)
+				}
+			}
+		}
+	}
+	writeJSON(w, map[string]any{"groups": rbac.EditorCatalog, "grantableKeys": keys})
+}
+
+// panelKeyGrantable uses primary assignment permissions only. Selectors are
+// checked separately against the actual targets requested for this key.
+func panelKeyGrantable(actor *auth.User, key string) bool {
+	return rbac.ValidPermission(key) && (actor.IsPrimaryAdmin() ||
+		!isPrivilegedPermission(key) && !delegatesWorkloadAccess(key) && panelCan(actor, key))
 }
 
 func (h *roleHandler) list(w http.ResponseWriter, req *http.Request) {
@@ -195,7 +230,7 @@ func roleWriter(w http.ResponseWriter, req *http.Request, tx *sql.Tx, duty, name
 		}
 	}
 	for _, key := range next {
-		if isPrivilegedPermission(key) || delegatesWorkloadAccess(key) || !panelCan(actor, key) {
+		if !panelKeyGrantable(actor, key) {
 			return nil, accountDenied(w, req)
 		}
 	}
