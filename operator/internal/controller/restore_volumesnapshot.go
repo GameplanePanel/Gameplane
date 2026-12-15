@@ -83,6 +83,9 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		if pinned := rs.Annotations[restoreTargetAnnotation]; pinned != "" && pinned != restoreIdentityJSON(newGS.Name, newGS.UID) {
 			return r.fail(ctx, rs, fmt.Sprintf("CSI restore target %s (UID %s) replaced recorded server %s", newKey, newGS.UID, pinned))
 		}
+		if err := r.checkSnapshotPlan(ctx, rs, &newGS); err != nil {
+			return r.failOrRequeue(ctx, rs, err)
+		}
 		if _, err := r.observeSnapshotClaim(ctx, rs, &newGS); err != nil {
 			return r.failOrRequeue(ctx, rs, err)
 		}
@@ -149,6 +152,9 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		},
 	}
 	orig.Spec.DeepCopyInto(&created.Spec)
+	if err := prepareSnapshotCopy(rs, created); err != nil {
+		return r.failOrRequeue(ctx, rs, err)
+	}
 	created.Spec.Suspend = false
 	if created.Spec.Storage == nil {
 		created.Spec.Storage = &gameplanev1alpha1.GameStorageSpec{}
@@ -168,8 +174,8 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		}
 	}
 
-	// Refuse before creating anything if the original server does not own
-	// every referenced Secret/ConfigMap. The copy names depend only on the
+	// Only a separately authorized destination can be shared. All other
+	// references require ownership. The copy names depend only on the
 	// restored server's name, so the references are rewritten in the spec
 	// before Create; the copies themselves are made after Create because
 	// they need the restored server's UID.
@@ -208,7 +214,7 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 		rs.Annotations = make(map[string]string)
 	}
 	rs.Annotations["restore.gameplane.local/copy-plan"] = string(copiesJSON)
-	if err := r.Patch(ctx, rs, client.MergeFrom(rsBeforePatch)); err != nil {
+	if err := r.Patch(ctx, rs, client.MergeFromWithOptions(rsBeforePatch, client.MergeFromWithOptimisticLock{})); err != nil {
 		return r.failOrRequeue(ctx, rs, fmt.Errorf("update restore copy plan: %w", err))
 	}
 	// Deletion immediately after Create must still discover and clean the
@@ -251,30 +257,24 @@ func (r *RestoreReconciler) reconcileVolumeSnapshotRestore(
 func (r *RestoreReconciler) ensureRestoredRefsFromSpec(
 	ctx context.Context, restored *gameplanev1alpha1.GameServer,
 ) error {
-	for _, ref := range extractSpecRefs(&restored.Spec) {
-		switch ref.kind {
-		case secretRefKind:
-			sec := &corev1.Secret{}
-			if err := r.apiReader().Get(ctx, types.NamespacedName{Name: ref.name, Namespace: restored.Namespace}, sec); err != nil {
-				if apierrors.IsNotFound(err) {
-					return fmt.Errorf("referenced Secret %q not found: %w", ref.name, errRefNotOwned)
-				}
-				return fmt.Errorf("check referenced Secret %q: %w", ref.name, err)
+	return r.validateRestoredRefs(ctx, restored, false)
+}
+
+func (r *RestoreReconciler) validateRestoredRefs(ctx context.Context, restored *gameplanev1alpha1.GameServer, retryMissing bool) error {
+	refs, err := r.snapshotCopyRefs(ctx, restored, restored.Spec)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		owned, err := r.ownershipOfRef(ctx, restored, ref.kind, ref.name, restored.Namespace)
+		if err != nil {
+			if !retryMissing && apierrors.IsNotFound(err) {
+				return fmt.Errorf("referenced %s %q not found: %w", ref.kind, ref.name, errRefNotOwned)
 			}
-			if !isServerOwnedSecret(sec, restored) {
-				return fmt.Errorf("referenced Secret %q not owned by restored server: %w", ref.name, errRefNotOwned)
-			}
-		case configMapRefKind:
-			cm := &corev1.ConfigMap{}
-			if err := r.apiReader().Get(ctx, types.NamespacedName{Name: ref.name, Namespace: restored.Namespace}, cm); err != nil {
-				if apierrors.IsNotFound(err) {
-					return fmt.Errorf("referenced ConfigMap %q not found: %w", ref.name, errRefNotOwned)
-				}
-				return fmt.Errorf("check referenced ConfigMap %q: %w", ref.name, err)
-			}
-			if !isServerOwnedConfigMap(cm, restored) {
-				return fmt.Errorf("referenced ConfigMap %q not owned by restored server: %w", ref.name, errRefNotOwned)
-			}
+			return fmt.Errorf("check referenced %s %q: %w", ref.kind, ref.name, err)
+		}
+		if !owned {
+			return fmt.Errorf("referenced %s %q not owned by restored server: %w", ref.kind, ref.name, errRefNotOwned)
 		}
 	}
 	return nil
@@ -336,55 +336,19 @@ func (r *RestoreReconciler) awaitRestoredServer(
 		// and is owned; a changed or no-longer-matching source is treated as transient.
 		var plannedCopies []refCopy
 		if planJSON := rs.Annotations["restore.gameplane.local/copy-plan"]; planJSON != "" {
-			if err := json.Unmarshal([]byte(planJSON), &plannedCopies); err == nil {
-				refsErr = r.ensureOwnedRefCopies(ctx, orig, gs, plannedCopies)
+			if err := json.Unmarshal([]byte(planJSON), &plannedCopies); err != nil {
+				return r.fail(ctx, rs, "invalid snapshot reference copy plan")
 			}
+			refsErr = r.ensureOwnedRefCopies(ctx, orig, gs, plannedCopies)
 		} else {
 			// Fallback if plan was not persisted: use restored server's own spec
 			refsErr = r.ensureRestoredRefsFromSpec(ctx, gs)
 		}
-		if refsErr != nil && errors.Is(refsErr, errRefNotOwned) {
-			return r.fail(ctx, rs, refsErr.Error())
-		}
 	} else if apierrors.IsNotFound(err) {
-		// Original server was deleted (legitimate): verify that every Secret/ConfigMap
-		// referenced by the RESTORED server's spec exists and is owned by the restored server.
-		// Read-only check: do not create copies, just validate references exist and are owned.
-		// Stop at the first bad reference so a later transient error cannot
-		// overwrite an errRefNotOwned result.
-	refsLoop:
-		for _, ref := range extractSpecRefs(&gs.Spec) {
-			switch ref.kind {
-			case secretRefKind:
-				sec := &corev1.Secret{}
-				if err := r.apiReader().Get(ctx, types.NamespacedName{Name: ref.name, Namespace: gs.Namespace}, sec); err != nil {
-					if apierrors.IsNotFound(err) {
-						refsErr = fmt.Errorf("referenced Secret %q not found (transient): %w", ref.name, err)
-					} else {
-						refsErr = fmt.Errorf("check referenced Secret %q: %w", ref.name, err)
-					}
-					break refsLoop
-				}
-				if !isServerOwnedSecret(sec, gs) {
-					refsErr = fmt.Errorf("referenced Secret %q not owned by restored server: %w", ref.name, errRefNotOwned)
-					break refsLoop
-				}
-			case configMapRefKind:
-				cm := &corev1.ConfigMap{}
-				if err := r.apiReader().Get(ctx, types.NamespacedName{Name: ref.name, Namespace: gs.Namespace}, cm); err != nil {
-					if apierrors.IsNotFound(err) {
-						refsErr = fmt.Errorf("referenced ConfigMap %q not found (transient): %w", ref.name, err)
-					} else {
-						refsErr = fmt.Errorf("check referenced ConfigMap %q: %w", ref.name, err)
-					}
-					break refsLoop
-				}
-				if !isServerOwnedConfigMap(cm, gs) {
-					refsErr = fmt.Errorf("referenced ConfigMap %q not owned by restored server: %w", ref.name, errRefNotOwned)
-					break refsLoop
-				}
-			}
-		}
+		// The source can be deleted after the copies were made. Only
+		// validate references used by the target. A missing copy can
+		// appear while the target is starting.
+		refsErr = r.validateRestoredRefs(ctx, gs, true)
 	} else {
 		// Any other Get error is transient: set refsErr but do not return early.
 		refsErr = fmt.Errorf("get original GameServer %s: %w", src.Spec.ServerRef.Name, err)
@@ -402,36 +366,7 @@ func (r *RestoreReconciler) awaitRestoredServer(
 		// Read through the uncached APIReader: ensureOwnedRefCopies may have
 		// just recreated a copy the informer cache has not seen yet, and a
 		// cached NotFound here would fail the Restore permanently.
-		var finalRefsErr error
-		for _, ref := range extractSpecRefs(&gs.Spec) {
-			switch ref.kind {
-			case secretRefKind:
-				sec := &corev1.Secret{}
-				if err := r.apiReader().Get(ctx, types.NamespacedName{Name: ref.name, Namespace: gs.Namespace}, sec); err != nil {
-					if apierrors.IsNotFound(err) {
-						finalRefsErr = fmt.Errorf("referenced Secret %q not found: %w", ref.name, errRefNotOwned)
-					} else {
-						finalRefsErr = fmt.Errorf("check referenced Secret %q: %w", ref.name, err)
-					}
-				} else if !isServerOwnedSecret(sec, gs) {
-					finalRefsErr = fmt.Errorf("referenced Secret %q not owned by restored server: %w", ref.name, errRefNotOwned)
-				}
-			case configMapRefKind:
-				cm := &corev1.ConfigMap{}
-				if err := r.apiReader().Get(ctx, types.NamespacedName{Name: ref.name, Namespace: gs.Namespace}, cm); err != nil {
-					if apierrors.IsNotFound(err) {
-						finalRefsErr = fmt.Errorf("referenced ConfigMap %q not found: %w", ref.name, errRefNotOwned)
-					} else {
-						finalRefsErr = fmt.Errorf("check referenced ConfigMap %q: %w", ref.name, err)
-					}
-				} else if !isServerOwnedConfigMap(cm, gs) {
-					finalRefsErr = fmt.Errorf("referenced ConfigMap %q not owned by restored server: %w", ref.name, errRefNotOwned)
-				}
-			}
-			if finalRefsErr != nil {
-				break
-			}
-		}
+		finalRefsErr := r.ensureRestoredRefsFromSpec(ctx, gs)
 		if finalRefsErr != nil && errors.Is(finalRefsErr, errRefNotOwned) {
 			return r.fail(ctx, rs, finalRefsErr.Error())
 		}
@@ -506,117 +441,27 @@ type refCopy struct {
 func (r *RestoreReconciler) planOwnedRefCopies(
 	ctx context.Context, orig, restored *gameplanev1alpha1.GameServer,
 ) ([]refCopy, error) {
+	refs, err := r.snapshotCopyRefs(ctx, restored, orig.Spec)
+	if err != nil {
+		return nil, err
+	}
 	var copies []refCopy
-	seen := make(map[string]bool)
-
-	// Traverse spec.env for value references (Secret/ConfigMap in ValueFrom)
-	for _, env := range orig.Spec.Env {
-		if env.ValueFrom == nil {
-			continue
+	seen := make(map[refItem]bool)
+	for _, ref := range refs {
+		owned, err := r.ownershipOfRef(ctx, orig, ref.kind, ref.name, orig.Namespace)
+		if err != nil {
+			return nil, fmt.Errorf("check ownership of %s %q: %w", ref.kind, ref.name, err)
 		}
-
-		// Check for SecretKeyRef
-		if env.ValueFrom.SecretKeyRef != nil {
-			refName := env.ValueFrom.SecretKeyRef.Name
-			key := secretRefKind + "/" + refName
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-
-			// Validate ownership
-			owned, err := r.ownershipOfRef(ctx, orig, secretRefKind, refName, orig.Namespace)
-			if err != nil {
-				return nil, fmt.Errorf("check ownership of Secret %q: %w", refName, err)
-			}
-			if !owned {
-				return nil, fmt.Errorf("original server does not own Secret %q: %w", refName, errRefNotOwned)
-			}
-
-			// Plan the copy with a new name
-			copyName := restoredRefName(restored.Name, refName)
-			copies = append(copies, refCopy{
-				Kind:     secretRefKind,
-				OrigName: refName,
-				CopyName: copyName,
-			})
+		if !owned {
+			return nil, fmt.Errorf("original server does not own %s %q: %w", ref.kind, ref.name, errRefNotOwned)
 		}
-
-		// Check for ConfigMapKeyRef
-		if env.ValueFrom.ConfigMapKeyRef != nil {
-			refName := env.ValueFrom.ConfigMapKeyRef.Name
-			key := configMapRefKind + "/" + refName
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-
-			// Validate ownership
-			owned, err := r.ownershipOfRef(ctx, orig, configMapRefKind, refName, orig.Namespace)
-			if err != nil {
-				return nil, fmt.Errorf("check ownership of ConfigMap %q: %w", refName, err)
-			}
-			if !owned {
-				return nil, fmt.Errorf("original server does not own ConfigMap %q: %w", refName, errRefNotOwned)
-			}
-
-			// Plan the copy with a new name
-			copyName := restoredRefName(restored.Name, refName)
-			copies = append(copies, refCopy{
-				Kind:     configMapRefKind,
-				OrigName: refName,
-				CopyName: copyName,
-			})
+		dst := refItem{kind: ref.kind, name: restoredRefName(restored.Name, ref.name)}
+		if seen[dst] || aliasesDestination(restored, dst) {
+			return nil, fmt.Errorf("ambiguous snapshot copy name %q: %w", dst.name, errRefNotOwned)
 		}
+		seen[dst] = true
+		copies = append(copies, refCopy{Kind: ref.kind, OrigName: ref.name, CopyName: dst.name})
 	}
-
-	// Traverse spec.networking.tunnel.credentialsSecretRef
-	if orig.Spec.Networking.Tunnel != nil &&
-		orig.Spec.Networking.Tunnel.CredentialsSecretRef != nil {
-		ref := orig.Spec.Networking.Tunnel.CredentialsSecretRef
-		key := "Secret/" + ref.Name
-		if !seen[key] {
-			owned, err := r.ownershipOfRef(ctx, orig, secretRefKind, ref.Name, orig.Namespace)
-			if err != nil {
-				return nil, fmt.Errorf("check ownership of Secret %q: %w", ref.Name, err)
-			}
-			if !owned {
-				return nil, fmt.Errorf("original server does not own Secret %q: %w", ref.Name, errRefNotOwned)
-			}
-
-			copyName := restoredRefName(restored.Name, ref.Name)
-			copies = append(copies, refCopy{
-				Kind:     secretRefKind,
-				OrigName: ref.Name,
-				CopyName: copyName,
-			})
-			seen[key] = true
-		}
-	}
-
-	// Traverse spec.backupPolicy.repoRef
-	if orig.Spec.BackupPolicy != nil && orig.Spec.BackupPolicy.RepoRef.Name != "" {
-		ref := &orig.Spec.BackupPolicy.RepoRef
-		key := "Secret/" + ref.Name
-		if !seen[key] {
-			owned, err := r.ownershipOfRef(ctx, orig, secretRefKind, ref.Name, orig.Namespace)
-			if err != nil {
-				return nil, fmt.Errorf("check ownership of Secret %q: %w", ref.Name, err)
-			}
-			if !owned {
-				return nil, fmt.Errorf("original server does not own Secret %q: %w", ref.Name, errRefNotOwned)
-			}
-
-			copyName := restoredRefName(restored.Name, ref.Name)
-			copies = append(copies, refCopy{
-				Kind:     secretRefKind,
-				OrigName: ref.Name,
-				CopyName: copyName,
-			})
-			seen[key] = true
-		}
-	}
-
 	return copies, nil
 }
 
@@ -628,13 +473,16 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 	ctx context.Context, orig, restored *gameplanev1alpha1.GameServer, copies []refCopy,
 ) error {
 	for _, cp := range copies {
+		if cp.OrigName == "" || cp.CopyName == "" || aliasesDestination(restored, refItem{kind: cp.Kind, name: cp.OrigName}) || aliasesDestination(restored, refItem{kind: cp.Kind, name: cp.CopyName}) {
+			return fmt.Errorf("invalid snapshot reference copy: %w", errRefNotOwned)
+		}
 		switch cp.Kind {
 		case secretRefKind:
 			dst := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{Name: cp.CopyName, Namespace: restored.Namespace},
 			}
 			_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dst, func() error {
-				if !dst.CreationTimestamp.IsZero() {
+				if dst.UID != "" || dst.ResourceVersion != "" || !dst.CreationTimestamp.IsZero() {
 					// Object exists. Verify the live API-server object is controlled by the restored server.
 					// Re-fetch through the uncached APIReader: dst above was
 					// populated by CreateOrUpdate's own cache-backed Get, so
@@ -647,7 +495,7 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 						return fmt.Errorf("re-verify live Secret %q: %w", cp.CopyName, err)
 					}
 					// Compare UIDs: the live object must be the same one the cache saw, and it must be controlled.
-					if live.UID != dst.UID || !metav1.IsControlledBy(live, restored) {
+					if live.UID != dst.UID || live.DeletionTimestamp != nil || !metav1.IsControlledBy(live, restored) {
 						return fmt.Errorf("secret %q is not controlled by the restored server or was replaced: %w", cp.CopyName, errRefNotOwned)
 					}
 					// Owned copy exists and verified live, skip update.
@@ -659,13 +507,13 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 				// original's Secret cannot stall or fail a restore whose copy
 				// is already made.
 				src := &corev1.Secret{}
-				if err := r.Get(ctx, types.NamespacedName{Name: cp.OrigName, Namespace: orig.Namespace}, src); err != nil {
+				if err := r.apiReader().Get(ctx, types.NamespacedName{Name: cp.OrigName, Namespace: orig.Namespace}, src); err != nil {
 					return fmt.Errorf("read source Secret %q: %w", cp.OrigName, err)
 				}
 				// Re-verify ownership at copy time: planning may have run a
 				// pass ago, and the named Secret could have been replaced with
 				// an unowned object at the same name since.
-				if !isServerOwnedSecret(src, orig) {
+				if src.DeletionTimestamp != nil || !isServerOwnedSecret(src, orig) {
 					return fmt.Errorf("source Secret %q is not owned by original server %q: %w", cp.OrigName, orig.Name, errRefNotOwned)
 				}
 				dst.Type = src.Type
@@ -681,7 +529,7 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 				ObjectMeta: metav1.ObjectMeta{Name: cp.CopyName, Namespace: restored.Namespace},
 			}
 			_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dst, func() error {
-				if !dst.CreationTimestamp.IsZero() {
+				if dst.UID != "" || dst.ResourceVersion != "" || !dst.CreationTimestamp.IsZero() {
 					// Object exists. Verify the live API-server object is controlled by the restored server.
 					// Re-fetch through the uncached APIReader: dst above was
 					// populated by CreateOrUpdate's own cache-backed Get, so
@@ -694,7 +542,7 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 						return fmt.Errorf("re-verify live ConfigMap %q: %w", cp.CopyName, err)
 					}
 					// Compare UIDs: the live object must be the same one the cache saw, and it must be controlled.
-					if live.UID != dst.UID || !metav1.IsControlledBy(live, restored) {
+					if live.UID != dst.UID || live.DeletionTimestamp != nil || !metav1.IsControlledBy(live, restored) {
 						return fmt.Errorf("configmap %q is not controlled by the restored server or was replaced: %w", cp.CopyName, errRefNotOwned)
 					}
 					// Owned copy exists and verified live, skip update.
@@ -702,13 +550,13 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 				}
 				// New copy only: read the source now (see the Secret case).
 				src := &corev1.ConfigMap{}
-				if err := r.Get(ctx, types.NamespacedName{Name: cp.OrigName, Namespace: orig.Namespace}, src); err != nil {
+				if err := r.apiReader().Get(ctx, types.NamespacedName{Name: cp.OrigName, Namespace: orig.Namespace}, src); err != nil {
 					return fmt.Errorf("read source ConfigMap %q: %w", cp.OrigName, err)
 				}
 				// Re-verify ownership at copy time: planning may have run a
 				// pass ago, and the named ConfigMap could have been replaced
 				// with an unowned object at the same name since.
-				if !isServerOwnedConfigMap(src, orig) {
+				if src.DeletionTimestamp != nil || !isServerOwnedConfigMap(src, orig) {
 					return fmt.Errorf("source ConfigMap %q is not owned by original server %q: %w", cp.OrigName, orig.Name, errRefNotOwned)
 				}
 				dst.Data = src.Data
@@ -718,45 +566,26 @@ func (r *RestoreReconciler) ensureOwnedRefCopies(
 			if err != nil {
 				return fmt.Errorf("ensure copy ConfigMap %q: %w", cp.CopyName, err)
 			}
+		default:
+			return fmt.Errorf("unknown snapshot reference kind: %w", errRefNotOwned)
 		}
 	}
 
 	return nil
 }
 
-// rewriteRefs points the spec's env Secret/ConfigMap references and the
-// tunnel credentials Secret at the planned copies.
+// Use the original name for each lookup. A copy can itself have the
+// same name as a different source reference.
 func rewriteRefs(spec *gameplanev1alpha1.GameServerSpec, copies []refCopy) {
-	for i := range spec.Env {
-		vf := spec.Env[i].ValueFrom
-		if vf == nil {
-			continue
-		}
-		for _, cp := range copies {
-			if cp.Kind == secretRefKind && vf.SecretKeyRef != nil && vf.SecretKeyRef.Name == cp.OrigName {
-				vf.SecretKeyRef.Name = cp.CopyName
-			}
-			if cp.Kind == configMapRefKind && vf.ConfigMapKeyRef != nil && vf.ConfigMapKeyRef.Name == cp.OrigName {
-				vf.ConfigMapKeyRef.Name = cp.CopyName
-			}
-		}
+	names := make(map[refItem]string, len(copies))
+	for _, cp := range copies {
+		names[refItem{kind: cp.Kind, name: cp.OrigName}] = cp.CopyName
 	}
-	if spec.Networking.Tunnel != nil && spec.Networking.Tunnel.CredentialsSecretRef != nil {
-		ref := spec.Networking.Tunnel.CredentialsSecretRef
-		for _, cp := range copies {
-			if cp.Kind == secretRefKind && ref.Name == cp.OrigName {
-				ref.Name = cp.CopyName
-			}
+	visitSpecRefs(spec, func(kind string, name *string) {
+		if dst, ok := names[refItem{kind: kind, name: *name}]; ok {
+			*name = dst
 		}
-	}
-	if spec.BackupPolicy != nil && spec.BackupPolicy.RepoRef.Name != "" {
-		ref := &spec.BackupPolicy.RepoRef
-		for _, cp := range copies {
-			if cp.Kind == secretRefKind && ref.Name == cp.OrigName {
-				ref.Name = cp.CopyName
-			}
-		}
-	}
+	})
 }
 
 // failOrRequeue marks the Restore Failed for an ownership refusal, which no
@@ -776,27 +605,24 @@ func (r *RestoreReconciler) failOrRequeue(
 	return ctrl.Result{}, err
 }
 
-// ownershipOfRef checks whether the GameServer owns the named Secret or
-// ConfigMap. A NotFound is returned as an error rather than treated as "not
-// owned": the object may simply not have reached the informer cache yet, and
-// collapsing that into "not owned" would make callers mark the Restore
-// permanently Failed on a transient cache miss instead of requeuing.
+// Look up the current owner directly. Callers distinguish a missing
+// source that can still appear from a reference owned by another server.
 func (r *RestoreReconciler) ownershipOfRef(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, kind, name, namespace string,
 ) (bool, error) {
 	switch kind {
 	case secretRefKind:
 		sec := &corev1.Secret{}
-		if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, sec); err != nil {
+		if err := r.apiReader().Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, sec); err != nil {
 			return false, err
 		}
-		return isServerOwnedSecret(sec, gs), nil
+		return sec.DeletionTimestamp == nil && isServerOwnedSecret(sec, gs), nil
 	case configMapRefKind:
 		cm := &corev1.ConfigMap{}
-		if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, cm); err != nil {
+		if err := r.apiReader().Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, cm); err != nil {
 			return false, err
 		}
-		return isServerOwnedConfigMap(cm, gs), nil
+		return cm.DeletionTimestamp == nil && isServerOwnedConfigMap(cm, gs), nil
 	default:
 		return false, fmt.Errorf("unsupported reference kind %q", kind)
 	}
@@ -842,65 +668,34 @@ type refItem struct {
 // deduplicating by kind and name. Used by ref-walking logic to enumerate refs.
 func extractSpecRefs(spec *gameplanev1alpha1.GameServerSpec) []refItem {
 	var refs []refItem
-	seen := make(map[string]bool)
+	seen := make(map[refItem]bool)
+	visitSpecRefs(spec, func(kind string, name *string) {
+		ref := refItem{kind: kind, name: *name}
+		if !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
+	})
+	return refs
+}
 
-	// Traverse spec.env for value references (Secret/ConfigMap in ValueFrom)
-	for _, env := range spec.Env {
-		if env.ValueFrom == nil {
+func visitSpecRefs(spec *gameplanev1alpha1.GameServerSpec, visit func(string, *string)) {
+	for i := range spec.Env {
+		vf := spec.Env[i].ValueFrom
+		if vf == nil {
 			continue
 		}
-
-		// Check for SecretKeyRef
-		if env.ValueFrom.SecretKeyRef != nil {
-			key := secretRefKind + "/" + env.ValueFrom.SecretKeyRef.Name
-			if !seen[key] {
-				seen[key] = true
-				refs = append(refs, refItem{
-					kind: secretRefKind,
-					name: env.ValueFrom.SecretKeyRef.Name,
-				})
-			}
+		if vf.SecretKeyRef != nil {
+			visit(secretRefKind, &vf.SecretKeyRef.Name)
 		}
-
-		// Check for ConfigMapKeyRef
-		if env.ValueFrom.ConfigMapKeyRef != nil {
-			key := configMapRefKind + "/" + env.ValueFrom.ConfigMapKeyRef.Name
-			if !seen[key] {
-				seen[key] = true
-				refs = append(refs, refItem{
-					kind: configMapRefKind,
-					name: env.ValueFrom.ConfigMapKeyRef.Name,
-				})
-			}
+		if vf.ConfigMapKeyRef != nil {
+			visit(configMapRefKind, &vf.ConfigMapKeyRef.Name)
 		}
 	}
-
-	// Traverse spec.networking.tunnel.credentialsSecretRef
-	if spec.Networking.Tunnel != nil &&
-		spec.Networking.Tunnel.CredentialsSecretRef != nil {
-		ref := spec.Networking.Tunnel.CredentialsSecretRef
-		key := "Secret/" + ref.Name
-		if !seen[key] {
-			seen[key] = true
-			refs = append(refs, refItem{
-				kind: secretRefKind,
-				name: ref.Name,
-			})
-		}
+	if tunnel := spec.Networking.Tunnel; tunnel != nil && tunnel.CredentialsSecretRef != nil {
+		visit(secretRefKind, &tunnel.CredentialsSecretRef.Name)
 	}
-
-	// Traverse spec.backupPolicy.repoRef
-	if spec.BackupPolicy != nil && spec.BackupPolicy.RepoRef.Name != "" {
-		ref := &spec.BackupPolicy.RepoRef
-		key := "Secret/" + ref.Name
-		if !seen[key] {
-			seen[key] = true
-			refs = append(refs, refItem{
-				kind: secretRefKind,
-				name: ref.Name,
-			})
-		}
+	if p := spec.BackupPolicy; p != nil && p.RepoRef.Name != "" {
+		visit(secretRefKind, &p.RepoRef.Name)
 	}
-
-	return refs
 }
