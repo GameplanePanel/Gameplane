@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -19,6 +22,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
@@ -26,6 +30,7 @@ import (
 // store is one ConfigMap in the cluster's operator control-plane namespace.
 // The API reads it and updates it by name; it never creates it (Helm does).
 const (
+	rootPolicyHeader          = "X-Gameplane-Policy-Version"
 	securitySettingsConfigMap = "gameplane-security-settings"
 	securitySettingsKey       = "allowRootOverrides"
 	// defaultRemoteControlPlaneNamespace is used for a remote cluster whose
@@ -36,6 +41,7 @@ const (
 // securitySettingsBody is the GET and PUT response (contracts/cluster-setting.md).
 type securitySettingsBody struct {
 	Cluster            string             `json:"cluster"`
+	PolicyVersion      string             `json:"policyVersion,omitempty"`
 	AllowRootOverrides bool               `json:"allowRootOverrides"`
 	Present            bool               `json:"present"`
 	CanEnable          bool               `json:"canEnable"`
@@ -48,8 +54,43 @@ type rootRestartImpact struct {
 	Partial        bool `json:"partial"`
 }
 
-func rootSettingsResponse(u *auth.User, cl string, v, present bool) securitySettingsBody {
-	return securitySettingsBody{Cluster: cl, AllowRootOverrides: v, Present: present, CanEnable: present && rbac.CanChangeRootPolicy(u, cl, true), CanDisable: present && rbac.CanChangeRootPolicy(u, cl, false)}
+// A value alone cannot identify a policy. Tie an open confirmation to
+// this registration, control-plane namespace and exact ConfigMap revision
+// without publishing any of their internal identifiers.
+func (t rootPolicyTarget) version(cm *corev1.ConfigMap) string {
+	if cm == nil {
+		return ""
+	}
+	key := fmt.Sprintf("%q", []string{t.id.Cluster, t.id.RegistrationUID, t.namespace, string(cm.UID), cm.ResourceVersion, cm.Data[securitySettingsKey]})
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+}
+
+func (t rootPolicyTarget) response(u *auth.User, cm *corev1.ConfigMap) securitySettingsBody {
+	cl := t.id.Cluster
+	return securitySettingsBody{
+		Cluster: cl, PolicyVersion: t.version(cm), Present: cm != nil,
+		AllowRootOverrides: cm != nil && cm.Data[securitySettingsKey] == "true",
+		CanEnable:          cm != nil && rbac.CanChangeRootPolicy(u, cl, true),
+		CanDisable:         cm != nil && rbac.CanChangeRootPolicy(u, cl, false),
+	}
+}
+
+func rootPolicyPrecondition(w http.ResponseWriter, req *http.Request, version string) bool {
+	selected, ok := scope.OptionalVersion(req, rootPolicyHeader)
+	if !ok {
+		httperr.WriteMessage(w, req, messages.New(httperr.IDBadRequest, nil))
+		return false
+	}
+	if selected != "" && selected != version {
+		writePolicyChanged(w, req)
+		return false
+	}
+	return true
+}
+
+func writePolicyChanged(w http.ResponseWriter, req *http.Request) {
+	// 409 is reserved here for a missing Helm installation.
+	httperr.WriteCode(w, req, http.StatusPreconditionFailed, errors.New("cluster security settings changed"))
 }
 
 // securitySettingsHandler serves GET and PUT /security-settings?cluster=<id>.
@@ -84,6 +125,16 @@ func (h securitySettingsHandler) get(w http.ResponseWriter, req *http.Request) {
 	if preview := req.URL.Query()["preview"]; allowed && len(preview) == 1 && preview[0] == "disable" {
 		if rt := access.RuntimeFrom(ctx); rt != nil {
 			impact := rootImpact(ctx, rt, auth.UserFromContext(ctx).ID, target)
+			// Enumeration can take longer than a policy update.
+			current, err := target.configMap(ctx)
+			if err != nil {
+				httperr.WriteCode(w, req, http.StatusBadGateway, err)
+				return
+			}
+			if target.version(cm) != target.version(current) {
+				writePolicyChanged(w, req)
+				return
+			}
 			restart = &impact
 		}
 	}
@@ -92,7 +143,10 @@ func (h securitySettingsHandler) get(w http.ResponseWriter, req *http.Request) {
 		accountDenied(w, req)
 		return
 	}
-	resp := rootSettingsResponse(live, target.id.Cluster, allowed, cm != nil)
+	resp := target.response(live, cm)
+	if !rootPolicyPrecondition(w, req, resp.PolicyVersion) {
+		return
+	}
 	resp.RestartImpact = restart
 	writeJSON(w, resp)
 }
@@ -164,13 +218,16 @@ func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
 		accountDenied(w, req)
 		return
 	}
+	if !rootPolicyPrecondition(w, req, policy.version(cm)) {
+		return
+	}
 	if cm == nil {
 		httperr.WriteMessage(w, req, messages.New("server.cluster.security_settings_missing", nil))
 		return
 	}
 	current := cm.Data[securitySettingsKey] == "true"
 	if current == want {
-		writeJSON(w, rootSettingsResponse(live, cl, current, true))
+		writeJSON(w, policy.response(live, cm))
 		return
 	}
 
@@ -193,12 +250,23 @@ func (h securitySettingsHandler) put(w http.ResponseWriter, req *http.Request) {
 		updated.Data = map[string]string{}
 	}
 	updated.Data[securitySettingsKey] = onOff(want)
-	if _, err := policy.client.Typed.CoreV1().ConfigMaps(policy.namespace).Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
+	saved, err := policy.client.Typed.CoreV1().ConfigMaps(policy.namespace).Update(ctx, updated, metav1.UpdateOptions{})
+	if err != nil {
+		if req.Header.Get(rootPolicyHeader) != "" && (apierrors.IsConflict(err) || apierrors.IsNotFound(err)) {
+			h.failedFlip(ctx, target, http.StatusPreconditionFailed)
+			writePolicyChanged(w, req)
+			return
+		}
 		h.failedFlip(ctx, target, http.StatusBadGateway)
 		httperr.WriteCode(w, req, http.StatusBadGateway, fmt.Errorf("update %s/%s: %w", policy.namespace, securitySettingsConfigMap, err))
 		return
 	}
-	writeJSON(w, rootSettingsResponse(live, cl, want, true))
+	live = policy.actor(ctx)
+	if live == nil {
+		accountDenied(w, req)
+		return
+	}
+	writeJSON(w, policy.response(live, saved))
 }
 
 // A failed save must be distinguishable from the synchronous intent row,

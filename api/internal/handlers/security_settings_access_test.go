@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
@@ -120,6 +122,96 @@ func TestRootPolicyChecksAtDispatch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRootPolicyConditionalVersions(t *testing.T) {
+	rt, actor, home, _ := inlineTestPlacement(t, "security:rootOverrides:read", "security:rootOverrides:enable", "security:rootOverrides:disable")
+	rt.Registry.SetControlPlaneNamespace(secSetNamespace)
+	cs := installRootSwitch(t, home, "false")
+	app := mountedRootSettings(rt)
+	ctx := auth.WithUser(t.Context(), actor)
+	call := func(method string, want int, versions ...string) securitySettingsBody {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, method, "/security-settings?preview=disable", strings.NewReader(`{"allowRootOverrides":true}`))
+		for _, v := range versions {
+			req.Header.Add("X-Gameplane-Policy-Version", v)
+		}
+		res := httptest.NewRecorder()
+		app.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("policy %s %q: %d %s", method, versions, res.Code, res.Body)
+		}
+		var body securitySettingsBody
+		if want == 200 {
+			if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || body.PolicyVersion == "" || strings.Contains(res.Body.String(), "settings-uid") {
+				t.Fatalf("expected opaque policy revision, got %v: %s", err, res.Body)
+			}
+		}
+		return body
+	}
+	initial := call("GET", 200)
+	for _, method := range []string{"GET", "PUT"} {
+		call(method, 400, "")
+		call(method, 400, initial.PolicyVersion, initial.PolicyVersion)
+		call(method, 400, "v,v")
+		call(method, 412, "another")
+	}
+	if secSetWrites(cs) {
+		t.Fatal("invalid selection dispatched a write")
+	}
+	saved := call("PUT", 200, initial.PolicyVersion)
+	if !saved.AllowRootOverrides || saved.PolicyVersion == initial.PolicyVersion {
+		t.Fatal("saved version did not advance")
+	}
+	preview := call("GET", 200, saved.PolicyVersion)
+	if preview.RestartImpact == nil || preview.PolicyVersion != saved.PolicyVersion {
+		t.Fatal("missing disable preview")
+	}
+	cs.ClearActions()
+	call("PUT", 412, initial.PolicyVersion) // stale even if the value is already true
+	call("GET", 412, initial.PolicyVersion)
+	if got := call("PUT", 200, saved.PolicyVersion); got.PolicyVersion != saved.PolicyVersion || secSetWrites(cs) {
+		t.Fatal("unchanged selection was rewritten")
+	}
+	ns := cs.CoreV1().Namespaces()
+	sys, err := ns.Get(ctx, metav1.NamespaceSystem, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys.UID = "new-home"
+	if _, err := ns.Update(ctx, sys, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cs.ClearActions()
+	call("PUT", 412, saved.PolicyVersion)
+	if secSetWrites(cs) {
+		t.Fatal("old version reached replacement")
+	}
+}
+
+func TestRootSwitchConflictAfterIntent(t *testing.T) {
+	rt, actor, home, _ := inlineTestPlacement(t, "security:rootOverrides:read", "security:rootOverrides:enable")
+	rt.Registry.SetControlPlaneNamespace(secSetNamespace)
+	cs := installRootSwitch(t, home, "false")
+	app := mountedRootSettings(rt)
+	start := doWithUser(t, app, http.MethodGet, "/security-settings", nil, actor)
+	var body securitySettingsBody
+	if json.Unmarshal(start.Body.Bytes(), &body) != nil || body.PolicyVersion == "" {
+		t.Fatalf("missing version: %s", start.Body)
+	}
+	cs.PrependReactor("update", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, securitySettingsConfigMap, errScopeChanged)
+	})
+	ctx := auth.WithUser(t.Context(), actor)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPut, "/security-settings", strings.NewReader(`{"allowRootOverrides":true}`))
+	req.Header.Set("X-Gameplane-Policy-Version", body.PolicyVersion)
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, req)
+	var failed int
+	err := rt.Store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_events WHERE reason='security_save_failed' AND status=412").Scan(&failed)
+	if err != nil || failed != 1 || rec.Code != http.StatusPreconditionFailed || secSetStoredValue(t, cs) != "false" {
+		t.Fatalf("conflicting save: %d, failed audit=%d err=%v", rec.Code, failed, err)
 	}
 }
 
