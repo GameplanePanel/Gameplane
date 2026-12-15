@@ -1,0 +1,296 @@
+# Code health: a duplicated-code gate and a file-size report, shared by every
+# GameplanePanel repository. Each repository calls it from a short
+# code-health.yaml, pinned by SHA (this repository runs it directly):
+#
+#   permissions:
+#     contents: read
+#   jobs:
+#     code-health:
+#       permissions:
+#         contents: read
+#         pull-requests: write # the sticky PR comment
+#       uses: GameplanePanel/Gameplane/.github/workflows/code-health.yaml@<sha> # master
+#
+# Duplicated code (fails the job): jscpd over production code (tests,
+# generated files, specs, docs and frozen migrations left out). It fails when
+# duplicated lines pass max-dup-percent of the repository, or when a change
+# adds one duplicated block of max-dup-block-lines lines or more. Blocks
+# already on master never fail a pull request.
+# File size (never fails): files the change touches that are over max-lines
+# (max-test-lines for tests) are listed in the PR comment and annotated.
+# Both results go to one PR comment, updated on every push, and the job summary.
+name: code health
+
+on:
+  workflow_call:
+    inputs:
+      max-lines:
+        description: File-size report limit for non-test code files, in lines.
+        type: number
+        default: 500
+      max-test-lines:
+        description: File-size report limit for test files, in lines.
+        type: number
+        default: 1000
+      max-dup-percent:
+        description: Fail when duplicated lines are over this share (%) of production code.
+        type: number
+        default: 3
+      max-dup-block-lines:
+        description: Fail when a pull request adds one duplicated block of this many lines or more.
+        type: number
+        default: 20
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  code-health:
+    name: code health
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write # the sticky PR comment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request checks out its merge commit: HEAD^1 is the base it
+          # merges into, so the diff against it is exactly what the PR adds.
+          fetch-depth: 2
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: check duplicated code and file sizes
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MAX_LINES: ${{ inputs.max-lines }}
+          MAX_TEST_LINES: ${{ inputs.max-test-lines }}
+          MAX_DUP_PERCENT: ${{ inputs.max-dup-percent }}
+          MAX_DUP_BLOCK_LINES: ${{ inputs.max-dup-block-lines }}
+        run: |
+          base=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base=$(git rev-parse HEAD^1)
+          fi
+          set +e
+          python3 - "$GITHUB_WORKSPACE" "$base" "$RUNNER_TEMP/code-health" <<'PY'
+          """Code health check: file sizes (report only) and duplicated code (gate).
+
+          Usage: python3 - <repo-root> <base-sha|""> <out-dir>
+          Env: MAX_LINES, MAX_TEST_LINES, MAX_DUP_PERCENT, MAX_DUP_BLOCK_LINES, JSCPD (command)
+          Writes <out-dir>/comment.md and <out-dir>/result.json; exit 1 when the
+          duplication gate fails: duplicated code over MAX_DUP_PERCENT of production code,
+          or a change adding one duplicated block of MAX_DUP_BLOCK_LINES lines or more.
+          """
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          CODE = re.compile(r"\.(go|ts|tsx|js|jsx|mjs|cjs|py|sh|dart|kt|kts|swift|astro|vue|svelte|sql)$")
+          GENERATED = re.compile(
+              r"(^|/)(vendor|node_modules|testdata|dist|build|\.dart_tool)/|zz_generated|\.pb\.go$|_gen\.go$"
+              r"|\.g\.dart$|\.freezed\.dart$|\.gen\.|\.min\.|(^|/)web/src/api/types\.ts$"
+          )
+          TEST = re.compile(
+              r"(_test\.go$|\.(test|spec)\.[jt]sx?$|_test\.dart$|(^|/)test_[^/]*\.py$|_test\.py$|_test\.sh$"
+              r"|(^|/)(test|tests|__tests__|e2e|integration_test|testutil|testing)/)"
+          )
+          FORMATS = ["go", "typescript", "tsx", "javascript", "jsx", "python", "bash", "dart", "kotlin", "swift", "sql", "astro"]
+          JSCPD_IGNORE = [
+              "**/node_modules/**", "**/vendor/**", "**/testdata/**", "**/dist/**", "**/build/**", "**/.dart_tool/**",
+              "**/*zz_generated*", "**/*.pb.go", "**/*_gen.go", "**/*.g.dart", "**/*.freezed.dart", "**/*.gen.*",
+              "**/*.min.*", "**/web/src/api/types.ts",
+              "**/*_test.go", "**/*.test.*", "**/*.spec.*", "**/*_test.dart", "**/test_*.py", "**/*_test.py",
+              "**/*_test.sh", "**/test/**", "**/tests/**", "**/__tests__/**", "**/e2e/**", "**/integration_test/**",
+              "**/testutil/**", "**/testing/**", "**/specs/**", "**/docs/**", "**/migrations/**",
+          ]
+          MARKER = "<!-- gameplane-code-health -->"
+
+
+          def git(root, *args):
+              return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
+
+
+          def line_count(path):
+              with open(path, "rb") as fh:
+                  data = fh.read()
+              return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+
+
+          def changed_lines(root, base):
+              """Map path -> set of line numbers added or changed on the head side."""
+              out = git(root, "diff", "--no-color", "--no-ext-diff", "-U0", "--diff-filter=AMR", f"{base}...HEAD")
+              result, path = {}, None
+              for line in out.splitlines():
+                  if line.startswith("+++ "):
+                      path = None if line == "+++ /dev/null" else line[6:]
+                      if path is not None:
+                          result.setdefault(path, set())
+                  elif line.startswith("@@") and path is not None:
+                      m = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
+                      start, count = int(m.group(1)), int(m.group(2) or "1")
+                      result[path].update(range(start, start + count))
+              return result
+
+
+          def base_lines(root, base, path):
+              try:
+                  return git(root, "show", f"{base}:{path}").count("\n")
+              except subprocess.CalledProcessError:
+                  return None
+
+
+          def size_report(root, base, changed, max_lines, max_test_lines):
+              rows = []
+              for path in sorted(changed):
+                  full = os.path.join(root, path)
+                  if not CODE.search(path) or GENERATED.search(path) or os.path.islink(full) or not os.path.isfile(full):
+                      continue
+                  is_test = bool(TEST.search(path))
+                  limit = max_test_lines if is_test else max_lines
+                  n = line_count(full)
+                  if n > limit:
+                      rows.append({"path": path, "lines": n, "limit": limit, "test": is_test, "base": base_lines(root, base, path)})
+              return rows
+
+
+          def run_jscpd(root, out_dir):
+              cfg = {
+                  "minLines": 6, "minTokens": 50, "gitignore": True, "absolute": False, "silent": True,
+                  "reporters": ["json"], "format": FORMATS, "ignore": JSCPD_IGNORE, "output": out_dir,
+              }
+              cfg_path = os.path.join(out_dir, "jscpd.json")
+              with open(cfg_path, "w", encoding="utf-8") as fh:
+                  json.dump(cfg, fh)
+              cmd = (os.environ.get("JSCPD") or "npx --yes jscpd@5.4.3").split()
+              subprocess.run([*cmd, "--config", cfg_path, "."], cwd=root, check=True, stdout=subprocess.DEVNULL)
+              with open(os.path.join(out_dir, "jscpd-report.json"), encoding="utf-8") as fh:
+                  return json.load(fh)
+
+
+          def new_clones(report, changed):
+              """Clones with a copy on lines this change added, and the set of added lines they cover."""
+              found, covered = [], set()
+              for dup in report.get("duplicates", []):
+                  overlap, sides = 0, (dup["firstFile"], dup["secondFile"])
+                  for i, side in enumerate(sides):
+                      name = side["name"].removeprefix("./")
+                      hits = {n for n in range(side["start"], side["end"] + 1) if n in changed.get(name, ())}
+                      covered.update((name, n) for n in hits)
+                      if len(hits) > overlap:
+                          # The side holding the new lines is the copy; the other one the original.
+                          overlap, copy = len(hits), (side, sides[1 - i])
+                  if overlap:
+                      found.append((overlap, copy))
+              found.sort(key=lambda x: -x[0])
+              return found, len(covered)
+
+
+          def loc(side):
+              return f"`{side['name'].removeprefix('./')}:{side['start']}-{side['end']}`"
+
+
+          def main():
+              root, base, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+              os.makedirs(out_dir, exist_ok=True)
+              max_lines = int(os.environ.get("MAX_LINES") or "500")
+              max_test_lines = int(os.environ.get("MAX_TEST_LINES") or "1000")
+              max_pct = float(os.environ.get("MAX_DUP_PERCENT") or "3")
+              max_block = int(os.environ.get("MAX_DUP_BLOCK_LINES") or "20")
+
+              changed = changed_lines(root, base) if base else {}
+              sizes = size_report(root, base, changed, max_lines, max_test_lines) if base else []
+              report = run_jscpd(root, out_dir)
+              total = report["statistics"]["total"]
+              pct = round(total["percentage"], 2)
+              fresh, _ = new_clones(report, changed) if base else ([], 0)
+              big = [(o, d) for o, d in fresh if o >= max_block]
+              failures = []
+              if pct > max_pct:
+                  failures.append(f"duplicated code is {pct}% of production code (limit {max_pct:g}%)")
+              if big:
+                  failures.append(f"this change adds {len(big)} duplicated block(s) of {max_block} lines or more")
+
+              md = [MARKER, "## Code health", ""]
+              md.append("### Duplicated code " + ("❌ failed" if failures else "✅ passed"))
+              md.append("")
+              md.append(f"- Production code: {total['lines']} lines, {total['duplicatedLines']} duplicated "
+                        f"({pct}%, limit {max_pct:g}%).")
+              if base:
+                  md.append(f"- Duplicated blocks this change adds: {len(fresh)}, {len(big)} of them "
+                            f"{max_block} lines or more (limit: none that size).")
+              for f in failures:
+                  md.append(f"- **Fails:** {f}.")
+              if fresh:
+                  md += ["", "| New lines | Copy | Original |", "|---:|---|---|"]
+                  for overlap, dup in fresh[:30]:
+                      mark = " ❌" if overlap >= max_block else ""
+                      md.append(f"| {overlap}{mark} | {loc(dup[0])} | {loc(dup[1])} |")
+                  if len(fresh) > 30:
+                      md.append(f"| | … {len(fresh) - 30} more | |")
+              md += ["", "### File size (report only, never fails)", ""]
+              if sizes:
+                  md.append(f"Changed files over the limit ({max_lines} lines, tests {max_test_lines}):")
+                  md += ["", "| File | Lines | Before | Limit |", "|---|---:|---:|---:|"]
+                  for r in sizes:
+                      before = "new" if r["base"] is None else str(r["base"])
+                      md.append(f"| `{r['path']}` | {r['lines']} | {before} | {r['limit']} |")
+              else:
+                  md.append(f"No changed file is over the limit ({max_lines} lines, tests {max_test_lines}).")
+              md += ["", "_Tests and generated files are left out of the duplication count. Updated on every push._"]
+              with open(os.path.join(out_dir, "comment.md"), "w", encoding="utf-8") as fh:
+                  fh.write("\n".join(md) + "\n")
+              with open(os.path.join(out_dir, "result.json"), "w", encoding="utf-8") as fh:
+                  json.dump({"percentage": pct, "max_new_block": max((o for o, _ in fresh), default=0), "failures": failures, "sizes": sizes}, fh)
+              for r in sizes:
+                  print(f"::warning file={r['path']}::{r['path']} has {r['lines']} lines (limit {r['limit']})")
+              for overlap, (copy, original) in fresh:
+                  level = "error" if overlap >= max_block else "notice"
+                  print(f"::{level} file={copy['name'].removeprefix('./')},line={copy['start']},endLine={copy['end']}::"
+                        f"duplicated with {loc(original).strip('`')}")
+              for f in failures:
+                  print(f"::error::{f}")
+              return 1 if failures else 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          PY
+          rc=$?
+          set -e
+          if [ -s "$RUNNER_TEMP/code-health/comment.md" ]; then
+            cat "$RUNNER_TEMP/code-health/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+
+      - name: post sticky PR comment
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          body="$RUNNER_TEMP/code-health/comment.md"
+          if [ ! -s "$body" ]; then
+            echo "no report to post"
+            exit 0
+          fi
+          existing=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments?per_page=100" --paginate \
+            -q '.[] | select((.body // "") | startswith("<!-- gameplane-code-health -->")) | .id' | tail -n1) || true
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$existing" -F "body=@$body" >/dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$PR_NUMBER/comments" -F "body=@$body" >/dev/null
+          fi || echo "::notice::could not post the PR comment (a fork PR has a read-only token); the job summary has the full report"

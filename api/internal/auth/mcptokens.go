@@ -416,6 +416,25 @@ var MCPTokenRoutes = []string{
 	`^/pods/[^/:]+$`,
 	`^/kube-events$`,
 	`^/admin/system-logs/(api|operator)$`,
+	// Panel-only MCP tools (mcp-server internal/panel/views.go): reads with
+	// no Kubernetes equivalent. Server files and the modpack read (both can
+	// write on GET), downloads, streams and credential routes stay off this list.
+	`^/servers/[^/:]+/(status|capabilities|access|template|mods)$`,
+	`^/servers/[^/:]+/mods/updates$`,
+	`^/servers/[^/:]+/players(/(banned|operators|whitelist))?$`,
+	`^/servers/[^/:]+/logs/(pod/)?history$`,
+	`^/servers/[^/:]+:captures$`,
+	`^/cluster(/(info|stats))?$`,
+	`^/fleet/(inventory|placements)$`,
+	`^/backup-destinations$`,
+	`^/backup-destinations/[^/:]+$`,
+	`^/dns/zones$`,
+	`^/dns/zones/[^/:]+(/records)?$`,
+	`^/admin/audit(/verify)?$`,
+	`^/admin/installation$`,
+	`^/roles(/permissions)?$`,
+	`^/users$`,
+	`^/users/[^/:]+/bindings$`,
 }
 
 // mcpTokenExcluded lists paths that match a pattern above but are not
