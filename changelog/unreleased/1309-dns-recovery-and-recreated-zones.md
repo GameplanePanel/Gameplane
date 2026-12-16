@@ -1,3 +1,0 @@
-# DNS: retried manager recovery and recreated zones
-
-When a DNS manager comes back and the hub's recovery fails (for example a hosted zone resend is refused), the hub now retries it on every later health answer instead of dropping it, and one zone that fails no longer stops the recovery of the others. A zone deleted and created again under the same name is treated as a new zone: it gets its own write test and never reuses the old zone's provider credentials. The hub and provider managers also drop what they cached for removed zones. [PR #1309](https://github.com/GameplanePanel/Gameplane/pull/1309)
