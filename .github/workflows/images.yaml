@@ -58,6 +58,10 @@ jobs:
             echo "::error::COSIGN_PRIVATE_KEY is required for image publishing"
             exit 1
           fi
+      # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
+      # rejects that login every docker.io pull fails, so pull anonymously instead.
+      - name: use anonymous Docker Hub pulls
+        run: docker logout
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror
@@ -249,6 +253,10 @@ jobs:
             echo "::error::COSIGN_PRIVATE_KEY is required for image publishing"
             exit 1
           fi
+      # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
+      # rejects that login every docker.io pull fails, so pull anonymously instead.
+      - name: use anonymous Docker Hub pulls
+        run: docker logout
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror

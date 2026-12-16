@@ -126,6 +126,10 @@ jobs:
             echo "::error::COSIGN_PRIVATE_KEY is required for edge image publishing"
             exit 1
           fi
+      # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
+      # rejects that login every docker.io pull fails, so pull anonymously instead.
+      - name: use anonymous Docker Hub pulls
+        run: docker logout
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror.
