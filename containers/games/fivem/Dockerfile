@@ -17,7 +17,7 @@ RUN apk add --no-cache \
     mariadb~=11.8.10 \
     mariadb-client~=11.8.10 \
     mariadb-server-utils~=11.8.10 \
-    sqlite~=3.53.4 \
+    sqlite~=3.54.1 \
     tzdata~=2026f
 
 # Create gameplane runtime user with fixed UID/GID 1000
