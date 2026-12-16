@@ -1235,6 +1235,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - run: helm lint charts/gameplane --set-string image.tag=dev
+      # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
+      # rejects that login every docker.io pull fails. Pull anonymously, and fetch the
+      # promtool image from Google's Docker Hub mirror first (falls back to Docker Hub).
+      - name: pull the promtool image
+        run: |
+          set -euo pipefail
+          docker logout
+          image=prom/prometheus:v3.13.4
+          if docker pull "mirror.gcr.io/$image"; then
+            docker tag "mirror.gcr.io/$image" "$image"
+          else
+            docker pull "$image"
+          fi
       - name: evaluate monitoring rules
         run: bash charts/gameplane/tests/monitoring-rules.sh
       - name: check MCP server RBAC scope
