@@ -85,8 +85,8 @@ web/src/
 
 ## 2. Layout map
 
-Measured on `master` at `54d5819` (2026-10-22) and re-counted on 2026-11-17 for
-the file and line numbers below. "Gap today" is `matches` or the move spec 028
+Measured on `master` at `54d5819` (2026-10-22) and re-counted on 2026-12-16
+(`68f62414`) for the file and line numbers below. "Gap today" is `matches` or the move spec 028
 makes.
 
 | Module | Kind | Target | Gap today |
