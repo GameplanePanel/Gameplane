@@ -203,6 +203,15 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 		// case there is nothing left to stop. Record the failure as a condition
 		// but continue to release the lock and transition to retention.
 		if err := r.SidecarClient.StopCapture(ctx, nc.Namespace, nc.Spec.ServerRef.Name, nc.Name, captureOwnerUID(nc.OwnerReferences, nc.Spec.ServerRef.Name), string(nc.UID)); err != nil {
+			// The sidecar is still closing the file: ask again shortly,
+			// as completeRequestedStop does, instead of recording a
+			// failed stop. Bounded by the same timeout, counted from the
+			// completion time the old API wrote.
+			if isCaptureStillFinalizingError(err) && legacyStopAge(&nc, stopTime.Time) < pendingStopUnreachableTimeout {
+				log.FromContext(ctx).Info("capture file still finalizing; retrying stop",
+					"capture", nc.Name, "gameserver", nc.Spec.ServerRef.Name)
+				return ctrl.Result{RequeueAfter: stillFinalizingRetryAfter}, nil
+			}
 			meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{
 				Type:               "SidecarStopFailed",
 				Status:             metav1.ConditionTrue,
@@ -752,6 +761,15 @@ func stopRequestAge(nc *gameplanev1alpha1.NetworkCapture, now time.Time) time.Du
 		return now.Sub(nc.CreationTimestamp.Time)
 	}
 	return time.Duration(math.MaxInt64)
+}
+
+// legacyStopAge is how long ago a capture completed by a pre-F-259 API was
+// stopped: its completion time when set, otherwise the stop-request age.
+func legacyStopAge(nc *gameplanev1alpha1.NetworkCapture, now time.Time) time.Duration {
+	if nc.Status.CompletionTime != nil && !nc.Status.CompletionTime.IsZero() {
+		return now.Sub(nc.Status.CompletionTime.Time)
+	}
+	return stopRequestAge(nc, now)
 }
 
 // isCaptureStillFinalizingError reports whether err is the sidecar's 503 for
