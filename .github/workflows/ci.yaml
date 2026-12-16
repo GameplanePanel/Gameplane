@@ -522,8 +522,12 @@ jobs:
         run: ./hack/submodules.sh init
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror.
+          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror
+          # for the BuildKit image and for docker.io base images (falls back to Docker Hub).
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: install libcap2-bin (getcap)
         run: |
           set -euo pipefail
@@ -1246,8 +1250,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror.
+          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror
+          # for the BuildKit image and for docker.io base images (falls back to Docker Hub).
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       # Match Compose's image names for its fixed gameplane-panel project.
       # Separate cache scopes prevent the API/web exports overwriting each other.
       - name: build standalone API
