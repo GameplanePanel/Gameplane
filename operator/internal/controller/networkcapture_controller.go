@@ -626,6 +626,15 @@ func (r *NetworkCaptureReconciler) completeRequestedStop(ctx context.Context, nc
 		stopped.Reason = "never_started"
 		stopped.Message = "stop requested before the sidecar started capturing"
 	} else if err := r.SidecarClient.StopCapture(ctx, nc.Namespace, serverName, nc.Name, captureOwnerUID(nc.OwnerReferences, nc.Spec.ServerRef.Name), string(nc.UID)); err != nil && !isCaptureAlreadyStoppedError(err) {
+		// The sidecar is still closing the file (another path began the
+		// finish): completing now would offer an unclosed file for download.
+		// Ask again shortly, bounded like an unreachable sidecar, so the
+		// GameServer's capture lock is never held forever.
+		if isCaptureStillFinalizingError(err) && stopRequestAge(nc, now.Time) < pendingStopUnreachableTimeout {
+			log.FromContext(ctx).Info("capture file still finalizing; retrying stop",
+				"capture", nc.Name, "gameserver", serverName)
+			return ctrl.Result{RequeueAfter: stillFinalizingRetryAfter}, nil
+		}
 		meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{
 			Type:               "SidecarStopFailed",
 			Status:             metav1.ConditionTrue,
@@ -654,6 +663,11 @@ func (r *NetworkCaptureReconciler) completeRequestedStop(ctx context.Context, nc
 	}
 	return ctrl.Result{}, nil
 }
+
+// stillFinalizingRetryAfter is how soon completeRequestedStop asks the
+// sidecar again after it answered that the capture file is still being
+// closed (the sidecar's own Retry-After is 1 s).
+const stillFinalizingRetryAfter = 2 * time.Second
 
 // pendingStopUnreachableTimeout bounds how long completeRequestedStop keeps
 // retrying an ambiguous sidecar status error for a stop-requested Pending
@@ -738,6 +752,19 @@ func stopRequestAge(nc *gameplanev1alpha1.NetworkCapture, now time.Time) time.Du
 		return now.Sub(nc.CreationTimestamp.Time)
 	}
 	return time.Duration(math.MaxInt64)
+}
+
+// isCaptureStillFinalizingError reports whether err is the sidecar's 503 for
+// a stop that found the capture file still being closed by another path
+// (capture-sidecar internal/httpserver, stillFinalizingMessage): the stop
+// should be retried, and the capture must not be completed yet.
+func isCaptureStillFinalizingError(err error) bool {
+	var httpErr *agent.HTTPError
+	if !errors.As(err, &httpErr) {
+		return false
+	}
+	return httpErr.StatusCode == http.StatusServiceUnavailable &&
+		strings.Contains(strings.ToLower(httpErr.Body), "still finalizing")
 }
 
 // isCaptureAlreadyStoppedError reports whether err is the sidecar's response
