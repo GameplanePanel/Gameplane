@@ -1,0 +1,3 @@
+# DNS: hub fixes and fewer provider zone downloads
+
+The DNS hub no longer pushes a hosted zone with a repeated serial when two syncs race. It polls all DNS managers at once, so one slow manager no longer delays the others. It also keeps a zone's owned-record count when a check fails. The Hetzner and RFC 2136 managers refuse record names outside their zone. Provider managers reuse a zone's credentials for one minute and its record list for five seconds for reads, which cuts provider API calls by about a third. A zone test or a credentials change still reloads at once. The Cloudflare, OVH and RFC 2136 managers now fail a zone read that holds a record with a TTL above 2147483647 seconds. [PR #1305](https://github.com/GameplanePanel/Gameplane/pull/1305)
