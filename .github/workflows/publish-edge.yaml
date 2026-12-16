@@ -126,8 +126,22 @@ jobs:
             echo "::error::COSIGN_PRIVATE_KEY is required for edge image publishing"
             exit 1
           fi
+      # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
+      # rejects that login every docker.io pull fails, so pull anonymously instead.
+      - name: use anonymous Docker Hub pulls
+        run: docker logout
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror.
+          image: mirror.gcr.io/tonistiigi/binfmt:latest
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror
+          # for the BuildKit image and for docker.io base images (falls back to Docker Hub).
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
