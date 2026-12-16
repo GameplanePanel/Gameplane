@@ -1869,19 +1869,28 @@ Two guards prevent lockout during re-evaluation:
 
 ### Admin-Mapping Warning (FR-015)
 
-Gameplane **always warns** when an operator configures or changes a role mapping
-that includes a group. The warning text states: "Be aware that an OIDC group may
-include a large number of users, and assigning it to the admin role grants admin
-access to all members of that group." This warning is unconditional — it appears
-on every such configuration change, not just when the operator first enables role
-mappings.
+The dashboard asks for confirmation whenever a save would **newly** map an OIDC
+group to the admin role. The "Confirm admin role mapping?" dialog lists the
+groups being mapped to admin and warns: "Mapping users to the admin role grants
+full cluster control. Ensure the mapped group contains only authorized
+personnel. Anyone in these groups gets full admin access from their next login."
+It appears in two places:
 
-**Why unconditional**: Gameplane cannot enumerate OIDC group membership — it cannot
-tell whether a group name refers to a 3-person team or a 3000-person organization.
-An attacker with dashboard access who knows the group structure could configure a
-mapping for an unexpectedly large group to gain access. Operators must be aware of
-this risk at every configuration step. The warning does not prevent the change, but
-it ensures operators cannot claim they were not aware of the risk.
+- **Adding an identity provider** whose group rules map any group to `admin`
+  (`web/src/routes/AdminSettings.tsx`, the add-provider form). All of a new
+  provider's admin groups count as newly added.
+- **Saving a dashboard override of the Helm role rules** that maps a group to
+  `admin` when the rules in force before the save (the stored override, or the
+  Helm rules if no override was active) did not. Groups that already mapped to
+  admin do not trigger it, so editing other rules, reordering them or
+  re-saving an unchanged admin rule needs no confirmation
+  (`addedOverrideAdminGroups` in `web/src/components/ui/admin/RoleRulesEditor.tsx`).
+
+**Why the warning exists**: Gameplane cannot enumerate OIDC group membership: it
+cannot tell whether a group name refers to a 3-person team or a 3000-person
+organization. Asking at the moment a group gains admin makes the operator
+confirm that grant explicitly. The warning does not block the change, and every
+resulting role assignment is still audited (below).
 
 ### Audit Trail: Every Assignment, Override, and Reset
 
