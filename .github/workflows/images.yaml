@@ -59,6 +59,9 @@ jobs:
             exit 1
           fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
       - name: test SteamCMD platform checks
         run: python3 -m unittest discover -s hack -p test_steamcmd_platform.py
       # Login only when pushing to registry; skip on PRs to avoid unnecessary token operations.
@@ -243,6 +246,9 @@ jobs:
             exit 1
           fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
       # Login only when pushing to registry; skip on PRs to avoid unnecessary token operations.
       # Fork PRs have read-only GITHUB_TOKEN anyway, so login would fail confusingly.
       - if: github.event_name != 'pull_request'
