@@ -850,7 +850,7 @@ package.json                # @gameplane/web v0.6.3; dev: vite, npm scripts for 
 
 ## Routing & Pages
 
-**Router:** TanStack Router v1.170 in `src/router/tree.tsx` defines a two-level structure:
+**Router:** TanStack Router v1.171 in `src/router/tree.tsx` defines a two-level structure:
 - Root route → `<Outlet>`
 - Login route (`/login`) → public, unauthenticated
 - App layout (`/app-layout`) → contains all authenticated pages
@@ -1311,37 +1311,37 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 **Runtime:**
 - `react@19.3.1` — React library
 - `react-dom@19.3.1` — DOM renderer
-- `@tanstack/react-router@1.170.46` — file-based routing (via tree.tsx)
-- `@tanstack/react-query@5.108.4` — data fetching, caching, invalidation
-- `@tanstack/react-virtual@3.14.28` — virtualized lists for large tables
-- `@heroui/react@3.2.8` — component library (Button, Card, Modal, Table, Tabs, etc.); underlies every atom in `web/src/components/ui/`
+- `@tanstack/react-router@1.171.0` — file-based routing (via tree.tsx)
+- `@tanstack/react-query@5.108.7` — data fetching, caching, invalidation
+- `@tanstack/react-virtual@3.14.34` — virtualized lists for large tables
+- `@heroui/react@3.2.9` — component library (Button, Card, Modal, Table, Tabs, etc.); underlies every atom in `web/src/components/ui/`
 - `@heroui/styles` — HeroUI's semantic token / theme layer, mapped to Gameplane brand tokens (see `specs/done_014-heroui-web-rebuild/contracts/theme-tokens.md`)
 - `clsx@2.1.1` — conditional classNames
-- `tailwind-merge@3.7.1` — Tailwind class conflict resolution
+- `tailwind-merge@3.7.3` — Tailwind class conflict resolution
 - `tailwindcss@^4.3.3` — utility-first CSS framework
-- `lucide-react@^1.81.0` — SVG icon library
+- `lucide-react@^1.91.0` — SVG icon library
 - `@monaco-editor/react@^4.7.0` — code editor (lazy-loaded, file/config edit tabs)
 - `@xterm/xterm@^6.0.0` — terminal emulator (Console tab)
 - `@xterm/addon-fit@^0.11.0` — xterm fit-to-container addon
 
 **Dev:**
 - `typescript@7.0.2` — strict type checking
-- `vite@^8.4.0` — build + dev server
-- `@vitejs/plugin-react@^6.3.0` — React JSX transform + fast refresh
+- `vite@^8.4.2` — build + dev server
+- `@vitejs/plugin-react@^6.3.1` — React JSX transform + fast refresh
 - `vitest@^5.0.0` — unit test runner (Jest-like API, Vite-integrated)
 - `@vitest/coverage-v8@^5.1.2` — V8 coverage reporter
 - `@testing-library/react@16.3.3` — component test utilities
 - `@testing-library/jest-dom@8.0.0` — DOM matchers
-- `@testing-library/user-event@14.6.13` — user interaction simulation
-- `msw@^3.0.8` — Mock Service Worker for request interception (e2e mock mode)
+- `@testing-library/user-event@14.6.15` — user interaction simulation
+- `msw@^3.0.10` — Mock Service Worker for request interception (e2e mock mode)
 - `vitest-websocket-mock@0.8.0` — WebSocket mock for unit tests
 - `@playwright/test@^1.66.0` — browser e2e testing (mock + live modes)
-- `jsdom@^31.0.1` — DOM implementation for unit tests
-- `eslint@10.15.0` and `@babel/eslint-parser` — lint JavaScript, TypeScript and TSX
+- `jsdom@^31.2.0` — DOM implementation for unit tests
+- `eslint@10.17.0` and `@babel/eslint-parser` — lint JavaScript, TypeScript and TSX
 - `eslint-plugin-react-hooks@7.1.1` — React Hooks and compiler diagnostics
 - `oxlint` and `oxlint-tsgolint` — React rules and type-aware TypeScript linting
-- `tailwindcss@^4.3.3` + `postcss@^8.5.33` + `autoprefixer@^10.7.0` — CSS processing
-- `@tanstack/router-devtools@1.167.4` — TanStack Router dev tools (optional, for debugging)
+- `tailwindcss@^4.3.3` + `postcss@^8.5.35` + `autoprefixer@^10.7.1` — CSS processing
+- `@tanstack/router-devtools@1.167.5` — TanStack Router dev tools (optional, for debugging)
 
 ## Security considerations
 

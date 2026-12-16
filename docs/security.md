@@ -1544,7 +1544,7 @@ or apply anything. It runs in one of two modes.
 - **Per-user mode.** A user creates a personal MCP token in the dashboard and
   runs the MCP client on their own machine. The client reads only through the
   API, with the user's roles, namespace grants and per-cluster grants. The API
-  accepts an MCP token only for `GET` on a fixed list of read routes. The
+  accepts an MCP token only for `GET` and `HEAD` on a fixed list of read routes. The
   server itself holds no Kubernetes permissions in this mode, so the RBAC
   described below does not apply to it.
 - **Break-glass mode.** `kubectl exec -i deploy/gameplane-mcp-server -n <release-namespace> -- /mcp-server serve`.
