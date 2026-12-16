@@ -315,13 +315,13 @@ For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspec
 | Module | Version | Purpose |
 |--------|---------|---------|
 | `github.com/go-chi/chi/v5` | v5.5.0 | HTTP router |
-| `github.com/coder/websocket` | v1.8.15 | WebSocket library for console, logs, player queries |
-| `k8s.io/apimachinery` | v0.37.3 | Kubernetes types for status patches |
-| `k8s.io/client-go` | v0.37.3 | Kubernetes client for heartbeat (GameServer status patches) |
+| `github.com/coder/websocket` | v1.8.16 | WebSocket library for console, logs, player queries |
+| `k8s.io/apimachinery` | v0.37.4 | Kubernetes types for status patches |
+| `k8s.io/client-go` | v0.37.4 | Kubernetes client for heartbeat (GameServer status patches) |
 | `github.com/prometheus/client_golang` | v1.25.0 | Prometheus metrics (`/metrics` endpoint) |
-| `golang.org/x/sys` | v0.50.0 | System-level utilities (used by client-go) |
+| `golang.org/x/sys` | v0.51.0 | System-level utilities (used by client-go) |
 
-The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client-go` v0.37.3; each module resolves its own version, so patch versions can drift between them as Dependabot bumps one module at a time.
+The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client-go` v0.37.4; each module resolves its own version, so patch versions can drift between them as Dependabot bumps one module at a time.
 
 ## Data & persistence
 
