@@ -45,10 +45,19 @@ func sharedGroupOf(primary int, groups []int) int {
 
 // shareNew gives an entry the agent has just created the shared group and
 // mode. Without a shared group it does nothing. The agent may set the group
-// because it is a member; it never changes the owner.
+// because it is a member; it never changes the owner. A new folder keeps the
+// set-group-ID bit it inherited (Kubernetes sets it on fsGroup volumes), so
+// what the game creates inside still joins the shared group.
 func (h *handler) shareNew(fd int, mode uint32) error {
 	if !h.hasSharedGroup {
 		return nil
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return fmt.Errorf("stat new entry: %w", err)
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		mode |= st.Mode & unix.S_ISGID
 	}
 	if err := unix.Fchown(fd, -1, h.sharedGroup); err != nil {
 		return fmt.Errorf("set group: %w", err)

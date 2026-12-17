@@ -291,9 +291,10 @@ have `servers:write` on it, or the path is a server folder itself. Server
 folders are read-only over SFTP.
 
 **The game cannot write a world or config I uploaded.** Files uploaded before
-this version belong to the agent without group write. Upload them again, or
-use `chown <game uid> <path>` on each entry where `chown` is available (see
-[Owners and chown](#owners-and-chown)).
+this version belong to the agent without group write. Uploading over an
+existing file keeps its old group and mode, so delete the file first
+(`rm <path>`) and then upload it again, or use `chown <game uid> <path>` on
+each entry where `chown` is available (see [Owners and chown](#owners-and-chown)).
 
 **An upload stops with "file too large".** The file is bigger than
 `files.maxUploadSize`. Raise the value with `helm upgrade --reuse-values`.

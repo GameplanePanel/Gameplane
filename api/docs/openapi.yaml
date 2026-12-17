@@ -458,7 +458,7 @@ paths:
         '204':
           description: Changed
         '403':
-          description: Owner not allowed (only the game's uid/gid and the agent's own)
+          description: Owner not allowed (only the game's uid and gid, the pod's shared filesystem group and the agent's own ids)
         '501':
           description: Chown is off for this server (restricted workload profile or unknown game uid)
   '/servers/{name}/files/mkdir':
