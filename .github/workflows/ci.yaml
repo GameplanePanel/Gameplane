@@ -37,6 +37,10 @@ concurrency:
 # the module graph has no go.sum entry to verify it against.
 env:
   GOPROXY: https://proxy.golang.org,https://goproxy.io,direct
+  # Hosted runners come logged in to Docker Hub as 'githubactions'. When Docker Hub
+  # rejects that login, every docker.io pull (docker run, kind node images, builds)
+  # fails, so point the Docker CLI at an empty config and pull anonymously.
+  DOCKER_CONFIG: /tmp/gameplane-ci-docker-config
 
 permissions:
   contents: read
@@ -1841,7 +1845,9 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+        # Docker Hub mirror: service images are pulled before any step, with the
+        # runner's Docker Hub login.
+        image: mirror.gcr.io/library/postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
         env:
           # Throwaway CI-only server reachable only from this job's runner.
           POSTGRES_HOST_AUTH_METHOD: trust
