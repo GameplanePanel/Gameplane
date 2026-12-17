@@ -2282,9 +2282,9 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		}
 		ss.Spec.Template.Spec.Containers = []corev1.Container{
 			buildGameContainer(gs, tmpl, image, ver, mc),
-			withAgentChown(withAgentTransferFlags(
+			withAgentTransferFlags(
 				buildAgentContainer(gs, tmpl, ver, r.AgentImage, r.AgentLogLevel, r.agentPullPolicy(tmpl), r.AgentResources),
-				r.AgentMaxUploadBytes, false), resolveGameSecurity(tmpl, gs), r.RestrictedWorkloads),
+				r.AgentMaxUploadBytes, false),
 		}
 		volumes := []corev1.Volume{
 			{
@@ -2429,6 +2429,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			restoreContainerSecurityContext(&ss.Spec.Template.Spec, priorTemplate, gameContainerName)
 			restoreContainerSecurityContext(&ss.Spec.Template.Spec, priorTemplate, securityConfigInitContainerName)
 		}
+		// The agent may chown to the ids the game container actually runs
+		// with, read after the restore above, so saving a security override
+		// on a running server leaves the pod template alone.
+		applyAgentChown(&ss.Spec.Template.Spec, r.RestrictedWorkloads)
 		// Default to the per-GameServer SA so the agent's heartbeat can
 		// patch gameservers/status (see reconcileAgentRBAC); an explicit
 		// spec.serviceAccountName still wins.

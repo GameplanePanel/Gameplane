@@ -84,6 +84,26 @@ func withAgentChown(c corev1.Container, sec resolvedGameSecurity, restricted boo
 	return c
 }
 
+// applyAgentChown runs withAgentChown on the pod's agent container with the
+// uid and gid the pod's game container runs as and the pod fsGroup.
+func applyAgentChown(pod *corev1.PodSpec, restricted bool) {
+	var sec resolvedGameSecurity
+	for _, c := range pod.Containers {
+		if c.Name == gameContainerName && c.SecurityContext != nil {
+			sec.RunAsUser.Value = c.SecurityContext.RunAsUser
+			sec.RunAsGroup.Value = c.SecurityContext.RunAsGroup
+		}
+	}
+	if pod.SecurityContext != nil {
+		sec.FSGroup.Value = pod.SecurityContext.FSGroup
+	}
+	for i := range pod.Containers {
+		if pod.Containers[i].Name == "agent" {
+			pod.Containers[i] = withAgentChown(pod.Containers[i], sec, restricted)
+		}
+	}
+}
+
 // filesTimeout is the configured idle timeout, or the default when unset.
 func (r *GameServerReconciler) filesTimeout() time.Duration {
 	if r.FilesIdleTimeout <= 0 {
