@@ -26,7 +26,19 @@ runs:
     - name: init component submodules
       shell: bash
       run: ./hack/submodules.sh init
+    # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
+    # rejects that login every docker.io pull fails, so pull anonymously instead.
+    - name: use anonymous Docker Hub pulls
+      shell: bash
+      run: docker logout
     - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+      with:
+        # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror
+        # for the BuildKit image and for docker.io base images (falls back to Docker Hub).
+        driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+        buildkitd-config-inline: |
+          [registry."docker.io"]
+            mirrors = ["mirror.gcr.io"]
     - name: bake e2e images (operator/api/agent/sentinel/capture-sidecar/telemetry-receiver/fakeoidc/mcp-server/sftp/audit-syslog-bridge/tunnel-frp/dns-hub/dns-manager)
       uses: docker/bake-action@d3418bd7d0e9324001bca92fa8ba175ea7e6dc9b # v7.3.0
       with:
