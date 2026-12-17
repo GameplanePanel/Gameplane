@@ -71,7 +71,7 @@ ENV BACKUPS_MAX_UPLOAD_BYTES=21474836480
 # (CVE-2026-107891), zlib 1.3.2-r0 (CVE-2026-85091), libxslt 1.1.43-r3
 # (CVE-2026-87636, CVE-2026-9947), libxml2 2.13.9-r2 (CVE-2026-86144),
 # libcrypto3/libssl3 3.5.9-r0 (CVE-2026-124709) and busybox, busybox-binsh,
-# ssl_client 1.37.0-r31 (CVE-2026-140044). Upgrade them all to the
+# ssl_client 1.37.0-r31 (CVE-2026-140044, CVE-2026-38754 fixed in r33). Upgrade them all to the
 # Alpine 3.24 fixes as root, then drop back to the base image's unprivileged
 # nginx user (uid 101).
 USER root
@@ -79,7 +79,7 @@ RUN apk add --no-cache brotli-libs~=1.2.1 curl~=8.23.0 libcurl~=8.23.0 \
       'libexpat>=2.10.0-r0' 'musl>=1.2.6-r3' 'musl-utils>=1.2.6-r3' \
       'zlib>=1.3.2-r1' 'libxslt>=1.1.43-r4' 'libxml2>=2.13.9-r3' \
       'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
-      'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
+      'busybox>=1.37.0-r33' 'busybox-binsh>=1.37.0-r33' 'ssl_client>=1.37.0-r33'
 USER 101
 
 # Replace the base image's default server block with ours.
