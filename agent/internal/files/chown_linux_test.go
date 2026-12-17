@@ -22,8 +22,9 @@ func chownHandler(t *testing.T) (*handler, string) {
 	return &handler{root: root}, root
 }
 
-func chownCall(h *handler, query string) int {
-	req := httptest.NewRequest(http.MethodPost, "/files/chown?"+query, nil)
+func chownCall(t *testing.T, h *handler, query string) int {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/files/chown?"+query, nil)
 	rr := httptest.NewRecorder()
 	h.chownTarget(rr, req)
 	return rr.Code
@@ -50,7 +51,7 @@ func TestWithChown(t *testing.T) {
 
 func TestChownDisabled(t *testing.T) {
 	h, _ := chownHandler(t)
-	if code := chownCall(h, "path=/level.dat&uid=1000"); code != http.StatusNotImplemented {
+	if code := chownCall(t, h, "path=/level.dat&uid=1000"); code != http.StatusNotImplemented {
 		t.Fatalf("status %d, want 501", code)
 	}
 }
@@ -59,16 +60,16 @@ func TestChownRefusesOtherOwners(t *testing.T) {
 	h, _ := chownHandler(t)
 	WithChown(1000, 1000)(h)
 	for _, q := range []string{"path=/level.dat&uid=0", "path=/level.dat&gid=0", "path=/level.dat&uid=4242"} {
-		if code := chownCall(h, q); code != http.StatusForbidden {
+		if code := chownCall(t, h, q); code != http.StatusForbidden {
 			t.Errorf("%s: status %d, want 403", q, code)
 		}
 	}
 	for _, q := range []string{"path=/level.dat&uid=-1", "path=/level.dat&uid=abc", "path=/.hidden&uid=1000", "path=/../x&uid=1000"} {
-		if code := chownCall(h, q); code != http.StatusBadRequest {
+		if code := chownCall(t, h, q); code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", q, code)
 		}
 	}
-	if code := chownCall(h, "path=/missing&uid="+strconv.Itoa(os.Getuid())); code != http.StatusNotFound {
+	if code := chownCall(t, h, "path=/missing&uid="+strconv.Itoa(os.Getuid())); code != http.StatusNotFound {
 		t.Errorf("missing path: status %d, want 404", code)
 	}
 }
@@ -83,10 +84,10 @@ func TestChownToOwnIDs(t *testing.T) {
 		t.Skip("needs a test user other than root and the game uid")
 	}
 	q := "path=/level.dat&uid=" + strconv.Itoa(uid) + "&gid=" + strconv.Itoa(gid)
-	if code := chownCall(h, q); code != http.StatusNoContent {
+	if code := chownCall(t, h, q); code != http.StatusNoContent {
 		t.Fatalf("status %d, want 204", code)
 	}
-	if code := chownCall(h, "path=/level.dat"); code != http.StatusNoContent {
+	if code := chownCall(t, h, "path=/level.dat"); code != http.StatusNoContent {
 		t.Fatalf("no ids: status %d, want 204", code)
 	}
 	fi, err := os.Lstat(filepath.Join(root, "level.dat"))
@@ -98,7 +99,7 @@ func TestChownToOwnIDs(t *testing.T) {
 		t.Fatalf("owner %d:%d, want %d:%d", st.Uid, st.Gid, uid, gid)
 	}
 	// Without CHOWN, a game uid other than ours is refused by the kernel.
-	if code := chownCall(h, "path=/level.dat&uid=1000"); code != http.StatusForbidden {
+	if code := chownCall(t, h, "path=/level.dat&uid=1000"); code != http.StatusForbidden {
 		t.Fatalf("chown to game uid without capability: status %d, want 403", code)
 	}
 }
