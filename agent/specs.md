@@ -152,7 +152,7 @@ Mode: In-pod HTTP/HTTPS sidecar (runs as a container sidecar or as a pod share-p
 | `--tls-key` | `` | — | Server TLS key (PEM); must be set together with `--tls-cert` |
 | `--tls-client-ca` | `` | — | CA bundle that signs API client certs (required if `--tls-cert` is set) |
 | `--api-token-file` | `` | — | Fallback shared-secret auth (used when TLS is not configured); file contents become the bearer token |
-| `--chown-uid` | `-1` | — | Game uid `/files/chown` may set; 0 or -1 disables chown (the operator adds it with the CHOWN capability) |
+| `--chown-uid` | `-1` | — | Game uid `/files/chown` may set; 0 or -1 disables chown (the operator adds it with the CHOWN capability and starts `/agent-chown`, the image's copy of the binary with the CHOWN file capability, because a non-root process loses capabilities the pod adds) |
 | `--chown-gid` | `-1` | — | Game gid `/files/chown` may set besides the agent's own groups |
 | `--server-uid` | `` | `GAMEPLANE_SERVER_UID` | Immutable owning GameServer UID; required for versioned gateway routes |
 | `--server-name` | `` | `GAMEPLANE_SERVER_NAME` | Owning GameServer name (for status patches) |

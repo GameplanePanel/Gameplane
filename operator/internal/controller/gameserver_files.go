@@ -60,10 +60,17 @@ func withAgentTransferFlags(c corev1.Container, maxUploadBytes int64, filesOnly 
 	return c
 }
 
+// agentChownCommand is the agent image's copy of the agent binary that
+// carries the CHOWN file capability. A capability the pod adds is lost when
+// the non-root agent starts unless its binary carries it, so the plain
+// /agent cannot chown even with CHOWN added.
+const agentChownCommand = "/agent-chown"
+
 // withAgentChown lets the agent's /files/chown set the game's owner: it adds
-// --chown-uid/--chown-gid and the CHOWN capability. It does nothing under the
-// restricted workload profile (Pod Security "restricted" allows no added
-// capability) or when the game uid is unknown (image default) or root.
+// --chown-uid/--chown-gid and the CHOWN capability, and starts
+// agentChownCommand. It does nothing under the restricted workload profile
+// (Pod Security "restricted" allows no added capability) or when the game uid
+// is unknown (image default) or root.
 func withAgentChown(c corev1.Container, sec resolvedGameSecurity, restricted bool) corev1.Container {
 	uid := sec.RunAsUser.Value
 	if restricted || uid == nil || *uid <= 0 {
@@ -77,10 +84,18 @@ func withAgentChown(c corev1.Container, sec resolvedGameSecurity, restricted boo
 	if gid != nil && *gid > 0 {
 		c.Args = append(c.Args, "--chown-gid="+strconv.FormatInt(*gid, 10))
 	}
-	if c.SecurityContext != nil && c.SecurityContext.Capabilities != nil {
+	// The capability binary fails to start without CHOWN, so the command and
+	// the capability always go together.
+	if c.SecurityContext == nil {
+		c.SecurityContext = &corev1.SecurityContext{}
+	} else {
 		c.SecurityContext = c.SecurityContext.DeepCopy()
-		c.SecurityContext.Capabilities.Add = append(c.SecurityContext.Capabilities.Add, "CHOWN")
 	}
+	if c.SecurityContext.Capabilities == nil {
+		c.SecurityContext.Capabilities = &corev1.Capabilities{}
+	}
+	c.SecurityContext.Capabilities.Add = append(c.SecurityContext.Capabilities.Add, "CHOWN")
+	c.Command = []string{agentChownCommand}
 	return c
 }
 

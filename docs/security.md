@@ -570,6 +570,11 @@ The agent sidecar in each game pod gets the same fixed hardening, with one
 exception: with `podSecurity.enforceRestricted=false` and a template (or
 server override) that sets a positive `runAsUser`, the agent also gets the
 `CHOWN` capability so SFTP `chown`/`chgrp` can give files back to the game.
+Because a capability the pod adds is lost when a non-root process starts, the
+operator then runs `/agent-chown` instead of `/agent`: the same binary from the
+same image, carrying the `CHOWN` file capability. `allowPrivilegeEscalation`
+stays `false` (the file capability grants nothing beyond what the pod added),
+and the binary does not start in a pod that does not add `CHOWN`.
 The agent then accepts only the game's uid and gid, the pod `fsGroup` and its
 own ids as new owners (never root), changes one entry at a time and never
 follows a symlink. Under Restricted admission the agent adds no capability and

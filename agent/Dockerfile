@@ -24,9 +24,19 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -ldflags="-s -w -X main.Version=${VERSION}" \
     -o /out/agent ./cmd
 
+# /agent-chown is the same binary with the CHOWN file capability. The operator
+# starts it instead of /agent only outside the restricted workload profile,
+# where the pod adds CHOWN: a capability the pod adds is lost when a non-root
+# process starts unless the binary carries it. Starting it in a pod that does
+# not add CHOWN fails, so /agent stays the default.
+RUN apk add --no-cache libcap-setcap~=2 \
+    && cp /out/agent /out/agent-chown \
+    && setcap cap_chown+ep /out/agent-chown
+
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /
 COPY --from=build /out/agent /agent
+COPY --from=build /out/agent-chown /agent-chown
 USER 65532:65532
 EXPOSE 8090
 ENTRYPOINT ["/agent"]
