@@ -172,6 +172,22 @@ Permissions:
 - An SFTP session has no shell, no commands and no port forwarding. It only
   moves files.
 
+### Owners and chown
+
+`ls -l` shows each entry's numeric owner and group. Files and folders you
+create over SFTP or in the Files tab belong to the agent (uid 65532) and to the
+game's filesystem group (the template's `fsGroup`), with group write, so the
+game server can change, rename and delete them. You do not need `chown` after
+an upload.
+
+`chown` and `chgrp` work when the game pod is not under Restricted admission
+(`podSecurity.enforceRestricted=false`) and the template sets the game's
+`runAsUser`. They need `servers:write`, change one entry at a time (use
+`chown` per file or folder; OpenSSH has no recursive `chown`), and accept only
+the game's uid and gid, the `fsGroup` and the agent's own ids. Any other owner,
+root included, is refused with "Permission denied". Under Restricted admission
+they fail with "Operation unsupported".
+
 A login that is refused for any reason (wrong password, revoked key, no access
 to the server in the username, a disabled account) gets the same generic
 refusal from the SFTP server. The client shows only a failed login. This is on
@@ -273,6 +289,12 @@ an admin confirms it.
 **"Permission denied" on upload or rename.** You can read the server but do not
 have `servers:write` on it, or the path is a server folder itself. Server
 folders are read-only over SFTP.
+
+**The game cannot write a world or config I uploaded.** Files uploaded before
+this version belong to the agent without group write. Uploading over an
+existing file keeps its old group and mode, so delete the file first
+(`rm <path>`) and then upload it again, or use `chown <game uid> <path>` on
+each entry where `chown` is available (see [Owners and chown](#owners-and-chown)).
 
 **An upload stops with "file too large".** The file is bigger than
 `files.maxUploadSize`. Raise the value with `helm upgrade --reuse-values`.

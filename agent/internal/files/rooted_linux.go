@@ -207,6 +207,14 @@ func (h *handler) walkDirs(rootFD int, comps []string, create, target bool) (int
 				return -1, fmt.Errorf("mkdir %q: %w", name, merr)
 			}
 			next, oerr = h.openChild(cur, comps[:i], name, dirFlags)
+			if merr == nil && oerr == nil {
+				// Only a folder this call made joins the shared group.
+				if serr := h.shareNew(next, sharedDirMode); serr != nil {
+					closeFD(next)
+					closeFD(cur)
+					return -1, fmt.Errorf("mkdir %q: %w", name, serr)
+				}
+			}
 		}
 		closeFD(cur)
 		if oerr != nil {
@@ -297,6 +305,8 @@ func (h *handler) listDir(comps []string) ([]Entry, error) {
 			Mode:    mode.String(),
 			Dir:     mode.IsDir(),
 			ModTime: time.Unix(st.Mtim.Unix()).UTC().Format(time.RFC3339),
+			UID:     st.Uid,
+			GID:     st.Gid,
 		})
 	}
 	slices.SortStableFunc(out, func(a, b Entry) int {
@@ -418,6 +428,11 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 		err = h.preserveAccess(tmp, access)
 	} else {
 		err = access.apply(tmp)
+	}
+	if err == nil && !access.exists {
+		// A new file joins the shared group; a replaced one keeps the
+		// owner access restored above.
+		err = h.shareNew(int(tmp.Fd()), sharedFileMode)
 	}
 	if err != nil {
 		return abort(fmt.Errorf("%w: %w", errPreserveAccess, err))

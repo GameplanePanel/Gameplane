@@ -113,6 +113,16 @@ type handler struct {
 	// with a known length have claimed on the volume but not yet written.
 	reserveMu sync.Mutex
 	reserved  uint64
+
+	// sharedGroup is the game's filesystem group (the pod fsGroup); it
+	// applies only when hasSharedGroup is set. New files and folders join it
+	// with group write so the game container, which runs as another uid, can
+	// change what was uploaded.
+	sharedGroup    int
+	hasSharedGroup bool
+
+	// chown lists the owners /files/chown may set; disabled by default.
+	chown chownIDs
 }
 
 // DefaultMaxUploadBytes is the /files/stream limit when no option sets one
@@ -128,6 +138,14 @@ func WithMaxUploadBytes(n int64) Option {
 		if n > 0 {
 			h.maxUploadBytes = n
 		}
+	}
+}
+
+// WithSharedGroup makes new files and folders join group gid with group
+// write (see DetectSharedGroup). A negative gid leaves them 0644 and 0755.
+func WithSharedGroup(gid int) Option {
+	return func(h *handler) {
+		h.sharedGroup, h.hasSharedGroup = gid, gid >= 0
 	}
 }
 
@@ -152,6 +170,7 @@ func Mount(r chi.Router, root string, opts ...Option) {
 			bounded.Post("/write", h.write)
 			bounded.Post("/create", h.create)
 			bounded.Post("/mkdir", h.mkdir)
+			bounded.Post("/chown", h.chownTarget)
 			bounded.Post("/rename", h.rename)
 			bounded.Delete("/delete", h.del)
 		})
@@ -166,6 +185,10 @@ type Entry struct {
 	Mode    string `json:"mode"`
 	Dir     bool   `json:"dir"`
 	ModTime string `json:"modTime"`
+	// UID and GID are the numeric owner and group. SFTP clients read them
+	// before chown/chgrp and in "ls -l".
+	UID uint32 `json:"uid"`
+	GID uint32 `json:"gid"`
 }
 
 // resolve validates the client-supplied path lexically (dot components,

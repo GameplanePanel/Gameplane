@@ -256,6 +256,25 @@ paths:
           schema: { type: string }
       responses:
         "204": { description: OK }
+  /files/chown:
+    post:
+      summary: Change the owner and/or group of one path, never following a symlink, never recursive
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: uid
+          schema: { type: integer }
+        - in: query
+          name: gid
+          schema: { type: integer }
+      responses:
+        "204": { description: OK }
+        "400": { description: Bad path or id }
+        "403": { description: Owner not allowed (only the game's uid/gid, the shared group and the agent's own) }
+        "501": { description: Chown is off (no --chown-uid) }
   /files/delete:
     delete:
       summary: Delete a file or directory

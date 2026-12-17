@@ -588,6 +588,7 @@ Primary reconcilers register with the manager in `cmd/main.go` and handle CRD li
 - **No wake:** file access never writes `spec.suspend`, `idle-wake-requested` or `idle-asleep-since`.
 - **RBAC:** `pods` create and delete in the managed namespace (namespace Role only).
 - **Flags:** `--files-idle-timeout` (positive duration) and `--agent-max-upload-bytes` (0 keeps the agent default; passed to every agent as `--max-upload-bytes`).
+- **Agent chown (SFTP `chown`/`chgrp`):** outside the restricted workload profile, when the game container runs as a positive `runAsUser`, the agent of the game pod and of the file-only pod gets `--chown-uid` (and `--chown-gid` from `runAsGroup`, else `fsGroup`), the `CHOWN` capability and command `/agent-chown` (`withAgentChown`, `gameserver_files.go`). The game pod takes the ids from the game container it keeps until the next start (`applyAgentChown` after the security restore), so saving a security override never rewrites a running pod. Under the restricted profile the agent is unchanged and chown answers 501.
 
 ### GameServer modpacks (spec 035)
 

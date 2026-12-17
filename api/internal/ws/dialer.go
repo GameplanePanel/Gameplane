@@ -90,6 +90,9 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 		r.Post("/create", p.filesRoute("/files/create", defaultBodyLimit))
 		r.Post("/upload", p.filesRoute("/files/upload", defaultBodyLimit))
 		r.Post("/mkdir", p.filesRoute("/files/mkdir", defaultBodyLimit))
+		// Owner change (SFTP chown/chgrp): the agent allows only the game's
+		// uid/gid and its own, and refuses it without the CHOWN capability.
+		r.Post("/chown", p.filesRoute("/files/chown", defaultBodyLimit))
 		r.Post("/rename", p.filesRename())
 		r.Put("/stream", p.filesRoute("/files/stream", p.maxUploadBytes))
 		r.Delete("/delete", p.filesRoute("/files/delete", defaultBodyLimit))

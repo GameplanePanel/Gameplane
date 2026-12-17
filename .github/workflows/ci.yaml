@@ -972,7 +972,7 @@ jobs:
         # Keep sudo scoped to this compiled regression, never the general suite.
         run: |
           go test -c -o "$RUNNER_TEMP/agent-files.test" ./internal/files
-          sudo "$RUNNER_TEMP/agent-files.test" -test.run='^TestFileAccessAcrossUIDs$' -test.v -test.timeout=2m
+          sudo "$RUNNER_TEMP/agent-files.test" -test.run='^(TestFileAccessAcrossUIDs|TestNewEntriesSharedAcrossUIDs)$' -test.v -test.timeout=2m
       - name: setup-envtest binary cache
         if: (matrix.module == 'operator' || matrix.module == 'api') && env.GO_PACKAGES != ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

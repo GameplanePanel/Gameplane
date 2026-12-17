@@ -446,6 +446,21 @@ paths:
       responses:
         '200':
           description: OK
+  '/servers/{name}/files/chown':
+    post:
+      summary: Change the owner and/or group of one path (SFTP chown/chgrp)
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: uid, schema: { type: integer } }
+        - { in: query, name: gid, schema: { type: integer } }
+      responses:
+        '204':
+          description: Changed
+        '403':
+          description: Owner not allowed (only the game's uid and gid, the pod's shared filesystem group and the agent's own ids)
+        '501':
+          description: Chown is off for this server (restricted workload profile or unknown game uid)
   '/servers/{name}/files/mkdir':
     post:
       responses:

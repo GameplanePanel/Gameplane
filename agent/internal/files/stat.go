@@ -59,5 +59,7 @@ func (h *handler) statEntry(comps []string) (Entry, error) {
 		Mode:    mode.String(),
 		Dir:     mode.IsDir(),
 		ModTime: time.Unix(st.Mtim.Unix()).UTC().Format(time.RFC3339),
+		UID:     st.Uid,
+		GID:     st.Gid,
 	}, nil
 }

@@ -2429,6 +2429,10 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			restoreContainerSecurityContext(&ss.Spec.Template.Spec, priorTemplate, gameContainerName)
 			restoreContainerSecurityContext(&ss.Spec.Template.Spec, priorTemplate, securityConfigInitContainerName)
 		}
+		// The agent may chown to the ids the game container actually runs
+		// with, read after the restore above, so saving a security override
+		// on a running server leaves the pod template alone.
+		applyAgentChown(&ss.Spec.Template.Spec, r.RestrictedWorkloads)
 		// Default to the per-GameServer SA so the agent's heartbeat can
 		// patch gameservers/status (see reconcileAgentRBAC); an explicit
 		// spec.serviceAccountName still wins.
