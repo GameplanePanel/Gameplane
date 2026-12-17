@@ -74,12 +74,25 @@ ENV BACKUPS_MAX_UPLOAD_BYTES=21474836480
 # ssl_client 1.37.0-r31 (CVE-2026-140044, CVE-2026-38754 fixed in r33). Upgrade them all to the
 # Alpine 3.24 fixes as root, then drop back to the base image's unprivileged
 # nginx user (uid 101).
+#
+# Alpine 3.24 has BusyBox 1.37.0-r33 or later for x86_64 only: aarch64 is
+# still at r32 (CVE-2026-38754). arm64 takes busybox, busybox-binsh and
+# ssl_client 1.38.0-r9 from Alpine 3.25 instead, which fixes both CVEs and
+# needs only musl and libcrypto3/libssl3 from 3.24. Drop this branch once
+# Alpine 3.24 aarch64 ships 1.37.0-r33 or later.
+ARG TARGETARCH
 USER root
 RUN apk add --no-cache brotli-libs~=1.2.1 curl~=8.23.0 libcurl~=8.23.0 \
       'libexpat>=2.10.0-r0' 'musl>=1.2.6-r3' 'musl-utils>=1.2.6-r3' \
       'zlib>=1.3.2-r1' 'libxslt>=1.1.43-r4' 'libxml2>=2.13.9-r3' \
       'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' \
-      'busybox>=1.37.0-r33' 'busybox-binsh>=1.37.0-r33' 'ssl_client>=1.37.0-r33'
+    && if [ "$TARGETARCH" = "arm64" ]; then \
+      apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/v3.25/main \
+        'busybox>=1.38.0-r9' 'busybox-binsh>=1.38.0-r9' 'ssl_client>=1.38.0-r9'; \
+    else \
+      apk add --no-cache \
+        'busybox>=1.37.0-r33' 'busybox-binsh>=1.37.0-r33' 'ssl_client>=1.37.0-r33'; \
+    fi
 USER 101
 
 # Replace the base image's default server block with ours.
