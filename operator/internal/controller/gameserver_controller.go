@@ -2282,9 +2282,9 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		}
 		ss.Spec.Template.Spec.Containers = []corev1.Container{
 			buildGameContainer(gs, tmpl, image, ver, mc),
-			withAgentTransferFlags(
+			withAgentChown(withAgentTransferFlags(
 				buildAgentContainer(gs, tmpl, ver, r.AgentImage, r.AgentLogLevel, r.agentPullPolicy(tmpl), r.AgentResources),
-				r.AgentMaxUploadBytes, false),
+				r.AgentMaxUploadBytes, false), resolveGameSecurity(tmpl, gs), r.RestrictedWorkloads),
 		}
 		volumes := []corev1.Volume{
 			{

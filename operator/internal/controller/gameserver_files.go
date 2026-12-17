@@ -60,6 +60,30 @@ func withAgentTransferFlags(c corev1.Container, maxUploadBytes int64, filesOnly 
 	return c
 }
 
+// withAgentChown lets the agent's /files/chown set the game's owner: it adds
+// --chown-uid/--chown-gid and the CHOWN capability. It does nothing under the
+// restricted workload profile (Pod Security "restricted" allows no added
+// capability) or when the game uid is unknown (image default) or root.
+func withAgentChown(c corev1.Container, sec resolvedGameSecurity, restricted bool) corev1.Container {
+	uid := sec.RunAsUser.Value
+	if restricted || uid == nil || *uid <= 0 {
+		return c
+	}
+	c.Args = append(c.Args, "--chown-uid="+strconv.FormatInt(*uid, 10))
+	gid := sec.RunAsGroup.Value
+	if gid == nil {
+		gid = sec.FSGroup.Value
+	}
+	if gid != nil && *gid > 0 {
+		c.Args = append(c.Args, "--chown-gid="+strconv.FormatInt(*gid, 10))
+	}
+	if c.SecurityContext != nil && c.SecurityContext.Capabilities != nil {
+		c.SecurityContext = c.SecurityContext.DeepCopy()
+		c.SecurityContext.Capabilities.Add = append(c.SecurityContext.Capabilities.Add, "CHOWN")
+	}
+	return c
+}
+
 // filesTimeout is the configured idle timeout, or the default when unset.
 func (r *GameServerReconciler) filesTimeout() time.Duration {
 	if r.FilesIdleTimeout <= 0 {
@@ -132,9 +156,9 @@ func filesSafeToMount(gs *gameplanev1alpha1.GameServer) bool {
 func (r *GameServerReconciler) buildFilesPod(
 	gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion,
 ) (*corev1.Pod, error) {
-	c := withAgentTransferFlags(
+	c := withAgentChown(withAgentTransferFlags(
 		buildAgentContainer(gs, tmpl, ver, r.AgentImage, r.AgentLogLevel, r.agentPullPolicy(tmpl), r.AgentResources),
-		r.AgentMaxUploadBytes, true)
+		r.AgentMaxUploadBytes, true), resolveGameSecurity(tmpl, gs), r.RestrictedWorkloads)
 	keep := map[string]bool{"data": true, "agent-tls": true}
 	if m := modVolumeMount(tmpl, ver); m != nil {
 		keep[m.Name] = true

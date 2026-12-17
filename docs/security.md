@@ -566,7 +566,18 @@ audit-syslog-bridge) runs as:
 - `capabilities.drop: [ALL]`
 - `allowPrivilegeEscalation: false`
 
-The agent sidecar in each game pod gets the same fixed hardening. When an
+The agent sidecar in each game pod gets the same fixed hardening, with one
+exception: with `podSecurity.enforceRestricted=false` and a template (or
+server override) that sets a positive `runAsUser`, the agent also gets the
+`CHOWN` capability so SFTP `chown`/`chgrp` can give files back to the game.
+The agent then accepts only the game's uid and gid, the pod `fsGroup` and its
+own ids as new owners (never root), changes one entry at a time and never
+follows a symlink. Under Restricted admission the agent adds no capability and
+SFTP `chown` is refused as unsupported. Files and folders the agent creates
+(Files tab, SFTP) join the pod `fsGroup` with group write in every profile, so
+the game can change them without a `chown`.
+
+When an
 administrator sets `podSecurity.enforceRestricted=false`, the game container uses the legacy profile: it runs as the template's
 `spec.security.runAsUser`/`runAsGroup` when the template sets them (see
 [module authoring](module-authoring.md#security-context)), and otherwise as

@@ -227,6 +227,8 @@ var fileRouteActions = map[string]map[string]FileAction{
 	http.MethodPost: {
 		"archive": FileWrite, "write": FileWrite, "create": FileCreate,
 		"upload": FileUpload, "mkdir": FileMkdir, "rename": FileRename,
+		// chown changes metadata of one path in place, a write like any other.
+		"chown": FileWrite,
 	},
 	http.MethodDelete: {"delete": FileDelete},
 	http.MethodPut:    {"stream": FileUpload},

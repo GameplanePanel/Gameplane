@@ -54,7 +54,7 @@ var sftpSessionRoutes = []struct {
 }{
 	{http.MethodGet, regexp.MustCompile(`^/sftp/v1/servers$`)},
 	{http.MethodGet, regexp.MustCompile(`^/servers/[^/:]+/files/(list|stat|download)$`)},
-	{http.MethodPost, regexp.MustCompile(`^/servers/[^/:]+/files/(mkdir|rename)$`)},
+	{http.MethodPost, regexp.MustCompile(`^/servers/[^/:]+/files/(mkdir|rename|chown)$`)},
 	{http.MethodDelete, regexp.MustCompile(`^/servers/[^/:]+/files/delete$`)},
 	{http.MethodPut, regexp.MustCompile(`^/servers/[^/:]+/files/stream$`)},
 }
