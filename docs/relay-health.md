@@ -161,10 +161,16 @@ an isolated test backend. Expose the same UDP port through both the direct and
 provider routes. Run the driver on one client host with access to both paths.
 
 ```sh
-relay-load -echo 0.0.0.0:9000
+relay-load -echo 0.0.0.0:9000 -echo-tcp 0.0.0.0:9000 -bytes 256
 # On the client, substituting the addresses reachable from that host:
 relay-load -clients 32 -hz 128 -bytes 256 -seconds 30 direct.example:9000 relay.example:9000
+relay-load -network tcp -clients 32 -hz 128 -bytes 256 -seconds 30 direct.example:9000 relay.example:9000
 ```
+
+With `-network tcp`, each client holds one TCP connection and sends
+fixed-size messages on the same schedule. A message still unanswered at the
+end of the drain counts as lost, which over TCP means a stalled stream rather
+than a dropped packet. The TCP echo needs the same `-bytes` as the client.
 
 Each target gets the same number of sockets, send schedule and payload size.
 The driver emits a JSON object per target with scheduled sends, actual sends,
@@ -239,6 +245,65 @@ server counted 81,738 datagrams' worth of payload in each direction and the
 client received 81,738. The direct route left the FRP counters unchanged. One
 high-load direct trial also lost packets, so the host contributes variability.
 Report the individual trials when repeating this procedure on a deployment.
+
+### Cross-namespace FRP UDP and TCP comparison
+
+On December 18, 2026, `tunnel/bench/frp_netns.py` ran each role in its own
+Docker network namespace on one bridge: frps; the echo endpoint with frpc
+beside it; and each client. Every packet crossed veth pairs and a Linux
+bridge, the same path as between pods on a bridged CNI. Each role had one CPU
+on a 4-vCPU Xeon 2.1 GHz Firecracker VM (kernel 6.18.44, cgroup v1, Docker
+29.9.3, FRP 0.71.0). Every client sent a 256-byte message at 128 Hz, for
+10 seconds per trial. Two series each ran both route orders, so every row is
+the worst of four trials. Relay CPU is the combined frpc and frps
+CPU-seconds per trial.
+
+```sh
+python3 tunnel/bench/frp_netns.py --image <image with /bin/frpc, /bin/frps, /bin/relay-load> --output series.jsonl
+```
+
+The [first series](https://github.com/GameplanePanel/tunnel/blob/master/bench/results/frp-netns-series-1.jsonl) and
+[second series](https://github.com/GameplanePanel/tunnel/blob/master/bench/results/frp-netns-series-2.jsonl)
+hold all 64 trial records.
+
+| Offered packets/s | Protocol | Route | Minimum sent/s | Loss % | RTT p95/p99 ms | Jitter p95/p99 ms | Relay CPU s |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 1,024 | UDP | Direct | 1,024 | 0 | 0.26 / 0.47 | 0.17 / 0.67 | 0.00 |
+| 1,024 | UDP | FRP | 1,024 | 0 | 0.82 / 1.17 | 0.34 / 1.09 | 6.65 |
+| 4,096 | UDP | Direct | 4,095.8 | 0 | 0.25 / 0.77 | 0.22 / 1.17 | 0.01 |
+| 4,096 | UDP | FRP | 4,096 | 0 | 0.76 / 1.12 | 0.37 / 0.92 | 15.77 |
+| 8,192 | UDP | Direct | 8,190.9 | 0 | 0.24 / 0.48 | 0.19 / 0.79 | 0.00 |
+| 8,192 | UDP | FRP | 8,192 | 0.01 | 6.21 / 11.74 | 5.97 / 10.47 | 18.44 |
+| 16,384 | UDP | Direct | 16,384 | 0 | 0.23 / 0.39 | 0.19 / 0.53 | 0.01 |
+| 16,384 | UDP | FRP | 16,384 | 8.60 | 24.29 / 29.14 | 20.41 / 26.36 | 18.59 |
+| 1,024 | TCP | Direct | 1,024 | 0 | 0.25 / 0.37 | 0.15 / 0.54 | 0.00 |
+| 1,024 | TCP | FRP | 1,024 | 0 | 1.03 / 2.69 | 1.23 / 2.86 | 5.09 |
+| 4,096 | TCP | Direct | 4,095.8 | 0 | 0.27 / 0.54 | 0.20 / 0.91 | 0.01 |
+| 4,096 | TCP | FRP | 4,096 | 0 | 0.51 / 0.71 | 0.29 / 0.61 | 13.79 |
+| 8,192 | TCP | Direct | 8,192 | 0 | 0.26 / 0.42 | 0.20 / 0.58 | 0.00 |
+| 8,192 | TCP | FRP | 8,192 | 0 | 0.72 / 1.12 | 0.46 / 1.02 | 17.43 |
+| 16,384 | TCP | Direct | 16,370.2 | 0 | 0.26 / 0.40 | 0.21 / 0.51 | 0.01 |
+| 16,384 | TCP | FRP | 16,384 | 0 | 18.23 / 24.65 | 15.47 / 23.16 | 18.08 |
+
+Under the same budget as above (at least 99% of offered sends, at most 0.1%
+loss, at most 5 ms each for p99 RTT and jitter), FRP passed all four trials
+up to 4,096 packets/s for UDP and up to 8,192 packets/s for TCP. Direct
+passed at every rate. At the first failing rate frpc and frps together used
+about 1.8 of their 2 CPUs. Relay CPU sets the limit, so give the relay more
+CPU before adding players to a game near that rate. TCP lost nothing
+because every leg is a TCP stream that retransmits: overload shows as delay,
+not loss.
+UDP over FRP rides the same TCP work connection, so overload first shows as
+delay and then as loss.
+
+### Routes not yet measured
+
+These results come from one host, so they do not qualify real nodes, a WAN
+path, the hosted Tailscale direct or DERP routes, or Playit. Those rows stay
+open in [#976](https://github.com/GameplanePanel/Gameplane/issues/976).
+Repeat the cross-namespace procedure with the client, relay and endpoint on
+separate nodes, record the route actually taken (direct tailnet or DERP), and
+add each provider's result here.
 
 ## Regression coverage
 
