@@ -1,8 +1,10 @@
 package files
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -35,6 +37,28 @@ func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	httpjson.Write(w, http.StatusOK, e)
+}
+
+// followedTarget resolves raw like followed with the last link followed, and
+// refuses a dangling last link with os.ErrNotExist: an operation that acts on
+// a link's target (chown, setstat) must not change the link itself when its
+// target is missing, as chown(2) and utimensat(2) answer ENOENT.
+func (h *handler) followedTarget(raw string) ([]string, error) {
+	comps, err := h.followed(raw, true)
+	if err != nil || len(comps) == 0 {
+		return comps, err
+	}
+	e, err := h.statEntry(comps)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return comps, nil
+		}
+		return nil, err
+	}
+	if strings.HasPrefix(e.Mode, "L") {
+		return nil, fmt.Errorf("%w: dangling link", os.ErrNotExist)
+	}
+	return comps, nil
 }
 
 func (h *handler) statEntry(comps []string) (Entry, error) {

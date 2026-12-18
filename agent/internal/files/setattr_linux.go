@@ -82,7 +82,13 @@ func (h *handler) setattr(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
 	// nofollow=true changes a link's own times (lsetstat); mode and size
 	// always apply to a file or folder.
-	comps, err := h.followed(q.Get("path"), q.Get("nofollow") != "true")
+	var comps []string
+	var err error
+	if q.Get("nofollow") == "true" {
+		comps, err = h.followed(q.Get("path"), false)
+	} else {
+		comps, err = h.followedTarget(q.Get("path"))
+	}
 	if err != nil {
 		h.fail(w, err)
 		return
