@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
@@ -123,6 +124,11 @@ func (h *handler) setattrPath(comps []string, r setattrReq) error {
 		}
 	}
 	if r.hasMode {
+		if name == "" {
+			// The data root is the game's own folder: a mode change could
+			// lock the game or the agent out of it.
+			return fmt.Errorf("%w: data root mode", os.ErrPermission)
+		}
 		if err := h.chmodAt(dirFD, parents, name, r.mode); err != nil {
 			return err
 		}

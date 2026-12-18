@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
@@ -97,9 +98,13 @@ func (h *handler) link(w http.ResponseWriter, req *http.Request) {
 		switch {
 		case errors.Is(err, unix.EEXIST):
 			h.fail(w, errFileExists)
-		case errors.Is(err, unix.EPERM):
+		case errors.Is(err, unix.EPERM) && isDirAt(srcDir, srcName):
 			// Linux answers EPERM for a hard link to a folder.
 			h.fail(w, errNotFile)
+		case errors.Is(err, unix.EPERM):
+			// fs.protected_hardlinks: the agent may not link a file it
+			// does not own and cannot write.
+			h.fail(w, fmt.Errorf("link %q: %w", dstName, os.ErrPermission))
 		default:
 			h.fail(w, fmt.Errorf("link %q: %w", dstName, err))
 		}
@@ -169,17 +174,21 @@ func targetInRoot(depth int, target string) error {
 	if strings.HasPrefix(target, "/") {
 		return fmt.Errorf("%w (absolute link target)", errPathOutOfRoot)
 	}
+	// ".." may only lead the target: after a name it would climb back out of
+	// a folder that may itself be a link, which a lexical count can't see.
+	named := false
 	for _, c := range strings.Split(target, "/") {
 		switch {
 		case c == "" || c == ".":
 		case c == "..":
 			depth--
-			if depth < 0 {
+			if named || depth < 0 {
 				return fmt.Errorf("%w (link target)", errPathOutOfRoot)
 			}
 		case reservedName(c):
 			return errDotfile
 		default:
+			named = true
 			depth++
 		}
 	}

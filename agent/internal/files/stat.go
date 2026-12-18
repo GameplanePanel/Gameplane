@@ -3,6 +3,7 @@ package files
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -16,7 +17,8 @@ import (
 func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 	// follow=true answers for a link's target (SFTP stat); without it the
 	// link itself (lstat).
-	comps, err := h.followed(req.URL.Query().Get("path"), req.URL.Query().Get("follow") == "true")
+	follow := req.URL.Query().Get("follow") == "true"
+	comps, err := h.followed(req.URL.Query().Get("path"), follow)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -24,6 +26,12 @@ func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 	e, err := h.statEntry(comps)
 	if err != nil {
 		h.fail(w, err)
+		return
+	}
+	if follow && strings.HasPrefix(e.Mode, "L") {
+		// A dangling link: its target does not exist inside the root, so a
+		// stat that follows it finds nothing, as stat(2) answers ENOENT.
+		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
 	httpjson.Write(w, http.StatusOK, e)
