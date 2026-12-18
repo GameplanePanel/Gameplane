@@ -547,7 +547,7 @@ paths:
         - { in: path, name: name, required: true, schema: { type: string } }
         - { in: query, name: path, required: true, schema: { type: string } }
         - { in: query, name: id, required: true, schema: { type: string } }
-        - { in: query, name: offset, schema: { type: integer } }
+        - { in: query, name: offset, required: true, schema: { type: integer } }
       responses:
         '204':
           description: Written
@@ -564,8 +564,8 @@ paths:
         - { in: path, name: name, required: true, schema: { type: string } }
         - { in: query, name: path, required: true, schema: { type: string } }
         - { in: query, name: id, required: true, schema: { type: string } }
-        - { in: query, name: offset, schema: { type: integer } }
-        - { in: query, name: length, schema: { type: integer } }
+        - { in: query, name: offset, required: true, schema: { type: integer } }
+        - { in: query, name: length, required: true, schema: { type: integer } }
       responses:
         '200':
           description: OK

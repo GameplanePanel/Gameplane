@@ -387,6 +387,7 @@ paths:
           schema: { type: string }
         - in: query
           name: offset
+          required: true
           schema: { type: integer }
       responses:
         "204": { description: OK }
@@ -407,9 +408,11 @@ paths:
           schema: { type: string }
         - in: query
           name: offset
+          required: true
           schema: { type: integer }
         - in: query
           name: length
+          required: true
           schema: { type: integer }
       responses:
         "200": { description: OK }

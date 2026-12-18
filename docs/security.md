@@ -576,8 +576,9 @@ same image, carrying the `CHOWN` file capability. `allowPrivilegeEscalation`
 stays `false` (the file capability grants nothing beyond what the pod added),
 and the binary does not start in a pod that does not add `CHOWN`.
 The agent then accepts only the game's uid and gid, the pod `fsGroup` and its
-own ids as new owners (never root), changes one entry at a time and never
-follows a symlink (the `chown` target is the entry itself). Under Restricted admission the agent adds no capability and
+own ids as new owners (never root) and changes one entry at a time. A symbolic
+link at the end of the path is followed inside the data root unless
+`nofollow=true` asks for the link itself. Under Restricted admission the agent adds no capability and
 SFTP `chown` is refused as unsupported. Files and folders the agent creates
 (Files tab, SFTP) join the pod `fsGroup` with group write in every profile, so
 the game can change them without a `chown`.
@@ -864,8 +865,8 @@ earlier:
   and never re-open an absolute path. Writes are atomic: temp file in the
   parent descriptor, `fsync`, `renameat` in the same directory. Edit sessions
   (`/files/edit*`) write a temp copy and replace the target by one atomic
-  rename on commit, with the same access rules; abort or a dropped connection
-  leaves the old file. At most 256 sessions are open per agent and an idle one
+  rename on commit, with the same access rules; an abort, an idle timeout or a
+  failed write (the commit is then refused) leaves the old file. At most 256 sessions are open per agent and an idle one
   is aborted after 15 minutes.
 - Recursive delete walks descriptors and unlinks links as links; it never
   follows a link. It refuses trees that contain reserved names (below).

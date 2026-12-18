@@ -183,8 +183,13 @@ func (h *handler) openEntry(dirFD int, parents []string, name string, flags int)
 // chmodAt sets the permission bits of one entry through a descriptor, so a
 // symlink swapped in after the walk is never followed. The setgid bit of a
 // folder is kept; setuid, setgid on files and sticky are never set.
+//
+// The entry is opened with O_PATH, so changing the mode of a file the agent
+// owns but may not read (after a chmod 000, say) still works. A descriptor
+// opened that way can't be passed to fchmod, so the change goes through its
+// /proc/self/fd name, which names exactly the opened entry.
 func (h *handler) chmodAt(dirFD int, parents []string, name string, mode uint32) error {
-	fd, st, err := h.openEntry(dirFD, parents, name, fileFlags)
+	fd, st, err := h.openPathEntry(dirFD, parents, name)
 	if err != nil {
 		return err
 	}
@@ -192,10 +197,47 @@ func (h *handler) chmodAt(dirFD int, parents []string, name string, mode uint32)
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		mode |= st.Mode & unix.S_ISGID
 	}
-	if err := unix.Fchmod(fd, mode); err != nil {
+	if err := unix.Fchmodat(unix.AT_FDCWD, "/proc/self/fd/"+strconv.Itoa(fd), mode, 0); err != nil {
 		return fmt.Errorf("chmod %q: %w", name, err)
 	}
 	return nil
+}
+
+// openPathEntry opens one regular file or folder with O_PATH|O_NOFOLLOW: no
+// read or write access is needed, and a symbolic link is refused like
+// openChild refuses it.
+func (h *handler) openPathEntry(dirFD int, parents []string, name string) (int, unix.Stat_t, error) {
+	var st unix.Stat_t
+	if name == "" {
+		fd, err := openat(dirFD, ".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return -1, st, err
+		}
+		if err := unix.Fstat(fd, &st); err != nil {
+			closeFD(fd)
+			return -1, st, fmt.Errorf("stat root: %w", err)
+		}
+		return fd, st, nil
+	}
+	h.fire("open", parents, name)
+	fd, err := openat(dirFD, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, st, fmt.Errorf("open %q: %w", name, err)
+	}
+	if err := unix.Fstat(fd, &st); err != nil {
+		closeFD(fd)
+		return -1, st, fmt.Errorf("stat %q: %w", name, err)
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFREG, unix.S_IFDIR:
+		return fd, st, nil
+	case unix.S_IFLNK:
+		closeFD(fd)
+		return -1, st, h.symlinkError(dirFD, parents, name)
+	default:
+		closeFD(fd)
+		return -1, st, fmt.Errorf("%w: not a regular file or directory", errBadPath)
+	}
 }
 
 // truncateAt sets the size of one regular file in place.
@@ -269,14 +311,15 @@ func (h *handler) statfsPath(comps []string) (Statfs, error) {
 		return Statfs{}, err
 	}
 	defer closeFD(dirFD)
-	if name != "" {
-		var st unix.Stat_t
-		if err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			return Statfs{}, fmt.Errorf("stat %q: %w", name, err)
-		}
+	// The entry's own descriptor: a folder may be the mount point of
+	// another volume (a separate mods volume, say).
+	fd, _, err := h.openPathEntry(dirFD, parentsOf(comps), name)
+	if err != nil {
+		return Statfs{}, err
 	}
+	defer closeFD(fd)
 	var s unix.Statfs_t
-	if err := unix.Fstatfs(dirFD, &s); err != nil {
+	if err := unix.Fstatfs(fd, &s); err != nil {
 		return Statfs{}, fmt.Errorf("statfs: %w", err)
 	}
 	return statfsFrom(&s), nil
