@@ -191,9 +191,25 @@ func TestStream_ClientCancelKeepsExistingFile(t *testing.T) {
 func TestStream_DotfileRejected(t *testing.T) {
 	h, root, _ := raceHandler(t)
 	h.maxUploadBytes = DefaultMaxUploadBytes
-	resp := streamTo(t, h, "/files/stream?path=/.env", strings.NewReader("x"))
+	resp := streamTo(t, h, "/files/stream?path=/.gameplane-env", strings.NewReader("x"))
 	if resp.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d, want 400", resp.Code)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".gameplane-env")); !os.IsNotExist(err) {
+		t.Fatalf("reserved file created: %v", err)
+	}
+	assertNoStreamTemp(t, root)
+}
+
+func TestStream_PlainDotfileAllowed(t *testing.T) {
+	h, root, _ := raceHandler(t)
+	h.maxUploadBytes = DefaultMaxUploadBytes
+	resp := streamTo(t, h, "/files/stream?path=/.env", strings.NewReader("x"))
+	if resp.Code >= 400 {
+		t.Fatalf("status=%d body=%q, want success", resp.Code, resp.Body.String())
+	}
+	if got, err := os.ReadFile(filepath.Join(root, ".env")); err != nil || string(got) != "x" {
+		t.Fatalf("stored %q err=%v", got, err)
 	}
 	assertNoStreamTemp(t, root)
 }

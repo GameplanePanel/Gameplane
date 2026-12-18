@@ -1,10 +1,15 @@
 package mods
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
 )
 
 // openModsRoot anchors removal to the configured data volume. Open each mods
@@ -72,4 +77,55 @@ func removeModEntry(root *os.Root, name string, recursive bool) error {
 		return root.RemoveAll(name)
 	}
 	return root.Remove(name)
+}
+
+// refuseLinkedDir refuses a mods request when the mods folder, or a folder
+// on the way to it below the data root, is a symbolic link. Listing, upload
+// and install work on plain paths, and users can make links in the data
+// volume (SFTP, the game itself): a link could otherwise send the agent's
+// temp files, manifest or listing outside the volume. A missing folder is
+// fine: upload and install create it. Removal walks the folder through
+// openModsRoot, which refuses links itself.
+func (h *handler) refuseLinkedDir(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if h.dir != "" {
+			if err := h.checkPlainDir(); err != nil {
+				httpjson.Error(w, http.StatusBadRequest, "the mods folder is a link or not a folder")
+				return
+			}
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
+// checkPlainDir reports ErrEscapesRoot when an existing component of h.dir
+// below the data root is a symbolic link or not a folder.
+func (h *handler) checkPlainDir() error {
+	rel, err := filepath.Rel(h.dataRoot, h.dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return ErrEscapesRoot
+	}
+	if rel == "." {
+		return nil
+	}
+	root, err := os.OpenRoot(h.dataRoot)
+	if err != nil {
+		return fmt.Errorf("open mod data root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	walked := ""
+	for _, component := range strings.Split(rel, string(os.PathSeparator)) {
+		walked = filepath.Join(walked, component)
+		info, err := root.Lstat(walked)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("inspect mod directory: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return ErrEscapesRoot
+		}
+	}
+	return nil
 }

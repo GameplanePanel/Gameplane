@@ -168,7 +168,10 @@ Permissions:
   collaborator access, the same as in the Files tab.
 - The root and the server folders are read-only over SFTP. You create, rename
   and delete files inside a server, not the server folder itself.
-- Dotfiles are never listed or created over SFTP.
+- Dotfiles such as `.env` are listed and can be read, written, renamed and
+  deleted like any other file. Gameplane's own files are hidden and refused:
+  names starting with `.gameplane` (for example `.gameplane-mods.json`) and the
+  temporary names of writes in progress. The Files tab shows the same.
 - An SFTP session has no shell, no commands and no port forwarding. It only
   moves files.
 
@@ -186,12 +189,64 @@ an upload.
 `chown` per file or folder; OpenSSH has no recursive `chown`), and accept only
 the game's uid and gid, the `fsGroup` and the agent's own ids. Any other owner,
 root included, is refused with "Permission denied". Under Restricted admission
-they fail with "Operation unsupported".
+they fail with "Bad message".
 
 A login that is refused for any reason (wrong password, revoked key, no access
 to the server in the username, a disabled account) gets the same generic
 refusal from the SFTP server. The client shows only a failed login. This is on
 purpose, so a refusal does not reveal which servers exist.
+
+### What works like OpenSSH
+
+The endpoint behaves like OpenSSH's `sftp-server`, so common clients and sync
+tools work without special settings.
+
+Commands that work in `sftp`:
+
+- `chmod` (up to `0777`), `put -p` and `get -p` (times), and truncate. They are
+  applied. `chown` and `chgrp` work as described above.
+- `df` shows the free space of the server's volume. Folders above a server
+  answer a fixed read-only record.
+- `cp` copies a file on the server (it is read and written through the API as
+  one atomic write).
+- `cd ~` goes to `/`. `ls -l` shows `root` and `gameplane` for uid 0 and 65532.
+  Other ids stay numeric.
+- `ln -s` makes a symbolic link, `ln` makes a hard link (same server only), and
+  `readlink` shows a link's target. `stat` follows links and `lstat` does not.
+- Append mode, writes in any order, overwriting a file in place, reading a file
+  while it is open for writing, and truncating an open file all work. The file
+  is replaced atomically when the handle closes. If the connection drops, the
+  old file stays. A file opened and closed without a write is left untouched.
+- `fsync` is accepted, and `rename` replaces an existing target like
+  `posix-rename`.
+
+Extensions answered: `fstatvfs@openssh.com`, `statvfs@openssh.com`,
+`fsync@openssh.com`, `lsetstat@openssh.com`, `limits@openssh.com`,
+`expand-path@openssh.com`, `copy-data`, `home-directory`,
+`users-groups-by-id@openssh.com`, `posix-rename@openssh.com` and
+`hardlink@openssh.com`.
+
+Links stay inside the server's folder. `ln -s` with an absolute target takes it
+as an SFTP path: it must be in the same server, and the link is stored relative
+to its own folder, so the game reads it the same way. A relative target may not
+climb above the server folder. Links made in other ways (by the game, for
+example) are resolved inside the server folder like a chroot when you follow
+them over SFTP. The mode and size of a server's own folder can't be changed,
+because it is the game's data root; its times can.
+
+What does not work:
+
+- Setuid, setgid and sticky bits cannot be set.
+- `chmod` and `touch` on files owned by the game's user fail with "Permission
+  denied", because the agent is not root.
+- A link that points outside the server folder can be created, but it resolves
+  inside the folder.
+- There is no recursive `rm`. SFTP has none, so clients delete file by file, as
+  with OpenSSH.
+- A request the server cannot accept (for example a bad attribute or a file over
+  `files.maxUploadSize`) answers "Bad message" or "file too large". Refusals of
+  dotfile or path escapes stay "Permission denied".
+- Kernels older than 5.6 refuse any path that goes through a link.
 
 ### Listing cache
 

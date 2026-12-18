@@ -223,7 +223,12 @@ func serveFileRoute(w http.ResponseWriter, req *http.Request, next http.Handler,
 	}
 	if _, isSFTP := auth.SFTPCallerFromContext(req.Context()); isSFTP {
 		// SFTP rows name the file target (spec 040 FR-020); the path is a query parameter on these routes.
-		auth.SetAuditTarget(req.Context(), cl+"/"+ns+"/"+server+" "+req.URL.Query().Get("path"))
+		// Link routes name a second path, the link's target: record it too.
+		t := cl + "/" + ns + "/" + server + " " + req.URL.Query().Get("path")
+		if target := req.URL.Query().Get("target"); target != "" {
+			t += " -> " + target
+		}
+		auth.SetAuditTarget(req.Context(), t)
 	}
 	next.ServeHTTP(w, req.WithContext(ctx))
 }

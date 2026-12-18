@@ -58,7 +58,7 @@ func TestFileSelectionArchive(t *testing.T) {
 		status int
 	}{
 		{[]string{"/no-such-file"}, 404}, {[]string{"/first", "/first/config"}, 400}, {[]string{"/first", "/first"}, 400},
-		{[]string{"/.state"}, 400}, {[]string{"/"}, 400},
+		{[]string{"/.gameplane-x"}, 400}, {[]string{"/.state"}, 404}, {[]string{"/"}, 400},
 	} {
 		res := get(t, address, "/files/archive", url.Values{"path": item.paths})
 		res.Body.Close()
@@ -79,7 +79,7 @@ func TestArchiveDoesNotPublishRefusedSelection(t *testing.T) {
 		want     int
 		populate func(string) error
 	}{
-		{"hidden", 400, func(p string) error { return os.WriteFile(filepath.Join(p, ".private"), []byte("secret"), 0o600) }},
+		{".gameplane-state", 400, func(p string) error { return os.WriteFile(filepath.Join(p, "x"), []byte("secret"), 0o600) }},
 		{"symlink", 400, func(p string) error { return os.Symlink(t.TempDir(), filepath.Join(p, "link")) }},
 		{"large", 413, func(p string) error {
 			name := filepath.Join(p, "large")
@@ -115,6 +115,59 @@ func TestArchiveDoesNotPublishRefusedSelection(t *testing.T) {
 	}
 }
 
+func TestArchiveSkipsReservedAndIncludesPlainDotfiles(t *testing.T) {
+	address, root := newServer(t)
+	folder := filepath.Join(root, "folder")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		".private":         "plain dotfile",
+		"visible":          "visible",
+		".gameplane-state": "reserved",
+		".upload-123":      "reserved temp",
+	} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := url.Values{"path": {"/folder"}, "dest": {"/result.zip"}}
+	res := get(t, address, "/files/archive", q)
+	data, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("GET archive: %d %v", res.StatusCode, err)
+	}
+	post, err := testPost(t, address+"/files/archive?"+q.Encode(), "application/octet-stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post.Body.Close()
+	if post.StatusCode != http.StatusCreated {
+		t.Fatalf("POST archive: %d want 201", post.StatusCode)
+	}
+	saved, err := os.ReadFile(filepath.Join(root, "result.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, blob := range map[string][]byte{"download": data, "saved": saved} {
+		zr, err := zip.NewReader(bytes.NewReader(blob), int64(len(blob)))
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		got := map[string]bool{}
+		for _, f := range zr.File {
+			got[f.Name] = true
+		}
+		if !got["folder/.private"] || !got["folder/visible"] {
+			t.Errorf("%s: plain dotfile or visible file missing: %v", label, got)
+		}
+		if got["folder/.gameplane-state"] || got["folder/.upload-123"] {
+			t.Errorf("%s: reserved entries archived: %v", label, got)
+		}
+	}
+}
+
 func TestArchiveRequestBoundaries(t *testing.T) {
 	h := &handler{root: t.TempDir()}
 	request := func(method string, paths url.Values, want int) {
@@ -127,7 +180,7 @@ func TestArchiveRequestBoundaries(t *testing.T) {
 	}
 	request(http.MethodGet, nil, http.StatusBadRequest)
 	request(http.MethodGet, url.Values{"path": make([]string, maxArchiveSelection+1)}, http.StatusBadRequest)
-	for _, dest := range []string{"", "/.private/a.zip", "/source.txt", "/source/a.zip"} {
+	for _, dest := range []string{"", "/.gameplane/a.zip", "/source.txt", "/source/a.zip"} {
 		request(http.MethodPost, url.Values{"path": {"/source"}, "dest": {dest}}, http.StatusBadRequest)
 	}
 	h.archiveLock.Lock()

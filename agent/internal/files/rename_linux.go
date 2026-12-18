@@ -24,12 +24,12 @@ func (h *handler) rename(w http.ResponseWriter, req *http.Request) {
 		h.badRequest(w, err)
 		return
 	}
-	fromComps, err := h.components(body.From)
+	fromComps, err := h.followed(body.From, false)
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
-	toComps, err := h.components(body.To)
+	toComps, err := h.followed(body.To, false)
 	if err != nil {
 		h.fail(w, err)
 		return

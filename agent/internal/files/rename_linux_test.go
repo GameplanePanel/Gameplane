@@ -89,13 +89,34 @@ func TestRename_RootRefused(t *testing.T) {
 
 func TestRename_DotfileRefused(t *testing.T) {
 	h, root, _ := raceHandler(t)
+	put(t, filepath.Join(root, ".gameplane-secret"), "s")
+	put(t, filepath.Join(root, "a.txt"), "A")
+	if resp := doRename(t, h, "/.gameplane-secret", "/x.txt", false); resp.Code != http.StatusBadRequest {
+		t.Fatalf("reserved source: status=%d, want 400", resp.Code)
+	}
+	if resp := doRename(t, h, "/a.txt", "/.gameplane-hidden", false); resp.Code != http.StatusBadRequest {
+		t.Fatalf("reserved destination: status=%d, want 400", resp.Code)
+	}
+	if resp := doRename(t, h, "/a.txt", "/.upload-1", false); resp.Code != http.StatusBadRequest {
+		t.Fatalf("temp-prefix destination: status=%d, want 400", resp.Code)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "a.txt")); err != nil {
+		t.Fatalf("source disturbed: %v", err)
+	}
+}
+
+func TestRename_PlainDotfilesAllowed(t *testing.T) {
+	h, root, _ := raceHandler(t)
 	put(t, filepath.Join(root, ".secret"), "s")
 	put(t, filepath.Join(root, "a.txt"), "A")
-	if resp := doRename(t, h, "/.secret", "/x.txt", false); resp.Code != http.StatusBadRequest {
-		t.Fatalf("dotfile source: status=%d, want 400", resp.Code)
+	if resp := doRename(t, h, "/.secret", "/x.txt", false); resp.Code != http.StatusNoContent {
+		t.Fatalf("dotfile source: status=%d, want 204", resp.Code)
 	}
-	if resp := doRename(t, h, "/a.txt", "/.hidden", false); resp.Code != http.StatusBadRequest {
-		t.Fatalf("dotfile destination: status=%d, want 400", resp.Code)
+	if resp := doRename(t, h, "/a.txt", "/.hidden", false); resp.Code != http.StatusNoContent {
+		t.Fatalf("dotfile destination: status=%d, want 204", resp.Code)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, ".hidden")); err != nil || string(got) != "A" {
+		t.Fatalf("renamed dotfile: %q %v", got, err)
 	}
 }
 

@@ -16,7 +16,7 @@ import (
 // that is renamed over the target only once the body has been copied in full.
 func (h *handler) stream(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
-	comps, err := h.components(q.Get("path"))
+	comps, err := h.followed(q.Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return

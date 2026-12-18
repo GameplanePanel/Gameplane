@@ -1,8 +1,11 @@
 package files
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -11,9 +14,13 @@ import (
 )
 
 // stat returns the Entry for one path (spec 040 T005). A symlink at the final
-// component is reported as itself (lstat), like /files/list; it is never followed.
+// component is reported as itself (lstat), like /files/list, unless
+// follow=true asks for its target (resolved inside the data root).
 func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	// follow=true answers for a link's target (SFTP stat); without it the
+	// link itself (lstat).
+	follow := req.URL.Query().Get("follow") == "true"
+	comps, err := h.followed(req.URL.Query().Get("path"), follow)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -23,7 +30,35 @@ func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	if follow && strings.HasPrefix(e.Mode, "L") {
+		// A dangling link: its target does not exist inside the root, so a
+		// stat that follows it finds nothing, as stat(2) answers ENOENT.
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
 	httpjson.Write(w, http.StatusOK, e)
+}
+
+// followedTarget resolves raw like followed with the last link followed, and
+// refuses a dangling last link with errLinkTraversal (400, like a read or
+// write through it): an operation that acts on a link's target (chown,
+// setstat) must never change the link itself when its target is missing.
+func (h *handler) followedTarget(raw string) ([]string, error) {
+	comps, err := h.followed(raw, true)
+	if err != nil || len(comps) == 0 {
+		return comps, err
+	}
+	e, err := h.statEntry(comps)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return comps, nil
+		}
+		return nil, err
+	}
+	if strings.HasPrefix(e.Mode, "L") {
+		return nil, errLinkTraversal
+	}
+	return comps, nil
 }
 
 func (h *handler) statEntry(comps []string) (Entry, error) {

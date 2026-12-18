@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,9 +33,10 @@ import (
 // enforced in one place.
 var errPathOutOfRoot = errors.New("path escapes root")
 
-// errDotfile rejects any path with a dot-prefixed component. Dotfiles in the
-// data root hold agent-managed state (e.g. the mods manifest) and are not
-// part of the file-browser surface. Like errPathOutOfRoot it is safe to echo.
+// errDotfile rejects any path with a reserved component (follow_linux.go):
+// Gameplane's own state, such as the mods manifest, and the temporary files
+// of writes in progress. Other dotfiles are ordinary files. The message is
+// kept for clients that match it. Like errPathOutOfRoot it is safe to echo.
 var errDotfile = errors.New("dotfile access denied")
 
 // errFileExists is a client-safe conflict for create-only operations.
@@ -64,12 +66,6 @@ var errBadRename = errors.New("invalid rename")
 
 // errBadOffset refuses a resume offset beyond the existing file's size.
 var errBadOffset = errors.New("offset beyond existing file size")
-
-// hasDotComponent reports whether the slash-separated relative path rel
-// (already stripped of its leading slash) has a dot-prefixed component.
-func hasDotComponent(rel string) bool {
-	return strings.HasPrefix(rel, ".") || strings.Contains(rel, "/.")
-}
 
 // readableDotfiles are the only dotfiles /files/read serves: the pack
 // manifests the itzg image writes at the data root, which the API reads to
@@ -123,6 +119,9 @@ type handler struct {
 
 	// chown lists the owners /files/chown may set; disabled by default.
 	chown chownIDs
+
+	// edits holds the open edit sessions (session_linux.go).
+	edits editSessions
 }
 
 // DefaultMaxUploadBytes is the /files/stream limit when no option sets one
@@ -162,6 +161,12 @@ func Mount(r chi.Router, root string, opts ...Option) {
 		r.Post("/archive", h.archive)
 		r.Post("/upload", h.upload)
 		r.Put("/stream", h.stream)
+		// Edit sessions (session_linux.go): writes carry file data, so they
+		// are not bounded by the operation timeout.
+		r.Put("/editwrite", h.editWrite)
+		r.Post("/editopen", h.editOpen)
+		r.Post("/editcommit", h.editEnd(true))
+		r.Delete("/editabort", h.editEnd(false))
 		r.Group(func(bounded chi.Router) {
 			bounded.Use(middleware.Timeout(30 * time.Second))
 			bounded.Get("/list", h.list)
@@ -171,6 +176,15 @@ func Mount(r chi.Router, root string, opts ...Option) {
 			bounded.Post("/create", h.create)
 			bounded.Post("/mkdir", h.mkdir)
 			bounded.Post("/chown", h.chownTarget)
+			bounded.Post("/setattr", h.setattr)
+			bounded.Get("/statfs", h.statfs)
+			bounded.Post("/symlink", h.symlink)
+			bounded.Post("/link", h.link)
+			bounded.Get("/readlink", h.readlink)
+			bounded.Get("/editread", h.editRead)
+			bounded.Get("/editstat", h.editStat)
+			bounded.Post("/edittruncate", h.editTruncate)
+			bounded.Post("/editsync", h.editSync)
 			bounded.Post("/rename", h.rename)
 			bounded.Delete("/delete", h.del)
 		})
@@ -201,8 +215,13 @@ func (h *handler) resolve(rel string) (string, error) {
 	if rel == "" {
 		return h.root, nil
 	}
-	if hasDotComponent(rel) {
+	if hasReservedComponent(rel) {
 		return "", errDotfile
+	}
+	// ".." is refused outright rather than clamped at the root, so a request
+	// that tries to climb out gets a 400, not a file it did not name.
+	if slices.Contains(strings.Split(rel, "/"), "..") {
+		return "", errPathOutOfRoot
 	}
 	abs := filepath.Join(h.root, filepath.Clean("/"+rel))
 	if !strings.HasPrefix(abs, h.root+string(os.PathSeparator)) && abs != h.root {
@@ -247,7 +266,7 @@ func (h *handler) fail(w http.ResponseWriter, err error) {
 }
 
 func (h *handler) list(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -262,6 +281,9 @@ func (h *handler) list(w http.ResponseWriter, req *http.Request) {
 
 func (h *handler) read(w http.ResponseWriter, req *http.Request) {
 	comps, err := h.readComponents(req.URL.Query().Get("path"))
+	if err == nil {
+		comps, err = h.followComponents(comps, true)
+	}
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -294,7 +316,7 @@ func (h *handler) read(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *handler) download(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -352,7 +374,8 @@ func (h *handler) create(w http.ResponseWriter, req *http.Request) {
 // storeRequest shares the bounded, atomic write path for create and replace.
 // Copy failures leave the destination untouched; body-limit failures are 413.
 func (h *handler) storeRequest(w http.ResponseWriter, req *http.Request, createOnly bool) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	// A write follows a link to its target; a create makes a new entry.
+	comps, err := h.followed(req.URL.Query().Get("path"), !createOnly)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -389,7 +412,7 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 		h.badRequest(w, err)
 		return
 	}
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -473,7 +496,7 @@ func (h *handler) storePart(comps []string, filename string, src io.Reader, limi
 	if name == "." || name == ".." || name == string(os.PathSeparator) {
 		return errors.New("invalid filename")
 	}
-	if strings.HasPrefix(name, ".") {
+	if reservedName(name) {
 		return errDotfile
 	}
 	return h.storeIn(comps, name, ".upload-", false, storeReplace, func(dst io.Writer) error {
@@ -491,7 +514,7 @@ func (h *handler) storePart(comps []string, filename string, src io.Reader, limi
 }
 
 func (h *handler) mkdir(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), false)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -504,7 +527,7 @@ func (h *handler) mkdir(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *handler) del(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), false)
 	if err != nil {
 		h.fail(w, err)
 		return

@@ -64,7 +64,7 @@ func TestChownRefusesOtherOwners(t *testing.T) {
 			t.Errorf("%s: status %d, want 403", q, code)
 		}
 	}
-	for _, q := range []string{"path=/level.dat&uid=-1", "path=/level.dat&uid=abc", "path=/.hidden&uid=1000", "path=/../x&uid=1000"} {
+	for _, q := range []string{"path=/level.dat&uid=-1", "path=/level.dat&uid=abc", "path=/.gameplane-hidden&uid=1000", "path=/../x&uid=1000"} {
 		if code := chownCall(t, h, q); code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", q, code)
 		}

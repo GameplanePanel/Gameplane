@@ -206,8 +206,8 @@ func (a *selectionArchive) addFolder(components []string, name string, folder *o
 			return fmt.Errorf("list archive directory: %w", err)
 		}
 		for _, child := range names {
-			if strings.HasPrefix(child, ".") {
-				return errDotfile
+			if reservedName(child) {
+				continue
 			}
 			if strings.ContainsAny(child, "\\:") {
 				return errBadPath

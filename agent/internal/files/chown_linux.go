@@ -63,7 +63,13 @@ func (h *handler) chownTarget(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	q := req.URL.Query()
-	comps, err := h.components(q.Get("path"))
+	var comps []string
+	var err error
+	if q.Get("nofollow") == "true" {
+		comps, err = h.followed(q.Get("path"), false)
+	} else {
+		comps, err = h.followedTarget(q.Get("path"))
+	}
 	if err != nil {
 		h.fail(w, err)
 		return

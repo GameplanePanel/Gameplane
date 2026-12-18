@@ -18,7 +18,12 @@ func TestFileRouteTimeouts(t *testing.T) {
 		t.Run(method+route, func(t *testing.T) {
 			handler := chi.Chain(middlewares...).Handler(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
 				deadline, bounded := req.Context().Deadline()
-				transfer := route == "/files/download" || route == "/files/upload" || route == "/files/archive" || route == "/files/stream"
+				transfer := false
+				switch route {
+				case "/files/download", "/files/upload", "/files/archive", "/files/stream",
+					"/files/editwrite", "/files/editopen", "/files/editcommit", "/files/editabort":
+					transfer = true
+				}
 				if bounded == transfer {
 					t.Fatalf("bounded=%t, transfer=%t", bounded, transfer)
 				}

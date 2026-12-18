@@ -190,12 +190,23 @@ func TestCreateRemovesInheritedAccessACL(t *testing.T) {
 	}
 }
 
+func TestCreateAllowsPlainDotfiles(t *testing.T) {
+	h, root, _ := raceHandler(t)
+	rr := serve(t, h.create, http.MethodPost, "/files/create?path=/.hidden", strings.NewReader(""))
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("status=%d body=%q", rr.Code, rr.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, ".hidden")); err != nil {
+		t.Fatalf("plain dotfile not created: %v", err)
+	}
+}
+
 func TestCreateConfinedPaths(t *testing.T) {
 	h, root, outside := raceHandler(t)
 	for _, tc := range []struct {
 		path   string
 		status int
-	}{{"/", http.StatusConflict}, {"/.hidden", http.StatusBadRequest}, {"/sub/.hidden/new", http.StatusBadRequest}} {
+	}{{"/", http.StatusConflict}, {"/.gameplane-hidden", http.StatusBadRequest}, {"/.upload-1", http.StatusBadRequest}, {"/sub/.gameplane-hidden/new", http.StatusBadRequest}} {
 		rr := serve(t, h.create, http.MethodPost, "/files/create?path="+tc.path, strings.NewReader(""))
 		if rr.Code != tc.status {
 			t.Fatalf("path=%s status=%d body=%q", tc.path, rr.Code, rr.Body.String())

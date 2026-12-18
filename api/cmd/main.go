@@ -1094,6 +1094,7 @@ func isUploadPath(path string) bool {
 	return strings.HasSuffix(path, "/files/upload") ||
 		strings.HasSuffix(path, "/files/write") ||
 		strings.HasSuffix(path, "/files/stream") ||
+		strings.HasSuffix(path, "/files/editwrite") ||
 		strings.HasSuffix(path, "/mods/upload")
 }
 
@@ -1233,11 +1234,21 @@ func isLargeTransferPath(method, path string) bool {
 			strings.HasSuffix(path, "/files/archive") ||
 			strings.HasSuffix(path, "/files/write") ||
 			strings.HasSuffix(path, "/mods/upload") ||
-			strings.HasSuffix(path, "/mods/install")
+			strings.HasSuffix(path, "/mods/install") ||
+			// An SFTP edit session copies the whole current file when it
+			// opens and fsyncs it when it commits.
+			strings.HasSuffix(path, "/files/editopen") ||
+			strings.HasSuffix(path, "/files/editcommit")
 	}
 	if method == http.MethodPut && strings.HasPrefix(path, "/servers/") {
-		// files/stream streams one file body on req.Context() for as long as the client uploads.
-		return strings.HasSuffix(path, "/files/stream")
+		// files/stream and files/editwrite stream one file body on
+		// req.Context() for as long as the client uploads.
+		return strings.HasSuffix(path, "/files/stream") ||
+			strings.HasSuffix(path, "/files/editwrite")
+	}
+	if method == http.MethodDelete && strings.HasPrefix(path, "/servers/") {
+		// Aborting an edit session waits for its running write to stop.
+		return strings.HasSuffix(path, "/files/editabort")
 	}
 	return false
 }

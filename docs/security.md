@@ -576,8 +576,9 @@ same image, carrying the `CHOWN` file capability. `allowPrivilegeEscalation`
 stays `false` (the file capability grants nothing beyond what the pod added),
 and the binary does not start in a pod that does not add `CHOWN`.
 The agent then accepts only the game's uid and gid, the pod `fsGroup` and its
-own ids as new owners (never root), changes one entry at a time and never
-follows a symlink. Under Restricted admission the agent adds no capability and
+own ids as new owners (never root) and changes one entry at a time. A symbolic
+link at the end of the path is followed inside the data root unless
+`nofollow=true` asks for the link itself. Under Restricted admission the agent adds no capability and
 SFTP `chown` is refused as unsupported. Files and folders the agent creates
 (Files tab, SFTP) join the pod `fsGroup` with group write in every profile, so
 the game can change them without a `chown`.
@@ -835,28 +836,62 @@ attachments.
 ## Agent file browser (path confinement)
 
 The agent's `/files/*` routes (list, read, download, write, upload, mkdir,
-delete) operate on the game data volume and are reachable by anyone who can
+delete, rename, setattr, statfs, symlink, link, readlink and edit sessions)
+operate on the game data volume and are reachable by anyone who can
 use the dashboard file browser, while the game container (a different uid)
 can create symlinks on the same volume. The agent therefore treats the data
 directory contents as untrusted and does not trust a path it validated
 earlier:
 
-- The requested path is validated lexically (no `..` escape, no dot-prefixed
-  component) and every operation then runs relative to a directory descriptor
-  opened on the data root, opening one component at a time with
-  `openat(O_NOFOLLOW)`. A symlink at any component is refused (HTTP 400); there
-  is no "follow it if it stays inside the root" case.
+- Every path is resolved like a chroot. The agent calls `openat2` on a
+  descriptor of the data root with `RESOLVE_IN_ROOT|RESOLVE_NO_MAGICLINKS`, so
+  a symlink with an absolute target or a `..` resolves inside the data root and
+  can never leave it. Magic links such as `/proc/self/...` are refused.
+  Intermediate components are always followed this way. The last component is
+  followed by operations that act on the target (list, read, download, write,
+  upload, stream, setattr, `stat` with `follow=true`, statfs) and not by those
+  that act on the entry itself (delete, rename, mkdir, `chown` with `nofollow`,
+  lstat, readlink, create-only writes).
+- The resolved real path is then walked with the existing per-component
+  `openat(O_NOFOLLOW)` descriptor walk. A link that was swapped in after the
+  resolution step is refused (HTTP 400), not followed, so a race between
+  resolution and use cannot redirect the operation out of the root.
+- A kernel without `openat2` (before 5.6) refuses any path that goes through a
+  link with HTTP 400. There is no unconfined fallback.
+- The requested path is validated lexically (no `..` escape in the request
+  itself) before either step.
 - Reads, writes, creates and deletes use the descriptors they obtained
   (`fstatat`, `mkdirat`, `unlinkat`, `renameat`, serving from the opened file)
-  and never re-open an absolute path, so swapping a checked directory or file
-  for a symlink between validation and use cannot redirect the operation out of
-  the root. Writes are atomic: temp file in the parent descriptor, `fsync`,
-  `renameat` in the same directory.
-- Recursive delete walks descriptors and unlinks links as links; it refuses
-  trees that contain dot-prefixed entries (agent state such as the mods
-  manifest).
+  and never re-open an absolute path. Writes are atomic: temp file in the
+  parent descriptor, `fsync`, `renameat` in the same directory. Edit sessions
+  (`/files/edit*`) write a temp copy and replace the target by one atomic
+  rename on commit, with the same access rules; an abort, an idle timeout or a
+  failed write (the commit is then refused) leaves the old file. At most 256 sessions are open per agent and an idle one
+  is aborted after 15 minutes.
+- Recursive delete walks descriptors and unlinks links as links; it never
+  follows a link. It refuses trees that contain reserved names (below).
+- Link creation: `/files/symlink` accepts only a relative target that stays
+  inside the data root when read as a plain path from the link's real folder
+  and names no reserved entry (400 otherwise). The agent resolves links inside
+  the root, but the game container and other code follow them as plain paths,
+  so an absolute or climbing target is refused rather than trusted to the
+  agent's resolution. Links that already exist (made by the game, or moved by
+  a rename) still resolve inside the root for every agent file route. The mods
+  routes refuse a mods folder reached through a link (400). A hard link needs both names inside the data root and
+  refuses a folder.
+- **Reserved names.** Dotfiles such as `.env` are visible and behave like any
+  other file. The exception is Gameplane's own state: names that start with
+  `.gameplane` (for example `.gameplane-mods.json` and `.gameplane-build-id`)
+  and the temporary names of writes in progress (`.write-`, `.create-`,
+  `.upload-`, `.stream-`, `.edit-`, `.archive-`, `.manifest-`, `.ex-`, `.up-`,
+  `.dl-`). They are never listed and every route refuses them with HTTP 400,
+  also as a link target or through a link, so a user cannot read or replace the
+  agent's state or race a temporary file. Folder archives skip them. The error
+  text stays "dotfile access denied" for client compatibility.
+- `setattr` can set mode bits up to `0777` only (no setuid, setgid or sticky)
+  and the agent has no `CAP_FOWNER`, so it cannot change files it does not own.
 - The data-root path itself is operator-configured and trusted (it may be a
-  symlink); only components below it are checked.
+  symlink).
 
 The mods package confines its own paths separately (`ConfinePath`/`ConfineRelPath`)
 and does not use this descriptor walk.
@@ -883,7 +918,7 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   Secret's `host_key` entry (`sftp.hostKeySecret`).
 - **File-only pod.** The SFTP pod keeps no game data and mounts no game
   volume. Every file operation is a request to the API, which runs it through the
-  agent as the signed-in user, with the same RBAC, ownership and dotfile rules as
+  agent as the signed-in user, with the same RBAC, ownership, link and reserved-name rules as
   the Files tab, and records it in the audit log with `source: sftp`. For a
   stopped server, the operator's file-only pod (agent `--files-only`, no host
   ports, removed after `--files-idle-timeout`) serves the same files; file access
