@@ -40,9 +40,9 @@ func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 }
 
 // followedTarget resolves raw like followed with the last link followed, and
-// refuses a dangling last link with os.ErrNotExist: an operation that acts on
-// a link's target (chown, setstat) must not change the link itself when its
-// target is missing, as chown(2) and utimensat(2) answer ENOENT.
+// refuses a dangling last link with errLinkTraversal (400, like a read or
+// write through it): an operation that acts on a link's target (chown,
+// setstat) must never change the link itself when its target is missing.
 func (h *handler) followedTarget(raw string) ([]string, error) {
 	comps, err := h.followed(raw, true)
 	if err != nil || len(comps) == 0 {
@@ -56,7 +56,7 @@ func (h *handler) followedTarget(raw string) ([]string, error) {
 		return nil, err
 	}
 	if strings.HasPrefix(e.Mode, "L") {
-		return nil, fmt.Errorf("%w: dangling link", os.ErrNotExist)
+		return nil, errLinkTraversal
 	}
 	return comps, nil
 }
