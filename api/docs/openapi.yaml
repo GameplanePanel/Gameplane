@@ -461,6 +461,179 @@ paths:
           description: Owner not allowed (only the game's uid and gid, the pod's shared filesystem group and the agent's own ids)
         '501':
           description: Chown is off for this server (restricted workload profile or unknown game uid)
+  '/servers/{name}/files/setattr':
+    post:
+      summary: Set mode, times or size of one path (SFTP setstat); needs file write
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: mode, schema: { type: string } }
+        - { in: query, name: atime, schema: { type: integer } }
+        - { in: query, name: mtime, schema: { type: integer } }
+        - { in: query, name: size, schema: { type: integer } }
+        - { in: query, name: nofollow, schema: { type: boolean } }
+      responses:
+        '204':
+          description: Changed
+        '400':
+          description: Invalid attribute
+        '403':
+          description: Not permitted
+        '413':
+          description: Size over the upload limit
+  '/servers/{name}/files/statfs':
+    get:
+      summary: Statistics of the volume that holds a path; needs file stat
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+  '/servers/{name}/files/symlink':
+    post:
+      summary: Create a symbolic link; needs file create
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: target, required: true, schema: { type: string } }
+      responses:
+        '204':
+          description: Created
+        '409':
+          description: Name exists
+  '/servers/{name}/files/link':
+    post:
+      summary: Create a hard link; needs file create
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: target, required: true, schema: { type: string } }
+      responses:
+        '204':
+          description: Created
+        '409':
+          description: Name exists or target is a folder
+  '/servers/{name}/files/readlink':
+    get:
+      summary: Read the target of a symbolic link; needs file stat
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+        '409':
+          description: Not a link
+  '/servers/{name}/files/editopen':
+    post:
+      summary: Open an edit session; needs file write
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: keep, schema: { type: boolean } }
+        - { in: query, name: excl, schema: { type: boolean } }
+      responses:
+        '200':
+          description: Session id
+        '409':
+          description: Exists and excl is set
+        '503':
+          description: Too many open sessions
+  '/servers/{name}/files/editwrite':
+    put:
+      summary: Write the raw body at an offset of the session copy; needs file write
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: id, required: true, schema: { type: string } }
+        - { in: query, name: offset, schema: { type: integer } }
+      responses:
+        '204':
+          description: Written
+        '404':
+          description: Unknown session
+        '413':
+          description: Over the upload limit
+        '507':
+          description: Not enough disk space
+  '/servers/{name}/files/editread':
+    get:
+      summary: Read from the session copy; needs file write
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: id, required: true, schema: { type: string } }
+        - { in: query, name: offset, schema: { type: integer } }
+        - { in: query, name: length, schema: { type: integer } }
+      responses:
+        '200':
+          description: OK
+        '404':
+          description: Unknown session
+  '/servers/{name}/files/editstat':
+    get:
+      summary: Size of the session copy; needs file write
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: id, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+        '404':
+          description: Unknown session
+  '/servers/{name}/files/edittruncate':
+    post:
+      summary: Truncate or extend the session copy; needs file write
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: id, required: true, schema: { type: string } }
+        - { in: query, name: size, required: true, schema: { type: integer } }
+      responses:
+        '204':
+          description: OK
+        '404':
+          description: Unknown session
+  '/servers/{name}/files/editsync':
+    post:
+      summary: Flush the session copy to disk; needs file write
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: id, required: true, schema: { type: string } }
+      responses:
+        '204':
+          description: OK
+        '404':
+          description: Unknown session
+  '/servers/{name}/files/editcommit':
+    post:
+      summary: Atomically replace the target with the session copy; needs file write
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: id, required: true, schema: { type: string } }
+      responses:
+        '204':
+          description: Committed
+        '404':
+          description: Unknown session
+        '409':
+          description: Target exists and excl was set
+  '/servers/{name}/files/editabort':
+    delete:
+      summary: Drop the session; needs file write
+      parameters:
+        - { in: path, name: name, required: true, schema: { type: string } }
+        - { in: query, name: path, required: true, schema: { type: string } }
+        - { in: query, name: id, required: true, schema: { type: string } }
+      responses:
+        '204':
+          description: Dropped
+        '404':
+          description: Unknown session
   '/servers/{name}/files/mkdir':
     post:
       responses:

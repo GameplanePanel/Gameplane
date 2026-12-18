@@ -44,7 +44,7 @@ sftp> get survival/world.zip  # interrupt with Ctrl-C half way, then:
 sftp> reget survival/world.zip
 ```
 
-Expected: `bob` sees only `survival` and `creative`; dotfiles never appear; the resumed file's checksum matches `kubectl exec` `sha256sum` in the pod (SC-003).
+Expected: `bob` sees only `survival` and `creative`; dotfiles appear except Gameplane's reserved names (`.gameplane*`); the resumed file's checksum matches `kubectl exec` `sha256sum` in the pod (SC-003).
 
 ## 5. Per-server login (OD-3)
 

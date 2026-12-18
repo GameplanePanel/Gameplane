@@ -275,6 +275,227 @@ paths:
         "400": { description: Bad path or id }
         "403": { description: Owner not allowed (only the game's uid/gid, the shared group and the agent's own) }
         "501": { description: Chown is off (no --chown-uid) }
+  /files/setattr:
+    post:
+      summary: Set mode, times or size of one path (SFTP setstat)
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: mode
+          schema: { type: string }
+        - in: query
+          name: atime
+          schema: { type: integer }
+        - in: query
+          name: mtime
+          schema: { type: integer }
+        - in: query
+          name: size
+          schema: { type: integer }
+        - in: query
+          name: nofollow
+          schema: { type: boolean }
+      responses:
+        "204": { description: OK }
+        "400": { description: Invalid attribute }
+        "403": { description: Not permitted (file not owned by the agent) }
+        "409": { description: Size set on the root or a folder }
+        "413": { description: Size over the upload limit }
+  /files/statfs:
+    get:
+      summary: Statistics of the volume that holds a path
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: "{blockSize, fragmentSize, blocks, blocksFree, blocksAvailable, files, filesFree, nameMax, readOnly, id}" }
+  /files/symlink:
+    post:
+      summary: Create a symbolic link; the target is stored as given
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: target
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: OK }
+        "409": { description: Name exists }
+  /files/link:
+    post:
+      summary: Create a hard link; both names must be inside the data root
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: target
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: OK }
+        "409": { description: Name exists or target is a folder }
+  /files/readlink:
+    get:
+      summary: Read the target of a symbolic link
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: "{target}" }
+        "409": { description: Not a link }
+  /files/editopen:
+    post:
+      summary: Open an edit session for non-sequential writes
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: keep
+          schema: { type: boolean }
+        - in: query
+          name: excl
+          schema: { type: boolean }
+      responses:
+        "200": { description: "{id}" }
+        "409": { description: Exists and excl is set }
+        "503": { description: Too many open sessions (256) }
+  /files/editwrite:
+    put:
+      summary: Write the raw body at an offset of the session's temp copy
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: offset
+          schema: { type: integer }
+      responses:
+        "204": { description: OK }
+        "404": { description: Unknown id or a different path }
+        "413": { description: Over the upload limit }
+        "507": { description: Not enough disk space }
+  /files/editread:
+    get:
+      summary: Read from the session's temp copy (at most 1 MiB)
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: offset
+          schema: { type: integer }
+        - in: query
+          name: length
+          schema: { type: integer }
+      responses:
+        "200": { description: OK }
+        "404": { description: Unknown id or a different path }
+  /files/editstat:
+    get:
+      summary: Size of the session's temp copy
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: OK }
+        "404": { description: Unknown id or a different path }
+  /files/edittruncate:
+    post:
+      summary: Truncate or extend the session's temp copy
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: size
+          required: true
+          schema: { type: integer }
+      responses:
+        "204": { description: OK }
+        "404": { description: Unknown id or a different path }
+        "413": { description: Over the upload limit }
+        "507": { description: Not enough disk space }
+  /files/editsync:
+    post:
+      summary: Flush the session's temp copy to disk
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: OK }
+        "404": { description: Unknown id or a different path }
+  /files/editcommit:
+    post:
+      summary: Atomically replace the target with the temp copy
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: OK }
+        "404": { description: Unknown id or a different path }
+        "409": { description: Target exists and the session was opened with excl }
+  /files/editabort:
+    delete:
+      summary: Drop the session and leave the old file unchanged
+      parameters:
+        - in: query
+          name: path
+          required: true
+          schema: { type: string }
+        - in: query
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: OK }
+        "404": { description: Unknown id or a different path }
   /files/delete:
     delete:
       summary: Delete a file or directory
