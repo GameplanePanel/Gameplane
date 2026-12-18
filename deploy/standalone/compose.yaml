@@ -41,7 +41,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/nginx-health"]
+      test: [CMD, curl, -fsS, --max-time, "4", -o, /dev/null, "http://127.0.0.1:8080/nginx-health"]
       interval: 30s
       timeout: 5s
       retries: 3
