@@ -96,12 +96,12 @@ func (s *editSessions) drop(id string) {
 // editPath returns the session path key and components of a request.
 func (h *handler) editPath(req *http.Request) (string, []string, error) {
 	raw := req.URL.Query().Get("path")
-	comps, err := h.components(raw)
+	comps, err := h.followed(raw, true)
 	if err != nil {
 		return "", nil, err
 	}
 	if len(comps) == 0 {
-		return "", nil, fmt.Errorf("edit root: %w", unix.EISDIR)
+		return "", nil, errNotFile
 	}
 	return strings.Join(comps, "/"), comps, nil
 }
@@ -280,7 +280,7 @@ func (h *handler) editWrite(w http.ResponseWriter, req *http.Request) {
 		for {
 			n, rerr := io.ReadFull(req.Body, buf)
 			if n > 0 {
-				if off+int64(n) > h.maxUploadBytes {
+				if off > h.maxUploadBytes-int64(n) {
 					return errTooLarge
 				}
 				res, err := h.reserve(int(e.tmp.Fd()), uint64(n))

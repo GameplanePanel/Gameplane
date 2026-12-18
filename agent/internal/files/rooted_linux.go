@@ -163,7 +163,7 @@ func (h *handler) symlinkError(dirFD int, parents []string, name string) error {
 	}
 	rel, err := filepath.Rel(h.root, abs)
 	if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) &&
-		hasDotComponent(filepath.ToSlash(rel)) {
+		hasReservedComponent(filepath.ToSlash(rel)) {
 		return errDotfile
 	}
 	return errLinkTraversal
@@ -262,7 +262,7 @@ func dirNames(fd int) ([]string, error) {
 	return names, nil
 }
 
-// listDir returns visible (non-dot) entries, directories first and then files,
+// listDir returns visible (non-reserved) entries, directories first and then files,
 // with each group sorted by name.
 func (h *handler) listDir(comps []string) ([]Entry, error) {
 	rootFD, err := openRoot(h.root)
@@ -289,8 +289,8 @@ func (h *handler) listDir(comps []string) ([]Entry, error) {
 	}
 	out := make([]Entry, 0, len(names))
 	for _, n := range names {
-		// Skip dot-prefixed entries (dotfiles and dot-directories).
-		if strings.HasPrefix(n, ".") {
+		// Skip reserved entries (Gameplane's state and temporary files).
+		if reservedName(n) {
 			continue
 		}
 		var st unix.Stat_t
@@ -598,7 +598,7 @@ func (h *handler) checkNoDotAt(dirFD int, parents []string, name string) error {
 	}
 	here := append(slices.Clone(parents), name)
 	for _, n := range names {
-		if strings.HasPrefix(n, ".") {
+		if reservedName(n) {
 			return errDotfile
 		}
 		if err = h.checkNoDotAt(fd, here, n); err != nil {
@@ -651,7 +651,7 @@ func (h *handler) removeChildren(fd int, path []string) error {
 		return err
 	}
 	for _, n := range names {
-		if strings.HasPrefix(n, ".") {
+		if reservedName(n) {
 			return errDotfile
 		}
 		if err = h.removeTree(fd, path, n); err != nil {

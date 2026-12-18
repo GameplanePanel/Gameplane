@@ -97,6 +97,11 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 		// free space (SFTP statvfs).
 		r.Post("/setattr", p.filesRoute("/files/setattr", defaultBodyLimit))
 		r.Get("/statfs", p.filesRoute("/files/statfs", defaultBodyLimit))
+		// Symbolic and hard links (SFTP symlink, hardlink, readlink); the
+		// agent resolves every link inside the server's folder.
+		r.Post("/symlink", p.filesRoute("/files/symlink", defaultBodyLimit))
+		r.Post("/link", p.filesRoute("/files/link", defaultBodyLimit))
+		r.Get("/readlink", p.filesRoute("/files/readlink", defaultBodyLimit))
 		// Edit sessions: SFTP writes at any offset on a temporary copy that
 		// replaces the file at the commit.
 		r.Post("/editopen", p.filesRoute("/files/editopen", defaultBodyLimit))

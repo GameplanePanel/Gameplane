@@ -13,7 +13,9 @@ import (
 // stat returns the Entry for one path (spec 040 T005). A symlink at the final
 // component is reported as itself (lstat), like /files/list; it is never followed.
 func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	// follow=true answers for a link's target (SFTP stat); without it the
+	// link itself (lstat).
+	comps, err := h.followed(req.URL.Query().Get("path"), req.URL.Query().Get("follow") == "true")
 	if err != nil {
 		h.fail(w, err)
 		return

@@ -78,7 +78,9 @@ var errTooLarge = errors.New("size exceeds the upload limit")
 // folder keeps its setgid bit (the shared group of new entries).
 func (h *handler) setattr(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
-	comps, err := h.components(q.Get("path"))
+	// nofollow=true changes a link's own times (lsetstat); mode and size
+	// always apply to a file or folder.
+	comps, err := h.followed(q.Get("path"), q.Get("nofollow") != "true")
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -192,7 +194,7 @@ func (h *handler) chmodAt(dirFD int, parents []string, name string, mode uint32)
 // truncateAt sets the size of one regular file in place.
 func (h *handler) truncateAt(dirFD int, parents []string, name string, size int64) error {
 	if name == "" {
-		return fmt.Errorf("truncate root: %w", unix.EISDIR)
+		return errNotFile
 	}
 	fd, st, err := h.openEntry(dirFD, parents, name, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC)
 	if err != nil {
@@ -236,7 +238,7 @@ type Statfs struct {
 // statfs answers GET /files/statfs?path=: the volume figures of the folder
 // path (or the folder that holds the file path).
 func (h *handler) statfs(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return

@@ -225,6 +225,8 @@ var fileRouteActions = map[string]map[string]FileAction{
 		"download": FileDownload, "archive": FileDownload,
 		// statfs reports the volume's free space, read-class like stat.
 		"statfs": FileStat,
+		// readlink reads a link's target, metadata like stat.
+		"readlink": FileStat,
 		// Edit sessions belong to a write in progress: reading one back or
 		// asking its size is part of that write.
 		"editread": FileWrite, "editstat": FileWrite,
@@ -236,6 +238,8 @@ var fileRouteActions = map[string]map[string]FileAction{
 		"chown": FileWrite,
 		// setattr changes mode, times or size of one path in place.
 		"setattr": FileWrite,
+		// symlink and link create a new entry, like create.
+		"symlink": FileCreate, "link": FileCreate,
 		// Edit sessions (writes anywhere in a file, committed atomically).
 		"editopen": FileWrite, "edittruncate": FileWrite, "editsync": FileWrite,
 		"editcommit": FileWrite,
