@@ -208,7 +208,7 @@ func (h *handler) truncateAt(dirFD int, parents []string, name string, size int6
 		return errNotFile
 	}
 	if size > st.Size {
-		res, err := h.reserve(dirFD, uint64(size-st.Size))
+		res, err := h.reserve(dirFD, nonNegative(size-st.Size))
 		if err != nil {
 			return err
 		}
@@ -289,7 +289,7 @@ func statfsFrom(s *unix.Statfs_t) Statfs {
 	if frag == 0 {
 		frag = nonNegative(s.Bsize)
 	}
-	id := uint64(uint32(s.Fsid.Val[0]))<<32 | uint64(uint32(s.Fsid.Val[1]))
+	id := fsidWord(s.Fsid.Val[0])<<32 | fsidWord(s.Fsid.Val[1])
 	return Statfs{
 		BlockSize:   nonNegative(s.Bsize),
 		FragSize:    frag,
@@ -302,4 +302,10 @@ func statfsFrom(s *unix.Statfs_t) Statfs {
 		ReadOnly:    nonNegative(s.Flags)&unix.ST_RDONLY != 0,
 		ID:          id,
 	}
+}
+
+// fsidWord returns the 32 bits of one fsid word as an unsigned value: the
+// id is opaque, so a negative word keeps its two's-complement bits.
+func fsidWord(v int32) uint64 {
+	return nonNegative(int64(v) & 0xffffffff)
 }

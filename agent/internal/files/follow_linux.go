@@ -14,7 +14,7 @@ import (
 // Symbolic links are followed the way a chroot follows them: every link is
 // resolved inside the data root (openat2 with RESOLVE_IN_ROOT), so an
 // absolute target or ".." can never leave it. Resolution turns a path into
-// its real components below the root; the operation itself then runs on
+// its resolved components below the root; the operation itself then runs on
 // those components through the usual O_NOFOLLOW descriptor walk, so a link
 // swapped in after the resolution is refused rather than followed.
 //
@@ -58,7 +58,7 @@ func hasReservedComponent(rel string) bool {
 var errNoOpenat2 = errors.New("openat2 not available")
 
 // followComponents resolves the symbolic links of comps inside the root and
-// returns the real components. With final unset the last component is kept
+// returns the resolved components. With final unset the last component is kept
 // as written (the operation acts on that entry itself). A missing last
 // component is kept too, so a new file can be created through a linked
 // folder. On a kernel without openat2 comps is returned unchanged.
@@ -68,10 +68,10 @@ func (h *handler) followComponents(comps []string, final bool) ([]string, error)
 	}
 	parents, name := parentsOf(comps), comps[len(comps)-1]
 	if final {
-		real, err := h.realPath(comps)
+		resolved, err := h.realPath(comps)
 		switch {
 		case err == nil:
-			return real, nil
+			return resolved, nil
 		case errors.Is(err, errNoOpenat2):
 			return comps, nil
 		case !errors.Is(err, unix.ENOENT):
@@ -82,7 +82,7 @@ func (h *handler) followComponents(comps []string, final bool) ([]string, error)
 	// are kept as written, for operations that create them (mkdir -p, a
 	// write that makes its folders).
 	for k := len(parents); k > 0; k-- {
-		real, err := h.realPath(parents[:k])
+		resolved, err := h.realPath(parents[:k])
 		switch {
 		case errors.Is(err, errNoOpenat2):
 			return comps, nil
@@ -91,7 +91,7 @@ func (h *handler) followComponents(comps []string, final bool) ([]string, error)
 		case err != nil:
 			return nil, err
 		}
-		out := append(real, parents[k:]...)
+		out := append(resolved, parents[k:]...)
 		return append(out, name), nil
 	}
 	return comps, nil
@@ -132,11 +132,11 @@ func (h *handler) realPath(comps []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	real, err := fdPath(fd)
+	resolved, err := fdPath(fd)
 	if err != nil {
 		return nil, err
 	}
-	out, err := relComponents(rootReal, real)
+	out, err := relComponents(rootReal, resolved)
 	if err != nil {
 		return nil, err
 	}

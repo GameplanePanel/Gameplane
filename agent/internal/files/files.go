@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -216,6 +217,11 @@ func (h *handler) resolve(rel string) (string, error) {
 	}
 	if hasReservedComponent(rel) {
 		return "", errDotfile
+	}
+	// ".." is refused outright rather than clamped at the root, so a request
+	// that tries to climb out gets a 400, not a file it did not name.
+	if slices.Contains(strings.Split(rel, "/"), "..") {
+		return "", errPathOutOfRoot
 	}
 	abs := filepath.Join(h.root, filepath.Clean("/"+rel))
 	if !strings.HasPrefix(abs, h.root+string(os.PathSeparator)) && abs != h.root {
