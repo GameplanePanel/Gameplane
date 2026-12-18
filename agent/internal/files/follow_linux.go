@@ -29,7 +29,7 @@ import (
 var reservedPrefixes = []string{
 	".gameplane",
 	".write-", ".create-", ".upload-", ".stream-", ".edit-",
-	".archive-", ".manifest-", ".ex-",
+	".archive-", ".manifest-", ".ex-", ".up-", ".dl-",
 }
 
 // reservedName reports whether the single path component name is reserved.
