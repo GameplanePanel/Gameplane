@@ -226,9 +226,13 @@ Extensions answered: `fstatvfs@openssh.com`, `statvfs@openssh.com`,
 `users-groups-by-id@openssh.com`, `posix-rename@openssh.com` and
 `hardlink@openssh.com`.
 
-Links resolve inside the server's folder only, like a chroot. A link with an
-absolute target or `..` is stored as given, but it always resolves inside the
-server folder and can never reach another server or the node.
+Links stay inside the server's folder. `ln -s` with an absolute target takes it
+as an SFTP path: it must be in the same server, and the link is stored relative
+to its own folder, so the game reads it the same way. A relative target may not
+climb above the server folder. Links made in other ways (by the game, for
+example) are resolved inside the server folder like a chroot when you follow
+them over SFTP. The mode and size of a server's own folder can't be changed,
+because it is the game's data root; its times can.
 
 What does not work:
 

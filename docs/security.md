@@ -869,9 +869,14 @@ earlier:
   is aborted after 15 minutes.
 - Recursive delete walks descriptors and unlinks links as links; it never
   follows a link. It refuses trees that contain reserved names (below).
-- Link creation (`/files/symlink`, `/files/link`) stores the target as given.
-  A target that points outside the root is harmless, because it resolves inside
-  the root when used. A hard link needs both names inside the data root and
+- Link creation: `/files/symlink` accepts only a relative target that stays
+  inside the data root when read as a plain path from the link's real folder
+  and names no reserved entry (400 otherwise). The agent resolves links inside
+  the root, but the game container and other code follow them as plain paths,
+  so an absolute or climbing target is refused rather than trusted to the
+  agent's resolution. Links that already exist (made by the game, or moved by
+  a rename) still resolve inside the root for every agent file route. The mods
+  routes refuse a mods folder reached through a link (400). A hard link needs both names inside the data root and
   refuses a folder.
 - **Reserved names.** Dotfiles such as `.env` are visible and behave like any
   other file. The exception is Gameplane's own state: names that start with
