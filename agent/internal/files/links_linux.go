@@ -14,8 +14,11 @@ import (
 const maxLinkTarget = 4096
 
 // symlink creates a symbolic link: POST /files/symlink?path=&target=. The
-// target is stored as given; it is resolved inside the data root whenever
-// the agent follows it. An existing entry at path is 409.
+// target must be relative and stay inside the data root when read as a plain
+// path from the link's real folder: the game and other containers follow
+// links without the agent's in-root resolution, so a link that only the
+// agent would keep inside the root is refused. An existing entry at path is
+// 409.
 func (h *handler) symlink(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
 	comps, err := h.followed(q.Get("path"), false)
@@ -30,6 +33,10 @@ func (h *handler) symlink(w http.ResponseWriter, req *http.Request) {
 	}
 	if len(comps) == 0 {
 		h.fail(w, errFileExists)
+		return
+	}
+	if err := targetInRoot(len(comps)-1, target); err != nil {
+		h.fail(w, err)
 		return
 	}
 	err = h.inParent(comps, func(dirFD int, name string) error {
@@ -153,4 +160,28 @@ func (h *handler) inParent(comps []string, fn func(dirFD int, name string) error
 	defer closeFD(dirFD)
 	h.fire("link", parentsOf(comps), name)
 	return fn(dirFD, name)
+}
+
+// targetInRoot checks a new link's target, read from a folder depth levels
+// below the root: it must be relative, never climb above the root and never
+// name a reserved entry.
+func targetInRoot(depth int, target string) error {
+	if strings.HasPrefix(target, "/") {
+		return fmt.Errorf("%w (absolute link target)", errPathOutOfRoot)
+	}
+	for _, c := range strings.Split(target, "/") {
+		switch {
+		case c == "" || c == ".":
+		case c == "..":
+			depth--
+			if depth < 0 {
+				return fmt.Errorf("%w (link target)", errPathOutOfRoot)
+			}
+		case reservedName(c):
+			return errDotfile
+		default:
+			depth++
+		}
+	}
+	return nil
 }

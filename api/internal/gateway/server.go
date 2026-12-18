@@ -121,7 +121,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	if agentPath == "/files/stream" {
+	if agentPath == "/files/stream" || agentPath == "/files/editwrite" {
 		maxBody = h.cfg.FilesMaxUploadBytes
 	}
 	upgrade := req.Header.Get("Upgrade")

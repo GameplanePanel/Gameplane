@@ -11,7 +11,8 @@ import (
 )
 
 // stat returns the Entry for one path (spec 040 T005). A symlink at the final
-// component is reported as itself (lstat), like /files/list; it is never followed.
+// component is reported as itself (lstat), like /files/list, unless
+// follow=true asks for its target (resolved inside the data root).
 func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 	// follow=true answers for a link's target (SFTP stat); without it the
 	// link itself (lstat).

@@ -73,7 +73,8 @@ var errTooLarge = errors.New("size exceeds the upload limit")
 
 // setattr changes the permission bits, the access and modification times
 // and/or the size of one entry: POST /files/setattr?path=&mode=&atime=&mtime=&size=.
-// It never follows a symlink and never recurses. The size applies first and
+// A symbolic link at the end of path is followed inside the data root
+// unless nofollow=true; it never recurses. The size applies first and
 // the times last, so a truncate does not overwrite the times just set. A
 // folder keeps its setgid bit (the shared group of new entries).
 func (h *handler) setattr(w http.ResponseWriter, req *http.Request) {

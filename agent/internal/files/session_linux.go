@@ -188,7 +188,7 @@ func (h *handler) editOpen(w http.ResponseWriter, req *http.Request) {
 
 // copyCurrent copies the current content of the regular file comps into dst.
 // A missing file copies nothing.
-func (h *handler) copyCurrent(dst io.Writer, comps []string) error {
+func (h *handler) copyCurrent(dst *os.File, comps []string) error {
 	f, err := h.openFile(comps)
 	if errors.Is(err, unix.ENOENT) || errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -207,6 +207,13 @@ func (h *handler) copyCurrent(dst io.Writer, comps []string) error {
 	if fi.Size() > h.maxUploadBytes {
 		return errTooLarge
 	}
+	// The copy takes as much space as the file: claim it under the same
+	// free-space rule as uploads before writing anything.
+	res, err := h.reserve(int(dst.Fd()), nonNegative(fi.Size()))
+	if err != nil {
+		return err
+	}
+	defer res.release()
 	if _, err := io.Copy(dst, f); err != nil {
 		return fmt.Errorf("copy current content: %w", err)
 	}

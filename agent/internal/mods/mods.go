@@ -79,9 +79,9 @@ type Mod struct {
 // degrades rather than 404ing, so the dashboard renders uniformly).
 func Mount(r chi.Router, dataRoot string, spec *caps.Mods) {
 	h := newHandler(dataRoot, spec)
-	r.Get("/mods", h.list)
-	r.Post("/mods/install", h.install)
-	r.Post("/mods/upload", h.upload)
+	r.With(h.refuseLinkedDir).Get("/mods", h.list)
+	r.With(h.refuseLinkedDir).Post("/mods/install", h.install)
+	r.With(h.refuseLinkedDir).Post("/mods/upload", h.upload)
 	r.Delete("/mods", h.remove)
 }
 
