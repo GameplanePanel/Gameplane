@@ -1,6 +1,7 @@
 package files
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -26,25 +27,65 @@ func TestReadAllowsPackManifestDotfiles(t *testing.T) {
 	}
 }
 
-func TestReadStillRejectsOtherDotfiles(t *testing.T) {
+func TestReadRejectsReservedNames(t *testing.T) {
 	srvURL, root := newServer(t)
-	for _, name := range []string{".mods-manifest.json", ".env"} {
-		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600); err != nil {
-			t.Fatalf("write: %v", err)
-		}
+	if err := os.WriteFile(filepath.Join(root, ".gameplane-mods.json"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".upload-1"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
 	}
 	if err := os.Mkdir(filepath.Join(root, "sub"), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "sub", ".curseforge-manifest.json"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "sub", ".gameplane-x"), []byte("x"), 0o600); err != nil {
 		t.Fatalf("write nested: %v", err)
 	}
-	for _, p := range []string{".mods-manifest.json", ".env", "sub/.curseforge-manifest.json", "/.curseforge-manifest.json/../.env"} {
+	for _, p := range []string{".gameplane-mods.json", ".upload-1", "sub/.gameplane-x", "/.curseforge-manifest.json/../.env"} {
 		resp := get(t, srvURL, "/files/read", url.Values{"path": {p}})
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("read %q = %d, want 400", p, resp.StatusCode)
 		}
+	}
+}
+
+// Every reserved prefix is refused as a path component; near misses (a plain
+// dotfile that only starts like a prefix) are not.
+func TestReservedPrefixesTable(t *testing.T) {
+	h := &handler{root: resolvedTempDir(t)}
+	for _, p := range reservedPrefixes {
+		if !reservedName(p + "x") {
+			t.Errorf("reservedName(%q) = false, want true", p+"x")
+		}
+		for _, path := range []string{p + "x", "sub/" + p + "x", "/" + p + "x/file"} {
+			if _, err := h.resolve(path); !errors.Is(err, errDotfile) {
+				t.Errorf("resolve(%q) = %v, want errDotfile", path, err)
+			}
+		}
+	}
+	for _, name := range []string{"gameplane", ".gamepla", ".uploads", ".upload", ".write", ".writes", ".env", "x.gameplane", ".gameplan", ""} {
+		if reservedName(name) {
+			t.Errorf("reservedName(%q) = true, want false", name)
+		}
+	}
+	for _, path := range []string{".uploads", ".gamepla", "gameplane/x"} {
+		if _, err := h.resolve(path); err != nil {
+			t.Errorf("resolve(%q) = %v, want ok", path, err)
+		}
+	}
+}
+
+func TestReadServesPlainDotfiles(t *testing.T) {
+	srvURL, root := newServer(t)
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("plain"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	resp := get(t, srvURL, "/files/read", url.Values{"path": {".env"}})
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != "plain" {
+		t.Fatalf("read .env = %d %q, want 200 plain", resp.StatusCode, body)
 	}
 }
 
@@ -67,7 +108,7 @@ func TestReadManifestDotfileSymlinkNotFollowed(t *testing.T) {
 
 func TestManifestDotfilesNotWritableOrDeletable(t *testing.T) {
 	srvURL, root := newServer(t)
-	name := ".curseforge-manifest.json"
+	name := ".gameplane-mods.json"
 	if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -85,5 +126,29 @@ func TestManifestDotfilesNotWritableOrDeletable(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, name)); err != nil {
 		t.Fatalf("manifest removed: %v", err)
+	}
+}
+
+// The pack manifests are ordinary dotfiles now: deletable like any file.
+func TestPackManifestDotfilesAreDeletable(t *testing.T) {
+	srvURL, root := newServer(t)
+	name := ".curseforge-manifest.json"
+	if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, srvURL+"/files/delete?path="+name, nil)
+	if err != nil {
+		t.Fatalf("req: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete = %d, want 204", resp.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+		t.Fatalf("manifest still present: %v", err)
 	}
 }

@@ -47,7 +47,8 @@ func TestListDirectoriesFirst(t *testing.T) {
 				t.Errorf("list %s: entry %s has dir=%v", path, entry.Name, entry.Dir)
 			}
 		}
-		want := []string{"aardvark", "beta", "zeta", "aardvark-link", "alpha.txt", "gamma.txt"}
+		// The plain dotfile is listed among the files, in list order.
+		want := []string{"aardvark", "beta", "zeta", ".hidden", "aardvark-link", "alpha.txt", "gamma.txt"}
 		if !slices.Equal(names, want) {
 			t.Errorf("list %s: got %v, want %v", path, names, want)
 		}
