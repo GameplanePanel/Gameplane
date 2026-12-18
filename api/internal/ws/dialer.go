@@ -93,6 +93,20 @@ func MountWithPlayerNames(r chi.Router, reg *kube.Registry, caBundle, clientCert
 		// Owner change (SFTP chown/chgrp): the agent allows only the game's
 		// uid/gid and its own, and refuses it without the CHOWN capability.
 		r.Post("/chown", p.filesRoute("/files/chown", defaultBodyLimit))
+		// Mode, times and size of one path (SFTP setstat), and the volume's
+		// free space (SFTP statvfs).
+		r.Post("/setattr", p.filesRoute("/files/setattr", defaultBodyLimit))
+		r.Get("/statfs", p.filesRoute("/files/statfs", defaultBodyLimit))
+		// Edit sessions: SFTP writes at any offset on a temporary copy that
+		// replaces the file at the commit.
+		r.Post("/editopen", p.filesRoute("/files/editopen", defaultBodyLimit))
+		r.Put("/editwrite", p.filesRoute("/files/editwrite", p.maxUploadBytes))
+		r.Get("/editread", p.filesRoute("/files/editread", defaultBodyLimit))
+		r.Get("/editstat", p.filesRoute("/files/editstat", defaultBodyLimit))
+		r.Post("/edittruncate", p.filesRoute("/files/edittruncate", defaultBodyLimit))
+		r.Post("/editsync", p.filesRoute("/files/editsync", defaultBodyLimit))
+		r.Post("/editcommit", p.filesRoute("/files/editcommit", defaultBodyLimit))
+		r.Delete("/editabort", p.filesRoute("/files/editabort", defaultBodyLimit))
 		r.Post("/rename", p.filesRename())
 		r.Put("/stream", p.filesRoute("/files/stream", p.maxUploadBytes))
 		r.Delete("/delete", p.filesRoute("/files/delete", defaultBodyLimit))

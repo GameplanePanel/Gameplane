@@ -123,6 +123,9 @@ type handler struct {
 
 	// chown lists the owners /files/chown may set; disabled by default.
 	chown chownIDs
+
+	// edits holds the open edit sessions (session_linux.go).
+	edits editSessions
 }
 
 // DefaultMaxUploadBytes is the /files/stream limit when no option sets one
@@ -162,6 +165,12 @@ func Mount(r chi.Router, root string, opts ...Option) {
 		r.Post("/archive", h.archive)
 		r.Post("/upload", h.upload)
 		r.Put("/stream", h.stream)
+		// Edit sessions (session_linux.go): writes carry file data, so they
+		// are not bounded by the operation timeout.
+		r.Put("/editwrite", h.editWrite)
+		r.Post("/editopen", h.editOpen)
+		r.Post("/editcommit", h.editEnd(true))
+		r.Delete("/editabort", h.editEnd(false))
 		r.Group(func(bounded chi.Router) {
 			bounded.Use(middleware.Timeout(30 * time.Second))
 			bounded.Get("/list", h.list)
@@ -171,6 +180,12 @@ func Mount(r chi.Router, root string, opts ...Option) {
 			bounded.Post("/create", h.create)
 			bounded.Post("/mkdir", h.mkdir)
 			bounded.Post("/chown", h.chownTarget)
+			bounded.Post("/setattr", h.setattr)
+			bounded.Get("/statfs", h.statfs)
+			bounded.Get("/editread", h.editRead)
+			bounded.Get("/editstat", h.editStat)
+			bounded.Post("/edittruncate", h.editTruncate)
+			bounded.Post("/editsync", h.editSync)
 			bounded.Post("/rename", h.rename)
 			bounded.Delete("/delete", h.del)
 		})

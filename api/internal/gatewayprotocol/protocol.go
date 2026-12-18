@@ -57,7 +57,7 @@ func Allowed(method, path string) (int64, bool) {
 	switch method {
 	case http.MethodGet:
 		switch path {
-		case "/console", "/logs/tail", "/logs/download", "/logs/history", "/files/list", "/files/stat", "/files/read", "/files/download", "/files/archive", "/players", "/players/banned", "/players/whitelist", "/players/operators", "/status", "/mods":
+		case "/console", "/logs/tail", "/logs/download", "/logs/history", "/files/list", "/files/stat", "/files/read", "/files/download", "/files/archive", "/files/statfs", "/files/editread", "/files/editstat", "/players", "/players/banned", "/players/whitelist", "/players/operators", "/status", "/mods":
 			return 0, true
 		}
 	case http.MethodPost:
@@ -70,15 +70,15 @@ func Allowed(method, path string) (int64, bool) {
 			return 1 << 20, true
 		case "/mods/upload":
 			return 512 << 20, true
-		case "/files/write", "/files/create", "/files/upload", "/files/mkdir", "/files/chown", "/players/kick", "/players/ban", "/players/unban", "/players/whitelist/add", "/players/whitelist/remove", "/mods/install":
+		case "/files/write", "/files/create", "/files/upload", "/files/mkdir", "/files/chown", "/files/setattr", "/files/editopen", "/files/edittruncate", "/files/editsync", "/files/editcommit", "/players/kick", "/players/ban", "/players/unban", "/players/whitelist/add", "/players/whitelist/remove", "/mods/install":
 			return 64 << 20, true
 		}
 	case http.MethodPut:
-		if path == "/files/stream" {
+		if path == "/files/stream" || path == "/files/editwrite" {
 			return DefaultStreamBodyLimit, true
 		}
 	case http.MethodDelete:
-		if path == "/files/delete" || path == "/mods" {
+		if path == "/files/delete" || path == "/files/editabort" || path == "/mods" {
 			return 64 << 20, true
 		}
 	}

@@ -223,15 +223,25 @@ var fileRouteActions = map[string]map[string]FileAction{
 	http.MethodGet: {
 		"list": FileList, "stat": FileStat, "read": FileRead,
 		"download": FileDownload, "archive": FileDownload,
+		// statfs reports the volume's free space, read-class like stat.
+		"statfs": FileStat,
+		// Edit sessions belong to a write in progress: reading one back or
+		// asking its size is part of that write.
+		"editread": FileWrite, "editstat": FileWrite,
 	},
 	http.MethodPost: {
 		"archive": FileWrite, "write": FileWrite, "create": FileCreate,
 		"upload": FileUpload, "mkdir": FileMkdir, "rename": FileRename,
 		// chown changes metadata of one path in place, a write like any other.
 		"chown": FileWrite,
+		// setattr changes mode, times or size of one path in place.
+		"setattr": FileWrite,
+		// Edit sessions (writes anywhere in a file, committed atomically).
+		"editopen": FileWrite, "edittruncate": FileWrite, "editsync": FileWrite,
+		"editcommit": FileWrite,
 	},
-	http.MethodDelete: {"delete": FileDelete},
-	http.MethodPut:    {"stream": FileUpload},
+	http.MethodDelete: {"delete": FileDelete, "editabort": FileWrite},
+	http.MethodPut:    {"stream": FileUpload, "editwrite": FileWrite},
 }
 
 // FileActionForRoute reports whether method and path are one of the server file routes, and if so

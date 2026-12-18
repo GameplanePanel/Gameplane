@@ -361,11 +361,12 @@ func (h *handler) makeDirs(comps []string) error {
 }
 
 // createTemp creates a fresh 0o600 temp file named prefix+random in dirFD,
-// never following a symlink.
+// never following a symlink. It is opened for reading too, so an edit
+// session can read back what it wrote.
 func createTemp(dirFD int, prefix string) (*os.File, string, error) {
 	for range 16 {
 		name := prefix + rand.Text()
-		fd, err := openat(dirFD, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+		fd, err := openat(dirFD, name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 		if err == nil {
 			f, ferr := fileFromFD(fd, name)
 			return f, name, ferr
