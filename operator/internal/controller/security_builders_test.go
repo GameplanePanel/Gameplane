@@ -90,8 +90,8 @@ func TestSecurityBuilders_HelperContainersKeepFixedUsers(t *testing.T) {
 	t.Run("agent keeps its fixed non-root user", func(t *testing.T) {
 		agent := buildAgentContainer(gs, tmpl, nil, "agent:test", "", "")
 		sc := agent.SecurityContext
-		if sc == nil || sc.RunAsUser == nil || *sc.RunAsUser != 65532 {
-			t.Fatalf("agent RunAsUser = %+v, want fixed 65532", sc)
+		if sc == nil || sc.RunAsUser == nil || *sc.RunAsUser != 643143 || sc.RunAsGroup == nil || *sc.RunAsGroup != 643143 {
+			t.Fatalf("agent RunAsUser/RunAsGroup = %+v, want fixed 643143", sc)
 		}
 		if sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot {
 			t.Error("agent RunAsNonRoot not set")

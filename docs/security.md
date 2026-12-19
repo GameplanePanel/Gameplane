@@ -560,7 +560,8 @@ to route traffic—place them in a different namespace instead.
 Every Gameplane-managed pod (operator, api, agent, and the optional
 audit-syslog-bridge) runs as:
 
-- `runAsNonRoot: true` (uid 65532)
+- `runAsNonRoot: true` (uid 65532; the game pod's agent sidecar uses uid and
+  gid 643143, "gameplane" in leet, so its files never pass for a game's)
 - `readOnlyRootFilesystem: true`
 - `seccompProfile.type: RuntimeDefault`
 - `capabilities.drop: [ALL]`

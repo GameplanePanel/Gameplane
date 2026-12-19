@@ -2432,7 +2432,14 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		// The agent may chown to the ids the game container actually runs
 		// with, read after the restore above, so saving a security override
 		// on a running server leaves the pod template alone.
+		// The agent now runs as agentID. A running workload keeps the agent
+		// user it was started with, so an operator upgrade never restarts a
+		// running game; the next start takes the new one.
+		if !securityRefresh {
+			restoreContainerSecurityContext(&ss.Spec.Template.Spec, priorTemplate, "agent")
+		}
 		applyAgentChown(&ss.Spec.Template.Spec, r.RestrictedWorkloads)
+		applyAgentOwnerMove(&ss.Spec.Template.Spec, priorTemplate, securityRefresh)
 		// Default to the per-GameServer SA so the agent's heartbeat can
 		// patch gameservers/status (see reconcileAgentRBAC); an explicit
 		// spec.serviceAccountName still wins.
@@ -3176,7 +3183,7 @@ func buildAgentContainer(
 	nonRoot := true
 	roRootFS := true
 	noPrivEsc := false
-	uid := int64(65532)
+	uid, gid := agentID, agentID
 	args := []string{
 		"--tls-cert=/etc/gameplane/agent-tls/tls.crt",
 		"--tls-key=/etc/gameplane/agent-tls/tls.key",
@@ -3274,6 +3281,7 @@ func buildAgentContainer(
 		SecurityContext: &corev1.SecurityContext{
 			RunAsNonRoot:             &nonRoot,
 			RunAsUser:                &uid,
+			RunAsGroup:               &gid,
 			ReadOnlyRootFilesystem:   &roRootFS,
 			AllowPrivilegeEscalation: &noPrivEsc,
 			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},

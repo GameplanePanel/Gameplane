@@ -178,10 +178,20 @@ Permissions:
 ### Owners and chown
 
 `ls -l` shows each entry's numeric owner and group. Files and folders you
-create over SFTP or in the Files tab belong to the agent (uid 65532) and to the
-game's filesystem group (the template's `fsGroup`), with group write, so the
-game server can change, rename and delete them. You do not need `chown` after
-an upload.
+create over SFTP or in the Files tab belong to the agent (uid 643143, shown as
+`gameplane`; agents before this version used 65532) and to the game's
+filesystem group (the template's `fsGroup`), with group write, so the game
+server can change, rename and delete them. You do not need `chown` after an
+upload.
+
+Where `chown` works (see below), the agent also hands entries over by itself
+each time the server or its file access starts: everything an agent owns
+(uid 65532 or 643143) goes to the game's uid, and agent groups go to the
+game's group. When you change the server's user, the next start also moves
+the files of the old user to the new one. Under Restricted admission this
+cannot happen; each start of file access while the server is stopped gives
+the game's filesystem group read and write on every entry instead, on volumes
+where Kubernetes applies `fsGroup` (not `hostPath` volumes).
 
 `chown` and `chgrp` work when the game pod is not under Restricted admission
 (`podSecurity.enforceRestricted=false`) and the template sets the game's
@@ -209,7 +219,8 @@ Commands that work in `sftp`:
   answer a fixed read-only record.
 - `cp` copies a file on the server (it is read and written through the API as
   one atomic write).
-- `cd ~` goes to `/`. `ls -l` shows `root` and `gameplane` for uid 0 and 65532.
+- `cd ~` goes to `/`. `ls -l` shows `root` for uid 0 and `gameplane` for the
+  agent (643143, and 65532 from earlier versions).
   Other ids stay numeric.
 - `ln -s` makes a symbolic link, `ln` makes a hard link (same server only), and
   `readlink` shows a link's target. `stat` follows links and `lstat` does not.

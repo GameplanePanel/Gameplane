@@ -3,7 +3,9 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -119,6 +121,55 @@ func applyAgentChown(pod *corev1.PodSpec, restricted bool) {
 	}
 }
 
+// agentID is the uid and gid the agent runs as: "gameplane" in leet with
+// letters dropped (g=6, a=4, e=3, l=1, a=4, e=3). It is no game's user, so
+// whatever the agent writes is plainly its own until it hands the entry to
+// the game (agent --chown-uid). Agents started before it ran as 65532.
+const agentID = int64(643143)
+
+// agentOwnerFromFlag names a former game uid whose files the agent hands to
+// the game's current uid when it starts (agent --chown-from-uid).
+const agentOwnerFromFlag = "--chown-from-uid="
+
+// applyAgentOwnerMove tells the agent which former game uid to hand over when
+// the server's user changes. It acts only when the agent may chown (it has
+// --chown-uid, see withAgentChown). The flags of the prior template are
+// kept, so a hand-over cut short by a stop finishes at a later start, and a
+// running workload's template stays unchanged. A start that applies new
+// security settings (refresh) also compares the game uid of the prior
+// template with the new one and adds the old uid; a kept flag naming the new
+// uid is dropped.
+func applyAgentOwnerMove(pod, prior *corev1.PodSpec, refresh bool) {
+	agent := podContainerNamed(pod, "agent")
+	if agent == nil || !slices.ContainsFunc(agent.Args, func(a string) bool { return strings.HasPrefix(a, "--chown-uid=") }) {
+		return
+	}
+	newUID := gameRunAsUser(pod)
+	current := agentOwnerFromFlag + strconv.FormatInt(newUID, 10)
+	if before := podContainerNamed(prior, "agent"); before != nil {
+		for _, a := range before.Args {
+			if strings.HasPrefix(a, agentOwnerFromFlag) && (!refresh || a != current) {
+				agent.Args = append(agent.Args, a)
+			}
+		}
+	}
+	oldUID := gameRunAsUser(prior)
+	if refresh && oldUID > 0 && newUID > 0 && oldUID != newUID {
+		if flag := agentOwnerFromFlag + strconv.FormatInt(oldUID, 10); !slices.Contains(agent.Args, flag) {
+			agent.Args = append(agent.Args, flag)
+		}
+	}
+}
+
+// gameRunAsUser is the uid the pod's game container runs as, or -1 when the
+// pod, the container or its user is unset.
+func gameRunAsUser(pod *corev1.PodSpec) int64 {
+	if c := podContainerNamed(pod, gameContainerName); c != nil && c.SecurityContext != nil && c.SecurityContext.RunAsUser != nil {
+		return *c.SecurityContext.RunAsUser
+	}
+	return -1
+}
+
 // filesTimeout is the configured idle timeout, or the default when unset.
 func (r *GameServerReconciler) filesTimeout() time.Duration {
 	if r.FilesIdleTimeout <= 0 {
@@ -191,9 +242,10 @@ func filesSafeToMount(gs *gameplanev1alpha1.GameServer) bool {
 func (r *GameServerReconciler) buildFilesPod(
 	gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion,
 ) (*corev1.Pod, error) {
+	security := resolveGameSecurity(tmpl, gs)
 	c := withAgentChown(withAgentTransferFlags(
 		buildAgentContainer(gs, tmpl, ver, r.AgentImage, r.AgentLogLevel, r.agentPullPolicy(tmpl), r.AgentResources),
-		r.AgentMaxUploadBytes, true), resolveGameSecurity(tmpl, gs), r.RestrictedWorkloads)
+		r.AgentMaxUploadBytes, true), security, r.RestrictedWorkloads)
 	keep := map[string]bool{"data": true, "agent-tls": true}
 	if m := modVolumeMount(tmpl, ver); m != nil {
 		keep[m.Name] = true
@@ -224,7 +276,13 @@ func (r *GameServerReconciler) buildFilesPod(
 		volumes = append(volumes, *v)
 	}
 
-	sec := gamePodSecurityContext(tmpl)
+	// The server's own security settings, like the game pod. The file-only
+	// pod checks every entry's group on each start (fsGroup policy Always):
+	// it runs only while the server is stopped, and the check gives the
+	// shared group back its access to entries written under another
+	// identity, such as files the game keeps private to its own user
+	// (Minecraft 1.20.3+ saves level.dat and playerdata as mode 600).
+	sec := gamePodSecurityContextResolved(security.FSGroup.Value, ptrTo(corev1.FSGroupChangeAlways))
 	if sec == nil {
 		sec = &corev1.PodSecurityContext{}
 	}
