@@ -273,7 +273,7 @@ there.
 An admin sets up a remote endpoint under **Clusters**, in the cluster's SFTP
 drawer:
 
-1. Click **Create service token**. The token is shown once. Gameplane keeps
+1. Click **Create token**. The token is shown once. Gameplane keeps
    two active tokens per cluster at most, so revoke an old one before making a
    third.
 2. Install the chart on the remote cluster with SFTP on and the central panel
@@ -355,7 +355,8 @@ each entry where `chown` is available (see [Owners and chown](#owners-and-chown)
 `files.maxUploadSize`. Raise the value with `helm upgrade --reuse-values`.
 
 **Files of a stopped server do not appear.** Wait a minute and retry. If it keeps failing,
-check that the `gameplane-files` pod in the games namespace is running.
+check that the server's file-only pod (`<server>-files`, label
+`app.kubernetes.io/name=gameplane-files`) in the games namespace is running.
 
 **The session closes on its own.** It was idle for longer than
 `sftp.idleTimeout`, the key or password was revoked, the SFTP pod could not

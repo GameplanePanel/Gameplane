@@ -85,18 +85,18 @@ web/src/
 
 ## 2. Layout map
 
-Measured on `master` at `54d5819` (2026-10-22) and re-counted on 2026-12-16
-(`68f62414`) for the file and line numbers below. "Gap today" is `matches` or the move spec 028
+Measured on `master` at `54d5819` (2026-10-22) and re-counted on 2026-12-19
+(`518ad434`) for the file and line numbers below. "Gap today" is `matches` or the move spec 028
 makes.
 
 | Module | Kind | Target | Gap today |
 | --- | --- | --- | --- |
 | `agent` | Service | `cmd/main.go` + `internal/<concern>/` | matches |
 | `api` | Service | `cmd/main.go` + `internal/<concern>/` | `cmd/` holds 10 non-test files (body_deadline, bootstrap, gateway, health, main, management, memlimit, metrics, panel_key, workers) → keep wiring in `cmd/`, move behavior to `internal/<concern>/`; second binary `cmd/messages-export/` matches; `internal/handlers/` is one flat package of 264 `.go` files, 78 of them non-test (spec 028 splits it) |
-| `audit-syslog-bridge` | Service | `cmd/main.go` + `internal/<concern>/` | 7 files in root `package main` (`main.go` 47 lines) → `cmd/main.go` + `internal/<concern>/`. Lives in the `GameplanePanel/audit-syslog-bridge` submodule. |
+| `audit-syslog-bridge` | Service | `cmd/main.go` + `internal/<concern>/` | 7 files in root `package main` (`main.go` 49 lines) → `cmd/main.go` + `internal/<concern>/`. Lives in the `GameplanePanel/audit-syslog-bridge` submodule. |
 | `capture-sidecar` | Service | `cmd/main.go` + `internal/<concern>/` | matches. Lives in the `GameplanePanel/capture-sidecar` submodule. |
 | `mcp-server` | Service | `cmd/main.go` + `internal/<concern>/` | root `package main` (`main.go`, `tools.go`, `fixadvice.go`, `panel_tools.go`) → `cmd/main.go` + `internal/<concern>/`; `internal/kube/` matches. Lives in the `GameplanePanel/mcp` submodule; the layout is tracked there. |
-| `operator` | Service | `cmd/main.go` + `internal/<concern>/` | matches; `internal/controller/` is one flat package of 321 `.go` files, 89 of them non-test (spec 028 splits it); `api/v1alpha1/` see §3 |
+| `operator` | Service | `cmd/main.go` + `internal/<concern>/` | matches; `internal/controller/` is one flat package of 324 `.go` files, 89 of them non-test (spec 028 splits it); `api/v1alpha1/` see §3 |
 | `sentinel` | Service | `cmd/main.go` + `internal/<concern>/` | `main.go` 1,079 lines at root → `cmd/main.go` + `internal/<concern>/` |
 | `telemetry-receiver` | Service | `cmd/main.go` + `internal/<concern>/` | 14 source files in root `package main` → `cmd/main.go` + `internal/<concern>/`; `web/` and `design-export/` assets stay |
 | `tunnel` | Service | `cmd/main.go` + `internal/<concern>/` | `main.go` 310 and `playit_reporter.go` 340 lines at root → `cmd/main.go` + `internal/<concern>/`; `frpc/` (separate build module, not in `go.work`) stays. Lives in the `GameplanePanel/tunnel` submodule. |
