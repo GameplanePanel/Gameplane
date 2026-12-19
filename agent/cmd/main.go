@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sys/unix"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/actions"
 	"github.com/GameplanePanel/gameplane/agent/internal/archive"
@@ -62,6 +63,15 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "archive-worker" {
 		os.Exit(archive.Main(context.Background(), os.Args[2:], os.Stderr))
+	}
+	// The agent can run as the game's own uid (so it reaches files the game
+	// keeps private) in a pod whose PID namespace is shared with the game.
+	// Not dumpable, its /proc entries belong to root and it cannot be traced,
+	// so the game and its mods cannot read the agent's memory, environment or
+	// mounted TLS key through /proc.
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		fmt.Fprintf(os.Stderr, "agent: set not dumpable: %v\n", err)
+		os.Exit(1)
 	}
 	var (
 		addr           string

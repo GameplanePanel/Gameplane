@@ -65,7 +65,7 @@ status:
 - **Backup and restore** (FR-011): jobs take their pod `fsGroup` from `status.security.applied.fsGroup`'s source of truth (the same pod or StatefulSet read), never from `desired`.
 - **Restricted workload mode** (OD-5, settled A): when the operator runs with `--restricted-workloads`, the effective (desired) values, not the template alone, are validated with the existing rule (`validateRestrictedTemplate`, `workload_security.go:15`; a positive run-as user and filesystem group). A violation (a root value, or "use image default" for run-as user) sets the existing failure phase message through `setPhase` and the server stays failed until the override is fixed; a pod that is already running keeps running with its applied values. The refusal is the same one an invalid template gets (`gameserver_controller.go:334`).
 - **Root overrides while the cluster setting is off** (OD-4, settled A; FR-005a): a stopped server holding a root override is not started and reports condition `SecurityAllowed=False`, reason `RootOverrideDisallowed`; a running one is untouched; the server starts once the override is cleared or the setting is on. The setting is read from the cluster's ConfigMap (research R9, [cluster-setting.md](cluster-setting.md)); the condition is described in [data-model.md](../data-model.md), "Start refusal".
-- **Unchanged**: agent, config-init user, sentinel, tunnel, wipe and capture helper security contexts (FR-012).
+- **Unchanged**: agent, config-init user, sentinel, tunnel, wipe and capture helper security contexts (FR-012), except the agent's `runAsUser`/`runAsGroup`, which follow the game container's effective ids (FR-012 amendment 2026-12-19).
 
 ## Compatibility
 

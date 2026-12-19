@@ -213,8 +213,8 @@ func TestGameServer_AgentImagePullPolicy(t *testing.T) {
 // initialise Proton as root): runAsUser/runAsGroup land on the GAME
 // container's SecurityContext, fsGroup lands on the pod's SecurityContext
 // (it's a pod-level-only field that governs volume ownership), and the
-// agent sidecar's own fixed SecurityContext (distroless, uid 65532) is
-// untouched by any of it.
+// agent sidecar runs as the game's uid and gid (so it reaches files the game
+// keeps private to its uid) while keeping the rest of its fixed hardening.
 func TestGameServer_SecurityContextAppliedToGameContainerAndPod(t *testing.T) {
 	ns := newNamespace(t)
 	startMgr(t, ns, withGameServerReconciler(t, ns))
@@ -277,14 +277,16 @@ func TestGameServer_SecurityContextAppliedToGameContainerAndPod(t *testing.T) {
 			return false, "pod SecurityContext.FSGroup = " + fmt.Sprintf("%+v", psc) + ", want " + intToStr(int32(gid))
 		}
 
-		// Agent sidecar: untouched — still its own fixed distroless identity,
-		// never the game's uid/gid.
+		// Agent sidecar: the game's uid and gid, fixed hardening otherwise.
 		asc := agent.SecurityContext
 		if asc == nil {
 			return false, "agent has no SecurityContext"
 		}
-		if asc.RunAsUser == nil || *asc.RunAsUser == uid {
-			return false, "agent RunAsUser leaked the game's uid: " + fmt.Sprintf("%v", asc.RunAsUser)
+		if asc.RunAsUser == nil || *asc.RunAsUser != uid {
+			return false, "agent RunAsUser = " + fmt.Sprintf("%v", asc.RunAsUser) + ", want the game's " + intToStr(int32(uid))
+		}
+		if asc.RunAsGroup == nil || *asc.RunAsGroup != gid {
+			return false, "agent RunAsGroup = " + fmt.Sprintf("%v", asc.RunAsGroup) + ", want the game's " + intToStr(int32(gid))
 		}
 		if asc.RunAsNonRoot == nil || !*asc.RunAsNonRoot {
 			return false, "agent RunAsNonRoot != true"

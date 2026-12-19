@@ -570,6 +570,7 @@ func (h *handler) del(w http.ResponseWriter, req *http.Request) {
 // limits as 413. Internal error details are logged rather than returned.
 func httpErr(w http.ResponseWriter, err error) {
 	var tooLarge *http.MaxBytesError
+	var denied *deniedError
 	switch {
 	case errors.As(err, &tooLarge):
 		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
@@ -587,6 +588,9 @@ func httpErr(w http.ResponseWriter, err error) {
 		http.Error(w, errBadRename.Error(), http.StatusBadRequest)
 	case errors.Is(err, os.ErrNotExist):
 		http.Error(w, "not found", http.StatusNotFound)
+	case errors.As(err, &denied):
+		// The path is relative to the data root, as the client sent it.
+		http.Error(w, denied.Error(), http.StatusForbidden)
 	case errors.Is(err, os.ErrPermission):
 		http.Error(w, "forbidden", http.StatusForbidden)
 	default:

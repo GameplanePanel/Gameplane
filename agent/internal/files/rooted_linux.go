@@ -565,12 +565,33 @@ func (h *handler) removePath(comps []string, recursive bool, kind removeKind) er
 	parents := parentsOf(comps)
 	if !recursive {
 		h.fire("remove", parents, name)
-		return removeOnly(parentFD, name, kind)
+		return deniedAt(removeOnly(parentFD, name, kind), parents, name)
 	}
 	if err = h.checkNoDotAt(parentFD, parents, name); err != nil {
 		return err
 	}
 	return h.removeTree(parentFD, parents, name)
+}
+
+// deniedError names the entry a delete was refused on by the filesystem, so
+// the answer says which path blocked it rather than a bare "forbidden".
+type deniedError struct {
+	path string
+	err  error
+}
+
+func (e *deniedError) Error() string { return "permission denied: " + e.path }
+func (e *deniedError) Unwrap() error { return e.err }
+
+// deniedAt wraps a permission error for the entry name below parents in a
+// deniedError, keeping one an inner call already made (the deepest entry is
+// the one that blocked). Any other error is returned as it is.
+func deniedAt(err error, parents []string, name string) error {
+	var d *deniedError
+	if err == nil || !errors.Is(err, os.ErrPermission) || errors.As(err, &d) {
+		return err
+	}
+	return &deniedError{path: strings.Join(append(slices.Clone(parents), name), "/"), err: err}
 }
 
 // checkNoDotAt returns errDotfile if the directory tree at name (inside dirFD)
@@ -582,19 +603,19 @@ func (h *handler) checkNoDotAt(dirFD int, parents []string, name string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("stat %q: %w", name, err)
+		return deniedAt(fmt.Errorf("stat %q: %w", name, err), parents, name)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return nil
 	}
 	fd, err := h.openChild(dirFD, parents, name, dirFlags)
 	if err != nil {
-		return err
+		return deniedAt(err, parents, name)
 	}
 	defer closeFD(fd)
 	names, err := dirNames(fd)
 	if err != nil {
-		return err
+		return deniedAt(err, parents, name)
 	}
 	here := append(slices.Clone(parents), name)
 	for _, n := range names {
@@ -617,27 +638,27 @@ func (h *handler) removeTree(dirFD int, parents []string, name string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("stat %q: %w", name, err)
+		return deniedAt(fmt.Errorf("stat %q: %w", name, err), parents, name)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		err = unix.Unlinkat(dirFD, name, 0)
 		if err != nil && !errors.Is(err, unix.ENOENT) {
-			return fmt.Errorf("remove %q: %w", name, err)
+			return deniedAt(fmt.Errorf("remove %q: %w", name, err), parents, name)
 		}
 		return nil
 	}
 	fd, err := h.openChild(dirFD, parents, name, dirFlags)
 	if err != nil {
-		return err
+		return deniedAt(err, parents, name)
 	}
 	err = h.removeChildren(fd, append(slices.Clone(parents), name))
 	closeFD(fd)
 	if err != nil {
-		return err
+		return deniedAt(err, parents, name)
 	}
 	err = unix.Unlinkat(dirFD, name, unix.AT_REMOVEDIR)
 	if err != nil && !errors.Is(err, unix.ENOENT) {
-		return fmt.Errorf("remove %q: %w", name, err)
+		return deniedAt(fmt.Errorf("remove %q: %w", name, err), parents, name)
 	}
 	return nil
 }

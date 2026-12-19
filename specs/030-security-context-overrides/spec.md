@@ -240,7 +240,13 @@ carrying overrides is refused; as a user with it, confirm both work.
   group (the one the data volume currently uses), not only the module's, so a pending
   change never affects a job before the restart.
 - **FR-012**: Helper containers (agent, init steps, sentinel, tunnel) MUST keep their
-  existing fixed security settings regardless of overrides.
+  existing fixed security settings regardless of overrides. *Amended 2026-12-19
+  (approved by valgul on a decision card, thread "Fix 403 when deleting world
+  folder")*: the agent's user and group follow the game container's effective
+  `runAsUser`/`runAsGroup` (else `fsGroup`) when the game runs as a known non-root
+  uid, so the file manager reaches files the game keeps private to its uid
+  (Minecraft 1.20.3+ `level.dat`, playerdata). Its other hardening stays fixed, and
+  it makes itself non-dumpable because the pod shares its PID namespace.
 - **FR-013**: The module authoring docs MUST explain that the template's security
   block is now a default that server owners can override, and when a module author
   should mark a value as risky to override and give a reason (for example "image
