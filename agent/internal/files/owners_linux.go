@@ -22,9 +22,6 @@ func HandOver(root string, uid, gid int, fromUIDs []int) (int, error) {
 	if uid <= 0 {
 		return 0, nil
 	}
-	if gid <= 0 {
-		gid = -1
-	}
 	var uids, gids []int
 	for _, id := range slices.Concat(legacyAgentIDs, []int{unix.Getuid()}, fromUIDs) {
 		if id > 0 && id != uid {
@@ -58,26 +55,28 @@ type handOver struct {
 	err                error
 }
 
-// fail keeps the first error.
-func (w *handOver) fail(err error) {
-	if w.err == nil {
-		w.err = err
+// failed reports whether err is set. It keeps the first error other than a
+// missing entry (removed while the walk ran), naming what failed on rel.
+func (w *handOver) failed(err error, what, rel string) bool {
+	if err == nil {
+		return false
 	}
+	if w.err == nil && !errors.Is(err, unix.ENOENT) {
+		w.err = fmt.Errorf("%s %q: %w", what, rel, err)
+	}
+	return true
 }
 
 // dir hands over every entry of the open folder fd (rel is its path, for
 // errors) and closes fd.
 func (w *handOver) dir(fd int, rel string) {
 	f, err := fileFromFD(fd, rel)
-	if err != nil {
-		w.fail(err)
+	if w.failed(err, "open", rel) {
 		return
 	}
 	defer func() { _ = f.Close() }()
 	names, err := f.Readdirnames(-1)
-	if err != nil {
-		w.fail(fmt.Errorf("list %q: %w", rel, err))
-	}
+	w.failed(err, "list", rel)
 	for _, name := range names {
 		if reservedName(name) {
 			continue
@@ -94,10 +93,7 @@ func (w *handOver) dir(fd int, rel string) {
 // entry hands over one entry of dirFD and, for a folder, what it holds.
 func (w *handOver) entry(dirFD int, rel, name string) {
 	var st unix.Stat_t
-	if err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		if !errors.Is(err, unix.ENOENT) {
-			w.fail(fmt.Errorf("stat %q: %w", rel, err))
-		}
+	if w.failed(unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW), "stat", rel) {
 		return
 	}
 	uid, gid := -1, -1
@@ -107,21 +103,14 @@ func (w *handOver) entry(dirFD int, rel, name string) {
 	if w.gid > 0 && slices.Contains(w.fromGIDs, int(st.Gid)) {
 		gid = w.gid
 	}
-	if uid >= 0 || gid >= 0 {
-		if err := unix.Fchownat(dirFD, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-			w.fail(fmt.Errorf("chown %q: %w", rel, err))
-		} else {
-			w.changed++
-		}
+	if (uid >= 0 || gid >= 0) && !w.failed(unix.Fchownat(dirFD, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW), "chown", rel) {
+		w.changed++
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return
 	}
 	fd, err := openat(dirFD, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		if !errors.Is(err, unix.ENOENT) {
-			w.fail(fmt.Errorf("open %q: %w", rel, err))
-		}
+	if w.failed(err, "open", rel) {
 		return
 	}
 	w.dir(fd, rel)
