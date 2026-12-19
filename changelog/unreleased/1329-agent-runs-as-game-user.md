@@ -1,0 +1,3 @@
+# File manager can delete and edit files the game keeps private
+
+Deleting `world/` in the Files tab or over SFTP of a Minecraft 1.20.3+ server failed with `403: forbidden`, because the game saves `level.dat` and playerdata readable only by its own user. The agent now runs as the game's user when the template sets one (Minecraft: uid 1000) and blocks the game from reading its memory. A stopped server's file access gives the shared group access back to older folders. A refused delete now names the path that blocked it. Running servers switch on their next restart. [PR #1329](https://github.com/GameplanePanel/Gameplane/pull/1329)

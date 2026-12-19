@@ -566,8 +566,17 @@ audit-syslog-bridge) runs as:
 - `capabilities.drop: [ALL]`
 - `allowPrivilegeEscalation: false`
 
-The agent sidecar in each game pod gets the same fixed hardening, with one
-exception: with `podSecurity.enforceRestricted=false` and a template (or
+The agent sidecar in each game pod gets the same fixed hardening, but when the
+template (or server override) sets a positive `runAsUser` it runs as the game's
+uid instead of 65532, so it can read, replace and delete files the game keeps
+private to its uid (Minecraft 1.20.3+ saves `level.dat` and playerdata as mode
+600). Because the pod shares its PID namespace, the agent makes itself
+non-dumpable at start (`PR_SET_DUMPABLE` 0): its `/proc` entries then belong to
+root and it cannot be traced, so the game and its mods cannot read the agent's
+memory, environment or TLS key through `/proc`. A process with the same uid can
+still send the agent signals, which can stop file access but not take it over.
+
+There is one more exception: with `podSecurity.enforceRestricted=false` and a template (or
 server override) that sets a positive `runAsUser`, the agent also gets the
 `CHOWN` capability so SFTP `chown`/`chgrp` can give files back to the game.
 Because a capability the pod adds is lost when a non-root process starts, the

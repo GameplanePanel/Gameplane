@@ -2429,6 +2429,13 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			restoreContainerSecurityContext(&ss.Spec.Template.Spec, priorTemplate, gameContainerName)
 			restoreContainerSecurityContext(&ss.Spec.Template.Spec, priorTemplate, securityConfigInitContainerName)
 		}
+		// The agent runs as the game's uid (withAgentIdentity). Like the game
+		// container, a running workload keeps the identity it was started
+		// with, so an operator upgrade never restarts a running game.
+		applyAgentIdentity(&ss.Spec.Template.Spec)
+		if !securityRefresh {
+			restoreContainerSecurityContext(&ss.Spec.Template.Spec, priorTemplate, "agent")
+		}
 		// The agent may chown to the ids the game container actually runs
 		// with, read after the restore above, so saving a security override
 		// on a running server leaves the pod template alone.

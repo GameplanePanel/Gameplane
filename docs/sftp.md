@@ -178,10 +178,14 @@ Permissions:
 ### Owners and chown
 
 `ls -l` shows each entry's numeric owner and group. Files and folders you
-create over SFTP or in the Files tab belong to the agent (uid 65532) and to the
-game's filesystem group (the template's `fsGroup`), with group write, so the
-game server can change, rename and delete them. You do not need `chown` after
-an upload.
+create over SFTP or in the Files tab belong to the game's own user when the
+template sets one (Minecraft: uid 1000), otherwise to the agent (uid 65532),
+and to the game's filesystem group (the template's `fsGroup`), with group
+write, so the game server can change, rename and delete them. You do not need
+`chown` after an upload. Files the game keeps private to its user, such as
+Minecraft's `level.dat` and playerdata, can be read, replaced and deleted for
+the same reason. A folder an older version created as uid 65532 gets group
+write back the next time the server's file access starts while it is stopped.
 
 `chown` and `chgrp` work when the game pod is not under Restricted admission
 (`podSecurity.enforceRestricted=false`) and the template sets the game's
