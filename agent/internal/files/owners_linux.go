@@ -103,15 +103,15 @@ func (w *handOver) entry(dirFD int, rel, name string) {
 	if w.gid > 0 && slices.Contains(w.fromGIDs, int(st.Gid)) {
 		gid = w.gid
 	}
+	// A folder's content goes first: once the folder belongs to the game, an
+	// agent-owned 0700 folder would no longer let the agent in.
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		fd, err := openat(dirFD, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if !w.failed(err, "open", rel) {
+			w.dir(fd, rel)
+		}
+	}
 	if (uid >= 0 || gid >= 0) && !w.failed(unix.Fchownat(dirFD, name, uid, gid, unix.AT_SYMLINK_NOFOLLOW), "chown", rel) {
 		w.changed++
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return
-	}
-	fd, err := openat(dirFD, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if w.failed(err, "open", rel) {
-		return
-	}
-	w.dir(fd, rel)
 }

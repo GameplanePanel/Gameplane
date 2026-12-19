@@ -133,29 +133,31 @@ const agentOwnerFromFlag = "--chown-from-uid="
 
 // applyAgentOwnerMove tells the agent which former game uid to hand over when
 // the server's user changes. It acts only when the agent may chown (it has
-// --chown-uid, see withAgentChown). A start that applies new security
-// settings (refresh) compares the game uid of the prior template with the new
-// one; a running workload keeps the flag it was started with, so the pod
-// template stays unchanged until the next start.
+// --chown-uid, see withAgentChown). The flags of the prior template are
+// kept, so a hand-over cut short by a stop finishes at a later start, and a
+// running workload's template stays unchanged. A start that applies new
+// security settings (refresh) also compares the game uid of the prior
+// template with the new one and adds the old uid; a kept flag naming the new
+// uid is dropped.
 func applyAgentOwnerMove(pod, prior *corev1.PodSpec, refresh bool) {
 	agent := podContainerNamed(pod, "agent")
 	if agent == nil || !slices.ContainsFunc(agent.Args, func(a string) bool { return strings.HasPrefix(a, "--chown-uid=") }) {
 		return
 	}
-	if !refresh {
-		if before := podContainerNamed(prior, "agent"); before != nil {
-			for _, a := range before.Args {
-				if strings.HasPrefix(a, agentOwnerFromFlag) {
-					agent.Args = append(agent.Args, a)
-				}
+	newUID := gameRunAsUser(pod)
+	current := agentOwnerFromFlag + strconv.FormatInt(newUID, 10)
+	if before := podContainerNamed(prior, "agent"); before != nil {
+		for _, a := range before.Args {
+			if strings.HasPrefix(a, agentOwnerFromFlag) && (!refresh || a != current) {
+				agent.Args = append(agent.Args, a)
 			}
 		}
-		return
 	}
 	oldUID := gameRunAsUser(prior)
-	newUID := gameRunAsUser(pod)
-	if oldUID > 0 && newUID > 0 && oldUID != newUID {
-		agent.Args = append(agent.Args, agentOwnerFromFlag+strconv.FormatInt(oldUID, 10))
+	if refresh && oldUID > 0 && newUID > 0 && oldUID != newUID {
+		if flag := agentOwnerFromFlag + strconv.FormatInt(oldUID, 10); !slices.Contains(agent.Args, flag) {
+			agent.Args = append(agent.Args, flag)
+		}
 	}
 }
 
