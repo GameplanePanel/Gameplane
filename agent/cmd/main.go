@@ -19,7 +19,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
-	"golang.org/x/sys/unix"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/actions"
 	"github.com/GameplanePanel/gameplane/agent/internal/archive"
@@ -64,15 +63,6 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "archive-worker" {
 		os.Exit(archive.Main(context.Background(), os.Args[2:], os.Stderr))
 	}
-	// The agent can run as the game's own uid (so it reaches files the game
-	// keeps private) in a pod whose PID namespace is shared with the game.
-	// Not dumpable, its /proc entries belong to root and it cannot be traced,
-	// so the game and its mods cannot read the agent's memory, environment or
-	// mounted TLS key through /proc.
-	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
-		fmt.Fprintf(os.Stderr, "agent: set not dumpable: %v\n", err)
-		os.Exit(1)
-	}
 	var (
 		addr           string
 		metricsAddr    string
@@ -98,6 +88,7 @@ func main() {
 		filesOnly      bool
 		chownUID       int
 		chownGID       int
+		chownFrom      string
 	)
 	flag.StringVar(&addr, "addr", ":8090", "HTTP listen address")
 	flag.StringVar(&metricsAddr, "metrics-addr", envOr("GAMEPLANE_METRICS_ADDR", ":9090"),
@@ -140,10 +131,16 @@ func main() {
 		"game uid that /files/chown may set (the operator passes it only with the CHOWN capability; 0 or -1 disables chown)")
 	flag.IntVar(&chownGID, "chown-gid", -1,
 		"game gid that /files/chown may set besides the agent's own groups (-1 for none)")
+	flag.StringVar(&chownFrom, "chown-from-uid", "",
+		"comma-separated former game uids whose files go to --chown-uid at start (agent ids always do)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: parseLogLevel(logLevel)}))
 	slog.SetDefault(logger)
+
+	if chownUID > 0 {
+		go handOverFiles(logger, dataRoot, chownUID, chownGID, chownFrom)
+	}
 
 	if err := validateTLSFlags(certFile, keyFile); err != nil {
 		logger.Error("tls flags", "err", err)
@@ -463,6 +460,31 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// handOverFiles gives the game's user the files under dataRoot that an agent
+// wrote or a former game user owns (files.HandOver). It runs in the
+// background: a large data folder takes a while, and the game and the file
+// browser do not wait for it.
+func handOverFiles(logger *slog.Logger, dataRoot string, uid, gid int, from string) {
+	var fromUIDs []int
+	for f := range strings.SplitSeq(from, ",") {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			logger.Warn("ignoring bad --chown-from-uid value", "value", f)
+			continue
+		}
+		fromUIDs = append(fromUIDs, n)
+	}
+	changed, err := files.HandOver(dataRoot, uid, gid, fromUIDs)
+	if err != nil {
+		logger.Warn("hand files to the game user", "uid", uid, "changed", changed, "err", err)
+		return
+	}
+	logger.Info("handed files to the game user", "uid", uid, "changed", changed)
 }
 
 // parseLogLevel maps a --log-level value to a slog.Level. Unknown values

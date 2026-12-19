@@ -3,7 +3,9 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -119,54 +121,51 @@ func applyAgentChown(pod *corev1.PodSpec, restricted bool) {
 	}
 }
 
-// agentDefaultID is the uid and gid of the agent image (distroless nonroot).
-const agentDefaultID = int64(65532)
+// agentID is the uid and gid the agent runs as: "gameplane" in leet with
+// letters dropped (g=6, a=4, e=3, l=1, a=4, e=3). It is no game's user, so
+// whatever the agent writes is plainly its own until it hands the entry to
+// the game (agent --chown-uid). Agents started before it ran as 65532.
+const agentID = int64(643143)
 
-// withAgentIdentity runs the agent as the game's own user when the game runs
-// as a known non-root uid. Games keep some files private to their uid
-// (Minecraft 1.20.3+ saves level.dat and playerdata as mode 600), and only
-// the same uid can read, replace or delete them. The group is the game's
-// group, else the fsGroup, else the agent image's own group: a uid missing
-// from the image's passwd would otherwise run with group 0. Without a known
-// game uid the agent keeps its image identity.
-func withAgentIdentity(c corev1.Container, uid, gid, fsGroup *int64) corev1.Container {
-	if uid == nil || *uid <= 0 {
-		return c
+// agentOwnerFromFlag names a former game uid whose files the agent hands to
+// the game's current uid when it starts (agent --chown-from-uid).
+const agentOwnerFromFlag = "--chown-from-uid="
+
+// applyAgentOwnerMove tells the agent which former game uid to hand over when
+// the server's user changes. It acts only when the agent may chown (it has
+// --chown-uid, see withAgentChown). A start that applies new security
+// settings (refresh) compares the game uid of the prior template with the new
+// one; a running workload keeps the flag it was started with, so the pod
+// template stays unchanged until the next start.
+func applyAgentOwnerMove(pod, prior *corev1.PodSpec, refresh bool) {
+	agent := podContainerNamed(pod, "agent")
+	if agent == nil || !slices.ContainsFunc(agent.Args, func(a string) bool { return strings.HasPrefix(a, "--chown-uid=") }) {
+		return
 	}
-	group := agentDefaultID
-	switch {
-	case gid != nil && *gid > 0:
-		group = *gid
-	case fsGroup != nil && *fsGroup > 0:
-		group = *fsGroup
+	if !refresh {
+		if before := podContainerNamed(prior, "agent"); before != nil {
+			for _, a := range before.Args {
+				if strings.HasPrefix(a, agentOwnerFromFlag) {
+					agent.Args = append(agent.Args, a)
+				}
+			}
+		}
+		return
 	}
-	if c.SecurityContext == nil {
-		c.SecurityContext = &corev1.SecurityContext{}
-	} else {
-		c.SecurityContext = c.SecurityContext.DeepCopy()
+	oldUID := gameRunAsUser(prior)
+	newUID := gameRunAsUser(pod)
+	if oldUID > 0 && newUID > 0 && oldUID != newUID {
+		agent.Args = append(agent.Args, agentOwnerFromFlag+strconv.FormatInt(oldUID, 10))
 	}
-	c.SecurityContext.RunAsUser = ptrTo(*uid)
-	c.SecurityContext.RunAsGroup = ptrTo(group)
-	return c
 }
 
-// applyAgentIdentity runs withAgentIdentity on the pod's agent container with
-// the uid and gid the pod's game container runs as and the pod fsGroup.
-func applyAgentIdentity(pod *corev1.PodSpec) {
-	var uid, gid, fsGroup *int64
-	for _, c := range pod.Containers {
-		if c.Name == gameContainerName && c.SecurityContext != nil {
-			uid, gid = c.SecurityContext.RunAsUser, c.SecurityContext.RunAsGroup
-		}
+// gameRunAsUser is the uid the pod's game container runs as, or -1 when the
+// pod, the container or its user is unset.
+func gameRunAsUser(pod *corev1.PodSpec) int64 {
+	if c := podContainerNamed(pod, gameContainerName); c != nil && c.SecurityContext != nil && c.SecurityContext.RunAsUser != nil {
+		return *c.SecurityContext.RunAsUser
 	}
-	if pod.SecurityContext != nil {
-		fsGroup = pod.SecurityContext.FSGroup
-	}
-	for i := range pod.Containers {
-		if pod.Containers[i].Name == "agent" {
-			pod.Containers[i] = withAgentIdentity(pod.Containers[i], uid, gid, fsGroup)
-		}
-	}
+	return -1
 }
 
 // filesTimeout is the configured idle timeout, or the default when unset.
@@ -242,10 +241,9 @@ func (r *GameServerReconciler) buildFilesPod(
 	gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion,
 ) (*corev1.Pod, error) {
 	security := resolveGameSecurity(tmpl, gs)
-	c := withAgentChown(withAgentIdentity(withAgentTransferFlags(
+	c := withAgentChown(withAgentTransferFlags(
 		buildAgentContainer(gs, tmpl, ver, r.AgentImage, r.AgentLogLevel, r.agentPullPolicy(tmpl), r.AgentResources),
-		r.AgentMaxUploadBytes, true), security.RunAsUser.Value, security.RunAsGroup.Value, security.FSGroup.Value),
-		security, r.RestrictedWorkloads)
+		r.AgentMaxUploadBytes, true), security, r.RestrictedWorkloads)
 	keep := map[string]bool{"data": true, "agent-tls": true}
 	if m := modVolumeMount(tmpl, ver); m != nil {
 		keep[m.Name] = true
@@ -280,7 +278,8 @@ func (r *GameServerReconciler) buildFilesPod(
 	// pod checks every entry's group on each start (fsGroup policy Always):
 	// it runs only while the server is stopped, and the check gives the
 	// shared group back its access to entries written under another
-	// identity, such as folders an older agent created as uid 65532.
+	// identity, such as files the game keeps private to its own user
+	// (Minecraft 1.20.3+ saves level.dat and playerdata as mode 600).
 	sec := gamePodSecurityContextResolved(security.FSGroup.Value, ptrTo(corev1.FSGroupChangeAlways))
 	if sec == nil {
 		sec = &corev1.PodSecurityContext{}
