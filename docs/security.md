@@ -922,8 +922,8 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   the Files tab, and records it in the audit log with `source: sftp`. For a
   stopped server, the operator's file-only pod (agent `--files-only`, no host
   ports, removed after `--files-idle-timeout`) serves the same files; file access
-  never starts the game. Enabling SFTP grants the operator `pods: create, delete`
-  in game namespaces so it can run that file-only pod.
+  never starts the game. The operator holds `pods: create, delete` in game
+  namespaces (whether or not SFTP is on) so it can run that file-only pod.
 - **Revocation and disable** end open sessions within 60 seconds and refuse new
   logins (FR-007, SC-006). The SFTP pod fails closed: when it cannot confirm a
   session with the API for 2 minutes (for example, the API is down), it closes
