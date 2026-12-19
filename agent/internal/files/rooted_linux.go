@@ -597,25 +597,30 @@ func deniedAt(err error, parents []string, name string) error {
 // checkNoDotAt returns errDotfile if the directory tree at name (inside dirFD)
 // contains a dot-prefixed entry. Symlinks are not followed.
 func (h *handler) checkNoDotAt(dirFD int, parents []string, name string) error {
+	return deniedAt(h.checkNoDotIn(dirFD, parents, name), parents, name)
+}
+
+// checkNoDotIn is checkNoDotAt without naming a refused entry.
+func (h *handler) checkNoDotIn(dirFD int, parents []string, name string) error {
 	var st unix.Stat_t
 	err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}
 	if err != nil {
-		return deniedAt(fmt.Errorf("stat %q: %w", name, err), parents, name)
+		return fmt.Errorf("stat %q: %w", name, err)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return nil
 	}
 	fd, err := h.openChild(dirFD, parents, name, dirFlags)
 	if err != nil {
-		return deniedAt(err, parents, name)
+		return err
 	}
 	defer closeFD(fd)
 	names, err := dirNames(fd)
 	if err != nil {
-		return deniedAt(err, parents, name)
+		return err
 	}
 	here := append(slices.Clone(parents), name)
 	for _, n := range names {
@@ -632,33 +637,38 @@ func (h *handler) checkNoDotAt(dirFD int, parents []string, name string) error {
 // removeTree removes name inside dirFD, recursing into real directories only.
 // A missing entry is not an error (os.RemoveAll semantics).
 func (h *handler) removeTree(dirFD int, parents []string, name string) error {
+	return deniedAt(h.removeTreeIn(dirFD, parents, name), parents, name)
+}
+
+// removeTreeIn is removeTree without naming a refused entry.
+func (h *handler) removeTreeIn(dirFD int, parents []string, name string) error {
 	var st unix.Stat_t
 	err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}
 	if err != nil {
-		return deniedAt(fmt.Errorf("stat %q: %w", name, err), parents, name)
+		return fmt.Errorf("stat %q: %w", name, err)
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		err = unix.Unlinkat(dirFD, name, 0)
 		if err != nil && !errors.Is(err, unix.ENOENT) {
-			return deniedAt(fmt.Errorf("remove %q: %w", name, err), parents, name)
+			return fmt.Errorf("remove %q: %w", name, err)
 		}
 		return nil
 	}
 	fd, err := h.openChild(dirFD, parents, name, dirFlags)
 	if err != nil {
-		return deniedAt(err, parents, name)
+		return err
 	}
 	err = h.removeChildren(fd, append(slices.Clone(parents), name))
 	closeFD(fd)
 	if err != nil {
-		return deniedAt(err, parents, name)
+		return err
 	}
 	err = unix.Unlinkat(dirFD, name, unix.AT_REMOVEDIR)
 	if err != nil && !errors.Is(err, unix.ENOENT) {
-		return deniedAt(fmt.Errorf("remove %q: %w", name, err), parents, name)
+		return fmt.Errorf("remove %q: %w", name, err)
 	}
 	return nil
 }
