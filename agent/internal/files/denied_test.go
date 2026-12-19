@@ -26,7 +26,8 @@ func TestDeniedAtNamesBlockingEntry(t *testing.T) {
 		t.Error("deniedError must still be a permission error")
 	}
 	other := fmt.Errorf("stat: %w", unix.EIO)
-	if got := deniedAt(other, nil, "world"); got != other {
+	var wrapped *deniedError
+	if got := deniedAt(other, nil, "world"); errors.As(got, &wrapped) || !errors.Is(got, unix.EIO) {
 		t.Errorf("non-permission error wrapped: %v", got)
 	}
 	if deniedAt(nil, nil, "world") != nil {
