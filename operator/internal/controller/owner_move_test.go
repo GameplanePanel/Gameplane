@@ -58,7 +58,7 @@ func TestApplyAgentOwnerMove(t *testing.T) {
 			t.Fatalf("no prior agent: args = %v", agentArgs(pod))
 		}
 	})
-	t.Run("pod without agent is left alone", func(t *testing.T) {
+	t.Run("pod without agent is left alone", func(_ *testing.T) {
 		pod := &corev1.PodSpec{}
 		applyAgentOwnerMove(pod, ownerMovePod(ptrTo(int64(1000))), true)
 	})
