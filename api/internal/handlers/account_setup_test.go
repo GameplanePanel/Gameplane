@@ -17,6 +17,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -41,6 +42,8 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	MountUsers(router, store, sessions, rt.Registry, auditor)
 	MountServerMembers(router, store, auditor)
 	MountAccessReview(router, store, auditor, rt.Registry, "")
+	MountResources(router, rt.Registry, store)
+	MountLifecycle(router, rt.Registry)
 	public := AcceptMemberInvitation(rt, auth.NewRegistry(store, nil, nil, "", nil))
 	seedRole(t, store, "onboarding", "users:invite", "users:lookup", "users:profile:read", "users:assignRole", "roles:read")
 	seedRole(t, store, "account-reader", "users:lookup")
@@ -262,15 +265,31 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	// Commit two server grants atomically. Neither an unreviewed third grant
 	// nor a replacement in either cluster may be activated with this token.
 	const ns = scope.DefaultNamespace
-	var selections []invitationTarget
-	for _, cluster := range []string{"local", "remote"} {
+	addServer := func(cluster, game, name, uid string) {
+		t.Helper()
 		client, _ := rt.Registry.Get(cluster)
-		server := fleetObject("GameServer", ns, "shared", cluster+"-uid")
+		server := fleetObject("GameServer", ns, name, uid)
+		server.SetResourceVersion("1")
+		server.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": game}}
 		if _, err := client.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, server, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		selections = append(selections, invitationTarget{Cluster: cluster, Namespace: ns, Name: "shared", UID: cluster + "-uid",
-			DirectAssignment: access.DirectAssignment{RoleIDs: []string{"viewer"}}})
+	}
+	for cluster, game := range map[string]string{"local": "cs2", "remote": "valheim"} {
+		client, _ := rt.Registry.Get(cluster)
+		tmpl := fleetObject("GameTemplate", "", game, "installed-"+game)
+		tmpl.Object["spec"] = map[string]any{"image": game + ":test"}
+		if _, err := client.Dynamic.Resource(kube.GVRs["templates"]).Create(ctx, tmpl, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		addServer(cluster, game, "shared", cluster+"-uid")
+	}
+	addServer("local", "cs2", "unselected", "unselected-uid")
+	selections := []invitationTarget{
+		{Cluster: "local", Namespace: ns, Name: "shared", UID: "local-uid",
+			DirectAssignment: access.DirectAssignment{Grants: []sa.Grant{{Action: "server.view"}, {Action: "power.restart"}}}},
+		{Cluster: "remote", Namespace: ns, Name: "shared", UID: "remote-uid",
+			DirectAssignment: access.DirectAssignment{RoleIDs: []string{sa.Viewer}}},
 	}
 	body := invitationRequest{Account: json.RawMessage(`{"username":"combined","role":"@assigned-servers-only"}`), Targets: selections}
 	const invite = "/users/invitations"
@@ -288,13 +307,48 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	exec("DELETE FROM config WHERE key='auth'")
 	accept(tokenFor(renew(pending.UserID, http.StatusOK)), http.StatusNoContent)
 	data := call("POST", invite+"/preview", body, http.StatusOK)
-	var review struct{ Preview string }
-	if err := json.Unmarshal(data, &review); err != nil || review.Preview == "" || bytes.Contains(data, []byte("setupUrl")) {
+	var review struct {
+		Preview string
+		Targets []invitationImpact
+	}
+	if err := json.Unmarshal(data, &review); err != nil || review.Preview == "" || len(review.Targets) != len(selections) || bytes.Contains(data, []byte("setupUrl")) {
 		t.Fatalf("invalid combined preview: %v", err)
 	}
 	body.Preview = review.Preview
 	combined := created(call("POST", invite, body, http.StatusOK), "manual")
 	token = tokenFor(combined)
+	for i, target := range selections {
+		srv, err := rt.Resolve(ctx, target.Cluster, ns, target.Name)
+		if err != nil || srv.Target.Template == "" || srv.Target.UID != target.UID || review.Targets[i].UID != target.UID {
+			t.Fatalf("unverified preview target %s: %v", target.UID, err)
+		}
+		policy, err := access.Load(ctx, store, combined.UserID, srv.Target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gates := srv.Gates(auth.WithUser(ctx, &auth.User{ID: combined.UserID}))
+		wantSource := "direct-role"
+		if len(target.Grants) > 0 {
+			wantSource = "direct-grant"
+		}
+		view := false
+		for _, delta := range review.Targets[i].Decisions {
+			d := delta.After
+			if d.Request.Action != "server.view" {
+				continue
+			}
+			if delta.Before.Status != access.Denied || d.Status != access.Permitted || len(d.Grants) != 1 || d.Grants[0].Kind != wantSource {
+				t.Fatalf("wrong membership preview for %s: %+v", target.UID, delta)
+			}
+			if policy.Decide(d.Request, gates).Status != access.Denied {
+				t.Fatalf("pending invitation granted access to %s", target.UID)
+			}
+			view = true
+		}
+		if !view {
+			t.Fatalf("missing membership preview for %s", target.UID)
+		}
+	}
 	exec(`INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
 		VALUES (?,'reg','ns','extra','local',?,'extra','[{"action":"server.view"}]')`, combined.UserID, ns)
 	accept(token, http.StatusForbidden)
@@ -307,9 +361,7 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 		if err := servers.Delete(ctx, "shared", metav1.DeleteOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := servers.Create(ctx, fleetObject("GameServer", ns, "shared", uid), metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
+		addServer("remote", "valheim", "shared", uid)
 	}
 	replace("replacement")
 	accept(token, http.StatusForbidden)
@@ -317,6 +369,19 @@ func accountEnrollmentCases(t *testing.T, store *db.Store) {
 	replace("remote-uid")
 	accept(token, http.StatusNoContent)
 	accept(token, http.StatusForbidden)
+	addServer("local", "cs2", "future", "future-uid")
+	cookie, csrf, err := sessions.Create(ctx, combined.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor = login{cookie, csrf}
+	call("GET", "/servers/shared", nil, http.StatusOK)
+	call("GET", "/servers/shared?cluster=remote", nil, http.StatusOK)
+	call("POST", "/servers/shared:restart", nil, http.StatusAccepted)
+	call("POST", "/servers/shared:restart?cluster=remote", nil, http.StatusForbidden)
+	call("POST", "/servers/shared:stop", nil, http.StatusForbidden)
+	call("GET", "/servers/unselected", nil, http.StatusNotFound)
+	call("GET", "/servers/future", nil, http.StatusNotFound)
 
 	// Removing an inviter must not activate the recipient or let another
 	// delegate renew the link. A primary administrator rechecks all access.

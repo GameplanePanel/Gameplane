@@ -277,6 +277,26 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	execCoverage("INSERT INTO workload_role_scopes(role_name,cluster,namespace,registration_uid,namespace_uid) VALUES ('retire-coverage','local',?,'cluster','ns')", ns)
 	execCoverage("INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES ('retire-coverage','match-observer')")
 	execCoverage("INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid) VALUES (?,'retire-coverage','local',?,'workload','cluster','ns')", reader.id, ns)
+	// Staging has no direct membership to conceal a broken inheritance
+	// path. Edit while both replicas lack inventory, then reuse the same
+	// reader session as soon as the cluster is available again.
+	call(second, reader, "POST", "/servers/staging:restart", nil, 202)
+	reg.Set("local", unavailableFleetClient())
+	var outage struct{ Impact roleImpact }
+	diff = preview(role, readOnly)
+	if err := json.Unmarshal([]byte(diff), &outage); err != nil || !outage.Impact.Partial ||
+		outage.Impact.CoveredServers.State != "unknown" || outage.Impact.CoveredServers.Count != nil ||
+		!outage.Impact.Future || outage.Impact.DirectAssignments != 1 {
+		t.Fatalf("lost assignment or reported exact coverage during outage: %s (%v)", diff, err)
+	}
+	call(second, admin, "PUT", role, readOnly, 200)
+	reg.Set("local", k)
+	call(first, reader, "POST", "/servers/staging:restart", nil, 403)
+	call(second, reader, "POST", "/servers/survival:restart", nil, 403)
+	call(first, reader, "GET", "/servers/staging", nil, 200)
+	preview(role, edit)
+	call(first, admin, "PUT", role, edit, 200)
+	call(second, reader, "POST", "/servers/staging:restart", nil, 202)
 	retire := map[string]any{"operation": "retire"}
 	var coverage struct{ Impact roleImpact }
 	raw := preview(role, retire)
@@ -297,12 +317,23 @@ func TestRoleAndBlockChangesThroughHTTP(t *testing.T) {
 	}
 	call(first, admin, "PUT", role, retire, 200)
 	call(second, reader, "POST", "/servers/survival:restart", nil, 202)
+	call(first, reader, "POST", "/servers/staging:restart", nil, 202)
+	future := fleetObject("GameServer", ns, "late-match", "uid-late")
+	future.SetResourceVersion("8")
+	future.Object["spec"] = map[string]any{}
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, future, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	call(second, reader, "POST", "/servers/late-match:restart", nil, 202)
 	// SQLite runs with foreign keys disabled. Remove the synthetic scope
 	// definition and its inheritance exactly as the workload-role writer does.
 	execCoverage("DELETE FROM user_role_bindings WHERE role_name='retire-coverage'")
 	execCoverage("DELETE FROM workload_role_inheritance WHERE role_name='retire-coverage'")
 	execCoverage("DELETE FROM workload_role_scopes WHERE role_name='retire-coverage'")
 	execCoverage("DELETE FROM roles WHERE name='retire-coverage'")
+	call(first, reader, "GET", "/servers/late-match", nil, 404)
+	call(second, reader, "GET", "/servers/staging", nil, 404)
+	call(first, reader, "GET", "/servers/survival", nil, 200)
 	assertReferences := func(wantDirect int) {
 		t.Helper()
 		var direct, inherited int

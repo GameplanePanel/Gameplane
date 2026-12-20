@@ -312,6 +312,33 @@ func TestInheritedRolesBlocksAndReplacement(t *testing.T) {
 	status(t, f.snap(old), req("server.view"), Denied)
 }
 
+func TestWholeClusterInheritanceAcrossNewNamespace(t *testing.T) {
+	f := newPolicy(t)
+	first := target("match")
+	f.direct(first, sa.Viewer)
+	f.binding(first, "referees", first.Namespace, first.NamespaceUID, sa.PowerUser)
+	f.binding(first, "observers", "*", "", sa.Viewer)
+	created := target("later")
+	created.Namespace, created.NamespaceUID = "tournament", "new-namespace"
+	visible := status(t, f.snap(created), req("server.view"), Permitted)
+	if len(visible.Grants) != 1 || visible.Grants[0].ID != "observers" {
+		t.Fatalf("new namespace inherited outside its placement: %+v", visible.Grants)
+	}
+	status(t, f.snap(created), req("power.restart"), Denied)
+	other := created
+	other.Cluster, other.RegistrationUID = "paired", "registration-b"
+	status(t, f.snap(other), req("server.view"), Denied)
+	f.exec("DELETE FROM user_role_bindings WHERE role_name='observers'")
+	status(t, f.snap(created), req("server.view"), Denied)
+	status(t, f.snap(first), req("power.restart"), Permitted)
+	remaining := status(t, f.snap(first), req("server.view"), Permitted)
+	if len(remaining.Grants) != 2 || !slices.ContainsFunc(remaining.Grants, func(source Source) bool {
+		return source.Kind == "direct-role" && source.Role == sa.Viewer
+	}) {
+		t.Fatalf("independent direct and scoped grants changed: %+v", remaining.Grants)
+	}
+}
+
 func TestScopedViewAndEffectChecks(t *testing.T) {
 	f := newPolicy(t)
 	a := target("a")

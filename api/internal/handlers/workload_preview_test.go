@@ -18,6 +18,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -236,14 +237,50 @@ func scopePreviewCases(t *testing.T, store *db.Store) {
 		t.Fatalf("changed effective template accepted: %d %s", res.Code, res.Body)
 	}
 	changeTemplate("valheim")
-	var active int
-	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM user_role_bindings WHERE user_id=? AND binding_kind='workload'", person).Scan(&active); err != nil || active != 0 {
-		t.Fatalf("preview persisted an assignment: %d (%v)", active, err)
+	checkBindings := func(want int) {
+		t.Helper()
+		var active int
+		if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM user_role_bindings WHERE user_id=? AND binding_kind='workload'", person).Scan(&active); err != nil || active != want {
+			t.Fatalf("workload bindings: got %d, want %d (%v)", active, want, err)
+		}
 	}
+	checkBindings(0)
 	createServer(remote, "c", "cs2-c", "cs2")
 	if res := rawBindingRequest(t, router, "POST", path, body); res.Code != 201 {
 		t.Fatalf("future match invalidated the reviewed inheritance rule: %d %s", res.Code, res.Body)
 	}
+	// Compare the committed sources with the preview. A uniform role can
+	// otherwise conceal a missing referee grant on both CS2 matches.
+	checkSources := func(cluster, name string, want ...string) {
+		t.Helper()
+		ctx := auth.WithUser(t.Context(), &auth.User{ID: person})
+		server, err := rt.Resolve(ctx, cluster, ns, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := access.Load(ctx, store, person, server.Target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := snapshot.Decide(access.Request{Action: "server.view", Operation: access.Projection("server.view")}, server.Gates(ctx))
+		var got []string
+		for _, grant := range d.Grants {
+			got = append(got, grant.Kind)
+		}
+		slices.Sort(got)
+		status := access.Permitted
+		if len(want) == 0 {
+			status = access.Denied
+		}
+		if d.Status != status || !slices.Equal(got, want) {
+			t.Fatalf("%s/%s sources: got %+v, want %s %v", cluster, name, d, status, want)
+		}
+	}
+	checkBindings(1)
+	checkSources("remote", "a", "inherited-role", "template-role")
+	checkSources("remote", "b", "inherited-role")
+	checkSources("remote", "c", "inherited-role", "template-role")
+	checkSources("local", "another")
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants) VALUES(?,'remote',?,'b','remote-generation',?,'valheim-b','[{"action":"server.view"}]')`, person, ns, "uid-"+ns); err != nil {
 		t.Fatal(err)
 	}
@@ -274,6 +311,14 @@ func scopePreviewCases(t *testing.T, store *db.Store) {
 			t.Fatalf("sole template match: %+v", c)
 		}
 	}
+	createServer(remote, "d", "valheim-d", "valheim")
+	checkSources("remote", "d")
+	changeTemplate("cs2")
+	checkSources("remote", "b", "direct-grant", "template-role")
+	changeTemplate("valheim")
+	checkSources("remote", "b", "direct-grant")
+	checkSources("remote", "c", "template-role")
+	checkBindings(1)
 	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", person); err != nil {
 		t.Fatal(err)
 	}
@@ -310,6 +355,12 @@ func scopePreviewCases(t *testing.T, store *db.Store) {
 	checkView("cs2-c", access.Denied, cleared.Targets)
 	checkCount(cleared.Counts.After.Matches, 0)
 	checkCount(cleared.Counts.LosingVisibility, 2)
+	createServer(remote, "e", "cs2-e", "cs2")
+	for _, name := range []string{"a", "c", "d", "e"} {
+		checkSources("remote", name)
+	}
+	checkSources("remote", "b", "direct-grant")
+	checkBindings(1)
 
 	// One authoritative event for the assignment and each live edit.
 	readEvents := func(method, route string, count int) map[string][]policyTarget {
