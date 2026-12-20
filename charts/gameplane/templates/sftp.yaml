@@ -2,8 +2,8 @@
 SFTP endpoint for game server files (spec 040). Off by default. The pod holds no game
 volumes: every login and file operation goes to the Gameplane API as the signed-in user.
 
-Local mode (default): the panel's own cluster. The chart generates a service token Secret
-that the API seeds at startup, and the pod talks to the in-cluster API Service.
+Local mode (default): the API seeds gameplane-sftp-service-token at startup.
+The chart creates that Secret unless the operator manages it outside Helm.
 Remote mode (sftp.apiURL set): this cluster runs only the SFTP pod against a central panel;
 sftp.serviceTokenSecret must hold the token created there.
 */ -}}
@@ -11,6 +11,12 @@ sftp.serviceTokenSecret must hold the token created there.
 {{- $sftp := .Values.sftp }}
 {{- $apiEnabled := eq (include "gameplane.apiEnabled" .) "true" }}
 {{- $local := not $sftp.apiURL }}
+{{- if and (hasKey $sftp "useExistingLocalServiceToken") (not (kindIs "bool" $sftp.useExistingLocalServiceToken)) }}
+{{- fail "sftp.useExistingLocalServiceToken must be a boolean" }}
+{{- end }}
+{{- if and (not $local) $sftp.useExistingLocalServiceToken }}
+{{- fail "sftp.useExistingLocalServiceToken is local only. Use sftp.serviceTokenSecret with sftp.apiURL" }}
+{{- end }}
 {{- if and $local (not $apiEnabled) }}
 {{- fail "sftp.enabled=true with api.enabled=false requires sftp.apiURL (the central panel the SFTP pod logs in to)" }}
 {{- end }}
@@ -34,7 +40,7 @@ sftp.serviceTokenSecret must hold the token created there.
 {{- fail "sftp.loadBalancerIP applies only to serviceType LoadBalancer" }}
 {{- end }}
 {{- $hostKeySecret := $sftp.hostKeySecret | default "gameplane-sftp-host-key" }}
-{{- /* Local mode always uses the chart-generated token the API seeds; remote mode uses the operator-supplied Secret. */}}
+{{- /* Keep the reserved local Secret name even when GitOps supplies it. */}}
 {{- $tokenSecret := ternary "gameplane-sftp-service-token" $sftp.serviceTokenSecret $local }}
 {{- $apiURL := ternary (printf "http://gameplane-api.%s.svc" .Release.Namespace) $sftp.apiURL $local }}
 {{- /* /metrics has no authentication: it listens on the pod address only when a ServiceMonitor scrapes it, and never on the public SFTP Service. */}}
@@ -55,7 +61,7 @@ type: Opaque
 data:
   host_key: {{ dig "data" "host_key" "" ($old | default dict) | default (genPrivateKey "ed25519" | b64enc) }}
 {{- end }}
-{{- if $local }}
+{{- if and $local (not $sftp.useExistingLocalServiceToken) }}
 {{- $old := lookup "v1" "Secret" .Release.Namespace "gameplane-sftp-service-token" }}
 ---
 # Local service token for the API's SFTP login path. The API seeds it at startup
@@ -144,18 +150,18 @@ spec:
       volumes:
         - name: host-key
           secret:
-            secretName: {{ $hostKeySecret }}
+              secretName: {{ $hostKeySecret | quote }}
             items:
               - { key: host_key, path: host_key }
         - name: service-token
           secret:
-            secretName: {{ $tokenSecret }}
+              secretName: {{ $tokenSecret | quote }}
             items:
               - { key: token, path: token }
         {{- if $sftp.apiCASecret }}
         - name: api-ca
           secret:
-            secretName: {{ $sftp.apiCASecret }}
+              secretName: {{ $sftp.apiCASecret | quote }}
             items:
               - { key: ca.crt, path: ca.crt }
         {{- end }}

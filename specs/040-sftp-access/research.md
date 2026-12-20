@@ -38,7 +38,7 @@ Facts read from `origin/master` at `71a2db19` on 2026-11-22. Each item states wh
 
 - A remote cluster runs the operator and the gateway (`docs/gateway-install.md`); the central API reaches it, never the reverse.
 
-**Decision**: the SFTP chart template renders on any install with `sftp.enabled`. On the panel's own cluster it reaches the API through the in-cluster Service and the chart generates its service token Secret. On a remote cluster, values give `sftp.apiURL`, an optional CA bundle and the name of a Secret holding a service token that an admin creates for that cluster in the central panel (`POST /clusters/{name}/sftp-token`, `cluster:manage`). The service token binds the endpoint to its cluster, so a remote endpoint cannot list another cluster's servers.
+**Decision**: The SFTP chart renders when `sftp.enabled` is true. The local daemon reaches the in-cluster API and uses the reserved `gameplane-sftp-service-token` Secret. Helm creates it by default. Set `sftp.useExistingLocalServiceToken=true` for a stable Secret managed outside Helm. Remote clusters use `sftp.apiURL`, an optional CA bundle and `sftp.serviceTokenSecret` for a token issued by the central panel (`POST /clusters/{name}/sftp-token`). The API binds each token to one registration and retains its digest after revocation. See [the enrollment and rotation procedure](../../docs/sftp.md#local-service-token).
 
 ## R6. SFTP library
 

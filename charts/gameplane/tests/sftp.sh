@@ -10,6 +10,8 @@ render() { # render <out> [helm --set args...]
 }
 render "$scratch/off.yaml" --set sftp.enabled=false
 render "$scratch/local.yaml" --set sftp.enabled=true
+render "$scratch/local-existing.yaml" --set sftp.enabled=true --set sftp.useExistingLocalServiceToken=true \
+  --set sftp.hostKeySecret=panel-host-key --set sftp.serviceTokenSecret=remote-only
 render "$scratch/nodeport.yaml" --set sftp.enabled=true --set sftp.serviceType=NodePort --set sftp.nodePort=30222 --set sftp.publicAddress=files.example.com:30222
 render "$scratch/lb.yaml" --set sftp.enabled=true --set sftp.serviceType=LoadBalancer --set sftp.loadBalancerIP=203.0.113.10
 render "$scratch/remote.yaml" --set api.enabled=false --set sftp.enabled=true \
@@ -21,6 +23,15 @@ render "$scratch/metrics.yaml" --set sftp.enabled=true --set serviceMonitors.ena
 if render /dev/null --set api.enabled=false --set sftp.enabled=true \
   --set sftp.apiURL=http://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token 2>/dev/null; then
   echo 'sftp.apiURL=http:// rendered, want a failure' >&2
+  exit 1
+fi
+if render /dev/null --set sftp.enabled=true --set-string sftp.useExistingLocalServiceToken=false 2>/dev/null; then
+  echo 'a string must not silently suppress the local Secret' >&2
+  exit 1
+fi
+if render /dev/null --set sftp.enabled=true --set sftp.useExistingLocalServiceToken=true \
+  --set sftp.apiURL=https://panel.example.com --set sftp.serviceTokenSecret=remote-token 2>/dev/null; then
+  echo 'remote mode must not accept local enrollment' >&2
   exit 1
 fi
 python3 - "$scratch" <<'PY'
@@ -64,6 +75,18 @@ assert tok is not None and tok['metadata']['annotations']['helm.sh/resource-poli
 env=env_of(local)
 assert env['GAMEPLANE_SFTP_API_URL']=='http://gameplane-api.gameplane-system.svc', env
 assert env['GAMEPLANE_SFTP_SERVICE_TOKEN_FILE']=='/etc/gameplane/sftp-token/token', env
+# GitOps can supply both Secrets. Local mode must never enroll a remote token.
+existing=docs('local-existing.yaml')
+assert find(existing,'Secret','gameplane-sftp-service-token') is None
+assert find(existing,'Secret','gameplane-sftp-host-key') is None
+for rendered in (local,existing):
+    api=find(rendered,'Deployment','gameplane-api')['spec']['template']['spec']
+    refs=[e['valueFrom']['secretKeyRef'] for c in api['containers'] for e in c.get('env') or []
+          if e['name']=='GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN']
+    assert refs==[{'name':'gameplane-sftp-service-token','key':'token'}], refs
+    daemon=find(rendered,'Deployment','gameplane-sftp')['spec']['template']['spec']
+    mounts=[v['secret'] for v in daemon['volumes'] if v['name']=='service-token']
+    assert mounts==[{'secretName':'gameplane-sftp-service-token','items':[{'key':'token','path':'token'}]}], mounts
 np=find(local,'NetworkPolicy','gameplane-sftp')
 assert np is not None, 'missing NetworkPolicy gameplane-sftp'
 assert np['spec']['ingress'][0]['ports']==[{'protocol':'TCP','port':2222}], np['spec']['ingress']

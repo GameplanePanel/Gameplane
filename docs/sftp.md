@@ -55,9 +55,10 @@ The chart also creates a Secret named `gameplane-sftp-host-key` with the SSH
 host key. It is created once and kept when you uninstall, so clients do not
 see a changed key after an upgrade. To bring your own key, set
 `sftp.hostKeySecret` to a Secret with a `host_key` entry in PEM format.
-For GitOps or offline renders (`helm template`, Argo CD), set `sftp.hostKeySecret`
-and the service token secret explicitly, because the chart cannot look up
-existing Secrets there and would otherwise generate new values on every render.
+For GitOps or offline renders (`helm template`, Argo CD), supply the host key
+and [manage the local service token](#local-service-token) outside Helm.
+Offline renders cannot look up existing Secrets and generate new values on
+each render by default.
 
 Check that the pod is running:
 
@@ -67,6 +68,29 @@ kubectl -n gameplane get deploy gameplane-sftp
 
 With `sftp.enabled` false (the default), the chart creates none of the SFTP
 objects, and the profile page has no SFTP section.
+
+## Local service token
+
+The API and SFTP pods use the `token` key in `gameplane-sftp-service-token`
+in the release namespace. The chart creates this Secret by default. Set
+`sftp.useExistingLocalServiceToken=true` to supply that same Secret through
+your secret manager. Provision it before starting either pod. Retain the
+Secret when switching management tools. Keep `sftp.apiURL` empty.
+`sftp.serviceTokenSecret` applies only to [remote clusters](#remote-clusters).
+
+For a new credential, generate 32 random bytes, encode them as unpadded
+base64url (43 characters) and prefix the result with `gpsftps_`. Store the
+value without a trailing newline. Never put it in Git or Helm values.
+
+To rotate, update the Secret and restart all API replicas, then restart
+the SFTP pods. A new seed revokes the previous seed and ends its sessions.
+Verify a login with a scoped account. If the registration already has two
+active administrator-issued tokens, revoke an unused token before retrying
+the rollout. Check the API log if the new credential cannot log in.
+
+A revoked token stays revoked across restarts, including after it leaves
+the 30-day history. For a rollback, retain the current Secret or generate
+a fresh one. Keep the SSH host key unchanged.
 
 ## Set up your credentials
 

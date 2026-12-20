@@ -2,5 +2,5 @@
 
 People can join individual servers through [expiring invitations](../../docs/standalone-panel.md#account-and-server-invitations), and public share links now follow their creator’s access, including Blocks.
 Follow the [retained volume procedure](../../docs/operator-operations.md#re-attach-retained-data) to reuse a primary data claim because the operator refuses to take over another server’s resources.
-Before upgrading, [back up and fence the installation](../../docs/upgrades/per-server-access.md), upgrade agents and gateways, and review the collaborator and supplemental grants the reset removes.
+Before upgrading, [back up and fence the installation](../../docs/upgrades/per-server-access.md), upgrade agents and gateways, [check the SFTP service token](../../docs/sftp.md#local-service-token), and review the collaborator and supplemental grants the reset removes.
 [Argo CD and offline renders](../../docs/argocd.md#upgrades-and-rollback) require `api.accessMaintenance=true` with an empty checkpoint during cutover and the activated policy digest afterward in `api.accessResetCheckpoint` (use `fresh` only for an empty database). [PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)

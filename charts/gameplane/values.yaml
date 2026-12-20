@@ -948,6 +948,10 @@ sftp:
   loadBalancerIP: ""
   # Address shown to users in the profile (host or host:port). Empty = unknown.
   publicAddress: ""
+  # Local mode only. Set true for offline renders and pre-create the Secret
+  # gameplane-sftp-service-token (key `token`) in the release namespace.
+  # The API and daemon use this reserved name in both local modes.
+  useExistingLocalServiceToken: false
   # Remote clusters: central API URL (https:// only), optional CA bundle Secret (key ca.crt) and an existing Secret
   # with key `token` holding the service token created in the central panel.
   apiURL: ""
