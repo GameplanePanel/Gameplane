@@ -48,6 +48,7 @@ func TestStreamScopeBatchesOnlyPendingChecks(t *testing.T) {
 		away := scope.WorkloadIdentity{Cluster: "remote", RegistrationUID: "registration", Namespace: home.Namespace, NamespaceUID: "other"}
 		a, b := reg.PinWorkloadClient(home.Cluster), reg.PinWorkloadClient(away.Cluster)
 		checks := make([]<-chan bool, 0, 200)
+		start := time.Now()
 		for range 100 {
 			checks = append(checks, tickResult(t.Context(), a, home), tickResult(t.Context(), b, away))
 		}
@@ -68,6 +69,11 @@ func TestStreamScopeBatchesOnlyPendingChecks(t *testing.T) {
 		}
 		if <-denied {
 			t.Fatal("wrong namespace generation reused a peer's decision")
+		}
+		// The virtual clock advances only when all callers block. One
+		// enrollment window must cover both clusters and every subscriber.
+		if elapsed := time.Since(start); elapsed != streamScopeWindow {
+			t.Fatalf("parallel checks took %s, want one %s window", elapsed, streamScopeWindow)
 		}
 		if len(local.Actions()) != 2 || len(remote.Actions()) != 1 || len(management.Actions()) != 1 {
 			t.Fatalf("want one live scope pair per cluster, got %d local, %d remote, %d registration reads",
