@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { createResourceClient, type LifecycleVerb } from "@/lib/endpoints";
 import { useGameCodes } from "@/lib/useGameCodes";
-import { accessReadRetry, useServerActionDecisions } from "@/lib/useServerActionDecisions";
+import { useServerActionDecisions } from "@/lib/useServerActionDecisions";
+import { accessReadRetry } from "@/lib/queryClient";
 import { useServerCapabilities } from "@/lib/useServerCapabilities";
 import { fileRequest } from "./tabs/fileActionPreview";
 import { serverHasMods, serverHasModpacks } from "@/lib/capabilities";

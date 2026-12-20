@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { defineMessages } from "react-intl";
 import { api } from "@/lib/api";
 import { can, useMe } from "@/lib/auth";
-import { isAuthorizationError } from "@/lib/backupReadOptions";
+import { transientReadFailure } from "@/lib/queryClient";
 import { Templates } from "@/lib/endpoints";
 import { assignGameCodesForTemplates } from "@/lib/gameIcon";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -107,7 +107,7 @@ export const Fleet = {
 export function useFleetServers(filter: FleetFilter = {}, enabled = true) {
   const query = useQuery({ queryKey: ["fleet", "servers", filter.cluster ?? "", filter.namespace ?? ""],
     queryFn: ({ signal }) => Fleet.servers(filter, signal), enabled, refetchInterval: 5_000 });
-  return query.isError ? { ...query, data: undefined } : query;
+  return !enabled || query.isError ? { ...query, data: undefined } : query;
 }
 
 const MESSAGES = defineMessages({
@@ -222,7 +222,7 @@ export function useFleetPlacements(keepWizardDraft = false) {
     staleTime: 30_000, refetchInterval: 30_000 });
   // The wizard must not drop active inputs when a temporary refresh fails.
   // Its submit button stays locked until the next successful read.
-  return query.isError && (!keepWizardDraft || isAuthorizationError(query.error))
+  return query.isError && (!keepWizardDraft || !transientReadFailure(query.error))
     ? { ...query, data: undefined } : query;
 }
 

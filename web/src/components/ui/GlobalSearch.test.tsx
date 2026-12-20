@@ -4,6 +4,7 @@ import { act, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
+import { createDashboardQueryClient } from "@/lib/queryClient";
 import { GlobalSearch } from "./GlobalSearch";
 import type { GameServer } from "@/types";
 
@@ -134,6 +135,27 @@ describe("GlobalSearch", () => {
       const results = screen.getAllByRole("option");
       expect(results).toHaveLength(6);
     });
+  });
+
+  it.each([403, 404])("withdraws old search matches on the first denied refresh (%i)", async (status) => {
+    const target = { cluster: "west", namespace: "games", name: "survival", uid: "private" };
+    server.use(http.get("/fleet/servers", () => HttpResponse.json({
+      items: [{ target, permissions: [], resource: { metadata: target } }],
+      totalReturned: 1, partial: false, issues: [],
+    })));
+    const client = createDashboardQueryClient();
+    renderWithQuery(<GlobalSearch />, { client });
+    const input = screen.getByTestId("search-input");
+    await userEvent.type(input, "survival");
+    await screen.findByText("west / games");
+    const denied = vi.fn(() => new HttpResponse(null, { status }));
+    server.use(http.get("/fleet/servers", denied));
+    await act(async () => { await client.invalidateQueries({ queryKey: ["fleet", "servers"] }); });
+    expect(await screen.findByText("Search is unavailable.")).toBeInTheDocument();
+    expect(denied).toHaveBeenCalledOnce();
+    expect(screen.queryByText("west / games")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("tracks keyboard selection through a fleet refresh (replacement: %s)", async (replace) => {

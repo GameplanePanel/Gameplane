@@ -52,17 +52,17 @@ export function BackupsTab({ name, ns, onOpenBackupSettings }: { name: string; n
 
   const { data: backupsData, error: backupRequestError } = useQuery({
     queryKey: [...resourceKey(resourceTarget, "backups"), "access", accessKey, resourceTarget.uid],
-    ...backupReadOptions(canReadBackups, 5000),
+    ...backupReadOptions(canReadBackups, 5000, resourceTarget.uid),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Backups.list(ns),
   });
   const { data: schedulesData, error: scheduleRequestError } = useQuery({
     queryKey: [...resourceKey(resourceTarget, "schedules"), "access", accessKey, resourceTarget.uid],
-    ...backupReadOptions(canReadSchedules, 10_000),
+    ...backupReadOptions(canReadSchedules, 10_000, resourceTarget.uid),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Schedules.list(ns),
   });
   const { data: restoresData, error: restoreRequestError } = useQuery({
     queryKey: [...resourceKey(resourceTarget, "restores"), "access", accessKey, resourceTarget.uid],
-    ...backupReadOptions(canReadRestores, 5000),
+    ...backupReadOptions(canReadRestores, 5000, resourceTarget.uid),
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Restores.list(ns),
   });
   const backupsDenied = !canReadBackups || isAuthorizationError(backupRequestError);

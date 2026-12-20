@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createDashboardQueryClient } from "@/lib/queryClient";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { RouterProvider as AriaRouterProvider } from "react-aria-components";
 
@@ -35,11 +36,7 @@ declare module "@tanstack/react-router" {
   interface Register { router: typeof router }
 }
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: { staleTime: 10_000, refetchOnWindowFocus: false },
-  },
-});
+const queryClient = createDashboardQueryClient();
 
 async function bootstrap(): Promise<void> {
   bindBrowserSession();

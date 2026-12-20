@@ -169,6 +169,24 @@ describe("BackupDetailDrawer", () => {
     expect(screen.queryByRole("button",{name:/restore|delete|download/i})).toBeNull();
   });
 
+  it.each([404, 409])("hides a previously readable backup immediately on a UID-bound %i", async (status) => {
+    const target = { cluster:"local", namespace:"gameplane-games", name:"alpha-1", uid:"alpha-1-uid" };
+    const source = { name:"alpha", uid:"local/gameplane-games/alpha" };
+    server.use(http.get("/backups/alpha-1", () => HttpResponse.json(makeBackup({metadata: target}))));
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0, gcTime: 0 } } });
+    renderWithQuery(
+      <BackupDetailDrawer source={source} target={target} name="alpha-1" onClose={()=>{}} onRestore={()=>{}} onDownload={()=>{}} />,
+      { client },
+    );
+    expect(await screen.findByRole("button",{name:"Download"})).toBeEnabled();
+    const denied = vi.fn(() => HttpResponse.text("backup unavailable", { status }));
+    server.use(http.get("/backups/alpha-1", denied));
+    await act(() => client.invalidateQueries({queryKey:["resource"]}));
+    await waitFor(() => expect(screen.queryByText("Snapshot ID")).toBeNull());
+    expect(screen.queryByRole("button", { name: /restore|delete|download/i })).toBeNull();
+    expect(denied).toHaveBeenCalledOnce();
+  });
+
   it("discards a replacement even with the same source, name, and permissions", async () => {
     const expected = {cluster:"local",namespace:"gameplane-games",name:"alpha-1",uid:"alpha-1-uid"};
     const source = {name:"alpha",uid:"local/gameplane-games/alpha"};

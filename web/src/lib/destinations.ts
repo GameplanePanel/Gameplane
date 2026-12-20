@@ -66,7 +66,7 @@ export function useBackupDestinations(scope?: ResourceScope, explicitPermissions
       return {items: refs.map(({name,uid,approved}) => ({name,uid,approved,url:"",hasPassword:false}))};
     },
     select: (resp): (BackupDestination & {approved?:boolean})[] | undefined => resp.items,
-    ...backupReadOptions(allowed, server ? 10_000 : false),
+    ...backupReadOptions(allowed, server ? 10_000 : false, server?.uid),
   });
   const denied = enabled && (!allowed || isAuthorizationError(query.error));
   return {

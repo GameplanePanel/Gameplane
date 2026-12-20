@@ -50,7 +50,7 @@ export function BackupDetailDrawer({ name, ns, onClose, onRestore, onDownload, s
   const { data, error } = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Backups.get(name!, resourceTarget.namespace),
-    ...backupReadOptions(open, 5000),
+    ...backupReadOptions(open, 5000, selectedUid),
   });
   const backup = open && !error && data?.metadata.name === name &&
     (!selectedUid || (data.metadata.uid === selectedUid && boundBackup(data,server))) ? data : undefined;

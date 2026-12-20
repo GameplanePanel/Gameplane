@@ -1,16 +1,9 @@
 import {useEffect} from "react";
 import {focusManager, hashKey, useQueries, useQueryClient, type QueryClient} from "@tanstack/react-query";
-import {api, APIError} from "./api";
+import {api} from "./api";
+import {accessReadRetry} from "./queryClient";
 import {resourceKey,useResourceAccess,type ResourceTarget} from "./resourceTarget";
 import type {Selector} from "./serverAccess";
-
-// A rejected identity or grant invalidates the displayed controls immediately.
-// Only a transient failure gets one retry on the same target.
-export const accessReadRetry = {
-  retry: (count: number, error: unknown) => count === 0 && (error instanceof TypeError ||
-    (error instanceof APIError && [429, 500, 502, 503, 504].includes(error.status))),
-  retryDelay: 300,
-};
 
 export interface ActionRequest {
   action:string;

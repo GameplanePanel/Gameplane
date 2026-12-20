@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useResourceAccess, type ResourceTarget } from "./resourceTarget";
 import { APIError } from "@/lib/api";
+import { transientReadFailure } from "./queryClient";
 
 export function isAuthorizationError(error: unknown): boolean {
   return error instanceof APIError && (error.status === 401 || error.status === 403);
@@ -15,10 +16,14 @@ export function retryBackupRead(failureCount: number, error: Error): boolean {
 // its observer also stops focus, reconnect, mount and invalidation refetches.
 // The caller includes the scoped permissions in the key, so changed access
 // starts a fresh query while ordinary rerenders preserve the denial.
-export function backupReadOptions(allowed: boolean, interval: number | false) {
+export function backupReadOptions(allowed: boolean, interval: number | false, expectedUID?: string) {
   return {
     enabled: (query: { state: { error: Error | null } }) => allowed && !isAuthorizationError(query.state.error),
-    retry: retryBackupRead,
+    // A missing UID-pinned target may be hidden or replaced. Keep the
+    // ordinary retry budget for temporary service failures only.
+    retry: expectedUID
+      ? (count: number, error: Error) => count < 3 && transientReadFailure(error)
+      : retryBackupRead,
     refetchInterval: (query: { state: { error: Error | null } }) =>
       allowed && !isAuthorizationError(query.state.error) ? interval : false,
   };

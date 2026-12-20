@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createRequestClient } from "./api";
-import { accessReadRetry } from "./useServerActionDecisions";
+import { accessReadRetry } from "./queryClient";
 import { resourceKey, useResourceAccess, useResourceTarget, type ResourceTarget, type ServerAccessResponse } from "./resourceTarget";
 
 // The Fleet page has no server context. Only fetch detailed authority for a
