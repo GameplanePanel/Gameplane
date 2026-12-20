@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -479,12 +480,47 @@ func (r *RestoreReconciler) uploadPending(ctx context.Context, rs *gameplanev1al
 	}
 	rs.Status.Upload = &gameplanev1alpha1.RestoreUploadStatus{
 		StagingClaimName: uploadObjectName(rs, uploadStagingSuffix),
-		ReceiverService:  uploadObjectName(rs, uploadReceiverSuffix),
 	}
 	rs.Status.Phase = gameplanev1alpha1.RestorePhaseReceiving
 	rs.Status.ObservedGeneration = rs.Generation
 	if err := r.Status().Update(ctx, rs); err != nil {
 		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
+}
+
+// waitForUploadReceiver publishes a usable route only after the staging
+// volume is mounted and the owned receiver is ready. Service creation alone
+// can precede the first endpoint by the entire PVC provisioning time.
+func (r *RestoreReconciler) waitForUploadReceiver(ctx context.Context, rs *gameplanev1alpha1.Restore, pod *corev1.Pod) (ctrl.Result, error) {
+	up := rs.Status.Upload
+	if up == nil {
+		return r.failUpload(ctx, rs, "archive receiver has no staging status")
+	}
+	name := ""
+	if pod.Status.Phase == corev1.PodRunning && podReady(pod) {
+		var svc corev1.Service
+		err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(pod), &svc)
+		if apierrors.IsNotFound(err) {
+			return r.failUpload(ctx, rs, "archive receiver Service disappeared")
+		}
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := archiveChildReady(&svc, rs, "Restore"); err != nil {
+			return r.failUpload(ctx, rs, err.Error())
+		}
+		want := buildArchiveWorkerService(pod.Name, rs.Namespace, uploadReceiverMode, string(rs.UID))
+		if svc.Spec.Type != corev1.ServiceTypeClusterIP || !maps.Equal(svc.Spec.Selector, want.Spec.Selector) {
+			return r.failUpload(ctx, rs, "archive receiver Service no longer selects this upload")
+		}
+		name = svc.Name
+	}
+	if up.ReceiverService != name {
+		up.ReceiverService = name
+		if err := r.Status().Update(ctx, rs); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
 }
@@ -503,7 +539,7 @@ func (r *RestoreReconciler) uploadReceiving(ctx context.Context, rs *gameplanev1
 		return r.failUpload(ctx, rs, err.Error())
 	}
 	if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
-		return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
+		return r.waitForUploadReceiver(ctx, rs, &pod)
 	}
 	summary, err := parseUploadSummary(workerTerminationMessage(&pod))
 	if err != nil {

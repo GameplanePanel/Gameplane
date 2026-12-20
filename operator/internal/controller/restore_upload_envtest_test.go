@@ -163,6 +163,62 @@ func TestRestoreUpload_NoStagingStorageClassFailsBeforeTouchingServer(t *testing
 	}
 }
 
+func TestRestoreUpload_ReceiverPublicationFollowsReadiness(t *testing.T) {
+	ns := newNamespace(t)
+	startMgr(t, ns, withRestoreUploadReconciler(t, ns, "standard"))
+	bootstrapUploadFixtures(t, ns)
+	const name = "rs-cold"
+	if err := k8sClient.Create(t.Context(), buildUploadRestore(ns, name, "")); err != nil {
+		t.Fatal(err)
+	}
+	waitForService := func(want string) {
+		t.Helper()
+		eventually(t, func() (bool, string) {
+			r := getRestore(t, ns, name)
+			if r.Status.Phase != gameplanev1alpha1.RestorePhaseReceiving || r.Status.Upload == nil {
+				return false, describeRestoreStatus(r)
+			}
+			up := r.Status.Upload
+			return up.StagingClaimName == name+"-staging" && up.ReceiverService == want,
+				"staging claim " + up.StagingClaimName + ", receiver " + up.ReceiverService
+		})
+		requireServerNotFenced(t, ns)
+	}
+	setReady := func(status corev1.ConditionStatus) {
+		t.Helper()
+		pod, err := getPodIfPresent(ns, name+"-receive")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pod.Status.Phase = corev1.PodRunning
+		pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: status}}
+		if err := k8sClient.Status().Update(t.Context(), pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitForService("")
+	setReady(corev1.ConditionTrue)
+	waitForService(name + "-receive")
+	setReady(corev1.ConditionFalse)
+	waitForService("")
+	// A Ready pod alone is insufficient if the Service has lost its UID selector.
+	var svc corev1.Service
+	if err := k8sClient.Get(t.Context(), types.NamespacedName{Namespace: ns, Name: name + "-receive"}, &svc); err != nil {
+		t.Fatal(err)
+	}
+	delete(svc.Spec.Selector, archiveWorkerUIDLabel)
+	if err := k8sClient.Update(t.Context(), &svc); err != nil {
+		t.Fatal(err)
+	}
+	setReady(corev1.ConditionTrue)
+	eventually(t, func() (bool, string) {
+		r := getRestore(t, ns, name)
+		return r.Status.Phase == gameplanev1alpha1.RestorePhaseFailed &&
+			strings.Contains(r.Status.Message, "no longer selects this upload"), describeRestoreStatus(r)
+	})
+	requireServerNotFenced(t, ns)
+}
+
 // TestRestoreUpload_WrongGameRefusedServerUntouched checks FR-013: a
 // gameplane archive for another template fails in Receiving, before any fence.
 func TestRestoreUpload_WrongGameRefusedServerUntouched(t *testing.T) {

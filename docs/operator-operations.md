@@ -400,6 +400,11 @@ folder and asks where the files go: keep the folder on the data volume, or use
 only its contents. Nothing is chosen for you. Warnings (an older game version, or zip file
 permissions reset to the server's defaults) appear before you confirm.
 
+The API waits up to two minutes for a ready receiver before sending the file.
+During `Receiving`, an empty `status.upload.receiverService` means there is
+no ready upload route yet. Check the staging claim, the `<restore>-receive`
+pod and its Service selector. Failure at this stage does not stop the server.
+
 The file is received onto a temporary staging volume and unpacked there. Nothing
 on the server changes until the checks pass and a user with `restores.view`
 and `restores.applyExisting` confirms the reviewed Restore UID and generation.
