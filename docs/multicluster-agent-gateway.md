@@ -20,10 +20,14 @@ flowchart LR
         k8s["Kubernetes API"]
         gw["Gateway<br/>gateway subcommand, TCP 8443"]
         agent["Agent Service<br/>TCP 8090 agent, TCP 9091 capture"]
+        files["Stopped server files<br/>TCP 8090"]
+        workers["Archive export and receive<br/>TCP 9443"]
     end
     api -- "Kubernetes API: resources, logs, PTY, stdin" --> k8s
-    api -- "mTLS: agent operations and capture files" --> gw
+    api -- "mTLS agent, capture and archive operations" --> gw
     gw -- "mTLS, /v1/targets/{uid}" --> agent
+    gw -- "mTLS" --> files
+    gw -- "mTLS" --> workers
 ```
 
 ## Register the gateway with the central API
@@ -49,6 +53,11 @@ pods together. The gateway forwards `GET /scoped/files/ready` on the selected
 server's UID-bound route with an empty file policy. Only a matching UID response
 allows the API to proceed to the caller's file permission checks. There is no
 fallback to an unscoped file operation.
+
+Test a backup export and a staged upload on a disposable remote target
+before allowing production restores. Apply the [gateway network policy](gateway-install.md#private-networking)
+on each remote cluster. File-only pods use TCP 8090. Archive export and
+receive workers use TCP 9443. Keep capture access on the game pod.
 
 Create a Secret in the API credentials namespace (normally `gameplane-system-credentials`):
 

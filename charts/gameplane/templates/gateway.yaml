@@ -41,7 +41,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $.Release.Name }}-gateway-read
-  namespace: {{ . }}
+  namespace: {{ . | quote }}
   labels: {{- include "gameplane.labels" $ | nindent 4 }}
 rules:
   - apiGroups: ["gameplane.local"]
@@ -55,7 +55,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ $.Release.Name }}-gateway-read
-  namespace: {{ . }}
+  namespace: {{ . | quote }}
   labels: {{- include "gameplane.labels" $ | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -67,13 +67,13 @@ subjects:
     namespace: {{ $.Release.Namespace }}
 {{- if $.Values.networkPolicies.enabled }}
 ---
-# Match both sides of default-deny policies: only this gateway can reach
-# agents and capture sidecars, only in its declared namespaces.
+# Match both sides of default-deny policies for this release's gateway
+# and the selected workloads in the configured namespaces.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ $.Release.Name }}-gateway-to-agent
-  namespace: {{ . }}
+  namespace: {{ . | quote }}
   labels: {{- include "gameplane.labels" $ | nindent 4 }}
 spec:
   podSelector:
@@ -99,7 +99,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ $.Release.Name }}-gateway-to-files
-  namespace: {{ . }}
+  namespace: {{ . | quote }}
   labels: {{- include "gameplane.labels" $ | nindent 4 }}
 spec:
   podSelector:
@@ -124,7 +124,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ $.Release.Name }}-gateway-to-archive-workers
-  namespace: {{ . }}
+  namespace: {{ . | quote }}
   labels: {{- include "gameplane.labels" $ | nindent 4 }}
 spec:
   podSelector:
@@ -301,16 +301,31 @@ spec:
       ports:
         - { protocol: TCP, port: 443 }
         - { protocol: TCP, port: 6443 }
+    {{- range $app := list "gameplane-game" "gameplane-files" }}
     - to:
         {{- range $namespaces }}
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ . }}
+              kubernetes.io/metadata.name: {{ . | quote }}
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: gameplane-game
+              app.kubernetes.io/name: {{ $app }}
         {{- end }}
       ports:
         - { protocol: TCP, port: 8090 }
+        {{- if eq $app "gameplane-game" }}
         - { protocol: TCP, port: 9091 }
+        {{- end }}
+    {{- end }}
+    - to:
+        {{- range $namespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+          podSelector:
+            matchExpressions:
+              - { key: gameplane.local/archive-worker, operator: In, values: [export, receive] }
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 9443 }
 {{- end }}

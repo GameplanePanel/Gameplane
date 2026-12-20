@@ -75,6 +75,44 @@ def capture_control_policy(objects, api_enabled=True, namespace="gameplane-syste
     assert agent["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 8090}]
 
 
+def gateway_workers(objects, namespaces, *, ingress=True):
+    policy = one(objects, "NetworkPolicy", "gameplane-gateway")["spec"]
+    game = {"matchLabels": {"app.kubernetes.io/name": "gameplane-game"}}
+    files = {"matchLabels": {"app.kubernetes.io/name": "gameplane-files"}}
+    workers = {"matchExpressions": [
+        {"key": "gameplane.local/archive-worker", "operator": "In", "values": ["export", "receive"]},
+    ]}
+    destinations = [
+        ("agent", game, [8090, 9091]),
+        ("files", files, [8090]),
+        ("archive-workers", workers, [9443]),
+    ]
+    # No catch-all, no cross-product of the archive, agent and sidecar ports.
+    assert len(policy["egress"]) == 2 + len(destinations)
+    rules = [r for r in policy["egress"] if any(p["port"] in {8090, 9091, 9443} for p in r["ports"])]
+    assert len(rules) == len(destinations)
+    for suffix, selector, numbers in destinations:
+        ports = [{"protocol": "TCP", "port": number} for number in numbers]
+        peers = [
+            {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": ns}}, "podSelector": selector}
+            for ns in namespaces
+        ]
+        assert {"to": peers, "ports": ports} in rules, (suffix, rules)
+        matching = [obj for obj in objects if obj["kind"] == "NetworkPolicy"
+                    and obj["metadata"]["name"] == "gameplane-gateway-to-" + suffix]
+        assert sorted(obj["metadata"]["namespace"] for obj in matching) == (sorted(namespaces) if ingress else [])
+        for obj in matching:
+            source = {
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "gameplane-system"}},
+                "podSelector": {"matchLabels": {
+                    "app.kubernetes.io/name": "gameplane-gateway",
+                    "app.kubernetes.io/instance": "gameplane",
+                }},
+            }
+            assert obj["spec"] == {"podSelector": selector, "policyTypes": ["Ingress"],
+                                   "ingress": [{"from": [source], "ports": ports}]}
+
+
 def main():
     defaults = render()
     ingress = one(defaults, "Ingress", "gameplane")
@@ -130,9 +168,8 @@ def main():
     policy = one(objects, "NetworkPolicy", "gameplane-gateway")["spec"]
     assert policy["policyTypes"] == ["Ingress", "Egress"]
     assert policy["ingress"] == [{"from": [{"ipBlock": {"cidr": "10.20.30.40/32"}}], "ports": [{"protocol": "TCP", "port": 8443}]}]
-    assert {port["port"] for rule in policy["egress"] for port in rule["ports"]} == {53, 443, 6443, 8090, 9091}
-    for ingress in [obj for obj in objects if obj["kind"] == "NetworkPolicy" and obj["metadata"]["name"] == "gameplane-gateway-to-agent"]:
-        assert {port["port"] for port in ingress["spec"]["ingress"][0]["ports"]} == {8090, 9091}
+    assert {port["port"] for rule in policy["egress"] for port in rule["ports"]} == {53, 443, 6443, 8090, 9091, 9443}
+    gateway_workers(objects, gateway["namespaces"])
     assert "--capture-enabled=false" in container["args"]
     enabled = render({"gateway": settings(), "capture": {"enabled": True, "defaultRetentionSeconds": 120, "maxRetentionSeconds": 3600, "defaultMaxDurationSeconds": 90, "defaultMaxSizeBytes": 1048576},
                       "networkPolicies": {"probePorts": [{"protocol": "TCP", "port": 8090}]}})
@@ -164,9 +201,16 @@ def main():
     selector_objects = render({"gateway": selector_gateway, "networkPolicies": {"enabled": False}, "capture": {"enabled": True}})
     selector_policy = one(selector_objects, "NetworkPolicy", "gameplane-gateway")["spec"]
     assert selector_policy["ingress"][0]["from"] == selector_gateway["networkPolicy"]["peerSelectors"]
+    gateway_workers(selector_objects, ["gameplane-games"], ingress=False)
     one(selector_objects, "Role", "gameplane-gateway-read")  # defaults to gamesNamespace
     assert not any(obj["kind"] == "NetworkPolicy" and obj["metadata"]["name"] == "gameplane-gateway-to-agent" for obj in selector_objects)
     assert not any(obj["kind"] == "NetworkPolicy" and obj["metadata"]["name"] == "allow-api-to-capture" for obj in selector_objects)
+
+    # Labels and RBAC namespaces must remain strings even when the name
+    # resembles a YAML boolean. Duplicate namespace selections collapse.
+    literal = render({"gateway": {**settings(), "namespaces": ["true", "true"]}})
+    gateway_workers(literal, ["true"])
+    assert one(literal, "Role", "gameplane-gateway-read")["metadata"]["namespace"] == "true"
 
     for field, message in [("clusterID", "gateway.clusterID"), ("peerURI", "gateway.peerURI"), ("serverTLSSecret", "gateway.serverTLSSecret"), ("centralClientCASecret", "gateway.centralClientCASecret")]:
         invalid = settings()
