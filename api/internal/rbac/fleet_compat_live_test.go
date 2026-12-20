@@ -99,30 +99,29 @@ func checkCompatHandoff(t *testing.T, r *http.Request, b access.Binding, other *
 	if logRoute && LogClient(r) == nil {
 		t.Fatal("live log route lost its workload client")
 	}
-	invalid := []context.Context{
-		access.WithRuntime(ctx, nil),
-		access.WithRuntime(ctx, other),
-		auth.WithUser(ctx, &auth.User{ID: id}),
-	}
-	if caller, ok := auth.SFTPCallerFromContext(ctx); ok {
-		caller.SessionID++
-		invalid = append(invalid, auth.WithSFTPCaller(ctx, caller))
-	}
-	if token, ok := auth.MCPTokenFromContext(ctx); ok {
-		invalid = append(invalid, auth.WithMCPToken(ctx, token+1))
-	}
-	for i, check := range invalid {
+	refuse := func(check context.Context, name string) {
+		t.Helper()
 		if logRoute && (LogClient(r.WithContext(check)) != nil || LogReplayAllowed(check) || SetupLogsAllowed(check)) {
-			t.Fatalf("%s retained log permission in substituted context %d", r.URL.Path, i)
+			t.Fatalf("%s retained log permission in substituted context %s", r.URL.Path, name)
 		}
 		if b.Revalidate(check, id) {
-			t.Fatalf("%s accepted substituted context %d", r.URL.Path, i)
+			t.Fatalf("%s accepted substituted context %s", r.URL.Path, name)
 		}
 		if b.ReadCurrent != nil {
 			if _, ok := b.ReadCurrent(check); ok {
-				t.Fatalf("%s refreshed with substituted context %d", r.URL.Path, i)
+				t.Fatalf("%s refreshed with substituted context %s", r.URL.Path, name)
 			}
 		}
+	}
+	refuse(access.WithRuntime(ctx, nil), "missing runtime")
+	refuse(access.WithRuntime(ctx, other), "different installation")
+	refuse(auth.WithUser(ctx, &auth.User{ID: id}), "different user context")
+	if caller, ok := auth.SFTPCallerFromContext(ctx); ok {
+		caller.SessionID++
+		refuse(auth.WithSFTPCaller(ctx, caller), "different SFTP session")
+	}
+	if token, ok := auth.MCPTokenFromContext(ctx); ok {
+		refuse(auth.WithMCPToken(ctx, token+1), "different MCP token")
 	}
 }
 

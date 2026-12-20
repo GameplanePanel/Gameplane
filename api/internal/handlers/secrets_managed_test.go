@@ -184,7 +184,7 @@ func TestDeleteManagedSecret(t *testing.T) {
 		t.Parallel()
 
 		_, k := smtClient(smtSecret("creds", managedLabels(), nil))
-		if err := deleteManagedSecret(t.Context(), k, smtNamespace, "creds", smtFeatureLabel); err != nil {
+		if err := deleteManagedSecretIf(t.Context(), k, smtNamespace, "creds", smtFeatureLabel, nil); err != nil {
 			t.Fatalf("delete: %v", err)
 		}
 		_, err := k.Typed.CoreV1().Secrets(smtNamespace).Get(t.Context(), "creds", metav1.GetOptions{})
@@ -215,7 +215,7 @@ func TestDeleteManagedSecret(t *testing.T) {
 			t.Parallel()
 
 			_, k := smtClient(smtSecret("creds", tc.labels, nil))
-			err := deleteManagedSecret(t.Context(), k, smtNamespace, "creds", smtFeatureLabel)
+			err := deleteManagedSecretIf(t.Context(), k, smtNamespace, "creds", smtFeatureLabel, nil)
 			if !apierrors.IsNotFound(err) {
 				t.Fatalf("err = %v, want NotFound", err)
 			}
@@ -231,7 +231,7 @@ func TestDeleteManagedSecret(t *testing.T) {
 		injected := errors.New("injected")
 		cs, k := smtClient(smtSecret("creds", managedLabels(), nil))
 		smtFailVerb(cs, "get", injected)
-		err := deleteManagedSecret(t.Context(), k, smtNamespace, "creds", smtFeatureLabel)
+		err := deleteManagedSecretIf(t.Context(), k, smtNamespace, "creds", smtFeatureLabel, nil)
 		if !errors.Is(err, injected) {
 			t.Fatalf("err = %v, want injected", err)
 		}
@@ -241,7 +241,7 @@ func TestDeleteManagedSecret(t *testing.T) {
 		t.Parallel()
 
 		_, k := smtClient()
-		err := deleteManagedSecret(t.Context(), k, smtNamespace, "creds", smtFeatureLabel)
+		err := deleteManagedSecretIf(t.Context(), k, smtNamespace, "creds", smtFeatureLabel, nil)
 		if !apierrors.IsNotFound(err) {
 			t.Fatalf("err = %v, want NotFound", err)
 		}
@@ -253,7 +253,7 @@ func TestDeleteManagedSecret(t *testing.T) {
 		injected := errors.New("injected")
 		cs, k := smtClient(smtSecret("creds", managedLabels(), nil))
 		smtFailVerb(cs, "delete", injected)
-		err := deleteManagedSecret(t.Context(), k, smtNamespace, "creds", smtFeatureLabel)
+		err := deleteManagedSecretIf(t.Context(), k, smtNamespace, "creds", smtFeatureLabel, nil)
 		if !errors.Is(err, injected) {
 			t.Fatalf("err = %v, want injected", err)
 		}

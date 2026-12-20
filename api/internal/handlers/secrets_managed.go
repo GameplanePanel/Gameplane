@@ -101,15 +101,9 @@ func upsertSecret(ctx context.Context, k *kube.Client, ns, name, featureLabel st
 	return vault.Update(ctx, existing, metav1.UpdateOptions{})
 }
 
-// deleteManagedSecret deletes ns/name only when it carries BOTH the
-// feature label and managed-by=gameplane-api. Anything else reads as
-// not-found so the endpoint doesn't leak which Secrets exist.
-func deleteManagedSecret(ctx context.Context, k *kube.Client, ns, name, featureLabel string) error {
-	return deleteManagedSecretIf(ctx, k, ns, name, featureLabel, nil)
-}
-
-// Check mutable references again after the Secret lookup. UID and resource
-// version preconditions protect the Secret itself through the deletion.
+// deleteManagedSecretIf requires both the feature label and API ownership.
+// Recheck mutable references after reading the Secret. UID and resource
+// version preconditions protect the Secret through deletion.
 func deleteManagedSecretIf(ctx context.Context, k *kube.Client, ns, name, featureLabel string, check func(*corev1.Secret) error) error {
 	vault := k.Secrets(ns)
 	if vault == nil || ns == "" {
