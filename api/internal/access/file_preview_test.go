@@ -56,3 +56,35 @@ func TestFileIntentUsesExactEntryAndDescendantPrerequisites(t *testing.T) {
 		}
 	}
 }
+
+func TestFileIntentChecksTransportBeforeApplyingFileKind(t *testing.T) {
+	one := sa.Selector{Path: "world/save", Mode: "exact"}
+	p := sa.FilePolicy{UID: "server", Allow: map[string][]sa.Selector{}}
+	for _, action := range []string{"stat", "read", "download", "write", "upload"} {
+		p.Allow["files."+action] = []sa.Selector{one}
+	}
+	check := func(action, operation, want string) {
+		t.Helper()
+		req := Request{Action: "files." + action, Selector: one, Operation: sa.Operation{Transport: "HTTP", Name: operation}}
+		if got := FileIntent(p, req, "file"); got.Status != want {
+			t.Fatalf("%s for %s: %s, want %s", operation, action, got.Status, want)
+		}
+	}
+	check("upload", "PUT /servers/{name}/files/stream", Permitted)
+	check("write", "POST /servers/{name}/files/write", Permitted)
+	check("write", "POST /servers/{name}/files/setattr", Unavailable)
+	check("read", "POST /servers/{name}/files/chown", Unavailable)
+	check("download", "POST /servers/{name}/files/link", Unavailable)
+	check("read", "GET /servers/{name}/files/editread", Unavailable)
+	check("stat", "GET /servers/{name}/files/stat", Permitted)
+	for _, endpoint := range []string{"statfs", "readlink"} {
+		op := "GET /servers/{name}/files/" + endpoint
+		p.Allow["files.stat"] = []sa.Selector{one}
+		check("stat", op, Denied)
+		p.Allow["files.stat"] = []sa.Selector{{Path: ".", Mode: "subtree"}}
+		check("stat", op, Permitted)
+		p.Block = map[string][]sa.Selector{"files.stat": {{Path: "sibling", Mode: "exact"}}}
+		check("stat", op, Denied)
+		p.Block = nil
+	}
+}

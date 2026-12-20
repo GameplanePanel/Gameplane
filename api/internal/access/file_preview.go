@@ -7,6 +7,11 @@ import (
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
+func volumeStatRequest(req Request) bool {
+	return req.Action == "files.stat" && req.Operation.Transport == "HTTP" &&
+		(req.Operation.Name == "GET /servers/{name}/files/statfs" || req.Operation.Name == "GET /servers/{name}/files/readlink")
+}
+
 // FileIntent describes selector authority for a proposed file operation.
 // The agent separately opens the real entry, checks its type, and validates
 // every touched descendant and overwrite in the same filesystem operation.
@@ -14,7 +19,22 @@ func FileIntent(p sa.FilePolicy, req Request, kind string) Decision {
 	d := Decision{Request: req, Status: Denied}
 	action, ok := sa.Lookup(req.Action)
 	name, valid := sa.CanonicalFilePath(req.Selector.Path)
-	if !ok || !valid || req.Selector.Mode != "exact" || !slices.Contains(action.Operations, req.Operation) || req.Operation.Transport != "HTTP" {
+	if !ok || !valid || !requestSelector(action, req.Selector, req.Selector.Template) ||
+		req.Operation.Transport != "HTTP" || !slices.Contains(action.Operations, req.Operation) {
+		d.Status = Unavailable
+		return d
+	}
+	// A file kind does not identify an edit session, a second path, or
+	// aliases elsewhere on the volume. Never reduce those operations to a
+	// permission on the submitted path.
+	if volumeStatRequest(req) {
+		if p.AllowsVolume("stat") {
+			d.Status = Permitted
+		}
+		return d
+	}
+	stream := req.Action == "files.upload" && req.Operation.Name == "PUT /servers/{name}/files/stream"
+	if !stream && req.Operation != Projection(req.Action) {
 		d.Status = Unavailable
 		return d
 	}

@@ -409,15 +409,17 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]access.Decision, 0, len(in.Requests))
+	gates := b.Server.Gates(r.Context())
 	var policy *sa.FilePolicy
 	for _, item := range in.Requests {
 		rq := b.Server.Request(item.Action, item.Selector, item.Operation)
-		d := b.Snapshot.Decide(rq, b.Server.Gates(r.Context()))
-		if kind, ok := item.Value.(string); ok && strings.HasPrefix(item.Action, "files.") {
-			if policy == nil {
-				current, _ := b.Snapshot.FilePolicy(r.Context(), b.Server, false)
-				policy = &current
-			}
+		if policy == nil && (item.Action == "sftp.connect" || strings.HasPrefix(item.Action, "files.")) {
+			var current sa.FilePolicy
+			gates, current = b.Snapshot.FilePreviewGates(gates)
+			policy = &current
+		}
+		d := b.Snapshot.Decide(rq, gates)
+		if kind, ok := item.Value.(string); ok && item.Operation.Transport == "HTTP" && strings.HasPrefix(item.Action, "files.") && gates.Credential(rq) {
 			d = access.FileIntent(*policy, rq, kind)
 		}
 		if decision, ok := h.previewContent(r, b, rq, item.Value); ok {

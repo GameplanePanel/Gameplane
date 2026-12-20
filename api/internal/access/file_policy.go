@@ -109,25 +109,54 @@ func verifiedFileSelector(srv Server, g sa.Grant, s sa.Selector) bool {
 	return s.Template == current.Template && s.Definition == current.Definition
 }
 
-// filePreviewGates checks the same concrete selector projection exposed to the
-// agent. Compound changes still require the live filesystem and both paths.
 func filePreviewGates(snapshot Snapshot, gates Gates) Gates {
+	projected, _ := snapshot.FilePreviewGates(gates)
+	return projected
+}
+
+// FilePreviewGates uses one concrete path policy for both access reviews and
+// the caller's own preview. Keep the original credential checks on every
+// decision, including any prerequisites specific to the requested transport.
+func (s Snapshot) FilePreviewGates(gates Gates) (Gates, sa.FilePolicy) {
 	if gates.filePreview == nil {
-		return gates
+		return gates, sa.FilePolicy{}
 	}
-	policy, visible := gates.filePreview(snapshot)
+	policy, visible := gates.filePreview(s)
 	resolve := gates.Resolve
 	gates.Resolve = func(req Request, a sa.Action) ([]Request, bool) {
 		switch a.Check {
 		case "endpoint-and-file-grants":
 			return nil, visible && policy.Reachable("files.list", ".")
 		case "confined-path":
-			return nil, visible && (req.Action == "files.list" && policy.Reachable(req.Action, req.Selector.Path) || policy.Allows(req.Action, req.Selector.Path))
+			path := req.Selector.Path
+			allowed := visible && (req.Action == "files.list" && policy.Reachable(req.Action, path) || policy.Allows(req.Action, path))
+			if volumeStatRequest(req) {
+				return nil, visible && policy.AllowsVolume("stat")
+			}
+			if !allowed || req.Operation.Transport != "SFTP" {
+				return nil, allowed && req.Operation == Projection(req.Action)
+			}
+			needs := []Request{{Action: "sftp.connect", Operation: sa.Operation{Transport: "SFTP", Name: "file operations"}}}
+			switch req.Operation.Name {
+			case "directory listing", "stat":
+				return needs, true
+			case "open for read":
+				// An SSH read transfers bytes, even when previewing files.read.
+				if req.Action == "files.read" {
+					needs = append(needs, Request{Action: "files.download", Operation: Projection("files.download"), Selector: req.Selector})
+				}
+				return needs, true
+			case "statvfs", "readlink":
+				return needs, policy.AllowsVolume("stat")
+			}
+			// Compound edits still require the live filesystem, the edit
+			// session or both paths. One readable entry cannot approve them.
+			return nil, false
 		}
 		if resolve == nil {
 			return nil, false
 		}
 		return resolve(req, a)
 	}
-	return gates
+	return gates, policy
 }
