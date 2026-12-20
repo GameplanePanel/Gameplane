@@ -87,9 +87,10 @@ export function ClusterSftpDrawer({
   const canRevoke = !!registration && rights?.viewTokens === true && rights.revokeToken === true;
   // A response still in transit when authority is lost belongs to the
   // earlier session, even if the same grant is restored before it arrives.
-  const issuer = useRef(0);
+  const issuer = useRef({ generation: 0 });
   useEffect(() => {
-    return () => { issuer.current++; };
+    const current = issuer.current;
+    return () => { current.generation++; };
   }, [actor, cluster, issue, registration]);
   // Take both fields from the same endpoint revision, even if only one is edited.
   const fields = draft ?? {registration, endpoint, address:data?.address ?? "", fingerprint:data?.hostKeyFingerprint ?? ""};
@@ -112,13 +113,13 @@ export function ClusterSftpDrawer({
   const createToken = useMutation({
     gcTime: 0,
     mutationFn: async () => {
-      const generation = issuer.current;
+      const generation = issuer.current.generation;
       const token = await createClusterSftpToken(cluster, registration);
       await refresh();
       const latest = qc.getQueryState<ClusterSftpView>(queryKey);
       // Store plaintext only in this mounted reveal, never in the mutation
       // cache or a read response. Check the fresh list before the first reveal.
-      if (generation === issuer.current && latest?.status === "success" && mayReveal(latest.data, token, registration)) {
+      if (generation === issuer.current.generation && latest?.status === "success" && mayReveal(latest.data, token, registration)) {
         setCreated({value:token,registration});
       }
     },

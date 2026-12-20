@@ -36,7 +36,7 @@ These are CRD/API contracts; no new rollout controls or visual flow are defined.
 - Standalone backup destination settings also require an explicitly selected registered workload cluster. Destination reads and mutations retain that target; switching clusters discards open destination forms.
 - Combined installations retain the local module catalog and local module deployment behavior. Account, authentication, configuration, registry, fleet, and sharing endpoints remain management APIs independent of workload selection.
 - Standalone About and Updates sections do not query local Kubernetes information; upgrades use panel/API container images.
-- Standalone System logs shows container-runtime guidance without opening a local Kubernetes log stream. Module reads and management controls check permissions against the selected workload cluster (local on combined installations); permissions granted on another cluster do not enable these controls.
+- Standalone System logs shows container-runtime guidance. On a combined installation, only primary administrators can view local API and operator logs. Discard the previous pod and output after a definitive denial. Cancel pending downloads on a source change. A transient download error leaves the displayed log available. Module reads and management controls check permissions against the selected workload cluster.
 - The local-only notifications SSE subscription starts only after installation capabilities confirm a local cluster. Standalone dashboards retain polling and do not retry an unscoped `/events` stream against the panel host.
 - Standalone workload grants require explicit remote selection. Keep the primary panel role separate. Remote cluster-wide roles can include permitted module, template, inventory and namespaced duties.
 
@@ -1295,7 +1295,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - **Pre-auth privacy:** The login page and unauthenticated screens leak no internal state: no hostnames, cluster names, server counts, version strings, or user-enumeration signals. Errors are neutral ("invalid credentials" only) — see CLAUDE.md rule 3 and docs/security.md.
 - Mutating requests include the double-submit CSRF token from `gameplane_csrf` in `X-Gameplane-CSRF`, including DELETE.
 - **XSS surface:** User-controlled content rendered in the Monaco editor, xterm console, and log/event views is treated as untrusted. React's automatic escaping and avoiding `dangerouslySetInnerHTML` are the primary defenses.
-- Keep secrets out of the bundle. Limit invitation receipts and one-time token reveals to the authorized dialog. Authentication uses session cookies.
+- Keep secrets out of the bundle. Limit invitation receipts and one-time token reveals to the authorized dialog. Discard pending SFTP token reveals if the issuer loses either issue or view rights, even if the permission returns before delivery. Authentication uses session cookies.
 - **Session handling:** Auth is cookie-based (credentials: include); the dashboard never stores tokens in localStorage and relies on secure, HttpOnly cookies set by the API.
 
 ## Testing & Coverage

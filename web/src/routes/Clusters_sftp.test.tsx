@@ -264,7 +264,7 @@ describe("ClustersPage SFTP drawer", () => {
     expect(screen.queryByText(/Configuration changed/)).toBeNull();
   });
 
-  it("abandons issuance when the issuer loses access before the secret arrives", async () => {
+  it.each(["issueToken", "viewTokens"])("abandons issuance on loss of %s before the secret arrives", async duty => {
     let issued = false;
     let permitted = true;
     let deliver!: () => void;
@@ -272,7 +272,7 @@ describe("ClustersPage SFTP drawer", () => {
     const started = vi.fn();
     server.use(
       http.get("/clusters/remote-lab/sftp", () => HttpResponse.json({
-        ...remoteView(issued ? [tokenB] : []), capabilities:{...allDuties, issueToken:permitted},
+        ...remoteView(issued ? [tokenB] : []), capabilities:{...allDuties, [duty]:permitted},
       })),
       http.post("/clusters/remote-lab/sftp-token", async () => {
         started();
@@ -296,6 +296,8 @@ describe("ClustersPage SFTP drawer", () => {
     expect(await screen.findByText(tokenB.prefix)).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button",{name:"Create token"})).toBeEnabled());
     expect(screen.queryByText(TOKEN)).toBeNull();
+    expect(JSON.stringify(client.getMutationCache().getAll().map(m => m.state))).not.toContain(TOKEN);
+    expect(JSON.stringify(client.getQueriesData({queryKey:["clusters","remote-lab","sftp"]}))).not.toContain(TOKEN);
   });
 
   it.each(["issue","read","registration","error","revoked"])("drops a revealed token on %s change without restoring it", async change => {
