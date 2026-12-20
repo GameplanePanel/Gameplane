@@ -296,14 +296,81 @@ not loss.
 UDP over FRP rides the same TCP work connection, so overload first shows as
 delay and then as loss.
 
+### Tailscale relay on a private Headscale
+
+On December 20, 2026, `tunnel/bench/tailscale_headscale.py` ran the real
+`tunnel` binary in Tailscale mode against a self-hosted Headscale v0.29.8 with
+its embedded DERP region (tsnet reads the control server from
+`TS_CONTROL_URL`). Each role had its own Docker network namespace and one CPU:
+Headscale, the echo endpoint, the relay, and eight tailnet peers running
+`tailscaled` with a TUN device. Four peers used the direct WireGuard path. The
+other four set `TS_DEBUG_ALWAYS_USE_DERP=true`, and `tailscale ping` confirmed
+they went through the DERP server. The relay kept its defaults (128 sessions,
+UDP queue 4). Every socket sent a 256-byte message at 128 Hz for 10 seconds.
+After each UDP relay trial the script waited 32 seconds, so the relay's
+30-second UDP sessions expired before the next trial. The
+[result file](https://github.com/GameplanePanel/tunnel/blob/master/bench/results/tailscale-headscale-series-1.jsonl)
+holds the routes each peer took, the per-peer results, and the relay CPU,
+DERP CPU and relay counter deltas for every trial.
+
+**One peer.** A tailnet address may hold a quarter of the session budget (32
+of 128), shared by UDP and TCP. When one peer drove 64 UDP sockets, 50% of its
+datagrams were lost; with 128 sockets, 75%. In both cases the
+`gameplane_tunnel_flow_rejections_total{protocol="udp"}` delta matched the
+missing datagrams exactly (40,960 and 122,880). Refused TCP connections are
+closed, so over TCP the client's achieved rate stalls at about 4,100 sends/s
+instead of showing loss. A peer that has just used its share for UDP is also
+refused TCP until those UDP sessions go idle.
+
+**Four peers.** Here the load is split so that no peer exceeds its share. Each
+row is the worst of four trials across two series that reversed the route
+order. Relay CPU is CPU-seconds per 11-second trial, with a 1-CPU limit.
+
+| Offered packets/s | Protocol | Route | Loss % | RTT p95/p99 ms | Jitter p95/p99 ms | Relay CPU s |
+|---:|---|---|---:|---:|---:|---:|
+| 1,024 | UDP | Direct | 0 | 0.34 / 0.66 | 0.25 / 0.96 | 0.02 |
+| 1,024 | UDP | Tailscale direct | 0 | 1.06 / 1.69 | 0.49 / 1.52 | 4.04 |
+| 1,024 | UDP | Tailscale DERP | 0 | 1.49 / 2.36 | 0.70 / 1.83 | 3.92 |
+| 4,096 | UDP | Direct | 0 | 0.26 / 0.53 | 0.22 / 1.03 | 0.02 |
+| 4,096 | UDP | Tailscale direct | 0 | 1.13 / 2.21 | 0.85 / 2.44 | 7.51 |
+| 4,096 | UDP | Tailscale DERP | 0 | 2.32 / 4.13 | 1.68 / 3.56 | 6.86 |
+| 8,192 | UDP | Direct | 0 | 0.28 / 0.59 | 0.25 / 0.93 | 0.03 |
+| 8,192 | UDP | Tailscale direct | 0 | 3.15 / 5.73 | 2.50 / 4.83 | 8.73 |
+| 8,192 | UDP | Tailscale DERP | 0.65 | 6.70 / 15.50 | 4.49 / 8.13 | 7.61 |
+| 16,384 | UDP | Direct | 0 | 0.35 / 0.81 | 0.34 / 1.20 | 0.02 |
+| 16,384 | UDP | Tailscale direct | 0.25 | 19.24 / 36.71 | 7.73 / 14.26 | 9.62 |
+| 16,384 | UDP | Tailscale DERP | 5.64 | 24.75 / 51.57 | 8.00 / 13.80 | 8.75 |
+| 1,024 | TCP | Direct | 0 | 0.36 / 0.67 | 0.25 / 0.89 | 0.02 |
+| 1,024 | TCP | Tailscale direct | 0 | 1.30 / 1.87 | 0.71 / 1.52 | 4.71 |
+| 1,024 | TCP | Tailscale DERP | 0 | 1.70 / 2.48 | 0.89 / 1.85 | 4.50 |
+| 4,096 | TCP | Direct | 0 | 0.27 / 0.43 | 0.21 / 0.49 | 0.02 |
+| 4,096 | TCP | Tailscale direct | 0 | 2.67 / 5.01 | 2.10 / 4.24 | 8.43 |
+| 4,096 | TCP | Tailscale DERP | 0 | 3.90 / 58.00 | 2.85 / 7.86 | 7.26 |
+| 8,192 | TCP | Direct | 0 | 0.31 / 0.56 | 0.27 / 0.87 | 0.03 |
+| 8,192 | TCP | Tailscale direct | 0 | 5.62 / 9.76 | 4.22 / 7.45 | 9.61 |
+| 8,192 | TCP | Tailscale DERP | 0 | 261.69 / 592.58 | 8.59 / 199.25 | 8.67 |
+| 16,384 | TCP | Direct | 0 | 0.37 / 0.57 | 0.32 / 0.60 | 0.02 |
+| 16,384 | TCP | Tailscale direct | 0 | 1,039.18 / 1,586.62 | 27.16 / 198.77 | 10.24 |
+| 16,384 | TCP | Tailscale DERP | 0.27 | 2,575.28 / 4,232.19 | 23.66 / 205.70 | 10.15 |
+
+Against the budget above, the relay with one CPU passed UDP up to 4,096
+packets/s on both routes, and TCP up to 1,024 packets/s. From 8,192 packets/s
+the relay used its whole CPU limit. Its UDP queue-drop counter stayed at zero:
+overload showed first as delay. On DERP, loss appeared before it did on the
+direct path. The DERP server was 1 ms away, so these rows show forwarding
+cost, not WAN latency. Up to 14 containers shared the 4-vCPU host (the same VM
+as the FRP comparison above), so rows above 4,096 packets/s include host
+contention. Give the relay more CPU or raise `operator.tailscaleMaxSessions`
+before a single address (for example a shared NAT) needs more than a quarter
+of the sessions.
+
 ### Routes not yet measured
 
-These results come from one host, so they do not qualify real nodes, a WAN
-path, the hosted Tailscale direct or DERP routes, or Playit. Those rows stay
-open in [#976](https://github.com/GameplanePanel/Gameplane/issues/976).
-Repeat the cross-namespace procedure with the client, relay and endpoint on
-separate nodes, record the route actually taken (direct tailnet or DERP), and
-add each provider's result here.
+All of these results come from one host. Real nodes over a CNI, a WAN path,
+the hosted Tailscale coordination and DERP service, and Playit remain open in
+[#976](https://github.com/GameplanePanel/Gameplane/issues/976). Repeat these
+procedures with the client, relay and endpoint on separate nodes, record the
+route actually taken, and add each provider's result here.
 
 ## Regression coverage
 
