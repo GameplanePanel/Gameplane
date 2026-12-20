@@ -22,6 +22,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // wantShareNotFoundBody is the exact byte-for-byte body every "invalid"
@@ -40,9 +41,29 @@ func allShareFields(...string) bool { return true }
 // routes onto one router, mirroring how api/cmd/main.go mounts them (in
 // different middleware groups, but against the same reg/store).
 func mountSharesRouter(reg *kube.Registry, store *db.Store) http.Handler {
+	rt := &access.Runtime{Registry: reg, Store: store}
+	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
 	r := chi.NewRouter()
-	MountShareLinks(r, reg, store)
-	MountPublicShares(r, &access.Runtime{Registry: reg, Store: store}, auth.ShareLimiter)
+	r.Group(func(protected chi.Router) {
+		protected.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if caller := auth.UserFromContext(req.Context()); caller != nil {
+					token, csrf, err := sessions.Create(req.Context(), caller.ID)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusInternalServerError)
+						return
+					}
+					req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+					req.Header.Set("X-Gameplane-CSRF", csrf)
+				}
+				next.ServeHTTP(w, req)
+			})
+		})
+		protected.Use(sessions.Authenticate, sessions.MCPTokenGuard, sessions.SFTPSessionGuard, rbac.MiddlewareWithServerAccess(rt, nil))
+		MountShareLinks(protected, reg, store)
+	})
+	MountPublicShares(r, rt, auth.ShareLimiter)
 	return r
 }
 
@@ -63,7 +84,7 @@ func shareTestClient(objects ...runtime.Object) *kube.Client {
 // created_by / the owner-id annotation can reference a real user.
 func insertShareTestUser(t *testing.T, store *db.Store, username string) int64 {
 	t.Helper()
-	res, err := store.DB.ExecContext(t.Context(), `INSERT INTO users(username, role) VALUES (?, ?)`, username, "admin")
+	res, err := store.DB.ExecContext(t.Context(), `INSERT INTO users(username, role) VALUES (?, ?)`, username, assignedServersOnly)
 	if err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
@@ -71,6 +92,7 @@ func insertShareTestUser(t *testing.T, store *db.Store, username string) int64 {
 	if err != nil {
 		t.Fatalf("last insert id: %v", err)
 	}
+	pgBind(t, store, id, assignedServersOnly)
 	return id
 }
 
@@ -84,6 +106,7 @@ func newShareTestServer(name string, ownerID int64) *unstructured.Unstructured {
 			"name":              name,
 			"namespace":         "gameplane-games",
 			"uid":               "uid-" + name,
+			"resourceVersion":   "1",
 			"creationTimestamp": time.Now().UTC().Add(-time.Hour).Format(time.RFC3339),
 			"annotations": map[string]any{
 				"gameplane.local/owner-id": strconv.FormatInt(ownerID, 10),
@@ -177,7 +200,7 @@ func TestShareCreateReturnsTokenOnce(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-create")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-create", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-create", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-create", Role: "admin"}
 
@@ -234,7 +257,7 @@ func TestChangeShareWakePermission(t *testing.T) {
 		want int
 	}{
 		{"anonymous", nil, map[string]bool{"canStart": true}, http.StatusUnauthorized},
-		{"other admin", &auth.User{ID: ownerID + 1, Role: "admin"}, map[string]bool{"canStart": true}, http.StatusForbidden},
+		{"other admin", &auth.User{ID: bindingTestAdmin(t, store), Role: "admin"}, map[string]bool{"canStart": true}, http.StatusForbidden},
 		{"missing flag", owner, map[string]any{}, http.StatusBadRequest},
 		{"null flag", owner, map[string]any{"canStart": nil}, http.StatusBadRequest},
 		{"wrong type", owner, map[string]any{"canStart": "true"}, http.StatusBadRequest},
@@ -750,7 +773,7 @@ func TestSharePrivateEndpointNotReturned(t *testing.T) {
 func TestShareRevokeOwnerOnly(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-revoke")
-	strangerID := insertShareTestUser(t, store, "stranger-revoke")
+	strangerID := bindingTestAdmin(t, store)
 	reg := kube.NewRegistry("local")
 	reg.Set("local", shareTestClient(newShareTestServer("srv-revoke", ownerID)))
 	h := mountSharesRouter(reg, store)
@@ -808,7 +831,7 @@ func TestShareRevokeUnknownID_404(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-revoke-404")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-revoke-404", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-revoke-404", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-revoke-404", Role: "admin"}
 
@@ -898,7 +921,7 @@ func TestShareCreateExpiryNeitherFieldRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-expiry-neither")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-expiry-neither", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-expiry-neither", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-expiry-neither", Role: "admin"}
 
@@ -914,7 +937,7 @@ func TestShareCreateExpiryBothFieldsRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-expiry-both")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-expiry-both", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-expiry-both", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-expiry-both", Role: "admin"}
 
@@ -967,7 +990,7 @@ func TestShareCreateAbsoluteExpiresAt(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-abs-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-abs-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-abs-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-abs-expiry", Role: "admin"}
 
@@ -998,7 +1021,7 @@ func TestShareCreateExpiresAtMalformedRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-bad-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-bad-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-bad-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-bad-expiry", Role: "admin"}
 
@@ -1016,7 +1039,7 @@ func TestShareCreateExpiresAtPastRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-past-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-past-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-past-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-past-expiry", Role: "admin"}
 
@@ -1034,7 +1057,7 @@ func TestShareCreateDeprecatedExpiresInPastRejected(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-deprecated-past-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-deprecated-past-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-deprecated-past-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-deprecated-past-expiry", Role: "admin"}
 
@@ -1053,7 +1076,7 @@ func TestShareCreateDeprecatedExpiresIn(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-deprecated-expiry")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-deprecated-expiry", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-deprecated-expiry", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-deprecated-expiry", Role: "admin"}
 
@@ -1147,7 +1170,7 @@ func TestShareRevokeUnknownIDReturns404(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-revoke-unknown")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-revoke-unknown", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-revoke-unknown", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-revoke-unknown", Role: "admin"}
 
@@ -1207,7 +1230,7 @@ func TestShareListIncludesRevokedStatus(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-list-revoked")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(newShareTestServer("srv-list-revoked", ownerID)))
+	reg.Set("local", shareTestClient(newShareTestServer("srv-list-revoked", ownerID)))
 	h := mountSharesRouter(reg, store)
 	owner := &auth.User{ID: ownerID, Username: "owner-list-revoked", Role: "admin"}
 
@@ -1435,7 +1458,7 @@ func TestShareManagementAfterServerRecreation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := kube.NewRegistry("local")
-			reg.Set("local", fakeKubeClient(serverWithUID(name, ownerID, tc.created, "uid-live")))
+			reg.Set("local", shareTestClient(serverWithUID(name, ownerID, tc.created, "uid-live")))
 			h := mountSharesRouter(reg, store)
 			status, body := shareReq(t, h, "GET", "/servers/"+name+":shares", nil, owner, "")
 			if status != http.StatusOK {
@@ -1479,7 +1502,7 @@ func TestShareCreateStoresServerUID(t *testing.T) {
 	store := newTestStore(t)
 	ownerID := insertShareTestUser(t, store, "owner-uid-create")
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(serverWithUID("srv-uid-create", ownerID, time.Now().Add(-time.Hour), "uid-create")))
+	reg.Set("local", shareTestClient(serverWithUID("srv-uid-create", ownerID, time.Now().Add(-time.Hour), "uid-create")))
 	h := mountSharesRouter(reg, store)
 
 	status, body := shareReq(t, h, "POST", "/servers/srv-uid-create:shares?namespace=gameplane-games",

@@ -26,38 +26,55 @@ type shareTarget struct {
 	cluster, ns, name, uid string
 	owner                  int64
 	created                time.Time
-	client                 *kube.Client
 	server                 *unstructured.Unstructured
-	store                  *db.Store
+	rt                     *access.Runtime
+	prior                  access.Target
+	pin                    kube.WorkloadClientPin
 }
 
 func ownedShareTarget(w http.ResponseWriter, r *http.Request, reg *kube.Registry, store *db.Store) (shareTarget, bool) {
 	w.Header().Set("Cache-Control", "no-store")
-	u := auth.UserFromContext(r.Context())
-	if u == nil || u.ID <= 0 {
-		httperr.WriteMessage(w, r, messages.New("server.common.unauthenticated", nil))
+	if !collectionAuthorized(w, r, reg, store) {
+		return shareTarget{}, false
+	}
+	ctx := r.Context()
+	if !isPanelSession(ctx) {
+		accountDenied(w, r)
 		return shareTarget{}, false
 	}
 	ns, ok := resolveNS(w, r)
 	if !ok {
 		return shareTarget{}, false
 	}
-	k, ok := resolveCluster(w, r, reg)
+	k, ok := resolveAccessCluster(w, r, reg)
 	if !ok {
 		return shareTarget{}, false
 	}
 	name := chi.URLParam(r, "name")
-	obj, ok := authorizedServer(w, r, k, ns, name)
-	if !ok {
+	b, ok := boundWorkload(r, reg, k, ns, name)
+	if !ok || b.ReadCurrent == nil {
+		httperr.WriteMessage(w, r, messages.New("server.not_found", nil))
 		return shareTarget{}, false
 	}
-	_, mcp := auth.MCPTokenFromContext(r.Context())
-	_, sftp := auth.SFTPCallerFromContext(r.Context())
-	if mcp || sftp || !liveShareOwner(obj, ns, name, u.ID) {
+	owner := auth.UserFromContext(ctx).ID
+	obj := b.Server.Object
+	if !liveShareOwner(obj, ns, name, owner) || !b.Snapshot.OwnerAuthority(b.Server.Gates(ctx)) {
 		httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
 		return shareTarget{}, false
 	}
-	return shareTarget{cluster: scope.RequestedCluster(r), ns: ns, name: name, uid: string(obj.GetUID()), owner: u.ID, created: obj.GetCreationTimestamp().Time, client: k, server: obj, store: store}, true
+	t := b.Server.Target
+	pin := reg.PinWorkloadClient(t.Cluster)
+	live, ok := b.ReadCurrent(ctx)
+	if !ok || pin.Client() != k || !pin.Current(reg, t.Cluster) ||
+		!liveShareOwner(live.Server.Object, ns, name, owner) ||
+		live.Server.Object.GetAnnotations()[transferReceiptAnnotation] != obj.GetAnnotations()[transferReceiptAnnotation] {
+		httperr.WriteMessage(w, r, messages.New("server.not_found", nil))
+		return shareTarget{}, false
+	}
+	return shareTarget{
+		cluster: t.Cluster, ns: ns, name: name, uid: t.UID, owner: owner,
+		created: obj.GetCreationTimestamp().Time, server: obj, rt: access.RuntimeFrom(ctx), prior: t, pin: pin,
+	}, true
 }
 
 func liveShareOwner(obj *unstructured.Unstructured, ns, name string, owner int64) bool {
@@ -66,10 +83,11 @@ func liveShareOwner(obj *unstructured.Unstructured, ns, name string, owner int64
 
 // Reject the same ambiguous legacy rows on direct edits as on public reads
 // and listing. Transfer and deletion cleanup can still retire those rows.
-func (s shareTarget) issued(ctx context.Context, id string) bool {
+func (s shareTarget) issued(ctx context.Context, tx *sql.Tx, id string) bool {
 	var link db.ShareLink
 	var created string
-	if err := s.store.DB.QueryRowContext(ctx, "SELECT created_by,server_uid,created_at FROM share_links WHERE id=?", id).
+	if err := tx.QueryRowContext(ctx, `SELECT created_by,server_uid,created_at FROM share_links
+		WHERE id=? AND cluster=? AND namespace=? AND server_name=?`, id, s.cluster, s.ns, s.name).
 		Scan(&link.CreatedBy, &link.ServerUID, &created); err != nil || link.CreatedBy != s.owner {
 		return false
 	}
@@ -78,19 +96,52 @@ func (s shareTarget) issued(ctx context.Context, id string) bool {
 	return err == nil && !serverReplacedSinceLink(s.server, link)
 }
 
-func (s shareTarget) current(ctx context.Context, reg *kube.Registry) bool {
-	if access.RuntimeFrom(ctx) != nil && !currentServerBrowser(ctx, s.client) {
+func (s shareTarget) authorizedIn(ctx context.Context, tx *sql.Tx) bool {
+	live, err := s.rt.RefreshIn(ctx, tx, s.pin, s.prior)
+	if err != nil || !liveShareOwner(live.Object, s.ns, s.name, s.owner) ||
+		live.Object.GetAnnotations()[transferReceiptAnnotation] != s.server.GetAnnotations()[transferReceiptAnnotation] ||
+		!shareTransferComplete(ctx, tx, targetScope(live.Target), live.Object) {
 		return false
 	}
-	obj, err := s.client.GetServer(ctx, s.ns, s.name)
-	k, ok := reg.Get(s.cluster)
-	return err == nil && ok && k == s.client && liveShareOwner(obj, s.ns, s.name, s.owner) && string(obj.GetUID()) == s.uid &&
-		obj.GetAnnotations()[transferReceiptAnnotation] == s.server.GetAnnotations()[transferReceiptAnnotation] && shareTransferComplete(ctx, reg, s.store, s.cluster, obj)
+	if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
+		return false
+	}
+	policy, err := access.LoadIn(ctx, tx, s.owner, live.Target)
+	return err == nil && policy.OwnerAuthority(live.Gates(ctx)) && s.pin.Current(s.rt.Registry, s.cluster) && ctx.Err() == nil
+}
+
+func (s shareTarget) current(ctx context.Context) bool {
+	tx, err := s.rt.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false
+	}
+	defer func() { _ = tx.Rollback() }()
+	return s.authorizedIn(ctx, tx)
+}
+
+// Serialize with transfers and account changes. A replacement or failed
+// recheck rolls back the link itself before a token can leave the panel.
+func (s shareTarget) mutate(ctx context.Context, write func(context.Context, *sql.Tx) error) error {
+	tx, err := s.rt.Store.BeginUserManagement(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if !s.authorizedIn(ctx, tx) {
+		return db.ErrShareLinkNotFound
+	}
+	if err := write(ctx, tx); err != nil {
+		return err
+	}
+	if !s.authorizedIn(ctx, tx) {
+		return db.ErrShareLinkNotFound
+	}
+	return tx.Commit()
 }
 
 // A committed owner patch can be awaiting audit and share revocation.
 // No new or existing token may cross that interval.
-func shareTransferComplete(ctx context.Context, reg *kube.Registry, store *db.Store, cl string, obj *unstructured.Unstructured) bool {
+func shareTransferComplete(ctx context.Context, q db.Reader, id scope.WorkloadIdentity, obj *unstructured.Unstructured) bool {
 	raw, present, err := unstructured.NestedString(obj.Object, "metadata", "annotations", transferReceiptAnnotation)
 	if err != nil {
 		return false
@@ -102,12 +153,11 @@ func shareTransferComplete(ctx context.Context, reg *kube.Registry, store *db.St
 	if json.Unmarshal([]byte(raw), &stamp) != nil || stamp.OperationID == "" || stamp.ServerUID != string(obj.GetUID()) || !isServerOwner(obj, stamp.After) {
 		return false
 	}
-	id, err := reg.ResolveWorkloadScope(ctx, cl, obj.GetNamespace())
-	if err != nil || stamp.Scope != id || !id.Verified() {
+	if stamp.Scope != id || !id.Verified() {
 		return false
 	}
 	var pending int
-	return errors.Is(store.DB.QueryRowContext(ctx, "SELECT 1 FROM access_owner_transfer_journal WHERE operation_id=?", stamp.OperationID).Scan(&pending), sql.ErrNoRows)
+	return errors.Is(q.QueryRowContext(ctx, "SELECT 1 FROM access_owner_transfer_journal WHERE operation_id=?", stamp.OperationID).Scan(&pending), sql.ErrNoRows)
 }
 
 type publicShare struct {
@@ -132,7 +182,7 @@ func resolvePublicShare(w http.ResponseWriter, r *http.Request, rt *access.Runti
 	}
 	token := chi.URLParam(r, "token")
 	wake := r.Method == http.MethodPost
-	if token == "" || rt == nil || rt.Store == nil || rt.Registry == nil {
+	if token == "" || !accessRuntimeReady(rt) {
 		return hidden()
 	}
 	ctx := r.Context()
@@ -181,7 +231,7 @@ func resolvePublicShare(w http.ResponseWriter, r *http.Request, rt *access.Runti
 	// A 409 or a changing canStart flag must not disclose a hidden manual
 	// stop. The link grants only an idle wake, never power.start.
 	showStop := can("settings.lifecycle.view", "suspend")
-	canWake := showStop && can("power.wake", "")
+	canWake := showStop && obj.GetResourceVersion() != "" && can("power.wake", "")
 	if wake && !canWake {
 		return hidden()
 	}
@@ -209,7 +259,7 @@ func liveShareServer(ctx context.Context, rt *access.Runtime, pin kube.WorkloadC
 		server, err := rt.Resolve(ctx, cl, link.Namespace, link.ServerName)
 		obj := server.Object
 		if err != nil || !pin.Current(rt.Registry, cl) || link.CreatedBy <= 0 || server.Target.OwnerID != link.CreatedBy ||
-			serverReplacedSinceLink(obj, link) || !shareTransferComplete(ctx, rt.Registry, rt.Store, cl, obj) {
+			serverReplacedSinceLink(obj, link) || !shareTransferComplete(ctx, rt.Store.DB, targetScope(server.Target), obj) {
 			break
 		}
 		receipt := obj.GetAnnotations()[transferReceiptAnnotation]

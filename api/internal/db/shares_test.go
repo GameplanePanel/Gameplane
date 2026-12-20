@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -78,6 +79,18 @@ func TestCreateShareLink_Success(t *testing.T) {
 	if strings.ContainsAny(rawToken, "+/") {
 		t.Errorf("raw token contains non-URL-safe base64: %q", rawToken)
 	}
+}
+
+func TestCreateShareLinkRefusesExpiryRoundedIntoPast(t *testing.T) {
+	s := newShareLinksStore(t)
+	owner := insertTestUser(t, s, "fractional")
+	synctest.Test(t, func(t *testing.T) {
+		expires := time.Now().Add(250 * time.Millisecond)
+		token, _, err := s.CreateShareLink(t.Context(), "local", "default", "server", owner, false, &expires)
+		if token != "" || !errors.Is(err, ErrShareLinkExpiryInvalid) {
+			t.Fatalf("minted an already expired link: %v", err)
+		}
+	})
 }
 
 func TestCreateShareLink_ExpiryInPast_Rejected(t *testing.T) {

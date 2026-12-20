@@ -27,6 +27,36 @@ func compatPrincipal(namespace string, keys ...string) *auth.User {
 	}
 }
 
+func TestFleetCompatibilityPersonalShares(t *testing.T) {
+	game := newShareTestServer("survival", 21)
+	rt := fleetTestRuntime(t, clusterTestRegistry(shareTestClient(game)))
+	owner := &auth.User{ID: 21}
+	manager := compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write", "captures:manage")
+	admin := testAdminUser()
+	hidden := &auth.User{ID: 22}
+	for _, actor := range []*auth.User{owner, manager, admin, hidden} {
+		seedFleetActor(t, rt, actor)
+	}
+	r := mountSharesRouter(rt.Registry, rt.Store)
+	for _, tc := range []struct {
+		name  string
+		actor *auth.User
+		want  int
+	}{
+		{"owner lists personal shares", owner, http.StatusOK},
+		{"fleet operator cannot inspect personal shares", manager, http.StatusForbidden},
+		{"admin cannot inspect another owner's personal shares", admin, http.StatusForbidden},
+		{"invisible server stays hidden", hidden, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := doWithUser(t, r, http.MethodGet, "/servers/survival:shares", nil, tc.actor)
+			if rr.Code != tc.want {
+				t.Errorf("HTTP %d, want %d: %s", rr.Code, tc.want, rr.Body)
+			}
+		})
+	}
+}
+
 func TestFleetCompatibilityProtectedTargets(t *testing.T) {
 	store := newTestStore(t)
 	game := newShareTestServer("survival", 21)
@@ -35,7 +65,6 @@ func TestFleetCompatibilityProtectedTargets(t *testing.T) {
 	reg.Set(scope.DefaultCluster, fakeCaptureClient(game))
 	r := chi.NewRouter()
 	r.Use(rbac.Middleware(reg))
-	MountShareLinks(r, reg, store)
 	MountCapture(r, reg, audit.New(store), CaptureConfig{FeatureEnabled: true}, "", "", "")
 	owner := &auth.User{ID: 21}
 	manager := compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write", "captures:manage")
@@ -44,9 +73,6 @@ func TestFleetCompatibilityProtectedTargets(t *testing.T) {
 		actor              *auth.User
 		want               int
 	}{
-		{"owner lists personal shares", "GET", "/servers/survival:shares", owner, http.StatusOK},
-		{"fleet operator cannot inspect personal shares", "GET", "/servers/survival:shares", manager, http.StatusForbidden},
-		{"admin cannot inspect another owner's personal shares", "GET", "/servers/survival:shares", testAdminUser(), http.StatusForbidden},
 		{"capture manager lists captures", "GET", "/servers/survival:captures", manager, http.StatusOK},
 		{"owner alone cannot inspect captures", "GET", "/servers/survival:captures", owner, http.StatusForbidden},
 		{"capture manager cannot authorize node diagnostics", "POST", "/servers/survival:capture-node-enable", manager, http.StatusForbidden},

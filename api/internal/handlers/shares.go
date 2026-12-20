@@ -2,9 +2,9 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -165,29 +165,22 @@ func createShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 			return
 		}
 
-		if !target.current(req.Context(), reg) {
-			httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
-			return
-		}
-		rawToken, link, err := store.CreateShareLinkForServer(req.Context(), target.cluster, target.ns, target.name, target.uid, target.owner, body.CanStart, expiresAt)
+		var rawToken string
+		var link db.ShareLink
+		err := target.mutate(req.Context(), func(ctx context.Context, tx *sql.Tx) error {
+			var createErr error
+			rawToken, link, createErr = db.CreateShareLinkForServerIn(ctx, tx, target.cluster, target.ns, target.name, target.uid, target.owner, body.CanStart, expiresAt)
+			return createErr
+		})
 		if err != nil {
-			if errors.Is(err, db.ErrShareLinkExpiryInvalid) {
+			switch {
+			case errors.Is(err, db.ErrShareLinkExpiryInvalid):
 				httperr.WriteMessage(w, req, messages.New("server.shares.expires_at_in_past", nil))
-				return
+			case errors.Is(err, db.ErrShareLinkNotFound):
+				httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
+			default:
+				httperr.Write(w, req, err)
 			}
-			httperr.Write(w, req, err)
-			return
-		}
-
-		// Transfer and revocation cannot share a transaction with Kubernetes.
-		// A slow insert must not hand a token back to a former owner.
-		if !target.current(req.Context(), reg) {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), 5*time.Second)
-			defer cancel()
-			if err := store.RevokeServerShare(cleanup, target.cluster, target.ns, target.name, link.ID, target.uid, target.created); err != nil {
-				slog.Warn("revoke share after ownership changed", "server", target.name, "err", err)
-			}
-			httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
 			return
 		}
 
@@ -217,7 +210,7 @@ func listSharesHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 			httperr.Write(w, req, err)
 			return
 		}
-		if !target.current(req.Context(), reg) {
+		if !target.current(req.Context()) {
 			httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
 			return
 		}
@@ -258,16 +251,15 @@ func mutateShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 			httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 			return
 		}
-		if !target.issued(req.Context(), id) || !target.current(req.Context(), reg) {
-			httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
-			return
-		}
-		var err error
-		if req.Method == http.MethodPatch {
-			err = store.SetShareLinkCanStart(req.Context(), target.cluster, target.ns, target.name, id, target.uid, target.created, *body.CanStart)
-		} else {
-			err = store.RevokeServerShare(req.Context(), target.cluster, target.ns, target.name, id, target.uid, target.created)
-		}
+		err := target.mutate(req.Context(), func(ctx context.Context, tx *sql.Tx) error {
+			if !target.issued(ctx, tx, id) {
+				return db.ErrShareLinkNotFound
+			}
+			if req.Method == http.MethodPatch {
+				return store.SetShareLinkCanStartIn(ctx, tx, target.cluster, target.ns, target.name, id, target.uid, target.created, *body.CanStart)
+			}
+			return store.RevokeServerShareIn(ctx, tx, target.cluster, target.ns, target.name, id, target.uid, target.created)
+		})
 		if err != nil {
 			if errors.Is(err, db.ErrShareLinkNotFound) {
 				httperr.WriteMessage(w, req, messages.New("server.not_found", nil))

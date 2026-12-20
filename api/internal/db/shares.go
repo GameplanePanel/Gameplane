@@ -57,6 +57,11 @@ func (s *Store) CreateShareLink(ctx context.Context, cluster, ns, serverName str
 // never expires. When non-nil it must be strictly in the future; there is no
 // maximum lifetime. An empty serverUID stores a legacy-style unbound link.
 func (s *Store) CreateShareLinkForServer(ctx context.Context, cluster, ns, serverName, serverUID string, createdBy int64, canStart bool, expiresAt *time.Time) (rawToken string, link ShareLink, err error) {
+	return CreateShareLinkForServerIn(ctx, s.DB, cluster, ns, serverName, serverUID, createdBy, canStart, expiresAt)
+}
+
+// CreateShareLinkForServerIn mints the link in the caller's owner transaction.
+func CreateShareLinkForServerIn(ctx context.Context, ex Execer, cluster, ns, serverName, serverUID string, createdBy int64, canStart bool, expiresAt *time.Time) (rawToken string, link ShareLink, err error) {
 	if cluster == "" {
 		cluster = "local"
 	}
@@ -67,7 +72,9 @@ func (s *Store) CreateShareLinkForServer(ctx context.Context, cluster, ns, serve
 		if expiresAt.IsZero() {
 			return "", ShareLink{}, fmt.Errorf("share link expiry: %w", ErrShareLinkExpiryInvalid)
 		}
-		if !expiresAt.After(now) {
+		// The persisted UTC timestamp has whole-second precision. It must
+		// still be in the future after conversion to the stored form.
+		if !expiresAt.Truncate(time.Second).After(now) {
 			return "", ShareLink{}, fmt.Errorf("share link expiry in the past: %w", ErrShareLinkExpiryInvalid)
 		}
 	}
@@ -96,12 +103,12 @@ func (s *Store) CreateShareLinkForServer(ctx context.Context, cluster, ns, serve
 	if serverUID == "" {
 		// An unbound link leaves server_uid to its column default (''), so this
 		// insert is the same one CreateShareLink issued before migration 013.
-		_, err = s.DB.ExecContext(ctx,
+		_, err = ex.ExecContext(ctx,
 			`INSERT INTO share_links(id, cluster, namespace, server_name, created_by, can_start, token_hash, expires_at, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, cluster, ns, serverName, createdBy, canStartInt, tokenHash, expiresAtArg, createdAt.Format(time.RFC3339))
 	} else {
-		_, err = s.DB.ExecContext(ctx,
+		_, err = ex.ExecContext(ctx,
 			`INSERT INTO share_links(id, cluster, namespace, server_name, server_uid, created_by, can_start, token_hash, expires_at, created_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, cluster, ns, serverName, serverUID, createdBy, canStartInt, tokenHash, expiresAtArg, createdAt.Format(time.RFC3339))
@@ -331,6 +338,12 @@ const (
 // incarnation of the server. Legacy links use the same creation-time fallback
 // as public share resolution. The token, expiry and revocation are untouched.
 func (s *Store) SetShareLinkCanStart(ctx context.Context, cluster, ns, serverName, id, serverUID string, serverCreatedAt time.Time, canStart bool) error {
+	return s.SetShareLinkCanStartIn(ctx, s.DB, cluster, ns, serverName, id, serverUID, serverCreatedAt, canStart)
+}
+
+// SetShareLinkCanStartIn edits a personal link after its owner was checked
+// under the same transaction.
+func (s *Store) SetShareLinkCanStartIn(ctx context.Context, ex Execer, cluster, ns, serverName, id, serverUID string, serverCreatedAt time.Time, canStart bool) error {
 	if cluster == "" {
 		cluster = "local"
 	}
@@ -348,7 +361,7 @@ func (s *Store) SetShareLinkCanStart(ctx context.Context, cluster, ns, serverNam
 	if s.Driver == "postgres" {
 		query = postgresUpdate
 	}
-	result, err := s.DB.ExecContext(ctx, query, value, cluster, ns, serverName, serverUID,
+	result, err := ex.ExecContext(ctx, query, value, cluster, ns, serverName, serverUID,
 		serverCreatedAt.UTC().Format(time.RFC3339Nano), id, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("update share link wake permission: %w", err)
@@ -366,10 +379,16 @@ func (s *Store) SetShareLinkCanStart(ctx context.Context, cluster, ns, serverNam
 // RevokeServerShare records the first revocation of one link. An absent or
 // out-of-scope ID produces the same error, even after server replacement.
 func (s *Store) RevokeServerShare(ctx context.Context, cluster, ns, serverName, id, serverUID string, createdAt time.Time) error {
+	return s.RevokeServerShareIn(ctx, s.DB, cluster, ns, serverName, id, serverUID, createdAt)
+}
+
+// RevokeServerShareIn retires one link in the same transaction as the
+// current issuer and server checks.
+func (s *Store) RevokeServerShareIn(ctx context.Context, ex Execer, cluster, ns, serverName, id, serverUID string, createdAt time.Time) error {
 	if id == "" {
 		return ErrShareLinkNotFound
 	}
-	return s.revokeServerShares(ctx, s.DB, cluster, ns, serverName, serverUID, createdAt, id, 0)
+	return s.revokeServerShares(ctx, ex, cluster, ns, serverName, serverUID, createdAt, id, 0)
 }
 
 // RevokeServerShares retires the links for a deleted server.

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -19,7 +18,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -97,7 +95,7 @@ func TestDeleteAndTransferRevokeOnlyPreviousServerShares(t *testing.T) {
 }
 
 func TestShareManagementRechecksOwnerAfterBody(t *testing.T) {
-	for _, mode := range []string{"create", "edit", "duplicate", "trailing", "replacement", "revoked", "transfer-back"} {
+	for _, mode := range []string{"create", "edit", "duplicate", "trailing", "replacement", "changed-client", "revoked", "session-revoked", "transfer-back"} {
 		t.Run(mode, func(t *testing.T) {
 			rt, owner, k, gs := inlineTestPlacement(t, "servers:read")
 			gs.SetAnnotations(newShareTestServer("arena", owner.ID).GetAnnotations())
@@ -105,9 +103,7 @@ func TestShareManagementRechecksOwnerAfterBody(t *testing.T) {
 			if _, err := srv.Update(t.Context(), gs, metav1.UpdateOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			r := chi.NewRouter()
-			r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
-			MountShareLinks(r, rt.Registry, rt.Store)
+			r := mountSharesRouter(rt.Registry, rt.Store)
 			token, link, err := rt.Store.CreateShareLinkForServer(t.Context(), "local", gs.GetNamespace(), gs.GetName(), string(gs.GetUID()), owner.ID, false, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -126,10 +122,16 @@ func TestShareManagementRechecksOwnerAfterBody(t *testing.T) {
 				switch mode {
 				case "create", "edit":
 					gs.SetAnnotations(newShareTestServer("arena", owner.ID+1).GetAnnotations())
+				case "changed-client":
+					rt.Registry.Set(scope.DefaultCluster, shareTestClient(gs.DeepCopy()))
 				case "replacement":
 					gs.SetUID("replacement")
 				case "transfer-back":
 					stampRecovery(gs, transferReceiptAnnotation, "changed")
+				case "session-revoked":
+					if _, err := rt.Store.DB.ExecContext(t.Context(), "DELETE FROM sessions WHERE user_id=?", owner.ID); err != nil {
+						t.Fatal(err)
+					}
 				case "revoked":
 					if err := blockContentAction(t.Context(), rt, owner.ID, "server.view"); err != nil {
 						t.Fatal(err)
@@ -228,7 +230,7 @@ func TestShareIssuerCannotCrossOwnerBoundary(t *testing.T) {
 	prior := insertShareTestUser(t, store, "former")
 	gs := newShareTestServer("arena", owner)
 	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(gs))
+	reg.Set("local", shareTestClient(gs))
 	h := mountSharesRouter(reg, store)
 	token, link, err := store.CreateShareLinkForServer(t.Context(), "local", gs.GetNamespace(), gs.GetName(), string(gs.GetUID()), prior, false, nil)
 	if err != nil {
