@@ -40,26 +40,37 @@ func fakeWorkloadRuntime(t *testing.T, k *kube.Client, cluster string) *access.R
 	}
 	seedWorkloadNamespaces(t, k, cluster)
 	dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
-	for _, key := range []struct{ resource, ns, name string }{
-		{"servers", scope.DefaultNamespace, "alpha"}, {"templates", "", "minecraft"},
-	} {
-		gvr := kube.GVRs[key.resource]
-		obj, err := dyn.Tracker().Get(gvr, key.ns, key.name)
-		if err != nil {
-			continue
-		}
-		u := obj.(*unstructured.Unstructured)
-		testObjectIdentity(u)
-		if err := dyn.Tracker().Update(gvr, u, key.ns); err != nil {
-			t.Fatal(err)
-		}
-	}
+	seedWorkloadObjectIdentities(t, dyn)
 	dyn.PrependReactor("create", "*", func(a clienttesting.Action) (bool, runtime.Object, error) {
 		u := a.(clienttesting.CreateAction).GetObject().(*unstructured.Unstructured)
 		testObjectIdentity(u)
 		return false, nil, nil
 	})
 	return &access.Runtime{Store: newTestStore(t), Registry: reg}
+}
+
+func seedWorkloadObjectIdentities(t *testing.T, dyn *dynamicfake.FakeDynamicClient) {
+	t.Helper()
+	seed := func(resource, ns, name string) *unstructured.Unstructured {
+		gvr := kube.GVRs[resource]
+		obj, err := dyn.Tracker().Get(gvr, ns, name)
+		if err != nil {
+			return nil
+		}
+		u := obj.(*unstructured.Unstructured)
+		testObjectIdentity(u)
+		if err := dyn.Tracker().Update(gvr, u, ns); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	name := "minecraft"
+	if gs := seed("servers", scope.DefaultNamespace, "alpha"); gs != nil {
+		if ref := strAt(gs, "spec", "templateRef", "name"); ref != "" {
+			name = ref
+		}
+	}
+	seed("templates", "", name)
 }
 
 func testObjectIdentity(u *unstructured.Unstructured) {

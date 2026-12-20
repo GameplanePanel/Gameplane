@@ -10,7 +10,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -144,11 +143,7 @@ func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "agent mTLS not configured", http.StatusServiceUnavailable)
 		return
 	}
-	name, path := gs.GetName(), "/mods"
-	_, bound := access.ServerFrom(req.Context())
-	if bound {
-		path = gatewayprotocol.ScopedMods
-	}
+	name, path := gs.GetName(), gatewayprotocol.ScopedMods
 	var mods []installedMod
 	var agentErr error
 	if cluster == scope.DefaultCluster {
@@ -159,7 +154,7 @@ func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "agent gateway not configured", http.StatusServiceUnavailable)
 		return
 	}
-	if agentErr != nil || bound && mods == nil {
+	if agentErr != nil || mods == nil {
 		httperr.WriteCode(w, req, http.StatusBadGateway, errors.New("agent unreachable"))
 		return
 	}

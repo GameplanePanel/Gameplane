@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -29,6 +30,12 @@ func catalogVersion(versions []registry.Version, id string) (registry.Version, b
 		match, found = v, true
 	}
 	return match, found
+}
+
+// A provider may ignore filters or return an untagged artifact. Check every
+// declared dimension before accepting a file or an exact pack match.
+func matchesRuntime(v registry.Version, loader, gameVersion string) bool {
+	return (loader == "" || loaderRuns(loader, v)) && (gameVersion == "" || slices.Contains(v.GameVersions, gameVersion))
 }
 
 // Match the sidecar's effective host allowlist when previewing and resolving
@@ -75,7 +82,7 @@ func ContentResolver(set registrySet) access.ContentResolver {
 			return out, err
 		}
 		v, ok := catalogVersion(versions, version)
-		if !ok {
+		if !ok || !matchesRuntime(v, loader, gv) {
 			return out, errors.New("catalog version unavailable")
 		}
 		matches := 0

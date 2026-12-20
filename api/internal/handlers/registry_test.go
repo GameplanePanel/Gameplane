@@ -11,8 +11,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // fakeProvider records the query it was called with and returns canned data.
@@ -34,7 +38,7 @@ func (f *fakeProvider) Search(_ context.Context, q registry.SearchQuery) ([]regi
 func (f *fakeProvider) Versions(_ context.Context, project string, fl registry.Filter) ([]registry.Version, error) {
 	f.gotProject = project
 	f.gotFilter = fl
-	return []registry.Version{{ID: "v1", Files: []registry.File{{Filename: "a.jar", DownloadURL: "https://cdn/a.jar", Primary: true}}}}, nil
+	return []registry.Version{{ID: "v1", Loaders: []string{"fabric"}, GameVersions: []string{"1.21.4"}, Files: []registry.File{{Filename: "a.jar", DownloadURL: "https://cdn/a.jar", Primary: true}}}}, nil
 }
 
 func (f *fakeProvider) ModpackDeps(_ context.Context, project string) ([]registry.File, error) {
@@ -65,7 +69,7 @@ func (s fakeSet) Available(_ context.Context, _ string) bool { return !s.absent 
 
 func newTemplateObj(name string, registryBlock map[string]any, versions []any) *unstructured.Unstructured {
 	mods := map[string]any{
-		"loaders": map[string]any{"paper": map[string]any{"path": "plugins"}},
+		"path": "mods",
 	}
 	// registryBlock is a single provider entry; wrap it in the providers[]
 	// list the CRD now uses.
@@ -96,8 +100,22 @@ func serverWithVersion(ns, name, tmpl, version string) *unstructured.Unstructure
 	}}
 }
 
-func mountRegistryRouter(k *kube.Client, set registrySet) http.Handler {
+func contentRouter(rt *access.Runtime, actor *auth.User) *chi.Mux {
 	r := chi.NewRouter()
+	r.Use(testRuntimeSession(rt, actor))
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	return r
+}
+
+func localContentRouter(t *testing.T, k *kube.Client) (*chi.Mux, *access.Runtime) {
+	t.Helper()
+	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+	return contentRouter(rt, workloadTestActor(t, rt.Store, "registry-admin", "admin")), rt
+}
+
+func mountRegistryRouter(t *testing.T, k *kube.Client, set registrySet) http.Handler {
+	t.Helper()
+	r, _ := localContentRouter(t, k)
 	MountRegistry(r, k, set)
 	return r
 }
@@ -114,7 +132,7 @@ func TestRegistrySearch_NegativeOffsetClamped(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "minecraft", ""),
 	)
 	fp := &fakeProvider{}
-	r := mountRegistryRouter(k, fakeSet{p: fp})
+	r := mountRegistryRouter(t, k, fakeSet{p: fp})
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=x&offset=-5", nil)
 	if rr.Code != 200 {
@@ -135,7 +153,7 @@ func TestRegistrySearch_ResolvesLoaderAndGameVersion(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "minecraft", "1.20.1-fabric"),
 	)
 	fp := &fakeProvider{}
-	r := mountRegistryRouter(k, fakeSet{p: fp})
+	r := mountRegistryRouter(t, k, fakeSet{p: fp})
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=sodium&limit=5", nil)
 	if rr.Code != 200 {
@@ -182,7 +200,7 @@ func TestRegistrySearch_ThreadsSteamAppID(t *testing.T) {
 				serverWithVersion("gameplane-games", "alpha", "gmod", ""),
 			)
 			var gotCfg registry.Config
-			r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}, cfgOut: &gotCfg})
+			r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}, cfgOut: &gotCfg})
 
 			rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=wire", nil)
 			if rr.Code != 200 {
@@ -217,7 +235,7 @@ func TestRegistrySearch_ThreadsCurseForgeGameID(t *testing.T) {
 				serverWithVersion("gameplane-games", "alpha", "ark", ""),
 			)
 			var gotCfg registry.Config
-			r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}, cfgOut: &gotCfg})
+			r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}, cfgOut: &gotCfg})
 
 			rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=ark-mod", nil)
 			if rr.Code != 200 {
@@ -267,7 +285,7 @@ func TestRegistrySearch_DefaultVersionWhenUnset(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "minecraft", ""),
 	)
 	fp := &fakeProvider{}
-	r := mountRegistryRouter(k, fakeSet{p: fp})
+	r := mountRegistryRouter(t, k, fakeSet{p: fp})
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=x", nil)
 	if rr.Code != 200 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -284,7 +302,7 @@ func TestRegistryVersions(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "minecraft", ""),
 	)
 	fp := &fakeProvider{}
-	r := mountRegistryRouter(k, fakeSet{p: fp})
+	r := mountRegistryRouter(t, k, fakeSet{p: fp})
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/projects/sodium/versions", nil)
 	if rr.Code != 200 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -297,13 +315,22 @@ func TestRegistryVersions(t *testing.T) {
 	}
 }
 
-func TestRegistry_NoRegistryBlock_501(t *testing.T) {
+func TestRegistry_NoRegistryBlock_Forbidden(t *testing.T) {
 	versions := []any{map[string]any{"id": "v", "loader": "tmodloader", "default": true}}
 	k := fakeKubeClient(
 		newTemplateObj("terraria", nil, versions), // no registry block
 		serverWithVersion("gameplane-games", "alpha", "terraria", ""),
 	)
-	r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}})
+	r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}})
+	rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=x", nil)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("registry without a browse capability: got %d, want 403", rr.Code)
+	}
+}
+
+func TestRegistry_IDBrowserWithoutRegistry_501(t *testing.T) {
+	k := fakeKubeClient(newIDListTemplateObj("ark"), newModIDsServerObj("gameplane-games", "alpha", "ark", nil))
+	r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}})
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=x", nil)
 	if rr.Code != http.StatusNotImplemented {
 		t.Fatalf("got %d, want 501", rr.Code)
@@ -317,7 +344,7 @@ func TestRegistry_UnselectableProvider_501(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "valheim", ""),
 	)
 	// Set.For reports the provider unselectable (e.g. missing community).
-	r := mountRegistryRouter(k, fakeSet{absent: true})
+	r := mountRegistryRouter(t, k, fakeSet{absent: true})
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=x", nil)
 	if rr.Code != http.StatusNotImplemented {
 		t.Fatalf("got %d, want 501", rr.Code)
@@ -326,7 +353,7 @@ func TestRegistry_UnselectableProvider_501(t *testing.T) {
 
 func TestRegistry_UnknownServer_404(t *testing.T) {
 	k := fakeKubeClient()
-	r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}})
+	r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}})
 	rr := do(t, r, "GET", "/servers/ghost/mods/registry/search?q=x", nil)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("got %d, want 404", rr.Code)
@@ -346,7 +373,7 @@ func TestInstallModpack_WritesSpecModpack(t *testing.T) {
 		newTemplateObj("minecraft", reg, versions),
 		serverWithVersion("gameplane-games", "alpha", "minecraft", "1.21.4-fabric"),
 	)
-	r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}})
+	r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}})
 
 	rr := do(t, r, "POST", "/servers/alpha/modpack",
 		map[string]any{"provider": "modrinth", "project": "cobblemon", "version": "v1", "title": "Cobblemon", "versionName": "1.0"})
@@ -374,7 +401,7 @@ func TestInstallModpack_DepsModeConflict(t *testing.T) {
 		newTemplateObj("valheim", reg, versions),
 		serverWithVersion("gameplane-games", "alpha", "valheim", "stable"),
 	)
-	r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}})
+	r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}})
 	rr := do(t, r, "POST", "/servers/alpha/modpack", map[string]any{"ref": "x"})
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("got %d, want 409", rr.Code)
@@ -388,7 +415,7 @@ func TestModpackDeps(t *testing.T) {
 		newTemplateObj("valheim", reg, versions),
 		serverWithVersion("gameplane-games", "alpha", "valheim", "stable"),
 	)
-	r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}})
+	r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}})
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/projects/some-pack/modpack", nil)
 	if rr.Code != 200 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -412,7 +439,7 @@ func TestRegistryProviders(t *testing.T) {
 		},
 	}, "spec", "capabilities", "mods", "registry")
 	k := fakeKubeClient(tmpl, serverWithVersion("gameplane-games", "alpha", "minecraft", ""))
-	r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}})
+	r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}})
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/providers", nil)
 	if rr.Code != 200 {
@@ -439,7 +466,7 @@ func TestRegistrySearch_UnknownProvider_501(t *testing.T) {
 		newTemplateObj("minecraft", map[string]any{"provider": "modrinth"}, versions),
 		serverWithVersion("gameplane-games", "alpha", "minecraft", ""),
 	)
-	r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}})
+	r := mountRegistryRouter(t, k, fakeSet{p: &fakeProvider{}})
 	// curseforge isn't declared on this template → 501.
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=x&provider=curseforge", nil)
 	if rr.Code != http.StatusNotImplemented {
@@ -454,7 +481,7 @@ func TestRegistry_UpstreamError_502(t *testing.T) {
 		serverWithVersion("gameplane-games", "alpha", "minecraft", ""),
 	)
 	fp := &fakeProvider{searchErr: errors.New("boom")}
-	r := mountRegistryRouter(k, fakeSet{p: fp})
+	r := mountRegistryRouter(t, k, fakeSet{p: fp})
 	rr := do(t, r, "GET", "/servers/alpha/mods/registry/search?q=x", nil)
 	if rr.Code != http.StatusBadGateway {
 		t.Fatalf("got %d, want 502", rr.Code)

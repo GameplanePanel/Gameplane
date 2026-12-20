@@ -45,7 +45,7 @@ func sameModInputs(original, current *unstructured.Unstructured) bool {
 		return false
 	}
 	a, b := original.GetAnnotations(), current.GetAnnotations()
-	for _, key := range []string{ownerIDAnnotation, modpackRemoveAnnotation, modpackAdoptedAnnotation, packDestinationName, packDestinationUID, access.RecoveryDestinationUID} {
+	for _, key := range []string{ownerIDAnnotation, collaboratorsAnnotation, collaboratorNamesAnnotation, modpackRemoveAnnotation, modpackAdoptedAnnotation, packDestinationName, packDestinationUID, access.RecoveryDestinationUID} {
 		old, present := a[key]
 		next, found := b[key]
 		if present != found || old != next {
@@ -96,10 +96,7 @@ func (t *modTarget) sameState(original, current *unstructured.Unstructured) bool
 func (t *modTarget) currentBinding(ctx context.Context) (access.Binding, bool) {
 	prior, bound := access.ServerFrom(ctx)
 	rt := access.RuntimeFrom(ctx)
-	if !bound {
-		return access.Binding{}, rt == nil && ctx.Err() == nil
-	}
-	if rt == nil || rt.Registry == nil || rt.Store == nil || !ws.StreamAuthorized(ctx) {
+	if !bound || !accessRuntimeReady(rt) || !ws.StreamAuthorized(ctx) {
 		return access.Binding{}, false
 	}
 	key := prior.Server.Target
@@ -122,9 +119,6 @@ func (t *modTarget) stillReadable(w http.ResponseWriter, req *http.Request) bool
 }
 
 func (t *modTarget) approved(ctx context.Context) bool {
-	if _, bound := access.ServerFrom(ctx); !bound {
-		return access.RuntimeFrom(ctx) == nil
-	}
 	live, current := t.currentBinding(ctx)
 	return current && t.approve != nil && t.approve(ctx, live)
 }
@@ -142,21 +136,20 @@ func updateModTarget(ctx context.Context, target *modTarget, apply func(*unstruc
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
+		if original.GetUID() == "" || original.GetDeletionTimestamp() != nil {
+			return false, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), original.GetName())
+		}
 		current := original.DeepCopy()
 		if attempt > 0 {
 			fresh, err := resource.Get(ctx, original.GetName(), metav1.GetOptions{})
 			if err != nil {
 				return false, err
 			}
-			if original.GetUID() == "" || fresh.GetUID() != original.GetUID() || fresh.GetDeletionTimestamp() != nil {
+			if fresh.GetUID() != original.GetUID() || fresh.GetDeletionTimestamp() != nil {
 				return false, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), original.GetName())
 			}
 			if !target.sameState(original, fresh) {
 				return false, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), original.GetName(), errors.New("server configuration or ownership changed"))
-			}
-			if _, bound := access.ServerFrom(ctx); !bound && fresh.GetAnnotations()[collaboratorsAnnotation] != original.GetAnnotations()[collaboratorsAnnotation] {
-				// Legacy mounts have no live policy binding to revalidate.
-				return false, lastConflict
 			}
 			current = fresh.DeepCopy()
 		}
@@ -225,13 +218,22 @@ func resolveModTarget(w http.ResponseWriter, req *http.Request, clients *kube.Re
 		return nil, false
 	}
 	name := chi.URLParam(req, "name")
+	if clients == nil {
+		if rt := access.RuntimeFrom(req.Context()); rt != nil {
+			clients = rt.Registry
+		}
+	}
+	binding, ok := boundWorkload(req, clients, k, ns, name)
+	if !ok || !recoveryIdentityMatches(req, "X-Gameplane-Server-UID", binding.Server.Target.UID) {
+		accountDenied(w, req)
+		return nil, false
+	}
 	gs, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Get(req.Context(), name, metav1.GetOptions{})
 	if err != nil {
 		httperr.Write(w, req, err)
 		return nil, false
 	}
-	// Ownership fallback authorizes a UID, not a reusable server name. Check
-	// before reading its template or making a provider request on its behalf.
+	// Check the resolved UID before consulting a provider on its behalf.
 	if gs == nil || gs.GetName() != name || gs.GetNamespace() != ns || gs.GetDeletionTimestamp() != nil ||
 		rbac.ValidateServerIdentity(req.Context(), cluster, ns, name, string(gs.GetUID())) != nil {
 		http.NotFound(w, req)
@@ -241,19 +243,10 @@ func resolveModTarget(w http.ResponseWriter, req *http.Request, clients *kube.Re
 	if !target.stillReadable(w, req) {
 		return nil, false
 	}
-	templateName, _, _ := unstructured.NestedString(gs.Object, "spec", "templateRef", "name")
-	if templateName != "" {
-		if binding, scoped := access.ServerFrom(req.Context()); scoped {
-			target.template = binding.Server.ContentTemplate()
-			if target.template == nil {
-				http.Error(w, "module unavailable", http.StatusConflict)
-				return nil, false
-			}
-		} else {
-			target.template, err = k.Dynamic.Resource(kube.GVRs["templates"]).Get(req.Context(), templateName, metav1.GetOptions{})
-		}
-		if err != nil {
-			httperr.Write(w, req, err)
+	if strAt(gs, "spec", "templateRef", "name") != "" {
+		target.template = binding.Server.ContentTemplate()
+		if target.template == nil {
+			http.Error(w, "module unavailable", http.StatusConflict)
 			return nil, false
 		}
 	}

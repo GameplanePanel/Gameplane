@@ -140,9 +140,9 @@ func (h *registryHandler) admitInitialContent(r *http.Request, k *kube.Client, o
 		if !ok || h == nil || h.reg == nil {
 			return false
 		}
-		entry := activeVersionEntry(tmpl, strAt(obj, "spec", "version"))
+		entry := serverVersionEntry(tmpl, obj)
 		check := r.WithContext(access.WithBinding(ctx, b))
-		if !h.admitPackVersion(check, prov, choice.pack, entry) {
+		if h.admitPackVersion(check, prov, choice.pack, entry) != nil {
 			return false
 		}
 	}

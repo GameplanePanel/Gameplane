@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -28,7 +29,7 @@ func testAgentClient(srv *httptest.Server) *AgentClient {
 
 func TestAgentClientGetJSON(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/mods" {
+		if r.URL.Path != "/v1/targets/gs-uid"+gatewayprotocol.ScopedMods {
 			t.Errorf("path = %q", r.URL.Path)
 		}
 		if r.Header.Get("Accept") != "application/json" {
@@ -43,7 +44,7 @@ func TestAgentClientGetJSON(t *testing.T) {
 		Name string `json:"name"`
 		Size int64  `json:"size"`
 	}
-	if err := testAgentClient(srv).GetJSON(context.Background(), "gs", "ns", "/mods", &out); err != nil {
+	if err := testAgentClient(srv).GetJSON(manifestContext(t), "alpha", scope.DefaultNamespace, gatewayprotocol.ScopedMods, &out); err != nil {
 		t.Fatalf("GetJSON: %v", err)
 	}
 	if len(out) != 1 || out[0].Name != "a.jar" || out[0].Size != 3 {
@@ -57,7 +58,7 @@ func TestAgentClientGetJSON_UpstreamStatus(t *testing.T) {
 	}))
 	defer srv.Close()
 	var out any
-	if err := testAgentClient(srv).GetJSON(context.Background(), "gs", "ns", "/mods", &out); err == nil {
+	if err := testAgentClient(srv).GetJSON(manifestContext(t), "alpha", scope.DefaultNamespace, gatewayprotocol.ScopedMods, &out); err == nil {
 		t.Fatal("want error on non-200")
 	}
 }
@@ -68,7 +69,7 @@ func TestAgentClientGetJSON_BadBody(t *testing.T) {
 	}))
 	defer srv.Close()
 	var out any
-	if err := testAgentClient(srv).GetJSON(context.Background(), "gs", "ns", "/mods", &out); err == nil {
+	if err := testAgentClient(srv).GetJSON(manifestContext(t), "alpha", scope.DefaultNamespace, gatewayprotocol.ScopedMods, &out); err == nil {
 		t.Fatal("want decode error")
 	}
 }
@@ -85,7 +86,7 @@ func TestAgentClientRejectsIncompleteOrAmbiguousManifest(t *testing.T) {
 			_, _ = w.Write([]byte(data))
 		}))
 		var out []any
-		err := testAgentClient(srv).GetJSON(t.Context(), "gs", "ns", "/mods", &out)
+		err := testAgentClient(srv).GetJSON(manifestContext(t), "alpha", scope.DefaultNamespace, gatewayprotocol.ScopedMods, &out)
 		srv.Close()
 		if err == nil {
 			t.Fatal("accepted ambiguous or oversized manifest")
@@ -147,11 +148,18 @@ func TestScopedModpackReadsSendFilePolicyAndRecheckBeforeReturning(t *testing.T)
 }
 
 func TestAdoptionManifestReadRefusesReplacedAgent(t *testing.T) {
-	_, _, _, reg := newGameRouteFixture(t, map[string]any{}, `[]`)
+	user, _, _, reg := newGameRouteFixture(t, map[string]any{}, `[]`)
+	id, err := reg.ResolveWorkloadScope(t.Context(), scope.DefaultCluster, scope.DefaultNamespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := AdoptionSource{Registry: reg, Pin: reg.PinWorkloadClient(id.Cluster), Workload: id}
 	var calls atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.URL.Path != "/v1/targets/gs-uid/files/read" {
+		policy, err := sa.DecodeFilePolicy(r.Header.Get(sa.FilePolicyHeader))
+		if r.URL.Path != "/v1/targets/gs-uid/scoped/files/read" || r.URL.Query().Get("path") != "manifest" ||
+			err != nil || policy.UID != "gs-uid" || !policy.Allows("files.read", "manifest") || policy.Allows("files.read", "second") || len(policy.Allow) != 1 {
 			t.Errorf("wrong adoption path %s", r.URL)
 		}
 		_, _ = w.Write([]byte("valid"))
@@ -160,9 +168,32 @@ func TestAdoptionManifestReadRefusesReplacedAgent(t *testing.T) {
 	c := testAgentClient(srv)
 	c.gateway = &agentGatewayResolver{registry: reg}
 	for _, uid := range []string{"previous", "", "gs-uid"} {
-		data, err := c.ReadFileForUID(t.Context(), "local", "alpha", scope.DefaultNamespace, uid, "manifest", 1024)
+		data, err := c.ReadAdoptionManifest(t.Context(), source, "alpha", uid, "manifest")
 		if (err == nil) != (uid == "gs-uid") || (string(data) == "valid") != (uid == "gs-uid") {
 			t.Fatalf("uid %q got %q %v", uid, data, err)
+		}
+	}
+	for _, ctx := range []context.Context{user, access.WithRuntime(t.Context(), &access.Runtime{Registry: reg})} {
+		if data, err := c.ReadAdoptionManifest(ctx, source, "alpha", "gs-uid", "manifest"); err == nil || len(data) != 0 {
+			t.Fatal("request context obtained service authority")
+		}
+	}
+	for _, path := range []string{"", ".", "../manifest"} {
+		if _, err := c.ReadAdoptionManifest(t.Context(), source, "alpha", "gs-uid", path); err == nil {
+			t.Fatalf("accepted invalid manifest %q", path)
+		}
+	}
+	source.Workload.NamespaceUID = "old"
+	if _, err := c.ReadAdoptionManifest(t.Context(), source, "alpha", "gs-uid", "manifest"); err == nil {
+		t.Fatal("accepted stale namespace")
+	}
+	if _, err := c.ReadFileForCluster(t.Context(), "local", "alpha", scope.DefaultNamespace, "manifest", 1024); err == nil {
+		t.Fatal("unbound file request inherited adoption authority")
+	}
+	for _, path := range []string{"/mods", gatewayprotocol.ScopedMods} {
+		var out any
+		if err := c.GetJSON(t.Context(), "alpha", scope.DefaultNamespace, path, &out); err == nil {
+			t.Fatal("unbound manifest request succeeded")
 		}
 	}
 	if calls.Load() != 1 {

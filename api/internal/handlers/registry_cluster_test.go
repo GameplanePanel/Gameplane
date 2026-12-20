@@ -36,6 +36,8 @@ func modClusterFixture(cluster string) *kube.Client {
 		map[string]any{"id": "default", "loader": "paper", "gameVersion": "default", "default": true},
 		map[string]any{"id": "selected", "loader": cluster + "-loader", "gameVersion": cluster + "-version"},
 	})
+	tmpl.SetUID(types.UID(cluster + "-template"))
+	tmpl.SetResourceVersion("1")
 	_ = unstructured.SetNestedMap(tmpl.Object, map[string]any{"env": "MOD_IDS", "mode": "replace"}, "spec", "capabilities", "mods", "idList")
 	gs := serverWithVersion(scope.DefaultNamespace, "alpha", "same-template", "selected")
 	gs.SetUID(types.UID(cluster + "-uid"))
@@ -63,17 +65,30 @@ func modRouteUser(cluster string, permissions ...string) *auth.User {
 	}}
 }
 
-func mountClusterModRouter(clients *kube.Registry, set registrySet, user *auth.User, fetch rbac.ServerFetcher) http.Handler {
+func clusterContentRouter(t *testing.T, clients *kube.Registry, user *auth.User, afterAuth func()) *chi.Mux {
+	t.Helper()
+	rt := fleetTestRuntime(t, clients)
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), user)))
 		})
 	})
-	if fetch == nil {
-		fetch = clients
+	r.Use(fleetSession(t, rt, user), rbac.MiddlewareWithServerAccess(rt, nil))
+	if afterAuth != nil {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				afterAuth()
+				next.ServeHTTP(w, req)
+			})
+		})
 	}
-	r.Use(rbac.Middleware(fetch))
+	return r
+}
+
+func mountClusterModRouter(t *testing.T, clients *kube.Registry, set registrySet, user *auth.User, afterAuth func()) http.Handler {
+	t.Helper()
+	r := clusterContentRouter(t, clients, user, afterAuth)
 	MountRegistryWithRegistry(r, clients, set)
 	MountModIDsWithRegistry(r, clients)
 	return r
@@ -96,14 +111,41 @@ func (s *recordingRegistrySet) Available(context.Context, string) bool {
 	return true
 }
 
+func remoteVersionProvider() *versionsProvider {
+	return &versionsProvider{versions: []registry.Version{{ID: "remote-pack", Loaders: []string{"remote-loader"}, GameVersions: []string{"remote-version"}}}}
+}
+
+// Resolving a binding reads the registration and namespace identities. No
+// other traffic, including a read of the local namesake, may reach home.
+func modWorkloadCalls(t *testing.T, k *kube.Client) int {
+	t.Helper()
+	count := len(modNonNamespaceActions(k))
+	for _, a := range k.Dynamic.(*dynamicfake.FakeDynamicClient).Actions() {
+		if get, ok := a.(ktesting.GetAction); !ok || a.GetVerb() != "get" || a.GetResource() != kube.GVRCluster || get.GetName() != "remote" {
+			count++
+		}
+	}
+	return count
+}
+
+func modNonNamespaceActions(k *kube.Client) []ktesting.Action {
+	var calls []ktesting.Action
+	for _, action := range k.Typed.(*kubefake.Clientset).Actions() {
+		if action.GetVerb() != "get" || action.GetResource().Resource != "namespaces" {
+			calls = append(calls, action)
+		}
+	}
+	return calls
+}
+
 func TestRegistryRemoteUsesSelectedTemplateAndWritesOnlySelectedServer(t *testing.T) {
 	for _, route := range registryRoutes {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			home, remote := modClusterFixture("local"), modClusterFixture("remote")
-			provider := &fakeProvider{}
+			provider := remoteVersionProvider()
 			set := &recordingRegistrySet{provider: provider}
-			router := mountClusterModRouter(modClusterClients(home, remote), set,
-				modRouteUser("remote", "servers:read", "servers:write"), nil)
+			router := mountClusterModRouter(t, modClusterClients(home, remote), set,
+				modRouteUser("remote", "servers:read", "servers:write", "backups:read"), nil)
 			response := do(t, router, route.method, route.path+"?cluster=remote", route.body)
 			wantStatus := http.StatusOK
 			if route.path == "/servers/alpha/modpack" && route.method == http.MethodPost {
@@ -112,10 +154,10 @@ func TestRegistryRemoteUsesSelectedTemplateAndWritesOnlySelectedServer(t *testin
 			if response.Code != wantStatus {
 				t.Fatalf("status = %d, want %d: %s", response.Code, wantStatus, response.Body)
 			}
-			if n := kubeClientCalls(t, home); n != 0 {
+			if n := modWorkloadCalls(t, home); n != 0 {
 				t.Fatalf("home client saw %d calls", n)
 			}
-			remoteTyped := remote.Typed.(*kubefake.Clientset).Actions()
+			remoteTyped := modNonNamespaceActions(remote)
 			wantTyped := 0
 			isModpackPost := route.path == "/servers/alpha/modpack" && route.method == http.MethodPost
 			if isModpackPost {
@@ -158,7 +200,7 @@ func TestRegistryRemoteUsesSelectedTemplateAndWritesOnlySelectedServer(t *testin
 				wantEnv := []any{map[string]any{"name": "KEEP", "value": "remote"}}
 				mp, _, _ := unstructured.NestedMap(gs.Object, "spec", "modpack")
 				if !reflect.DeepEqual(env, wantEnv) || mp["provider"] != "modrinth" || mp["project"] != "pack" ||
-					gs.GetUID() != "remote-uid" || gs.GetResourceVersion() != "17" {
+					mp["version"] != "remote-pack" || gs.GetUID() != "remote-uid" || gs.GetResourceVersion() != "17" {
 					t.Fatalf("updated wrong server or fields: metadata=%v env=%v modpack=%v", gs.Object["metadata"], env, mp)
 				}
 			}
@@ -184,22 +226,36 @@ func TestRegistryRemoteUsesCentralProviderCredentials(t *testing.T) {
 		keyReads++
 		return "test-central-key"
 	})
-	router := mountClusterModRouter(modClusterClients(home, remote), set, modRouteUser("remote", "servers:read"), nil)
+	router := mountClusterModRouter(t, modClusterClients(home, remote), set, modRouteUser("remote", "servers:read"), nil)
 	response := do(t, router, http.MethodGet, "/servers/alpha/mods/registry/providers?cluster=remote", nil)
 	var providers []providerInfo
 	if err := json.Unmarshal(response.Body.Bytes(), &providers); err != nil || response.Code != http.StatusOK || len(providers) != 1 || !providers[0].Available || keyReads == 0 {
 		t.Fatalf("central provider unavailable: status=%d body=%s reads=%d err=%v", response.Code, response.Body, keyReads, err)
 	}
-	if kubeClientCalls(t, home) != 0 || len(remote.Typed.(*kubefake.Clientset).Actions()) != 0 {
+	if modWorkloadCalls(t, home) != 0 || len(modNonNamespaceActions(remote)) != 0 {
 		t.Fatal("remote selection unexpectedly read a cluster credential")
 	}
 }
 
-type modAuthorizationSnapshot struct{ server *unstructured.Unstructured }
-
-func (s modAuthorizationSnapshot) IDs() []string { return []string{"local", "remote"} }
-func (s modAuthorizationSnapshot) GetServer(context.Context, string, string, string) (*unstructured.Unstructured, error) {
-	return s.server.DeepCopy(), nil
+// Replace the real, authorized server under the same name immediately
+// after middleware dispatch. Track every lookup on the new identity.
+func replaceAuthorizedModServer(t *testing.T, k *kube.Client) func() {
+	t.Helper()
+	return func() {
+		d := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+		gvr := kube.GVRs["servers"]
+		obj, err := d.Tracker().Get(gvr, scope.DefaultNamespace, "alpha")
+		if err != nil {
+			t.Fatal(err)
+		}
+		replacement := obj.(*unstructured.Unstructured).DeepCopy()
+		replacement.SetUID("replacement")
+		replacement.SetResourceVersion("18")
+		if err := d.Tracker().Update(gvr, replacement, scope.DefaultNamespace); err != nil {
+			t.Fatal(err)
+		}
+		d.ClearActions()
+	}
 }
 
 func allClusterModRoutes() []modTestRoute {
@@ -216,15 +272,15 @@ func TestClusterModRoutesEnforceScopedPermissionsAndOwnership(t *testing.T) {
 			want int
 		}{
 			{"owner", &auth.User{ID: 42}, http.StatusOK},
-			{"retired collaborator", &auth.User{ID: 43}, http.StatusForbidden},
-			{"unrelated", &auth.User{ID: 99}, http.StatusForbidden},
-			{"local grant", modRouteUser("local", "servers:read", "servers:write"), http.StatusForbidden},
+			{"retired collaborator", &auth.User{ID: 43}, http.StatusNotFound},
+			{"unrelated", &auth.User{ID: 99}, http.StatusNotFound},
+			{"local grant", modRouteUser("local", "servers:read", "servers:write"), http.StatusNotFound},
 			{"remote read grant", modRouteUser("remote", "servers:read"), http.StatusOK},
 		} {
 			t.Run(route.method+" "+route.path+"/"+test.name, func(t *testing.T) {
 				home, remote := modClusterFixture("local"), modClusterFixture("remote")
-				set := &recordingRegistrySet{provider: &fakeProvider{}}
-				router := mountClusterModRouter(modClusterClients(home, remote), set, test.user, nil)
+				set := &recordingRegistrySet{provider: remoteVersionProvider()}
+				router := mountClusterModRouter(t, modClusterClients(home, remote), set, test.user, nil)
 				want := test.want
 				if test.name == "remote read grant" && route.method != http.MethodGet {
 					want = http.StatusForbidden
@@ -236,15 +292,15 @@ func TestClusterModRoutesEnforceScopedPermissionsAndOwnership(t *testing.T) {
 				if response.Code != want {
 					t.Fatalf("status = %d, want %d: %s", response.Code, want, response.Body)
 				}
-				if kubeClientCalls(t, home) != 0 {
+				if modWorkloadCalls(t, home) != 0 {
 					t.Fatal("remote request reached the local client")
 				}
-				if want == http.StatusForbidden {
+				if want == http.StatusForbidden || want == http.StatusNotFound {
 					if set.calls != 0 {
 						t.Fatal("denied request reached a registry provider")
 					}
 					for _, action := range remote.Dynamic.(*dynamicfake.FakeDynamicClient).Actions() {
-						if action.GetVerb() != "get" || action.GetResource() != kube.GVRs["servers"] {
+						if action.GetVerb() != "get" || (action.GetResource() != kube.GVRs["servers"] && action.GetResource() != kube.GVRs["templates"]) {
 							t.Fatalf("denied request accessed %s %s", action.GetVerb(), action.GetResource())
 						}
 					}
@@ -258,13 +314,10 @@ func TestClusterModRoutesRejectReplacementBeforeTemplateOrProviderRead(t *testin
 	for _, route := range allClusterModRoutes() {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			home, remote := modClusterFixture("local"), modClusterFixture("remote")
-			previous := serverWithVersion(scope.DefaultNamespace, "alpha", "same-template", "selected")
-			previous.SetUID("previous-uid")
-			previous.SetAnnotations(map[string]string{"gameplane.local/owner-id": "42"})
-			set := &recordingRegistrySet{provider: &fakeProvider{}}
-			router := mountClusterModRouter(modClusterClients(home, remote), set, &auth.User{ID: 42}, modAuthorizationSnapshot{previous})
+			set := &recordingRegistrySet{provider: remoteVersionProvider()}
+			router := mountClusterModRouter(t, modClusterClients(home, remote), set, &auth.User{ID: 42}, replaceAuthorizedModServer(t, remote))
 			response := do(t, router, route.method, route.path+"?cluster=remote", route.body)
-			if response.Code != http.StatusNotFound || set.calls != 0 || kubeClientCalls(t, home) != 0 {
+			if response.Code != http.StatusNotFound || set.calls != 0 || modWorkloadCalls(t, home) != 0 {
 				t.Fatalf("replacement was not refused before effects: status=%d provider calls=%d", response.Code, set.calls)
 			}
 			actions := remote.Dynamic.(*dynamicfake.FakeDynamicClient).Actions()
@@ -283,10 +336,10 @@ func TestClusterModRoutesNeverFallBackWhenTargetUnavailable(t *testing.T) {
 			missing     bool
 			outage      bool
 		}{
-			{"unknown cluster", "?cluster=unknown", http.StatusBadRequest, false, false},
+			{"unknown cluster", "?cluster=unknown", http.StatusNotFound, false, false},
 			{"disallowed namespace", "?cluster=remote&namespace=forbidden", http.StatusBadRequest, false, false},
 			{"missing remote server", "?cluster=remote", http.StatusNotFound, true, false},
-			{"remote outage", "?cluster=remote", http.StatusInternalServerError, false, true},
+			{"remote outage", "?cluster=remote", http.StatusNotFound, false, true},
 		} {
 			t.Run(route.method+" "+route.path+"/"+test.name, func(t *testing.T) {
 				home, remote := modClusterFixture("local"), modClusterFixture("remote")
@@ -298,11 +351,11 @@ func TestClusterModRoutesNeverFallBackWhenTargetUnavailable(t *testing.T) {
 						return true, nil, errors.New("remote apiserver unavailable")
 					})
 				}
-				set := &recordingRegistrySet{provider: &fakeProvider{}}
-				router := mountClusterModRouter(modClusterClients(home, remote), set, modRouteUser("remote", "servers:read", "servers:write"), nil)
+				set := &recordingRegistrySet{provider: remoteVersionProvider()}
+				router := mountClusterModRouter(t, modClusterClients(home, remote), set, modRouteUser("remote", "servers:read", "servers:write"), nil)
 				response := do(t, router, route.method, route.path+test.query, route.body)
-				if response.Code != test.want || kubeClientCalls(t, home) != 0 || set.calls != 0 {
-					t.Fatalf("status=%d want=%d home calls=%d provider calls=%d", response.Code, test.want, kubeClientCalls(t, home), set.calls)
+				if response.Code != test.want || modWorkloadCalls(t, home) != 0 || set.calls != 0 {
+					t.Fatalf("status=%d want=%d home calls=%d provider calls=%d", response.Code, test.want, modWorkloadCalls(t, home), set.calls)
 				}
 			})
 		}
@@ -325,10 +378,10 @@ func TestClusterModWritesPreserveIdentityAndSurfaceConflicts(t *testing.T) {
 				}
 				return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "alpha", errors.New("server changed"))
 			})
-			router := mountClusterModRouter(modClusterClients(home, remote), &recordingRegistrySet{provider: &fakeProvider{}}, modRouteUser("remote", "servers:write"), nil)
+			router := mountClusterModRouter(t, modClusterClients(home, remote), &recordingRegistrySet{provider: remoteVersionProvider()}, modRouteUser("remote", "servers:read", "servers:write"), nil)
 			response := do(t, router, route.method, route.path+"?cluster=remote", route.body)
-			if response.Code != http.StatusConflict || updates != retry.DefaultRetry.Steps || kubeClientCalls(t, home) != 0 {
-				t.Fatalf("conflict handling: status=%d updates=%d home calls=%d", response.Code, updates, kubeClientCalls(t, home))
+			if response.Code != http.StatusConflict || updates != retry.DefaultRetry.Steps || modWorkloadCalls(t, home) != 0 {
+				t.Fatalf("conflict handling: status=%d updates=%d home calls=%d", response.Code, updates, modWorkloadCalls(t, home))
 			}
 		})
 	}

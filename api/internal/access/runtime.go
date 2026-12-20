@@ -370,8 +370,7 @@ func effectiveRuntime(obj *unstructured.Unstructured, spec map[string]any) (stri
 		dataRoot = "/data"
 	}
 	image, _, _ := unstructured.NestedString(obj.Object, "spec", "image")
-	chosen, _, _ := unstructured.NestedString(obj.Object, "spec", "version")
-	version, valid := versionEntry(spec, chosen)
+	version, valid := runtimeVersion(obj, spec)
 	if !valid {
 		return "", ""
 	}

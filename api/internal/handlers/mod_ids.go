@@ -160,24 +160,23 @@ func (h *modIDsHandler) put(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	if b, scoped := access.ServerFrom(req.Context()); scoped {
-		before := readModIDs(target.server)
-		target.approve = func(ctx context.Context, current access.Binding) bool {
-			return permitModIDs(req.WithContext(ctx), current, before, ids, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/mods/ids"})
-		}
-		old, _, err := unstructured.NestedMap(target.server.Object, "spec", "mods")
-		if err != nil || !validIDList(old) || !target.approve(req.Context(), b) {
+	b, _ := access.ServerFrom(req.Context())
+	before := readModIDs(target.server)
+	target.approve = func(ctx context.Context, current access.Binding) bool {
+		return permitModIDs(req.WithContext(ctx), current, before, ids, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/mods/ids"})
+	}
+	old, _, err := unstructured.NestedMap(target.server.Object, "spec", "mods")
+	if err != nil || !validIDList(old) || !target.approve(req.Context(), b) {
+		http.Error(w, "mod selection forbidden", http.StatusForbidden)
+		return
+	}
+	if slices.Equal(before, ids) {
+		if !target.approved(req.Context()) {
 			http.Error(w, "mod selection forbidden", http.StatusForbidden)
 			return
 		}
-		if slices.Equal(before, ids) {
-			if !target.approved(req.Context()) {
-				http.Error(w, "mod selection forbidden", http.StatusForbidden)
-				return
-			}
-			writeIDList(w, req, target, target.server)
-			return
-		}
+		writeIDList(w, req, target, target.server)
+		return
 	}
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
 		writeModIDs(current, ids)

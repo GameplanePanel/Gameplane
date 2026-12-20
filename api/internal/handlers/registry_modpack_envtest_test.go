@@ -9,16 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -38,23 +36,19 @@ type modpackEnv struct {
 func newModpackEnv(t *testing.T, perms ...string) *modpackEnv {
 	t.Helper()
 	home := &kube.Client{Dynamic: kubeC.Dynamic, Typed: k8sfake.NewSimpleClientset(), Config: cfg}
-	clients := kube.NewRegistry(scope.DefaultCluster)
-	clients.Set(scope.DefaultCluster, home)
-	set := map[string]struct{}{}
-	for _, p := range perms {
-		set[p] = struct{}{}
-	}
-	user := &auth.User{ID: 99, Username: "modpack-tester",
-		Perms: map[string]map[string]map[string]struct{}{scope.DefaultCluster: {scope.DefaultNamespace: set}}}
+	seedWorkloadNamespaces(t, home, scope.DefaultCluster)
+	rt := &access.Runtime{Store: newTestStore(t), Registry: clusterTestRegistry(home)}
+	seedRole(t, rt.Store, "modpack-manager", append(perms, "backups:read", "backups:write")...)
+	user := workloadTestActor(t, rt.Store, "modpack-tester", "modpack-manager")
 	env := &modpackEnv{home: home, files: &fakeAgentFiles{files: map[string]string{}}, auditor: audit.New(captureAuditStore)}
-	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), user)))
-		})
-	})
-	r.Use(rbac.Middleware(clients))
-	MountRegistryWithOptions(r, clients, fakeSet{p: &fakeProvider{}}, RegistryOptions{
+	r := contentRouter(rt, user)
+	provider := &versionsProvider{versions: []registry.Version{
+		{ID: "v2", Loaders: []string{"neoforge"}, GameVersions: []string{"1.21.1"}},
+		{ID: "v1", Loaders: []string{"neoforge"}, GameVersions: []string{"1.21.1"}},
+		{ID: "6512345", Loaders: []string{"neoforge"}, GameVersions: []string{"1.21.1"}},
+		{ID: "2915237", Loaders: []string{"forge"}, GameVersions: []string{"1.12.2"}},
+	}}
+	MountRegistryWithOptions(r, rt.Registry, fakeSet{p: provider}, RegistryOptions{
 		Audit: env.auditor, Home: home, ControlNS: modpackControlNS, Files: env.files,
 	})
 	env.router = r
@@ -118,8 +112,9 @@ func modpackStatus(phase string, observedGeneration int64, applied map[string]an
 
 func (e *modpackEnv) addDestination(t *testing.T) {
 	t.Helper()
-	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "dest", Namespace: scope.DefaultNamespace,
-		Labels: map[string]string{destinationLabel: "true"}}}
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "dest", UID: "uid-dest", Namespace: scope.DefaultNamespace,
+		Labels: map[string]string{destinationLabel: "true"}},
+		Data: map[string][]byte{"repo": []byte("s3:bucket/test"), "password": []byte("unused")}}
 	if _, err := e.home.Typed.CoreV1().Secrets(scope.DefaultNamespace).Create(context.Background(), sec, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
@@ -129,7 +124,7 @@ func (e *modpackEnv) addDestination(t *testing.T) {
 // the fake clientset does not convert StringData).
 func (e *modpackEnv) addKeySecret(t *testing.T, key string, shared bool) {
 	t.Helper()
-	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: registry.DefaultKeySecretName("curseforge"), Namespace: modpackControlNS,
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: registry.DefaultKeySecretName("curseforge"), UID: "uid-curseforge", Namespace: modpackControlNS,
 		Labels: map[string]string{registry.RegistryKeySecretLabel: "true"}}, Data: map[string][]byte{"apiKey": []byte(key)}}
 	if shared {
 		sec.Annotations = map[string]string{curseforgeShareAnnotation: "true"}
@@ -260,7 +255,7 @@ func TestModpackInstall_VersionRequiredLegacyBodyStillAccepted(t *testing.T) {
 		t.Fatalf("legacy {ref} body: status %d: %s", rr.Code, rr.Body)
 	}
 	spec, _, _ := unstructured.NestedMap(getServerObj(t, gs.GetName()).Object, "spec", "modpack")
-	if spec["provider"] != "modrinth" || spec["project"] != "cobblemon" || spec["version"] != nil {
+	if spec["provider"] != "modrinth" || spec["project"] != "cobblemon" || spec["version"] != "v2" {
 		t.Errorf("legacy spec.modpack = %v", spec)
 	}
 }
@@ -289,6 +284,9 @@ func TestModpackRemove_SetsAnnotationAndShowsPendingRemoval(t *testing.T) {
 		t.Errorf("response = %+v active=%+v, want pendingRemoval active atm10 and phase Pending", v, v.Active)
 	}
 	got := getServerObj(t, gs.GetName())
+	if got.GetAnnotations()[packDestinationName] != "dest" || got.GetAnnotations()[packDestinationUID] != "uid-dest" {
+		t.Fatal("removal did not bind the approved backup destination")
+	}
 	if _, found, _ := unstructured.NestedMap(got.Object, "spec", "modpack"); found {
 		t.Errorf("spec.modpack still set")
 	}

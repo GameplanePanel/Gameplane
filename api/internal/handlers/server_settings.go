@@ -12,6 +12,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,8 +50,23 @@ type sectionData struct {
 	SecurityStatus  map[string]map[string]any `json:"securityStatus,omitempty"`
 }
 
+// Require the router's exact registry, requested placement and principal
+// before resolving any typed values, provider selections or recovery data.
+func (h settingsAccess) boundServer(r *http.Request) (access.Binding, bool) {
+	if h.reg == nil {
+		return access.Binding{}, false
+	}
+	ns, err := scope.Resolve(r)
+	k, ok := h.reg.Get(scope.RequestedCluster(r))
+	if err != nil || !ok {
+		return access.Binding{}, false
+	}
+	b, ok := boundWorkload(r, h.reg, k, ns, chi.URLParam(r, "name"))
+	return b, ok && b.Revalidate != nil
+}
+
 func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
-	b, ok := access.ServerFrom(r.Context())
+	b, ok := h.boundServer(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -89,6 +105,15 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		val, _, _ := unstructured.NestedFieldCopy(b.Server.Object.Object, path...)
+		if section == "version" {
+			id, valid := access.SelectedVersion(b.Server.Object)
+			if !valid {
+				continue
+			}
+			if id != "" {
+				val = id
+			}
+		}
 		if (section == "game" || section == "environment") && rules.redacts(field) && val != nil && val != "" {
 			val = configRedactedMarker
 		}
@@ -148,7 +173,7 @@ func (h settingsAccess) settingsCurrent(r *http.Request, b access.Binding) bool 
 }
 
 func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
-	b, ok := access.ServerFrom(r.Context())
+	b, ok := h.boundServer(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -187,6 +212,14 @@ func (h settingsAccess) put(w http.ResponseWriter, r *http.Request) {
 		if settingDecision(r, b, rq, value).Status != access.Permitted {
 			http.Error(w, "field is unavailable", http.StatusForbidden)
 			return
+		}
+		if section == "version" {
+			id, _ := value.(string)
+			if err := setServerVersion(updated, id); err != nil {
+				http.Error(w, "invalid version", http.StatusBadRequest)
+				return
+			}
+			continue
 		}
 		if value == nil {
 			unstructured.RemoveNestedField(updated.Object, path...)
@@ -287,7 +320,10 @@ func settingDecision(r *http.Request, b access.Binding, rq access.Request, value
 		case "settings.security.edit":
 			return nil, security
 		case "settings.version.edit":
-			return nil, b.Server.ValidVersion(value) && (reflect.DeepEqual(value, strAt(b.Server.Object, "spec", "version")) || contentSelectionSafe(b, sa.PackAlias|sa.IDAlias))
+			current, ok := access.SelectedVersion(b.Server.Object)
+			id, _ := value.(string)
+			return nil, ok && rq.Selector.Field == "version" && b.Server.ValidVersion(value) &&
+				(current == id || contentSelectionSafe(b, sa.PackAlias|sa.IDAlias))
 		case "settings.resources.edit":
 			return nil, validResourceSetting(rq.Selector.Field, value)
 		case "settings.placement.edit":
@@ -340,7 +376,7 @@ type previewRequest struct {
 }
 
 func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
-	b, ok := access.ServerFrom(r.Context())
+	b, ok := h.boundServer(r)
 	if !ok {
 		http.NotFound(w, r)
 		return

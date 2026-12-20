@@ -21,7 +21,6 @@ import (
 // as an error wrapping ws.ErrAgentFileNotFound. At most limit bytes are returned.
 type AgentFileReader interface {
 	ReadFileForCluster(ctx context.Context, cluster, name, namespace, path string, limit int64) ([]byte, error)
-	ReadFileForUID(ctx context.Context, cluster, name, namespace, uid, path string, limit int64) ([]byte, error)
 }
 
 const (

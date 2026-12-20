@@ -1,8 +1,15 @@
 package access
 
-import "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+import (
+	"strings"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
 
 func versionEntry(spec map[string]any, selected string) (map[string]any, bool) {
+	if version, loader, custom := strings.Cut(selected, "+"); custom {
+		return customEntry(spec, version, loader)
+	}
 	list, _, err := unstructured.NestedSlice(spec, "versions")
 	if err != nil {
 		return nil, false
@@ -33,12 +40,20 @@ func versionEntry(spec map[string]any, selected string) (map[string]any, bool) {
 	return pick, pick != nil
 }
 
-// ValidVersion accepts a current catalog entry or the module's default selection.
+// VersionSelection resolves the proposed field against this exact template.
+// The caller checks field authority before using the result.
+func (s Server) VersionSelection(id string) (map[string]any, bool) {
+	entry, valid := versionEntry(s.templateSpec, id)
+	return entry, valid && (entry != nil || id == "" && s.templateSpec["customVersion"] != nil)
+}
+
+// ValidVersion accepts a current catalog entry, a resolved custom selection
+// or the module's default. A custom-only template may also clear its override.
 func (s Server) ValidVersion(value any) bool {
 	id, ok := value.(string)
 	if value != nil && !ok {
 		return false
 	}
-	entry, valid := versionEntry(s.templateSpec, id)
-	return valid && entry != nil
+	_, valid := s.VersionSelection(id)
+	return valid
 }

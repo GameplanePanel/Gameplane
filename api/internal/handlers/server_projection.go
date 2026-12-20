@@ -118,6 +118,12 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 					continue
 				}
 			}
+			if section == "version" {
+				if id, valid := access.SelectedVersion(original); valid {
+					_ = setServerVersion(obj, id)
+				}
+				continue
+			}
 			copyProjection(obj, original, path)
 		}
 	}

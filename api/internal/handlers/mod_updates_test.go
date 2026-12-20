@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
@@ -25,7 +25,7 @@ func (f *fakeModLister) GetJSON(_ context.Context, _, _, path string, out any) e
 	if f.err != nil {
 		return f.err
 	}
-	if path != "/mods" {
+	if path != gatewayprotocol.ScopedMods {
 		return errors.New("unexpected path " + path)
 	}
 	b, _ := json.Marshal(f.mods)
@@ -66,8 +66,9 @@ func (f *fakeVersionsProvider) ModpackDeps(context.Context, string) ([]registry.
 	return nil, nil
 }
 
-func mountUpdatesRouter(k *kube.Client, set registrySet, lister AgentModLister) http.Handler {
-	r := chi.NewRouter()
+func mountUpdatesRouter(t *testing.T, k *kube.Client, set registrySet, lister AgentModLister) http.Handler {
+	t.Helper()
+	r, _ := localContentRouter(t, k)
 	MountModUpdates(r, k, set, lister)
 	return r
 }
@@ -113,7 +114,7 @@ func TestModUpdates_ReportsOutdatedOnly(t *testing.T) {
 		managedMod("sodium-0.6.9.jar", "modrinth", "sodium", "v-old"),
 		managedMod("lithium.jar", "modrinth", "lithium", "v-same"),
 	}}
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: fp}, lister)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: fp}, lister)
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil)
 	if rr.Code != 200 {
@@ -143,7 +144,7 @@ func TestModUpdates_SkipsUnmanagedAndUploads(t *testing.T) {
 		{Name: "handmade.jar", Meta: nil},
 		{Name: "custom.jar", Meta: &installedRef{Provider: "upload"}},
 	}}
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: fp}, lister)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: fp}, lister)
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil)
 	if rr.Code != 200 {
@@ -164,7 +165,7 @@ func TestModUpdates_UndeclaredProviderErrors(t *testing.T) {
 		managedMod("x.jar", "thunderstore", "Owner-Pkg", "1.0.0"),
 	}}
 	// Template declares only modrinth.
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: fp}, lister)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: fp}, lister)
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil)
 	resp := decodeUpdates(t, rr.Body.Bytes())
@@ -184,7 +185,7 @@ func TestModUpdates_RegistryFailureIsPerMod(t *testing.T) {
 		managedMod("good.jar", "modrinth", "good", "v1"),
 		managedMod("broken.jar", "modrinth", "broken", "v1"),
 	}}
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: fp}, lister)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: fp}, lister)
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil)
 	if rr.Code != 200 {
@@ -205,7 +206,7 @@ func TestModUpdates_NoCompatibleReleaseIsSilent(t *testing.T) {
 	lister := &fakeModLister{mods: []installedMod{
 		managedMod("niche.jar", "modrinth", "niche", "v1"),
 	}}
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: fp}, lister)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: fp}, lister)
 
 	resp := decodeUpdates(t, do(t, r, "GET", "/servers/alpha/mods/updates", nil).Body.Bytes())
 	if len(resp.Updates) != 0 || len(resp.Errors) != 0 {
@@ -223,7 +224,7 @@ func TestModUpdates_CachesAndDedupes(t *testing.T) {
 		managedMod("sodium-a.jar", "modrinth", "sodium", "v1"),
 		managedMod("sodium-b.jar", "modrinth", "sodium", "v1"),
 	}}
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: fp}, lister)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: fp}, lister)
 
 	for range 2 {
 		if rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil); rr.Code != 200 {
@@ -240,7 +241,7 @@ func TestModUpdates_FallsBackToActiveVersionFilter(t *testing.T) {
 	lister := &fakeModLister{mods: []installedMod{
 		{Name: "old.jar", Meta: &installedRef{Provider: "modrinth", ProjectID: "old", VersionID: "v1"}},
 	}}
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: fp}, lister)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: fp}, lister)
 
 	do(t, r, "GET", "/servers/alpha/mods/updates", nil)
 	// Meta lacks loader/gameVersion → the server's active version fills in.
@@ -251,14 +252,14 @@ func TestModUpdates_FallsBackToActiveVersionFilter(t *testing.T) {
 
 func TestModUpdates_AgentUnreachable(t *testing.T) {
 	lister := &fakeModLister{err: errors.New("dial refused")}
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: &fakeVersionsProvider{}}, lister)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: &fakeVersionsProvider{}}, lister)
 	if rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil); rr.Code != http.StatusBadGateway {
 		t.Fatalf("got %d, want 502", rr.Code)
 	}
 }
 
 func TestModUpdates_NilListerIs503(t *testing.T) {
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: &fakeVersionsProvider{}}, nil)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: &fakeVersionsProvider{}}, nil)
 	if rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil); rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d, want 503", rr.Code)
 	}
@@ -298,7 +299,7 @@ func TestModUpdates_AvailableResolvedOncePerProvider(t *testing.T) {
 		managedMod("b.jar", "modrinth", "b", "vb"),
 		managedMod("c.jar", "modrinth", "c", "vc"),
 	}}
-	r := mountUpdatesRouter(updatesFixtureKube(), set, lister)
+	r := mountUpdatesRouter(t, updatesFixtureKube(), set, lister)
 
 	if rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil); rr.Code != 200 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -329,7 +330,7 @@ func TestModUpdates_SkipsGitHubProvider(t *testing.T) {
 	lister := &fakeModLister{mods: []installedMod{
 		managedMod("x.jar", "github", "42", "42"),
 	}}
-	r := mountUpdatesRouter(k, fakeSet{p: fp}, lister)
+	r := mountUpdatesRouter(t, k, fakeSet{p: fp}, lister)
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil)
 	if rr.Code != 200 {
@@ -366,7 +367,7 @@ func TestModUpdates_ThreadsSteamAppID(t *testing.T) {
 	lister := &fakeModLister{mods: []installedMod{
 		managedMod("x.jar", "steam", "42", "41"),
 	}}
-	r := mountUpdatesRouter(k, set, lister)
+	r := mountUpdatesRouter(t, k, set, lister)
 
 	if rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil); rr.Code != 200 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -390,7 +391,7 @@ func TestModUpdates_CacheExpiryRefetches(t *testing.T) {
 		cache: map[modUpdateKey]cachedLatest{},
 		sem:   make(chan struct{}, 4),
 	}
-	r := chi.NewRouter()
+	r, _ := localContentRouter(t, k)
 	r.Get("/servers/{name}/mods/updates", h.updates)
 
 	for range 2 {
@@ -406,14 +407,15 @@ func TestModUpdates_CacheExpiryRefetches(t *testing.T) {
 func TestModUpdatesSeparatesCurseForgeGames(t *testing.T) {
 	fp := &fakeVersionsProvider{}
 	var cfg registry.Config
-	clients := modClusterClients(updatesFixtureKube(), updatesFixtureKube())
-	r := chi.NewRouter()
+	r, rt := localContentRouter(t, updatesFixtureKube())
+	clients := rt.Registry
 	MountModUpdatesWithRegistry(r, clients, fakeSet{p: fp, cfgOut: &cfg}, &fakeModLister{mods: []installedMod{managedMod("a.jar", "curseforge", "123", "456")}})
 	for _, id := range []int64{432, 83374} {
 		k := fakeKubeClient(
 			newTemplateObj("game", map[string]any{"provider": "curseforge", "curseforgeGameID": id}, nil),
 			serverWithVersion("gameplane-games", "alpha", "game", ""),
 		)
+		_ = fakeWorkloadRuntime(t, k, "local")
 		clients.Set("local", k)
 		if rr := do(t, r, "GET", "/servers/alpha/mods/updates", nil); rr.Code != 200 {
 			t.Fatalf("%d %s", rr.Code, rr.Body)

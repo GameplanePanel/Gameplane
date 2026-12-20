@@ -207,6 +207,11 @@ func TestProvisionContentBindingUsesLiveDestinationPolicy(t *testing.T) {
 			map[string]any{"id": "plain", "loader": "plain", "image": "plain-image"},
 			map[string]any{"id": "modded", "loader": "fabric", "image": "fresh-image", "default": true},
 		},
+		"customVersion": map[string]any{
+			"pattern": "^1[.][0-9]+$", "versionEnv": "VERSION",
+			"loaders": []any{map[string]any{"loader": "fabric"}, map[string]any{"loader": "forge"}},
+			"images":  []any{map[string]any{"image": "custom-image"}},
+		},
 		"capabilities": map[string]any{"mods": map[string]any{
 			"loaders":  map[string]any{"fabric": map[string]any{"path": "mods"}},
 			"registry": map[string]any{"providers": []any{map[string]any{"provider": "modrinth", "modpacks": map[string]any{"refEnv": "PACK"}}}},
@@ -259,6 +264,34 @@ func TestProvisionContentBindingUsesLiveDestinationPolicy(t *testing.T) {
 	check(Denied)
 	f.exec("DELETE FROM access_blocks")
 	spec := desired.Object["spec"].(map[string]any)
+	choice := map[string]any{"version": "1.7", "loader": "fabric"}
+	spec["customVersion"] = choice
+	custom := load()
+	if custom.Server.image != "custom-image" || custom.Server.SameContentRuntime(b.Server) {
+		t.Fatal("custom version used the catalog default")
+	}
+	check(Permitted)
+	choice["version"] = "1.8"
+	if custom.Server.SameContentRuntime(load().Server) {
+		t.Fatal("different custom selections matched on the same image")
+	}
+	choice["loader"] = "forge"
+	check(Unavailable) // No forge mod path on this template.
+	for _, invalid := range []map[string]any{
+		{"version": "1.8", "loader": "unknown"},
+		{"version": "1.7", "loader": "fabric", "image": "shadow"},
+		{"version": "1.7+fabric", "loader": "fabric"},
+	} {
+		spec["customVersion"] = invalid
+		if _, err := rt.ProvisionContentBinding(ctx, alex, old.Cluster, ns, desired); err == nil {
+			t.Fatalf("invalid custom selection accepted: %v", invalid)
+		}
+	}
+	spec["version"], spec["customVersion"] = "plain", choice
+	if _, err := rt.ProvisionContentBinding(ctx, alex, old.Cluster, ns, desired); err == nil {
+		t.Fatal("accepted both version fields")
+	}
+	delete(spec, "customVersion")
 	spec["image"] = "override"
 	spec["version"] = "plain"
 	check(Unavailable)

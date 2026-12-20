@@ -41,6 +41,13 @@ func (rt Runtime) ProvisionContentBinding(ctx context.Context, actor int64, cl, 
 			}
 		}
 	}
+	if cv, found, err := unstructured.NestedMap(desired.Object, "spec", "customVersion"); err != nil {
+		return Binding{}, db.ErrAccessConflict
+	} else if found {
+		if err := unstructured.SetNestedMap(obj.Object, cv, "spec", "customVersion"); err != nil {
+			return Binding{}, fmt.Errorf("set custom version: %w", err)
+		}
+	}
 	id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
 	if err != nil {
 		return Binding{}, fmt.Errorf("verify content placement: %w", err)
@@ -53,7 +60,7 @@ func (rt Runtime) ProvisionContentBinding(ctx context.Context, actor int64, cl, 
 	if err != nil {
 		return Binding{}, fmt.Errorf("resolve provisioning template: %w", err)
 	}
-	if tmpl == nil || tmpl.GetUID() == "" {
+	if tmpl == nil || tmpl.GetUID() == "" || tmpl.GetDeletionTimestamp() != nil || tmpl.GetName() != name || tmpl.GetNamespace() != "" {
 		return Binding{}, db.ErrAccessConflict
 	}
 	spec, found, err := unstructured.NestedMap(tmpl.Object, "spec")
@@ -87,12 +94,12 @@ func (s Server) SameContentPolicy(live Server) bool {
 // clone or restore. The destination must independently authorize the action.
 func (s Server) SameContentRuntime(live Server) bool {
 	if s.Object == nil || live.Object == nil || s.templateSpec == nil ||
-		s.templateUID != live.templateUID || s.image != live.image || s.dataRoot != live.dataRoot {
+		s.templateUID == "" || s.templateUID != live.templateUID || s.image != live.image || s.dataRoot != live.dataRoot {
 		return false
 	}
-	version, found, err := unstructured.NestedString(s.Object.Object, "spec", "version")
-	current, present, currentErr := unstructured.NestedString(live.Object.Object, "spec", "version")
-	return err == nil && currentErr == nil && found == present && version == current &&
+	version, valid := SelectedVersion(s.Object)
+	current, liveValid := SelectedVersion(live.Object)
+	return valid && liveValid && version == current &&
 		reflect.DeepEqual(s.templateSpec, live.templateSpec)
 }
 
@@ -133,15 +140,11 @@ func (s Server) contentAvailable(action string) bool {
 		return false
 	}
 	path, _, _ := unstructured.NestedString(mods, "path")
+	entry, valid := runtimeVersion(s.Object, s.templateSpec)
+	if !valid {
+		return false
+	}
 	if loaders, _, _ := unstructured.NestedMap(mods, "loaders"); len(loaders) > 0 {
-		if s.Object == nil {
-			return false
-		}
-		selected, _, _ := unstructured.NestedString(s.Object.Object, "spec", "version")
-		entry, valid := versionEntry(s.templateSpec, selected)
-		if !valid {
-			return false
-		}
 		loader, _ := entry["loader"].(string)
 		var found bool
 		path, found, _ = unstructured.NestedString(loaders, loader, "path")

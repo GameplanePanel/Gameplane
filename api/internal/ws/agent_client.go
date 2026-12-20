@@ -74,10 +74,16 @@ func (c *AgentClient) GetJSON(ctx context.Context, name, namespace, path string,
 // GetJSONForCluster resolves the same registered cluster as its caller's resource
 // lookup. The remote transport binds the operation to the live server UID.
 func (c *AgentClient) GetJSONForCluster(ctx context.Context, cluster, name, namespace, path string, out any) error {
-	if _, bound := access.ServerFrom(ctx); bound && path != gatewayprotocol.ScopedMods {
+	b, bound := access.ServerFrom(ctx)
+	if !bound || path != gatewayprotocol.ScopedMods ||
+		b.Snapshot.Decide(access.Request{Action: "content.view", Operation: access.Projection("content.view")}, b.Server.Gates(ctx)).Status != access.Permitted {
 		return errors.New("invalid scoped manifest route")
 	}
-	resp, cancel, err := c.get(ctx, cluster, agentTarget{name: name, namespace: namespace}, path, "", "application/json")
+	read, err := c.boundRead(ctx, cluster, name, namespace)
+	if err != nil {
+		return err
+	}
+	resp, cancel, err := c.get(ctx, read, path, "", "application/json", "")
 	if err != nil {
 		return err
 	}
@@ -90,6 +96,9 @@ func (c *AgentClient) GetJSONForCluster(ctx context.Context, cluster, name, name
 	if err != nil || len(raw) > agentRespCap || !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) {
 		return errors.New("invalid agent response")
 	}
+	if !read.current(ctx) {
+		return errors.New("manifest access changed")
+	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("agent GET %s: decode: %w", path, err)
 	}
@@ -100,26 +109,30 @@ func (c *AgentClient) GetJSONForCluster(ctx context.Context, cluster, name, name
 // answers 404 for the requested path.
 var ErrAgentFileNotFound = errors.New("agent file not found")
 
-// ReadFileForCluster reads one small file below the server's data mount
-// through the agent's /files/read. At most limit bytes are returned (a longer
-// file is cut, not an error). A missing file is ErrAgentFileNotFound; any other
-// failure (no pod, agent unreachable, 4xx/5xx) is a wrapped error.
+// ReadFileForCluster reads at most limit bytes of one permitted file. The
+// agent receives only the exact selector needed for this read.
 func (c *AgentClient) ReadFileForCluster(ctx context.Context, cluster, name, namespace, path string, limit int64) ([]byte, error) {
-	return c.readFile(ctx, cluster, agentTarget{name: name, namespace: namespace}, path, limit)
-}
-
-// ReadFileForUID binds a background adoption read to the exact object that
-// supplied the legacy configuration, even without a browser grant.
-func (c *AgentClient) ReadFileForUID(ctx context.Context, cluster, name, namespace, uid, path string, limit int64) ([]byte, error) {
-	if uid == "" {
-		return nil, rbac.ErrServerIdentityChanged
+	read, err := c.boundRead(ctx, cluster, name, namespace)
+	if err != nil {
+		return nil, err
 	}
-	return c.readFile(ctx, cluster, agentTarget{name: name, namespace: namespace, uid: uid}, path, limit)
+	read.current = func(check context.Context) bool {
+		return StreamAuthorized(check) && currentReadAllowed(check, path)
+	}
+	return c.readFile(ctx, read, path, limit)
 }
 
-func (c *AgentClient) readFile(ctx context.Context, cluster string, target agentTarget, path string, limit int64) ([]byte, error) {
+func (c *AgentClient) readFile(ctx context.Context, read agentRead, path string, limit int64) ([]byte, error) {
+	entry, ok := sa.CanonicalFilePath(path)
+	if !ok || entry == "." || limit <= 0 {
+		return nil, errors.New("invalid file selection")
+	}
+	policy, err := (sa.FilePolicy{UID: read.target.uid, Allow: map[string][]sa.Selector{"files.read": {{Path: entry, Mode: "exact"}}}}).Encode()
+	if err != nil {
+		return nil, err
+	}
 	query := url.Values{"path": {path}}.Encode()
-	resp, cancel, err := c.get(ctx, cluster, target, "/files/read", query, "*/*")
+	resp, cancel, err := c.get(ctx, read, "/scoped/files/read", query, "*/*", policy)
 	if err != nil {
 		return nil, err
 	}
@@ -137,97 +150,92 @@ func (c *AgentClient) readFile(ctx context.Context, cluster string, target agent
 	default:
 		return nil, fmt.Errorf("agent GET /files/read: status %d", resp.StatusCode)
 	}
-	if !StreamAuthorized(ctx) {
+	if !read.current(ctx) {
 		return nil, errors.New("file access changed")
-	}
-	if _, err := currentReadPolicy(ctx, path); err != nil {
-		return nil, err
 	}
 	return data, err
 }
 
-// An internal status read is an exact file read too. A live content.view
-// grant alone cannot authorize the helper file after file access changes.
-func currentReadPolicy(ctx context.Context, path string) (string, error) {
+// Check the original and live decisions for the same content policy before
+// issuing a missing-file read and again before releasing any response.
+func currentReadAllowed(ctx context.Context, path string) bool {
 	prior, bound := access.ServerFrom(ctx)
 	rt := access.RuntimeFrom(ctx)
-	if !bound && rt == nil {
-		return "", nil
-	}
-	denied := errors.New("file access changed")
 	entry, ok := sa.CanonicalFilePath(path)
 	if !bound || rt == nil || rt.Store == nil || !ok || entry == "." {
-		return "", denied
+		return false
 	}
 	policy, ok := prior.Snapshot.FilePolicy(ctx, prior.Server, false)
 	if !ok || !policy.Allows("files.read", entry) {
-		return "", denied
+		return false
 	}
 	t := prior.Server.Target
 	live, err := rt.RecoveryBinding(ctx, prior.Snapshot.UserID, t.Cluster, t.Namespace, t.Name, t.UID)
 	if err != nil || live.Server.Target.RegistrationUID != t.RegistrationUID || live.Server.Target.NamespaceUID != t.NamespaceUID ||
 		!prior.Server.SameContentPolicy(live.Server) {
-		return "", denied
+		return false
 	}
 	current, ok := live.Snapshot.FilePolicy(ctx, live.Server, false)
-	if !ok || !current.Allows("files.read", entry) {
-		return "", denied
-	}
-	// The receiving agent only needs this path, regardless of broader grants.
-	return (sa.FilePolicy{UID: t.UID, Allow: map[string][]sa.Selector{"files.read": {{Path: entry, Mode: "exact"}}}}).Encode()
+	return ok && current.Allows("files.read", entry) && ctx.Err() == nil
 }
 
-// get resolves the target and performs one GET. The caller must cancel
-// after it has finished with the response body.
-func (c *AgentClient) get(ctx context.Context, cluster string, target agentTarget, path, rawQuery, accept string) (*http.Response, context.CancelFunc, error) {
+type agentRead struct {
+	target                agentTarget
+	cluster, registration string
+	client                *kube.Client
+	current               func(context.Context) bool
+}
+
+func (c *AgentClient) boundRead(ctx context.Context, cluster, name, namespace string) (agentRead, error) {
+	cluster = strings.TrimSpace(cluster)
+	if cluster == "" {
+		cluster = scope.DefaultCluster
+	}
+	b, rt, bound := streamBinding(ctx)
+	t := b.Server.Target
+	if !bound || c.gateway != nil && c.gateway.registry != rt.Registry ||
+		rbac.ValidateServerIdentity(ctx, cluster, namespace, name, t.UID) != nil {
+		return agentRead{}, rbac.ErrServerIdentityChanged
+	}
+	k, ok := rt.Registry.Get(cluster)
+	if !ok || k == nil {
+		return agentRead{}, scope.ErrForbiddenCluster
+	}
+	return agentRead{
+		target:  agentTarget{name: name, namespace: namespace, uid: t.UID},
+		cluster: cluster, registration: t.RegistrationUID, client: k, current: StreamAuthorized,
+	}, nil
+}
+
+func (c *AgentClient) get(ctx context.Context, read agentRead, path, rawQuery, accept, filePolicy string) (*http.Response, context.CancelFunc, error) {
+	target := read.target
 	if err := target.validate(); err != nil {
 		return nil, nil, err
 	}
+	if target.uid == "" || read.registration == "" || read.client == nil || read.current == nil {
+		return nil, nil, rbac.ErrServerIdentityChanged
+	}
 	transport := c.transport
-	cluster = strings.TrimSpace(cluster)
-	if cluster != "" && cluster != scope.DefaultCluster {
+	if read.cluster != scope.DefaultCluster {
 		if c.gateway == nil || c.gateway.registry == nil {
 			return nil, nil, errGatewayUnavailable
 		}
-		_, remote, err := c.gateway.resolve(ctx, cluster, target)
+		client, remote, err := c.gateway.resolveRegistered(ctx, read.cluster, target, read.registration)
 		if err != nil {
 			return nil, nil, err
 		}
-		transport, target.uid = remote, remote.target.UID
-	} else if c.gateway != nil && c.gateway.registry != nil {
-		var err error
-		target, err = localAgentTarget(ctx, c.gateway.registry.Default(), target)
-		if err != nil {
-			return nil, nil, err
-		}
-	} else if bound, ok := rbac.BoundServerIdentity(ctx); ok {
-		// Legacy clients lack a registry, but can still enforce the exact
-		// ownership grant at the receiving agent's UID route.
-		if target.uid != "" && target.uid != bound.UID {
+		if client != read.client || remote.target.UID != target.uid {
 			return nil, nil, rbac.ErrServerIdentityChanged
 		}
-		if err := rbac.ValidateServerIdentity(ctx, scope.DefaultCluster, target.namespace, target.name, bound.UID); err != nil {
-			return nil, nil, err
-		}
-		target.uid = bound.UID
+		transport = remote
+	} else if _, err := localAgentTarget(ctx, read.client, target); err != nil {
+		return nil, nil, err
 	}
 	if transport == nil {
 		return nil, nil, errors.New("agent mTLS not configured")
 	}
-	if !StreamAuthorized(ctx) {
+	if !read.current(ctx) {
 		return nil, nil, errors.New("agent access changed")
-	}
-	var filePolicy string
-	if b, bound := access.ServerFrom(ctx); bound && path == "/files/read" {
-		q, err := url.ParseQuery(rawQuery)
-		if err != nil || len(q["path"]) != 1 || target.uid == "" || b.Server.Target.UID != target.uid {
-			return nil, nil, errors.New("invalid file selection")
-		}
-		filePolicy, err = currentReadPolicy(ctx, q.Get("path"))
-		if err != nil {
-			return nil, nil, err
-		}
-		path = "/scoped/files/read"
 	}
 	// Match the historical bound on internal one-shot reads for gateways too.
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)

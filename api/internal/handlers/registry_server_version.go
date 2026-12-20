@@ -1,17 +1,18 @@
 package handlers
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 	"github.com/GameplanePanel/gameplane/gameversion"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // Spec 035 FR-014 ("All loaders"): a modpack browse can list every pack
@@ -42,91 +43,47 @@ func currentServerVersionID(target *modTarget) string {
 	return entryID(activeVersionEntry(target.template, ""))
 }
 
-// customVersionTarget validates a POST customVersion (spec 050) that switches
-// the server to a custom version: the template's rule accepts it, and the pack
-// version body.Version exists for that loader and game version. It returns the
-// custom entry. errServerVersionMismatch means the request cannot be honoured;
-// any other error is a provider failure.
-func (h *registryHandler) customVersionTarget(ctx context.Context, target *modTarget, prov providerCfg, body modpackInstallBody) (map[string]any, error) {
-	if body.CustomVersion == nil || body.Version == "" {
-		return nil, errServerVersionMismatch
-	}
-	sel := gameversion.Selection{Version: body.CustomVersion.Version, Loader: body.CustomVersion.Loader}
-	rule, err := templateCustomVersionRule(target.template)
-	if err != nil {
-		return nil, errServerVersionMismatch
-	}
-	resolved, err := gameversion.Resolve(rule, sel)
-	if err != nil {
-		return nil, errServerVersionMismatch
-	}
-	entry := customEntryMap(sel, &resolved)
-	p, ok := h.providerFor(ctx, prov)
-	if !ok {
-		return nil, errNoRegistry
-	}
-	versions, err := p.Versions(ctx, body.Project, registry.Filter{
-		Loader:      sel.Loader,
-		GameVersion: sel.Version,
-		ProjectType: "modpack",
-	})
-	if err != nil {
-		return nil, fmt.Errorf("mod registry versions failed: %w", err)
-	}
-	if !slices.ContainsFunc(versions, func(v registry.Version) bool {
-		return v.ID == body.Version && entryFits(entry, v)
-	}) {
-		return nil, errServerVersionMismatch
-	}
-	return entry, nil
+// Catalog and custom version switches use the same field permission on
+// browse, preview, submission and each write attempt.
+func canSelectPackVersion(r *http.Request, b access.Binding, id string) bool {
+	const action = "settings.version.edit"
+	selection := b.Server.Request(action, sa.Selector{Field: "version"}, access.Projection(action))
+	return settingDecision(r, b, selection, id).Status == access.Permitted
 }
 
-// serverVersionTarget validates a POST serverVersion that switches the server
-// away from its current version. It returns the template entry the server
-// switches to when the pack version body.Version exists for that entry's
-// loader and Minecraft version. errServerVersionMismatch means the request
-// cannot be honoured; any other error is a provider failure.
-func (h *registryHandler) serverVersionTarget(ctx context.Context, target *modTarget, prov providerCfg, body modpackInstallBody) (map[string]any, error) {
-	entry := templateEntryByID(target.template, body.ServerVersion)
-	loader, gameVersion := loaderGameVersion(entry)
-	if entry == nil || gameVersion == "" || body.Version == "" {
-		return nil, errServerVersionMismatch
-	}
-	p, ok := h.providerFor(ctx, prov)
+func packVersionSelection(r *http.Request, target *modTarget, body modpackInstallBody) (map[string]any, *string, messages.ID) {
+	const forbidden = "server.modpack.server_version_forbidden"
+	const mismatch = "server.modpack.server_version_mismatch"
+	b, ok := access.ServerFrom(r.Context())
 	if !ok {
-		return nil, errNoRegistry
+		return nil, nil, forbidden
 	}
-	versions, err := p.Versions(ctx, body.Project, registry.Filter{
-		Loader:      loader,
-		GameVersion: gameVersion,
-		ProjectType: "modpack",
-	})
-	if err != nil {
-		return nil, fmt.Errorf("mod registry versions failed: %w", err)
+	id := body.ServerVersion
+	if custom := body.CustomVersion; custom != nil {
+		if id != "" {
+			return nil, nil, "server.modpack.server_version_both_set"
+		}
+		id = gameversion.ID(gameversion.Selection{Version: custom.Version, Loader: custom.Loader})
+	} else if strings.Contains(id, "+") {
+		return nil, nil, mismatch
 	}
-	// The provider filter can let through files with no loader tag, or entries
-	// tagged with a loader the entry does not run, so the match must also check
-	// that the entry fits the version.
-	if slices.ContainsFunc(versions, func(v registry.Version) bool {
-		return v.ID == body.Version && entryFits(entry, v)
-	}) {
-		return entry, nil
+	if id == "" || id == currentServerVersionID(target) {
+		return serverVersionEntry(target.template, target.server), nil, ""
 	}
-	// The pack version may be built for another Minecraft version that runs on
-	// this entry's image (closest entry), so ask again without the game version.
-	versions, err = p.Versions(ctx, body.Project, registry.Filter{
-		Loader:      loader,
-		ProjectType: "modpack",
-	})
-	if err != nil {
-		return nil, fmt.Errorf("mod registry versions failed: %w", err)
+	// Avoid answering questions about the template catalog for someone
+	// who may only manage packs for the current version.
+	if !describeSetting(r, b, "version", "version", false).Editable {
+		return nil, nil, forbidden
 	}
-	if !slices.ContainsFunc(versions, func(v registry.Version) bool {
-		return v.ID == body.Version && entryRunsClosest(target.template, entry, v)
-	}) {
-		return nil, errServerVersionMismatch
+	entry, valid := b.Server.VersionSelection(id)
+	loader, version := loaderGameVersion(entry)
+	if !valid || loader == "" || version == "" || body.Version == "" {
+		return nil, nil, mismatch
 	}
-	return entry, nil
+	if !canSelectPackVersion(r, b, id) {
+		return nil, nil, forbidden
+	}
+	return entry, &id, ""
 }
 
 // matchServerVersions keeps the pack versions that some template version entry
@@ -397,19 +354,6 @@ func templateVersionEntries(tmpl *unstructured.Unstructured) []map[string]any {
 		}
 	}
 	return out
-}
-
-// templateEntryByID returns the template version entry with the given id, or nil.
-func templateEntryByID(tmpl *unstructured.Unstructured, id string) map[string]any {
-	if id == "" {
-		return nil
-	}
-	for _, e := range templateVersionEntries(tmpl) {
-		if entryID(e) == id {
-			return e
-		}
-	}
-	return nil
 }
 
 // entryID returns a template version entry's id, "" for nil.

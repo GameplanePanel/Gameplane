@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -52,25 +54,47 @@ func canOfferPackBackup(ctx context.Context, b access.Binding) bool {
 }
 
 func (h *registryHandler) admitPack(req *http.Request, t *modTarget, id string, backup bool, op sa.Operation) (packDestination, bool) {
+	destination, status := packApproval(req, t, id, backup, op)
+	return destination, status == http.StatusOK
+}
+
+// Only callers who can see the complete destination state should learn
+// that a backup is unavailable. All scoped denials look alike.
+func requirePackApproval(w http.ResponseWriter, req *http.Request, t *modTarget, id string, backup bool, op sa.Operation) (packDestination, bool) {
+	destination, status := packApproval(req, t, id, backup, op)
+	if status == http.StatusOK && destinationIdentityMatches(req, destination.uid) {
+		return destination, true
+	}
+	if status == http.StatusBadRequest {
+		httperr.WriteMessage(w, req, messages.New("server.modpack.backup_unavailable", nil))
+	} else {
+		http.Error(w, "modpack change forbidden", http.StatusForbidden)
+	}
+	return packDestination{}, false
+}
+
+func packApproval(req *http.Request, t *modTarget, id string, backup bool, op sa.Operation) (packDestination, int) {
 	var destination packDestination
 	b, bound := access.ServerFrom(req.Context())
-	if !bound {
-		return destination, true
-	}
-	if !canRequestPack(req.Context(), b, id, op) {
-		return destination, false
+	if !bound || !canRequestPack(req.Context(), b, id, op) {
+		return destination, http.StatusForbidden
 	}
 	if !backup {
-		return destination, true
+		return destination, http.StatusOK
 	}
 	name, uid := recoveryPointDestination(req.Context(), t.k, b)
 	if name == "" || uid == "" {
-		return destination, false
+		if detailedPackView(b) {
+			if live, ok := t.currentBinding(req.Context()); ok && detailedPackView(live) && canRequestPack(req.Context(), live, id, op) {
+				return destination, http.StatusBadRequest
+			}
+		}
+		return destination, http.StatusForbidden
 	}
 	if !canUsePackDestination(req.Context(), b, name) {
-		return destination, false
+		return destination, http.StatusForbidden
 	}
-	return packDestination{name, uid}, true
+	return packDestination{name, uid}, http.StatusOK
 }
 
 func canUsePackDestination(ctx context.Context, b access.Binding, name string) bool {
@@ -81,62 +105,58 @@ func canUsePackDestination(ctx context.Context, b access.Binding, name string) b
 // Registry calls and Kubernetes conflict retries can outlive the permissions
 // under which the pack was selected. Recheck all effects and the originally
 // admitted repository UID immediately before each attempted update.
-func (h *registryHandler) pinPack(req *http.Request, t *modTarget, id string, backup bool, op sa.Operation, expected packDestination, changeVersion string) {
+func (h *registryHandler) pinPack(req *http.Request, t *modTarget, id string, backup bool, op sa.Operation, expected packDestination, changeVersion *string) {
 	t.approve = func(ctx context.Context, live access.Binding) bool {
 		check := req.WithContext(access.WithBinding(ctx, live))
 		current, ok := h.admitPack(check, t, id, backup, op)
 		if !ok || current != expected {
 			return false
 		}
-		if changeVersion != "" {
-			const action = "settings.version.edit"
-			selection := live.Server.Request(action, sa.Selector{Field: "version"}, access.Projection(action))
-			if settingDecision(check, live, selection, changeVersion).Status != access.Permitted {
-				return false
-			}
-		}
-		return true
+		return changeVersion == nil || canSelectPackVersion(check, live, *changeVersion)
 	}
 }
 
-func (h *registryHandler) admitPackVersion(req *http.Request, prov providerCfg, body *modpackInstallBody, entry map[string]any) bool {
+func (h *registryHandler) admitPackVersion(req *http.Request, prov providerCfg, body *modpackInstallBody, entry map[string]any) error {
 	b, bound := access.ServerFrom(req.Context())
 	if !bound {
-		return true
+		return errNoRegistry
 	}
 	p, ok := h.providerFor(req.Context(), prov)
 	if !ok {
-		return false
+		return errNoRegistry
 	}
 	loader, gv := loaderGameVersion(entry)
 	versions, err := p.Versions(req.Context(), body.Project, registry.Filter{Loader: loader, GameVersion: gv, ProjectType: "modpack"})
 	if err != nil {
-		return false
+		return err
 	}
 	if body.Version == "" && len(versions) > 0 {
 		body.Version = versions[0].ID
 	}
 	if !validProjectID(body.Version) || !modpackVersionRe.MatchString(body.Version) {
-		return false
+		return errServerVersionMismatch
 	}
 	v, unique := catalogVersion(versions, body.Version)
-	if unique {
-		// Some registry filters accept missing and unrelated loader tags.
-		// Verify each dimension the selected template actually declares.
-		if (loader == "" || loaderRuns(loader, v)) && (gv == "" || slices.Contains(v.GameVersions, gv)) {
-			return true
-		}
-	} else if slices.ContainsFunc(versions, func(v registry.Version) bool { return v.ID == body.Version }) {
-		return false // Ambiguous IDs cannot become unique in a second response.
+	if unique && matchesRuntime(v, loader, gv) {
+		return nil
 	}
-	if gv == "" || loader == "" {
-		return false
+	if !unique && slices.ContainsFunc(versions, func(v registry.Version) bool { return v.ID == body.Version }) {
+		return errServerVersionMismatch // Ambiguous IDs cannot become unique in a second response.
+	}
+	if gv == "" || loader == "" || isCustomEntry(entry) {
+		return errServerVersionMismatch
 	}
 	// Spec 035 allows a version unavailable for the exact game release on
 	// a compatible runtime. The candidate must still have the same loader.
 	versions, err = p.Versions(req.Context(), body.Project, registry.Filter{Loader: loader, ProjectType: "modpack"})
+	if err != nil {
+		return err
+	}
 	v, unique = catalogVersion(versions, body.Version)
-	return err == nil && unique && entryRunsClosest(b.Server.ContentTemplate(), entry, v)
+	if !unique || !entryRunsClosest(b.Server.ContentTemplate(), entry, v) {
+		return errServerVersionMismatch
+	}
+	return nil
 }
 
 func changedModIDs(before, after []ModID) ([]string, bool) {

@@ -55,14 +55,19 @@ func contentPackDiff(r *http.Request, b access.Binding, before, after, desired *
 			if !ok || prov.modpacks == nil || prov.modpacks.refEnv == "" {
 				return false
 			}
-			version := strAt(desired, "spec", "version")
-			entry := activeVersionEntry(target.template, version)
-			if h.blockedReasonFor(r.Context(), target, prov, entry) != "" || !h.admitPackVersion(r, prov, &body, entry) {
+			version, valid := access.SelectedVersion(desired)
+			if !valid {
 				return false
 			}
-			changeVersion := ""
-			if version != "" && version != currentServerVersionID(target) {
-				changeVersion = version
+			entry := serverVersionEntry(target.template, desired)
+			run := *target
+			run.server = desired
+			if h.blockedReasonFor(r.Context(), &run, prov, entry) != "" || h.admitPackVersion(r, prov, &body, entry) != nil {
+				return false
+			}
+			var changeVersion *string
+			if current, _ := access.SelectedVersion(target.server); current != version {
+				changeVersion = &version
 			}
 			h.pinPack(r, target, action, body.BackupFirst, op, destination, changeVersion)
 			if !target.approved(r.Context()) {
@@ -87,7 +92,7 @@ func contentPackDiff(r *http.Request, b access.Binding, before, after, desired *
 			if !ok {
 				return false
 			}
-			h.pinPack(r, target, "content.packRemove", false, op, destination, "")
+			h.pinPack(r, target, "content.packRemove", false, op, destination, nil)
 			if !target.approved(r.Context()) {
 				return false
 			}

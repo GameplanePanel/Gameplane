@@ -52,6 +52,10 @@ type agentGatewayResolver struct {
 // and its credential Secret are read for every new operation: deletion or
 // rotation must never leave a cached credential/route silently usable.
 func (r *agentGatewayResolver) resolve(ctx context.Context, cluster string, target agentTarget) (*kube.Client, *gatewayAgentTransport, error) {
+	return r.resolveRegistered(ctx, cluster, target, "")
+}
+
+func (r *agentGatewayResolver) resolveRegistered(ctx context.Context, cluster string, target agentTarget, expectedRegistration string) (*kube.Client, *gatewayAgentTransport, error) {
 	k, ok := r.registry.Get(cluster)
 	if !ok || k == nil {
 		return nil, nil, scope.ErrForbiddenCluster
@@ -64,7 +68,7 @@ func (r *agentGatewayResolver) resolve(ctx context.Context, cluster string, targ
 	if err != nil {
 		return nil, nil, fmt.Errorf("get gateway registration: %w", err)
 	}
-	if registration.GetDeletionTimestamp() != nil {
+	if registration.GetDeletionTimestamp() != nil || expectedRegistration != "" && expectedRegistration != string(registration.GetUID()) {
 		return nil, nil, scope.ErrForbiddenCluster
 	}
 	if b, ok := access.ServerFrom(ctx); ok {

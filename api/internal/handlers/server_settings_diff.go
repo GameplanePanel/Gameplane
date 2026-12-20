@@ -34,11 +34,14 @@ func checkServerFieldDiff(r *http.Request, b access.Binding, desired, live *unst
 	}
 	unstructured.RemoveNestedField(before.Object, ref...)
 	unstructured.RemoveNestedField(after.Object, ref...)
+	if !checkVersionDiff(r, b, before, after, desired) {
+		return false
+	}
 	if !contentPackDiff(r, b, before, after, desired, content) || !contentIDsDiff(r, b, before, after, desired) || !gameFieldDiff(r, b, before, after, desired) {
 		return false
 	}
 	resourceChange := false
-	for _, section := range []string{"general", "version", "resources", "networking", "lifecycle", "placement", "security"} {
+	for _, section := range []string{"general", "resources", "networking", "lifecycle", "placement", "security"} {
 		id := "settings." + section + ".edit"
 		for _, field := range sa.StaticFields(id) {
 			path := fieldPath(section, field)

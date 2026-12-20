@@ -16,14 +16,20 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
+	"github.com/GameplanePanel/gameplane/api/internal/ws"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // modpackAdoptedAnnotation mirrors v1alpha1.ModpackAdoptedAnnotation.
 const modpackAdoptedAnnotation = "gameplane.local/modpack-adopted"
 
-// adoptFileCap bounds the manifest read.
-const adoptFileCap = 64 << 10
+// AdoptionManifestReader is intentionally separate from request file reads.
+// Only the startup worker supplies a verified, pinned source.
+type AdoptionManifestReader interface {
+	ReadAdoptionManifest(ctx context.Context, source ws.AdoptionSource, name, uid, path string) ([]byte, error)
+}
+
+const adoptFileCap = ws.AdoptionManifestLimit - 1
 
 type adoptPlan struct {
 	provider    string
@@ -71,11 +77,11 @@ func legacyModpackPlan(gs, tmpl *unstructured.Unstructured) (adoptPlan, bool) {
 // readAdoptedVersion reads the installed pack version the image recorded.
 // "" when the server has no pod, the file is unreadable, not JSON, lacks the
 // field or holds a value that is not a valid pin.
-func readAdoptedVersion(ctx context.Context, files AgentFileReader, cluster string, gs *unstructured.Unstructured, f *adoptFileCfg) string {
-	if files == nil || f == nil || gs == nil || gs.GetUID() == "" || !serverHasPod(gs) {
+func readAdoptedVersion(ctx context.Context, files AdoptionManifestReader, source ws.AdoptionSource, gs *unstructured.Unstructured, f *adoptFileCfg) string {
+	if files == nil || f == nil || gs == nil || gs.GetUID() == "" || gs.GetNamespace() != source.Workload.Namespace || !serverHasPod(gs) {
 		return ""
 	}
-	data, err := files.ReadFileForUID(ctx, cluster, gs.GetName(), gs.GetNamespace(), string(gs.GetUID()), f.path, adoptFileCap+1)
+	data, err := files.ReadAdoptionManifest(ctx, source, gs.GetName(), string(gs.GetUID()), f.path)
 	if err != nil || len(data) > adoptFileCap || !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(data))) {
 		return ""
 	}
@@ -94,13 +100,17 @@ func readAdoptedVersion(ctx context.Context, files AgentFileReader, cluster stri
 // server as stored afterwards (the input unchanged and adopted=false when it
 // is not a candidate or someone else adopted it first). The write re-reads the
 // server and retries on conflict, so concurrent API replicas are safe.
-func adoptLegacyModpack(ctx context.Context, k *kube.Client, cluster string, files AgentFileReader,
+func adoptLegacyModpack(ctx context.Context, source ws.AdoptionSource, files AdoptionManifestReader,
 	gs, tmpl *unstructured.Unstructured) (*unstructured.Unstructured, bool, error) {
 	plan, ok := legacyModpackPlan(gs, tmpl)
 	if !ok {
 		return gs, false, nil
 	}
-	version := readAdoptedVersion(ctx, files, cluster, gs, plan.versionFile)
+	if gs.GetNamespace() != source.Workload.Namespace || !source.Current(ctx) {
+		return gs, false, scope.ErrForbiddenCluster
+	}
+	k := source.Pin.Client()
+	version := readAdoptedVersion(ctx, files, source, gs, plan.versionFile)
 	res := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace())
 	out, adopted := gs, false
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -136,6 +146,9 @@ func adoptLegacyModpack(ctx context.Context, k *kube.Client, cluster string, fil
 		}
 		ann[modpackAdoptedAnnotation] = "true"
 		cur.SetAnnotations(ann)
+		if !source.Current(ctx) {
+			return scope.ErrForbiddenCluster
+		}
 		updated, err := res.Update(ctx, cur, metav1.UpdateOptions{})
 		if err != nil {
 			return err
@@ -149,66 +162,66 @@ func adoptLegacyModpack(ctx context.Context, k *kube.Client, cluster string, fil
 	return out, adopted, nil
 }
 
-// adoptLegacy is the lazy retry on GET /servers/{name}/modpack: adopt the
-// target server if it is still unmigrated. Errors are logged; the unmodified
-// server is returned so the GET still answers.
-func (h *registryHandler) adoptLegacy(ctx context.Context, target *modTarget) *unstructured.Unstructured {
-	updated, _, err := adoptLegacyModpack(ctx, target.k, target.cluster, h.files, target.server, target.template)
-	if err != nil {
-		slog.Warn("legacy modpack adoption failed", "server", target.server.GetName(), "err", err)
-		return target.server
-	}
-	return updated
-}
-
-// RunModpackAdoptSweep adopts every legacy server in every registered cluster
-// once. Call it from the leader-only worker at API startup; it is idempotent
-// (adopted servers are no longer candidates) and returns when done or ctx ends.
-func RunModpackAdoptSweep(ctx context.Context, clients *kube.Registry, files AgentFileReader, logger *slog.Logger) {
+// RunModpackAdoptSweep migrates legacy servers once at startup on the leader.
+// A GET never performs this migration. Repeated sweeps skip managed servers.
+func RunModpackAdoptSweep(ctx context.Context, clients *kube.Registry, files AdoptionManifestReader, logger *slog.Logger) {
 	for _, cluster := range clients.IDs() {
-		k, ok := clients.Get(cluster)
-		if !ok || k == nil || k.Dynamic == nil {
+		pin := clients.PinWorkloadClient(cluster)
+		k := pin.Client()
+		if k == nil || k.Dynamic == nil {
 			continue
 		}
-		sweepModpackAdoption(ctx, k, cluster, files, logger)
-	}
-}
-
-func sweepModpackAdoption(ctx context.Context, k *kube.Client, cluster string, files AgentFileReader, logger *slog.Logger) {
-	adopted, failed := 0, 0
-	for _, ns := range scope.AllowedNamespaces {
-		list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			logger.Warn("modpack adoption sweep: list servers", "cluster", cluster, "namespace", ns, "err", err)
-			continue
-		}
-		for i := range list.Items {
-			if ctx.Err() != nil {
-				return
-			}
-			gs := &list.Items[i]
-			name, _, _ := unstructured.NestedString(gs.Object, "spec", "templateRef", "name")
-			if name == "" {
-				continue
-			}
-			if _, present, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "env"); !present {
-				continue
-			}
-			tmpl, err := k.EffectiveGameTemplate(ctx, gs)
+		for _, ns := range scope.AllowedNamespaces {
+			id, err := clients.ResolveWorkloadScope(ctx, cluster, ns)
 			if err != nil {
 				if !apierrors.IsNotFound(err) {
-					logger.Warn("modpack adoption sweep: get template", "cluster", cluster, "template", name, "err", err)
+					logger.Warn("modpack adoption sweep: verify scope", "cluster", cluster, "namespace", ns, "err", err)
 				}
 				continue
 			}
-			_, did, err := adoptLegacyModpack(ctx, k, cluster, files, gs, tmpl)
-			switch {
-			case err != nil:
-				failed++
-				logger.Warn("modpack adoption sweep", "cluster", cluster, "server", gs.GetName(), "err", err)
-			case did:
-				adopted++
+			source := ws.AdoptionSource{Registry: clients, Pin: pin, Workload: id}
+			if source.Current(ctx) {
+				sweepModpackAdoption(ctx, source, files, logger)
 			}
+		}
+	}
+}
+
+func sweepModpackAdoption(ctx context.Context, source ws.AdoptionSource, files AdoptionManifestReader, logger *slog.Logger) {
+	k := source.Pin.Client()
+	cluster, ns := source.Workload.Cluster, source.Workload.Namespace
+	adopted, failed := 0, 0
+	list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		logger.Warn("modpack adoption sweep: list servers", "cluster", cluster, "namespace", ns, "err", err)
+		return
+	}
+	for i := range list.Items {
+		if ctx.Err() != nil {
+			return
+		}
+		gs := &list.Items[i]
+		name, _, _ := unstructured.NestedString(gs.Object, "spec", "templateRef", "name")
+		if name == "" {
+			continue
+		}
+		if _, present, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "env"); !present {
+			continue
+		}
+		tmpl, err := k.EffectiveGameTemplate(ctx, gs)
+		if err != nil {
+			if !apierrors.IsNotFound(err) {
+				logger.Warn("modpack adoption sweep: get template", "cluster", cluster, "template", name, "err", err)
+			}
+			continue
+		}
+		_, did, err := adoptLegacyModpack(ctx, source, files, gs, tmpl)
+		switch {
+		case err != nil:
+			failed++
+			logger.Warn("modpack adoption sweep", "cluster", cluster, "server", gs.GetName(), "err", err)
+		case did:
+			adopted++
 		}
 	}
 	if adopted > 0 || failed > 0 {

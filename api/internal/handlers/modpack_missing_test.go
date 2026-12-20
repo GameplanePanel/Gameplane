@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -22,13 +21,6 @@ type fakeAgentFiles struct {
 	files map[string]string
 	err   error
 	calls []string
-}
-
-func (f *fakeAgentFiles) ReadFileForUID(ctx context.Context, cl, server, ns, uid, path string, limit int64) ([]byte, error) {
-	if uid == "" {
-		return nil, ws.ErrAgentFileNotFound
-	}
-	return f.ReadFileForCluster(ctx, cl, server, ns, path, limit)
 }
 
 func (f *fakeAgentFiles) ReadFileForCluster(_ context.Context, _, _, _, path string, limit int64) ([]byte, error) {
@@ -86,13 +78,10 @@ func modpackTestTemplate(name string) *unstructured.Unstructured {
 	return tmpl
 }
 
-// mountModpackRouter mounts the registry routes over a one-cluster registry
-// (no RBAC middleware).
-func mountModpackRouter(k *kube.Client, opts RegistryOptions) http.Handler {
-	clients := kube.NewRegistry(scope.DefaultCluster)
-	clients.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
-	MountRegistryWithOptions(r, clients, fakeSet{p: &fakeProvider{}}, opts)
+func mountModpackRouter(t *testing.T, k *kube.Client, opts RegistryOptions) http.Handler {
+	t.Helper()
+	r, rt := localContentRouter(t, k)
+	MountRegistryWithOptions(r, rt.Registry, fakeSet{p: &fakeProvider{}}, opts)
 	return r
 }
 
@@ -223,7 +212,7 @@ func TestGetModpack_MissingFiles(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			k := fakeKubeClient(modpackTestTemplate("minecraft"), modpackServerObj("alpha", "minecraft", "1.21.1-neoforge", tc.phase, cf))
-			rr := modpackReq(t, mountModpackRouter(k, RegistryOptions{Files: tc.files}), http.MethodGet, "/servers/alpha/modpack", nil)
+			rr := modpackReq(t, mountModpackRouter(t, k, RegistryOptions{Files: tc.files}), http.MethodGet, "/servers/alpha/modpack", nil)
 			if rr.Code != http.StatusOK {
 				t.Fatalf("status %d: %s", rr.Code, rr.Body)
 			}
@@ -243,7 +232,7 @@ func TestGetModpack_ModrinthHasNoMissingFiles(t *testing.T) {
 	files := &fakeAgentFiles{files: map[string]string{"MODS_NEED_DOWNLOAD.txt": modsNeedDownloadSample()}}
 	mr := map[string]any{"provider": "modrinth", "project": "cobblemon", "version": "v1"}
 	k := fakeKubeClient(modpackTestTemplate("minecraft"), modpackServerObj("alpha", "minecraft", "1.21.1-neoforge", "Running", mr))
-	rr := modpackReq(t, mountModpackRouter(k, RegistryOptions{Files: files}), http.MethodGet, "/servers/alpha/modpack", nil)
+	rr := modpackReq(t, mountModpackRouter(t, k, RegistryOptions{Files: files}), http.MethodGet, "/servers/alpha/modpack", nil)
 	v := decodeModpackView(t, rr)
 	if len(v.MissingFiles) != 0 || v.MissingFilesUnknown || v.DownloadsPath != "" || len(files.calls) != 0 {
 		t.Errorf("modrinth pack must not read the list: %+v calls=%v", v, files.calls)
@@ -268,7 +257,7 @@ func TestImageTag(t *testing.T) {
 func TestProviders_ModsBrowseAndBlockedReason(t *testing.T) {
 	// java21 image: nothing blocked; ftb is modpacks-only.
 	k := fakeKubeClient(modpackTestTemplate("minecraft"), modpackServerObj("alpha", "minecraft", "1.21.1-neoforge", "", nil))
-	rr := modpackReq(t, mountModpackRouter(k, RegistryOptions{}), http.MethodGet, "/servers/alpha/mods/registry/providers", nil)
+	rr := modpackReq(t, mountModpackRouter(t, k, RegistryOptions{}), http.MethodGet, "/servers/alpha/mods/registry/providers", nil)
 	var got []providerInfo
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil || len(got) != 3 {
 		t.Fatalf("decode %q: %v", rr.Body, err)
@@ -283,7 +272,7 @@ func TestProviders_ModsBrowseAndBlockedReason(t *testing.T) {
 	}
 	// java8-multiarch image, sharing off (no home client): curseforge blocked only.
 	k = fakeKubeClient(modpackTestTemplate("minecraft"), modpackServerObj("alpha", "minecraft", "1.12.2-forge", "", nil))
-	rr = modpackReq(t, mountModpackRouter(k, RegistryOptions{}), http.MethodGet, "/servers/alpha/mods/registry/providers", nil)
+	rr = modpackReq(t, mountModpackRouter(t, k, RegistryOptions{}), http.MethodGet, "/servers/alpha/mods/registry/providers", nil)
 	got = nil
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)

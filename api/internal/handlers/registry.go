@@ -14,12 +14,10 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
-	"github.com/GameplanePanel/gameplane/gameversion"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
@@ -64,7 +62,8 @@ func MountRegistryWithRegistry(r chi.Router, clients *kube.Registry, reg registr
 
 // RegistryOptions carries the optional collaborators of the modpack routes.
 // The zero value is valid: no explicit audit rows, key sharing always reads as
-// off, and missing-file / legacy-adoption reads report "unknown".
+// off, and missing-file reads report "unknown". Legacy adoption belongs to
+// the elected background worker and never runs from a GET.
 type RegistryOptions struct {
 	// Audit records one explicit row per modpack install/change/remove.
 	Audit *audit.Auditor
@@ -215,6 +214,8 @@ func (h *registryHandler) versions(w http.ResponseWriter, req *http.Request) {
 		// blocks is never offered; its verdict is computed once per entry.
 		prov, _ := pickProvider(target.template, req.URL.Query().Get("provider"))
 		ctx := req.Context()
+		b, bound := access.ServerFrom(ctx)
+		current := currentServerVersionID(target)
 		unblocked := map[string]bool{}
 		allowed := func(entry map[string]any) bool {
 			id := entryID(entry)
@@ -223,7 +224,7 @@ func (h *registryHandler) versions(w http.ResponseWriter, req *http.Request) {
 			}
 			ok, seen := unblocked[id]
 			if !seen {
-				ok = h.blockedReasonFor(ctx, target, prov, entry) == ""
+				ok = bound && (id == current || canSelectPackVersion(req, b, id)) && h.blockedReasonFor(ctx, target, prov, entry) == ""
 				unblocked[id] = ok
 			}
 			return ok
@@ -309,87 +310,33 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 		httperr.WriteMessage(w, req, messages.New("server.modpack.version_required", nil))
 		return
 	}
-	b, scoped := access.ServerFrom(req.Context())
 	id := "content.packInstall"
 	if currentModpack(target.server) != nil {
 		id = "content.packReplace"
 	}
 	op := sa.Operation{Transport: "HTTP", Name: "POST /servers/{name}/modpack"}
-	destination, admitted := h.admitPack(req, target, id, body.BackupFirst, op)
-	if !admitted || !destinationIdentityMatches(req, destination.uid) {
-		http.Error(w, "modpack change forbidden", http.StatusForbidden)
+	destination, admitted := requirePackApproval(w, req, target, id, body.BackupFirst, op)
+	if !admitted {
 		return
 	}
-	if !scoped && body.BackupFirst && h.backupDestinationName(req, target) == "" {
-		httperr.WriteMessage(w, req, messages.New("server.modpack.backup_unavailable", nil))
+	runEntry, changeVersion, reason := packVersionSelection(req, target, body)
+	if reason != "" {
+		httperr.WriteMessage(w, req, messages.New(reason, nil))
 		return
-	}
-	// The server runs the entry it has now, unless serverVersion switches it
-	// (FR-014, OD-13 B); the key check and the audit row follow that entry.
-	currentID := currentServerVersionID(target)
-	runEntry := serverVersionEntry(target.template, target.server)
-	var serverSwitch string
-	var customSwitch *registry.CustomVersion
-	if body.ServerVersion != "" && body.CustomVersion != nil {
-		httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_both_set", nil))
-		return
-	}
-	if body.CustomVersion != nil && gameversion.ID(gameversion.Selection{Version: body.CustomVersion.Version, Loader: body.CustomVersion.Loader}) != currentID {
-		// A custom version switch (spec 050) needs servers:write like a
-		// catalog switch (OD-14 A).
-		if !auth.UserFromContext(req.Context()).Can("servers:write", true, target.cluster, target.namespace) {
-			httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_forbidden", nil))
-			return
-		}
-		entry, err := h.customVersionTarget(req.Context(), target, prov, body)
-		if errors.Is(err, errServerVersionMismatch) {
-			httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_mismatch", nil))
-			return
-		}
-		if errors.Is(err, errNoRegistry) {
-			h.writeResolveErr(w, req, err)
-			return
-		}
-		if err != nil {
-			httperr.WriteCode(w, req, http.StatusBadGateway, err)
-			return
-		}
-		runEntry = entry
-		customSwitch = body.CustomVersion
-		serverSwitch = currentID + "->" + entryID(entry)
-	}
-	if body.ServerVersion != "" && body.ServerVersion != currentID {
-		permitted := auth.UserFromContext(req.Context()).Can("servers:write", true, target.cluster, target.namespace)
-		if scoped {
-			rq := b.Server.Request("settings.version.edit", sa.Selector{Field: "version"}, access.Projection("settings.version.edit"))
-			permitted = settingDecision(req, b, rq, body.ServerVersion).Status == access.Permitted
-		}
-		if !permitted {
-			httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_forbidden", nil))
-			return
-		}
-		entry, err := h.serverVersionTarget(req.Context(), target, prov, body)
-		if errors.Is(err, errServerVersionMismatch) {
-			httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_mismatch", nil))
-			return
-		}
-		if errors.Is(err, errNoRegistry) {
-			h.writeResolveErr(w, req, err)
-			return
-		}
-		if err != nil {
-			httperr.WriteCode(w, req, http.StatusBadGateway, errors.New("modpack version unavailable"))
-			return
-		}
-		runEntry = entry
-		serverSwitch = currentID + "->" + body.ServerVersion
 	}
 	if h.blockedReasonFor(req.Context(), target, prov, runEntry) != "" {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.key_required", nil))
 		return
 	}
-	if !h.admitPackVersion(req, prov, &body, runEntry) {
-		http.Error(w, "modpack version unavailable", http.StatusBadRequest)
+	if err := h.admitPackVersion(req, prov, &body, runEntry); err != nil {
+		switch {
+		case errors.Is(err, errServerVersionMismatch):
+			httperr.WriteMessage(w, req, messages.New("server.modpack.server_version_mismatch", nil))
+		case errors.Is(err, errNoRegistry):
+			h.writeResolveErr(w, req, err)
+		default:
+			httperr.WriteCode(w, req, http.StatusBadGateway, errors.New("modpack version unavailable"))
+		}
 		return
 	}
 	if modpackChangeInProgress(target.server) {
@@ -410,30 +357,17 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 		return
 	}
 	spec["requestId"] = requestID
-	changeVersion := ""
-	if serverSwitch != "" {
-		changeVersion = body.ServerVersion
+	var serverSwitch string
+	if changeVersion != nil {
+		serverSwitch = currentServerVersionID(target) + "->" + *changeVersion
 	}
 	h.pinPack(req, target, id, body.BackupFirst, op, destination, changeVersion)
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
-		if scoped {
-			destination.stamp(current)
-		}
+		destination.stamp(current)
 		// SetNestedMap only fails on a non-map parent; spec is always a map here.
 		_ = unstructured.SetNestedMap(current.Object, spec, "spec", "modpack")
-		switch {
-		case customSwitch != nil:
-			// The server switches to the custom version in the same write as
-			// the pack; spec.version and spec.customVersion never coexist.
-			_ = unstructured.SetNestedMap(current.Object, map[string]any{
-				"version": customSwitch.Version,
-				"loader":  customSwitch.Loader,
-			}, "spec", "customVersion")
-			unstructured.RemoveNestedField(current.Object, "spec", "version")
-		case serverSwitch != "":
-			// The server switches to the matching version in the same write as the pack.
-			_ = unstructured.SetNestedField(current.Object, body.ServerVersion, "spec", "version")
-			unstructured.RemoveNestedField(current.Object, "spec", "customVersion")
+		if changeVersion != nil {
+			_ = setServerVersion(current, *changeVersion)
 		}
 		// A removal whose backup failed leaves its request behind, and an
 		// adopted legacy pin would hold back the new pack; installing a pack

@@ -448,7 +448,17 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 		return []access.Request{{Action: "content.upload", Operation: op}}, "dispatch"
 	case method == "DELETE" && tail == "/mods":
 		return []access.Request{{Action: "content.remove", Operation: op}}, "dispatch"
-	case method == "POST" && (tail == "/mods/install" || tail == "/modpack") || method == "DELETE" && tail == "/modpack" || method == "PUT" && tail == "/mods/ids":
+	// Validate read duties before resolving provider availability, returning
+	// an ID list revision or otherwise inspecting the requested mutation.
+	// The handlers authorize the exact diff and its effects after decoding.
+	case method == "POST" && tail == "/modpack":
+		return []access.Request{
+			{Action: "content.view", Operation: access.Projection("content.view")},
+			{Action: "content.browse", Operation: access.Projection("content.browse")},
+		}, "typed"
+	case method == "DELETE" && tail == "/modpack" || method == "PUT" && tail == "/mods/ids":
+		return []access.Request{{Action: "content.view", Operation: access.Projection("content.view")}}, "typed"
+	case method == "POST" && tail == "/mods/install":
 		return nil, "typed"
 	case method == "GET" && tail == "/activity":
 		return []access.Request{{Action: "activity.view", Operation: op}}, "dispatch"

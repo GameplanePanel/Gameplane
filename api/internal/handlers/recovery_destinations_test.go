@@ -59,7 +59,7 @@ func TestRecoveryDestinationRequiresCompleteLiveSecret(t *testing.T) {
 		}
 		target := &modTarget{k: k, server: b.Server.Object, namespace: ns}
 		req := httptest.NewRequestWithContext(access.WithBinding(ctx, b), http.MethodPost, "/", nil)
-		if name := (&registryHandler{}).backupDestinationName(req, target); name != expected {
+		if name := (&registryHandler{}).modpackViewFor(req, target, b.Server.Object, false).BackupDestination; name != expected {
 			t.Fatalf("pack recipient %q, want %q", name, expected)
 		}
 		if _, ok := approvedRepository(ctx, k, b, job); ok != (expected == "approved") {
@@ -143,7 +143,7 @@ func TestRecoveryDestinationsDoNotApproveIncompleteLists(t *testing.T) {
 				t.Fatal("selected recovery point on incomplete list")
 			}
 			req := httptest.NewRequestWithContext(access.WithBinding(ctx, b), http.MethodPost, "/", nil)
-			if name := (&registryHandler{}).backupDestinationName(req, &modTarget{k: k, namespace: gs.GetNamespace(), server: b.Server.Object}); name != "" {
+			if name := (&registryHandler{}).modpackViewFor(req, &modTarget{k: k, namespace: gs.GetNamespace(), server: b.Server.Object}, b.Server.Object, false).BackupDestination; name != "" {
 				t.Fatal("selected modpack destination on incomplete list")
 			}
 			job := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"repoRef": map[string]any{"name": "approved"}}}}

@@ -161,21 +161,9 @@ func (h settingsAccess) previewContent(r *http.Request, b access.Binding, rq acc
 			if h.providers == nil || !found || prov.modpacks == nil || prov.modpacks.refEnv == "" {
 				return decide(false, restart), true
 			}
-			current := currentServerVersionID(target)
-			entry := activeVersionEntry(target.template, current)
-			if body.ServerVersion != "" && body.ServerVersion != current {
-				action := "settings.version.edit"
-				vrq := b.Server.Request(action, sa.Selector{Field: "version"}, access.Projection(action))
-				if settingDecision(r, b, vrq, body.ServerVersion).Status != access.Permitted {
-					return decide(false, restart), true
-				}
-				var err error
-				entry, err = rh.serverVersionTarget(ctx, target, prov, body)
-				if err != nil {
-					return decide(false, restart), true
-				}
-			}
-			ok = rh.blockedReasonFor(ctx, target, prov, entry) == "" && rh.admitPackVersion(r, prov, &body, entry)
+			entry, _, reason := packVersionSelection(r, target, body)
+			ok = reason == "" && rh.blockedReasonFor(ctx, target, prov, entry) == "" &&
+				rh.admitPackVersion(r, prov, &body, entry) == nil
 		}
 		return decide(ok, restart), true
 	}

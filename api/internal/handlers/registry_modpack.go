@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -117,33 +116,32 @@ type modpackView struct {
 	BackupDestinationUID string `json:"backupDestinationUid,omitempty"`
 }
 
-// getModpack serves GET /servers/{name}/modpack. A legacy server (pack env in
-// spec.env, no spec.modpack) is adopted first (modpack_adopt.go, research R6).
+// Legacy adoption belongs to the leader sweep. Even an authenticated GET
+// must leave the observed server and its revision unchanged.
 func (h *registryHandler) getModpack(w http.ResponseWriter, req *http.Request) {
 	target, ok := loadModTarget(w, req, h.clients, h.k)
 	if !ok {
 		return
 	}
-	gs := target.server
-	if _, scoped := access.ServerFrom(req.Context()); !scoped {
-		gs = h.adoptLegacy(req.Context(), target)
+	initial, ok := access.ServerFrom(req.Context())
+	if !ok {
+		accountDenied(w, req)
+		return
 	}
-	view := h.modpackViewFor(req, target, gs, true)
-	if initial, bound := access.ServerFrom(req.Context()); bound {
-		if view.BackupDestination != "" {
-			name, uid := recoveryPointDestination(req.Context(), target.k, initial)
-			if view.BackupDestination != name || view.BackupDestinationUID != "" && view.BackupDestinationUID != uid {
-				http.Error(w, "backup destination changed", http.StatusForbidden)
-				return
-			}
-		}
-		live, ok := target.currentBinding(req.Context())
-		if !ok || detailedPackView(initial) && !detailedPackView(live) ||
-			view.BackupDestinationUID != "" && (!canUsePackDestination(req.Context(), live, view.BackupDestination) ||
-				!detailedPackView(initial) && !canOfferPackBackup(req.Context(), live)) {
-			http.Error(w, "content access changed", http.StatusForbidden)
+	view := h.modpackViewFor(req, target, target.server, true)
+	if view.BackupDestination != "" {
+		name, uid := recoveryPointDestination(req.Context(), target.k, initial)
+		if view.BackupDestination != name || view.BackupDestinationUID != "" && view.BackupDestinationUID != uid {
+			http.Error(w, "backup destination changed", http.StatusForbidden)
 			return
 		}
+	}
+	live, ok := target.currentBinding(req.Context())
+	if !ok || detailedPackView(initial) && !detailedPackView(live) ||
+		view.BackupDestinationUID != "" && (!canUsePackDestination(req.Context(), live, view.BackupDestination) ||
+			!detailedPackView(initial) && !canOfferPackBackup(req.Context(), live)) {
+		http.Error(w, "content access changed", http.StatusForbidden)
+		return
 	}
 	writeJSON(w, view)
 }
@@ -160,25 +158,25 @@ func (h *registryHandler) modpackViewFor(req *http.Request, target *modTarget, g
 	st, _, _ := unstructured.NestedMap(gs.Object, "status", "modpack")
 	view.Active = currentModpack(gs)
 	view.Phase = modpackPhase(gs)
-	if b, scoped := access.ServerFrom(req.Context()); scoped {
-		detailed := detailedPackView(b)
-		if !detailed && (!withMissing || !canOfferPackBackup(req.Context(), b)) {
-			return view
-		}
-		name, uid := recoveryPointDestination(req.Context(), target.k, b)
-		if uid != "" && canUsePackDestination(req.Context(), b, name) {
-			view.BackupDestinationUID = uid
-		}
-		if !detailed {
-			if view.BackupDestinationUID != "" {
-				view.BackupDestination, view.BackupAvailable = name, true
-			}
-			return view
-		}
-		view.BackupDestination = name
-	} else {
-		view.BackupDestination = h.backupDestinationName(req, target)
+	b, scoped := access.ServerFrom(req.Context())
+	if !scoped {
+		return view
 	}
+	detailed := detailedPackView(b)
+	if !detailed && (!withMissing || !canOfferPackBackup(req.Context(), b)) {
+		return view
+	}
+	name, uid := recoveryPointDestination(req.Context(), target.k, b)
+	if uid != "" && canUsePackDestination(req.Context(), b, name) {
+		view.BackupDestinationUID = uid
+	}
+	if !detailed {
+		if view.BackupDestinationUID != "" {
+			view.BackupDestination, view.BackupAvailable = name, true
+		}
+		return view
+	}
+	view.BackupDestination = name
 	view.Message, _, _ = unstructured.NestedString(st, "message")
 	view.BackupName, _, _ = unstructured.NestedString(st, "backupName")
 	view.KeyShared, _, _ = unstructured.NestedBool(st, "keyShared")
@@ -280,30 +278,6 @@ func samePack(spec, applied map[string]any, hasApplied bool) bool {
 	return true
 }
 
-// Scoped changes use the same explicit policy or complete default as recovery
-// points. Only legacy mounts mirror the historical first-labelled-name lookup.
-func (h *registryHandler) backupDestinationName(req *http.Request, target *modTarget) string {
-	if b, ok := access.ServerFrom(req.Context()); ok {
-		name, _ := recoveryPointDestination(req.Context(), target.k, b)
-		return name
-	}
-	if target.k == nil || target.k.Typed == nil {
-		return ""
-	}
-	list, err := target.k.Typed.CoreV1().Secrets(target.namespace).List(req.Context(), metav1.ListOptions{
-		LabelSelector: destinationLabel + "=true",
-	})
-	if err != nil || len(list.Items) == 0 {
-		return ""
-	}
-	names := make([]string, 0, len(list.Items))
-	for _, s := range list.Items {
-		names = append(names, s.Name)
-	}
-	slices.Sort(names)
-	return names[0]
-}
-
 // modpacksBlockedReason is providerInfo.modpacksBlockedReason: non-empty when
 // the provider declares needsKeyImageTags, the server's selected version image
 // carries one of those tags, and the administrator has not enabled key
@@ -384,11 +358,9 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		}
 		backupFirst = v
 	}
-	_, scoped := access.ServerFrom(req.Context())
 	op := sa.Operation{Transport: "HTTP", Name: "DELETE /servers/{name}/modpack"}
-	destination, admitted := h.admitPack(req, target, "content.packRemove", backupFirst, op)
-	if !admitted || !destinationIdentityMatches(req, destination.uid) {
-		http.Error(w, "modpack removal forbidden", http.StatusForbidden)
+	destination, admitted := requirePackApproval(w, req, target, "content.packRemove", backupFirst, op)
+	if !admitted {
 		return
 	}
 	gs := target.server
@@ -396,10 +368,6 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 	applied, hasApplied, _ := unstructured.NestedMap(gs.Object, "status", "modpack", "applied")
 	if !hasSpec && !hasApplied {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.not_found", nil))
-		return
-	}
-	if !scoped && backupFirst && h.backupDestinationName(req, target) == "" {
-		httperr.WriteMessage(w, req, messages.New("server.modpack.backup_unavailable", nil))
 		return
 	}
 	// A failed removal is retried by calling DELETE again; every other
@@ -423,11 +391,9 @@ func (h *registryHandler) removeModpack(w http.ResponseWriter, req *http.Request
 		httperr.Write(w, req, fmt.Errorf("encode modpack removal request: %w", err))
 		return
 	}
-	h.pinPack(req, target, "content.packRemove", backupFirst, op, destination, "")
+	h.pinPack(req, target, "content.packRemove", backupFirst, op, destination, nil)
 	updated, err := updateModTarget(req.Context(), target, func(current *unstructured.Unstructured) {
-		if scoped {
-			destination.stamp(current)
-		}
+		destination.stamp(current)
 		unstructured.RemoveNestedField(current.Object, "spec", "modpack")
 		ann := current.GetAnnotations()
 		if ann == nil {
