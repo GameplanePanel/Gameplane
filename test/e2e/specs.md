@@ -184,6 +184,13 @@ missing/malformed credential Secrets. Registry provider metadata and env-mode
 modpack configuration are deterministic; external registry search behavior is
 covered by API provider tests rather than third-party availability in this test.
 
+The `archive-confirmation` case gives one user only staging rights and
+another only confirmation rights on a same-named server at each site.
+It compares previews with the actual uploads and confirmations, refuses
+a mismatched generation, checks the staged Restore and target UIDs and
+reads both volumes after each copy. The remote upload reaches the receiver
+through the deployed gateway.
+
 This scenario is non-parallel because it temporarily changes the shared remote
 Helm release and mounted trust. Its temporary resources and gateway installation
 are removed through test cleanup. CI sets `GAMEPLANE_E2E_REQUIRE_GATEWAY=1`, so a

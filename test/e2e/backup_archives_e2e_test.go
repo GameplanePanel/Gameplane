@@ -227,7 +227,14 @@ func archiveDownload(t *testing.T, cli *APIClient, ns, backup, format string) (a
 // archiveUpload POSTs a raw archive body to /restores:upload. size is the
 // declared Content-Length.
 func archiveUpload(cli *APIClient, ns, server, format, fileName, template string, body io.Reader, size int64) (int, []byte, error) {
+	return archiveUploadAt(cli, "", ns, server, format, fileName, template, body, size)
+}
+
+func archiveUploadAt(cli *APIClient, cluster, ns, server, format, fileName, template string, body io.Reader, size int64) (int, []byte, error) {
 	q := url.Values{"namespace": {ns}, "server": {server}, "format": {format}, "fileName": {fileName}}
+	if cluster != "" {
+		q.Set("cluster", cluster)
+	}
 	if template != "" {
 		q.Set("template", template)
 	}
@@ -238,6 +245,9 @@ func archiveUpload(cli *APIClient, ns, server, format, fileName, template string
 	req.ContentLength = size
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("X-Gameplane-CSRF", cli.CSRF)
+	if cli.serverUID != "" {
+		req.Header.Set("X-Gameplane-Server-UID", cli.serverUID)
+	}
 	resp, err := cli.HTTP.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -275,9 +285,14 @@ func archiveUploadBytes(t *testing.T, cli *APIClient, ns, server, format, templa
 // different terminal phase fails the test.
 func archiveWaitRestorePhase(t *testing.T, ns, name, want string, timeout time.Duration) *unstructured.Unstructured {
 	t.Helper()
+	return archiveWaitRestorePhaseAt(t, envInstance, ns, name, want, timeout)
+}
+
+func archiveWaitRestorePhaseAt(t *testing.T, env *Env, ns, name, want string, timeout time.Duration) *unstructured.Unstructured {
+	t.Helper()
 	var got *unstructured.Unstructured
-	envInstance.Eventually(t, timeout, func() (bool, string) {
-		obj, err := envInstance.Dyn.Resource(restoreGVR).Namespace(ns).Get(context.Background(), name, metav1.GetOptions{})
+	env.Eventually(t, timeout, func() (bool, string) {
+		obj, err := env.Dyn.Resource(restoreGVR).Namespace(ns).Get(t.Context(), name, metav1.GetOptions{})
 		if err != nil {
 			return false, "get restore: " + err.Error()
 		}

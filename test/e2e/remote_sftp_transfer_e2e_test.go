@@ -23,9 +23,9 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (p *gatewayParity) newFileMember(t *testing.T) (string, *APIClient, int64) {
+func (p *gatewayParity) newGatewayMember(t *testing.T, prefix string) (string, *APIClient, int64) {
 	t.Helper()
-	name, password, id := envInstance.CreateUser(t, p.admin, "@assigned-servers-only", "e2e-remote-sftp")
+	name, password, id := envInstance.CreateUser(t, p.admin, "@assigned-servers-only", prefix)
 	t.Cleanup(func() {
 		if resp, _, _ := p.admin.Delete("/users/" + id); resp != nil {
 			_ = resp.Body.Close()
@@ -48,7 +48,7 @@ func (p *gatewayParity) assignFileMember(t *testing.T, subject int64, cluster, o
 
 func (p *gatewayParity) remoteFileMember(t *testing.T) (string, *APIClient, func(string, []any)) {
 	t.Helper()
-	name, panel, subject := p.newFileMember(t)
+	name, panel, subject := p.newGatewayMember(t, "e2e-remote-sftp")
 	return name, panel, func(op string, grants []any) {
 		t.Helper()
 		p.assignFileMember(t, subject, p.cluster, op, grants)

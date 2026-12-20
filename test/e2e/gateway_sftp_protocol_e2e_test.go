@@ -17,7 +17,7 @@ import (
 // at login or directory open in one transport must not mask the UID checks,
 // edit sessions or revocation in the other.
 func (p *gatewayParity) sftpProtocol(t *testing.T) {
-	name, panel, subject := p.newFileMember(t)
+	name, panel, subject := p.newGatewayMember(t, "e2e-remote-sftp")
 	line, _ := sftpNewKey(t)
 	key := sftpAddKey(t, panel, "protocol", line)
 	login, err := json.Marshal(map[string]string{
