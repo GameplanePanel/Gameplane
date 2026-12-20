@@ -21,6 +21,7 @@ func TestCredentialReserved(t *testing.T) {
 		{"custom-host-key", "", nil, true},
 		{"server-input", "", map[string]string{"gameplane.local/managed-by": "gameplane-api"}, true},
 		{"server-input", "", map[string]string{"gameplane.local/managed-by": "user"}, false},
+		{"server-input", "", map[string]string{"gameplane.io/dns-credentials": "cloudflare"}, true},
 	} {
 		if CredentialReserved(tc.name, tc.kind, tc.labels, "", "custom-host-key") != tc.want {
 			t.Fatalf("reserved credential mismatch %+v", tc)
@@ -41,6 +42,47 @@ func TestServerCredentialReserved(t *testing.T) {
 	}
 	if ServerCredentialReserved("arena", "arena-tunnel-auth") {
 		t.Fatal("tunnel purpose must be checked separately")
+	}
+}
+
+func TestManagedRegistrySecretAllowed(t *testing.T) {
+	const name = "gameplane-modreg-curseforge"
+	const registry, manager = "gameplane.local/mod-registry", "gameplane.local/managed-by"
+	labels := map[string]string{registry: "true", manager: "gameplane-api", "example.com/team": "staff"}
+	for _, tc := range []struct {
+		name, typ           string
+		labels, annotations map[string]string
+		owners              int
+		want                bool
+	}{
+		{name, "Opaque", labels, nil, 0, true},
+		{name, "", map[string]string{registry: "true"}, nil, 0, true},
+		{name, "", nil, nil, 0, false},
+		{name, "", map[string]string{registry: "false"}, nil, 0, false},
+		{name, "", map[string]string{registry: "true", manager: "other"}, nil, 0, false},
+		{name, "", map[string]string{registry: "true", manager: ""}, nil, 0, false},
+		{name, "kubernetes.io/basic-auth", labels, nil, 0, false},
+		{name, "example.com/custom", labels, nil, 0, false},
+		{name, "", labels, nil, 1, false},
+		{name, "", labels, map[string]string{"gameplane.local/rcon-server-old": ""}, 0, false},
+		{"gameplane-sftp-service-token", "", labels, nil, 0, false},
+		{"custom-host", "", labels, nil, 0, false},
+	} {
+		if ManagedRegistrySecretAllowed(tc.name, tc.typ, tc.labels, tc.annotations, tc.owners, "custom-host") != tc.want {
+			t.Errorf("unexpected registry credential eligibility for %+v", tc)
+		}
+	}
+	if labels[registry] != "true" || labels[manager] != "gameplane-api" {
+		t.Fatal("changed the observed Secret labels")
+	}
+	for _, marker := range []string{"gameplane.local/cluster-kubeconfig", "gameplane.local/notification-sink",
+		"gameplane.local/auth-provider", "gameplane.local/agent-gateway-credentials", "gameplane.local/curseforge-key-copy",
+		"gameplane.local/backup-destination", "gameplane.io/dns-credentials"} {
+		labels[marker] = "legacy"
+		if ManagedRegistrySecretAllowed(name, "Opaque", labels, nil, 0) {
+			t.Errorf("accepted conflicting purpose %q", marker)
+		}
+		delete(labels, marker)
 	}
 }
 

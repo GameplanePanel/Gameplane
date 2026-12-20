@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
@@ -22,7 +23,13 @@ import (
 func registrySecretRouter(t *testing.T, secrets ...runtime.Object) (chi.Router, *kube.Client) {
 	t.Helper()
 	r := chi.NewRouter()
-	k := &kube.Client{Typed: kubefake.NewClientset(secrets...)}
+	client := kubefake.NewClientset(secrets...)
+	client.PrependReactor("create", "secrets", func(action ktesting.Action) (bool, runtime.Object, error) {
+		secret := action.(ktesting.CreateAction).GetObject().(*corev1.Secret)
+		secret.UID, secret.ResourceVersion = "registry-credential", "1"
+		return false, nil, nil
+	})
+	k := &kube.Client{Typed: client}
 	r.Use(settingsAdminFixture, credentialRuntimeFixture(t, newTestStore(t), k))
 	MountRegistrySecrets(r, k, notifNS)
 	return r, k

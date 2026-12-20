@@ -144,6 +144,7 @@ func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, dat
 		return
 	}
 	ctx := req.Context()
+	name := credentialName(c.section, c.key)
 	check := func(existing *corev1.Secret) error {
 		if existing != nil && conditions.match != "" && credentialVersion(existing) != conditions.match {
 			return errCredentialPrecondition
@@ -155,13 +156,16 @@ func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, dat
 		if err == nil && !currentCredentialTarget(ctx, c.k) {
 			return errSectionCredential
 		}
+		if err == nil && c.section == registry.ConfigSectionModRegistries &&
+			(!registry.KeyNameAllowed(name) || existing != nil && !registry.ValidKeySecret(existing, c.ns, name)) {
+			return errNotManagedSecret
+		}
 		return err
 	}
 	if err := check(nil); err != nil {
 		writeCredentialError(w, req, err)
 		return
 	}
-	name := credentialName(c.section, c.key)
 	if req.Method == http.MethodDelete {
 		if err := deleteManagedSecretIf(ctx, c.k, c.ns, name, c.feature(), check); err != nil {
 			writeCredentialError(w, req, err)

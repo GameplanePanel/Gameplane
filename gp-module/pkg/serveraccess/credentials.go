@@ -1,6 +1,7 @@
 package serveraccess
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -23,7 +24,8 @@ func CredentialReserved(name, typ string, labels map[string]string, extraNames .
 			return true
 		}
 	}
-	return labels["gameplane.local/managed-by"] == "gameplane-api" || name != "" && slices.Contains(extraNames, name)
+	_, dns := labels["gameplane.io/dns-credentials"]
+	return dns || labels["gameplane.local/managed-by"] == "gameplane-api" || name != "" && slices.Contains(extraNames, name)
 }
 
 // ServerCredentialReserved identifies other dedicated controller outputs.
@@ -54,4 +56,21 @@ func HasRCONGrant(annotations map[string]string) bool {
 // on the workload before admitting the reference or projecting its keys.
 func ProviderSecretAllowed(name, typ string, labels, annotations map[string]string, owners int, extraNames ...string) bool {
 	return name != "" && owners == 0 && !HasRCONGrant(annotations) && !CredentialReserved(name, typ, labels, extraNames...)
+}
+
+// ManagedRegistrySecretAllowed checks the purpose of a control-plane registry
+// key. Older installations can have the registry label without managed-by.
+// The caller verifies the expected object identity, key and sharing policy.
+func ManagedRegistrySecretAllowed(name, typ string, labels, annotations map[string]string, owners int, extraNames ...string) bool {
+	const registry, manager = "gameplane.local/mod-registry", "gameplane.local/managed-by"
+	if labels[registry] != "true" || (typ != "" && typ != "Opaque") {
+		return false
+	}
+	if value, set := labels[manager]; set && value != "gameplane-api" {
+		return false
+	}
+	remaining := maps.Clone(labels)
+	delete(remaining, registry)
+	delete(remaining, manager)
+	return ProviderSecretAllowed(name, typ, remaining, annotations, owners, extraNames...)
 }

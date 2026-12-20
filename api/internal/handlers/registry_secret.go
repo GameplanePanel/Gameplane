@@ -136,7 +136,7 @@ func curseforgeShareState(ctx context.Context, k *kube.Client, ns string) (share
 	}
 	name := registry.DefaultKeySecretName("curseforge")
 	sec, err := store.Get(ctx, name, metav1.GetOptions{})
-	if err != nil || sec == nil || sec.Name != name || sec.Namespace != ns || sec.DeletionTimestamp != nil || sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
+	if err != nil || !registry.ValidKeySecret(sec, ns, name) || len(sec.Data["apiKey"]) == 0 {
 		return false, false
 	}
 	return sec.Annotations[curseforgeShareAnnotation] == "true", true
@@ -170,7 +170,7 @@ func (h registrySecretHandler) putShare(w http.ResponseWriter, req *http.Request
 		accountDenied(w, req)
 		return
 	}
-	var attempted bool
+	var attempted, managed bool
 	var originalUID string
 	var originalKey [sha256.Size]byte
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -181,13 +181,17 @@ func (h registrySecretHandler) putShare(w http.ResponseWriter, req *http.Request
 		if err != nil {
 			return err
 		}
-		if sec == nil || sec.Name != name || sec.Namespace != h.ns || sec.DeletionTimestamp != nil || sec.Labels[registry.RegistryKeySecretLabel] != "true" || len(sec.Data["apiKey"]) == 0 {
+		if !registry.ValidKeySecret(sec, h.ns, name) {
+			return errCredentialReference
+		}
+		managed = len(sec.Data["apiKey"]) > 0
+		if !managed && want {
 			return errNoManagedKey
 		}
 		// Retry only metadata conflicts on the same credential. Sharing a
 		// replacement or rotated key needs a new, explicit request.
 		key := sha256.Sum256(sec.Data["apiKey"])
-		if attempted && (originalUID == "" || string(sec.UID) != originalUID || key != originalKey) {
+		if attempted && (string(sec.UID) != originalUID || key != originalKey) {
 			return errCredentialReference
 		}
 		attempted, originalUID, originalKey = true, string(sec.UID), key
@@ -212,7 +216,7 @@ func (h registrySecretHandler) putShare(w http.ResponseWriter, req *http.Request
 	})
 	switch {
 	case err == nil:
-		writeJSON(w, shareView{Share: want, ManagedKey: true, KeySource: h.keySourceFor(true)})
+		writeJSON(w, shareView{Share: want, ManagedKey: managed, KeySource: h.keySourceFor(managed)})
 	case errors.Is(err, errCredentialReference), errors.Is(err, errSectionCredential):
 		writeCredentialError(w, req, err)
 	case errors.Is(err, errNoManagedKey) || apierrors.IsNotFound(err):

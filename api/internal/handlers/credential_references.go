@@ -206,6 +206,9 @@ func (h *configHandler) cleanupReview(ctx context.Context, section string, body 
 			secret.Labels[features[section]] != "true" || secret.Labels[ManagedByLabel] != managedByValue {
 			continue
 		}
+		if section == registry.ConfigSectionModRegistries && !registry.ValidKeySecret(secret, h.credentialsNS, row.ref) {
+			continue
+		}
 		if version := credentialVersion(secret); version != "" {
 			if review.versions == nil {
 				review.versions = map[string]string{}

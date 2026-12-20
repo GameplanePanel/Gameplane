@@ -19,7 +19,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 )
 
-func shareRouter(t *testing.T, secret *corev1.Secret) (http.Handler, *kube.Client) {
+func shareRouter(t *testing.T, secret *corev1.Secret) (chi.Router, *kube.Client) {
 	t.Helper()
 	k := &kube.Client{Typed: k8sfake.NewSimpleClientset()}
 	if secret != nil {
@@ -35,6 +35,7 @@ func shareRouter(t *testing.T, secret *corev1.Secret) (http.Handler, *kube.Clien
 
 func managedKeySecret() *corev1.Secret {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: registry.DefaultKeySecretName("curseforge"), Namespace: "gameplane-system",
+		UID: "managed-key", ResourceVersion: "1",
 		Labels: map[string]string{registry.RegistryKeySecretLabel: "true"}}, Data: map[string][]byte{"apiKey": []byte("k")}}
 }
 
