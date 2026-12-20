@@ -24,11 +24,12 @@ import { DashboardPage } from "./Dashboard";
 import { BackupsPage } from "./Backups";
 
 function item(cluster: string, namespace: string, canControl = false): FleetItem<GameServer> {
+  const uid = `${cluster}-${namespace}`;
   return {
-    target: { cluster, namespace, name: "same", uid: `${cluster}-${namespace}` },
-    resource: makeServer({ metadata: { name: "same", namespace }, status: { phase: "Stopped" } }),
+    target: { cluster, namespace, name: "same", uid },
+    resource: makeServer({ metadata: { name: "same", namespace, uid }, status: { phase: "Stopped" } }),
     permissions: canControl ? ["servers:read", "servers:write"] : ["servers:read"],
-    access: { canWrite: canControl, canControl, canConsole: false, canDelete: canControl, isOwner: false, isCollaborator: false },
+    access: { canWrite: canControl, canControl, power: canControl ? ["start"] : [], canConsole: false, canDelete: canControl, isOwner: false, isCollaborator: false },
   };
 }
 
@@ -40,10 +41,12 @@ afterEach(() => { resetTestSearch(); setCurrentCluster("local"); window.history.
 
 describe("unified fleet pages", () => {
   it("keeps duplicate names distinct and binds row actions to their originating site", async () => {
-    const requests: URL[] = [];
+    const requests: Request[] = [];
+    const stale = item("remote", "other", true);
+    stale.resource.metadata.uid = "replacement";
     server.use(
-      http.get("/fleet/servers", () => HttpResponse.json(result([item("local", "games"), item("remote", "games", true), item("remote", "other")]))),
-      http.post("/servers/same:start", ({ request }) => { requests.push(new URL(request.url)); return new HttpResponse(null, { status: 202 }); }),
+      http.get("/fleet/servers", () => HttpResponse.json(result([item("local", "games"), item("remote", "games", true), stale]))),
+      http.post("/servers/same:start", ({ request }) => { requests.push(request); return new HttpResponse(null, { status: 202 }); }),
     );
     setCurrentCluster("unrelated-stored-selection");
     renderWithQuery(<ServersPage />);
@@ -55,10 +58,17 @@ describe("unified fleet pages", () => {
     const local = rows.find((row) => row.textContent?.includes("local / games"))!;
     const remote = rows.find((row) => row.textContent?.includes("remote / games"))!;
     expect(within(local).getByRole("button", { name: "Start" })).toBeDisabled();
-    await userEvent.click(within(remote).getByRole("button", { name: "Start" }));
+    const changed = rows.find((row) => row.textContent?.includes("remote / other"))!;
+    expect(within(changed).getByRole("button", { name: "Start" })).toBeDisabled();
+    expect(within(remote).getByRole("button", { name: "Restart" })).toBeDisabled();
+    const start = within(remote).getByRole("button", { name: "Start" });
+    expect(start).toBeEnabled();
+    await userEvent.click(start);
     await waitFor(() => expect(requests).toHaveLength(1));
-    expect(requests[0].searchParams.get("cluster")).toBe("remote");
-    expect(requests[0].searchParams.get("namespace")).toBe("games");
+    const url = new URL(requests[0].url);
+    expect(url.searchParams.get("cluster")).toBe("remote");
+    expect(url.searchParams.get("namespace")).toBe("games");
+    expect(requests[0].headers.get("X-Gameplane-Server-UID")).toBe("remote-games");
   });
 
   it("sends the selected location to the API so a truncated global list can be narrowed", async () => {
