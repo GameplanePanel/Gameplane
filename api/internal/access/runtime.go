@@ -113,11 +113,14 @@ func (rt Runtime) resolvePinned(ctx context.Context, tx *sql.Tx, pin kube.Worklo
 		return Server{}, err
 	}
 	s := rt.resolveObject(ctx, k, id, obj)
-	again, err := rt.Registry.ResolveWorkloadScopeIn(ctx, tx, id.Cluster, id.Namespace)
-	if err != nil || again != id || !pin.Current(rt.Registry, id.Cluster) {
-		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
+	if tx == nil && auth.StreamTick(ctx) {
+		if pin.Current(rt.Registry, id.Cluster) && pin.CurrentStreamScope(ctx, id) {
+			return s, nil
+		}
+	} else if again, err := rt.Registry.ResolveWorkloadScopeIn(ctx, tx, id.Cluster, id.Namespace); err == nil && again == id && pin.Current(rt.Registry, id.Cluster) {
+		return s, nil
 	}
-	return s, nil
+	return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 }
 
 func readLiveServer(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, name string) (*unstructured.Unstructured, error) {

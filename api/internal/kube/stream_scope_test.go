@@ -1,0 +1,134 @@
+package kube
+
+import (
+	"context"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+)
+
+func tickNamespace(name, uid string) *corev1.Namespace {
+	return &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}}
+}
+
+func localTickRegistry() (*Registry, *kubefake.Clientset, scope.WorkloadIdentity) {
+	typed := kubefake.NewClientset(tickNamespace("kube-system", "home-id"), tickNamespace(scope.DefaultNamespace, "old"))
+	reg := NewRegistry(scope.DefaultCluster)
+	reg.Set(scope.DefaultCluster, &Client{Typed: typed})
+	return reg, typed, scope.WorkloadIdentity{Cluster: scope.DefaultCluster, RegistrationUID: "home-id", Namespace: scope.DefaultNamespace, NamespaceUID: "old"}
+}
+
+func tickResult(ctx context.Context, pin WorkloadClientPin, id scope.WorkloadIdentity) <-chan bool {
+	result := make(chan bool, 1)
+	go func() { result <- pin.CurrentStreamScope(ctx, id) }()
+	return result
+}
+
+func TestStreamScopeBatchesOnlyPendingChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg, local, home := localTickRegistry()
+		management := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "gameplane.local/v1alpha1", "kind": "Cluster",
+			"metadata": map[string]any{"name": "remote", "uid": "registration"},
+		}})
+		reg.SetManagement(&Client{Dynamic: management})
+		remote := kubefake.NewClientset(tickNamespace(home.Namespace, "other"))
+		reg.SetWithUID("remote", "registration", &Client{Typed: remote})
+		away := scope.WorkloadIdentity{Cluster: "remote", RegistrationUID: "registration", Namespace: home.Namespace, NamespaceUID: "other"}
+		a, b := reg.PinWorkloadClient(home.Cluster), reg.PinWorkloadClient(away.Cluster)
+		checks := make([]<-chan bool, 0, 200)
+		for range 100 {
+			checks = append(checks, tickResult(t.Context(), a, home), tickResult(t.Context(), b, away))
+		}
+		wrong := away
+		wrong.NamespaceUID = home.NamespaceUID
+		denied := tickResult(t.Context(), b, wrong)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancelled := tickResult(ctx, a, home)
+		synctest.Wait()
+		cancel()
+		if <-cancelled {
+			t.Fatal("cancelled peer remained authorized")
+		}
+		for i, check := range checks {
+			if !<-check {
+				t.Fatalf("valid waiter %d denied", i)
+			}
+		}
+		if <-denied {
+			t.Fatal("wrong namespace generation reused a peer's decision")
+		}
+		if len(local.Actions()) != 2 || len(remote.Actions()) != 1 || len(management.Actions()) != 1 {
+			t.Fatalf("want one live scope pair per cluster, got %d local, %d remote, %d registration reads",
+				len(local.Actions()), len(remote.Actions()), len(management.Actions()))
+		}
+		if err := remote.CoreV1().Namespaces().Delete(t.Context(), away.Namespace, metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if b.CurrentStreamScope(t.Context(), away) || !a.CurrentStreamScope(t.Context(), home) || len(local.Actions()) != 4 {
+			t.Fatal("a later tick reused a completed result or lost an unrelated scope")
+		}
+	})
+}
+
+func TestStreamScopeDetachesBeforeLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg, typed, id := localTickRegistry()
+		started, release := make(chan struct{}), make(chan struct{})
+		reads := 0
+		typed.PrependReactor("get", "namespaces", func(a ktesting.Action) (bool, runtime.Object, error) {
+			if a.(ktesting.GetAction).GetName() != id.Namespace {
+				return false, nil, nil
+			}
+			reads++
+			if reads == 1 {
+				close(started)
+				<-release
+				return true, tickNamespace(id.Namespace, id.NamespaceUID), nil
+			}
+			return true, tickNamespace(id.Namespace, "replacement"), nil
+		})
+		pin := reg.PinWorkloadClient(id.Cluster)
+		first := tickResult(t.Context(), pin, id)
+		<-started
+		later := tickResult(t.Context(), pin, id)
+		synctest.Wait()
+		close(release)
+		if !<-first || <-later || reads != 2 {
+			t.Fatal("a later check shared a read already in progress")
+		}
+	})
+}
+
+func TestStreamScopeAbandonedOrReboundBeforeLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg, typed, id := localTickRegistry()
+		pin := reg.PinWorkloadClient(id.Cluster)
+		ctx, cancel := context.WithTimeout(t.Context(), streamScopeWindow/2)
+		defer cancel()
+		if pin.CurrentStreamScope(ctx, id) {
+			t.Fatal("expired check returned a grant")
+		}
+		live := tickResult(t.Context(), pin, id)
+		synctest.Wait()
+		next := kubefake.NewClientset(tickNamespace("kube-system", "home-id"), tickNamespace(id.Namespace, id.NamespaceUID))
+		reg.Set(id.Cluster, &Client{Typed: next})
+		if <-live || len(typed.Actions()) != 0 || len(next.Actions()) != 0 {
+			t.Fatal("an abandoned or replaced pin issued a lookup")
+		}
+		if !reg.PinWorkloadClient(id.Cluster).CurrentStreamScope(t.Context(), id) || len(next.Actions()) != 2 {
+			t.Fatal("new pin did not get an independent read")
+		}
+	})
+}

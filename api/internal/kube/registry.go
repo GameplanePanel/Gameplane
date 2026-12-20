@@ -27,6 +27,7 @@ type Registry struct {
 	controlPlaneNamespace string
 	operations            map[string]*registrationSequence
 	identities            map[string]credentialIdentity
+	streamScopes          map[streamScopeKey]*streamScopeBatch
 }
 
 // Sequence credential loads per name, while the global lock protects only
@@ -155,11 +156,12 @@ func (r *Registry) managementLocked() *Client {
 // NewRegistry returns an empty Registry whose default cluster is defaultID.
 func NewRegistry(defaultID string) *Registry {
 	return &Registry{
-		clients:    map[string]*Client{},
-		uids:       map[string]types.UID{},
-		defaultID:  defaultID,
-		operations: map[string]*registrationSequence{},
-		identities: map[string]credentialIdentity{},
+		clients:      map[string]*Client{},
+		uids:         map[string]types.UID{},
+		defaultID:    defaultID,
+		operations:   map[string]*registrationSequence{},
+		identities:   map[string]credentialIdentity{},
+		streamScopes: map[streamScopeKey]*streamScopeBatch{},
 	}
 }
 
