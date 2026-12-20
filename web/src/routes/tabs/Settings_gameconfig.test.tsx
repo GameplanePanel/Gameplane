@@ -69,11 +69,13 @@ function stubTemplate(opts: { schema?: unknown[]; versions?: boolean } = {}, put
   });
 }
 
-function renderTab(ui: ReactElement, canWrite = true) {
+function renderTab(ui: ReactElement, canWrite = true, canViewVersion = false) {
+  const availableActions = ["settings.game.view", "settings.environment.view"];
+  if (canViewVersion) availableActions.push("settings.version.view");
   return baseRenderWithQuery(
     <ResourceTargetProvider
       target={{ cluster: "local", name: "mc-survival", uid: "original", namespace: "games" }}
-      access={{ canWrite, fullSettings: canWrite, availableActions: ["settings.game.view", "settings.environment.view"], canControl: canWrite, canConsole: canWrite, canDelete: canWrite, isOwner: canWrite, isCollaborator: false, permissions: canWrite ? ["*"] : ["servers:read"] }}
+      access={{ canWrite, fullSettings: canWrite, availableActions, canControl: canWrite, canConsole: canWrite, canDelete: canWrite, isOwner: canWrite, isCollaborator: false, permissions: canWrite ? ["*"] : ["servers:read"] }}
     >
       {ui}
     </ResourceTargetProvider>,
@@ -254,7 +256,7 @@ describe("SettingsTab game configuration section", () => {
 
   it("appears after Version and before Resources when the template has a configSchema", async () => {
     stubTemplate({ schema: SCHEMA, versions: true });
-    renderTab(<SettingsTab gs={gs()} name="mc-survival" />);
+    renderTab(<SettingsTab gs={gs()} name="mc-survival" />, true, true);
     await screen.findByRole("tab", { name: /Game configuration/i });
     const names = screen.getAllByRole("tab").map((t) => t.textContent ?? "");
     const v = names.findIndex((n) => n.includes("Version"));
@@ -263,6 +265,14 @@ describe("SettingsTab game configuration section", () => {
     expect(v).toBeGreaterThanOrEqual(0);
     expect(c).toBe(v + 1);
     expect(r).toBe(c + 1);
+  });
+
+  it("keeps Version hidden without its view even when the template contains a version catalog", async () => {
+    stubTemplate({ schema: SCHEMA, versions: true });
+    renderTab(<SettingsTab gs={gs()} name="mc-survival" />);
+    await screen.findByRole("tab", { name: /Game configuration/i });
+    expect(screen.queryByRole("tab", { name: "Version" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Resources" })).toBeVisible();
   });
 
   it("is hidden when the template has no schema and the server has no config keys", async () => {

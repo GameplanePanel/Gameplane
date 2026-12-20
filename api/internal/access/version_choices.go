@@ -77,6 +77,7 @@ func VersionChoices(spec map[string]any) map[string]any {
 	return out
 }
 
+// VersionChoices returns the safe version picker metadata for this server's effective template.
 func (s Server) VersionChoices() map[string]any { return VersionChoices(s.templateSpec) }
 
 func displayVersions(spec map[string]any) []any {

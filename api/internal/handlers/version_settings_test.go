@@ -28,7 +28,15 @@ type versionFixture struct {
 
 func versionRouter(t *testing.T) versionFixture {
 	t.Helper()
+	return versionRouterFor(t, false)
+}
+
+func versionRouterFor(t *testing.T, admin bool) versionFixture {
+	t.Helper()
 	rt, user, k, gs := contentTestPlacement(t)
+	if admin {
+		user = workloadTestActor(t, rt.Store, "image-admin", "admin")
+	}
 	templates := k.Dynamic.Resource(kube.GVRs["templates"])
 	tmpl, err := templates.Get(t.Context(), "game", metav1.GetOptions{})
 	if err != nil {
@@ -152,35 +160,38 @@ func TestScopedVersionChoices(t *testing.T) {
 
 func TestVersionAndImageEditorHints(t *testing.T) {
 	for _, admin := range []bool{false, true} {
-		rt, user, k, _ := contentTestPlacement(t)
-		if admin {
-			user = workloadTestActor(t, rt.Store, "image-admin", "admin")
-		}
-		tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(t.Context(), "game", metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		tmpl.Object["spec"] = customTemplate("game").Object["spec"]
-		if _, err = k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), tmpl, metav1.UpdateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-		r := contentRouter(rt, user)
-		MountFleet(r, rt.Registry, rt.Store)
+		f := versionRouterFor(t, admin)
 		for _, blocked := range []bool{false, true} {
 			if blocked {
-				if err := blockContentAction(t.Context(), rt, user.ID, "settings.version.edit"); err != nil {
+				if err := f.deny(t.Context(), "settings.version.edit"); err != nil {
 					t.Fatal(err)
 				}
 			}
-			rr := do(t, r, "GET", versionBase+"/access", nil)
+			rr := do(t, f.handler, "GET", versionBase+"/access", nil)
 			var result struct {
 				Override bool     `json:"canOverrideImage"`
 				Actions  []string `json:"availableActions"`
 			}
 			if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &result) != nil ||
-				result.Override != admin || !slices.Contains(result.Actions, "settings.version.view") ||
-				slices.Contains(result.Actions, "settings.version.edit") != (admin || !blocked) {
+				result.Override != (admin && !blocked) || !slices.Contains(result.Actions, "settings.version.view") ||
+				slices.Contains(result.Actions, "settings.version.edit") != !blocked {
 				t.Fatalf("admin=%t blocked=%t %d %s", admin, blocked, rr.Code, rr.Body)
+			}
+			// Blocks apply to a primary admin's ordinary server actions too.
+			// Compare the editor hints to preview and actual dispatch.
+			f.preview(t, previewRequest{
+				Action: "settings.version.edit", Selector: sa.Selector{Field: "version"},
+				Operation: sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/settings/version"},
+				Value:     "1.7.10+forge",
+			}, !blocked)
+			if blocked {
+				f.putVersion(t, "1.7.10+forge", http.StatusForbidden)
+				desired := f.server.DeepCopy()
+				desired.Object["spec"].(map[string]any)["image"] = "example.invalid/game:custom"
+				if got := do(t, f.handler, http.MethodPut, versionBase, desired); got.Code != http.StatusForbidden {
+					t.Fatalf("image override after Block: %d %s", got.Code, got.Body)
+				}
+				f.check(t, "", "")
 			}
 		}
 	}
