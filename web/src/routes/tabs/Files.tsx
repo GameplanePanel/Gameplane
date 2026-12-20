@@ -88,13 +88,20 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
   const cwd = isFolder ? location.replace(/\/$/, "") || ROOT : parentOf(location);
   const selectedPath = isFolder ? undefined : location;
   const selected = selectedPath ? { path: selectedPath, name: selectedPath.slice(selectedPath.lastIndexOf("/") + 1), dir: false } : null;
+  const draftKey = resourceKey(resourceTarget, "editor-drafts");
   const { data: cachedDrafts } = useQuery<FileDrafts>({
-    queryKey: resourceKey(resourceTarget, "editor-drafts"),
+    queryKey: draftKey,
     queryFn: skipToken,
-    initialData: () => new FileDrafts(async (file, body) => {
-      await Files.write(name, file, body, ns);
-      void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "files", name, parentOf(file), ns) });
-    }),
+    initialData: () => {
+      const workspace = new FileDrafts(async (file, body) => {
+        // Cleanup can drain pending edits after a denial or a session change.
+        // An evicted workspace must never write through its successor.
+        if (qc.getQueryData(draftKey) !== workspace) throw new DOMException("Editor closed", "AbortError");
+        await Files.write(name, file, body, ns);
+        void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "files", name, parentOf(file), ns) });
+      });
+      return workspace;
+    },
     gcTime: Infinity,
     staleTime: Infinity,
   });

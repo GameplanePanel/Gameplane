@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type { Query } from "@tanstack/react-query";
+import { bindBrowserSession } from "./browserSession";
 import { openEventStream, queryFilterForKind, type GameplaneEvent } from "./sse";
 
 // matches runs a kind's filter predicate against a bare query key.
@@ -88,6 +89,28 @@ describe("openEventStream with EventSource", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     FakeEventSource.instances = [];
+  });
+
+  it("stops accepting frames if EventSource reconnects under another session", () => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    document.cookie = "gameplane_csrf=original; Path=/";
+    bindBrowserSession();
+    const onEvent = vi.fn();
+    const dispose = openEventStream({ onEvent });
+    try {
+      const source = FakeEventSource.instances[0];
+      const frame = { data: JSON.stringify({ kind: "servers", eventType: "ADDED", object: {} }) };
+      source.onmessage?.(frame);
+      expect(onEvent).toHaveBeenCalledTimes(1);
+      document.cookie = "gameplane_csrf=next; Path=/";
+      source.onmessage?.(frame);
+      expect(onEvent).toHaveBeenCalledTimes(1);
+      expect(source.closed).toBe(true);
+    } finally {
+      dispose();
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("parses frames, ignores malformed ones, reconnects on error, and disposes", () => {

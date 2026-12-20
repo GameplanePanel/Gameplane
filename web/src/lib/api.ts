@@ -23,13 +23,8 @@ import type {
   DNSZoneView,
 } from "@/types";
 
-const CSRF_COOKIE = "gameplane_csrf";
-const CSRF_HEADER = "X-Gameplane-CSRF";
-
-function csrfToken(): string {
-  const match = document.cookie.match(new RegExp("(?:^|; )" + CSRF_COOKIE + "=([^;]+)"));
-  return match ? decodeURIComponent(match[1]) : "";
-}
+import { csrfHeaders, sessionChanged, sessionFetch } from "./browserSession";
+export { csrfHeaders };
 
 // withNS appends the namespace query param when provided. Local to this
 // file so the capture client calls below don't need a dependency on
@@ -58,13 +53,6 @@ export function withClusterParam(path: string, clusterId = "local"): string {
   if (clusterId === "local") return path;
   const sep = path.includes("?") ? "&" : "?";
   return `${path}${sep}cluster=${encodeURIComponent(clusterId)}`;
-}
-
-// csrfHeaders returns the CSRF header for callers that bypass api() —
-// raw fetch with a non-JSON body (multipart upload, plaintext write) still
-// needs the same token the API enforces on all mutating requests.
-export function csrfHeaders(): Record<string, string> {
-  return { [CSRF_HEADER]: csrfToken() };
 }
 
 // ProblemFields is the subset of an RFC 9457 problem+json body the dashboard
@@ -153,13 +141,15 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
     ...(opts.headers ?? {}),
   };
   const mutating = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-  if (mutating) headers[CSRF_HEADER] = csrfToken();
+  if (mutating && (path !== "/auth/login" || !sessionChanged())) Object.assign(headers, csrfHeaders());
 
   // Thread cluster query param for multi-cluster support.
   // Only append when non-local to preserve back-compat (local = default, omit param).
   const requestPath = withClusterParam(path, opts.cluster ?? "local");
 
-  const res = await fetch(requestPath, {
+  // These two endpoints issue or clear the browser session themselves.
+  const send = path === "/auth/login" || path === "/auth/logout" ? fetch : sessionFetch;
+  const res = await send(requestPath, {
     method,
     headers,
     credentials: "include",
@@ -216,7 +206,7 @@ export interface CaptureDeleteResponse {
   fileCleanupUnconfirmed?: boolean;
 }
 
-function makeCaptures(request: typeof api, scopedURL: (path: string) => string, raw: (path: string, init?: RequestInit) => Promise<Response> = (path, init) => fetch(path, init)) {
+function makeCaptures(request: typeof api, scopedURL: (path: string) => string, raw: (path: string, init?: RequestInit) => Promise<Response> = sessionFetch) {
   const api = request;
   const withClusterParam = scopedURL;
   return {
@@ -524,7 +514,7 @@ export function createRequestClient(input: ResourceScope & { name?: string; uid?
     const headers = new Headers(init.headers);
     const uid = serverUid(path);
     if (uid) headers.set("X-Gameplane-Server-UID", uid);
-    return fetch(url(path), { credentials: "include", cache: "no-store", ...init, headers, signal: requestSignal });
+    return sessionFetch(url(path), { credentials: "include", cache: "no-store", ...init, headers, signal: requestSignal });
   };
   return { scope, api: request, url, raw, Captures: makeCaptures(request, url, raw), Shares: makeShares(request) };
 }
@@ -795,7 +785,7 @@ export async function importDNSZone(
   cluster?: string,
   signal?: AbortSignal,
 ): Promise<DNSImportResult> {
-  const res = await fetch(withClusterParam(`${dnsZonePath(name)}/import`, cluster ?? "local"), {
+  const res = await sessionFetch(withClusterParam(`${dnsZonePath(name)}/import`, cluster ?? "local"), {
     method: "POST",
     credentials: "include",
     cache: "no-store",

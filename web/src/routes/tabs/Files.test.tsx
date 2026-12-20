@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { useState, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -201,6 +202,31 @@ describe("FilesTab", () => {
     expect(screen.getByRole("button", {name:"config.yaml"})).toBeInTheDocument();
     unmount();
     expect(writes).toEqual([]);
+  });
+
+  it.each(["eviction", "cookie change"])("never flushes another session's editor on %s", async (reason) => {
+    const writes: string[] = [];
+    document.cookie = "gameplane_csrf=editor; Path=/";
+    bindBrowserSession();
+    const { client, unmount } = renderProjectedFiles(() => true, writes);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "server.properties" }));
+      const editor = await screen.findByTestId("monaco");
+      fireEvent.change(editor, { target: { value: "pending edit" } });
+      await waitFor(() => expect(screen.getByRole("button", { name: /Save/ })).toBeEnabled());
+      if (reason === "eviction") {
+        client.removeQueries({ predicate: q => q.queryKey.includes("editor-drafts") });
+      } else {
+        document.cookie = "gameplane_csrf=other; Path=/";
+      }
+      await act(async () => { unmount(); });
+      expect(writes).toEqual([]);
+    } finally {
+      unmount();
+      client.clear();
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("preserves the active file and its unmount save through an unrelated permission change", async () => {

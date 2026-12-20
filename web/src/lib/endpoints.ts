@@ -1,4 +1,5 @@
 import { APIError, api, csrfHeaders, withClusterParam, createRequestClient, Captures, Shares, type ResourceScope } from "@/lib/api";
+import { sessionFetch } from "@/lib/browserSession";
 import type { KeyedRegistryProvider } from "@/lib/config";
 import type { paths } from "@/api/types";
 import type {
@@ -373,7 +374,7 @@ export const Audit = {
     if (filter.actor) params.set("actor", filter.actor);
     if (filter.method) params.set("method", filter.method);
     if (filter.status) params.set("status", filter.status);
-    const res = await fetch(withCluster(`/admin/audit/export?${params.toString()}`), {
+    const res = await sessionFetch(withCluster(`/admin/audit/export?${params.toString()}`), {
       method: "GET",
       credentials: "include",
     });
@@ -585,7 +586,7 @@ async function uploadBundle(
   cluster = "local",
 ): Promise<UploadedModule> {
   const path = `/modules/sources/${source}/upload${opts.dryRun ? "?dryRun=true" : ""}`;
-  const res = await fetch(withCluster(path, cluster), {
+  const res = await sessionFetch(withCluster(path, cluster), {
     method: "POST",
     headers: csrfHeaders(),
     credentials: "include",
@@ -804,7 +805,7 @@ export const ModuleBuilder = {
   installToCluster: (body: BuilderInstallRequest, cluster = "local") =>
     api<BuilderExportInstallResponse>("/modules/builder/export", { method: "POST", body, cluster }),
   downloadArchive: async (body: BuilderArchiveRequest, cluster = "local"): Promise<Blob> => {
-    const res = await fetch(withCluster("/modules/builder/export", cluster), {
+    const res = await sessionFetch(withCluster("/modules/builder/export", cluster), {
       method: "POST",
       headers: { ...csrfHeaders(), "Content-Type": "application/json" },
       credentials: "include",
@@ -825,7 +826,6 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
   const serverUID = (name: string) => target?.name === name ? target.uid : undefined;
   const api = request.api;
   const withCluster = (path: string, cluster?: string) => request.url(cluster ? withClusterParam(path, cluster) : path);
-  const fetch = request.raw;
   const Servers = {
     effectiveTemplate: (name: string, ns?: string) => api<GameTemplate>(withNS(`/servers/${name}/template`, ns)),
     // A bare list() call defaults to the server's default namespace scope
@@ -1020,7 +1020,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     }),
     // kubeconfig is a file download, so it bypasses api()'s JSON handling.
     kubeconfig: async (cluster: string, uid: string): Promise<Blob> => {
-      const res = await fetch(withCluster("/cluster/kubeconfig", cluster), {
+      const res = await request.raw(withCluster("/cluster/kubeconfig", cluster), {
         method: "POST",
         credentials: "include",
         headers: { ...csrfHeaders(), "X-Gameplane-Registration-UID": uid },
@@ -1146,7 +1146,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
   };
 
   async function filesFetch(input: string, init: RequestInit = {}): Promise<Response> {
-    const res = await fetch(withCluster(input), { credentials: "include", ...init });
+    const res = await request.raw(withCluster(input), { credentials: "include", ...init });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       throw new APIError(res.status, text);
@@ -1229,7 +1229,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     // Streaming upload (OD-6): one raw PUT per file to files/stream, which the
     // server writes to a temp file and commits by rename. dir is the folder the
     // file goes into; the file keeps its own name.
-    uploadStream: (
+    uploadStream: async (
       server: string,
       dir: string,
       file: File,
@@ -1297,5 +1297,5 @@ export type ResourceClient = ReturnType<typeof makeResourceEndpoints> & {
 
 // Legacy standalone endpoints are explicitly local unless a method accepts an explicit cluster.
 export const { Servers, Templates, Namespaces, Cluster, Backups, Schedules, Restores, BackupDestinations, SecuritySettings, Players, Files, Logs } = makeResourceEndpoints({
-  api, url: (path) => withClusterParam(path), raw: (path, init) => fetch(path, init), Captures, Shares,
+  api, url: (path) => withClusterParam(path), raw: sessionFetch, Captures, Shares,
 });

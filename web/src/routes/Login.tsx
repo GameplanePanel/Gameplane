@@ -19,6 +19,7 @@ import {
   Spinner,
 } from "@heroui/react";
 import { APIError } from "@/lib/api";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { Auth } from "@/lib/endpoints";
 import { enforceUnauthenticatedTheme } from "@/lib/enforceUnauthenticatedTheme";
 import { SAFE_MODE_SESSION_KEY } from "@/lib/useThemePreferences";
@@ -83,6 +84,7 @@ export function LoginPage() {
       // Returning to /login via browser history keeps the same QueryClient.
       // Discard prior users' projections, drafts and review receipts.
       queryClient.clear();
+      bindBrowserSession();
       // Seed the identity cache so the app shell renders the real user on
       // first paint — no post-reload "guest" flash, no second /users/me fetch.
       queryClient.setQueryData(["me"], user);

@@ -67,8 +67,44 @@ async function sidebarRoot() {
 }
 
 describe("AppLayout", () => {
+  it("keeps the active account through a role refresh and clears its data on an account switch", async () => {
+    const client = makeClient();
+    const replace = vi.fn();
+    const key = ["resource", "local", "games", "private", "uid", "editor-drafts"];
+    client.setQueryDefaults(["resource"], { gcTime: Infinity });
+    let account = makeUser();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(account)),
+      http.get("/fleet/servers", () => HttpResponse.json(fleetServers([]))),
+    );
+    vi.stubGlobal("location", { ...window.location, replace });
+    const view = renderWithQuery(<AppLayout />, { client });
+    try {
+      const original = await screen.findByTestId("outlet");
+      client.setQueryData(key, "private draft");
+      account = makeUser({ role: "viewer" });
+      await act(() => client.refetchQueries({ queryKey: ["me"], exact: true }));
+      expect(client.getQueryData(["me"])).toMatchObject({ role: "viewer" });
+      expect(screen.getByTestId("outlet")).toBe(original);
+      expect(client.getQueryData(key)).toBe("private draft");
+      expect(replace).not.toHaveBeenCalled();
+
+      account = makeUser({ id: 42, username: "new-login", role: "viewer" });
+      await act(() => client.refetchQueries({ queryKey: ["me"], exact: true }));
+      await waitFor(() => expect(screen.queryByTestId("outlet")).toBeNull());
+      expect(client.getQueryData(["me"])).toBeNull();
+      expect(client.getQueryData(key)).toBeUndefined();
+      expect(replace).toHaveBeenCalledWith("/");
+    } finally {
+      view.unmount();
+      client.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps a draft across failed background polls and clears cached privileges on denial", async () => {
     const client = makeClient();
+    client.setQueryDefaults(["private"], { gcTime: Infinity });
     client.setQueryDefaults(["me"], { retryDelay: 0, networkMode: "always" });
     focusManager.setFocused(true);
     let status = 200;
@@ -86,13 +122,16 @@ describe("AppLayout", () => {
     try {
       const input = await screen.findByRole("textbox", {name:"Draft"});
       fireEvent.change(input, {target:{value:"unsaved changes"}});
+      client.setQueryData(["private"], "review receipt");
       await refresh(503);
       expect(client.getQueryState(["me"])?.fetchFailureCount).toBe(3);
+      expect(client.getQueryData(["private"])).toBe("review receipt");
       expect(screen.getByRole("textbox")).toBe(input);
       await refresh(200);
       expect(input).toHaveValue("unsaved changes");
       await refresh(403);
       expect(await screen.findByText(/HTTP 403/)).toBeInTheDocument();
+      expect(client.getQueryData(["private"])).toBeUndefined();
       expect(screen.queryByRole("textbox")).toBeNull();
       await refresh(503);
       expect(await screen.findByText(/HTTP 503/)).toBeInTheDocument();

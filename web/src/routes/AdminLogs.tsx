@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { Select, Switch, ListBox, ListBoxItem, Tabs, Tab as TabComponent, Button, Card, CardContent } from "@heroui/react";
 import { APIError } from "@/lib/api";
+import { sessionFetch } from "@/lib/browserSession";
 import { errorTextWithStatus } from "@/lib/errors";
 import { withCluster } from "@/lib/endpoints";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -63,7 +64,7 @@ async function streamSystemLogs(opts: {
   onPod: (pod: string) => void;
   onChunk: (text: string) => void;
 }): Promise<void> {
-  const res = await fetch(opts.url, {
+  const res = await sessionFetch(opts.url, {
     credentials: "include",
     signal: opts.signal,
   });
@@ -181,7 +182,7 @@ function ClusterSystemLogs() {
   const downloadLogs = async () => {
     setError("");
     try {
-      const res = await fetch(withCluster(logsURL(component, tail, false, pod || undefined)), {
+      const res = await sessionFetch(withCluster(logsURL(component, tail, false, pod || undefined)), {
         credentials: "include",
       });
       if (!res.ok) {

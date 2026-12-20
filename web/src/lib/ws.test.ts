@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { setCurrentCluster } from "./cluster";
+import { bindBrowserSession } from "./browserSession";
 import { openWS, type WSStatus, type WSStatusInfo } from "./ws";
 
 // Minimal in-process WebSocket double used for unit tests. Records
@@ -45,6 +46,32 @@ describe("openWS", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("discards queued and live commands and stops reconnects after another tab signs in", () => {
+    document.cookie = "gameplane_csrf=first; Path=/";
+    bindBrowserSession();
+    try {
+      const start = () => openWS("/ws/servers/game/console", { onMessage: () => {} });
+      const pending = start();
+      pending.send("queued");
+      const connected = start();
+      FakeSocket.instances[1].triggerOpen();
+      start();
+      FakeSocket.instances[2].triggerClose();
+      document.cookie = "gameplane_csrf=second; Path=/";
+      FakeSocket.instances[0].triggerOpen();
+      connected.send("live");
+      vi.advanceTimersByTime(60_000);
+      expect(FakeSocket.instances).toHaveLength(3);
+      for (const socket of FakeSocket.instances) {
+        expect(socket.sent).toEqual([]);
+        expect(socket.readyState).toBe(3);
+      }
+    } finally {
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("uses wss when page is https", () => {

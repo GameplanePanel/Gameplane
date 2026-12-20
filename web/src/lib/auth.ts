@@ -1,4 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { appURL } from "./appURL";
+import { sessionChanged } from "./browserSession";
 import { api, APIError } from "@/lib/api";
 import type { User, Role } from "@/types";
 
@@ -22,23 +24,41 @@ export function identityDenied(error: unknown) {
   return error instanceof APIError && (error.status === 401 || error.status === 403);
 }
 
+function forgetAccount(client: QueryClient) {
+  // Leave the active identity observer and the public instance language alone.
+  client.removeQueries({
+    predicate: ({ queryKey: key }) => key.length !== 1 || (key[0] !== "me" && key[0] !== "auth-locale"),
+  });
+  client.getMutationCache().clear();
+  client.setQueryData(["me"], null);
+}
+
 export function useMe(refetchInterval?: number) {
   return useQuery({
     queryKey: ["me"],
     queryFn: async ({ client, signal }) => {
+      const prior = client.getQueryData<User | null>(["me"]);
+      const restart = () => {
+        // A new document also isolates notices, component state and any late
+        // mutation callbacks. Never publish the new identity in the old tab.
+        forgetAccount(client);
+        location.replace(appURL("/"));
+        return null;
+      };
+      if (!signal.aborted && sessionChanged()) return restart();
       try {
-        return await api<User>("/users/me", { signal });
+        const user = await api<User>("/users/me", { signal });
+        if (!signal.aborted && (sessionChanged() || (prior && prior.id !== user.id))) return restart();
+        return user;
       } catch (error) {
-        // A later network failure must never revive privileges that the
-        // server already rejected. Leave other cached identities alone.
-        if (!signal.aborted && identityDenied(error) && client.getQueryData(["me"])) {
-          client.setQueryData(["me"], null);
-        }
+        if (!signal.aborted && sessionChanged()) return restart();
+        if (!signal.aborted && prior && identityDenied(error)) forgetAccount(client);
         throw error;
       }
     },
     select: (user: User | null) => user ?? undefined,
     refetchInterval,
+    refetchOnWindowFocus: refetchInterval ? "always" : false,
     // A 401 or 403 is a definitive denial. Do not retain a stale identity.
     // Anything else (API rollout, proxy hiccup, a stalled DB connection) is
     // transient, and must not be mistaken for "you are not allowed here".

@@ -5,6 +5,7 @@
 // poll) and to feed the notifications panel.
 
 import type { QueryFilters } from "@tanstack/react-query";
+import { sessionChanged } from "./browserSession";
 
 export interface GameplaneEvent {
   // CRD path segment: "servers" | "templates" | "backups" | "schedules" | "restores"
@@ -41,9 +42,14 @@ export function openEventStream(opts: EventStreamOptions): () => void {
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   function connect() {
-    if (closed || hidden) return;
+    if (closed || hidden || sessionChanged()) return;
     es = new EventSource("/events", { withCredentials: true });
     es.onmessage = (e) => {
+      // EventSource can reconnect on its own with a replacement cookie.
+      if (closed || hidden || sessionChanged()) {
+        es?.close();
+        return;
+      }
       try {
         opts.onEvent(JSON.parse(e.data) as GameplaneEvent);
       } catch {

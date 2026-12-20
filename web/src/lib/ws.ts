@@ -4,6 +4,7 @@
 // Agent-backed routes also carry the selector so unsupported remote calls
 // fail closed instead of connecting to a same-named local game server.
 
+import { sessionChanged } from "./browserSession";
 
 // WebSocket.OPEN state constant. Defined locally to avoid relying on static
 // properties in test stubs that may not implement them.
@@ -56,13 +57,18 @@ export function openWS(path: string, opts: WSOptions) {
     // A reconnect scheduled before close() was called must not open a
     // new socket once the caller has torn down (F-121).
     if (closedByUser) return;
+    if (sessionChanged()) {
+      close();
+      opts.onStatus?.("closed", { attempt });
+      return;
+    }
     let openedAt: number | undefined;
     opts.onStatus?.("connecting", { attempt });
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     sock = new WebSocket(`${proto}//${location.host}${boundPath}`);
     sock.onopen = () => {
-      if (closedByUser) {
-        sock?.close();
+      if (closedByUser || sessionChanged()) {
+        close();
         return;
       }
       // The API upgrades the browser before dialing the game agent. A
@@ -116,6 +122,7 @@ export function openWS(path: string, opts: WSOptions) {
 
   return {
     send(data: string | Blob | BufferSource) {
+      if (sessionChanged()) return close();
       if (closedByUser) return;
 
       // Before the first open: queue the message (bounded by MAX_QUEUED).

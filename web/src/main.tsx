@@ -5,6 +5,7 @@ import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { RouterProvider as AriaRouterProvider } from "react-aria-components";
 
 import { routeTree } from "@/router/tree";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { createAriaNavigate, createAriaUseHref } from "@/lib/ariaRouter";
 import { AppI18nProvider } from "@/lib/i18n/I18nProvider";
 import { DemoBanner } from "@/components/demo/DemoBanner";
@@ -41,6 +42,7 @@ const queryClient = new QueryClient({
 });
 
 async function bootstrap(): Promise<void> {
+  bindBrowserSession();
   // Dynamic-import the MSW worker only when the E2E mock flag is set.
   // VITE_E2E_MOCK comes from web/.env.mock, loaded by `vite --mode mock`
   // (Playwright's webServer in mock target). The branch is statically
