@@ -93,7 +93,8 @@ func TestLifecycle_CloneCreatesNewServer(t *testing.T) {
 			Delete(context.Background(), dst, metav1.DeleteOptions{})
 	})
 
-	resp := doJSON(t, http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": dst})
+	r, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
+	resp := doWithUser(t, r, http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": dst}, admin).Result()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf(":clone status = %d, want 200; body=%s", resp.StatusCode, readBody(t, resp))
 	}

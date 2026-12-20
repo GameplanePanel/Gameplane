@@ -101,8 +101,7 @@ func TestArchiveSelectionRejectsAmbiguityBeforeCreatingWorkers(t *testing.T) {
 				r = newBackupTestRouter(h)
 			}
 			if tc.name == "revoked-before-export" || tc.name == "revoked-before-stage" {
-				ctx := auth.WithUser(req.Context(), &auth.User{ID: 22})
-				req = req.WithContext(access.WithBinding(ctx, access.Binding{Revalidate: func(context.Context, int64) bool { return false }}))
+				req = req.WithContext(access.WithBinding(req.Context(), access.Binding{Revalidate: func(context.Context, int64) bool { return false }}))
 			}
 			for _, value := range tc.header {
 				req.Header.Add(header, value)

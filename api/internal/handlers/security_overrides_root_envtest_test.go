@@ -178,7 +178,8 @@ func TestSecurityRootEnv_CloneRefusedWhileOff(t *testing.T) {
 
 	clone := uniqueResourceName("sec-root-cdst")
 	secAuditDeleteServer(t, clone)
-	rr := secOvDo(t, env.r, secOvHolder(), http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": clone})
+	r, _, _, holder := workloadEnvRoutes(t, env)
+	rr := secOvDo(t, r, holder, http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": clone})
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("clone with root while off = %d, want 403; body=%s", rr.Code, rr.Body.String())
 	}
@@ -187,7 +188,7 @@ func TestSecurityRootEnv_CloneRefusedWhileOff(t *testing.T) {
 	}
 
 	secRootSwitch(t, env, "true")
-	rr = secOvDo(t, env.r, secOvHolder(), http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": clone})
+	rr = secOvDo(t, r, holder, http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": clone})
 	if rr.Code/100 != 2 {
 		t.Fatalf("clone with root while on = %d, want 2xx; body=%s", rr.Code, rr.Body.String())
 	}

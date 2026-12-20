@@ -168,8 +168,10 @@ func TestFleetCompatibilityArchiveConfirmation(t *testing.T) {
 	k := newConfirmFixtureClient("AwaitingConfirmation", 3)
 	h := newUploadTestHandler(t, store, k)
 	r := rbac.Middleware(h.reg)(newUploadTestRouter(h))
-	reader := compatPrincipal(scope.DefaultNamespace, "servers:read", "backups:read")
-	restorer := compatPrincipal(scope.DefaultNamespace, "servers:read", "backups:read", "backups:restore")
+	seedRole(t, store, "archive-reader", "servers:read", "backups:read")
+	seedRole(t, store, "archive-restorer", "servers:read", "backups:read", "backups:restore")
+	reader := workloadTestActor(t, store, "reader", "archive-reader")
+	restorer := workloadTestActor(t, store, "restorer", "archive-restorer")
 	for _, tc := range []struct {
 		user             *auth.User
 		generation, want int
@@ -178,7 +180,7 @@ func TestFleetCompatibilityArchiveConfirmation(t *testing.T) {
 		{restorer, 2, http.StatusConflict},
 		{restorer, 3, http.StatusAccepted},
 	} {
-		rr := doWithUser(t, r, http.MethodPost, "/restores/alpha-restore-1:confirm", map[string]int{"generation": tc.generation}, tc.user)
+		rr := doWithUser(t, r, http.MethodPost, "/restores/alpha-restore-1:confirm", map[string]any{"uid": testRestoreUID, "generation": tc.generation}, tc.user)
 		if rr.Code != tc.want {
 			t.Errorf("generation %d: HTTP %d, want %d: %s", tc.generation, rr.Code, tc.want, rr.Body)
 		}

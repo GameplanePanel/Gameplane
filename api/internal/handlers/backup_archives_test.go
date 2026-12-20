@@ -55,7 +55,7 @@ func fakeBackupClient(objs ...runtime.Object) *kube.Client {
 		kube.GVRBackupExport: "BackupExportList",
 		kube.GVRs["servers"]: "GameServerList",
 	}
-	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scm, gvkr, objs...)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scm, gvkr, archiveObjects(objs)...)
 	return &kube.Client{Dynamic: dyn, Typed: kubefake.NewClientset()}
 }
 
@@ -64,7 +64,7 @@ func newBackupFixture(name, phase, strategy string) *unstructured.Unstructured {
 	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Backup",
-		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace, "uid": "backup-uid-1"},
+		"metadata":   map[string]any{"annotations": map[string]any{kube.RecoveryServerUID: "server-uid"}, "name": name, "namespace": scope.DefaultNamespace, "uid": "backup-uid-1"},
 		"spec":       map[string]any{"serverRef": map[string]any{"name": "alpha"}, "strategy": strategy},
 		"status": map[string]any{
 			"phase":          phase,
@@ -122,18 +122,19 @@ func exportReactor(phase, message string) clienttesting.ReactionFunc {
 	}
 }
 
-func newBackupTestHandler(t *testing.T, store *db.Store, k *kube.Client, maxExports int) *backupArchiveHandler {
+func newBackupTestHandler(t *testing.T, store *db.Store, k *kube.Client, maxExports int) *archiveTestHandler {
 	t.Helper()
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
-	h := newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: maxExports})
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: maxExports}))
 	h.pollInterval = 2 * time.Millisecond
 	h.startTimeout = 2 * time.Second
 	return h
 }
 
-func newBackupTestRouter(h *backupArchiveHandler) *chi.Mux {
+func newBackupTestRouter(h *archiveTestHandler) *chi.Mux {
 	r := chi.NewRouter()
+	r.Use(h.authorized)
 	r.Get("/backups/{name}:download", h.download)
 	return r
 }
@@ -443,7 +444,7 @@ func TestBackupDownloadRemoteRoutesThroughGateway(t *testing.T) {
 	reg.Set(scope.DefaultCluster, home)
 	reg.Set("remote", remote)
 	gateway := &fakeBackupExportGateway{body: "REMOTE"}
-	h := newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3})
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3}))
 	h.pollInterval = 2 * time.Millisecond
 	h.gateway = gateway
 
@@ -497,7 +498,7 @@ func TestBackupDownloadStampsClusterAnnotationOnExport(t *testing.T) {
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, home)
 	reg.Set("remote", remote)
-	h := newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3})
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3}))
 	h.pollInterval = 2 * time.Millisecond
 	h.gateway = &fakeBackupExportGateway{body: "REMOTE"}
 

@@ -23,37 +23,39 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
+func seedPodWorkload(t *testing.T, k *kube.Client, pod *corev1.Pod) {
+	t.Helper()
+	ctx, ns := t.Context(), pod.Namespace
+	name := strings.TrimSuffix(pod.Name, "-0")
+	control := true
+	server := fleetObject("GameServer", ns, name, "uid-"+name)
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, server, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: types.UID("sts-" + name),
+		OwnerReferences: []metav1.OwnerReference{{Name: name, APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", UID: server.GetUID(), Controller: &control}}}}
+	if _, err := k.Typed.AppsV1().StatefulSets(ns).Create(ctx, sts, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pod.UID = types.UID("pod-" + name)
+	pod.OwnerReferences = []metav1.OwnerReference{{Name: name, APIVersion: "apps/v1", Kind: "StatefulSet", UID: sts.UID, Controller: &control}}
+}
+
 func podVisibilityFixture(t *testing.T, controlNS string) (http.Handler, *db.Store, *kube.Registry, *auth.User) {
 	t.Helper()
 	ctx := t.Context()
 	store, reg := newTestStore(t), bindingTestRegistry()
 	ns := scope.DefaultNamespace
 	k := reg.Default()
-	reader := &auth.User{ID: seedUser(t, store, "pod-reader", "viewer", "")}
-	bindAccountActor(t, store, reader, "viewer")
+	reader := workloadTestActor(t, store, "pod-reader", "viewer")
 	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), reader)))
-		})
-	})
+	r.Use(testRuntimeSession(&access.Runtime{Registry: reg, Store: store}, reader))
 	r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, rbac.NewFileAccess(reg, reg)))
 	MountPods(r, reg, controlNS)
 	MountPodEvents(r, reg)
-	control := true
 	for _, name := range []string{"visible", "hidden"} {
-		server := fleetObject("GameServer", ns, name, "uid-"+name)
-		if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Create(ctx, server, metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-		sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: types.UID("sts-" + name),
-			OwnerReferences: []metav1.OwnerReference{{Name: name, APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", UID: server.GetUID(), Controller: &control}}}}
-		if _, err := k.Typed.AppsV1().StatefulSets(ns).Create(ctx, sts, metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
 		pod := podsObj(ns, name+"-0", map[string]string{serverInstanceLabel: name})
-		pod.UID = types.UID("pod-" + name)
-		pod.OwnerReferences = []metav1.OwnerReference{{Name: name, APIVersion: "apps/v1", Kind: "StatefulSet", UID: sts.UID, Controller: &control}}
+		seedPodWorkload(t, k, pod)
 		pod.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "SECRET", Value: "private-" + name}}
 		if _, err := k.Typed.CoreV1().Pods(ns).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)

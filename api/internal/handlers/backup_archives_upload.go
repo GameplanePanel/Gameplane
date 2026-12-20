@@ -21,7 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -119,7 +118,7 @@ func defaultRestoreUploadURL(host backupExportHost, uid string) *url.URL {
 // The body is the raw archive; Content-Length is required and must not
 // exceed the configured maximum.
 func (h *backupArchiveHandler) upload(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := resolveAccessCluster(w, req, h.reg)
 	if !ok {
 		return
 	}
@@ -476,12 +475,12 @@ type confirmRestoreRequest struct {
 	DropTopFolder *bool `json:"dropTopFolder,omitempty"`
 }
 
-// confirm handles POST /restores/{name}:confirm with {"generation": N} and,
+// confirm handles POST /restores/{name}:confirm with {"uid": ID, "generation": N} and,
 // for an archive with a top folder, {"dropTopFolder": true|false}. It succeeds
 // only while the upload Restore waits in AwaitingConfirmation at that
 // generation.
 func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := resolveAccessCluster(w, req, h.reg)
 	if !ok {
 		return
 	}
@@ -507,7 +506,10 @@ func (h *backupArchiveHandler) confirm(w http.ResponseWriter, req *http.Request)
 		h.refuseCode(w, req, auditPath, name, "error", http.StatusInternalServerError, err)
 		return
 	}
-	if r == nil || access.RuntimeFrom(req.Context()) != nil && (body.UID == "" || body.UID != string(r.UID) || !grantArchive(req, k, "restores", name, body.UID, "restores.applyExisting")) {
+	// Check the target pinned by this exact revision. A second Restore GET
+	// could authorize a replacement while we patch the reviewed object.
+	if r == nil || r.Name != name || r.Namespace != ns || body.UID == "" || body.UID != string(r.UID) ||
+		!grantArchive(req, k, "servers", r.Spec.ServerRef.Name, r.ServerUID, "restores.applyExisting") {
 		h.refuseCode(w, req, auditPath, name, "not_found", http.StatusNotFound, errors.New("not found"))
 		return
 	}

@@ -200,8 +200,8 @@ func TestResources_SnapshotSourceRejectsUnfinishedOrAbortedCapture(t *testing.T)
 					k = fakeKubeClient(snapshot, backup, newServerObj("gameplane-games", "alpha"))
 					router, path = mountResourcesRouter(k), "/servers/alpha"
 				case "clone":
-					k = fakeKubeClient(snapshot, backup, snapshotSourceServer("alpha"))
-					router, path, verb = mountLifecycleRouter(k), "/servers/alpha:clone", http.MethodPost
+					k = fakeKubeClient(snapshot, backup, templateObj("minecraft", nil), snapshotSourceServer("alpha"))
+					router, path, verb = cloneTestRouter(t, k), "/servers/alpha:clone", http.MethodPost
 					body = map[string]any{"newName": "beta"}
 				}
 				rr := doWithUser(t, router, verb, path, body, testAdminUser())
@@ -282,11 +282,11 @@ func TestLifecycle_CloneSnapshotReadFailureIsGeneric(t *testing.T) {
 	for _, resource := range []string{"volumesnapshots", "backups"} {
 		t.Run(resource, func(t *testing.T) {
 			snapshot, backup := snapshotSourceObjects()
-			k := fakeKubeClient(snapshot, backup, snapshotSourceServer("alpha"))
+			k := fakeKubeClient(snapshot, backup, templateObj("minecraft", nil), snapshotSourceServer("alpha"))
 			k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", resource, func(ktesting.Action) (bool, runtime.Object, error) {
 				return true, nil, errors.New("private-cluster-address: connection failed")
 			})
-			rr := doWithUser(t, mountLifecycleRouter(k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"}, testAdminUser())
+			rr := doWithUser(t, cloneTestRouter(t, k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"}, testAdminUser())
 			if rr.Code != http.StatusServiceUnavailable || strings.Contains(rr.Body.String(), "private-cluster-address") {
 				t.Fatalf("got %d %s, want generic 503", rr.Code, rr.Body)
 			}
@@ -313,8 +313,12 @@ func TestResources_SnapshotSourceNormalizesClusterSelector(t *testing.T) {
 					router = mountResourcesRouter(k)
 					path, want = "/servers/alpha", http.StatusOK
 				case "clone":
-					k = fakeKubeClient(snapshot, backup, snapshotSourceServer("alpha"))
-					router = mountLifecycleRouter(k)
+					backup.SetAnnotations(map[string]string{kube.RecoveryServerUID: "uid-alpha"})
+					_ = unstructured.SetNestedField(backup.Object, "alpha", "spec", "serverRef", "name")
+					k = fakeKubeClient(snapshot, backup, templateObj("minecraft", nil), snapshotSourceServer("alpha"))
+					rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+					seedRole(t, rt.Store, "snapshot-clone", "templates:read", "servers:read", "servers:write", "backups:read", "backups:restore")
+					router = authenticatedWorkloadRoutes(rt, workloadTestActor(t, rt.Store, "restorer", "snapshot-clone"))
 					path, want, verb = "/servers/alpha:clone", http.StatusOK, http.MethodPost
 					body = map[string]any{"newName": "beta"}
 				}

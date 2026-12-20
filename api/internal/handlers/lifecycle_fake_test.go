@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"bytes"
-	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -165,8 +163,8 @@ func TestLifecycleRejectsAmbiguousConfirmationAndCloneTargets(t *testing.T) {
 }
 
 func TestLifecycle_Clone(t *testing.T) {
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountLifecycleRouter(k)
+	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"), templateObj("minecraft", nil))
+	r := cloneTestRouter(t, k)
 
 	t.Run("happy path", func(t *testing.T) {
 		rr := do(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"})
@@ -213,14 +211,12 @@ func TestLifecycle_CloneRestampsOwner(t *testing.T) {
 	src.SetOwnerReferences([]metav1.OwnerReference{{
 		APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "owner", UID: "uid-1",
 	}})
-	k := fakeKubeClient(src)
-	r := mountLifecycleRouter(k)
-
-	body, _ := json.Marshal(map[string]any{"newName": "beta"})
-	req := httptest.NewRequestWithContext(t.Context(), "POST", "/servers/alpha:clone", bytes.NewReader(body))
-	req = req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 2, Username: "bob"}))
-	rr := httptest.NewRecorder()
-	r.ServeHTTP(rr, req)
+	k := fakeKubeClient(src, templateObj("minecraft", nil))
+	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+	workloadTestActor(t, rt.Store, "alice", "viewer")
+	bob := workloadTestActor(t, rt.Store, "bob", "admin")
+	r := authenticatedWorkloadRoutes(rt, bob)
+	rr := do(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"})
 	if rr.Code != 200 {
 		t.Fatalf("clone: %d %s", rr.Code, rr.Body)
 	}

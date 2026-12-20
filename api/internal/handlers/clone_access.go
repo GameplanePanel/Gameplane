@@ -42,15 +42,13 @@ func (f *cloneRefusal) write(w http.ResponseWriter, r *http.Request, auditor *au
 // detached objects, so the menu and dialog can use the same checks as the write.
 func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unstructured.Unstructured, name string, rules *configRuleCache, content *registryHandler) (*unstructured.Unstructured, *cloneRefusal) {
 	ctx := r.Context()
+	if src == nil || rules == nil || !isPanelSession(ctx) {
+		return nil, &cloneRefusal{"placement", errScopeDenied}
+	}
 	cl, ns := scope.RequestedCluster(r), src.GetNamespace()
-	b, scoped := access.ServerFrom(ctx)
-	if scoped {
-		_, mcp := auth.MCPTokenFromContext(ctx)
-		_, sftp := auth.SFTPCallerFromContext(ctx)
-		if mcp || sftp || (!b.Snapshot.OwnerAuthority(b.Server.Gates(ctx)) && !b.Snapshot.HasFleet("servers:write")) || !copySettingsVisible(ctx, b, src, false) {
-			return nil, &cloneRefusal{"placement", errScopeDenied}
-		}
-	} else if access.RuntimeFrom(ctx) != nil {
+	b, ok := boundWorkload(r, reg, k, ns, src.GetName())
+	if !ok || b.Server.Target.UID != string(src.GetUID()) ||
+		(!b.Snapshot.OwnerAuthority(b.Server.Gates(ctx)) && !b.Snapshot.HasFleet("servers:write")) || !copySettingsVisible(ctx, b, src, false) {
 		return nil, &cloneRefusal{"placement", errScopeDenied}
 	}
 	clone := src.DeepCopy()
@@ -69,7 +67,7 @@ func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unst
 	if !prepareContentEnvironment(ctx, k, clone, src, false) {
 		return nil, &cloneRefusal{"content", errScopeDenied}
 	}
-	if scoped && !b.Snapshot.HasFleet("servers:write") {
+	if !b.Snapshot.HasFleet("servers:write") {
 		// A provision-only role cannot choose arbitrary scheduling labels.
 		clone.SetLabels(nil)
 	}
@@ -95,7 +93,7 @@ func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unst
 	if err := validateSecurityRootRule(ctx, reg, cl, clone, nil); err != nil {
 		return nil, &cloneRefusal{"security", err}
 	}
-	if scoped && (!content.admitInitialContent(r, k, clone, &b, false) || !serverDestinationsCurrent(r, k, clone, nil)) {
+	if !content.admitInitialContent(r, k, clone, &b, false) || !serverDestinationsCurrent(r, k, clone, nil) {
 		return nil, &cloneRefusal{"placement", errScopeDenied}
 	}
 	return clone, nil
@@ -105,12 +103,12 @@ func prepareClone(r *http.Request, reg *kube.Registry, k *kube.Client, src *unst
 // creating. A source label or credential edit need not change its generation.
 func cloneStillAuthorized(r *http.Request, k *kube.Client, src, clone *unstructured.Unstructured, content *registryHandler) bool {
 	ctx := r.Context()
-	initial, bound := access.ServerFrom(ctx)
 	rt := access.RuntimeFrom(ctx)
-	if !bound {
-		return rt == nil && ctx.Err() == nil
+	if !accessRuntimeReady(rt) || src == nil || clone == nil || !isPanelSession(ctx) {
+		return false
 	}
-	if rt == nil || !ws.StreamAuthorized(ctx) {
+	initial, bound := boundWorkload(r, rt.Registry, k, src.GetNamespace(), src.GetName())
+	if !bound || initial.Server.Target.UID != string(src.GetUID()) || !ws.StreamAuthorized(ctx) {
 		return false
 	}
 	target := initial.Server.Target
@@ -212,7 +210,7 @@ func canCopyLiveReferences(ctx context.Context, b access.Binding, src *unstructu
 func previewClone(reg *kube.Registry, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		b, ok := access.ServerFrom(r.Context())
-		if !ok {
+		if !ok || b.Server.Object == nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -221,7 +219,7 @@ func previewClone(reg *kube.Registry, content *registryHandler) http.HandlerFunc
 			http.Error(w, "invalid clone name", http.StatusBadRequest)
 			return
 		}
-		k, ok := resolveCluster(w, r, reg)
+		k, ok := resolveAccessCluster(w, r, reg)
 		if !ok {
 			return
 		}

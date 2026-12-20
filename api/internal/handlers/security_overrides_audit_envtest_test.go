@@ -313,7 +313,8 @@ func TestSecurityAuditEnv_CloneChangeRow(t *testing.T) {
 	secOvFixture(t, src, secOvStored())
 	secAuditDeleteServer(t, clone)
 
-	rr := secOvDo(t, env.r, adminUser(), http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": clone})
+	r, admin, _, _ := workloadEnvRoutes(t, env)
+	rr := secOvDo(t, r, admin, http.MethodPost, "/servers/"+src+":clone", map[string]any{"newName": clone})
 	if rr.Code/100 != 2 {
 		t.Fatalf("admin clone = %d, want 2xx; body=%s", rr.Code, rr.Body.String())
 	}

@@ -323,7 +323,7 @@ func TestRedact_PinnedCloneRejectsPasswordDowngradeBeforeCreate(t *testing.T) {
 			if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(redactNS).Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			rr := do(t, mountLifecycleRouter(k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"})
+			rr := do(t, cloneTestRouter(t, k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"})
 			assertNoSecretLeak(t, rr.Body.String())
 			if mode == "unchanged-passwords" || mode == "empty-passwords" {
 				if rr.Code != http.StatusOK {
@@ -334,7 +334,12 @@ func TestRedact_PinnedCloneRejectsPasswordDowngradeBeforeCreate(t *testing.T) {
 				}
 				return
 			}
-			if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "current template") {
+			if mode == "missing-target" || mode == "missing-source" {
+				// Neither source nor destination may bypass the template's content checks.
+				if rr.Code != http.StatusForbidden {
+					t.Fatalf("unverifiable template: %d %s", rr.Code, rr.Body)
+				}
+			} else if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "current template") {
 				t.Fatalf("unsafe clone: %d %s", rr.Code, rr.Body)
 			}
 			if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(redactNS).Get(t.Context(), "beta", metav1.GetOptions{}); !apierrors.IsNotFound(err) {

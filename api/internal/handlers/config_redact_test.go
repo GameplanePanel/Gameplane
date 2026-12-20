@@ -257,7 +257,7 @@ func TestRedact_CreateDropsMarkerAndRedactsResponse(t *testing.T) {
 
 func TestRedact_CloneResponseHidesPasswordsButCopiesStoredValues(t *testing.T) {
 	k := fakeKubeClient(redactTemplate(), serverWithConfig("alpha", plainConfig()))
-	r := mountLifecycleRouter(k)
+	r := cloneTestRouter(t, k)
 	rr := do(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"})
 	if rr.Code != http.StatusOK {
 		t.Fatalf("clone: %d %s", rr.Code, rr.Body)

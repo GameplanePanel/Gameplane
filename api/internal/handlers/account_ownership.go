@@ -20,6 +20,7 @@ import (
 type accountOwnersKey struct{}
 
 type accountOwners struct {
+	runtime  access.Runtime
 	ids      map[int64]bool
 	revision int64
 }
@@ -38,21 +39,17 @@ func withAccountOwners(ctx context.Context) context.Context {
 // A bearer setup link must be safe to redeem regardless of who issued it.
 // The public acceptance route has no signed-in actor.
 func withOwnershipInventory(ctx context.Context) context.Context {
-	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return ctx
-	}
-	owners := readAccountOwners(ctx, rt)
+	owners := readAccountOwners(ctx, access.RuntimeFrom(ctx))
 	return context.WithValue(ctx, accountOwnersKey{}, owners)
 }
 
 func readAccountOwners(ctx context.Context, rt *access.Runtime) accountOwners {
-	if rt.Registry == nil || rt.Store == nil {
+	if !accessRuntimeReady(rt) || rt.Registry.Management() == nil {
 		return accountOwners{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	var owners accountOwners
+	owners := accountOwners{runtime: *rt}
 	if err := rt.Store.DB.QueryRowContext(ctx, "SELECT revision FROM access_reset_state WHERE id=1 AND active=1").Scan(&owners.revision); err != nil {
 		return accountOwners{}
 	}
@@ -86,7 +83,7 @@ func readAccountOwners(ctx context.Context, rt *access.Runtime) accountOwners {
 			return accountOwners{}
 		}
 		list, err := registrations.List(ctx, metav1.ListOptions{})
-		if err != nil {
+		if err != nil || list == nil {
 			return accountOwners{}
 		}
 		for i := range list.Items {
@@ -126,6 +123,9 @@ func readAccountOwners(ctx context.Context, rt *access.Runtime) accountOwners {
 // or server ownership. Manual enrollment may exempt just the membership whose
 // transfer set has already been checked against this issuer.
 func accountWithoutWorkloadAccess(ctx context.Context, q db.Reader, id int64, except access.Target) (bool, error) {
+	if q == nil || id <= 0 {
+		return false, nil
+	}
 	var outside bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (
         SELECT 1 FROM user_role_bindings WHERE user_id=? AND binding_kind='workload'
@@ -142,9 +142,8 @@ func accountWithoutWorkloadAccess(ctx context.Context, q db.Reader, id int64, ex
 
 func accountWithoutOwnership(ctx context.Context, q db.Reader, id int64) (bool, error) {
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		// SQL-only callers have no workload backend.
-		return true, nil
+	if !accessRuntimeReady(rt) || rt.Registry.Management() == nil || q == nil || id <= 0 || ctx.Err() != nil {
+		return false, nil
 	}
 	owners, ok := ctx.Value(accountOwnersKey{}).(accountOwners)
 	if !ok {
@@ -153,7 +152,7 @@ func accountWithoutOwnership(ctx context.Context, q db.Reader, id int64) (bool, 
 		}
 		owners = readAccountOwners(ctx, rt)
 	}
-	if owners.ids == nil || owners.ids[id] {
+	if owners.runtime != *rt || owners.ids == nil || owners.ids[id] {
 		return false, nil
 	}
 	var revision int64

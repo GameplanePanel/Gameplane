@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -205,9 +206,15 @@ func TestPrivGrant_AllowTargetChange(t *testing.T) {
 		t.Fatalf("privileged target refusal: status %d, want 403", rr.Code)
 	}
 
-	// A delegated manager may change an ordinary account.
+	// Delegation requires a complete ownership inventory even for ordinary accounts.
+	req := pgGuardRequest(t, pgUser(10, "users:manage"))
 	rr = httptest.NewRecorder()
-	if !allowTargetChange(rr, pgGuardRequest(t, pgUser(10, "users:manage")), store.DB, plain) {
+	if allowTargetChange(rr, req, store.DB, plain) || rr.Code != http.StatusForbidden {
+		t.Fatal("delegated manager changed an account without a workload inventory")
+	}
+	req = req.WithContext(access.WithRuntime(req.Context(), &access.Runtime{Registry: bindingTestRegistry(), Store: store}))
+	rr = httptest.NewRecorder()
+	if !allowTargetChange(rr, req, store.DB, plain) {
 		t.Fatal("delegated manager refused an ordinary account")
 	}
 

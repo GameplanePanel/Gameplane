@@ -119,7 +119,11 @@ func TestGenericRestoreConfirmsOnlyAnUnambiguousLiveUpload(t *testing.T) {
 
 func TestSnapshotSelectionPinsArePrivateAndCannotBeRetargeted(t *testing.T) {
 	snapshot, backup := snapshotSourceObjects()
-	k := fakeKubeClient(snapshot, backup)
+	backup.SetAnnotations(map[string]string{access.RecoveryServerUID: "uid-copy"})
+	_ = unstructured.SetNestedField(backup.Object, "copy", "spec", "serverRef", "name")
+	k := fakeKubeClient(snapshot, backup, templateObj("minecraft", nil))
+	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+	u := workloadTestActor(t, rt.Store, "clone-admin", "admin")
 	router := mountResourcesRouter(k)
 	desired := snapshotSourceServer("copy")
 	desired.SetAnnotations(map[string]string{access.RecoveryBackupUID: "forged", snapshotUIDAnnotation: "forged"})
@@ -148,10 +152,14 @@ func TestSnapshotSelectionPinsArePrivateAndCannotBeRetargeted(t *testing.T) {
 		}
 	}
 	src := load()
-	ctx := auth.WithUser(t.Context(), testAdminUser())
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/copy:clone", nil)
+	ctx := auth.WithUser(access.WithRuntime(t.Context(), rt), u)
+	b, err := rt.RecoveryBinding(ctx, u.ID, scope.DefaultCluster, scope.DefaultNamespace, "copy", string(src.GetUID()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(access.WithBinding(ctx, b), http.MethodPost, "/servers/copy:clone", nil)
 	clone := func() bool {
-		_, refusal := prepareClone(req, bindingTestRegistry(), k, src, "clone", newConfigRuleCache(k), nil)
+		_, refusal := prepareClone(req, rt.Registry, k, src, "clone", newConfigRuleCache(k), nil)
 		return refusal == nil
 	}
 	if !clone() {

@@ -56,6 +56,30 @@ func identityRouter(k *kube.Client, authorized *unstructured.Unstructured) http.
 	return r
 }
 
+func identityCloneRouter(t *testing.T, k *kube.Client, authorized *unstructured.Unstructured) http.Handler {
+	t.Helper()
+	dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+	if err := dyn.Tracker().Create(kube.GVRs["templates"], templateObj("minecraft", nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+	seedRole(t, rt.Store, "owner-cloner", "servers:read", "servers:create", "templates:read")
+	if _, err := rt.Store.DB.ExecContext(t.Context(), "INSERT INTO users(id,username,role) VALUES(42,'owner','owner-cloner')"); err != nil {
+		t.Fatal(err)
+	}
+	actor := &auth.User{ID: 42, Username: "owner"}
+	bindAccountActor(t, rt.Store, actor, "owner-cloner")
+	first := true
+	dyn.PrependReactor("get", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) {
+		if first {
+			first = false
+			return true, authorized.DeepCopy(), nil
+		}
+		return false, nil, nil
+	})
+	return authenticatedWorkloadRoutes(rt, actor)
+}
+
 func TestServerIdentity_ReplacedServerRejected(t *testing.T) {
 	for _, tc := range []struct {
 		method, suffix string
@@ -76,7 +100,11 @@ func TestServerIdentity_ReplacedServerRejected(t *testing.T) {
 		t.Run(tc.method+tc.suffix, func(t *testing.T) {
 			authorized, live := identityServer("authorized"), identityServer("replacement")
 			k := fakeKubeClient(live)
-			rr := doWithUser(t, identityRouter(k, authorized), tc.method, "/servers/alpha"+tc.suffix, tc.body, &auth.User{ID: 42})
+			router := identityRouter(k, authorized)
+			if tc.suffix == ":clone" {
+				router = identityCloneRouter(t, k, authorized)
+			}
+			rr := doWithUser(t, router, tc.method, "/servers/alpha"+tc.suffix, tc.body, &auth.User{ID: 42})
 			if rr.Code != http.StatusNotFound {
 				t.Fatalf("got %d %s, want 404 for a replacement", rr.Code, rr.Body)
 			}
@@ -85,8 +113,10 @@ func TestServerIdentity_ReplacedServerRejected(t *testing.T) {
 					t.Fatalf("replacement request performed %s", a.GetVerb())
 				}
 			}
-			if actions := k.Typed.(*kubefake.Clientset).Actions(); len(actions) != 0 {
-				t.Fatalf("replacement request accessed Secrets: %v", actions)
+			for _, a := range k.Typed.(*kubefake.Clientset).Actions() {
+				if tc.suffix != ":clone" || a.GetResource().Resource != "namespaces" {
+					t.Fatalf("replacement request accessed a protected object: %v", a)
+				}
 			}
 		})
 	}
@@ -207,7 +237,11 @@ func TestServerIdentity_CurrentCloneAndDeleteSucceed(t *testing.T) {
 		t.Run(tc.method+tc.suffix, func(t *testing.T) {
 			gs := identityServer("authorized")
 			k := fakeKubeClient(gs)
-			rr := doWithUser(t, identityRouter(k, gs), tc.method, "/servers/alpha"+tc.suffix, tc.body, &auth.User{ID: 42})
+			router := identityRouter(k, gs)
+			if tc.suffix == ":clone" {
+				router = identityCloneRouter(t, k, gs)
+			}
+			rr := doWithUser(t, router, tc.method, "/servers/alpha"+tc.suffix, tc.body, &auth.User{ID: 42})
 			if rr.Code != tc.status {
 				t.Fatalf("got %d %s", rr.Code, rr.Body)
 			}

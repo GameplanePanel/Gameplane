@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/go-chi/chi/v5"
@@ -88,7 +89,7 @@ func TestAccountSuspensionThroughAuthenticatedRoutes(t *testing.T) {
 	}
 	router := chi.NewRouter()
 	router.Use(sessions.Authenticate)
-	router.Use(rbac.Middleware(nil))
+	router.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: bindingTestRegistry(), Store: store}, nil))
 	MountUsers(router, store, sessions, testClusterLister{})
 	path := "/users/" + strconv.FormatInt(target, 10)
 	call := func(method, endpoint, credential string, bearer bool, want int) *httptest.ResponseRecorder {

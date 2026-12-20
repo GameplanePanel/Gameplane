@@ -18,6 +18,15 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+// Recovery objects contain server and repository identities. A mount without
+// access middleware must reject requests before looking up even a single name.
+func resolveResourceCluster(w http.ResponseWriter, r *http.Request, reg *kube.Registry, resource string) (*kube.Client, bool) {
+	if access.RecoveryKind(resource) == "" {
+		return resolveCluster(w, r, reg)
+	}
+	return resolveAccessCluster(w, r, reg)
+}
+
 func recoveryOp(method, path string) sa.Operation {
 	return sa.Operation{Transport: "HTTP", Name: method + " " + path}
 }
@@ -30,6 +39,9 @@ func projectRecovery(ctx context.Context, rt *access.Runtime, actor int64, cl, n
 }
 
 func projectRecoveryRow(ctx context.Context, rt *access.Runtime, actor int64, cl, ns, kind string, obj *unstructured.Unstructured, op sa.Operation, read *collectionRead) (*unstructured.Unstructured, bool) {
+	if !accessRuntimeReady(rt) || actor <= 0 || obj == nil || kind == "" || access.RecoveryKind(kind) != kind {
+		return nil, false
+	}
 	b, err := rt.ChildBinding(ctx, actor, cl, ns, kind, obj)
 	if err != nil && kind == "restores" && op == recoveryOp("GET", "/fleet/restores") {
 		snap, ok := rt.FailedRestoreSnapshot(ctx, actor, cl, ns, obj)
@@ -195,8 +207,8 @@ func serverOwnedSchedule(obj *unstructured.Unstructured) bool {
 func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unstructured.Unstructured, content *registryHandler) bool {
 	ctx := r.Context()
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil || kind == "" {
-		return true
+	if !accessRuntimeReady(rt) || !workloadClientReady(k) || kind == "" || access.RecoveryKind(kind) != kind {
+		return false
 	}
 	u := auth.UserFromContext(ctx)
 	ns, err := scope.Resolve(r)
@@ -205,7 +217,7 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 	}
 	cl := scope.RequestedCluster(r)
 	read := beginCollection(ctx, rt, k, cl, ns)
-	if read == nil || k.Dynamic == nil || obj == nil || !isPanelSession(ctx) {
+	if read == nil || obj == nil || !isPanelSession(ctx) {
 		return false
 	}
 	if r.Method == "PUT" && (live == nil || live.GetName() != obj.GetName() || live.GetNamespace() != ns || live.GetDeletionTimestamp() != nil || live.GetUID() == "" || obj.GetResourceVersion() == "" || live.GetResourceVersion() != obj.GetResourceVersion()) {
@@ -266,6 +278,9 @@ func admitRecovery(r *http.Request, k *kube.Client, kind string, obj, live *unst
 // Check download (including backups.view) on the verified source, independently
 // of the caller's rights on the destination or a client-uploaded archive.
 func storedRestoreSource(ctx context.Context, rt *access.Runtime, actor int64, cl, ns string, backup *unstructured.Unstructured) (access.Binding, bool) {
+	if !accessRuntimeReady(rt) || actor <= 0 || backup == nil {
+		return access.Binding{}, false
+	}
 	src, err := rt.ChildBinding(ctx, actor, cl, ns, "backups", backup)
 	return src, err == nil && recoveryAllowed(ctx, src, "backups.download", access.Projection("backups.download"), nil)
 }
@@ -375,7 +390,7 @@ func admitStoredRestore(r *http.Request, read *collectionRead, actor int64, targ
 func childDelete(r *http.Request, k *kube.Client, kind, ns, name string) (*unstructured.Unstructured, bool) {
 	rt := access.RuntimeFrom(r.Context())
 	u := auth.UserFromContext(r.Context())
-	if rt == nil || u == nil || k == nil || k.Dynamic == nil || (kind != "backups" && kind != "schedules") {
+	if !accessRuntimeReady(rt) || u == nil || u.ID <= 0 || !workloadClientReady(k) || (kind != "backups" && kind != "schedules") {
 		return nil, false
 	}
 	read := beginCollection(r.Context(), rt, k, scope.RequestedCluster(r), ns)
@@ -394,18 +409,19 @@ func childDelete(r *http.Request, k *kube.Client, kind, ns, name string) (*unstr
 
 func grantArchive(r *http.Request, k *kube.Client, kind, name, uid, action string) bool {
 	rt := access.RuntimeFrom(r.Context())
-	if rt == nil {
-		return true
-	}
 	u := auth.UserFromContext(r.Context())
 	ns, err := scope.Resolve(r)
-	if err != nil || u == nil || k == nil || k.Dynamic == nil || rt.Registry == nil || uid == "" {
+	if err != nil || u == nil || u.ID <= 0 || !workloadClientReady(k) || !accessRuntimeReady(rt) || uid == "" || !isPanelSession(r.Context()) {
+		return false
+	}
+	if !(kind == "servers" && (action == "restores.upload" || action == "restores.applyExisting") ||
+		kind == "backups" && action == "backups.download") {
 		return false
 	}
 	ctx := r.Context()
 	cl := scope.RequestedCluster(r)
-	current, ok := rt.Registry.Get(cl)
-	if !ok || current != k {
+	pin := rt.Registry.PinWorkloadClient(cl)
+	if pin.Client() != k || !pin.Current(rt.Registry, cl) {
 		return false
 	}
 	var b access.Binding
@@ -417,18 +433,23 @@ func grantArchive(r *http.Request, k *kube.Client, kind, name, uid, action strin
 			return false
 		}
 		b, err = rt.ChildBinding(ctx, u.ID, cl, ns, kind, obj)
-		if kind == "backups" && (err != nil || !recoveryIdentityMatches(r, "X-Gameplane-Backup-UID", uid) || !currentBackupInputs(ctx, k, obj)) {
+		if err != nil || !recoveryIdentityMatches(r, "X-Gameplane-Backup-UID", uid) || !currentBackupInputs(ctx, k, obj) {
 			return false
 		}
 	}
-	current, ok = rt.Registry.Get(cl)
-	return err == nil && ok && current == k && recoveryIdentityMatches(r, "X-Gameplane-Server-UID", b.Server.Target.UID) && recoveryAllowed(ctx, b, action, access.Projection(action), nil)
+	if err != nil || !recoveryIdentityMatches(r, "X-Gameplane-Server-UID", b.Server.Target.UID) ||
+		!recoveryAllowed(ctx, b, action, access.Projection(action), nil) {
+		return false
+	}
+	live, err := access.ReloadForCaller(ctx, rt.Store, u.ID, b.Server.Target)
+	return err == nil && b.Snapshot.SameAuthority(live) && pin.Current(rt.Registry, cl) && ctx.Err() == nil
 }
 
 // A schedule can be reassigned without changing its UID. Resolve current
 // ownership and project only the current object, never the earlier list row.
 func projectListedRecovery(ctx context.Context, rt *access.Runtime, k *kube.Client, actor int64, cl, ns, kind string, listed *unstructured.Unstructured, path string, read *collectionRead) (*unstructured.Unstructured, bool) {
-	if listed == nil || listed.GetNamespace() != ns || listed.GetName() == "" || listed.GetUID() == "" || k == nil || k.Dynamic == nil {
+	if !accessRuntimeReady(rt) || !workloadClientReady(k) || actor <= 0 || kind == "" || access.RecoveryKind(kind) != kind ||
+		listed == nil || listed.GetNamespace() != ns || listed.GetName() == "" || listed.GetUID() == "" {
 		return nil, false
 	}
 	current, err := k.Dynamic.Resource(kube.GVRs[kind]).Namespace(ns).Get(ctx, listed.GetName(), metav1.GetOptions{})
@@ -440,8 +461,8 @@ func projectListedRecovery(ctx context.Context, rt *access.Runtime, k *kube.Clie
 
 func childProjection(r *http.Request, k *kube.Client, kind string, obj *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
 	rt := access.RuntimeFrom(r.Context())
-	if rt == nil || kind == "" {
-		return obj, true
+	if !accessRuntimeReady(rt) || !workloadClientReady(k) || kind == "" || access.RecoveryKind(kind) != kind {
+		return nil, false
 	}
 	u := auth.UserFromContext(r.Context())
 	ns, err := scope.Resolve(r)

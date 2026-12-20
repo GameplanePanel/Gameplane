@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -121,12 +122,12 @@ func backupMoreRemoteClient(objs ...runtime.Object) *kube.Client {
 
 // backupMoreRemoteHandler builds a handler whose "remote" cluster is remote.
 // A nil gateway leaves the gateway unconfigured.
-func backupMoreRemoteHandler(t *testing.T, store *db.Store, remote *kube.Client, gateway backupExportGateway) *backupArchiveHandler {
+func backupMoreRemoteHandler(t *testing.T, store *db.Store, remote *kube.Client, gateway backupExportGateway) *archiveTestHandler {
 	t.Helper()
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, fakeBackupClient())
 	reg.Set("remote", remote)
-	h := newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3})
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3}))
 	h.pollInterval = 2 * time.Millisecond
 	h.gateway = gateway
 	return h
@@ -145,7 +146,7 @@ func backupMoreWorker(t *testing.T, status int, body string) *httptest.Server {
 }
 
 // backupMoreUseWorker points the handler's export client at srv.
-func backupMoreUseWorker(h *backupArchiveHandler, srv *httptest.Server) {
+func backupMoreUseWorker(h *archiveTestHandler, srv *httptest.Server) {
 	h.tlsClient = srv.Client()
 	h.exportURL = func(_ backupExportHost, uid string) *url.URL {
 		u, _ := url.Parse(srv.URL + "/export/" + uid)
@@ -478,10 +479,27 @@ func TestBackupDownloadRemoteWithoutGatewayIs503(t *testing.T) {
 	}
 }
 
+// Exercise a failure during gateway handoff, after initial authorization.
+func failWorkerServerLookup(k *kube.Client, err error) {
+	dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+	created := false
+	dyn.PrependReactor("create", "backupexports", func(clienttesting.Action) (bool, runtime.Object, error) {
+		created = true
+		return false, nil, nil
+	})
+	dyn.PrependReactor("get", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if created {
+			return true, nil, err
+		}
+		return false, nil, nil
+	})
+}
+
 func TestBackupDownloadRemoteGameServerMissingIs404(t *testing.T) {
 	t.Parallel()
 	store := backupMoreStore(t)
-	remote := backupMoreRemoteClient()
+	remote := backupMoreRemoteClient(backupMoreGameServer(false))
+	failWorkerServerLookup(remote, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), "alpha"))
 	h := backupMoreRemoteHandler(t, store, remote, backupMoreGateway{status: http.StatusOK})
 	rr := do(t, newBackupTestRouter(h), http.MethodGet, "/backups/b1:download?cluster=remote", nil)
 	if rr.Code != http.StatusNotFound {
@@ -497,7 +515,7 @@ func TestBackupDownloadRemoteGameServerLookupErrorIs500(t *testing.T) {
 	t.Parallel()
 	store := backupMoreStore(t)
 	remote := backupMoreRemoteClient(backupMoreGameServer(false))
-	remote.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", "gameservers", backupMoreFail(errors.New("apiserver down")))
+	failWorkerServerLookup(remote, errors.New("apiserver down"))
 	h := backupMoreRemoteHandler(t, store, remote, backupMoreGateway{status: http.StatusOK})
 	rr := do(t, newBackupTestRouter(h), http.MethodGet, "/backups/b1:download?cluster=remote", nil)
 	if rr.Code != http.StatusInternalServerError {
@@ -618,7 +636,9 @@ func TestMountBackupArchivesRegistersRoutes(t *testing.T) {
 	store := backupMoreStore(t)
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, fakeBackupClient())
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{}))
 	r := chi.NewRouter()
+	r.Use(h.authorized)
 	MountBackupArchives(r, reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3})
 
 	// The download route answers a missing Backup with the handler's 404.

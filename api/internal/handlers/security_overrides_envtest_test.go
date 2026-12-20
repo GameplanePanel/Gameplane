@@ -295,14 +295,14 @@ func TestSecurityOverride_Create_ForbiddenWithoutPermission(t *testing.T) {
 // TestSecurityOverride_Clone_PermissionMatrix covers clone: a caller without
 // servers:security cannot clone a server that has an override; admin can.
 func TestSecurityOverride_Clone_PermissionMatrix(t *testing.T) {
-	r := secOvRouter(t)
+	r, admin, writer, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
 
 	t.Run("clone of a server with override without permission is 403", func(t *testing.T) {
 		src := uniqueResourceName("sec-ov-csrc")
 		secOvFixture(t, src, secOvStored())
 		clone := uniqueResourceName("sec-ov-cdst")
 
-		rr := secOvDo(t, r, secOvWriter(), http.MethodPost, "/servers/"+src+":clone",
+		rr := secOvDo(t, r, writer, http.MethodPost, "/servers/"+src+":clone",
 			map[string]any{"newName": clone})
 		t.Cleanup(func() {
 			_ = kubeC.Dynamic.Resource(gvrServers()).
@@ -327,7 +327,7 @@ func TestSecurityOverride_Clone_PermissionMatrix(t *testing.T) {
 				Delete(context.Background(), clone, metav1.DeleteOptions{})
 		})
 
-		rr := secOvDo(t, r, adminUser(), http.MethodPost, "/servers/"+src+":clone",
+		rr := secOvDo(t, r, admin, http.MethodPost, "/servers/"+src+":clone",
 			map[string]any{"newName": clone})
 		if rr.Code/100 != 2 {
 			t.Fatalf("admin clone = %d, want 2xx; body=%s", rr.Code, rr.Body.String())

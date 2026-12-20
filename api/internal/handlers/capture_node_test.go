@@ -183,12 +183,12 @@ func TestNodeExceptionCannotBeGrantedByGenericEditOrClone(t *testing.T) {
 	if err := unstructured.SetNestedField(src.Object, true, "spec", "capture", "nodeDiagnostic"); err != nil {
 		t.Fatal(err)
 	}
-	k := fakeKubeClient(src)
+	k := fakeKubeClient(src, templateObj("minecraft", nil))
 	err := validateAndProtectGameServer(auth.WithUser(t.Context(), testAdminUser()), k, "local", "gameplane-games", "new", src, nil)
 	if err == nil || !strings.Contains(err.Error(), "capture-node-enable") {
 		t.Fatalf("generic create granted exception: %v", err)
 	}
-	rr := doWithUser(t, mountLifecycleRouter(k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"}, testAdminUser())
+	rr := doWithUser(t, cloneTestRouter(t, k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"}, testAdminUser())
 	if rr.Code != http.StatusOK {
 		t.Fatalf("clone: %d %s", rr.Code, rr.Body)
 	}

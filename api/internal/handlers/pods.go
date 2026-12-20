@@ -309,37 +309,20 @@ func (h *podsHandler) listServerPods(w http.ResponseWriter, req *http.Request) {
 	if !validDNSName(w, req, name) {
 		return
 	}
-	k, ok := resolveCluster(w, req, h.reg)
+	k, b, ok := podWorkload(w, req, h.reg, name)
 	if !ok {
 		return
 	}
-	ns, ok := resolveNS(w, req)
-	if !ok {
+	ns := b.Server.Target.Namespace
+	pod, err := k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
+	out := corev1.PodList{Items: []corev1.Pod{}}
+	if err == nil {
+		out.Items = append(out.Items, projectWorkloadPod(pod))
+	}
+	if !currentPodResponse(w, req, k, b) {
 		return
 	}
-	if b, scoped := access.ServerFrom(req.Context()); scoped {
-		pod, err := k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
-		out := corev1.PodList{Items: []corev1.Pod{}}
-		if err == nil {
-			out.Items = append(out.Items, projectWorkloadPod(pod))
-		}
-		if !currentPodResponse(w, req, k, b) {
-			return
-		}
-		writeJSON(w, out)
-		return
-	}
-	list, err := k.Typed.CoreV1().Pods(ns).List(req.Context(), metav1.ListOptions{
-		LabelSelector: serverInstanceLabel + "=" + name,
-	})
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-	for i := range list.Items {
-		list.Items[i].ManagedFields = nil
-	}
-	writeJSON(w, list)
+	writeJSON(w, out)
 }
 
 func (h *podsHandler) tailServerPodLog(w http.ResponseWriter, req *http.Request) {
@@ -365,45 +348,26 @@ func (h *podsHandler) tailServerPodLog(w http.ResponseWriter, req *http.Request)
 		}
 		previous = v
 	}
-	k, ok := resolveCluster(w, req, h.reg)
+	k, b, ok := podWorkload(w, req, h.reg, name)
 	if !ok {
 		return
 	}
-	ns, ok := resolveNS(w, req)
-	if !ok {
-		return
-	}
-	// Refuse a sibling's name before attempting a lookup. A label alone
-	// cannot authorize log access on a bound server request.
-	b, bound := access.ServerFrom(req.Context())
-	var obj *corev1.Pod
-	var err error
-	if bound {
-		if pod != name+"-0" {
-			httperr.Write(w, req, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
-			return
-		}
-		obj, err = k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
-		if err != nil {
-			httperr.Write(w, req, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
-			return
-		}
-		if !currentPodResponse(w, req, k, b) {
-			return
-		}
-	} else {
-		obj, err = k.Typed.CoreV1().Pods(ns).Get(req.Context(), pod, metav1.GetOptions{})
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-	}
-	if obj.Labels[serverInstanceLabel] != name {
+	ns := b.Server.Target.Namespace
+	// Refuse a sibling's name before attempting a lookup.
+	if pod != name+"-0" {
 		httperr.Write(w, req, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
 		return
 	}
+	obj, err := k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
+	if err != nil || obj.Labels[serverInstanceLabel] != name {
+		httperr.Write(w, req, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
+		return
+	}
+	if !currentPodResponse(w, req, k, b) {
+		return
+	}
 	container := strings.TrimSpace(q.Get("container"))
-	if bound && !b.Snapshot.FullBaselineRead() {
+	if !b.Snapshot.FullBaselineRead() {
 		if container != "" && container != "game" {
 			http.Error(w, "container unavailable", http.StatusForbidden)
 			return
@@ -419,15 +383,13 @@ func (h *podsHandler) tailServerPodLog(w http.ResponseWriter, req *http.Request)
 		httperr.Write(w, req, err)
 		return
 	}
-	if bound {
-		owned, err := k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
-		if err != nil || owned.UID != obj.UID {
-			httperr.Write(w, req, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
-			return
-		}
-		if !currentPodResponse(w, req, k, b) {
-			return
-		}
+	owned, err := k.ServerPod(req.Context(), ns, name, b.Server.Object.GetUID())
+	if err != nil || owned.UID != obj.UID {
+		httperr.Write(w, req, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
+		return
+	}
+	if !currentPodResponse(w, req, k, b) {
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

@@ -88,6 +88,9 @@ func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
 }
 
 func TestScheduleDeletePreconditions(t *testing.T) {
+	r, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
+	server := uniqueResourceName("scheduled-server")
+	createServerForLifecycleTest(t, server)
 	name := uniqueResourceName("scheduled")
 	path := "/schedules/" + name
 	schedule := map[string]any{
@@ -95,14 +98,14 @@ func TestScheduleDeletePreconditions(t *testing.T) {
 		"kind":       "BackupSchedule",
 		"metadata":   map[string]any{"name": name},
 		"spec": map[string]any{
-			"serverRef": map[string]any{"name": "alpha"},
+			"serverRef": map[string]any{"name": server},
 			"schedule":  "0 3 * * *",
 			"strategy":  "volume-snapshot",
 		},
 	}
 	create := func() unstructured.Unstructured {
 		t.Helper()
-		resp := doJSON(t, http.MethodPost, "/schedules", schedule)
+		resp := doWithUser(t, r, http.MethodPost, "/schedules", schedule, admin).Result()
 		raw := readBody(t, resp)
 		if resp.StatusCode != http.StatusCreated {
 			t.Fatalf("create schedule: %d %s", resp.StatusCode, raw)
@@ -115,7 +118,7 @@ func TestScheduleDeletePreconditions(t *testing.T) {
 	}
 	remove := func(query string, want int) {
 		t.Helper()
-		resp := doJSON(t, http.MethodDelete, path+query, nil)
+		resp := doWithUser(t, r, http.MethodDelete, path+query, nil, admin).Result()
 		if body := readBody(t, resp); resp.StatusCode != want {
 			t.Fatalf("DELETE %s%s = %d, want %d: %s", path, query, resp.StatusCode, want, body)
 		}
@@ -131,8 +134,10 @@ func TestScheduleDeletePreconditions(t *testing.T) {
 		}
 	})
 	uid, version := string(first.GetUID()), first.GetResourceVersion()
-	first.SetLabels(map[string]string{"changed": "true"})
-	resp := doJSON(t, http.MethodPut, path, first.Object)
+	if err := unstructured.SetNestedField(first.Object, "0 4 * * *", "spec", "schedule"); err != nil {
+		t.Fatal(err)
+	}
+	resp := doWithUser(t, r, http.MethodPut, path, first.Object, admin).Result()
 	if body := readBody(t, resp); resp.StatusCode != http.StatusOK {
 		t.Fatalf("update schedule: %d %s", resp.StatusCode, body)
 	}

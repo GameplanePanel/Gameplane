@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,8 +25,7 @@ func TestArchiveHandoffRechecksOpeningGrant(t *testing.T) {
 	for _, operation := range []string{"upload", "download"} {
 		t.Run(operation, func(t *testing.T) {
 			var revoked atomic.Bool
-			ctx := auth.WithUser(t.Context(), &auth.User{ID: 42})
-			ctx = access.WithBinding(ctx, access.Binding{
+			ctx := access.WithBinding(t.Context(), access.Binding{
 				Server: access.Server{Target: access.Target{
 					Cluster: scope.DefaultCluster, Namespace: scope.DefaultNamespace, Name: "alpha", UID: "server-uid",
 				}},
@@ -117,7 +115,7 @@ func TestRestoreConfirmationRejectsAlreadyConfirmedOrDeletingUpload(t *testing.T
 		}
 		k := fakeRestoreClient(upload)
 		h := newUploadTestHandler(t, newTestStore(t), k)
-		rec := doConfirm(t, newUploadTestRouter(h), "staged", `{"generation":3}`)
+		rec := doConfirm(t, newUploadTestRouter(h), "staged", `{"uid":"`+testRestoreUID+`","generation":3}`)
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("accepted stale confirmation deleting=%t status=%d", deleting, rec.Code)
 		}
@@ -150,9 +148,9 @@ func TestRestoreConfirmationPatchesOnlyReviewedVersion(t *testing.T) {
 		return false, nil, nil
 	})
 	h := newUploadTestHandler(t, newTestStore(t), k)
-	rec := doConfirm(t, newUploadTestRouter(h), "staged", `{"generation":3}`)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("unchanged upload returned %d", rec.Code)
+	rec := doConfirm(t, newUploadTestRouter(h), "staged", `{"uid":"`+testRestoreUID+`","generation":3}`)
+	if rec.Code != http.StatusAccepted || gets != 1 {
+		t.Fatalf("unchanged upload returned %d after %d reads", rec.Code, gets)
 	}
 }
 

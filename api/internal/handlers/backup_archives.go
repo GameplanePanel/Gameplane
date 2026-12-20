@@ -158,7 +158,7 @@ type backupSource struct {
 
 // download handles GET /backups/{name}:download?format=tar.gz|zip.
 func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := resolveAccessCluster(w, req, h.reg)
 	if !ok {
 		return
 	}

@@ -35,18 +35,15 @@ func TestClonePasswordProtectionSurvivesCatalogRaceAndMutation(t *testing.T) {
 				obj.SetUID(types.UID("clone-" + obj.GetName())) // Force the real API server's post-Create cache miss.
 				return false, nil, fake.Tracker().Update(kube.GVRs["templates"], catalogWithoutPasswords(), "")
 			})
-			reg := kube.NewRegistry(scope.DefaultCluster)
-			reg.Set(scope.DefaultCluster, fakeKubeClient())
-			reg.Set(cluster, k)
+			rt := fakeWorkloadRuntime(t, k, cluster)
+			reg, store := rt.Registry, rt.Store
+			user := workloadTestActor(t, store, "clone-admin", "admin")
+			cloneRoutes := authenticatedWorkloadRoutes(rt, user)
 			router := chi.NewRouter()
-			MountLifecycle(router, reg)
 			MountResources(router, reg, nil)
-			store := newTestStore(t)
 			MountOwnership(router, reg, store)
-			user := testAdminUser()
-			user.Perms[cluster] = map[string]map[string]struct{}{"*": {"*": {}}}
 			query := "?cluster=" + cluster
-			rr := doWithUser(t, router, http.MethodPost, "/servers/alpha:clone"+query, map[string]any{"newName": "beta"}, user)
+			rr := doWithUser(t, cloneRoutes, http.MethodPost, "/servers/alpha:clone"+query, map[string]any{"newName": "beta"}, user)
 			if rr.Code != http.StatusOK {
 				t.Fatalf("clone: %d %s", rr.Code, rr.Body)
 			}
@@ -89,7 +86,7 @@ func TestClonePasswordProtectionSurvivesCatalogRaceAndMutation(t *testing.T) {
 			if err := fake.Tracker().Update(kube.GVRs["templates"], redactTemplate(), ""); err != nil {
 				t.Fatal(err)
 			}
-			rr = doWithUser(t, router, http.MethodPost, "/servers/beta:clone"+query, map[string]any{"newName": "gamma"}, user)
+			rr = doWithUser(t, cloneRoutes, http.MethodPost, "/servers/beta:clone"+query, map[string]any{"newName": "gamma"}, user)
 			if rr.Code != http.StatusOK {
 				t.Fatalf("second clone: %d %s", rr.Code, rr.Body)
 			}

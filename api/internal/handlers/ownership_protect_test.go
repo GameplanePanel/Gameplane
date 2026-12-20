@@ -68,6 +68,10 @@ func TestResources_Create_ClearsClientOwnership(t *testing.T) {
 			},
 			"spec": map[string]any{"templateRef": map[string]any{"name": "minecraft"}, "serverRef": map[string]any{"name": "alpha"}},
 		}
+		if tc.kind == "Backup" {
+			r = recoveryTestRouter(t, k)
+			body["spec"] = map[string]any{"serverRef": map[string]any{"name": "alpha"}, "strategy": "volume-snapshot"}
+		}
 		rr := do(t, r, "POST", tc.path, body)
 		if rr.Code != http.StatusCreated {
 			t.Fatalf("%s create: %d %s", tc.path, rr.Code, rr.Body)
@@ -114,44 +118,49 @@ func TestProtectOwnership_KeepsLiveValues(t *testing.T) {
 }
 
 func TestResources_Update_ScheduleKeepsLiveOwnership(t *testing.T) {
-	live := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "gameplane.local/v1alpha1",
-		"kind":       "BackupSchedule",
-		"metadata": map[string]any{
-			"name": "alpha-auto", "namespace": "gameplane-games",
-			"ownerReferences": []any{map[string]any{
-				"apiVersion": "gameplane.local/v1alpha1", "kind": "GameServer", "name": "alpha",
-				"uid": "u1", "controller": true,
-			}},
-			"finalizers": []any{"gameplane.local/keep"},
-		},
-		"spec": map[string]any{"serverRef": map[string]any{"name": "alpha"}},
-	}}
-	k := fakeKubeClient(live)
-	r := mountResourcesRouter(k)
-	body := map[string]any{
-		"apiVersion": "gameplane.local/v1alpha1",
-		"kind":       "BackupSchedule",
-		"metadata": map[string]any{
-			"name": "alpha-auto", "namespace": "gameplane-games",
-			"ownerReferences": dangling(), "finalizers": []any{"evil/x"},
-		},
-		"spec": map[string]any{"serverRef": map[string]any{"name": "alpha"}},
-	}
-	rr := do(t, r, "PUT", "/schedules/alpha-auto", body)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("put: %d %s", rr.Code, rr.Body)
-	}
-	got, err := k.Dynamic.Resource(kube.GVRs["schedules"]).Namespace("gameplane-games").Get(context.Background(), "alpha-auto", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	refs := got.GetOwnerReferences()
-	if len(refs) != 1 || refs[0].Name != "alpha" || refs[0].Kind != "GameServer" || refs[0].UID != "u1" {
-		t.Errorf("ownerReferences = %v, want exactly the live reference", refs)
-	}
-	if f := got.GetFinalizers(); len(f) != 1 || f[0] != "gameplane.local/keep" {
-		t.Errorf("finalizers = %v, want exactly the live finalizer", f)
+	for _, tc := range []struct {
+		name, kind, version string
+		want                int
+	}{
+		{"alpha-auto", "GameServer", "gameplane.local/v1alpha1", http.StatusForbidden},
+		{"independent", "ConfigMap", "v1", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const ns = "gameplane-games"
+			live := fleetObject("BackupSchedule", ns, tc.name, "schedule-uid")
+			live.SetResourceVersion("1")
+			live.SetAnnotations(map[string]string{kube.RecoveryServerUID: "u1"})
+			controller := true
+			live.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: tc.version, Kind: tc.kind, Name: "alpha", UID: "u1", Controller: &controller}})
+			live.SetFinalizers([]string{"gameplane.local/keep"})
+			live.Object["spec"] = map[string]any{
+				"serverRef": map[string]any{"name": "alpha"}, "schedule": "0 3 * * *", "strategy": "volume-snapshot",
+			}
+			k := fakeKubeClient(live)
+			r := recoveryTestRouter(t, k)
+			body := live.DeepCopy()
+			body.Object["metadata"].(map[string]any)["ownerReferences"] = dangling()
+			body.SetFinalizers([]string{"evil/x"})
+			body.Object["spec"].(map[string]any)["schedule"] = "0 5 * * *"
+			rr := do(t, r, "PUT", "/schedules/"+tc.name, body)
+			if rr.Code != tc.want {
+				t.Fatalf("put: %d %s, want %d", rr.Code, rr.Body, tc.want)
+			}
+			got, err := k.Dynamic.Resource(kube.GVRs["schedules"]).Namespace(ns).Get(t.Context(), tc.name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changed := strAt(got, "spec", "schedule") == "0 5 * * *"; changed != (tc.want == http.StatusOK) {
+				t.Fatalf("unexpected persisted schedule: %v", got.Object["spec"])
+			}
+			refs := got.GetOwnerReferences()
+			if len(refs) != 1 || refs[0].Name != "alpha" || refs[0].Kind != tc.kind || refs[0].UID != "u1" {
+				t.Errorf("ownerReferences = %v, want exactly the live reference", refs)
+			}
+			if f := got.GetFinalizers(); len(f) != 1 || f[0] != "gameplane.local/keep" {
+				t.Errorf("finalizers = %v, want exactly the live finalizer", f)
+			}
+		})
 	}
 }
 

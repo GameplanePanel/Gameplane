@@ -11,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -169,10 +168,6 @@ type cloneReq struct {
 
 func cloneHandler(reg *kube.Registry, auditor *audit.Auditor, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
-		if !ok {
-			return
-		}
 		name := chi.URLParam(req, "name")
 		ns, ok := resolveNS(w, req)
 		if !ok {
@@ -191,20 +186,27 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor, content *registryH
 			httperr.WriteMessage(w, req, messages.New("server.lifecycle.name_invalid", nil))
 			return
 		}
+		k, ok := resolveAccessCluster(w, req, reg)
+		if !ok {
+			return
+		}
+		b, bound := boundWorkload(req, reg, k, ns, name)
+		if !bound || b.Revalidate == nil {
+			accountDenied(w, req)
+			return
+		}
 		src, ok := authorizedServer(w, req, k, ns, name)
 		if !ok {
 			return
 		}
-		if b, bound := access.ServerFrom(req.Context()); bound {
-			// Use the same immutable source snapshot that supplied the field decisions.
-			if src.GetUID() != b.Server.Object.GetUID() || src.GetGeneration() != b.Server.Object.GetGeneration() || src.GetDeletionTimestamp() != nil ||
-				!maps.Equal(src.GetAnnotations(), b.Server.Object.GetAnnotations()) || !maps.Equal(src.GetLabels(), b.Server.Object.GetLabels()) ||
-				!reflect.DeepEqual(src.Object["spec"], b.Server.Object.Object["spec"]) {
-				http.Error(w, "source changed", http.StatusConflict)
-				return
-			}
-			src = b.Server.Object
+		// Use the same immutable source snapshot that supplied the field decisions.
+		if src.GetUID() != b.Server.Object.GetUID() || src.GetGeneration() != b.Server.Object.GetGeneration() || src.GetDeletionTimestamp() != nil ||
+			!maps.Equal(src.GetAnnotations(), b.Server.Object.GetAnnotations()) || !maps.Equal(src.GetLabels(), b.Server.Object.GetLabels()) ||
+			!reflect.DeepEqual(src.Object["spec"], b.Server.Object.Object["spec"]) {
+			http.Error(w, "source changed", http.StatusConflict)
+			return
 		}
+		src = b.Server.Object
 		if body.SourceGeneration != nil && *body.SourceGeneration != src.GetGeneration() {
 			http.Error(w, "source changed", http.StatusConflict)
 			return

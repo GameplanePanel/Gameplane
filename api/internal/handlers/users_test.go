@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -32,13 +33,7 @@ func newUsersServer(t *testing.T, caller *auth.User) (*httptest.Server, *db.Stor
 	store := newTestStore(t)
 	sessions := auth.NewSessionStore(store)
 	r := chi.NewRouter()
-	if caller != nil {
-		r.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), caller)))
-			})
-		})
-	}
+	r.Use(testRuntimeSession(&access.Runtime{Registry: bindingTestRegistry(), Store: store}, caller))
 	MountUsers(r, store, sessions, testClusterLister{})
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)

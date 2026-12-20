@@ -203,7 +203,7 @@ func isRemoteCluster(req *http.Request) bool {
 
 func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveResourceCluster(w, req, reg, gvr.Resource)
 		if !ok {
 			return
 		}
@@ -241,13 +241,13 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 				newConfigRuleCache(k).redactList(req.Context(), list)
 			}
 		}
-		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && list != nil && access.RuntimeFrom(req.Context()) != nil {
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && list != nil {
 			rt, u := access.RuntimeFrom(req.Context()), auth.UserFromContext(req.Context())
 			ns, ok := resolveNS(w, req)
 			if !ok {
 				return
 			}
-			if u == nil {
+			if u == nil || read == nil {
 				http.NotFound(w, req)
 				return
 			}
@@ -266,7 +266,7 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 
 func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveResourceCluster(w, req, reg, gvr.Resource)
 		if !ok {
 			return
 		}
@@ -326,7 +326,7 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 
 func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveResourceCluster(w, req, reg, gvr.Resource)
 		if !ok {
 			return
 		}
@@ -399,7 +399,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			}
 		} else {
 			obj.SetNamespace(ns)
-			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, nil, content) {
+			if kind := access.RecoveryKind(gvr.Resource); kind != "" && !admitRecovery(req, k, kind, obj, nil, content) {
 				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
 				return
 			}
@@ -455,7 +455,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		if kind := access.RecoveryKind(gvr.Resource); kind != "" && access.RuntimeFrom(req.Context()) != nil {
+		if kind := access.RecoveryKind(gvr.Resource); kind != "" {
 			projected, visible := childProjection(req, k, kind, created)
 			if visible {
 				_ = json.NewEncoder(w).Encode(projected)
@@ -468,7 +468,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 
 func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor *audit.Auditor, content *registryHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveResourceCluster(w, req, reg, gvr.Resource)
 		if !ok {
 			return
 		}
@@ -581,7 +581,7 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			if cluster(gvr) && !admitTemplateChange(w, req, k, obj, liveOther) {
 				return
 			}
-			if !admitRecovery(req, k, access.RecoveryKind(gvr.Resource), obj, liveOther, content) {
+			if kind := access.RecoveryKind(gvr.Resource); kind != "" && !admitRecovery(req, k, kind, obj, liveOther, content) {
 				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
 				return
 			}
@@ -653,7 +653,7 @@ func pruneTunnelProviderOnSpecChange(ctx context.Context, k *kube.Client, ns, na
 
 func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionResource) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveResourceCluster(w, req, reg, gvr.Resource)
 		if !ok {
 			return
 		}
@@ -705,7 +705,7 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 				deleted = obj
 				options.Preconditions = objectDeletePreconditions(obj)
 			}
-			if kind := access.RecoveryKind(gvr.Resource); kind != "" && access.RuntimeFrom(req.Context()) != nil {
+			if kind := access.RecoveryKind(gvr.Resource); kind != "" {
 				child, ok := childDelete(req, k, kind, ns, name)
 				if !ok {
 					http.NotFound(w, req)

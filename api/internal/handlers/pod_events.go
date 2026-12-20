@@ -50,15 +50,12 @@ type PodEvent struct {
 
 func podEventsHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
-		if !ok {
-			return
-		}
 		name := chi.URLParam(req, "name")
-		ns, ok := resolveNS(w, req)
+		k, b, ok := podWorkload(w, req, reg, name)
 		if !ok {
 			return
 		}
+		ns := b.Server.Target.Namespace
 		// List the namespace's events and filter client-side: a field
 		// selector can only match one involvedObject, but a server's
 		// events span its Pod, StatefulSet and GameServer. Events are
@@ -68,28 +65,24 @@ func podEventsHandler(reg *kube.Registry) http.HandlerFunc {
 			httperr.Write(w, req, err)
 			return
 		}
-		if b, bound := access.ServerFrom(req.Context()); bound {
-			items := currentWorkloadEvents(req.Context(), k, b, list.Items)
-			events := collectServerEvents(items, name)
-			if !b.Snapshot.FullBaselineRead() {
-				for i := range events {
-					ev := &events[i]
-					ev.Message, ev.Source = "", ""
-					if !slices.Contains([]string{"Scheduled", "Pulling", "Pulled", "Created", "Started", "Killing", "BackOff", "Unhealthy", "FailedScheduling", "FailedMount", "Failed"}, ev.Reason) {
-						ev.Reason = "WorkloadEvent"
-					}
-					if ev.Type != "Warning" {
-						ev.Type = "Normal"
-					}
+		items := currentWorkloadEvents(req.Context(), k, b, list.Items)
+		events := collectServerEvents(items, name)
+		if !b.Snapshot.FullBaselineRead() {
+			for i := range events {
+				ev := &events[i]
+				ev.Message, ev.Source = "", ""
+				if !slices.Contains([]string{"Scheduled", "Pulling", "Pulled", "Created", "Started", "Killing", "BackOff", "Unhealthy", "FailedScheduling", "FailedMount", "Failed"}, ev.Reason) {
+					ev.Reason = "WorkloadEvent"
+				}
+				if ev.Type != "Warning" {
+					ev.Type = "Normal"
 				}
 			}
-			if !currentPodResponse(w, req, k, b) {
-				return
-			}
-			writeJSON(w, events)
+		}
+		if !currentPodResponse(w, req, k, b) {
 			return
 		}
-		writeJSON(w, collectServerEvents(list.Items, name))
+		writeJSON(w, events)
 	}
 }
 

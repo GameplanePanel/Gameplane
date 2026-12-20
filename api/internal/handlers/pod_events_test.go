@@ -2,11 +2,10 @@ package handlers
 
 import (
 	"encoding/json"
-	"net/http"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -20,9 +19,11 @@ import (
 const testNS = "gameplane-games"
 
 func newEvent(name, kind, objName, evType, reason, msg, component string, t time.Time) *corev1.Event {
+	prefix := map[string]string{"GameServer": "uid-", "StatefulSet": "sts-", "Pod": "pod-"}
+	uid := prefix[kind] + strings.TrimSuffix(objName, "-0")
 	return &corev1.Event{
 		ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: testNS, UID: types.UID(name)},
-		InvolvedObject: corev1.ObjectReference{Kind: kind, Name: objName, Namespace: testNS},
+		InvolvedObject: corev1.ObjectReference{Kind: kind, UID: types.UID(uid), Name: objName, Namespace: testNS},
 		Type:           evType,
 		Reason:         reason,
 		Message:        msg,
@@ -32,17 +33,11 @@ func newEvent(name, kind, objName, evType, reason, msg, component string, t time
 	}
 }
 
-func mountPodEventsRouter(k *kube.Client) http.Handler {
-	r := chi.NewRouter()
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	MountPodEvents(r, reg)
-	return r
-}
-
 func TestPodEvents_FiltersMapsAndSorts(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	k := &kube.Client{Typed: kubefake.NewClientset(
+		podsObj(testNS, "alpha-0", nil),
+		podsObj(testNS, "beta-0", nil),
 		newEvent("e1", "Pod", "alpha-0", "Normal", "Pulling", "Pulling image itzg/minecraft", "kubelet", base),
 		newEvent("e2", "Pod", "alpha-0", "Warning", "Failed", "Back-off pulling image", "kubelet", base.Add(2*time.Minute)),
 		newEvent("e3", "GameServer", "alpha", "Normal", "Scheduled", "assigned to node-1", "default-scheduler", base.Add(time.Minute)),
@@ -50,7 +45,7 @@ func TestPodEvents_FiltersMapsAndSorts(t *testing.T) {
 		// Unrelated server — must be excluded.
 		newEvent("e5", "Pod", "beta-0", "Normal", "Pulling", "Pulling image valheim", "kubelet", base.Add(3*time.Minute)),
 	)}
-	r := mountPodEventsRouter(k)
+	r := podsRouter(t, podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: k})
 
 	rr := do(t, r, "GET", "/servers/alpha/events", nil)
 	if rr.Code != 200 {
@@ -90,9 +85,12 @@ func TestPodEvents_FiltersMapsAndSorts(t *testing.T) {
 	}
 }
 
-func TestPodEvents_EmptyForUnknownServer(t *testing.T) {
-	k := &kube.Client{Typed: kubefake.NewClientset()}
-	r := mountPodEventsRouter(k)
+func TestPodEvents_EmptyForKnownServerOnly(t *testing.T) {
+	k := &kube.Client{Typed: kubefake.NewClientset(podsObj(testNS, "ghost-0", nil))}
+	r := podsRouter(t, podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: k})
+	if rr := do(t, r, "GET", "/servers/unknown/events", nil); rr.Code != 404 {
+		t.Fatalf("unknown server events returned %d: %s", rr.Code, rr.Body)
+	}
 
 	rr := do(t, r, "GET", "/servers/ghost/events", nil)
 	if rr.Code != 200 {

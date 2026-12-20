@@ -273,12 +273,13 @@ func TestResources_Update_TunnelProviderSwitch_MissingSecretNotAnError(t *testin
 // so a client-supplied origin must never reach the cluster.
 func TestResources_Create_BackupDropsOrigin(t *testing.T) {
 	k := fakeKubeClient()
-	r := mountResourcesRouter(k)
+	r := recoveryTestRouter(t, k)
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Backup",
 		"metadata":   map[string]any{"name": "manual-1"},
 		"spec": map[string]any{
+			"strategy":  "volume-snapshot",
 			"serverRef": map[string]any{"name": "alpha"},
 			"origin":    map[string]any{"scheduleName": "alpha-auto", "scheduleUID": "u1", "serverUID": "u2"},
 		},
