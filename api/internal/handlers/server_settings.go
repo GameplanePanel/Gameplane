@@ -118,7 +118,12 @@ func (h settingsAccess) get(w http.ResponseWriter, r *http.Request) {
 			val = configRedactedMarker
 		}
 		resp.Fields[field] = val
-		resp.Controls[field] = describeSetting(r, b, section, field, (section == "game" || section == "environment") && rules.redacts(field))
+		control := describeSetting(r, b, section, field, (section == "game" || section == "environment") && rules.redacts(field))
+		if section == "version" {
+			control.VersionChoices = b.Server.VersionChoices()
+			control.Editable = control.Editable && len(control.VersionChoices) > 0
+		}
+		resp.Controls[field] = control
 		if section == "security" {
 			if resp.SecurityStatus == nil {
 				resp.SecurityStatus = map[string]map[string]any{}

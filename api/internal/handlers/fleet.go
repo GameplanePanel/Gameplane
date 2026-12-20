@@ -24,6 +24,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 const (
@@ -737,9 +738,17 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 		Permissions      []string        `json:"permissions"`
 		AvailableActions []string        `json:"availableActions"`
 		FullSettings     bool            `json:"fullSettings"`
+		CanOverrideImage bool            `json:"canOverrideImage"`
 		Capture          captureControls `json:"capture"`
-	}{effectiveFleetAccess(req.Context(), b), fleetTarget{cl, ns, name, b.Server.Target.UID}, fleetPermissions(live, cl, ns),
-		detailActions(req.Context(), b), b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"), workloadCaptureControls(req.Context(), k, live, b)}
+	}{
+		fleetServerAccess: effectiveFleetAccess(req.Context(), b),
+		Target:            fleetTarget{cl, ns, name, b.Server.Target.UID},
+		Permissions:       fleetPermissions(live, cl, ns),
+		AvailableActions:  detailActions(req, b),
+		FullSettings:      b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"),
+		Capture:           workloadCaptureControls(req.Context(), k, live, b),
+	}
+	access.CanOverrideImage = access.FullSettings && isPanelSession(req.Context()) && live.Can("*", true, cl, ns) && contentSelectionSafe(b, sa.PackAlias|sa.IDAlias)
 	if !settingsAuthorityCurrent(req.Context(), k, b) {
 		http.NotFound(w, req)
 		return

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -165,7 +166,7 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 	ns := scope.DefaultNamespace
 	query := "?cluster=remote&namespace=" + ns
 	k, _ := reg.Get("remote")
-	tmpl := newTemplateObj("approved", nil, nil)
+	tmpl := customTemplate("approved")
 	tmpl.SetUID("approved-uid")
 	if _, err := k.Dynamic.Resource(kube.GVRs["templates"]).Create(t.Context(), tmpl, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -219,6 +220,34 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 		return rec.Body.String()
 	}
 	provisioner := auth.UserFromContext(ctx)
+	for _, version := range []any{"unknown", "1.7.10+forge", 17.0} {
+		invalid := obj.DeepCopy()
+		if err := unstructured.SetNestedField(invalid.Object, version, "spec", "version"); err != nil {
+			t.Fatal(err)
+		}
+		if err := permitProvision(req, k, ns, invalid); !errors.Is(err, errScopeDenied) {
+			t.Fatalf("undeclared catalog selection %v admitted: %v", version, err)
+		}
+	}
+	for _, missing := range []struct {
+		name   string
+		ctx    context.Context
+		client *kube.Client
+	}{
+		{"runtime", access.WithRuntime(ctx, nil), k},
+		{"actor", access.WithRuntime(t.Context(), rt), k},
+		{"client", ctx, reg.Default()},
+		{"token", auth.WithMCPToken(ctx, 123), k},
+	} {
+		candidate := obj.DeepCopy()
+		candidate.SetNamespace(ns)
+		testRequest := req.WithContext(missing.ctx)
+		if !errors.Is(permitProvision(testRequest, missing.client, ns, candidate), errScopeDenied) ||
+			!errors.Is(checkProvisionTemplateAt(missing.ctx, missing.client, "remote", ns, candidate), errScopeDenied) ||
+			(&registryHandler{}).admitInitialContent(testRequest, missing.client, candidate, nil, false) {
+			t.Fatalf("provisioning accepted wrong %s", missing.name)
+		}
+	}
 	withSchedule := obj.DeepCopy()
 	if err := unstructured.SetNestedField(withSchedule.Object, "0 1 * * *", "spec", "backupPolicy", "schedule"); err != nil {
 		t.Fatal(err)
@@ -227,8 +256,9 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 		t.Fatalf("backup policy must reach the separate schedule authorization check: %v", err)
 	}
 	for field, desired := range map[string]any{
-		"mods":    map[string]any{"ids": []any{map[string]any{"id": "12567"}}},
-		"modpack": map[string]any{"provider": "modrinth", "project": "project", "version": "release"},
+		"customVersion": map[string]any{"version": "1.7.10", "loader": "forge"},
+		"mods":          map[string]any{"ids": []any{map[string]any{"id": "12567"}}},
+		"modpack":       map[string]any{"provider": "modrinth", "project": "project", "version": "release"},
 	} {
 		withContent := obj.DeepCopy()
 		if err := unstructured.SetNestedField(withContent.Object, desired, "spec", field); err != nil {
@@ -263,6 +293,17 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 		t.Fatal("provisioner discovered another server")
 	}
 	callMounted(provisioner, "GET", "/servers/existing", nil, 404)
+	custom := obj.DeepCopy()
+	custom.SetName("new-custom")
+	if err := setServerVersion(custom, "1.7.10+forge"); err != nil {
+		t.Fatal(err)
+	}
+	callMounted(provisioner, "POST", "/servers", custom.Object, 201)
+	created, err := k.GetServer(ctx, ns, custom.GetName())
+	if err != nil || created.GetAnnotations()["gameplane.local/provisioned-template-uid"] != "approved-uid" ||
+		strAt(created, "spec", "customVersion", "loader") != "forge" || strAt(created, "spec", "customVersion", "version") != "1.7.10" {
+		t.Fatalf("custom selection was not pinned: %v %v", created, err)
+	}
 	callMounted(provisioner, "POST", "/servers", obj.Object, 201)
 	commitScopeRole(t, router, "create", "inventory-only", query, map[string]any{"permissions": []string{"servers:inventory"}})
 	reader := seedUser(t, store, "inventory-user", assignedServersOnly, "")
@@ -288,6 +329,7 @@ func TestProvisionerUsesOnlyReviewedTemplateUID(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &result); err != nil || len(result.Items) != 1 || len(result.Items[0].Templates) != 1 || result.Items[0].Templates[0].GetName() != "approved" {
 		t.Fatalf("placement response %d %s", rr.Code, rr.Body)
 	}
+	assertVersionChoices(t, result.Items[0].Templates[0].Object["spec"].(map[string]any))
 	_ = unstructured.SetNestedField(obj.Object, "unapproved", "spec", "templateRef", "name")
 	obj.SetAnnotations(nil)
 	if err := permitProvision(req, k, ns, obj); err == nil {

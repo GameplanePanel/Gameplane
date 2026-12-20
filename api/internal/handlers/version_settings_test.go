@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,6 +41,7 @@ func versionRouter(t *testing.T) versionFixture {
 	provider := &changingCatalog{}
 	set := fakeSet{p: provider}
 	r := contentRouter(rt, user)
+	MountFleet(r, rt.Registry, rt.Store)
 	MountRegistryWithRegistry(r, rt.Registry, set)
 	MountModIDsWithRegistry(r, rt.Registry)
 	MountResourcesWithContent(r, rt.Registry, rt.Store, nil, set, "control")
@@ -79,6 +82,110 @@ func (f versionFixture) putVersion(t *testing.T, id any, want int) {
 	}
 }
 
+func assertVersionChoices(t *testing.T, choices map[string]any) {
+	t.Helper()
+	encoded, err := json.Marshal(choices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"versionEnv", "sha256:", "itzg/", "private-env", "CF_API_KEY", `"env":`, `"image":`} {
+		if strings.Contains(string(encoded), private) {
+			t.Fatalf("private %q in %s", private, encoded)
+		}
+	}
+	rule, _ := choices["customVersion"].(map[string]any)
+	versions, _ := choices["versions"].([]any)
+	if rule["selectionOnly"] != true || len(versions) != 1 {
+		t.Fatalf("incomplete choices %s", encoded)
+	}
+	v, _ := versions[0].(map[string]any)
+	if v["id"] != "1.21.1-neoforge" || v["default"] != true || v["loader"] != "neoforge" || v["displayName"] != "1.21.1 NeoForge" {
+		t.Fatalf("catalog metadata lost: %s", encoded)
+	}
+	for _, field := range []string{`"runtimeTag":"java8"`, `"below":"1.17"`, `"runtimeTag":"java21"`, `"displayName":"Forge"`, `"loader":"fabric"`} {
+		if !strings.Contains(string(encoded), field) {
+			t.Fatalf("missing %q in %s", field, encoded)
+		}
+	}
+}
+
+func TestScopedVersionChoices(t *testing.T) {
+	f := versionRouter(t)
+	tmpl, err := f.k.Dynamic.Resource(kube.GVRs["templates"]).Get(t.Context(), "game", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := tmpl.Object["spec"].(map[string]any)
+	custom := spec["customVersion"].(map[string]any)
+	loaders := custom["loaders"].([]any)
+	loaders[0].(map[string]any)["env"] = []any{map[string]any{"name": "GAME", "value": "private-env"}}
+	projected := placementTemplate(*tmpl)
+	assertVersionChoices(t, projected.Object["spec"].(map[string]any))
+	custom["versionEnv"] = "CF_API_KEY"
+	if choices := access.VersionChoices(spec); choices["customVersion"] != nil || choices["versions"] == nil {
+		t.Fatalf("unsafe rule or missing catalog: %v", choices)
+	}
+
+	template := func() map[string]any {
+		t.Helper()
+		rr := do(t, f.handler, "GET", versionBase+"/template", nil)
+		var result unstructured.Unstructured
+		if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &result) != nil {
+			t.Fatalf("template %d %s", rr.Code, rr.Body)
+		}
+		return result.Object["spec"].(map[string]any)
+	}
+	assertVersionChoices(t, template())
+	f.putVersion(t, "1.7.10+forge", 200)
+	if err := f.deny(t.Context(), "settings.version.view"); err != nil {
+		t.Fatal(err)
+	}
+	limited := template()
+	loader, _, err := unstructured.NestedString(limited, "capabilities", "mods", "activeLoader")
+	if err != nil || loader != "forge" || limited["customVersion"] != nil || limited["versions"] != nil {
+		t.Fatalf("expected only a content loader, got %#v", limited)
+	}
+	if rr := do(t, f.handler, "GET", versionBase+"/settings/version", nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("version read: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestVersionAndImageEditorHints(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		rt, user, k, _ := contentTestPlacement(t)
+		if admin {
+			user = workloadTestActor(t, rt.Store, "image-admin", "admin")
+		}
+		tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(t.Context(), "game", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl.Object["spec"] = customTemplate("game").Object["spec"]
+		if _, err = k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), tmpl, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		r := contentRouter(rt, user)
+		MountFleet(r, rt.Registry, rt.Store)
+		for _, blocked := range []bool{false, true} {
+			if blocked {
+				if err := blockContentAction(t.Context(), rt, user.ID, "settings.version.edit"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rr := do(t, r, "GET", versionBase+"/access", nil)
+			var result struct {
+				Override bool     `json:"canOverrideImage"`
+				Actions  []string `json:"availableActions"`
+			}
+			if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &result) != nil ||
+				result.Override != admin || !slices.Contains(result.Actions, "settings.version.view") ||
+				slices.Contains(result.Actions, "settings.version.edit") != (admin || !blocked) {
+				t.Fatalf("admin=%t blocked=%t %d %s", admin, blocked, rr.Code, rr.Body)
+			}
+		}
+	}
+}
+
 func TestTypedSettingsAndPreviewShareVersionRules(t *testing.T) {
 	f := versionRouter(t)
 	req := previewRequest{Action: "settings.version.edit", Selector: sa.Selector{Field: "version"}, Operation: sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/settings/version"}}
@@ -98,6 +205,7 @@ func TestTypedSettingsAndPreviewShareVersionRules(t *testing.T) {
 		if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &data) != nil || data.Fields["version"] != id || !data.Controls["version"].Editable {
 			t.Fatalf("expected %s: %d %s", id, rr.Code, rr.Body)
 		}
+		assertVersionChoices(t, data.Controls["version"].VersionChoices)
 		f.server.SetResourceVersion(data.ResourceVersion)
 	}
 	if err := f.deny(t.Context(), "settings.version.edit"); err != nil {
@@ -175,17 +283,26 @@ func TestVersionViewBlockPreservesOmittedSelection(t *testing.T) {
 	}
 	desired := f.server.DeepCopy()
 	desired.SetResourceVersion(obj.GetResourceVersion())
-	if err := unstructured.SetNestedField(desired.Object, "changed", "spec", "description"); err != nil {
-		t.Fatal(err)
-	}
+	desired.SetAnnotations(map[string]string{"gameplane.local/description": "changed"})
 	if rr = do(t, f.handler, "PUT", versionBase, desired); rr.Code != 200 {
 		t.Fatalf("unrelated save %d %s", rr.Code, rr.Body)
 	}
-	if err := setServerVersion(desired, "1.21.4+fabric"); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{"1.7.10+forge", "1.21.4+fabric"} {
+		if err := setServerVersion(desired, id); err != nil {
+			t.Fatal(err)
+		}
+		if rr = do(t, f.handler, "PUT", versionBase, desired); rr.Code != 403 {
+			t.Fatalf("hidden selection %q %d %s", id, rr.Code, rr.Body)
+		}
 	}
-	if rr = do(t, f.handler, "PUT", versionBase, desired); rr.Code != 403 {
-		t.Fatalf("hidden replacement %d %s", rr.Code, rr.Body)
+	if rr := do(t, f.handler, "GET", versionBase+"/mods/registry/projects/p1/versions?provider=modrinth&type=modpack&allLoaders=true", nil); rr.Code != http.StatusForbidden || f.provider.gotProject != "" {
+		t.Fatalf("disclosed version or contacted provider: %d %s", rr.Code, rr.Body)
+	}
+	for _, version := range []string{"1.7.10", "1.21.4"} {
+		body := map[string]any{"provider": "modrinth", "project": "p1", "version": "v1", "customVersion": map[string]any{"loader": "forge", "version": version}}
+		if rr := do(t, f.handler, "POST", versionBase+"/modpack", body); rr.Code != http.StatusForbidden || f.provider.gotProject != "" {
+			t.Fatalf("hidden selection %q: %d %s", version, rr.Code, rr.Body)
+		}
 	}
 	f.check(t, "1.7.10+forge", "")
 }

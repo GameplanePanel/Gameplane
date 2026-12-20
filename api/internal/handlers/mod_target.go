@@ -26,13 +26,14 @@ import (
 // Registry provider credentials are deliberately not part of this target: those
 // remain centrally configured by the API administrator.
 type modTarget struct {
-	cluster   string
-	k         *kube.Client
-	namespace string
-	server    *unstructured.Unstructured
-	template  *unstructured.Unstructured
-	approve   func(context.Context, access.Binding) bool
-	idsOnly   bool
+	cluster          string
+	k                *kube.Client
+	namespace        string
+	server           *unstructured.Unstructured
+	template         *unstructured.Unstructured
+	approve          func(context.Context, access.Binding) bool
+	idsOnly          bool
+	needsVersionView bool
 }
 
 // A controller may publish unrelated status while an upstream call runs.
@@ -107,6 +108,7 @@ func (t *modTarget) currentBinding(ctx context.Context) (access.Binding, bool) {
 	live, err := rt.RecoveryBinding(ctx, prior.Snapshot.UserID, t.cluster, t.namespace, t.server.GetName(), key.UID)
 	return live, err == nil && key.RegistrationUID == live.Server.Target.RegistrationUID &&
 		key.NamespaceUID == live.Server.Target.NamespaceUID && prior.Server.SameContentPolicy(live.Server) &&
+		(!t.needsVersionView || prior.CanViewVersion(ctx) && live.CanViewVersion(ctx)) &&
 		t.sameState(t.server, live.Server.Object)
 }
 

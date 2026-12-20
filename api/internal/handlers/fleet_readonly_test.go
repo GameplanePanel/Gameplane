@@ -52,9 +52,12 @@ func tokenProjection(ctx context.Context, r http.Handler, bearer, method, path s
 }
 
 func TestMCPPlacementReadUsesCurrentActorAndSelectedTemplate(t *testing.T) {
-	for _, mode := range []string{"admin", "catalog", "selected", "wrong-uid", "no-provision", "changed", "revoked"} {
+	for _, mode := range []string{"admin", "catalog", "selected", "selected-discoverable", "wrong-uid", "no-provision", "changed", "revoked"} {
 		t.Run(mode, func(t *testing.T) {
 			grants := []string{"servers:create", "templates:use"}
+			if mode == "selected-discoverable" {
+				grants = append(grants, "servers:read")
+			}
 			if mode == "catalog" {
 				grants = []string{"servers:write", "templates:read"}
 			}
@@ -96,7 +99,7 @@ func TestMCPPlacementReadUsesCurrentActorAndSelectedTemplate(t *testing.T) {
 			rr := tokenProjection(t.Context(), r, bearer, "GET", "/fleet/placements?cluster=local&namespace="+scope.DefaultNamespace)
 			var rows fleetResult[fleetPlacement]
 			full := mode == "admin" || mode == "catalog"
-			visible := full || mode == "selected"
+			visible := full || mode == "selected" || mode == "selected-discoverable"
 			if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &rows) != nil || (len(rows.Items) == 1) != visible || strings.Contains(rr.Body.String(), "sensitive-key") || strings.Contains(rr.Body.String(), "private-image") != full {
 				t.Fatalf("%d %s", rr.Code, rr.Body)
 			}
@@ -109,6 +112,14 @@ func TestMCPPlacementReadUsesCurrentActorAndSelectedTemplate(t *testing.T) {
 					want := http.StatusForbidden
 					if full {
 						want = http.StatusOK
+					} else if mode == "selected" {
+						// A creation input grant alone cannot discover clusters
+						// through the raw MCP catalog (spec 037, FR-021).
+						unknown := tokenProjection(t.Context(), r, bearer, "GET", target+"?cluster=missing")
+						want = http.StatusBadRequest
+						if unknown.Code != want || catalog.Body.String() != unknown.Body.String() {
+							t.Fatalf("%s exposed a hidden registration: %d %s vs %d %s", target, catalog.Code, catalog.Body, unknown.Code, unknown.Body)
+						}
 					}
 					if catalog.Code != want || strings.Contains(catalog.Body.String(), "private-image") != full || strings.Contains(catalog.Body.String(), "sensitive-key") {
 						t.Fatalf("%s: %d %s", target, catalog.Code, catalog.Body)
@@ -145,10 +156,11 @@ func TestMCPAdministratorKeepsReadsWithoutMutationHints(t *testing.T) {
 	var info struct {
 		fleetServerAccess
 		Full        bool            `json:"fullSettings"`
+		Image       bool            `json:"canOverrideImage"`
 		Capture     captureControls `json:"capture"`
 		Permissions []string        `json:"permissions"`
 	}
-	if json.Unmarshal([]byte(raw), &info) != nil || !info.Capture.Read || info.Capture.EditRetention || info.Capture.Enable || info.Capture.Disable || info.Capture.Start || info.CanWrite || info.CanDelete || info.CanControl || info.Full || slices.Contains(info.Permissions, "servers:write") {
+	if json.Unmarshal([]byte(raw), &info) != nil || !info.Capture.Read || info.Capture.EditRetention || info.Capture.Enable || info.Capture.Disable || info.Capture.Start || info.CanWrite || info.CanDelete || info.CanControl || info.Full || info.Image || slices.Contains(info.Permissions, "servers:write") {
 		t.Fatal(raw)
 	}
 	if rr := tokenProjection(t.Context(), r, token, "POST", "/servers/arena:capture-start"); rr.Code != 403 {

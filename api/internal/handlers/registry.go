@@ -199,6 +199,14 @@ func (h *registryHandler) versions(w http.ResponseWriter, req *http.Request) {
 	}
 	typ := req.URL.Query().Get("type")
 	allLoaders := typ == "modpack" && allLoadersRequested(req)
+	prior, bound := access.ServerFrom(req.Context())
+	if allLoaders {
+		if !bound || !prior.CanViewVersion(req.Context()) {
+			accountDenied(w, req)
+			return
+		}
+		target.needsVersionView = true
+	}
 	filter := registry.Filter{Loader: loader, GameVersion: gameVersion, ProjectType: typ}
 	if allLoaders {
 		filter.Loader, filter.GameVersion = "", ""
@@ -214,7 +222,11 @@ func (h *registryHandler) versions(w http.ResponseWriter, req *http.Request) {
 		// blocks is never offered; its verdict is computed once per entry.
 		prov, _ := pickProvider(target.template, req.URL.Query().Get("provider"))
 		ctx := req.Context()
-		b, bound := access.ServerFrom(ctx)
+		live, currentPolicy := target.currentBinding(ctx)
+		if !currentPolicy {
+			accountDenied(w, req)
+			return
+		}
 		current := currentServerVersionID(target)
 		unblocked := map[string]bool{}
 		allowed := func(entry map[string]any) bool {
@@ -224,7 +236,8 @@ func (h *registryHandler) versions(w http.ResponseWriter, req *http.Request) {
 			}
 			ok, seen := unblocked[id]
 			if !seen {
-				ok = bound && (id == current || canSelectPackVersion(req, b, id)) && h.blockedReasonFor(ctx, target, prov, entry) == ""
+				ok = (id == current || canSelectPackVersion(req, prior, id) && canSelectPackVersion(req, live, id)) &&
+					h.blockedReasonFor(ctx, target, prov, entry) == ""
 				unblocked[id] = ok
 			}
 			return ok
@@ -271,8 +284,8 @@ func (h *registryHandler) modpackDeps(w http.ResponseWriter, req *http.Request) 
 // /mods/install instead, so they get a 409 here. The body is either the new
 // {provider, project, version, title, versionName, backupFirst} (version
 // required) or the legacy {"ref"} with ?provider= (project = ref, no pinned
-// version). 400s (shape, version, backup destination) come before the 409s
-// (key not shared, change in progress).
+// version). Check the target image's key-sharing policy before sending the
+// selected version to its provider.
 func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Request) {
 	target, ok := loadModTarget(w, req, h.clients, h.k)
 	if !ok {
@@ -324,6 +337,7 @@ func (h *registryHandler) installModpack(w http.ResponseWriter, req *http.Reques
 		httperr.WriteMessage(w, req, messages.New(reason, nil))
 		return
 	}
+	target.needsVersionView = body.ServerVersion != "" || body.CustomVersion != nil
 	if h.blockedReasonFor(req.Context(), target, prov, runEntry) != "" {
 		httperr.WriteMessage(w, req, messages.New("server.modpack.key_required", nil))
 		return

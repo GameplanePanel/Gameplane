@@ -2390,6 +2390,8 @@ export interface paths {
                             availableActions?: string[];
                             /** @description The complete settings representation is available for this caller. */
                             fullSettings?: boolean;
+                            /** @description The current server image override can be set or cleared in full Settings. */
+                            canOverrideImage?: boolean;
                             power?: ("start" | "stop" | "restart" | "wake")[];
                             /** @description Capture duties on the current workload backend. Each visible history item supplies its own controls. */
                             capture?: {
@@ -10943,8 +10945,13 @@ export interface paths {
                         version?: string;
                         title?: string;
                         versionName?: string;
-                        /** @description A version change also requires access to edit this setting. */
+                        /** @description An explicit selection needs Version view. Changing it also requires Version edit. */
                         serverVersion?: string;
+                        /** @description Alternative to serverVersion with the same authorization checks. */
+                        customVersion?: {
+                            version: string;
+                            loader: string;
+                        };
                         backupFirst?: boolean;
                     } & (unknown | unknown);
                 };
@@ -10973,6 +10980,20 @@ export interface paths {
                 };
                 /** @description Provider conflict or change in progress */
                 409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Registry unavailable or provider not declared */
+                501: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Provider could not verify the selected version */
+                502: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -11473,7 +11494,7 @@ export interface paths {
                     provider?: string;
                     /** @description Use modpack for packs. */
                     type?: string;
-                    /** @description Only applies to pack browsing. */
+                    /** @description Pack version matches include server version labels and require settings.version.view. Selecting a different server version also requires settings.version.edit. */
                     allLoaders?: boolean;
                 };
                 header?: {
@@ -11497,6 +11518,13 @@ export interface paths {
                 };
                 /** @description Invalid project ID */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Catalog or version access unavailable */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -15964,6 +15992,34 @@ export interface components {
             /** @description Opaque digest returned by a fresh preview of the same change. */
             preview?: string;
         };
+        /** @description Selection metadata for the current server or placement. Contains no launch environment, image location or digest. */
+        VersionChoices: {
+            versions?: {
+                id?: string;
+                displayName?: string;
+                loader?: string;
+                default?: boolean;
+            }[];
+            customVersion?: {
+                /** @constant */
+                selectionOnly: true;
+                displayName?: string;
+                placeholder?: string;
+                pattern: string;
+                loaders: {
+                    loader: string;
+                    displayName: string;
+                }[];
+                images: components["schemas"]["VersionRuntimeRanges"];
+                snapshotImages?: components["schemas"]["VersionRuntimeRanges"];
+            };
+        };
+        VersionRuntimeRanges: {
+            /** @description Exclusive upper bound. Omitted on the final range. */
+            below?: string;
+            /** @description Empty if there is no tag to display. */
+            runtimeTag: string;
+        }[];
         SettingsProjection: {
             uid: string;
             resourceVersion: string;
@@ -15975,6 +16031,7 @@ export interface components {
                     kind: string;
                     label?: string;
                     choices?: string[];
+                    versionChoices?: components["schemas"]["VersionChoices"];
                     editable: boolean;
                     contentControl?: string;
                     removalOnly?: boolean;
@@ -15987,6 +16044,7 @@ export interface components {
         SettingsWrite: {
             uid: string;
             resourceVersion: string;
+            /** @description For the version section, set version to a catalog ID, <version>+<loader> or null for the template default. */
             fields: {
                 [key: string]: unknown;
             };

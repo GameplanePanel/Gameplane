@@ -188,10 +188,19 @@ func permitProvision(req *http.Request, k *kube.Client, ns string, obj *unstruct
 	return permitProvisionAt(req.Context(), k, scope.RequestedCluster(req), ns, obj)
 }
 
+func provisionTargetReady(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string, obj *unstructured.Unstructured) bool {
+	if !accessRuntimeReady(rt) || !isPanelSession(ctx) || !workloadClientReady(k) || ctx.Err() != nil ||
+		auth.UserFromContext(ctx).ID <= 0 || obj == nil || ns == "" || ns == "*" || obj.GetNamespace() != "" && obj.GetNamespace() != ns {
+		return false
+	}
+	current, ok := rt.Registry.Get(cl)
+	return ok && current == k
+}
+
 func permitProvisionAt(ctx context.Context, k *kube.Client, cl, ns string, obj *unstructured.Unstructured) error {
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return nil
+	if !provisionTargetReady(ctx, rt, k, cl, ns, obj) {
+		return errScopeDenied
 	}
 	u := auth.UserFromContext(ctx)
 	// Full writers still pass validateSnapshotDataSource during admission.
@@ -205,7 +214,7 @@ func permitProvisionAt(ctx context.Context, k *kube.Client, cl, ns string, obj *
 		// and each content effect on the final destination before dispatch.
 		for field := range spec {
 			switch field {
-			case "name", "description", "templateRef", "version", "config", "storage", "networking", "resources", "security", "backupPolicy", "mods", "modpack":
+			case "name", "description", "templateRef", "version", "customVersion", "config", "storage", "networking", "resources", "security", "backupPolicy", "mods", "modpack":
 			default:
 				return errScopeDenied
 			}
@@ -217,6 +226,7 @@ func permitProvisionAt(ctx context.Context, k *kube.Client, cl, ns string, obj *
 		}{
 			{"templateRef", []string{"name"}},
 			{"storage", []string{"size"}},
+			{"customVersion", []string{"version", "loader"}},
 			{"resources", []string{"limits", "requests"}},
 		} {
 			fields, _, err := unstructured.NestedMap(obj.Object, "spec", group.section)
@@ -238,8 +248,8 @@ func permitProvisionAt(ctx context.Context, k *kube.Client, cl, ns string, obj *
 
 func checkProvisionTemplateAt(ctx context.Context, k *kube.Client, cl, ns string, obj *unstructured.Unstructured) error {
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return nil
+	if !provisionTargetReady(ctx, rt, k, cl, ns, obj) {
+		return errScopeDenied
 	}
 	u := auth.UserFromContext(ctx)
 	if !rbac.InfrastructureAllowed(u, cl, ns, "servers:create", "servers:write") {
@@ -249,29 +259,28 @@ func checkProvisionTemplateAt(ctx context.Context, k *kube.Client, cl, ns string
 	if name == "" {
 		return errors.New("a template is required")
 	}
-	if k == nil || k.Dynamic == nil {
-		return errScopeDenied
-	}
 	tmpl, err := k.Dynamic.Resource(kube.GVRs["templates"]).Get(ctx, name, metav1.GetOptions{})
-	if err != nil || tmpl == nil || tmpl.GetName() != name || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil {
+	if err != nil || tmpl == nil || tmpl.GetUID() == "" || tmpl.GetName() != name || tmpl.GetNamespace() != "" || tmpl.GetDeletionTimestamp() != nil {
 		return errScopeDenied
 	}
-	if u.Can("templates:read", true, cl, "") {
-		return nil
+	if !u.Can("templates:read", true, cl, "") {
+		uids, err := selectedUIDs(ctx, rt, u, cl, ns, "templates:use")
+		if err != nil {
+			return err
+		}
+		if !uids[string(tmpl.GetUID())] {
+			return errScopeDenied
+		}
+		ann := obj.GetAnnotations()
+		if ann == nil {
+			ann = map[string]string{}
+		}
+		ann["gameplane.local/provisioned-template-uid"] = string(tmpl.GetUID())
+		obj.SetAnnotations(ann)
 	}
-	uids, err := selectedUIDs(ctx, rt, u, cl, ns, "templates:use")
-	if err != nil {
-		return err
-	}
-	if !uids[string(tmpl.GetUID())] {
+	if !access.CatalogSelectionAllowed(tmpl, obj) {
 		return errScopeDenied
 	}
-	ann := obj.GetAnnotations()
-	if ann == nil {
-		ann = map[string]string{}
-	}
-	ann["gameplane.local/provisioned-template-uid"] = string(tmpl.GetUID())
-	obj.SetAnnotations(ann)
 	return nil
 }
 
@@ -279,23 +288,14 @@ func placementTemplate(obj unstructured.Unstructured) unstructured.Unstructured 
 	source, _ := obj.Object["spec"].(map[string]any)
 	rules, valid := sa.ModConfigurationAliases(source)
 	_, credentials, verified := sa.TemplatePasswords(source)
-	spec := map[string]any{}
+	spec := access.VersionChoices(source)
 	for _, key := range []string{"displayName", "game", "description", "categories", "version", "icon", "ports", "resources", "storage"} {
 		if v, found, _ := unstructured.NestedFieldCopy(obj.Object, "spec", key); found {
 			spec[key] = v
 		}
 	}
-	for _, group := range []struct {
-		key    string
-		fields []string
-	}{
-		{"versions", []string{"id", "displayName", "loader"}},
-		{"configSchema", []string{"name", "displayName", "type", "description", "required", "enum", "min", "max", "minLength", "maxLength", "placeholder", "applyOnRestart"}},
-	} {
-		entries, found, _ := unstructured.NestedSlice(obj.Object, "spec", group.key)
-		if !found {
-			continue
-		}
+	entries, found, _ := unstructured.NestedSlice(obj.Object, "spec", "configSchema")
+	if found {
 		out := []any{}
 		for _, entry := range entries {
 			item, ok := entry.(map[string]any)
@@ -303,30 +303,28 @@ func placementTemplate(obj unstructured.Unstructured) unstructured.Unstructured 
 				continue
 			}
 			row := map[string]any{}
-			for _, field := range group.fields {
+			for _, field := range []string{"name", "displayName", "type", "description", "required", "enum", "min", "max", "minLength", "maxLength", "placeholder", "applyOnRestart"} {
 				if v, ok := item[field]; ok {
 					row[field] = v
 				}
 			}
-			if group.key == "configSchema" {
-				name, _ := item["name"].(string)
-				rule := rules[name]
-				if !valid {
-					row["contentControl"] = "protected"
-				} else if control := rule.Control(); control != "" {
-					row["contentControl"] = control
-				}
-				if !valid || !verified || credentials[name] {
-					row["type"] = "password"
-					delete(row, "enum")
-					delete(row, "placeholder")
-				} else if v, ok := item["default"]; ok && rule.DisplayDefault(v) {
-					row["default"] = v
-				}
+			name, _ := item["name"].(string)
+			rule := rules[name]
+			if !valid {
+				row["contentControl"] = "protected"
+			} else if control := rule.Control(); control != "" {
+				row["contentControl"] = control
+			}
+			if !valid || !verified || credentials[name] {
+				row["type"] = "password"
+				delete(row, "enum")
+				delete(row, "placeholder")
+			} else if v, ok := item["default"]; ok && rule.DisplayDefault(v) {
+				row["default"] = v
 			}
 			out = append(out, row)
 		}
-		spec[group.key] = out
+		spec["configSchema"] = out
 	}
 	return unstructured.Unstructured{Object: map[string]any{"apiVersion": obj.GetAPIVersion(), "kind": obj.GetKind(), "metadata": map[string]any{"name": obj.GetName(), "uid": string(obj.GetUID())}, "spec": spec}}
 }

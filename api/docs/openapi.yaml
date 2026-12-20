@@ -790,6 +790,45 @@ components:
       type: "object"
       properties:
         preview: { type: "string", description: "Opaque digest returned by a fresh preview of the same change." }
+    VersionChoices:
+      type: object
+      description: "Selection metadata for the current server or placement. Contains no launch environment, image location or digest."
+      properties:
+        versions:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              displayName: { type: string }
+              loader: { type: string }
+              default: { type: boolean }
+        customVersion:
+          type: object
+          required: [selectionOnly, pattern, loaders, images]
+          properties:
+            selectionOnly: { type: boolean, const: true }
+            displayName: { type: string }
+            placeholder: { type: string }
+            pattern: { type: string }
+            loaders:
+              type: array
+              items:
+                type: object
+                required: [loader, displayName]
+                properties:
+                  loader: { type: string }
+                  displayName: { type: string }
+            images: { "$ref": "#/components/schemas/VersionRuntimeRanges" }
+            snapshotImages: { "$ref": "#/components/schemas/VersionRuntimeRanges" }
+    VersionRuntimeRanges:
+      type: array
+      items:
+        type: object
+        required: [runtimeTag]
+        properties:
+          below: { type: string, description: "Exclusive upper bound. Omitted on the final range." }
+          runtimeTag: { type: string, description: "Empty if there is no tag to display." }
     SettingsProjection:
       type: "object"
       required: ["uid","resourceVersion","fields"]
@@ -806,6 +845,7 @@ components:
               kind: { type: string }
               label: { type: string }
               choices: { type: array, items: { type: string } }
+              versionChoices: { "$ref": "#/components/schemas/VersionChoices" }
               editable: { type: boolean }
               contentControl: { type: string }
               removalOnly: { type: boolean }
@@ -816,7 +856,10 @@ components:
       properties:
         uid: { type: "string" }
         resourceVersion: { type: "string" }
-        fields: { type: "object", additionalProperties: true }
+        fields:
+          type: object
+          additionalProperties: true
+          description: "For the version section, set version to a catalog ID, <version>+<loader> or null for the template default."
     DecisionPreview:
       type: "object"
       required: ["requests"]
@@ -2040,6 +2083,7 @@ paths:
                     type: "array"
                     items: { type: "string" }
                   fullSettings: { type: "boolean", description: "The complete settings representation is available for this caller." }
+                  canOverrideImage: { type: "boolean", description: "The current server image override can be set or cleared in full Settings." }
                   power: { type: "array", items: { type: "string", enum: ["start", "stop", "restart", "wake"] } }
                   capture:
                     type: "object"
@@ -4665,6 +4709,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
+              not: { required: [serverVersion, customVersion] }
               oneOf:
                 - required: [project, version]
                   not: { required: [ref] }
@@ -4677,13 +4722,23 @@ paths:
                 version: { type: string, maxLength: 64 }
                 title: { type: string }
                 versionName: { type: string }
-                serverVersion: { type: string, description: "A version change also requires access to edit this setting." }
+                serverVersion: { type: string, description: "An explicit selection needs Version view. Changing it also requires Version edit." }
+                customVersion:
+                  type: object
+                  description: "Alternative to serverVersion with the same authorization checks."
+                  additionalProperties: false
+                  required: [version, loader]
+                  properties:
+                    version: { type: string, minLength: 1, maxLength: 32 }
+                    loader: { type: string, minLength: 1, maxLength: 40 }
                 backupFirst: { type: boolean }
       responses:
         '202': { description: Installation accepted }
         '400': { description: Invalid selection or version }
         '403': { description: Missing permission or stale backup destination }
         '409': { description: Provider conflict or change in progress }
+        '501': { description: Registry unavailable or provider not declared }
+        '502': { description: Provider could not verify the selected version }
     delete:
       summary: Queue removal of the selected pack
       parameters:
@@ -4829,10 +4884,11 @@ paths:
       parameters:
         - { in: query, name: provider, schema: { type: string } }
         - { in: query, name: type, description: "Use modpack for packs.", schema: { type: string } }
-        - { in: query, name: allLoaders, description: "Only applies to pack browsing.", schema: { type: boolean } }
+        - { in: query, name: allLoaders, description: "Pack version matches include server version labels and require settings.version.view. Selecting a different server version also requires settings.version.edit.", schema: { type: boolean } }
       responses:
         '200': { description: Project versions }
         '400': { description: Invalid project ID }
+        '403': { description: Catalog or version access unavailable }
         '501': { description: Registry unavailable }
         '502': { description: Version lookup failed }
   '/servers/{name}/mods/registry/providers':

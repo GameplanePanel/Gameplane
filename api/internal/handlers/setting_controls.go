@@ -9,12 +9,13 @@ import (
 )
 
 type settingControl struct {
-	Kind           string   `json:"kind"`
-	Label          string   `json:"label,omitempty"`
-	Choices        []string `json:"choices,omitempty"`
-	Editable       bool     `json:"editable"`
-	ContentControl string   `json:"contentControl,omitempty"`
-	RemovalOnly    bool     `json:"removalOnly,omitempty"`
+	Kind           string         `json:"kind"`
+	Label          string         `json:"label,omitempty"`
+	Choices        []string       `json:"choices,omitempty"`
+	Editable       bool           `json:"editable"`
+	ContentControl string         `json:"contentControl,omitempty"`
+	RemovalOnly    bool           `json:"removalOnly,omitempty"`
+	VersionChoices map[string]any `json:"versionChoices,omitempty"`
 }
 
 // describeSetting exposes editor metadata only after the precise field view

@@ -62,21 +62,32 @@ func (s Server) DisplayTemplate(ctx context.Context, snapshot Snapshot) map[stri
 		}
 	}
 	caps["status"] = map[string]any{"metrics": allowed}
+	versionView := can("settings.version.view", sa.Selector{Field: "version"})
+	if versionView {
+		for key, value := range s.VersionChoices() {
+			spec[key] = value
+		}
+	}
 	if can("content.view", sa.Selector{}) || can("content.browse", sa.Selector{}) {
 		mods, found, _ := unstructured.NestedMap(s.templateSpec, "capabilities", "mods")
 		if found {
-			caps["mods"] = displayMods(mods)
-			versions, _, _ := unstructured.NestedSlice(s.templateSpec, "versions")
-			view := []any{}
-			for _, raw := range versions {
-				version, _ := raw.(map[string]any)
-				view = append(view, displayFields(version, "id", "displayName", "loader", "default"))
+			view := displayMods(mods)
+			if !versionView {
+				s.addActiveLoader(view)
 			}
-			spec["versions"] = view
+			caps["mods"] = view
 		}
 	}
 	spec["capabilities"] = caps
 	return map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": "GameTemplate", "metadata": map[string]any{"name": name}, "spec": spec}
+}
+
+// The content tab must resolve the current mod volume even when the
+// version field is private. An empty hint rules out assuming the default.
+func (s Server) addActiveLoader(mods map[string]any) {
+	entry, _ := runtimeVersion(s.Object, s.templateSpec)
+	loader, _ := entry["loader"].(string)
+	mods["activeLoader"] = loader
 }
 
 func (s Server) addModerationHint(row map[string]any, id string) {
@@ -123,6 +134,18 @@ func (b Binding) WithControlHints(ctx context.Context, tmpl *unstructured.Unstru
 		req := b.Server.Request("actions.run", sa.Selector{ActionID: id}, Projection("actions.run"))
 		if b.Snapshot.Decide(req, gates).Status == Permitted {
 			b.Server.addModerationHint(row, id)
+		}
+	}
+	mods, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "capabilities", "mods")
+	if m, ok := mods.(map[string]any); ok && m != nil {
+		delete(m, "activeLoader")
+		if !b.CanViewVersion(ctx) {
+			for _, action := range []string{"content.view", "content.browse"} {
+				if b.Snapshot.Decide(b.Server.Request(action, sa.Selector{}, Projection(action)), gates).Status == Permitted {
+					b.Server.addActiveLoader(m)
+					break
+				}
+			}
 		}
 	}
 	providers, _, _ := unstructured.NestedFieldNoCopy(out.Object, "spec", "capabilities", "mods", "registry", "providers")

@@ -35,21 +35,18 @@ func checkVersionDiff(r *http.Request, b access.Binding, before, after, desired 
 		return false
 	}
 	sel := sa.Selector{Field: "version"}
-	if old != next {
-		view := "settings.version.view"
-		read := b.Server.Request(view, sel, access.Projection(view))
-		if b.Snapshot.Decide(read, b.Server.Gates(r.Context())).Status != access.Permitted {
-			if _, catalog, _ := unstructured.NestedFieldNoCopy(after.Object, "spec", "version"); catalog || next != "" {
-				return false
-			}
-			if err := setServerVersion(desired, old); err != nil {
-				return false
-			}
-		} else {
-			change := b.Server.Request("settings.version.edit", sel, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}"})
-			if settingDecision(r, b, change, next).Status != access.Permitted {
-				return false
-			}
+	if !b.CanViewVersion(r.Context()) {
+		// Explicit guesses, even a correct one, must not confirm the hidden value.
+		if _, catalog, _ := unstructured.NestedFieldNoCopy(after.Object, "spec", "version"); catalog || next != "" {
+			return false
+		}
+		if err := setServerVersion(desired, old); err != nil {
+			return false
+		}
+	} else if old != next {
+		change := b.Server.Request("settings.version.edit", sel, sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}"})
+		if settingDecision(r, b, change, next).Status != access.Permitted {
+			return false
 		}
 	}
 	for _, obj := range []*unstructured.Unstructured{before, after} {

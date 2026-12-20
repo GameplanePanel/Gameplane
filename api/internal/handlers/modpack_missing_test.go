@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
@@ -248,7 +249,7 @@ func TestImageTag(t *testing.T) {
 		"itzg/minecraft-server@sha256:abcdef":                 "",
 		"":                                                    "",
 	} {
-		if got := imageTag(in); got != want {
+		if got := access.ImageTag(in); got != want {
 			t.Errorf("imageTag(%q) = %q, want %q", in, got, want)
 		}
 	}

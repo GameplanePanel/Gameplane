@@ -304,7 +304,7 @@ func (h *registryHandler) blockedReasonFor(ctx context.Context, target *modTarge
 	if image == "" && target.template != nil {
 		image = strAt(target.template, "spec", "image")
 	}
-	tag := imageTag(image)
+	tag := access.ImageTag(image)
 	if tag == "" || !slices.Contains(p.modpacks.needsKeyImageTags, tag) {
 		return ""
 	}
@@ -322,20 +322,6 @@ func (h *registryHandler) blockedReasonFor(ctx context.Context, target *modTarge
 func (h *registryHandler) keyShared(ctx context.Context) bool {
 	share, _ := curseforgeShareState(ctx, h.home, h.controlNS)
 	return share
-}
-
-// imageTag returns the tag of an image reference: the part after the last ":"
-// of the last path element and before "@digest". "" when there is no tag.
-func imageTag(image string) string {
-	if i := strings.IndexByte(image, '@'); i >= 0 {
-		image = image[:i]
-	}
-	slash := strings.LastIndexByte(image, '/')
-	colon := strings.LastIndexByte(image, ':')
-	if colon > slash {
-		return image[colon+1:]
-	}
-	return ""
 }
 
 // removeModpack serves DELETE /servers/{name}/modpack?backupFirst=true|false.

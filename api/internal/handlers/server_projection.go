@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -158,7 +159,8 @@ func effectiveFleetAccess(ctx context.Context, b access.Binding) fleetServerAcce
 // detailActions supplies navigation and immediate controls for one verified
 // target. The decision for a particular file, child or proposed setting still
 // depends on the request's selectors, resource identity and proposed values.
-func detailActions(ctx context.Context, b access.Binding) []string {
+func detailActions(r *http.Request, b access.Binding) []string {
+	ctx := r.Context()
 	gates := b.Server.Gates(ctx)
 	permitted := map[string]bool{}
 	check := func(id string, sel sa.Selector, op sa.Operation) {
@@ -179,6 +181,13 @@ func detailActions(ctx context.Context, b access.Binding) []string {
 				check(id, sa.Selector{Field: field}, access.Projection(id))
 			}
 		}
+	}
+	// Version changes depend on the proposed value. Expose only the
+	// editor hint here and let each choice go through the preview.
+	delete(permitted, "settings.version.edit")
+	if isPanelSession(ctx) && permitted["settings.version.view"] && len(b.Server.VersionChoices()) > 0 &&
+		describeSetting(r, b, "version", "version", false).Editable {
+		permitted["settings.version.edit"] = true
 	}
 	for _, metric := range b.Server.MetricIDs() {
 		check("metrics.view", sa.Selector{Field: metric}, access.Projection("metrics.view"))

@@ -102,8 +102,8 @@ func currentPlacement(ctx context.Context, k *kube.Client, cl string, obj *unstr
 func (h *registryHandler) admitInitialContent(r *http.Request, k *kube.Client, obj *unstructured.Unstructured, source *access.Binding, csi bool) bool {
 	ctx := r.Context()
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return true
+	if obj == nil || !provisionTargetReady(ctx, rt, k, scope.RequestedCluster(r), obj.GetNamespace(), obj) {
+		return false
 	}
 	choice, valid := readInitialContent(obj)
 	if !valid {

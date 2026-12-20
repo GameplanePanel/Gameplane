@@ -67,6 +67,9 @@ func packVersionSelection(r *http.Request, target *modTarget, body modpackInstal
 	} else if strings.Contains(id, "+") {
 		return nil, nil, mismatch
 	}
+	if id != "" && !b.CanViewVersion(r.Context()) {
+		return nil, nil, forbidden
+	}
 	if id == "" || id == currentServerVersionID(target) {
 		return serverVersionEntry(target.template, target.server), nil, ""
 	}
