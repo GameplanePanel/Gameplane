@@ -4009,7 +4009,7 @@ paths:
       - { "$ref": "#/components/parameters/ServerUID" }
     delete:
       responses:
-        '204': { description: Server deleted by an authorized owner or target administrator }
+        '204': { description: Server deleted by the owner or a primary panel administrator with effective server access }
     get:
       responses:
         '200':

@@ -8670,7 +8670,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Server deleted by an authorized owner or target administrator */
+                /** @description Server deleted by the owner or a primary panel administrator with effective server access */
                 204: {
                     headers: {
                         [name: string]: unknown;

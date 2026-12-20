@@ -2,7 +2,7 @@
 # 45afcf74b and the modpack exclusion from 41356117f. Each path is a concrete request.
 # Columns: permission, HTTP method, path, credential or ownership condition (optional).
 # Authenticated browser sessions are the default. mcp/sftp also allow that credential here.
-# 'owner' is the additional owner-or-target-admin check in RBAC. Handler checks are tested separately.
+# 'owner' is the additional owner-or-primary-panel-admin check in RBAC. Handler checks are tested separately.
 servers:read GET /servers mcp
 servers:read GET /servers/srv mcp
 servers:read GET /servers/srv/access mcp

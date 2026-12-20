@@ -369,7 +369,7 @@ describe("ServerActionsMenu", () => {
     for (const label of ["Transfer ownership", "Wipe world data", "Delete server"]) {
       const item=screen.getByText(label).closest("[role='menuitem']");
       expect(item).toHaveAttribute("aria-disabled", "true");
-      expect(item?.querySelector("[title]")).toHaveAttribute("title","Requires server owner or admin");
+      expect(item?.querySelector("[title]")).toHaveAttribute("title","Requires server owner or primary panel admin");
     }
   });
 

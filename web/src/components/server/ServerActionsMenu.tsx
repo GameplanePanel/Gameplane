@@ -45,7 +45,7 @@ export function ServerActionsMenu({ gs, onDeleted, onTransferred, target: explic
   const canManage = bound && access?.canDelete === true;
   const ownerHint = canManage ? undefined : intl.formatMessage({
     id: "web.components.server.server_actions_menu.requires_owner_or_admin",
-    defaultMessage: "Requires server owner or admin",
+    defaultMessage: "Requires server owner or primary panel admin",
     description: "Server actions menu: requirement for transfer, wipe and deletion",
   });
   const [cloneReview,setCloneReview] = useState<CloneReview | null>(null);
@@ -80,14 +80,14 @@ export function ServerActionsMenu({ gs, onDeleted, onTransferred, target: explic
           />
           <DropdownMenuItem
             icon={<ArrowRightLeft className="h-4 w-4" />}
-            label={intl.formatMessage({ id: "web.components.server.server_actions_menu.transfer_ownership", defaultMessage: "Transfer ownership", description: "Server actions menu: menu item that opens the transfer ownership dialog; disabled with a hint for users without owner or admin rights; keep it short" })}
+            label={intl.formatMessage({ id: "web.components.server.server_actions_menu.transfer_ownership", defaultMessage: "Transfer ownership", description: "Server actions menu: menu item that opens the transfer ownership dialog; disabled with a hint for users without ownership or primary panel admin rights; keep it short" })}
             onSelect={() => setOwnerAction("transfer")}
             disabled={!canManage}
             hint={ownerHint}
           />
           <DropdownMenuItem
             icon={<Eraser className="h-4 w-4" />}
-            label={intl.formatMessage({ id: "web.components.server.server_actions_menu.wipe_world_data", defaultMessage: "Wipe world data", description: "Server actions menu: menu item that opens the wipe world data dialog; disabled with a hint for users without owner or admin rights; keep it short" })}
+            label={intl.formatMessage({ id: "web.components.server.server_actions_menu.wipe_world_data", defaultMessage: "Wipe world data", description: "Server actions menu: menu item that opens the wipe world data dialog; disabled with a hint for users without ownership or primary panel admin rights; keep it short" })}
             onSelect={() => setOwnerAction("wipe")}
             disabled={!canManage}
             hint={ownerHint}

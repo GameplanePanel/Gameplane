@@ -2792,7 +2792,7 @@
     "description": "Permission in the panel and workload role editors"
   },
   "web.access.duty.option.servers.write": {
-    "defaultMessage": "Create, edit, and control servers (owner-only actions need the server's owner or an admin)",
+    "defaultMessage": "Create, edit, and control servers (only owners and primary panel admins can delete, wipe, or transfer them)",
     "description": "Permission in the panel and workload role editors"
   },
   "web.access.duty.option.sftp.endpoint.edit": {
@@ -8528,7 +8528,7 @@
     "description": "Server actions menu: destructive menu item that opens the delete server dialog; keep it short"
   },
   "web.components.server.server_actions_menu.requires_owner_or_admin": {
-    "defaultMessage": "Requires server owner or admin",
+    "defaultMessage": "Requires server owner or primary panel admin",
     "description": "Server actions menu: requirement for transfer, wipe and deletion"
   },
   "web.components.server.server_actions_menu.server_actions": {
@@ -8537,11 +8537,11 @@
   },
   "web.components.server.server_actions_menu.transfer_ownership": {
     "defaultMessage": "Transfer ownership",
-    "description": "Server actions menu: menu item that opens the transfer ownership dialog; disabled with a hint for users without owner or admin rights; keep it short"
+    "description": "Server actions menu: menu item that opens the transfer ownership dialog; disabled with a hint for users without ownership or primary panel admin rights; keep it short"
   },
   "web.components.server.server_actions_menu.wipe_world_data": {
     "defaultMessage": "Wipe world data",
-    "description": "Server actions menu: menu item that opens the wipe world data dialog; disabled with a hint for users without owner or admin rights; keep it short"
+    "description": "Server actions menu: menu item that opens the wipe world data dialog; disabled with a hint for users without ownership or primary panel admin rights; keep it short"
   },
   "web.components.server.server_sleep_card.afterminutes_minute": {
     "defaultMessage": "{afterMinutes, plural, one {{minutes} minute} other {{minutes} minutes}}",

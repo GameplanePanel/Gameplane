@@ -50,7 +50,7 @@ const option = defineMessages({
   "servers:inventory": { id: "web.access.duty.option.servers.inventory", defaultMessage: "View server inventory", description: "Permission in the panel and workload role editors" },
   "servers:create": { id: "web.access.duty.option.servers.create", defaultMessage: "Create a server from a permitted template", description: "Permission in the panel and workload role editors" },
   "servers:read": { id: "web.access.duty.option.servers.read", defaultMessage: "View servers, logs, players, and files", description: "Permission in the panel and workload role editors" },
-  "servers:write": { id: "web.access.duty.option.servers.write", defaultMessage: "Create, edit, and control servers (owner-only actions need the server's owner or an admin)", description: "Permission in the panel and workload role editors" },
+  "servers:write": { id: "web.access.duty.option.servers.write", defaultMessage: "Create, edit, and control servers (only owners and primary panel admins can delete, wipe, or transfer them)", description: "Permission in the panel and workload role editors" },
   "servers:console": { id: "web.access.duty.option.servers.console", defaultMessage: "Use the live console (RCON / PTY)", description: "Permission in the panel and workload role editors" },
   "servers:security": { id: "web.access.duty.option.servers.security", defaultMessage: "Set or change a server's security overrides (run-as user and group, filesystem group, volume ownership check)", description: "Permission in the panel and workload role editors" },
   "backups:read": { id: "web.access.duty.option.backups.read", defaultMessage: "View backups and restores", description: "Permission in the panel and workload role editors" },
