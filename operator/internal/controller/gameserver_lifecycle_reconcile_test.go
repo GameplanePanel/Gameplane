@@ -96,7 +96,7 @@ func TestGameServerWipeReconcileDrainsOrphanRestoreStartup(t *testing.T) {
 	originalTemplate := ss.Spec.Template.DeepCopy()
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, UID: "startup", Finalizers: []string{"test/hold"},
 		OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: ss.Name, UID: ss.UID, Controller: ownerBoolPtr(true)}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
-	r := lifecycleGameServerFixture(t, gs, ss, pod)
+	r := lifecycleGameServerFixture(t, gs, testServerClaim(gs), ss, pod)
 	request := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(gs)}
 	// Admission persists the successor. The next public pass must reach the
 	// StatefulSet controller instead of waiting for its own scale-down.
@@ -165,7 +165,7 @@ func TestGameServerWipeReconcileWaitsForPredecessorCleanup(t *testing.T) {
 	// are gone. A stopped target alone does not complete predecessor cleanup.
 	worker := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "orphan-copy", Namespace: gs.Namespace, Labels: map[string]string{backupUIDLabel: string(predecessor.UID)}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
 	gamePod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, UID: "original-game"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
-	r := lifecycleGameServerFixture(t, gs, wipeStoppedSet(gs), worker, gamePod)
+	r := lifecycleGameServerFixture(t, gs, wipeStoppedSet(gs), testServerClaim(gs), worker, gamePod)
 	cleanupErr := errors.New("save-on unavailable")
 	quiescer := &scrapeQuiescer{unquiesceErr: cleanupErr}
 	r.OperationQuiescer = quiescer

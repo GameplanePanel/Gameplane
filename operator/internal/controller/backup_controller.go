@@ -709,22 +709,8 @@ func (r *BackupReconciler) recordServerBackupTime(ctx context.Context, b *gamepl
 		}
 		return fmt.Errorf("get gameserver %s for last-backup time: %w", key.Name, err)
 	}
-	// Legacy completions can predate identity records. If any source pin
-	// exists, every such record must still name the same live server.
-	if gs.DeletionTimestamp != nil || !matchesAccessPin(b.Annotations, accessServerUID, gs) {
+	if !completedBackupMatches(b, gs) {
 		return nil
-	}
-	if origin := b.Spec.Origin; origin != nil && origin.ServerUID != "" && origin.ServerUID != string(gs.UID) {
-		return nil
-	}
-	if manifest := b.Status.CaptureManifest; manifest != nil && manifest.ServerUID != "" && manifest.ServerUID != string(gs.UID) {
-		return nil
-	}
-	if raw, ok := b.Annotations[backupTargetAnnotation]; ok {
-		pin, err := parseBackupIdentity(raw)
-		if err != nil || pin.Name != gs.Name || pin.UID != gs.UID {
-			return nil
-		}
 	}
 	if gs.Status.LastBackupTime != nil &&
 		!b.Status.CompletionTime.After(gs.Status.LastBackupTime.Time) {
@@ -736,6 +722,26 @@ func (r *BackupReconciler) recordServerBackupTime(ctx context.Context, b *gamepl
 		return fmt.Errorf("patch gameserver %s last-backup time: %w", key.Name, err)
 	}
 	return nil
+}
+
+// Legacy completions can predate identity records. If any source pin exists,
+// every such record must still name the same live server. Never credit a
+// backup with an unreadable target to the current occupant of its name.
+func completedBackupMatches(b *gameplanev1alpha1.Backup, gs *gameplanev1alpha1.GameServer) bool {
+	if gs.DeletionTimestamp != nil || !matchesAccessPin(b.Annotations, accessServerUID, gs) {
+		return false
+	}
+	if origin := b.Spec.Origin; origin != nil && origin.ServerUID != "" && origin.ServerUID != string(gs.UID) {
+		return false
+	}
+	if manifest := b.Status.CaptureManifest; manifest != nil && manifest.ServerUID != "" && manifest.ServerUID != string(gs.UID) {
+		return false
+	}
+	if raw, ok := b.Annotations[backupTargetAnnotation]; ok {
+		pin, err := parseBackupIdentity(raw)
+		return err == nil && pin.Name == gs.Name && pin.UID == gs.UID
+	}
+	return true
 }
 
 // runUnquiesce performs the terminal-phase unquiesce + Unquiesced condition

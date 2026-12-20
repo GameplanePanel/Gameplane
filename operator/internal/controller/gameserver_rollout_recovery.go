@@ -3,11 +3,13 @@ package controller
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,11 +43,38 @@ func (r *GameServerReconciler) recoverObsoleteFailedPod(ctx context.Context, gs 
 		return 0, err
 	}
 	want := lifecycleIdentity{Kind: podRecoveryKind, Name: gs.Name, UID: gs.UID, TargetUID: gs.UID, Generation: gs.Generation, Token: string(pod.UID)}
-	claimed, err := claimLifecycleOperation(ctx, r.Client, r.wipeReader(), gs.DeepCopy(), want, r.OperationQuiescer)
+	next := gs.DeepCopy()
+	claimed, err := claimLifecycleOperation(ctx, r.Client, r.wipeReader(), next, want, r.OperationQuiescer)
 	if err != nil || !claimed {
 		return 0, err
 	}
+	observeEvictionWrite(gs, next)
 	return r.resumeFailedPodEviction(ctx, gs, want)
+}
+
+// Keep the CAS base current across the controller's own lifecycle writes.
+// A refresh with a different heartbeat, desired spec or unrelated metadata
+// cannot authorize later writes based on this pass's earlier observations.
+func observeEvictionWrite(gs, next *gp.GameServer) {
+	if next.UID != gs.UID || next.DeletionTimestamp != nil || next.Generation != gs.Generation ||
+		!apiequality.Semantic.DeepEqual(gs.Spec, next.Spec) || !apiequality.Semantic.DeepEqual(gs.Status, next.Status) ||
+		!maps.Equal(gs.Labels, next.Labels) {
+		return
+	}
+	annotations := maps.Clone(gs.Annotations)
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	for _, key := range []string{lifecycleOperationAnnotation, evictionRetryAnnotation} {
+		if value, ok := next.Annotations[key]; ok {
+			annotations[key] = value
+		} else {
+			delete(annotations, key)
+		}
+	}
+	if maps.Equal(annotations, next.Annotations) {
+		gs.Annotations, gs.ResourceVersion = annotations, next.ResourceVersion
+	}
 }
 
 func recoveryPowerAllows(gs *gp.GameServer) bool {
@@ -116,7 +145,11 @@ func (r *GameServerReconciler) resumeFailedPodEviction(ctx context.Context, gs *
 			// itself wakes the controller; persist the delay to avoid a hot loop.
 			live.Annotations[evictionRetryAnnotation] = time.Now().Add(evictionRetry).UTC().Format(time.RFC3339Nano)
 		}
-		return r.Update(ctx, &live)
+		if err := r.Update(ctx, &live); err != nil {
+			return err
+		}
+		observeEvictionWrite(gs, &live)
+		return nil
 	}
 	var pod corev1.Pod
 	err = reader.Get(ctx, client.ObjectKey{Namespace: live.Namespace, Name: live.Name + "-0"}, &pod)

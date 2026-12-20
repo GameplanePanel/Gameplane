@@ -481,7 +481,8 @@ func TestBackupRawSourceWaitsForInitialScheduling(t *testing.T) {
 	}
 }
 
-func TestStoppedBackupFirstConsumerUsesGameArchitecture(t *testing.T) {
+func firstConsumerBackupFixture(t *testing.T) *BackupReconciler {
+	t.Helper()
 	r, _ := stoppedBackupFixture(t, true)
 	tmpl := &gameplanev1alpha1.GameTemplate{ObjectMeta: metav1.ObjectMeta{Name: "template"},
 		Spec: gameplanev1alpha1.GameTemplateSpec{RequiredNodeArchitecture: "amd64"}}
@@ -496,6 +497,11 @@ func TestStoppedBackupFirstConsumerUsesGameArchitecture(t *testing.T) {
 	if err := r.Create(t.Context(), tmpl); err != nil {
 		t.Fatal(err)
 	}
+	return r
+}
+
+func TestStoppedBackupFirstConsumerUsesGameArchitecture(t *testing.T) {
+	r := firstConsumerBackupFixture(t)
 	budgetPass(t, r, "first")
 	var job batchv1.Job
 	if err := r.Get(t.Context(), client.ObjectKey{Namespace: "ns", Name: "first"}, &job); err != nil {
@@ -507,12 +513,7 @@ func TestStoppedBackupFirstConsumerUsesGameArchitecture(t *testing.T) {
 }
 
 func TestStoppedBackupReleasesGuardOnFirstConsumerConflict(t *testing.T) {
-	r, _ := stoppedBackupFixture(t, true)
-	tmpl := &gameplanev1alpha1.GameTemplate{ObjectMeta: metav1.ObjectMeta{Name: "template"},
-		Spec: gameplanev1alpha1.GameTemplateSpec{RequiredNodeArchitecture: "amd64"}}
-	if err := r.Create(t.Context(), tmpl); err != nil {
-		t.Fatal(err)
-	}
+	r := firstConsumerBackupFixture(t)
 	policy, _, _ := gamePolicyFixture(t)
 	policy.PoolLabel, policy.PoolValue = corev1.LabelArchStable, "arm64"
 	r.GameWorkloadPolicy = policy

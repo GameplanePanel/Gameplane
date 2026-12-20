@@ -21,6 +21,14 @@ func TestVolumeWorkerWithoutLegacyTemplate(t *testing.T) {
 		}}}}
 		return pod, policy.placeVolumeWorker(t.Context(), r.Client, gs, nil, pod, nil)
 	}
+	if _, err := place(); err == nil {
+		t.Fatal("a missing claim cannot establish first-consumer placement")
+	}
+	claim := testServerClaim(gs)
+	claim.Name = "future-claim"
+	if err := r.Create(t.Context(), claim); err != nil {
+		t.Fatal(err)
+	}
 	pod, err := place()
 	if err != nil || pod.NodeSelector["rack"] != "west" || pod.NodeSelector[policy.PoolLabel] != policy.PoolValue ||
 		len(pod.Tolerations) != 1 || pod.Tolerations[0] != workerPoolToleration(policy.PoolLabel, policy.PoolValue) {

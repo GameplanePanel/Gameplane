@@ -65,6 +65,7 @@ func (r *GameServerReconciler) reconcileRejectedGameWorkload(ctx context.Context
 			return result, client.IgnoreNotFound(err)
 		}
 		if !live.Spec.Suspend || live.UID != gs.UID || live.Generation != gs.Generation ||
+			live.ResourceVersion != gs.ResourceVersion || live.DeletionTimestamp != nil ||
 			live.Annotations[effectiveTemplateAnnotation] != gs.Annotations[effectiveTemplateAnnotation] {
 			return ctrl.Result{RequeueAfter: reconcileRetryInterval}, nil
 		}
@@ -103,6 +104,9 @@ func (r *GameServerReconciler) reconcileRejectedGameWorkload(ctx context.Context
 			if err != nil {
 				return requeueOnConflict(result, err)
 			}
+			// softStop can persist the stop timestamp. This pass began with
+			// the same revision, so the checked response is safe for status.
+			*gs = live
 			if replicas == 0 {
 				base := ss.DeepCopy()
 				ss.Spec.Replicas = &replicas
@@ -120,7 +124,7 @@ func (r *GameServerReconciler) reconcileRejectedGameWorkload(ctx context.Context
 		!r.settledWipeFailure(ctx, gs, &wipeState) {
 		result.RequeueAfter = wipeDrainPoll
 	}
-	return result, r.setPhase(ctx, gs, rejection.Error())
+	return requeueOnConflict(result, r.setPhase(ctx, gs, rejection.Error()))
 }
 
 // ParseGameWorkloadPolicy rejects incomplete or unrecognized configuration at startup.

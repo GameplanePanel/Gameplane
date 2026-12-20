@@ -48,9 +48,9 @@ func TestModpackWritesRequireTheReviewedVersion(t *testing.T) {
 }
 
 func TestModpackQuietAndRolledOutRequireCurrentServerController(t *testing.T) {
-	ctx := t.Context()
 	for _, state := range []string{"current", "previous", "shared", "passive"} {
 		t.Run(state, func(t *testing.T) {
+			ctx := t.Context()
 			r, gs, _ := revisionFixture(t)
 			ss := wipeStoppedSet(gs)
 			ss.Status.UpdateRevision = "new"

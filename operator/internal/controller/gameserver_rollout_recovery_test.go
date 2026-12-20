@@ -124,6 +124,32 @@ func TestBackupWinsEvictionAdmissionRace(t *testing.T) {
 	}
 }
 
+func TestEvictionWritePreservesConcurrentState(t *testing.T) {
+	gs, _, _ := failedPodFixture()
+	gs.ResourceVersion = "1"
+	gs.Annotations = map[string]string{lifecycleOperationAnnotation: "lock"}
+	next := gs.DeepCopy()
+	next.ResourceVersion = "2"
+	next.Annotations = map[string]string{evictionRetryAnnotation: "retry"}
+	for _, change := range []func(*gp.GameServer){
+		func(s *gp.GameServer) { s.Status.ObservedGeneration++ },
+		func(s *gp.GameServer) { s.Spec.Suspend = true },
+		func(s *gp.GameServer) { s.UID = "replacement" },
+		func(s *gp.GameServer) { s.Annotations[WipeRequestedAnnotation] = "new" },
+	} {
+		concurrent := next.DeepCopy()
+		change(concurrent)
+		observeEvictionWrite(gs, concurrent)
+		if gs.ResourceVersion != "1" || gs.Annotations[lifecycleOperationAnnotation] != "lock" {
+			t.Fatal("advanced the status base across an unrelated change")
+		}
+	}
+	observeEvictionWrite(gs, next)
+	if gs.ResourceVersion != "2" || !reflect.DeepEqual(gs.Annotations, next.Annotations) {
+		t.Fatal("missed the confirmed lifecycle write")
+	}
+}
+
 func TestRefusedEvictionReconcilesBackupScheduleAndStatus(t *testing.T) {
 	gs, ss, pod := failedPodFixture()
 	gs.Spec.BackupPolicy = &gp.InlineBackupPolicy{
