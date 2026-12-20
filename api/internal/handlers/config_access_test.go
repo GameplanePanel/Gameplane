@@ -69,6 +69,13 @@ func TestSectionSettingsProjectionAndWrite(t *testing.T) {
 		{language, "PUT", "/admin/config/general", `{"defaultNamespace":"games"}`, 403},
 		{language, "PUT", "/admin/config/i18n", `{"defaultLanguage":"en","auth":{}}`, 422},
 		{[]string{"config:i18n:manage"}, "PUT", "/admin/config/i18n", `{"defaultLanguage":"en"}`, 403},
+		{language, "PUT", "/admin/config/installTimeSettings", "{}", 403},
+		{[]string{"config:read"}, "PUT", "/admin/config/installTimeSettings", "{}", 403},
+		{[]string{"config:manage"}, "PUT", "/admin/config/wat", "{}", 403},
+		{[]string{"config:read", "config:manage"}, "PUT", "/admin/config/wat", "{", 400},
+		{[]string{"config:read", "config:manage"}, "PUT", "/admin/config/installTimeSettings", "{}", 400},
+		{[]string{"config:read", "config:manage"}, "PUT", "/admin/config/auth", "{}", 403},
+		{[]string{"config:read", "config:manage"}, "PUT", "/admin/config/wat/extra", "{}", 403},
 	} {
 		rec := request(tc.keys, tc.method, tc.path, tc.body)
 		if rec.Code != tc.want {

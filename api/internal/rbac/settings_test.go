@@ -14,6 +14,8 @@ func TestPanelSectionDecisions(t *testing.T) {
 		{"GET", "/admin/config", "*", []string{"config:i18n:read"}, true},
 		{"PUT", "/admin/config/i18n", "*", []string{"config:i18n:manage"}, false},
 		{"PUT", "/admin/config/i18n", "*", []string{"config:read", "config:i18n:manage"}, true},
+		{"PUT", "/admin/config/installTimeSettings", "*", []string{"config:read", "config:manage"}, false},
+		{"PUT", "/admin/config/unknown", "*", []string{"config:read", "config:manage"}, false},
 		{"PUT", "/admin/config/general", "*", []string{"config:i18n:manage", "config:i18n:read"}, false},
 		{"POST", "/admin/notifications/sinks/a/test", "*", []string{"config:notifications:read", "config:notifications:test"}, true},
 		{"PUT", "/admin/notifications/sinks/a/secret", "*", []string{"config:notifications:read", "config:notifications:manage"}, false},

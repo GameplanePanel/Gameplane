@@ -2892,6 +2892,7 @@ paths:
                   section: { type: string }
                   value: { type: object, additionalProperties: true }
                   cleanupVersions: { type: object, additionalProperties: { type: string } }
+        '400': { description: Unknown or read-only section for a caller with config:read and config:manage }
         '403': { description: Protected section or credential effect }
         '409': { description: Change conflicts with the current policy }
         '422': { description: Invalid section contents }

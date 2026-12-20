@@ -4670,6 +4670,13 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Unknown or read-only section for a caller with config:read and config:manage */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Protected section or credential effect */
                 403: {
                     headers: {

@@ -55,6 +55,16 @@ func CanChangeRootPolicy(u *auth.User, cluster string, enable bool) bool {
 		(cluster == scope.DefaultCluster && u.Can("config:manage", false, "", "")))
 }
 
+// Preserve the unknown-section validation error for a full settings editor
+// without forwarding an unrecognized operation to a handler. A section-only
+// grant cannot inspect arbitrary keys or a protected, known section.
+func unknownConfigWrite(u *auth.User, r *http.Request) bool {
+	section, ok := strings.CutPrefix(r.URL.Path, "/admin/config/")
+	return ok && r.Method == http.MethodPut && section != "" && !strings.Contains(section, "/") &&
+		!slices.Contains(panelSections, section) &&
+		u.Can("config:read", false, "", "") && u.Can("config:manage", false, "", "")
+}
+
 func settingsRoute(u *auth.User, r *http.Request) (matched, allowed bool) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	p := strings.Split(strings.TrimPrefix(path, "/"), "/")

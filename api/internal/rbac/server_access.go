@@ -85,7 +85,11 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 			}
 			if matched, allowed := settingsRoute(u, r); matched {
 				if !allowed {
-					httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					if unknownConfigWrite(u, r) {
+						httperr.WriteMessage(w, r, messages.New("server.config.unknown_section", nil))
+					} else {
+						httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+					}
 					return
 				}
 				next.ServeHTTP(w, r)
