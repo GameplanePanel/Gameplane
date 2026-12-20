@@ -56,7 +56,7 @@ func (c credentialEndpoint) verifyReference(req *http.Request, unused bool, data
 	}
 	editor := rbac.SectionAllowed(u, c.section, "manage")
 	if c.section == "notifications" {
-		if c.notifier == nil {
+		if !c.notifier.UsesCredentials(access.RuntimeFrom(ctx).Store, c.k, c.ns) {
 			return errSectionCredential
 		}
 		ok, err := c.notifier.CanManageSinkSecret(ctx, c.key, key, c.sinkKind, editor, unused)
@@ -74,7 +74,7 @@ func (c credentialEndpoint) verifyReference(req *http.Request, unused bool, data
 func (c credentialEndpoint) verifyProvider(req *http.Request, unused, editor bool, data map[string]string) error {
 	ctx := req.Context()
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil || rt.Store == nil {
+	if !accessRuntimeReady(rt) {
 		return errSectionCredential
 	}
 	raw, _, err := rt.Store.ConfigValue(ctx, c.section)
@@ -137,6 +137,19 @@ func (c credentialEndpoint) checkRecipient(req *http.Request, raw string, data m
 	return nil
 }
 
+// An external controller may supply a credential for delivery or sign-in.
+// Do not adopt, rotate or delete it through panel management routes.
+func (c credentialEndpoint) validTarget(name string, existing *corev1.Secret) bool {
+	if c.section == registry.ConfigSectionModRegistries {
+		return registry.KeyNameAllowed(name) && (existing == nil || registry.ValidKeySecret(existing, c.ns, name))
+	}
+	if existing == nil {
+		return kube.CredentialNameAllowed(name)
+	}
+	return existing.Labels[ManagedByLabel] == managedByValue && len(existing.OwnerReferences) == 0 &&
+		kube.DedicatedCredential(existing, c.ns, name, c.feature())
+}
+
 func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, data map[string]string) {
 	conditions, err := requestConditions(req)
 	if err != nil {
@@ -156,8 +169,7 @@ func (c credentialEndpoint) mutate(w http.ResponseWriter, req *http.Request, dat
 		if err == nil && !currentCredentialTarget(ctx, c.k) {
 			return errSectionCredential
 		}
-		if err == nil && c.section == registry.ConfigSectionModRegistries &&
-			(!registry.KeyNameAllowed(name) || existing != nil && !registry.ValidKeySecret(existing, c.ns, name)) {
+		if err == nil && !c.validTarget(name, existing) {
 			return errNotManagedSecret
 		}
 		return err

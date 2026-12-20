@@ -19,8 +19,6 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
 )
@@ -42,21 +40,7 @@ var telemetryBundledDest = telemetry.Destination{
 // "default", basic and extended on, notice not shown).
 func newTelemetryRouter(t *testing.T, dest telemetry.Destination) (*chi.Mux, *db.Store) {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite",
-		"file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	settings := TelemetrySettings{Dest: dest, Interval: time.Hour}
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(kube.NewRegistry("default")))
-	MountConfigWithTelemetry(r, store, nil, false, "", nil, settings)
-	MountTelemetry(r, store, settings)
-	return r, store
+	return newTelemetryRouterFor(t, TelemetrySettings{Dest: dest, Interval: time.Hour})
 }
 
 // telemetryAdmin is an admin ("*") with the given user ID.
@@ -71,6 +55,7 @@ func telemetryReader() *auth.User {
 	return &auth.User{
 		ID:       200,
 		Username: "telemetry-reader",
+		Role:     "telemetry-reader",
 		Perms: map[string]map[string]map[string]struct{}{
 			scope.DefaultCluster: {"*": {"config:read": {}}},
 		},
@@ -428,17 +413,10 @@ func TestTelemetryConfig_PutNeedsManagePermission(t *testing.T) {
 // tests that also need the reporter's Deps (version) or its destination URL.
 func newTelemetryRouterFor(t *testing.T, settings TelemetrySettings) (*chi.Mux, *db.Store) {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite",
-		"file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := secAuditStore(t)
+	seedRole(t, store, "telemetry-reader", "config:read")
 	r := chi.NewRouter()
-	r.Use(rbac.Middleware(kube.NewRegistry("default")))
+	r.Use(settingsEnvMiddleware(t, store, telemetryAdmin(1), telemetryAdmin(2), telemetryReader(), configOperatorUser()))
 	MountConfigWithTelemetry(r, store, nil, false, "", nil, settings)
 	MountTelemetry(r, store, settings)
 	return r, store

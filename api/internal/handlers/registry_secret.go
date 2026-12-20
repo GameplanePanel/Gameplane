@@ -143,8 +143,15 @@ func curseforgeShareState(ctx context.Context, k *kube.Client, ns string) (share
 }
 
 func (h registrySecretHandler) getShare(w http.ResponseWriter, req *http.Request) {
+	authorized := func() bool {
+		return currentCredentialTarget(req.Context(), h.k) && rbac.CanReadRegistryShare(currentSettingsActor(req.Context(), nil))
+	}
+	if !authorized() {
+		accountDenied(w, req)
+		return
+	}
 	share, managed := curseforgeShareState(req.Context(), h.k, h.ns)
-	if !currentCredentialTarget(req.Context(), h.k) || !rbac.CanReadRegistryShare(currentSettingsActor(req.Context(), nil)) {
+	if !authorized() {
 		accountDenied(w, req)
 		return
 	}

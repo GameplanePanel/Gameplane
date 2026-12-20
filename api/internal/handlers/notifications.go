@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -37,7 +38,8 @@ func MountNotifications(r chi.Router, n *notify.Notifier, k *kube.Client, contro
 	r.With(auth.NotifyTestLimiter.Middleware).
 		Post("/admin/notifications/sinks/{name}/test", func(w http.ResponseWriter, req *http.Request) {
 			authorize := func(ctx context.Context) error {
-				if !currentCredentialTarget(ctx, k) || !rbac.SectionAllowed(currentSettingsActor(ctx, nil), "notifications", "test") {
+				if !currentCredentialTarget(ctx, k) || !n.UsesCredentials(access.RuntimeFrom(ctx).Store, k, controlNS) ||
+					!rbac.SectionAllowed(currentSettingsActor(ctx, nil), "notifications", "test") {
 					return errSectionCredential
 				}
 				return nil

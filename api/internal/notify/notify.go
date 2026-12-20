@@ -77,6 +77,13 @@ type Notifier struct {
 	ch        chan Event
 }
 
+// UsesCredentials ties management operations to the configuration and
+// credential sources used for delivery, including standalone storage.
+func (n *Notifier) UsesCredentials(store *db.Store, k *kube.Client, namespace string) bool {
+	return n != nil && store != nil && n.store == store && k != nil && n.k == k &&
+		namespace != "" && n.controlNS == namespace
+}
+
 // New returns a Notifier reading sink config from store and sink Secrets
 // from controlNS. Call Run to start watching and delivering.
 func New(store *db.Store, k *kube.Client, controlNS string) *Notifier {

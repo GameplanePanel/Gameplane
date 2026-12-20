@@ -19,16 +19,16 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // sinkSecretRouter supplies the same notifier as the delivery-test routes,
 // without starting a delivery worker.
 func sinkSecretRouter(t *testing.T, secrets ...runtime.Object) (chi.Router, *kube.Client) {
 	t.Helper()
-	r := chi.NewRouter()
 	k := &kube.Client{Typed: kubefake.NewClientset(secrets...)}
-	MountNotifications(r, notify.New(newTestStore(t), k, notifNS), k, notifNS)
-	return r, k
+	assignCreatedSecretIdentity(k)
+	return notificationAdminRouter(t, newTestStore(t), k), k
 }
 
 func putSinkSecret(t *testing.T, h http.Handler, sink string, body any) *httptest.ResponseRecorder {
@@ -144,11 +144,17 @@ func TestSinkSecret_RefusesForeignSecret(t *testing.T) {
 func TestNotificationCredentialOnlyRequiresConfiguredSink(t *testing.T) {
 	store := newTestStore(t)
 	client, k := smtClient()
+	assignCreatedSecretIdentity(k)
 	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(settingsRuntime(store, k), nil))
 	MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
-	u := &auth.User{Perms: map[string]map[string]map[string]struct{}{"local": {"*": {
-		"config:notifications:read": {}, "config:notifications:replaceCredential": {},
-	}}}}
+	actor := func(role string, operations ...string) *auth.User {
+		t.Helper()
+		seedRole(t, store, role, append([]string{"config:notifications:read"}, operations...)...)
+		return workloadTestActor(t, store, role, role)
+	}
+	rotator := actor("rotator", "config:notifications:replaceCredential")
+	u := rotator
 	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), u)))
 	})
@@ -156,11 +162,11 @@ func TestNotificationCredentialOnlyRequiresConfiguredSink(t *testing.T) {
 	if got := putSinkSecret(t, h, "alerts", webhook); got.Code != http.StatusConflict || len(client.Actions()) != 0 {
 		t.Fatalf("credential-only caller staged a new sink: %d", got.Code)
 	}
-	u.Perms["local"]["*"]["config:notifications:manage"] = struct{}{}
+	u = actor("creator", "config:notifications:manage", "config:notifications:replaceCredential")
 	if got := putSinkSecret(t, h, "alerts", webhook); got.Code != http.StatusOK {
 		t.Fatalf("sink editor could not stage an initial credential: %d", got.Code)
 	}
-	delete(u.Perms["local"]["*"], "config:notifications:manage")
+	u = rotator
 	seedNotifSinks(t, store, `{"sinks":[{"name":"alerts","kind":"webhook","configRef":"gameplane-notify-alerts"}]}`)
 	if got := putSinkSecret(t, h, "alerts", webhook); got.Code != http.StatusOK {
 		t.Fatalf("replacement of managed credential refused: %d", got.Code)
@@ -170,8 +176,7 @@ func TestNotificationCredentialOnlyRequiresConfiguredSink(t *testing.T) {
 		t.Fatalf("credential kind mismatch accepted: %d", got.Code)
 	}
 	webhook["kind"] = "webhook"
-	delete(u.Perms["local"]["*"], "config:notifications:replaceCredential")
-	u.Perms["local"]["*"]["config:notifications:manage"] = struct{}{}
+	u = actor("editor", "config:notifications:manage")
 	if got := putSinkSecret(t, h, "alerts", webhook); got.Code != http.StatusForbidden {
 		t.Fatalf("sink editor without credential permission replaced a secret: %d", got.Code)
 	}
@@ -184,8 +189,7 @@ func TestSinkSecret_RejectsExternalReferenceBeforeWriting(t *testing.T) {
 	managed.Labels[ManagedByLabel] = managedByValue
 	client := kubefake.NewClientset(managed, notifSinkSecret("custom-webhook", "https://current.example"))
 	k := &kube.Client{Typed: client}
-	r := chi.NewRouter()
-	MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
+	r := notificationAdminRouter(t, store, k)
 	body := map[string]string{"kind": "webhook", "url": "https://new.example"}
 	if got := putSinkSecret(t, r, "alerts", body); got.Code != http.StatusConflict || strings.Contains(got.Body.String(), "custom-webhook") {
 		t.Fatalf("external replacement: %d %s", got.Code, got.Body)
@@ -215,14 +219,14 @@ func TestSinkSecret_RejectsExternalReferenceBeforeWriting(t *testing.T) {
 func TestSinkSecret_DeleteManagedOnly(t *testing.T) {
 	managed := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "gameplane-notify-mine", Namespace: notifNS,
+			Name: "gameplane-notify-mine", Namespace: notifNS, UID: "mine", ResourceVersion: "1",
 			Labels: map[string]string{notify.SinkSecretLabel: "true", ManagedByLabel: managedByValue},
 		},
 	}
 	// Labelled for the notifier but created by hand — delete must refuse.
 	userOwned := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "gameplane-notify-yours", Namespace: notifNS,
+			Name: "gameplane-notify-yours", Namespace: notifNS, UID: "yours", ResourceVersion: "1",
 			Labels: map[string]string{notify.SinkSecretLabel: "true"},
 		},
 	}
@@ -273,8 +277,7 @@ func TestSinkSecretRequiresExclusiveManagedReference(t *testing.T) {
 				secret.Labels[ManagedByLabel] = tc.manager
 			}
 			client, k := smtClient(secret)
-			r := chi.NewRouter()
-			MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
+			r := notificationAdminRouter(t, store, k)
 			rec := putSinkSecret(t, r, sink, map[string]string{"kind": "webhook", "url": "https://new.example"})
 			if rec.Code != http.StatusConflict {
 				t.Fatalf("accepted change, status %d: %s", rec.Code, rec.Body)
@@ -299,7 +302,7 @@ func TestSinkSecretDoesNotReplaceOrRedirectHiddenSMTPPassword(t *testing.T) {
 	seedNotifSinks(t, store, `{"sinks":[{"name":"mail","kind":"smtp","configRef":"gameplane-notify-mail"}]}`)
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "gameplane-notify-mail", Namespace: notifNS,
+			Name: "gameplane-notify-mail", Namespace: notifNS, UID: "mail", ResourceVersion: "1",
 			Labels: map[string]string{notify.SinkSecretLabel: "true", ManagedByLabel: managedByValue},
 		},
 		Data: map[string][]byte{
@@ -308,8 +311,7 @@ func TestSinkSecretDoesNotReplaceOrRedirectHiddenSMTPPassword(t *testing.T) {
 		},
 	}
 	_, k := smtClient(secret)
-	r := chi.NewRouter()
-	MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
+	r := notificationAdminRouter(t, store, k)
 	data := map[string]string{"kind": "smtp", "host": "mail.example", "from": "sender@example.org", "to": "ops@example.org", "username": "mailer"}
 	save := func(want int, password string) {
 		t.Helper()
@@ -359,8 +361,7 @@ func TestSinkSecretRechecksReferenceAfterSecretLookup(t *testing.T) {
 				seedNotifSinks(t, store, `{"sinks":[{"name":"alerts","kind":"webhook","configRef":"external"}]}`)
 				return false, nil, nil
 			})
-			r := chi.NewRouter()
-			MountNotifications(r, notify.New(store, k, notifNS), k, notifNS)
+			r := notificationAdminRouter(t, store, k)
 			body := strings.NewReader(`{"kind":"webhook","url":"https://new.example"}`)
 			req := httptest.NewRequestWithContext(settingsAdminContext(t.Context()), method, "/admin/notifications/sinks/alerts/secret", body)
 			rec := httptest.NewRecorder()

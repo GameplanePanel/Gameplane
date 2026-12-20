@@ -63,6 +63,7 @@ func MountTelemetry(r chi.Router, store *db.Store, settings TelemetrySettings) {
 	}
 	h := &telemetryHandler{db: store, settings: settings}
 	r.Route("/admin/telemetry", func(r chi.Router) {
+		r.Use(settingsStore(store, settings.Deps.Store))
 		r.Get("/", h.getTelemetry)
 		r.Post("/install-id", h.postInstallID)
 		r.Get("/notice", h.getNotice)

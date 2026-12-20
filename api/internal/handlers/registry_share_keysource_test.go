@@ -25,7 +25,7 @@ func shareKeySourceRouter(t *testing.T, secret *corev1.Secret, opts RegistryShar
 		}
 	}
 	r := chi.NewRouter()
-	r.Use(settingsAdminFixture)
+	r.Use(settingsAdminSession(t, newTestStore(t), k))
 	MountRegistryShareWithOptions(r, k, "gameplane-system", opts)
 	return r
 }

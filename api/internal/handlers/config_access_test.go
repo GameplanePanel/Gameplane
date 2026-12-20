@@ -4,10 +4,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -21,14 +26,33 @@ func settingsAdminFixture(next http.Handler) http.Handler {
 	})
 }
 
+func settingsRuntime(store *db.Store, home *kube.Client) *access.Runtime {
+	reg := kube.NewRegistry("local")
+	reg.SetManagement(home)
+	return &access.Runtime{Store: store, Registry: reg}
+}
+
+func settingsAdminSession(t *testing.T, store *db.Store, home *kube.Client) func(http.Handler) http.Handler {
+	t.Helper()
+	actor := workloadTestActor(t, store, "settings-admin", "admin")
+	return testRuntimeSession(settingsRuntime(store, home), actor)
+}
+
 func TestSectionSettingsProjectionAndWrite(t *testing.T) {
 	store := newTestStore(t)
 	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(settingsRuntime(store, fakeKubeClient()), nil))
 	MountConfig(r, store, nil, false, "private-class", nil)
+	actors := make(map[string]*auth.User)
 	request := func(keys []string, method, path, body string) *httptest.ResponseRecorder {
-		u := &auth.User{Perms: map[string]map[string]map[string]struct{}{"local": {"*": {}}}}
-		for _, k := range keys {
-			u.Perms["local"]["*"][k] = struct{}{}
+		t.Helper()
+		identity := strings.Join(keys, ",")
+		u := actors[identity]
+		if u == nil {
+			role := "settings-editor-" + strconv.Itoa(len(actors))
+			seedRole(t, store, role, keys...)
+			u = workloadTestActor(t, store, role, role)
+			actors[identity] = u
 		}
 		req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), u), method, path, strings.NewReader(body))
 		rec := httptest.NewRecorder()

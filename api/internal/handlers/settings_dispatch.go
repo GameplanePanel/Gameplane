@@ -3,14 +3,38 @@ package handlers
 import (
 	"context"
 	"database/sql"
+	"net/http"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+// A settings transaction must belong to the store that authenticated the
+// actor. Two installations can have identical user IDs and role names.
+func settingsStore(store *db.Store, sources ...*db.Store) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			ctx := req.Context()
+			rt := access.RuntimeFrom(ctx)
+			if !accessRuntimeReady(rt) || rt.Store != store || !isPanelSession(ctx) || auth.UserFromContext(ctx).ID <= 0 || ctx.Err() != nil {
+				accountDenied(w, req)
+				return
+			}
+			for _, source := range sources {
+				if source != store {
+					accountDenied(w, req)
+					return
+				}
+			}
+			next.ServeHTTP(w, req)
+		})
+	}
+}
 
 // Keep the initiating browser as a ceiling and recheck the live session and
 // primary role after slow reads. Config writes pass their locked transaction.
@@ -21,10 +45,7 @@ func currentSettingsActor(ctx context.Context, tx *sql.Tx) *auth.User {
 	}
 	caller := auth.UserFromContext(ctx)
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return caller
-	}
-	if rt.Store == nil || rt.Store.DB == nil || caller.ID <= 0 {
+	if !accessRuntimeReady(rt) || caller.ID <= 0 {
 		return nil
 	}
 	if tx == nil {
@@ -68,8 +89,7 @@ func managementClient(ctx context.Context) *kube.Client {
 }
 
 func currentCredentialTarget(ctx context.Context, expected *kube.Client) bool {
-	return ctx.Err() == nil && (access.RuntimeFrom(ctx) == nil ||
-		expected != nil && managementClient(ctx) == expected)
+	return ctx.Err() == nil && accessRuntimeReady(access.RuntimeFrom(ctx)) && expected != nil && managementClient(ctx) == expected
 }
 
 func currentSectionEditor(ctx context.Context, tx *sql.Tx, section string) *auth.User {

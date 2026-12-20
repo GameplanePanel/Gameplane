@@ -15,10 +15,12 @@ The issuer must be an `https://` URL, and so must the authorization and token en
 Fill in:
 - **Issuer URL**: the identity provider's OpenID configuration endpoint
 - **Client ID**: the public identifier from your IdP
-- **Client Secret**: stored in a Kubernetes Secret (automatic)
+- **Client Secret** is stored in the API credentials namespace or the standalone installation's encrypted credential store.
 - **Display name** (optional): login button text; defaults to the provider name
 
-The callback URL is automatically set to `{External URL}/auth/oidc/{provider-name}/callback`.
+Only a primary panel administrator can change sign-in settings. The callback URL is automatically set to `{External URL}/auth/oidc/{provider-name}/callback`.
+
+For GitOps, give each provider its own Secret labelled `gameplane.local/auth-provider=true` with the `clientSecret` key. Set the provider's `configRef` to that Secret and rotate it at its source. A panel-managed credential has the name `gameplane-auth-<name>` and the additional label `gameplane.local/managed-by=gameplane-api`. The panel refuses to adopt an external Secret at that name. See [Dashboard-managed providers](security.md#dashboard-managed-providers).
 
 Changing the issuer or client ID also changes who receives the credential. Use **Add provider** with a new provider name, a distinct Secret reference and a fresh client secret. Register the new callback, test sign-in and role mapping in a separate browser session, then retire the previous provider. The API rejects a change of recipient that reuses the old credential reference. Keep a working local administrator while testing.
 
@@ -554,4 +556,4 @@ A user in both `gameplane-admins` (admin, Helm-seeded) and `dev-team` (viewer, D
 | Login succeeds but user is stuck at viewer role | **Without role rules, new OIDC users start as viewer.** An admin must promote them on the Users page (sidebar: Users & RBAC). From v0.2.0-beta.6+, group claims can map to roles automatically; check Authentication settings for the provider's role rules. <!-- doc-versions: historical --> |
 | Login succeeds but role did not update when groups changed at IdP | Check the role source. For a hand-set role, see [Return to SSO Control](#return-to-sso-control). For a delegated user manager, check the audit log for `result=guard_last_manager`. Give another active account user management authority before trying again. A verified demotion from primary `admin` always applies to an SSO-managed account. |
 | User created in one IdP logs in as a different account after linking IdP accounts | **Account linking is by OIDC identity, not email.** OIDC identities are permanently linked to Gameplane accounts by (issuer, subject) — the combination of your identity provider and the user's subject claim (a unique per-provider identifier, not email). If a user's email address or display name changes at the IdP, they will still log in as the same Gameplane account. However, if you add a different IdP or reconfigure an existing one to use a different subject attribute, that user will be treated as a new person on first login with the new issuer/subject pair. To prevent duplicate accounts, ensure your IdP subject claim is stable and won't change if you reconfigure the provider. |
-| Provider button missing from login page | **Provider disabled or secret missing.** Verify in Admin Settings → Authentication that the provider is enabled and has a client secret stored. If the secret was deleted from the API credentials namespace (label `gameplane.local/auth-provider=true`), recreate it with the exact name shown in the provider's config. |
+| Provider missing or unable to sign in | Verify that the provider is enabled and that its dedicated Secret has the configured name, the `gameplane.local/auth-provider=true` label and a nonempty `clientSecret`. Check the API credentials namespace, conflicting service labels and any change of issuer or client ID. Restore an external credential at its source. |

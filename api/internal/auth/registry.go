@@ -139,18 +139,26 @@ func (p Provider) policy() *ProviderPolicy {
 	}
 }
 
-// NewK8sSecretReader reads Secrets from ns, refusing any not labelled
-// ProviderSecretLabel=true.
+// NewK8sSecretReader returns only the credential and optional recipient
+// binding from a dedicated identity provider Secret.
 func NewK8sSecretReader(k *kube.Client, ns string) SecretReader {
 	return func(ctx context.Context, name string) (map[string][]byte, error) {
-		sec, err := k.Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		vault := k.Secrets(ns)
+		if vault == nil || ns == "" || !kube.CredentialNameAllowed(name) {
+			return nil, errors.New("invalid provider secret location")
+		}
+		sec, err := vault.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("get provider secret %s/%s: %w", ns, name, err)
 		}
-		if sec.Labels[ProviderSecretLabel] != "true" {
-			return nil, fmt.Errorf("secret %s/%s is not labelled %s=true", ns, name, ProviderSecretLabel)
+		if !kube.DedicatedCredential(sec, ns, name, ProviderSecretLabel) {
+			return nil, fmt.Errorf("invalid provider secret %s/%s, expected dedicated %s=true", ns, name, ProviderSecretLabel)
 		}
-		return sec.Data, nil
+		data := map[string][]byte{"clientSecret": sec.Data["clientSecret"]}
+		if recipient, present := sec.Data[ProviderRecipientKey]; present {
+			data[ProviderRecipientKey] = recipient
+		}
+		return data, nil
 	}
 }
 

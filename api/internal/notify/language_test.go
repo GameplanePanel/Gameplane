@@ -13,6 +13,7 @@ import (
 	"golang.org/x/text/language"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -209,7 +210,7 @@ func TestFanOutRendersInSinkOrDefaultLanguage(t *testing.T) {
 	secret := func(name, url string) *corev1.Secret {
 		return &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
-				Name: name, Namespace: "gameplane-system",
+				Name: name, Namespace: "gameplane-system", UID: types.UID("uid-" + name), ResourceVersion: "1",
 				Labels: map[string]string{SinkSecretLabel: "true"},
 			},
 			Data: map[string][]byte{"url": []byte(url)},

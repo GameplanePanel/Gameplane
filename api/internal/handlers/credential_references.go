@@ -15,7 +15,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/notify"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 )
@@ -196,17 +195,13 @@ func (h *configHandler) cleanupReview(ctx context.Context, section string, body 
 		return review
 	}
 	review.before = raw
-	features := map[string]string{"auth": auth.ProviderSecretLabel, "notifications": notify.SinkSecretLabel, "modRegistries": registry.RegistryKeySecretLabel}
+	endpoint := credentialEndpoint{ns: h.credentialsNS, section: section}
 	for key, row := range old.byName {
-		if _, retained := next.byName[key]; retained || !old.managed(section, key) || next.uses[row.ref] != 0 || !dnsLabelRE.MatchString(row.ref) {
+		if _, retained := next.byName[key]; retained || !old.managed(section, key) || next.uses[row.ref] != 0 || !dnsLabelRE.MatchString(row.ref) || !endpoint.validTarget(row.ref, nil) {
 			continue
 		}
 		secret, err := vault.Get(ctx, row.ref, metav1.GetOptions{})
-		if err != nil || secret == nil || secret.DeletionTimestamp != nil || secret.Name != row.ref || secret.Namespace != h.credentialsNS ||
-			secret.Labels[features[section]] != "true" || secret.Labels[ManagedByLabel] != managedByValue {
-			continue
-		}
-		if section == registry.ConfigSectionModRegistries && !registry.ValidKeySecret(secret, h.credentialsNS, row.ref) {
+		if err != nil || secret == nil || secret.Labels[ManagedByLabel] != managedByValue || !endpoint.validTarget(row.ref, secret) {
 			continue
 		}
 		if version := credentialVersion(secret); version != "" {

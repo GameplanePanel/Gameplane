@@ -23,6 +23,7 @@ func providerSecretRouter(t *testing.T, secrets ...runtime.Object) (chi.Router, 
 	t.Helper()
 	r := chi.NewRouter()
 	k := &kube.Client{Typed: kubefake.NewClientset(secrets...)}
+	assignCreatedSecretIdentity(k)
 	r.Use(settingsAdminFixture, credentialRuntimeFixture(t, newTestStore(t), k))
 	MountAuthProviderSecrets(r, k, notifNS)
 	return r, k
@@ -85,7 +86,7 @@ func TestProviderSecret_RefusesForeignAndDeletesManagedOnly(t *testing.T) {
 	}
 	userOwned := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: "gameplane-auth-byo", Namespace: notifNS,
+			Name: "gameplane-auth-byo", Namespace: notifNS, UID: "byo", ResourceVersion: "1",
 			Labels: map[string]string{auth.ProviderSecretLabel: "true"},
 		},
 	}

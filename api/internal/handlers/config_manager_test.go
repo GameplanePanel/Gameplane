@@ -15,7 +15,7 @@ func TestAuthChangeCannotRemoveLastUsableDelegatedManager(t *testing.T) {
 	bindAccountActor(t, store, mgr, "manager")
 	store.HelmOIDCIssuer = "https://unlinked.example"
 	r := chi.NewRouter()
-	r.Use(settingsAdminFixture)
+	r.Use(settingsAdminSession(t, store, fakeKubeClient()))
 	MountConfig(r, store, nil, true, "", nil)
 	body := map[string]any{"providers": []any{map[string]any{"kind": "local", "name": "local", "enabled": false}}}
 	rr := doWithUser(t, r, http.MethodPut, "/admin/config/auth", body, nil)

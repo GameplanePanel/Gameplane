@@ -50,7 +50,7 @@ func newConfigServer(t *testing.T) (*httptest.Server, *db.Store) {
 	t.Helper()
 	store := newTestStore(t)
 	r := chi.NewRouter()
-	r.Use(settingsAdminFixture)
+	r.Use(settingsAdminSession(t, store, fakeKubeClient()))
 	MountConfig(r, store, nil, false, "", nil)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)

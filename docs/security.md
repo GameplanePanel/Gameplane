@@ -97,18 +97,24 @@ manually; with role mappings the role comes from the user's IdP groups (see
 
 ### Dashboard-managed providers
 
-OIDC providers can be added at runtime under **Admin Settings →
-Authentication**: issuer + client id live in the auth config row (they
-are public OAuth identifiers), and the client secret is stored as an
-API-managed Secret `gameplane-auth-<name>` in the control-plane
-namespace. Two labels bound the API's reach: it only *reads* Secrets
-labelled `gameplane.local/auth-provider=true`, and only *deletes* ones
-additionally labelled `gameplane.local/managed-by=gameplane-api` — so an
-administrator editing providers can neither exfiltrate arbitrary control-plane
-Secrets through a provider's `configRef` nor delete kubectl-/GitOps-
-created ones over HTTP. Provider changes apply on save, no restart: the
-registry re-reads the config row per auth request and rebuilds OIDC
-clients lazily (issuer discovery cached, failures back off). The issuer
+Only primary panel administrators can edit OIDC providers under
+**Admin Settings → Authentication**. The auth configuration stores public
+issuer and client identifiers. The API stores the client secret separately
+as `gameplane-auth-<name>` in the API credentials namespace or the
+standalone encrypted credential store.
+
+Sign-in reads a dedicated Secret labelled `gameplane.local/auth-provider=true`.
+The API verifies its name, namespace, UID, revision and service labels. It
+rejects reserved infrastructure names, GameServer owners and console
+credentials. Rotation and deletion through the panel also require
+`gameplane.local/managed-by=gameplane-api` and no owner references. Rotate
+external Secrets in GitOps or the controller that supplies them.
+
+When changing the issuer or client ID, [add a provider](oidc.md#adding-a-provider)
+with a new name, separate Secret reference and fresh client secret. Verify
+sign-in before retiring the old provider. Changes apply on save. The
+registry reads settings on each auth request and caches issuer discovery
+with backoff after failures. The issuer
 must be `https://`, and so must the endpoints its discovery document names
 (see [URLs that carry credentials](#urls-that-carry-credentials)).
 
@@ -1018,11 +1024,11 @@ operator's `ModuleSource`s. They get the same guard: every sink dial
 receivers (ntfy, a syslog bridge, an SMTP smarthost) keep working while
 link-local (cloud metadata), unspecified, multicast, and NAT64/6to4
 destinations are refused at dial time — DNS rebinding can't slip past.
-Two further containments: sink credentials resolve only from Secrets
-labelled `gameplane.local/notification-sink=true` in the control-plane
-namespace (so a sink `configRef` can't be aimed at an arbitrary Secret),
-and delivery errors are sanitized to never echo the sink URL, whose path
-often embeds a capability token. Sink URLs must be `https://` (see
+The notifier reads only [dedicated sink credentials](notifications.md#sink-credentials-secrets)
+labelled `gameplane.local/notification-sink=true` in the API credentials
+namespace or the standalone credential store. External Secrets remain under
+their original controller. Delivery errors omit the sink URL, whose path
+can contain a capability token. Sink URLs must use `https://` (see
 [URLs that carry credentials](#urls-that-carry-credentials)).
 
 ## URLs that carry credentials

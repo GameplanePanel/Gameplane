@@ -6,12 +6,11 @@ import (
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
-// SinkSecretLabel must be set to "true" on a Secret before the notifier
-// will read it. The label is the guard that stops a config:manage user from
-// aiming a sink's configRef at an arbitrary control-plane Secret — the same
-// contract backup destinations use in the games namespace.
+// SinkSecretLabel identifies dedicated notification credentials.
 const SinkSecretLabel = "gameplane.local/notification-sink"
 
 // Sink mirrors the notifSink schema of the "notifications" config section
@@ -86,19 +85,24 @@ func sinkMatches(s Sink, t EventType) bool {
 	return false
 }
 
-// sinkSecret fetches the sink's credential Secret from the credentials
-// namespace, refusing any Secret not labelled SinkSecretLabel=true.
+// sinkSecret only projects keys used for sink delivery.
 func (n *Notifier) sinkSecret(ctx context.Context, name string) (map[string][]byte, error) {
 	vault := n.k.Secrets(n.controlNS)
-	if vault == nil || n.controlNS == "" {
+	if vault == nil || n.controlNS == "" || !kube.CredentialNameAllowed(name) {
 		return nil, fmt.Errorf("notification credential store is unavailable")
 	}
 	sec, err := vault.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("get sink secret %s/%s: %w", n.controlNS, name, err)
 	}
-	if sec == nil || sec.Name != name || sec.Namespace != n.controlNS || sec.DeletionTimestamp != nil || sec.Labels[SinkSecretLabel] != "true" {
-		return nil, fmt.Errorf("secret %s/%s is not labelled %s=true", n.controlNS, name, SinkSecretLabel)
+	if !kube.DedicatedCredential(sec, n.controlNS, name, SinkSecretLabel) {
+		return nil, fmt.Errorf("invalid sink secret %s/%s, expected dedicated %s=true", n.controlNS, name, SinkSecretLabel)
 	}
-	return sec.Data, nil
+	data := make(map[string][]byte)
+	for _, key := range []string{"url", "authorization", "host", "port", "username", "password", "from", "to", "tls"} {
+		if value, ok := sec.Data[key]; ok {
+			data[key] = value
+		}
+	}
+	return data, nil
 }

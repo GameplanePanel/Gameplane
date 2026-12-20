@@ -67,6 +67,7 @@ func MountConfigWithTelemetry(r chi.Router, store *db.Store, auditor *audit.Audi
 		h.credentialsNS = credentialsNS[0]
 	}
 	r.Route("/admin/config", func(r chi.Router) {
+		r.Use(settingsStore(store))
 		r.Get("/", h.getAll)
 		r.Put("/{section}", h.put)
 		r.Delete("/auth/role-mappings/{role}", h.resetRoleMapping)

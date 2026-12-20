@@ -30,7 +30,7 @@ func newRoleRulesConfigServer(t *testing.T, helm *auth.ProviderPolicy) (*httptes
 	t.Helper()
 	store := newTestStore(t)
 	r := chi.NewRouter()
-	r.Use(settingsAdminFixture)
+	r.Use(settingsAdminSession(t, store, fakeKubeClient()))
 	MountConfig(r, store, audit.New(store), helm != nil, "", helm)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)

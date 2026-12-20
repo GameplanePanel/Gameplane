@@ -12,6 +12,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
 )
 
@@ -117,11 +118,14 @@ func (h *configHandler) stagedAuthCredentials(ctx context.Context, canon []byte,
 		if row.ref == "" || old.byName[name].ref == row.ref {
 			continue
 		}
+		if !kube.CredentialNameAllowed(row.ref) {
+			return nil, errAuthRecipient
+		}
 		sec, err := vault.Get(ctx, row.ref, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			continue
 		}
-		if err != nil || sec == nil || sec.Name != row.ref || sec.Namespace != h.credentialsNS || sec.DeletionTimestamp != nil || sec.Labels[auth.ProviderSecretLabel] != "true" {
+		if err != nil || !kube.DedicatedCredential(sec, h.credentialsNS, row.ref, auth.ProviderSecretLabel) {
 			return nil, errAuthRecipient
 		}
 		if recipient, supplied := secretField(sec, auth.ProviderRecipientKey); supplied {
