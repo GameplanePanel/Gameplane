@@ -340,6 +340,13 @@ func TestServerAccessAlexHTTP(t *testing.T) {
 	if got, err := k.GetServer(ctx, ns, "survival"); err != nil || got.GetAnnotations()[restartRequestedAnnotation] != "" {
 		t.Fatalf("stale dashboard restart changed the server: %v", err)
 	}
+	call("GET", "/servers/survival/settings/networking", "", http.StatusNotFound, "uid-survival")
+	call("PUT", "/servers/survival/settings/networking", `{"uid":"uid-survival","resourceVersion":"15","fields":{"hostname":"unauthorized.example.test"}}`, http.StatusForbidden, "uid-survival")
+	if saved, err := k.GetServer(ctx, ns, "survival"); err != nil {
+		t.Fatal(err)
+	} else if hostname, _, err := unstructured.NestedString(saved.Object, "spec", "networking", "hostname"); err != nil || hostname != "old" {
+		t.Fatalf("Power User changed Survival networking: hostname=%q err=%v", hostname, err)
+	}
 	call("POST", "/servers/survival:restart", "", 202, "uid-survival")
 	call("GET", "/servers/survival/capabilities", "", 200)
 	call("GET", "/servers/production/capabilities", "", 404)

@@ -130,6 +130,21 @@ test.describe("per-server access on a live panel", () => {
       const restart = powerHeader(survival.name).getByRole("button", { name: "Restart", exact: true });
       await expect(restart).toBeEnabled({ timeout: 90_000 });
       await expectPowerDenied(survival, "Stop");
+
+      // Move Alex to the shipped Power User role without reloading the page.
+      const members = "/servers/" + survival.name + "/access/members";
+      const scope = "?cluster=local&namespace=" + namespace;
+      await change(request, members + "/" + actor.id + scope, {
+        operation: "edit", userId: actor.id, roleIds: ["power-user"],
+      }, "PUT", members + "/preview" + scope);
+      await expect(powerHeader(survival.name).getByRole("button", {
+        name: "Stop", exact: true,
+      })).toBeEnabled({ timeout: 30_000 });
+      await expect(page.getByRole("tab", { name: "Settings", exact: true, includeHidden: true })).toHaveCount(0);
+      const networking = await context.request.get("/servers/" + survival.name + "/settings/networking" + scope, {
+        headers: { Accept: "application/json", "X-Gameplane-Server-UID": survival.uid },
+      });
+      expect(networking.status(), await networking.text()).toBe(404);
       const restarted = page.waitForResponse(r => new URL(r.url()).pathname === "/servers/" + survival.name + ":restart");
       await restart.click();
       expect((await restarted).status()).toBe(202);
