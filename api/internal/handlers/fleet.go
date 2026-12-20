@@ -707,6 +707,35 @@ func (h fleetHandler) readInventory(ctx context.Context, c fleetCluster) (*fleet
 	return &fleetInventory{Cluster: c.id, Name: name, View: view, Stats: stats}, nil
 }
 
+type serverAccessView struct {
+	fleetServerAccess
+	Target           fleetTarget     `json:"target"`
+	Permissions      []string        `json:"permissions"`
+	AvailableActions []string        `json:"availableActions"`
+	FullSettings     bool            `json:"fullSettings"`
+	CanOverrideImage bool            `json:"canOverrideImage"`
+	Capture          captureControls `json:"capture"`
+}
+
+// Resolve hints against the supplied server revision. Some controls need a
+// further read of workload resources, so the caller verifies the result.
+func projectServerAccess(req *http.Request, k *kube.Client, live *auth.User, b serverpolicy.Binding) serverAccessView {
+	t := b.Server.Target
+	access := serverAccessView{
+		fleetServerAccess: effectiveFleetAccess(req.Context(), b),
+		Target:            fleetTarget{t.Cluster, t.Namespace, t.Name, t.UID},
+		Permissions:       fleetPermissions(live, t.Cluster, t.Namespace),
+		AvailableActions:  detailActions(req, b),
+		FullSettings:      b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"),
+		Capture:           workloadCaptureControls(req.Context(), k, live, b),
+	}
+	access.CanOverrideImage = access.FullSettings && isPanelSession(req.Context()) && live.Can("*", true, t.Cluster, t.Namespace) && contentSelectionSafe(b, sa.PackAlias|sa.IDAlias)
+	if _, mcp := auth.MCPTokenFromContext(req.Context()); mcp {
+		access.FullSettings, access.CanWrite, access.CanDelete = false, false, false
+	}
+	return access
+}
+
 func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 	if !collectionAuthorized(w, req, h.reg, h.store) {
 		return
@@ -723,7 +752,7 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 	cl := scope.RequestedCluster(req)
 	name := chi.URLParam(req, "name")
 	b, bound := boundWorkload(req, h.reg, k, ns, name)
-	if !bound || b.Revalidate == nil {
+	if !bound || b.Revalidate == nil || b.ReadCurrent == nil {
 		http.NotFound(w, req)
 		return
 	}
@@ -732,31 +761,24 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	access := struct {
-		fleetServerAccess
-		Target           fleetTarget     `json:"target"`
-		Permissions      []string        `json:"permissions"`
-		AvailableActions []string        `json:"availableActions"`
-		FullSettings     bool            `json:"fullSettings"`
-		CanOverrideImage bool            `json:"canOverrideImage"`
-		Capture          captureControls `json:"capture"`
-	}{
-		fleetServerAccess: effectiveFleetAccess(req.Context(), b),
-		Target:            fleetTarget{cl, ns, name, b.Server.Target.UID},
-		Permissions:       fleetPermissions(live, cl, ns),
-		AvailableActions:  detailActions(req, b),
-		FullSettings:      b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"),
-		Capture:           workloadCaptureControls(req.Context(), k, live, b),
+	// The operator stamps node placement and template annotations during
+	// startup and restarts. Discard the preview and project again on the
+	// rechecked object if only metadata changed. Never retry a failed read,
+	// a different credential, policy, UID, owner or server specification.
+	readCurrent := b.ReadCurrent
+	for range 3 {
+		view := projectServerAccess(req, k, live, b)
+		current, ok := readCurrent(req.Context())
+		if !ok || !auth.RevalidateStreamSession(req.Context()) || !sameSettingsPolicy(b, current) {
+			break
+		}
+		if sameSettingsMetadata(b, current) {
+			writeJSON(w, view)
+			return
+		}
+		b = current
 	}
-	access.CanOverrideImage = access.FullSettings && isPanelSession(req.Context()) && live.Can("*", true, cl, ns) && contentSelectionSafe(b, sa.PackAlias|sa.IDAlias)
-	if !settingsAuthorityCurrent(req.Context(), k, b) {
-		http.NotFound(w, req)
-		return
-	}
-	if _, mcp := auth.MCPTokenFromContext(req.Context()); mcp {
-		access.FullSettings, access.CanWrite, access.CanDelete = false, false, false
-	}
-	writeJSON(w, access)
+	http.NotFound(w, req)
 }
 
 func fleetPermissions(u *auth.User, cl, ns string) []string {

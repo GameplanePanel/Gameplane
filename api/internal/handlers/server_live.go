@@ -35,10 +35,17 @@ func settingsAuthorityCurrent(ctx context.Context, k *kube.Client, b access.Bind
 }
 
 func sameSettingsAuthority(b, live access.Binding) bool {
+	return sameSettingsPolicy(b, live) && sameSettingsMetadata(b, live)
+}
+
+func sameSettingsPolicy(b, live access.Binding) bool {
 	return b.Snapshot.SameAuthority(live.Snapshot) &&
 		reflect.DeepEqual(b.Server.ContentTemplate(), live.Server.ContentTemplate()) &&
-		sameModInputs(b.Server.Object, live.Server.Object) &&
-		reflect.DeepEqual(b.Server.Object.GetAnnotations(), live.Server.Object.GetAnnotations()) &&
+		sameModInputs(b.Server.Object, live.Server.Object)
+}
+
+func sameSettingsMetadata(b, live access.Binding) bool {
+	return reflect.DeepEqual(b.Server.Object.GetAnnotations(), live.Server.Object.GetAnnotations()) &&
 		reflect.DeepEqual(b.Server.Object.GetLabels(), live.Server.Object.GetLabels())
 }
 

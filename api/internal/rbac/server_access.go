@@ -298,7 +298,8 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				return ok
 			}}
 			if fileRoute || captureFile || dispatch == "owner" || dispatch == "personal-share" || r.URL.Path == "/servers/"+name ||
-				r.URL.Path == "/servers/"+name+":tunnel-credentials" || r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+"/template" {
+				r.URL.Path == "/servers/"+name+":tunnel-credentials" ||
+				r.Method == http.MethodGet && (r.URL.Path == "/servers/"+name+"/template" || r.URL.Path == "/servers/"+name+"/access") {
 				binding.ReadCurrent = reload
 			}
 			ctx = access.WithBinding(auth.WithStreamPolicy(ctx, ""), binding)
