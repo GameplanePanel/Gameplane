@@ -56,6 +56,35 @@ func TestDeploymentFenceRequiresNoRemainingPods(t *testing.T) {
 	}
 }
 
+func TestDeploymentFenceRejectsIncompleteStatusAndPodInventory(t *testing.T) {
+	const ns = "panel"
+	var zero int32
+	one := int32(1)
+	replicas := func(status appsv1.DeploymentStatus) *kubefake.Clientset {
+		return kubefake.NewClientset(&appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "gameplane-api", Namespace: ns, Generation: 1},
+			Spec:       appsv1.DeploymentSpec{Replicas: &zero}, Status: status,
+		})
+	}
+	for _, status := range []appsv1.DeploymentStatus{
+		{ObservedGeneration: 1, UpdatedReplicas: 1},
+		{ObservedGeneration: 1, TerminatingReplicas: &one},
+	} {
+		if err := VerifyDeploymentDrained(t.Context(), replicas(status), ns); err == nil {
+			t.Fatalf("accepted a deployment that still reports pods: %+v", status)
+		}
+	}
+	for _, remaining := range []int64{-1, 0, 1} {
+		client := replicas(appsv1.DeploymentStatus{ObservedGeneration: 1, TerminatingReplicas: &zero})
+		client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, &corev1.PodList{ListMeta: metav1.ListMeta{RemainingItemCount: &remaining}}, nil
+		})
+		if err := VerifyDeploymentDrained(t.Context(), client, ns); (err == nil) != (remaining == 0) {
+			t.Fatalf("remaining count %d, error %v", remaining, err)
+		}
+	}
+}
+
 func TestReadPrerequisitesRespectLegacyPanelCoverage(t *testing.T) {
 	keys := []string{"users:manage", "users:read", "roles:read"}
 	if missing := missingViews(keys); len(missing) != 0 {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -9,9 +10,45 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/reset"
 )
+
+func TestAccessResetRejectsAmbiguousInputs(t *testing.T) {
+	const pathName = "input.json"
+	path := filepath.Join(t.TempDir(), pathName)
+	for _, tc := range []struct {
+		name, raw string
+		target    any
+		valid     bool
+	}{
+		{"valid fence", `{"writersIsolated":true,"oldReadersDrained":true}`, &reset.Fence{}, true},
+		{"valid checkpoint", `{"version":2,"boundary":"fresh"}`, &reset.RecoveryCheckpoint{}, true},
+		{"contradictory assertions", `{"writersIsolated":false,"WritersIsolated":true}`, &reset.Fence{}, false},
+		{"duplicate checkpoint version", `{"version":1,"version":2}`, &reset.RecoveryCheckpoint{}, false},
+		{"escaped duplicate field", `{"auditHash":"a","audit\u0048ash":"b"}`, &reset.Fence{}, false},
+		{"unknown assertion", `{"writesIsolated":true}`, &reset.Fence{}, false},
+		{"untyped input", "null", &reset.Fence{}, false},
+		{"second JSON value", "{} {}", &reset.RecoveryCheckpoint{}, false},
+		{"invalid UTF-8", `{"window":"` + "\xff" + `"}`, &reset.Fence{}, false},
+		{"oversized", `{}` + strings.Repeat(" ", 1<<20), &reset.Fence{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := loadResetInput(path, tc.target); (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, error=%v", tc.valid, err)
+			}
+		})
+	}
+	var out bytes.Buffer
+	err := runAccessReset(t.Context(), []string{"activate", "unexpected", "--db-dsn=unused"}, strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(err.Error(), "positional arguments") || out.Len() != 0 {
+		t.Fatalf("ignored trailing arguments: %v", err)
+	}
+}
 
 func TestResetRefusesUnusableBackupEvenWithMatchingDigest(t *testing.T) {
 	live := sqliteStreamStore(t)
@@ -35,21 +72,56 @@ func TestResetRefusesUnusableBackupEvenWithMatchingDigest(t *testing.T) {
 			t.Fatalf("driver %s, expected valid=%v: %v", store.Driver, wantOK, err)
 		}
 	}
+	if err := audit.New(live).WriteSyncAs(t.Context(), "admin", "POST", "/auth/login", "", "", 200); err != nil {
+		t.Fatal(err)
+	}
+	var fence reset.Fence
+	if err := live.DB.QueryRowContext(t.Context(), "SELECT id,hash FROM audit_events ORDER BY id DESC LIMIT 1").Scan(&fence.AuditID, &fence.AuditHash); err != nil {
+		t.Fatal(err)
+	}
 	for _, raw := range []string{"x", "SQLite format 3\x00", "PGDMP\x01"} {
 		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		check(live, path, reset.Fence{}, false)
-		check(&db.Store{Driver: "postgres"}, path, reset.Fence{}, false)
+		check(live, path, fence, false)
+		check(&db.Store{Driver: "postgres"}, path, fence, false)
 	}
-	check(live, dsn, reset.Fence{}, false)
+	check(live, dsn, fence, false)
 	copyPath := filepath.Join(t.TempDir(), "copy.db")
 	if _, err := live.DB.ExecContext(t.Context(), "VACUUM INTO ?", copyPath); err != nil {
 		t.Fatal(err)
 	}
-	check(live, copyPath, reset.Fence{AuditID: 42}, false)
-	check(live, copyPath, reset.Fence{AuditHash: "wrong"}, false)
-	check(live, copyPath, reset.Fence{}, true)
+	check(live, copyPath, reset.Fence{AuditID: fence.AuditID + 1, AuditHash: fence.AuditHash}, false)
+	check(live, copyPath, reset.Fence{AuditID: fence.AuditID, AuditHash: strings.Repeat("0", 64)}, false)
+	check(live, copyPath, fence, true)
+	if _, err := live.DB.ExecContext(t.Context(), "DELETE FROM config WHERE key='audit.head'"); err != nil {
+		t.Fatal(err)
+	}
+	path = filepath.Join(t.TempDir(), "missing-anchor.db")
+	if _, err := live.DB.ExecContext(t.Context(), "VACUUM INTO ?", path); err != nil {
+		t.Fatal(err)
+	}
+	check(live, path, fence, false)
+}
+
+func TestActivationBackupRequiresIndependentAuditEvidence(t *testing.T) {
+	live := sqliteStreamStore(t)
+	path := filepath.Join(t.TempDir(), "empty.db")
+	if _, err := live.DB.ExecContext(t.Context(), "VACUUM INTO ?", path); err != nil {
+		t.Fatal(err)
+	}
+	for _, driver := range []string{"sqlite", "postgres"} {
+		for _, f := range []reset.Fence{
+			{}, {AuditID: -1, AuditHash: strings.Repeat("a", 64)},
+			{AuditID: 1}, {AuditID: 1, AuditHash: strings.Repeat("x", 64)},
+			{AuditID: 1, AuditHash: strings.Repeat("a", 63)},
+		} {
+			_, err := verifyResetBackup(t.Context(), path, "", &db.Store{Driver: driver}, f, nil)
+			if err == nil || !strings.Contains(err.Error(), "independent audit evidence") {
+				t.Fatalf("%s did not reject incomplete audit evidence before inspecting backup: %v", driver, err)
+			}
+		}
+	}
 }
 
 func TestPostgresBackupRequiresFencedAuditHead(t *testing.T) {

@@ -129,7 +129,10 @@ with open("/work/recovery.db","rb") as backup: print(hashlib.file_digest(backup,
 	}
 	head := run("", "python3", "-c", `import sqlite3,json
 with sqlite3.connect("file:/work/recovery.db?mode=ro",uri=True) as db:
-    row=db.execute("SELECT id,COALESCE(hash,'') FROM audit_events ORDER BY id DESC LIMIT 1").fetchone() or (0,"")
+    row=db.execute("SELECT id,COALESCE(hash,'') FROM audit_events ORDER BY id DESC LIMIT 1").fetchone()
+    assert row and row[0] > 0 and len(bytes.fromhex(row[1])) == 32
+    anchor=json.loads(db.execute("SELECT value FROM config WHERE key='audit.head'").fetchone()[0])
+    assert (anchor["lastID"],anchor["hash"]) == row
     print(json.dumps({"auditId":row[0],"auditHash":row[1]}))`)
 	var audit struct {
 		AuditID   int64
@@ -143,6 +146,17 @@ with sqlite3.connect("file:/work/recovery.db?mode=ro",uri=True) as db:
 		t.Fatal(err)
 	}
 	run(string(fence), "python3", "-c", `import sys,pathlib; pathlib.Path("/work/fence.json").write_bytes(sys.stdin.buffer.read())`)
+	run("", "python3", "-c", `import json,pathlib
+fence=json.loads(pathlib.Path("/work/fence.json").read_text())
+fence.update(auditId=0,auditHash="")
+pathlib.Path("/work/no-audit.json").write_text(json.dumps(fence))`)
+	if out, diagnostic, err := execute(password+"\n", command("activate", "--fence-file=/work/no-audit.json", "--backup-file=/work/recovery.db")...); err == nil || len(out) != 0 || !strings.Contains(diagnostic, "independent audit evidence") {
+		t.Fatal("activation with an empty audit position must fail before migration")
+	}
+	run("", "python3", "-c", `import sqlite3
+with sqlite3.connect("file:/data/gameplane.db?mode=ro",uri=True) as db:
+    assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='access_reset_state'").fetchone()
+    assert not db.execute("SELECT 1 FROM audit_events WHERE method='ACTIVATE'").fetchone()`)
 	for _, want := range []bool{true, false} {
 		var result struct{ Activated, Active bool }
 		if err := json.Unmarshal(cli("activate", "--fence-file=/work/fence.json", "--backup-file=/work/recovery.db"), &result); err != nil || !result.Active || result.Activated != want {

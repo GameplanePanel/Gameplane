@@ -80,6 +80,14 @@ func VerifySQLiteBackup(ctx context.Context, live *db.Store, path string, fence 
 	if report.AuditID != fence.AuditID || report.AuditHash != fence.AuditHash || (active != 1 && report.Digest != fence.Digest) {
 		return errors.New("backup access policy or audit position differs from the fenced report")
 	}
+	if err := verifyAuditAnchor(ctx, backup.DB, fence.AuditID, fence.AuditHash); err != nil {
+		return fmt.Errorf("verify backup audit evidence: %w", err)
+	}
+	if active != 1 {
+		if _, err := fence.VerifySnapshot(ctx, live.DB, migrated, scopes); err != nil {
+			return fmt.Errorf("verify live SQLite policy: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -196,6 +204,13 @@ func (f Fence) VerifySnapshot(ctx context.Context, q db.Reader, migrated bool, s
 	}
 	if err := checkReport(r, f); err != nil {
 		return Report{}, fmt.Errorf("verify access policy: %w", err)
+	}
+	// Direct fresh-install callers may have no events. The activation CLI
+	// separately requires a retained audit event before inspecting a backup.
+	if r.AuditID != 0 || r.AuditHash != "" {
+		if err := verifyAuditAnchor(ctx, q, r.AuditID, r.AuditHash); err != nil {
+			return Report{}, fmt.Errorf("verify fenced audit evidence: %w", err)
+		}
 	}
 	return r, nil
 }

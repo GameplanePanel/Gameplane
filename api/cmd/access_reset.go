@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,12 +13,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/GameplanePanel/gameplane/api/internal/controlplane"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/reset"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
 
 func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
@@ -33,6 +36,9 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 	localAdmin := fs.String("local-admin", "", "existing primary administrator username; read its local password from stdin")
 	if err := fs.Parse(args[1:]); err != nil {
 		return fmt.Errorf("parse access reset flags: %w", err)
+	}
+	if fs.NArg() != 0 {
+		return errors.New("unexpected positional arguments after access reset operation")
 	}
 	switch args[0] {
 	case "dry-run", "activate", "checkpoint", "verify-recovery":
@@ -123,6 +129,12 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 		if err != nil {
 			return fmt.Errorf("verify SQL backup: %w", err)
 		}
+		// A large backup can take long enough for inventory to drift. Use the
+		// new observation for the final snapshot under the database lock.
+		scopes, err = reset.Observe(ctx, reg, ns, cfg.remoteClusters)
+		if err != nil {
+			return fmt.Errorf("refresh fenced access reset inventory: %w", err)
+		}
 		if !cfg.standalone {
 			if err := reset.VerifyDeploymentDrained(ctx, reg.Management().Typed, cfg.namespace); err != nil {
 				return fmt.Errorf("verify API maintenance fence: %w", err)
@@ -153,6 +165,9 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 }
 
 func verifyResetBackup(ctx context.Context, path, dsn string, live *db.Store, fence reset.Fence, scopes []reset.Scope) (string, error) {
+	if err := fence.ValidateAuditHead(); err != nil {
+		return "", fmt.Errorf("verify independent audit evidence: %w", err)
+	}
 	dir, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return "", fmt.Errorf("open backup directory: %w", err)
@@ -242,16 +257,12 @@ func loadResetInput(path string, target any) error {
 	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
 		return errors.New("expected a regular reset input file of at most 1 MiB")
 	}
-	d := json.NewDecoder(io.LimitReader(f, 1<<20))
-	d.DisallowUnknownFields()
-	if err := d.Decode(target); err != nil {
-		return fmt.Errorf("decode reset input: %w", err)
+	raw, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	if err != nil {
+		return fmt.Errorf("read reset input: %w", err)
 	}
-	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
-		if err != nil {
-			return fmt.Errorf("read trailing reset input: %w", err)
-		}
-		return errors.New("trailing reset input")
+	if len(raw) > 1<<20 || !utf8.Valid(raw) || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) || !strictjson.Decode(raw, target) {
+		return errors.New("expected one reset JSON object with unique, known fields and at most 1 MiB")
 	}
 	return nil
 }

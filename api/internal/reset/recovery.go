@@ -100,8 +100,8 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 	if result.Boundary == "" {
 		result.Boundary = "fresh"
 	}
-	err = tx.QueryRowContext(ctx, "SELECT id,COALESCE(hash,'') FROM audit_events ORDER BY id DESC LIMIT 1").Scan(&result.AuditID, &result.AuditHash)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	result.AuditID, result.AuditHash, err = recoveryAuditPosition(ctx, tx)
+	if err != nil {
 		return result, fmt.Errorf("read recovery audit position: %w", err)
 	}
 	h := sha256.New()

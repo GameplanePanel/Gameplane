@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/reset"
 )
@@ -34,7 +35,9 @@ func TestSQLiteCutoverBackupMatchesUnreportedPolicy(t *testing.T) {
 	exec("INSERT INTO users(id,username,role,pw_hash) VALUES (1,'root','admin','private-hash')")
 	exec("INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace) VALUES (1,'admin','local','*')")
 	exec("INSERT INTO sessions(token,user_id,csrf_token,expires_at) VALUES (?,1,'csrf',?)", hex.EncodeToString(hash[:]), time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
-	exec("INSERT INTO audit_events(id,ts,actor,method,path,status,hash) VALUES (1,'now','admin','GET','/',200,'retained')")
+	if err := audit.New(s).WriteSyncAs(ctx, "root", "POST", "/auth/login", "", "", 200); err != nil {
+		t.Fatal(err)
+	}
 	exec("INSERT INTO users(id,username,role) VALUES (2,'alex','custom')")
 	exec("INSERT INTO roles(name) VALUES ('custom')")
 	exec("INSERT INTO role_permissions(role_name,permission) VALUES ('custom','*'),('custom','servers:write')")

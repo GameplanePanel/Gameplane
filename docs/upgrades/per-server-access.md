@@ -45,6 +45,9 @@ Before upgrading clients, check these workflows.
 2. Run the **new** API binary in an operator job with the same database and registration settings as the panel. For standalone deployments, mount the original panel encryption key read-only. Authenticate with a current browser session for a built-in primary administrator or the local recovery credential described below. The session examples use a temporary mode-0600 file mounted at `/run/secrets/panel-session`. Keep credentials out of command arguments, logs and shell history.
 3. Use the release namespace for `--namespace` and the API's `GAMEPLANE_CREDENTIALS_NAMESPACE` and `GAMEPLANE_EXTRA_NAMESPACES` values. For `nativeRBAC.remoteClusters=false`, pass `--remote-clusters=false` on **every** reset command to inventory local namespaces without listing registrations.
 4. Mount a private, writable `TMPDIR` with space for a full copy of the backup. For PostgreSQL, run the new API binary in a maintenance environment with a compatible [pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html) on `PATH`. The distroless API image does not include PostgreSQL client tools. Verify that the database contains a hashed audit event and retain its ID and hash independently.
+
+   A dry run can inspect an empty audit table. Activation on either database requires a positive event ID and its 64-character SHA-256 hash. For an installation created before audit chaining, check the newest event and the `audit.head` entry in `config`. If only older unhashed events remain, or the log is new or fully pruned, first verify the existing audit chain on the trusted installation. Before fencing, sign in through the chain-aware panel with a local account or perform another audited action. Confirm that the latest event matches `lastID` and `hash` in `audit.head`. If evidence disagrees, investigate before proceeding. Never edit audit rows to supply missing evidence.
+
 5. Collect the report. It identifies accounts, logical primary bindings, registered scopes, owners, revoked direct and supplemental access, missing views and incomplete inventory. The digest covers the inputs used by activation. Keep the report private.
 
 ```sh
@@ -70,7 +73,7 @@ Read each supplemental assignment's `priorPermissions` alongside the primary rol
 
 1. Close ingress to all panel replicas and gateways. Drain live WebSockets, MCP, Files and SFTP transfers. Stop old API replicas, bootstrap jobs, sign-ins, GitOps jobs and out-of-band writers that could change authorization or ownership. Isolate old database credentials and routes so an old binary cannot return after activation. Retain this fence until verification is complete. Before activation clears collaborator access, export the GameServer objects with their annotations and UIDs, registration and namespace identities, immutable template and permission-history ConfigMaps, and module provenance records. Store this workload backup securely alongside the matching SQL recovery point. Record any offline inventories and keep them fenced until their metadata can be verified.
 2. Take a consistent SQL backup. Use SQLite's online backup facility or `VACUUM INTO` on a quiescent installation. For PostgreSQL, use `pg_dump -Fc` with its default text COPY data for the panel schema. A PITR recovery point also needs a matching verification dump. Record the SHA-256 and independent audit head. Test restoration in an isolated destination and close other client connections to the panel database, including connection pools, before activation.
-3. Rerun `access-reset dry-run` under the fence and save `fenced.json`. Compare registration and namespace UIDs, known-empty scopes, unavailable scopes, owners, both retired sources and the expected independent access. Verify the last audit event ID and hash against the independent record. Create a private `fence.json` for the window.
+3. Rerun `access-reset dry-run` under the fence and save `fenced.json`. Compare registration and namespace UIDs, known-empty scopes, unavailable scopes, owners, both retired sources and the expected independent access. Verify the last audit event ID and hash against the independent record. Create a private `fence.json` for the window. Each input must be one UTF-8 JSON object of at most 1 MiB. Use each field once, including in the recovery checkpoint.
 
 ```json
 {
@@ -95,9 +98,9 @@ For Helm, scale the published API Deployment to zero while ingress and external 
 /api access-reset checkpoint < /run/secrets/panel-session > activated.json
 ```
 
-The command checks the SHA-256 of a private backup copy before opening the database for writes. SQLite checks the copy read-only for integrity. PostgreSQL reads the custom archive without executing its SQL. Both compare the accounts, authentication settings, durable credentials, OIDC identities, roles, permissions and bindings against the fenced installation. A matching audit head alone is insufficient. The latest migration must match the pre-cutover schema, and the highest audit ID and its hash must match the fence.
+The command checks the SHA-256 of a private backup copy before opening the database for writes. SQLite checks the copy read-only for integrity. PostgreSQL reads the custom archive without executing its SQL. Both compare the audit anchors, accounts, authentication settings, durable credentials, OIDC identities, roles, permissions and bindings against the fenced installation. A matching audit head alone is insufficient. The latest migration must match the pre-cutover schema, and the highest audit ID and its hash must match the fence.
 
-The command reruns the live report and commits schema migrations, the review queue, the reset boundary and the audit event in one transaction. After an interruption, restart the same command with the original fenced inputs, including the audit position and primary binding confirmations. An inactive upgraded database still requires a matching backup. A successful retry for the same boundary returns `active: true` and `activated: false`. It preserves decisions made since activation.
+The command refreshes the registration and server inventory after backup inspection, reruns the live report and commits schema migrations, the review queue, the reset boundary and the audit event in one transaction. After an interruption, restart the same command with the original fenced inputs, including the audit position and primary binding confirmations. An inactive upgraded database still requires a matching backup. A successful retry for the same boundary returns `active: true` and `activated: false`. It preserves decisions made since activation.
 
 ## Verify and reopen
 
@@ -141,6 +144,8 @@ umask 077
 jq -e '.version == 2' checkpoint-v2.json
 /api access-reset verify-recovery --checkpoint-file checkpoint-v2.json < /run/secrets/panel-session
 ```
+
+If retention removed every audit event, the latest ID and hash must still agree in `audit.checkpoint` and `audit.head`. A version 2 checkpoint made after full pruning by an older beta may show `auditId: 0` and an empty `auditHash`. Refresh it using the commands above on the trusted installation **before recovery**. An installation with no events and neither audit record keeps the empty position.
 
 Retain that file and the audit head independently of the backup. Refresh both after issuing or revoking credentials, renewing invitations, resetting passwords, changing sign-in providers or modifying access. The fingerprint covers password hashes, session epochs, OIDC links, sign-in settings, the identity provider and mod registry credential histories, MCP and SFTP credentials, endpoint identities and share links. For account setup it includes the token digest, expiry, issuer, role and reviewed server identities. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
 

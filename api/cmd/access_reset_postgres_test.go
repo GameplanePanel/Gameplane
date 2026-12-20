@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/reset"
 )
@@ -59,8 +60,7 @@ func TestPostgresResetVerifiesCustomDump(t *testing.T) {
 	if !regexp.MustCompile("^gp_runtime_[a-f0-9]{12}$").MatchString(schema) {
 		t.Fatal("expected an isolated panel schema")
 	}
-	if _, err := live.DB.ExecContext(ctx, `INSERT INTO audit_events(id,ts,actor,method,path,status,hash)
-		VALUES (123,'now','admin','GET','/test',200,'retained')`); err != nil {
+	if err := audit.New(live).WriteSyncAs(ctx, "admin", "POST", "/auth/login", "", "", 200); err != nil {
 		t.Fatal(err)
 	}
 	for _, statement := range []string{
@@ -83,9 +83,13 @@ func TestPostgresResetVerifiesCustomDump(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return reset.Fence{AuditID: 123, AuditHash: "retained", Digest: report.Digest}
+		return reset.Fence{AuditID: report.AuditID, AuditHash: report.AuditHash, Digest: report.Digest}
 	}
 	fence := dryRun()
+	var originalHead string
+	if err := live.DB.QueryRowContext(ctx, "SELECT value FROM config WHERE key='audit.head'").Scan(&originalHead); err != nil {
+		t.Fatal(err)
+	}
 	expected := func() postgresBackup {
 		t.Helper()
 		want, err := expectedPostgresBackup(ctx, live, fence, scopes)
@@ -109,6 +113,19 @@ func TestPostgresResetVerifiesCustomDump(t *testing.T) {
 	}
 	if err := checkPostgresCopy(bytes.NewReader(data), expected(), fence); err != nil {
 		t.Fatalf("valid pg_dump rejected: %v", err)
+	}
+	withoutHead := bytes.Replace(data, []byte("audit.head"), []byte("unrelated.key"), 1)
+	if checkPostgresCopy(bytes.NewReader(withoutHead), expected(), fence) == nil {
+		t.Fatal("accepted a dump missing the matching audit head record")
+	}
+	if _, err := live.DB.ExecContext(ctx, "UPDATE config SET value='{}' WHERE key='audit.head'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := expectedPostgresBackup(ctx, live, dryRun(), scopes); err == nil {
+		t.Fatal("accepted a newly fenced report with a damaged live audit head")
+	}
+	if _, err := live.DB.ExecContext(ctx, "UPDATE config SET value=? WHERE key='audit.head'", originalHead); err != nil {
+		t.Fatal(err)
 	}
 	wrong := fence
 	wrong.AuditHash = "a different installation"

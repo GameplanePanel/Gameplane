@@ -70,6 +70,9 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	// credentials afterwards is what proves the database and its migrations
 	// survived: the user row only exists in the pre-upgrade SQLite file.
 	envInstance.BootstrapAdmin(t, adminUser, adminPass)
+	// The bootstrap command alone may leave the old audit chain empty. Log in
+	// before fencing so both published upgrade paths have a retained event.
+	envInstance.APIClient(t, adminUser, adminPass).Close()
 
 	applyBusyboxTemplate(t, tmpl)
 	if out, err := envInstance.Kubectl(ctx, "patch", "gametemplate", tmpl, "--type=merge", "-p",

@@ -43,11 +43,22 @@ func LegacyCredentialQueries(ctx context.Context, q db.Reader) (map[string]strin
 	return queries, nil
 }
 
+// FencedCredentialQueries binds the backup to the same audit anchors as the
+// live database. Keep the versioned recovery policy independent of retention.
+func FencedCredentialQueries(ctx context.Context, q db.Reader) (map[string]string, error) {
+	queries, err := LegacyCredentialQueries(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("inspect legacy credential schema: %w", err)
+	}
+	queries["config"] += " OR key IN ('audit.head','audit.checkpoint')"
+	return queries, nil
+}
+
 // Hash credentials directly into the report digest. A changed password or
 // unused role need not advance the audit head. Normalize migration defaults
 // so the fenced input is stable across an interrupted schema upgrade.
 func fencedDigest(ctx context.Context, q db.Reader, migrated bool, report Report) (string, error) {
-	queries, err := LegacyCredentialQueries(ctx, q)
+	queries, err := FencedCredentialQueries(ctx, q)
 	if err != nil {
 		return "", fmt.Errorf("inspect fenced credential tables: %w", err)
 	}

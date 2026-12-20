@@ -79,7 +79,7 @@ func postgresPolicy(ctx context.Context, q db.Reader) (map[string]postgresPolicy
 	} else if hasLogin {
 		users = "SELECT id,username,role,pw_hash,session_epoch,role_source,sftp_username FROM users"
 	}
-	queries, err := reset.LegacyCredentialQueries(ctx, q)
+	queries, err := reset.FencedCredentialQueries(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("inspect PostgreSQL credentials: %w", err)
 	}

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -43,12 +43,18 @@ func observe(ctx context.Context, reg *kube.Registry, secretNamespace, only stri
 		regs[reg.DefaultID()] = ""
 	}
 	if remoteClusters {
-		list, err := home.Clusters().List(ctx, metav1.ListOptions{})
+		complete, err := kube.WalkInventory(ctx, "", 200, home.Clusters().List, func(entry *unstructured.Unstructured) bool {
+			if entry.GetUID() == "" || entry.GetName() == reg.DefaultID() {
+				return false
+			}
+			regs[entry.GetName()] = string(entry.GetUID())
+			return true
+		})
 		if err != nil {
 			return nil, fmt.Errorf("list registrations for access reset: %w", err)
 		}
-		for _, entry := range list.Items {
-			regs[entry.GetName()] = string(entry.GetUID())
+		if !complete {
+			return nil, errors.New("invalid registration identity in access reset inventory")
 		}
 	}
 	out := []Scope{}
