@@ -67,7 +67,10 @@ func checkSFTPTransferBlocks(t *testing.T, store *db.Store, cluster string) {
 	user, id := env.seedUser(t, "x")
 	pgBind(t, store, id, assignedServersOnly)
 	const grants = `[{"action":"server.view"},{"action":"sftp.connect"},
-        {"action":"files.list","selectors":[{"path":"review","mode":"subtree"}]},
+        {"action":"files.list","selectors":[{"path":"review","mode":"subtree"},{"path":"out/moved","mode":"exact"}]},
+        {"action":"files.rename","selectors":[{"path":"review/file","mode":"exact"},{"path":"out/moved","mode":"exact"}]},
+        {"action":"files.delete","selectors":[{"path":"review/file","mode":"exact"}]},
+        {"action":"files.create","selectors":[{"path":"out/moved","mode":"exact"}]},
         {"action":"files.stat","selectors":[{"path":"review/file","mode":"exact"}]},
         {"action":"files.read","selectors":[{"path":"review","mode":"subtree"}]},
         {"action":"files.download","selectors":[{"path":"review","mode":"subtree"}]}]`
@@ -161,7 +164,12 @@ func checkSFTPTransferBlocks(t *testing.T, store *db.Store, cluster string) {
 
 	const file = "review/file"
 	preview := transferPreview(t, env, reg, cluster, cookie, csrf, result.SessionToken)
-	preview(access.Permitted, access.Permitted, access.Permitted)
+	preview(access.Permitted, access.Permitted, access.Permitted, access.Permitted)
+	// A Block on the destination's underlying effect reaches both transports.
+	exec(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('move-block',?,?,?,?,?,'arena','uid-arena','files.create','[{"path":"out/moved","mode":"exact"}]')`, id, cluster, cluster+"-generation", ns, "uid-"+ns)
+	preview(access.Permitted, access.Permitted, access.Permitted, access.Denied)
+	exec(ctx, "DELETE FROM access_blocks WHERE id='move-block'")
 	download("arena", "private/file", true, http.StatusForbidden, nil)
 	download("arena", file, false, http.StatusOK, nil)
 	for _, action := range []string{"sftp.connect", "files.download", "server.view", "replacement"} {
@@ -195,11 +203,11 @@ func checkSFTPTransferBlocks(t *testing.T, store *db.Store, cluster string) {
 		}
 		switch action {
 		case "sftp.connect":
-			preview(access.Denied, access.Permitted, access.Denied)
+			preview(access.Denied, access.Permitted, access.Denied, access.Permitted)
 		case "files.download":
-			preview(access.Permitted, access.Denied, access.Denied)
+			preview(access.Permitted, access.Denied, access.Denied, access.Permitted)
 		default:
-			preview("", "", "")
+			preview("", "", "", "")
 		}
 		download("sibling", file, true, http.StatusOK, nil)
 		exec(ctx, "DELETE FROM access_blocks WHERE id='transfer-block'")
@@ -208,24 +216,12 @@ func checkSFTPTransferBlocks(t *testing.T, store *db.Store, cluster string) {
 
 // Compare the dashboard's operation preview with both transports. A nonmember
 // cannot preview a hidden target, even with its old name and UID.
-func transferPreview(t *testing.T, env sftpLoginEnv, reg *kube.Registry, cluster, cookie, csrf, session string) func(string, string, string) {
+func transferPreview(t *testing.T, env sftpLoginEnv, reg *kube.Registry, cluster, cookie, csrf, session string) func(string, string, string, string) {
 	t.Helper()
 	r := chi.NewRouter()
 	r.Use(env.sessions.Authenticate, env.sessions.SFTPSessionGuard, rbac.MiddlewareWithServerAccess(env.files.Runtime, env.files))
 	MountServerSettings(r, reg, nil)
-	const body = `{"expectedUid":"uid-arena","requests":[
-		{"action":"sftp.connect","operation":{"transport":"SFTP","name":"target login"}},
-		{"action":"files.download","selector":{"path":"review/file","mode":"exact"},"operation":{"transport":"HTTP","name":"GET /servers/{name}/files/download"},"value":"file"},
-		{"action":"files.stat","selector":{"path":"review/file","mode":"exact"},"operation":{"transport":"HTTP","name":"GET /servers/{name}/files/stat"}},
-		{"action":"files.stat","selector":{"path":"review/file","mode":"exact"},"operation":{"transport":"SFTP","name":"stat"}},
-		{"action":"files.download","selector":{"path":"review/file","mode":"exact"},"operation":{"transport":"SFTP","name":"open for read"}},
-		{"action":"files.read","selector":{"path":"review/file","mode":"exact"},"operation":{"transport":"SFTP","name":"open for read"}},
-		{"action":"files.stat","selector":{"path":"review/file","mode":"exact"},"operation":{"transport":"SFTP","name":"statvfs"}},
-		{"action":"files.stat","selector":{"path":"review/file","mode":"exact"},"operation":{"transport":"HTTP","name":"GET /servers/{name}/files/statfs"},"value":"file"},
-		{"action":"files.read","selector":{"path":"review/file","mode":"exact"},"operation":{"transport":"HTTP","name":"POST /servers/{name}/files/chown"},"value":"file"},
-		{"action":"files.read","selector":{"path":"review/file","mode":"exact"},"operation":{"transport":"SFTP","name":"setstat"}}
-	]}`
-	post := func(sftp bool) *httptest.ResponseRecorder {
+	post := func(body string, sftp bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/servers/arena/access/preview?cluster="+cluster, strings.NewReader(body))
 		if sftp {
 			req.Header.Set("Authorization", "Bearer "+session)
@@ -237,26 +233,77 @@ func transferPreview(t *testing.T, env sftpLoginEnv, reg *kube.Registry, cluster
 		r.ServeHTTP(rec, req)
 		return rec
 	}
-	if rec := post(true); rec.Code != http.StatusForbidden {
-		t.Fatalf("SFTP session reached dashboard preview: %d", rec.Code)
-	}
-	return func(connect, dashboard, ssh string) {
+	return func(connect, dashboard, ssh, move string) {
 		t.Helper()
-		rec := post(false)
+		sshMove := move
+		if connect != access.Permitted {
+			sshMove = connect
+		}
+		proposal := func(kind, to string, overwrite bool) map[string]any {
+			return map[string]any{"kind": kind, "to": to, "overwrite": overwrite}
+		}
+		selected := proposal("file", "out/moved", false)
+		checks := []struct {
+			action, transport, operation string
+			value                        any
+			want                         string
+		}{
+			{"sftp.connect", "SFTP", "target login", nil, connect},
+			{"files.download", "HTTP", "GET /servers/{name}/files/download", "file", dashboard},
+			{"files.stat", "HTTP", "GET /servers/{name}/files/stat", nil, access.Permitted},
+			{"files.stat", "SFTP", "stat", nil, connect},
+			{"files.download", "SFTP", "open for read", nil, ssh},
+			{"files.read", "SFTP", "open for read", nil, ssh},
+			{"files.stat", "SFTP", "statvfs", nil, access.Unavailable},
+			{"files.stat", "HTTP", "GET /servers/{name}/files/statfs", "file", access.Denied},
+			{"files.read", "HTTP", "POST /servers/{name}/files/chown", "file", access.Unavailable},
+			{"files.read", "SFTP", "setstat", nil, access.Unavailable},
+			{"files.rename", "HTTP", "POST /servers/{name}/files/rename", selected, move},
+			{"files.rename", "SFTP", "rename", selected, sshMove},
+			{"files.rename", "SFTP", "rename", proposal("file", "out/moved", true), access.Denied},
+			{"files.rename", "SFTP", "rename", proposal("file", "out/sibling", false), access.Denied},
+			{"files.rename", "SFTP", "rename", proposal("directory", "out/moved", false), access.Denied},
+			{"files.rename", "SFTP", "rename", "file", access.Unavailable},
+			{"files.rename", "SFTP", "rename", map[string]any{"kind": "file", "to": "out/moved"}, access.Unavailable},
+			{"files.rename", "SFTP", "rename", map[string]any{"kind": "file", "to": "out/moved", "overwrite": false, "extra": true}, access.Unavailable},
+		}
+		requests := make([]map[string]any, 0, len(checks))
+		for _, test := range checks {
+			rq := map[string]any{
+				"action":    test.action,
+				"operation": map[string]string{"transport": test.transport, "name": test.operation},
+			}
+			if test.action != "sftp.connect" {
+				rq["selector"] = map[string]string{"path": "review/file", "mode": "exact"}
+			}
+			if test.value != nil {
+				rq["value"] = test.value
+			}
+			requests = append(requests, rq)
+		}
+		body, err := json.Marshal(map[string]any{"expectedUid": "uid-arena", "requests": requests})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec := post(string(body), true); rec.Code != http.StatusForbidden {
+			t.Fatalf("SFTP session reached dashboard preview: %d", rec.Code)
+		}
+		rec := post(string(body), false)
 		if connect == "" {
 			if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "review/file") {
 				t.Fatalf("hidden server preview: %d %s", rec.Code, rec.Body)
 			}
 			return
 		}
-		want := []string{connect, dashboard, access.Permitted, connect, ssh, ssh, access.Unavailable, access.Denied, access.Unavailable, access.Unavailable}
 		var got []access.Decision
-		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK || len(got) != len(want) {
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK || len(got) != len(checks) {
 			t.Fatalf("file preview: %d %s", rec.Code, rec.Body)
 		}
 		for i, d := range got {
-			if d.Status != want[i] || len(d.Blocks)+len(d.Grants)+len(d.Needed) != 0 {
-				t.Fatalf("preview[%d] = %+v, want %s without privileged policy metadata", i, d, want[i])
+			test := checks[i]
+			if d.Status != test.want || d.Request.Action != test.action || d.Request.Operation.Name != test.operation ||
+				d.Request.Operation.Transport != test.transport || len(d.Blocks)+len(d.Grants)+len(d.Needed) != 0 {
+				t.Fatalf("preview of %+v = %+v, want %s without privileged policy metadata", test, d, test.want)
 			}
 		}
 	}

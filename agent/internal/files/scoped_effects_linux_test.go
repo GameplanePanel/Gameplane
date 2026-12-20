@@ -184,6 +184,47 @@ func TestScopedMoveChecksDescendantEffects(t *testing.T) {
 	}
 }
 
+func TestScopedRenameChecksObservedVictim(t *testing.T) {
+	for _, tc := range []struct {
+		block, name string
+		existing    bool
+		want        int
+	}{
+		{"write", "out/b", false, http.StatusNoContent},
+		{"write", "out/b", true, http.StatusForbidden},
+		{"read", "out/b", true, http.StatusForbidden},
+		{"create", "out/b", true, http.StatusForbidden},
+		{"rename", "out/other", true, http.StatusNoContent},
+	} {
+		root := t.TempDir()
+		source, dest := filepath.Join(root, "in", "a"), filepath.Join(root, "out", "b")
+		put(t, source, "new")
+		if tc.existing {
+			put(t, dest, "old")
+		} else if err := os.Mkdir(filepath.Dir(dest), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		p := effectPolicy(tc.block, tc.name)
+		body := strings.NewReader(`{"from":"in/a","to":"out/b","overwrite":true}`)
+		rec := scopedRequest(t, root, p, http.MethodPost, "rename", body, "application/json")
+		if rec.Code != tc.want || p.AllowsRename("in/a", "out/b", "file", tc.existing) != (tc.want == http.StatusNoContent) {
+			t.Fatalf("move with %+v returned %d", tc, rec.Code)
+		}
+		want := "new"
+		if tc.want == http.StatusForbidden {
+			want = "old"
+			if data, err := os.ReadFile(source); err != nil || string(data) != "new" {
+				t.Fatalf("denied move changed source: %q, %v", data, err)
+			}
+		} else if _, err := os.Stat(source); !os.IsNotExist(err) {
+			t.Fatalf("source remained after successful move: %v", err)
+		}
+		if data, err := os.ReadFile(dest); err != nil || string(data) != want {
+			t.Fatalf("destination = %q, %v, want %q", data, err, want)
+		}
+	}
+}
+
 func TestScopedAgentRejectsAmbiguousPolicy(t *testing.T) {
 	r := chi.NewRouter()
 	r.Route("/v1/targets/{uid}", func(r chi.Router) { Mount(r, t.TempDir()) })

@@ -591,6 +591,14 @@ func TestSFTP_Lifecycle(t *testing.T) {
 	})
 }
 
+func exactFileGrant(action string, paths ...string) map[string]any {
+	selectors := make([]map[string]string, 0, len(paths))
+	for _, name := range paths {
+		selectors = append(selectors, map[string]string{"path": name, "mode": "exact"})
+	}
+	return map[string]any{"action": action, "selectors": selectors}
+}
+
 func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port int, hostKey ssh.PublicKey, server string) {
 	t.Helper()
 	name, pw, id := envInstance.CreateUser(t, admin, "@assigned-servers-only", "e2e-sftp-scoped")
@@ -671,22 +679,20 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 		}
 		return statuses
 	}
-	exact := func(action string, paths ...string) map[string]any {
-		selectors := make([]map[string]string, 0, len(paths))
-		for _, name := range paths {
-			selectors = append(selectors, map[string]string{"path": name, "mode": "exact"})
-		}
-		return map[string]any{"action": action, "selectors": selectors}
-	}
 	const allowed = "review/allowed.txt"
 	grants := []map[string]any{{"action": "server.view"}}
 	for _, action := range []string{"files.list", "files.stat", "files.read", "files.download"} {
-		grants = append(grants, exact(action, allowed))
+		grants = append(grants, exactFileGrant(action, allowed))
 	}
 	preview := apply("invite", grants)
 	if preview["files.stat/review/allowed.txt"] != "permitted" || preview["sftp.connect/"] != "denied" {
 		t.Fatalf("Files-only preview: %v", preview)
 	}
+	pathPreview := func(verb, operation, path string, value any, want string) {
+		t.Helper()
+		expectSFTPPathPreview(t, panel, server, admin.serverUID, verb, operation, path, value, want)
+	}
+	pathPreview("stat", "stat", allowed, nil, "denied")
 	// The same Files permissions reach the dashboard before sftp.connect.
 	resp, raw, err := panel.Get("/servers/" + server + "/files/list?path=/review")
 	if err != nil {
@@ -728,6 +734,8 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 		_ = f.Close()
 		t.Fatal("opened an unselected sibling")
 	}
+	pathPreview("stat", "stat", allowed, nil, "permitted")
+	pathPreview("stat", "stat", "review/private.txt", nil, "unavailable")
 	if _, err := sc.Stat("/review/allowed.txt"); err != nil {
 		t.Fatalf("selected stat: %v", err)
 	}
@@ -736,16 +744,28 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 	}
 	const from, to = "review/incoming.txt", "review-out/moved.txt"
 	apply("edit", []map[string]any{
-		{"action": "server.view"}, connect, exact("files.rename", from, to),
-		exact("files.delete", from), exact("files.read", allowed, from), exact("files.create", to),
-		exact("files.list", allowed, to), exact("files.stat", allowed), exact("files.download", allowed),
+		{"action": "server.view"}, connect, exactFileGrant("files.rename", from, to),
+		exactFileGrant("files.delete", from), exactFileGrant("files.read", allowed, from), exactFileGrant("files.create", to),
+		exactFileGrant("files.list", allowed, to), exactFileGrant("files.stat", allowed), exactFileGrant("files.download", allowed),
 	})
-	if err := sc.Rename("/review/incoming.txt", "/review-out/unselected.txt"); err == nil {
+	const other = "review-out/unselected.txt"
+	move := func(dest string, overwrite bool, want string) {
+		t.Helper()
+		pathPreview("rename", "rename", from, map[string]any{"kind": "file", "to": dest, "overwrite": overwrite}, want)
+	}
+	move(other, false, "denied")
+	if err := sc.Rename("/"+from, "/"+other); err == nil {
 		t.Fatal("cross-folder rename accepted an unselected destination")
 	}
-	if err := sc.Rename("/review/incoming.txt", "/review-out/moved.txt"); err != nil {
+	move(to, true, "denied")
+	move(to, false, "permitted")
+	if err := sc.Rename("/"+from, "/"+to); err != nil {
 		t.Fatalf("selected cross-folder rename: %v", err)
 	}
+	if _, err := writer.Stat("/" + server + "/" + to); err != nil {
+		t.Fatalf("selected move did not publish its destination: %v", err)
+	}
+	pathPreview("read", "open for read", allowed, nil, "permitted")
 	f, err := sc.Open("/review/allowed.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -756,9 +776,29 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 		t.Fatalf("selected read %q: %v", data, err)
 	}
 	apply("edit", grants)
-	envInstance.Eventually(t, 15*time.Second, func() (bool, string) {
+	envInstance.Eventually(t, 5*time.Second, func() (bool, string) {
 		var b [1]byte
 		_, err := f.ReadAt(b[:], 0)
 		return err != nil, "open handle still reads after removal of sftp.connect"
 	})
+	pathPreview("read", "open for read", allowed, nil, "denied")
+}
+
+// Compare the user's own operation preview with each of the SSH requests
+// below. The member preview alone cannot describe a two-path move.
+func expectSFTPPathPreview(t *testing.T, panel *APIClient, server, uid, verb, operation, path string, value any, want string) {
+	t.Helper()
+	selected := *panel
+	selected.serverUID = uid
+	body := map[string]any{"expectedUid": uid, "requests": []any{map[string]any{
+		"action":    "files." + verb,
+		"selector":  map[string]string{"path": path, "mode": "exact"},
+		"operation": map[string]string{"transport": "SFTP", "name": operation},
+		"value":     value,
+	}}}
+	data := checkedWorkloadRequest(t, &selected, http.MethodPost, "/servers/"+server+"/access/preview", body, http.StatusOK)
+	var decisions []struct{ Status string }
+	if err := json.Unmarshal(data, &decisions); err != nil || len(decisions) != 1 || decisions[0].Status != want {
+		t.Fatalf("preview %s on %s: %s, want %s (%v)", operation, path, data, want, err)
+	}
 }

@@ -16063,7 +16063,7 @@ export interface components {
                 action: string;
                 selector?: components["schemas"]["AccessSelector"];
                 operation: components["schemas"]["ServerOperation"];
-                /** @description Proposed setting value or complete recovery object. For an inline schedule supply an object with backupPolicy set to the proposed policy or null for removal. A file intent takes file, directory, new or browse-targets with the exact path selector. Execution rechecks all touched paths. */
+                /** @description Proposed setting value or complete recovery object. For an inline schedule supply an object with backupPolicy set to the proposed policy or null for removal. A file intent takes file, directory, new or browse-targets with the exact path selector. For files.rename the selector is the source. Instead of a string, supply an object with exactly kind (file or directory), to (a relative destination path) and overwrite (true to evaluate replacement of an existing entry, false for an unused name). Execution rechecks all touched paths. */
                 value?: unknown;
                 /** @description For recovery actions, identify the existing Backup, Restore or Schedule. Archive confirmation also takes the reviewed generation and any required top-folder choice. Staging uses the server in the URL. */
                 resource?: {

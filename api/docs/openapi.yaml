@@ -881,6 +881,9 @@ components:
                   Proposed setting value or complete recovery object. For an inline schedule supply an
                   object with backupPolicy set to the proposed policy or null for removal.
                   A file intent takes file, directory, new or browse-targets with the exact path selector.
+                  For files.rename the selector is the source. Instead of a string, supply an object with
+                  exactly kind (file or directory), to (a relative destination path) and overwrite
+                  (true to evaluate replacement of an existing entry, false for an unused name).
                   Execution rechecks all touched paths.
               resource:
                 type: "object"

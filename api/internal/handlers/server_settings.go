@@ -418,9 +418,13 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 			gates, current = b.Snapshot.FilePreviewGates(gates)
 			policy = &current
 		}
-		d := b.Snapshot.Decide(rq, gates)
-		if kind, ok := item.Value.(string); ok && item.Operation.Transport == "HTTP" && strings.HasPrefix(item.Action, "files.") && gates.Credential(rq) {
+		var d access.Decision
+		if item.Action == "files.rename" {
+			d = b.Snapshot.RenameIntent(*policy, rq, item.Value, gates)
+		} else if kind, ok := item.Value.(string); ok && item.Operation.Transport == "HTTP" && strings.HasPrefix(item.Action, "files.") && gates.Credential(rq) {
 			d = access.FileIntent(*policy, rq, kind)
+		} else {
+			d = b.Snapshot.Decide(rq, gates)
 		}
 		if decision, ok := h.previewContent(r, b, rq, item.Value); ok {
 			d = decision

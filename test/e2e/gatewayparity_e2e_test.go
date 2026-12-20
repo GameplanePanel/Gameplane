@@ -87,6 +87,7 @@ func TestMultiCluster_GatewayParity(t *testing.T) {
 	p.register(t)
 	p.fixtures(t)
 	t.Run("remote-ssh-sftp", p.remoteSSH)
+	t.Run("scoped-move-preview", p.scopedMovePreview)
 	t.Run("files-mods-and-selected-CRs", p.operations)
 	t.Run("capture-files-and-identity", p.capture)
 	t.Run("real-Minecraft-RCON-players-and-status", p.minecraft)

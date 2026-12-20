@@ -6,6 +6,41 @@ import (
 	"strings"
 )
 
+// MaxFileDepth limits the components in each path, including moved descendants.
+const MaxFileDepth = 128
+
+// AllowsRename checks the effects of a proposed move on one server. Both
+// paths are canonical. The agent supplies the observed kind and whether it
+// will replace an existing entry. It also inspects the entries themselves.
+func (p FilePolicy) AllowsRename(from, to, kind string, replace bool) bool {
+	if from == "." || to == "." || from == to || strings.HasPrefix(to, from+"/") || strings.HasPrefix(from, to+"/") ||
+		strings.Count(from, "/") >= MaxFileDepth || strings.Count(to, "/") >= MaxFileDepth {
+		return false
+	}
+	switch kind {
+	case "file":
+		return p.Allows("files.rename", from) && p.Allows("files.delete", from) && p.Allows("files.read", from) &&
+			p.Allows("files.rename", to) && p.Allows("files.create", to) && p.Allows("files.list", to) &&
+			(!replace || p.Allows("files.write", to) && p.Allows("files.read", to))
+	case "directory":
+		// The kernel moves the whole directory in one syscall. Cover children
+		// that another process can add after the agent walks the tree.
+		for _, id := range []string{"rename", "delete", "read", "list"} {
+			if !p.AllowsTree("files."+id, from) {
+				return false
+			}
+		}
+		for _, id := range []string{"rename", "create", "mkdir", "list"} {
+			if !p.AllowsTree("files."+id, to) {
+				return false
+			}
+		}
+		return !replace || p.Allows("files.delete", to)
+	default:
+		return false
+	}
+}
+
 // AllowsVolume requires every listed action across the whole volume. Even a
 // single descendant Block rules out operations that can affect arbitrary aliases.
 func (p FilePolicy) AllowsVolume(actions ...string) bool {

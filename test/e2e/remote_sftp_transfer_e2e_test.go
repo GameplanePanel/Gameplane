@@ -23,8 +23,8 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (p *gatewayParity) remoteSSH(t *testing.T) {
-	port, hostKey := p.startRemoteSFTP(t)
+func (p *gatewayParity) remoteFileMember(t *testing.T) (string, *APIClient, func(string, []any)) {
+	t.Helper()
 	name, password, id := envInstance.CreateUser(t, p.admin, "@assigned-servers-only", "e2e-remote-sftp")
 	t.Cleanup(func() {
 		if resp, _, _ := p.admin.Delete("/users/" + id); resp != nil {
@@ -37,6 +37,17 @@ func (p *gatewayParity) remoteSSH(t *testing.T) {
 	}
 	panel := envInstance.APIClient(t, name, password)
 	t.Cleanup(panel.Close)
+	assign := func(op string, grants []any) {
+		t.Helper()
+		changeDirectMemberAt(t, p.admin, "/servers/"+p.name+"/access/members",
+			"?namespace=gameplane-games&cluster="+url.QueryEscape(p.cluster), subject, op, nil, grants...)
+	}
+	return name, panel, assign
+}
+
+func (p *gatewayParity) remoteSSH(t *testing.T) {
+	port, hostKey := p.startRemoteSFTP(t)
+	name, panel, assign := p.remoteFileMember(t)
 	line, login := sftpNewKey(t)
 	keyID := sftpAddKey(t, panel, "remote", line)
 	files := []any{map[string]string{"action": "server.view"}}
@@ -44,11 +55,6 @@ func (p *gatewayParity) remoteSSH(t *testing.T) {
 		files = append(files, map[string]any{"action": action, "selectors": []map[string]string{{"path": "site.txt", "mode": "exact"}}})
 	}
 	withConnect := append(append([]any{}, files...), map[string]string{"action": "sftp.connect"})
-	assign := func(op string, grants []any) {
-		t.Helper()
-		changeDirectMemberAt(t, p.admin, "/servers/"+p.name+"/access/members",
-			"?namespace=gameplane-games&cluster="+url.QueryEscape(p.cluster), subject, op, nil, grants...)
-	}
 	assign("invite", withConnect)
 
 	dial := func() *sftp.Client {
@@ -114,6 +120,59 @@ func (p *gatewayParity) remoteSSH(t *testing.T) {
 		_ = conn.Close()
 		t.Fatal("revoked remote SSH key admitted a new session")
 	}
+}
+
+// Exercise both the preview and the actual remote file operation with no
+// cluster-wide rights. The two namesakes have independent server UIDs.
+func (p *gatewayParity) scopedMovePreview(t *testing.T) {
+	_, panel, assign := p.remoteFileMember(t)
+	const from, to, victim = "map.zip", "move/selected.zip", "move/existing.zip"
+	p.expect(t, p.client, http.MethodPost, p.route("/files/mkdir?path=/move"), nil, http.StatusNoContent)
+	write := func(path, contents string) {
+		t.Helper()
+		p.raw(t, http.MethodPost, p.route("/files/write?path=/"+path), "application/octet-stream", []byte(contents), http.StatusNoContent)
+	}
+	write(from, "selected map")
+	write(victim, "keep this map")
+	assign("invite", []any{
+		map[string]string{"action": "server.view"},
+		exactFileGrant("files.rename", from, to, victim),
+		exactFileGrant("files.delete", from), exactFileGrant("files.read", from),
+		exactFileGrant("files.create", to, victim), exactFileGrant("files.list", to, victim),
+	})
+	panel.serverUID = p.remoteUID
+	move := func(destination string, overwrite bool, want int, status string) {
+		t.Helper()
+		request := func(transport, name string) map[string]any {
+			return map[string]any{
+				"action":    "files.rename",
+				"operation": map[string]string{"transport": transport, "name": name},
+				"selector":  map[string]string{"path": from, "mode": "exact"},
+				"value":     map[string]any{"kind": "file", "to": destination, "overwrite": overwrite},
+			}
+		}
+		body := map[string]any{"expectedUid": p.remoteUID, "requests": []any{
+			request("HTTP", "POST /servers/{name}/files/rename"), request("SFTP", "rename"),
+		}}
+		data := p.expect(t, panel, http.MethodPost, p.route("/access/preview"), body, http.StatusOK)
+		var decisions []struct{ Status string }
+		if json.Unmarshal(data, &decisions) != nil || len(decisions) != 2 || decisions[0].Status != status || decisions[1].Status != "denied" {
+			t.Fatalf("move to %s: %s, want HTTP %s and SSH denied", destination, data, status)
+		}
+		p.expect(t, panel, http.MethodPost, p.route("/files/rename"), map[string]any{
+			"from": from, "to": destination, "overwrite": overwrite,
+		}, want)
+	}
+	move("move/other.zip", false, http.StatusForbidden, "denied")
+	move(victim, true, http.StatusForbidden, "denied")
+	move(to, false, http.StatusNoContent, "permitted")
+	for path, want := range map[string]string{to: "selected map", victim: "keep this map"} {
+		raw := p.expect(t, p.client, http.MethodGet, p.route("/files/read?path=/"+path), nil, http.StatusOK)
+		if string(raw) != want {
+			t.Fatalf("wrong remote contents for %s: %q", path, raw)
+		}
+	}
+	p.expect(t, panel, http.MethodGet, "/servers/"+p.name+"/files/read?cluster=local&namespace=gameplane-games&path=/"+from, nil, http.StatusNotFound)
 }
 
 // startRemoteSFTP starts the CI-built daemon in B with no service account or

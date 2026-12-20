@@ -18,7 +18,7 @@ import (
 
 type fileOperation func(*handler, http.ResponseWriter, *http.Request)
 
-const maxFileDepth = 128
+const maxFileDepth = sa.MaxFileDepth
 
 // Both mounts share the operations and timeouts. The separate scoped route
 // fails closed on older agents that would ignore an unfamiliar header.

@@ -89,19 +89,9 @@ func (h *handler) renamePath(from, to []string, overwrite bool) error {
 		if current.Dev != st.Dev || current.Ino != st.Ino || current.Mode != st.Mode {
 			return os.ErrPermission
 		}
+		kind := "file"
 		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-			// The kernel moves the whole directory in one syscall. Require
-			// coverage for children that a game process adds during the walk.
-			for _, id := range []string{"rename", "delete", "read", "list"} {
-				if !h.policy.AllowsTree("files."+id, relative(from)) {
-					return os.ErrPermission
-				}
-			}
-			for _, id := range []string{"rename", "create", "mkdir", "list"} {
-				if !h.policy.AllowsTree("files."+id, relative(to)) {
-					return os.ErrPermission
-				}
-			}
+			kind = "directory"
 		}
 		var victim unix.Stat_t
 		err := unix.Fstatat(dstDir, dstName, &victim, unix.AT_SYMLINK_NOFOLLOW)
@@ -112,14 +102,11 @@ func (h *handler) renamePath(from, to []string, overwrite bool) error {
 			return err
 		case !overwrite:
 			return errFileExists
-		case victim.Mode&unix.S_IFMT == unix.S_IFDIR:
-			if !h.allowed(relative(to), "delete", "list") {
-				return os.ErrPermission
-			}
-		default:
-			if !h.allowed(relative(to), "write", "read") {
-				return os.ErrPermission
-			}
+		case (victim.Mode&unix.S_IFMT == unix.S_IFDIR) != (kind == "directory"):
+			return os.ErrPermission
+		}
+		if !h.policy.AllowsRename(relative(from), relative(to), kind, overwrite) {
+			return os.ErrPermission
 		}
 	}
 	if overwrite {

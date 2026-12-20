@@ -174,6 +174,45 @@ func TestFilePolicyBreadcrumbsAndDirectoryMoves(t *testing.T) {
 	}
 }
 
+func TestRenamePolicyChecksBothPathsAndReplacement(t *testing.T) {
+	const from, to = "in/a", "out/b"
+	p := FilePolicy{Allow: map[string][]Selector{}, Block: map[string][]Selector{}}
+	for _, id := range strings.Fields("rename read delete create list write mkdir") {
+		p.Allow["files."+id] = []Selector{{Path: ".", Mode: "subtree"}}
+	}
+	for _, kind := range []string{"file", "directory"} {
+		if !p.AllowsRename(from, to, kind, false) || !p.AllowsRename(from, to, kind, true) {
+			t.Fatalf("complete %s grant refused", kind)
+		}
+		for _, path := range []string{".", from, "../b", "in", "in/a/sub", strings.Repeat("a/", MaxFileDepth) + "b"} {
+			if p.AllowsRename(from, path, kind, false) || p.AllowsRename(path, from, kind, false) {
+				t.Errorf("invalid %s move involving %q", kind, path)
+			}
+		}
+	}
+	if p.AllowsRename(from, to, "unknown", false) {
+		t.Fatal("unknown entry type")
+	}
+	for _, tc := range []struct {
+		kind, action, path string
+		victimOnly         bool
+	}{
+		{"file", "rename", from, false}, {"file", "rename", to, false},
+		{"file", "delete", from, false}, {"file", "read", from, false},
+		{"file", "create", to, false}, {"file", "list", to, false},
+		{"file", "write", to, true}, {"file", "read", to, true},
+		{"directory", "delete", to, true}, {"directory", "mkdir", to, false},
+		{"directory", "list", from + "/later", false}, {"directory", "create", to + "/later", false},
+	} {
+		action := "files." + tc.action
+		p.Block[action] = []Selector{{Path: tc.path, Mode: "exact"}}
+		if p.AllowsRename(from, to, tc.kind, true) || p.AllowsRename(from, to, tc.kind, false) != tc.victimOnly {
+			t.Errorf("wrong %s move decision with %s blocked on %s", tc.kind, action, tc.path)
+		}
+		delete(p.Block, action)
+	}
+}
+
 func TestSFTPOpenProbeEffects(t *testing.T) {
 	root := Selector{Path: ".", Mode: "subtree"}
 	p := FilePolicy{Allow: map[string][]Selector{}, Block: map[string][]Selector{}}

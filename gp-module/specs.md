@@ -116,6 +116,12 @@ that serve as provider credentials. The preview omits private inputs to
 the digest. Loader display names can change without revoking a grant.
 The panel owns approvals and Blocks. The CLI never publishes a grant.
 
+The API and agent use `pkg/serveraccess.FilePolicy.AllowsRename` for the
+source, destination and any replacement. Moving a directory requires
+coverage of both subtrees, including children that can appear during the
+walk. The [move preview](../docs/sftp.md#preview-a-move) evaluates the
+proposed effects. The agent checks the actual entries before committing.
+
 `pkg/serveraccess.TemplatePasswords` maps schema keys and their effective
 environment names to password, RCON and mod-provider credential inputs. A
 file-only field has no environment alias. The panel and operator both use

@@ -192,6 +192,39 @@ panel username always keeps working too.
 - An SFTP session has no shell, no commands and no port forwarding. It only
   moves files.
 
+### Preview a move
+
+From a signed-in panel session, send `POST /servers/{name}/access/preview`
+with the server's cluster and namespace, the usual CSRF header and
+`X-Gameplane-Server-UID`. Use the same UID in `expectedUid`. Both paths are
+relative to the server's data root. For example, to check whether SFTP can
+move a file to an unused name, send the following body.
+
+```json
+{
+  "expectedUid": "replace-with-the-server-uid",
+  "requests": [
+    {
+      "action": "files.rename",
+      "selector": { "mode": "exact", "path": "incoming/map.zip" },
+      "operation": { "transport": "SFTP", "name": "rename" },
+      "value": { "kind": "file", "to": "maps/map.zip", "overwrite": false }
+    }
+  ]
+}
+```
+
+Use `kind: "directory"` for a folder and `overwrite: true` to check
+replacement of an existing entry. Supply all three fields in `value`.
+To check the same move over HTTP, use `HTTP` and
+`POST /servers/{name}/files/rename` for the operation. An SFTP Block can
+deny the SSH move while the separate HTTP grant remains usable.
+
+Read the returned decision's `status`. A `permitted` result covers the
+proposed permissions only. The preview neither reads the files nor reserves
+the name. The agent checks the actual entries again, including any overwrite
+and each moved child. Both parent directories must already exist.
+
 ### Owners and chown
 
 `ls -l` shows each entry's numeric owner and group. Files and folders you

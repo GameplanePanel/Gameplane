@@ -52,14 +52,10 @@ func filePathsAllowed(p sa.FilePolicy, action FileAction, paths []string) bool {
 		}
 		from, validFrom := sa.CanonicalFilePath(paths[0])
 		to, validTo := sa.CanonicalFilePath(paths[1])
-		if !validFrom || !validTo || from == "." || to == "." || from == to ||
-			!p.Allows("files.rename", from) || !p.Allows("files.rename", to) ||
-			!p.Allows("files.delete", from) || !p.Allows("files.list", to) {
-			return false
-		}
-		// The agent resolves the actual kind, descendants and any overwrite.
-		return p.Allows("files.read", from) && p.Allows("files.create", to) ||
-			p.Allows("files.list", from) && p.Allows("files.mkdir", to)
+		// Only the agent knows the actual kind and whether the move will
+		// replace a victim. At least one possible move must be authorized.
+		return validFrom && validTo && (p.AllowsRename(from, to, "file", false) ||
+			p.AllowsRename(from, to, "directory", false))
 	}
 	op := string(action)
 	if action == FileUpload {
