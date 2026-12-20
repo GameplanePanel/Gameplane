@@ -70,7 +70,7 @@ The [published 0.6.2 upgrade](https://github.com/GameplanePanel/Gameplane/action
 
 The [upgrade procedure](../../docs/upgrades/per-server-access.md) covers dry run, fencing, activation, explicit reassignment, retry and recovery.
 
-- After [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11) merges, pin a merged revision with the expected server UID, typed deletion, edit sessions and directory and read revalidation. Until then the API denies file operations from an older daemon. Rerun the local and paired-cluster SFTP tests with that pin.
+- [PR #1237 tests the SFTP #11 head](https://github.com/GameplanePanel/Gameplane/pull/1237#issuecomment-7895278323) for UID checks, typed deletion, edit sessions and directory and read revalidation. Older daemons fail the UID check. Keep the [submodule freshness check](../../hack/check-submodule-freshness.sh) enabled. After [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11) merges, verify the pin is on SFTP `master`. If the merge changed the commit ID, update the pin to the merged revision. Rerun the local and paired-cluster SSH tests and the full CI gate before merging Gameplane.
 - The beta tag used `modules` at `d33222bbe` (CS2 1.1.0). The branch now includes `6f8654c86` (CS2 1.2.0). After [module #90](https://github.com/GameplanePanel/module/pull/90) merges, update the gitlink to CS2 1.3.0. Verify the Match referee declarations, the preserved image update and the minimum panel version against the merged template.
 - After [website #86](https://github.com/GameplanePanel/website/pull/86) merges, update the `website` gitlink and rename the [feature entry](../../FEATURES.md) to “Hand off server ownership and delegate server roles” in the same change. Run the feature synchronization check in CI.
 
