@@ -549,10 +549,10 @@ func manifestFileID(cli *APIClient, gs string) (string, error) {
 	return id, nil
 }
 
-// bootCurseForgePack creates the template and server, installs the pinned
-// CurseForge pack through the API before the first boot (so no throwaway
-// vanilla boot is needed) and waits until the pack is Applied and the server
-// Running. It returns the logged-in client (one admin login).
+// bootCurseForgePack exercises installation through a configured catalog.
+// On runners without that credential, verify the API rejection first and
+// boot an existing pin through the operator. Both paths require Applied
+// and Running and use one admin login.
 func bootCurseForgePack(t *testing.T, name string) (*APIClient, string) {
 	t.Helper()
 	tmpl := "e2e-" + name + "-tmpl"
@@ -595,20 +595,30 @@ func bootCurseForgePack(t *testing.T, name string) (*APIClient, string) {
 		installModpack(t, cli, gs, "curseforge", cfPackSlug, cfPackFileID, cfPackTitle, cfPackFileName)
 	} else {
 		pin := map[string]any{"provider": "curseforge", "project": cfPackSlug, "version": cfPackFileID, "title": cfPackTitle, "versionName": cfPackFileName}
-		res, data, err := cli.Post("/servers/"+gs+"/modpack", pin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = res.Body.Close()
-		if res.StatusCode != http.StatusBadRequest {
-			t.Fatalf("unverifiable pack: %d, %s", res.StatusCode, data)
+		// Malformed selections fail independently of the provider. A valid
+		// selection still cannot be installed through an unavailable registry.
+		for _, tc := range []struct {
+			input map[string]any
+			want  int
+		}{
+			{map[string]any{"provider": "curseforge", "project": cfPackSlug}, http.StatusBadRequest},
+			{pin, http.StatusNotImplemented},
+		} {
+			res, data, err := cli.Post("/servers/"+gs+"/modpack", tc.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != tc.want {
+				t.Fatalf("unverifiable pack: got %d, want %d, %s", res.StatusCode, tc.want, data)
+			}
 		}
 		gsResource := envInstance.Dyn.Resource(gameServerGVR).Namespace(modpackNamespace)
 		live, err := gsResource.Get(t.Context(), gs, metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, present, _ := unstructured.NestedMap(live.Object, "spec", "modpack"); present {
+		if _, present, err := unstructured.NestedFieldNoCopy(live.Object, "spec", "modpack"); err != nil || present {
 			t.Fatal("rejected pack was installed")
 		}
 		// Seed the existing, pinned server for operator compatibility coverage.
@@ -625,10 +635,9 @@ func bootCurseForgePack(t *testing.T, name string) (*APIClient, string) {
 	return cli, gs
 }
 
-// TestGameServer_Modpack_CurseForgeThenModrinth (T017, SC-004) installs a
-// small CurseForge Fabric pack by slug and file id through the API, asserts
-// Applied, Running and the pack env, then switches to a Modrinth pack and
-// asserts no CF_* env remains.
+// TestGameServer_Modpack_CurseForgeThenModrinth (T017, SC-004) starts with
+// a CurseForge Fabric pin, verifies Applied, Running and the pack environment,
+// then switches to Modrinth via the API and checks for stale CF_* variables.
 func TestGameServer_Modpack_CurseForgeThenModrinth(t *testing.T) {
 	skipUnlessGameInScope(t, "minecraft-java")
 	requireModuleProviders(t)

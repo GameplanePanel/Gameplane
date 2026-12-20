@@ -269,6 +269,25 @@ func TestInstallModpack_SameVersionChecksPackWithoutSettingsEdit(t *testing.T) {
 	}
 }
 
+func TestPackWithoutCatalogCredentialDoesNotWrite(t *testing.T) {
+	k, _ := installSwitchFixture(nil)
+	router := mountRegistryRouter(t, k, fakeSet{absent: true})
+	pin := map[string]any{"provider": "curseforge", "project": "pack"}
+	check := func(want int) {
+		t.Helper()
+		rr := modpackReq(t, router, http.MethodPost, "/servers/alpha/modpack", pin)
+		if rr.Code != want {
+			t.Fatalf("POST %v: got %d %s, want %d", pin, rr.Code, rr.Body, want)
+		}
+		if version, installed := serverSpecVersion(t, k); version != "1.21.1-neoforge" || installed {
+			t.Fatalf("rejection changed server: version=%q installed=%t", version, installed)
+		}
+	}
+	check(http.StatusBadRequest)
+	pin["version"] = "pinned"
+	check(http.StatusNotImplemented)
+}
+
 func TestInstallModpack_ServerVersionRejects(t *testing.T) {
 	forgePack := []registry.Version{{ID: "pack-forge", Loaders: []string{"forge"}, GameVersions: []string{"1.12.2"}}}
 	cases := []struct {
