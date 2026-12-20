@@ -105,10 +105,14 @@ Subcommands (`gateway` is covered under "Optional private agent gateway" and `ro
    - Routes all mounted at startup; chi router with security middleware (secure headers, body limit, audit, session auth, RBAC, rate limiting); MountCapture wires capture endpoints
 
 2. **`bootstrap-admin`** — seed or reset the initial admin user
-   - Flags: `--db-driver`, `--db-dsn`, `--username`, `--password`, `--password-stdin`, `--email`, `--display-name`, `--force`, `--enable-local-login`
-   - Runs schema migrations like the serve path; password hashed with argon2id
-   - Break-glass: `--enable-local-login` alone re-enables local auth in the config row (for OIDC-lockout recovery); every other key of the row (other providers, `helmOverride`) is written back unchanged
-   - `--force` on an existing user resets the password, promotes to admin, and deletes all of that user's sessions (same eviction as the dashboard password reset)
+   - Use `--db-driver` and `--db-dsn` to select the database. The same migration and access cutover checks apply as for `serve`.
+   - Supply `--username` and a password via `--password-stdin`, `GAMEPLANE_ADMIN_PASSWORD` or `--password`. Optional profile fields are `--email` and `--display-name`. The API stores an Argon2id hash.
+   - `--force` resets an existing account's password, promotes it to primary admin, lifts suspension and ends its sessions. A pending invitation reserves its username even with `--force`. Choose another name for recovery.
+   - `--enable-local-login` also works alone. It preserves the rest of a valid policy. A malformed row blocks recovery unless you also pass `--archive-invalid-auth`, which archives that row and starts with local-only settings. The provider and account changes commit together.
+
+3. **`access-reset`** — move an existing SQLite or PostgreSQL installation to per-server access
+   - Use `dry-run` to review the proposed changes. Fence writers and supply `--fence-file` and `--backup-file` to `activate`. Keep the independent audit record and the backup outside the installation.
+   - Take a fresh `checkpoint` on the trusted, activated installation with writers fenced. Keep it with the matching backup. `verify-recovery --checkpoint-file` checks the restored policy, audit chain, durable credentials and revocations, including standalone management keys and registration credentials. Older incomplete checkpoints can carry the same version number. Follow the [upgrade and recovery procedure](../docs/upgrades/per-server-access.md) before relying on any backup.
 
 ### REST surface (domain-level)
 
@@ -117,6 +121,7 @@ The HTTP server listens on `:8000` (configurable) with these route groups. Prome
 **Public (pre-auth):**
 - `/auth/providers` — GET: list enabled login methods (no version/host/count, login privacy)
 - `/auth/locale` — GET: the instance default language tag for the login page, `{"defaultLanguage": "<tag>"}` and nothing else (spec 019; see [Language and localizable errors](#language-and-localizable-errors-spec-019))
+- `POST /auth/accept-invitation` consumes the one-time setup token and sets the first local password. Password reset requires an existing password.
 - `/auth/login` — POST: argon2id auth + session creation (rate-limited per IP + user)
 - `/auth/logout` — POST: session deletion
 - `/auth/oidc/{provider}/start` — GET: IdP authorization flow start
@@ -218,6 +223,8 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 - `/themes/catalog`, `/themes/catalog/{id}`, `/themes/catalog/{id}/preview/{light|dark}` — GET: theme catalog, any signed-in user (spec 043)
 - `/themes/sources`, `/themes/sources/{name}`, `/themes/sources/{name}/refresh` — theme source admin, `themes:manage` (spec 043)
 - `/users/me/language` — PUT: set or clear own language choice (spec 019; see below)
+- `GET /users/invitations/options` lists available delivery methods. Preview an invitation with `POST /users/invitations/preview`, then send the same proposal and digest to `POST /users/invitations`. A new account needs an explicit panel role even when the invitation includes no servers.
+- A manual invitation without a password stays pending when local setup is unavailable. Email requires working setup links and SMTP. The original inviter or a primary admin can review and renew a pending invitation through `POST /users/{id}/invitation`. Renewal rechecks the account, role and all assigned servers. For a single-server invitation, use the member endpoint on the original server.
 - `/users` — GET, POST: list and create users
 - `GET /users/lookup?username=<exact>` returns only an ID and username. Pending and suspended accounts and those without an enabled way to sign in return the same 404 as an unknown username.
 - `/users/{id}` — PATCH, DELETE: manage users (admin only). DELETE runs `db.Store.DeleteUser`: one transaction deletes the user's `oidc_links`, `user_preferences`, `sessions`, `api_tokens` and role bindings, revokes the share links the user created (sets `revoked_at`), then deletes the `users` row. It does not rely on FK cascades (off on SQLite). An SSO subject whose user was deleted is provisioned as a new user on its next login
@@ -227,6 +234,7 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 - Both public share routes recheck the registration, namespace, server and owner, then load the link and the creator's effective policy in one database snapshot. Expiry, revocation, suspension, pending setup and loss of `server.view` return the same 404. Removing a Block or restoring an account can reactivate an otherwise valid link. Browser credentials never add authority to a share. Responses use `Cache-Control: no-store`. Error and rate-limit logs mask the bearer path.
 - `/roles` — GET catalog and custom roles; POST/PATCH/DELETE custom roles. A PATCH whose permission list drops `users:manage` from a role that grants it is refused (400) when that role is the caller's own primary role, or when every user who can manage users holds that role — the same lockout guards `PATCH /users/{id}` applies to a role change. Tests: `TestRoles_UpdateKeepsCallersOwnUserManagement`, `TestRoles_UpdateKeepsAtLeastOneUserManager`, `TestRoles_UpdateRemovesUserManagementWhenAnotherManagerRemains` (`handlers/roles_guard_test.go`); e2e `TestAPI_EventStreamAndRoleEdits_FollowCallerPermissions` (bucket `operator`)
   - A role used by any remote-wide binding cannot gain global/control-plane permissions until those bindings are removed; safe permission removal still takes effect on the next request. Safe remote binding validation/insertion, role permission edits, and the role deletion in-use check share the existing user-management lock. This prevents a concurrent edit or delete/recreate from widening a supplemental remote grant. Existing externally provisioned global remote-wide bindings retain their prior removal protection. Tests: `TestRemoteBindings_*` (`handlers/remote_bindings_test.go`).
+- `GET /scope-audit` requires `audit:scope:read` on the verified registration or namespace. A namespace grant follows its UID. Each row exposes only `id`, `ts`, `method`, `operation`, `subject` and `status`. Request older rows with `before=<event ID>` and `limit` (1–200, default 50). The count covers all matching events in the same database snapshot, independent of the cursor. This duty grants no access to panel audit, export or chain verification.
 - `/admin/audit` — GET: audit log (searchable, hash-chain verifiable)
 - `/admin/audit/export` — GET: streams the full matching audit trail as a download, `?format=csv` (default) or `?format=json`; optional filters `since`/`until` (RFC3339 timestamps, inclusive), `actor` (case-insensitive substring), `method` (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`), and `status` (class `2xx`/`4xx`/`5xx`); an unrecognised `format`, `method`, or `status` value returns 400. CSV header, in column order: `id, ts, actor, method, path, target, status, ip, reason`. JSON is a top-level array of the same `audit.Event` objects `/admin/audit` returns.
 - `GET /admin/config` returns the caller’s readable settings sections. `PUT /admin/config/{section}` requires read and edit access to that section. Only primary panel admins can change `auth`. A write to a read-only or unknown section such as `installTimeSettings` returns 400 to callers with both `config:read` and `config:manage`. Other callers receive 403. Neither response changes settings.
