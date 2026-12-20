@@ -4,7 +4,7 @@ import {backupReady, boundBackup, isSnapshotBackup} from "@/lib/backupArchives";
 import {useBackupDestinations} from "@/lib/destinations";
 import {located,useFleetServers} from "@/lib/fleet";
 import {isValidK8sName} from "@/lib/validation";
-import {restoreTargets} from "./fleetRecovery";
+import {restorePlacement} from "./fleetRecovery";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,12 +21,12 @@ import {
   Label,
   Description,
   ListBox,
-  ListBoxItem,
   Popover,
   PopoverTrigger,
   PopoverContent,
   Alert,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { ChevronDown, AlertCircle } from "lucide-react";
 
 import { errorTextIntl } from "@/lib/errors";
@@ -63,11 +63,7 @@ function RestoreEditor({ backup, defaultServer, ns, onClose, target: explicitTar
   const qc = useQueryClient();
   const isVolumeSnapshot = isSnapshotBackup(backup);
   const fleet = useFleetServers();
-  const servers = (fleet.data?.items ?? []).map(located).filter(server=>
-    server.fleetTarget.cluster === resourceTarget.cluster && server.fleetTarget.namespace === resourceTarget.namespace &&
-    server.metadata.uid && server.metadata.uid === server.fleetTarget.uid && server.metadata.name === server.fleetTarget.name &&
-    (!server.metadata.namespace || server.metadata.namespace === resourceTarget.namespace));
-  const options = restoreTargets(servers,resourceTarget);
+  const {servers, options, names} = restorePlacement((fleet.data?.items ?? []).map(located), resourceTarget);
   const [target, setTarget] = useState(isVolumeSnapshot ? backup.spec.serverRef.name+"-restored" : defaultServer ?? "");
   const [reviewedUID, setReviewedUID] = useState(isVolumeSnapshot ? backup.accessTarget?.uid :
     defaultServer && explicitTarget?.name === defaultServer ? explicitTarget.uid : undefined);
@@ -80,7 +76,7 @@ function RestoreEditor({ backup, defaultServer, ns, onClose, target: explicitTar
   if (!isVolumeSnapshot && target && currentUID && !reviewedUID) setReviewedUID(currentUID);
   const selectedServer = currentUID && reviewedUID === currentUID ? currentServer : undefined;
   const actionTarget = {...resourceTarget, name:authorityName ?? "", uid:selectedServer?.metadata.uid};
-  const nameTaken = isVolumeSnapshot && servers.some(s => s.metadata.name === target);
+  const nameTaken = isVolumeSnapshot && names.has(target);
   const policy = isVolumeSnapshot && selectedServer?.spec?.backupPolicy?.repoRef?.name;
   const needsOptions = !!selectedServer && (!isVolumeSnapshot || !!policy);
   const destinations = useBackupDestinations(resourceTarget,permissions,actionTarget,needsOptions);
@@ -196,9 +192,9 @@ function RestoreEditor({ backup, defaultServer, ns, onClose, target: explicitTar
                         }}
                       >
                         {options.map((s) => (
-                          <ListBoxItem key={s.metadata.uid} id={s.metadata.uid}>
+                          <TextOption key={s.fleetTarget.uid} id={s.fleetTarget.uid}>
                             {s.metadata.name}
-                          </ListBoxItem>
+                          </TextOption>
                         ))}
                       </ListBox>
                     </PopoverContent>

@@ -18,10 +18,15 @@ export const TRAILING_COUNT: Record<"backups" | "schedules" | "restores", Messag
 
 export type LocationFilterProps = { location: string; onLocationChange: (location: string) => void; locations: string[]; servers: Located<GameServer>[] };
 
-export function eligibleServer(server:Located<GameServer>, action:string) {
-  const {fleetTarget:target,metadata} = server;
-  return !!target.uid && !!target.namespace && target.uid === metadata.uid && target.name === metadata.name &&
-    (!metadata.namespace || metadata.namespace === target.namespace) && server.fleetAccess?.recovery?.includes(action) === true;
+function boundFleetRow({ fleetTarget: target, metadata }: Located<GameServer | Backup>) {
+  return [target.cluster, target.namespace, target.name, target.uid].every(
+    value => typeof value === "string" && value.length > 0 && value === value.trim(),
+  ) && target.uid === metadata.uid && target.name === metadata.name &&
+    (!metadata.namespace || metadata.namespace === target.namespace);
+}
+
+export function eligibleServer(server: Located<GameServer>, action: string) {
+  return boundFleetRow(server) && server.fleetAccess?.recovery?.includes(action) === true;
 }
 
 export function matchesServer(resource: Located<Backup> | Located<BackupSchedule> | Located<Restore>, key: string, servers: Located<GameServer>[]): boolean {
@@ -32,18 +37,53 @@ export function matchesServer(resource: Located<Backup> | Located<BackupSchedule
   return resource.spec?.serverRef?.name === server.metadata.name;
 }
 
+// A name or UID must identify one row in this placement, including when
+// only one of two conflicting rows advertises restore rights.
+export function restorePlacement(items: Located<GameServer>[], scope: ResourceTarget) {
+  const names = new Map<string, number>();
+  const uids = new Map<string, number>();
+  const local = items.filter(({ fleetTarget }) =>
+    fleetTarget.cluster === scope.cluster && fleetTarget.namespace === scope.namespace);
+  for (const { fleetTarget: { name, uid } } of local) {
+    names.set(name, (names.get(name) ?? 0) + 1);
+    uids.set(uid, (uids.get(uid) ?? 0) + 1);
+  }
+  const servers = local.filter(row => boundFleetRow(row) &&
+    names.get(row.fleetTarget.name) === 1 && uids.get(row.fleetTarget.uid) === 1);
+  const options = servers.filter(server => eligibleServer(server, "restores.applyExisting"));
+  return { servers, options, names };
+}
+
 export function restoreTargets(servers: Located<GameServer>[], scope: ResourceTarget) {
-  return servers.filter(server => eligibleServer(server,"restores.applyExisting") &&
-    server.fleetTarget.cluster === scope.cluster && server.fleetTarget.namespace === scope.namespace);
+  return restorePlacement(servers, scope).options;
 }
 
 export function fleetBackupMatches(backup:Located<Backup>) {
-  const {fleetTarget, metadata} = backup;
-  return !!fleetTarget.uid && metadata.uid === fleetTarget.uid && metadata.name === fleetTarget.name &&
-    metadata.namespace === fleetTarget.namespace && boundBackup(backup);
+  return boundFleetRow(backup) && boundBackup(backup);
 }
 
-export function canRestoreBackup(backup:Located<Backup>, servers:Located<GameServer>[]) {
-  return backup.canRestore === true && fleetBackupMatches(backup) &&
-    (isSnapshotBackup(backup) || restoreTargets(servers,backup.fleetTarget).length > 0);
+// Build the placement index once per inventory refresh. A long list of
+// backups must not scan the entire fleet again for each action menu.
+export function restoreEligibility(servers: Located<GameServer>[]) {
+  const location = ({cluster, namespace}: ResourceTarget) => JSON.stringify([cluster, namespace]);
+  const groups = new Map<string, Located<GameServer>[]>();
+  for (const row of servers) {
+    const key = location(row.fleetTarget);
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  const existing = new Set<string>();
+  const sources = new Set<string>();
+  for (const [key, rows] of groups) {
+    const current = restorePlacement(rows, rows[0].fleetTarget);
+    if (current.options.length) existing.add(key);
+    for (const server of current.servers) sources.add(targetKey(server.fleetTarget));
+  }
+  return (backup: Located<Backup>) => {
+    if (backup.canRestore !== true || !fleetBackupMatches(backup)) return false;
+    if (!isSnapshotBackup(backup)) return existing.has(location(backup.fleetTarget));
+    const source = backup.accessTarget;
+    return !!source && sources.has(targetKey({...backup.fleetTarget, name: source.name, uid: source.uid}));
+  };
 }

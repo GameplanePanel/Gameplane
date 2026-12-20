@@ -100,15 +100,20 @@ describe("RestoreDialog", () => {
     await waitFor(() => expect(writes).toHaveBeenCalledWith("replacement", "archive"));
   });
 
-  it("limits a target picker to this cluster, namespace and effective restore duty", async()=>{
-    const row=(name:string, cluster:string, namespace:string, allowed=true)=>{
-      const target={name,namespace,cluster,uid:name+"-uid"};
+  it("offers only unambiguous UIDs in this placement with effective restore permission", async()=>{
+    const row=(name:string, cluster:string, namespace:string, allowed=true, uid=name+"-uid")=>{
+      const target={name,namespace,cluster,uid};
       return {target,access:{recovery:allowed?["restores.applyExisting"]:[]},resource:makeServer({metadata:target}),permissions:["*"]};
     };
+    const local = (name: string, uid: string, allowed = true) => row(name, "local", "gameplane-games", allowed, uid);
     server.use(http.get("/fleet/servers",()=>HttpResponse.json({items:[
       row("allowed","local","gameplane-games"),row("other-cluster","east","gameplane-games"),
+      row("allowed","east","gameplane-games"), row("allowed","local","another"),
       row("other-namespace","local","another"),row("blocked","local","gameplane-games",false),
       {...row("missing","local","gameplane-games"),access:undefined},
+      local("no-uid", ""), local("blank-uid", " "), local("first", "repeated"), local("second", "repeated"),
+      local("replaced", "old"), local("replaced", "new", false),
+      {...local("mismatch", "pinned"), resource: makeServer({metadata:{name:"mismatch",uid:"replacement"}})},
     ]})));
     renderWithQuery(<RestoreDialog backup={makeBackup({})} onClose={()=>{}} />);
     await userEvent.click(screen.getByText("Select a server…"));
@@ -173,10 +178,14 @@ describe("RestoreDialog", () => {
     await waitFor(()=>expect(posted).toHaveBeenCalledWith(matches?"repo-uid":null));
   });
 
-  it("does not authorize the same-name replacement of a CSI source", async()=>{
+  it.each([false, true])("does not authorize a replaced or ambiguous CSI source (original present %s)", async originalPresent=>{
     const backup = makeBackup({spec:{serverRef:{name:"alpha"},strategy:"volume-snapshot"}});
     const preview=vi.fn(()=>HttpResponse.json([{status:"permitted"}]));
-    server.use(http.get("/servers",()=>HttpResponse.json({items:[makeServer({metadata:{name:"alpha",uid:"replacement"}})]})),
+    const items = [makeServer({metadata:{name:"alpha", uid:"replacement"}})];
+    if (originalPresent) items.unshift(makeServer({metadata:{name:"alpha", uid:"alpha-uid"}}));
+    server.use(http.get("/fleet/servers",()=>HttpResponse.json({items:items.map(resource => ({
+      resource, target:{cluster:"local",namespace:"gameplane-games",name:"alpha",uid:resource.metadata.uid},permissions:["*"],
+    }))})),
       http.post("/servers/alpha/access/preview",preview));
     const {client}=renderWithQuery(<RestoreDialog backup={backup} onClose={()=>{}}/>);
     const button=await screen.findByRole("button",{name:"Restore to new server"});

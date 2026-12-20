@@ -20,7 +20,7 @@ import {backupReady, isDownloadableBackup, sameBackup, restoreSourceName} from "
 import { BackupFilters } from "@/components/backups/BackupFilters";
 import { BackupNowDialog } from "@/components/backups/BackupNowDialog";
 import { SchedulesTabPanel } from "@/components/backups/FleetSchedules";
-import { canRestoreBackup, fleetBackupMatches, matchesServer, eligibleServer, TRAILING_COUNT, type LocationFilterProps } from "@/components/backups/fleetRecovery";
+import { restoreEligibility, fleetBackupMatches, matchesServer, eligibleServer, TRAILING_COUNT, type LocationFilterProps } from "@/components/backups/fleetRecovery";
 import type {Backup} from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { defineMessages, type MessageDescriptor } from "react-intl";
@@ -146,13 +146,13 @@ function BackupsTabPanel({ location, onLocationChange, locations, servers }: Loc
   });
   const backupsFleet = fleetError ? undefined : backupResponse;
   const backups = useMemo(() => ({ items: (backupsFleet?.items ?? []).map(located) }), [backupsFleet]);
-
+  const canRestoreBackup = useMemo(() => restoreEligibility(servers), [servers]);
   const items = useMemo(() => backups?.items ?? [], [backups]);
   const current = (selected:Located<Backup>) => items.find(b=>targetKey(selected.fleetTarget)===targetKey(b.fleetTarget) && sameBackup(selected,b));
   const selected = selectedBackup && current(selectedBackup);
   if (selectedBackup && !selected) setSelectedBackup(null);
   const restoring = restoringBackup && current(restoringBackup);
-  if (restoringBackup && (!restoring || !canRestoreBackup(restoring,servers) || !backupReady(restoring))) setRestoringBackup(null);
+  if (restoringBackup && (!restoring || !canRestoreBackup(restoring) || !backupReady(restoring))) setRestoringBackup(null);
   const downloading = downloadingBackup && current(downloadingBackup);
   if (downloadingBackup && (!downloading || !canDownloadFleetBackup(downloading))) setDownloadingBackup(null);
   const filtered = useMemo(() => {
@@ -214,7 +214,7 @@ function BackupsTabPanel({ location, onLocationChange, locations, servers }: Loc
                   <BackupRow
                     key={targetKey(b.fleetTarget)}
                     target={b.fleetTarget}
-                    restoreEligible={canRestoreBackup(b,servers)}
+                    restoreEligible={canRestoreBackup(b)}
                     backup={fleetBackupMatches(b) ? b : {...b,canDownload:false}}
                     showServer
                     onSelect={() => setSelectedBackup(b)}
@@ -242,7 +242,7 @@ function BackupsTabPanel({ location, onLocationChange, locations, servers }: Loc
       <BackupDetailDrawer
         key={selected && targetKey(selected.fleetTarget)}
         name={selected?.metadata.name ?? null}
-        restoreEligible={!!selected && canRestoreBackup(selected,servers)}
+        restoreEligible={!!selected && canRestoreBackup(selected)}
         source={selected?.accessTarget}
         target={selected?.fleetTarget}
         permissions={selected?.fleetPermissions}
