@@ -398,6 +398,7 @@ func main() {
 	// come from explicit operator configuration (default: private ranges).
 	r.Use(auth.ClientIPFromTrustedProxies(trustedPrefixes))
 	r.Use(secureHeaders)
+	r.Use(canonicalRoutePath)
 	r.Use(requestTimeout(60 * time.Second))
 	r.Use(bodyLimit(1 << 20)) // 1 MiB default; upload proxy raises its own ceiling
 	r.Use(audit.Middleware(auditor))
@@ -1139,6 +1140,23 @@ func secureHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
 		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		next.ServeHTTP(w, req)
+	})
+}
+
+// canonicalRoutePath keeps chi and the authorization middleware on the
+// same path. A literal wildcard in a workload binding can leave RawPath
+// equal to Path even without escapes. Preserve that spelling and reject
+// any routing hint that disagrees with the decoded path.
+func canonicalRoutePath(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if raw := req.URL.RawPath; raw != "" {
+			if raw != req.URL.Path {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			req.URL.RawPath = ""
+		}
 		next.ServeHTTP(w, req)
 	})
 }
