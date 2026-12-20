@@ -89,6 +89,7 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 	}
 	servers := make([]Server, len(items))
 	var catalog pageTemplates
+	proofs := kube.NewAccessTemplatePage(k, rt.OperatorNamespace, id.RegistrationUID)
 	var group sync.WaitGroup
 	const workers = 4
 	for worker := range min(workers, len(items)) {
@@ -112,7 +113,7 @@ func (rt Runtime) refreshPage(ctx context.Context, pin kube.WorkloadClientPin, i
 				if obj == nil || obj.GetNamespace() != id.Namespace || obj.GetUID() != row.GetUID() || obj.GetDeletionTimestamp() != nil {
 					continue
 				}
-				servers[i] = rt.resolveWithTemplate(ctx, k, id, obj, catalog.template(ctx, k, obj))
+				servers[i] = resolveWithTemplate(ctx, k, id, obj, catalog.template(ctx, k, obj), proofs)
 			}
 		})
 	}

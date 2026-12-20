@@ -157,12 +157,13 @@ func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.Wo
 	if err != nil {
 		tmpl = nil
 	}
-	s := rt.resolveWithTemplate(ctx, k, id, obj, tmpl)
+	proofs := kube.NewAccessTemplatePage(k, rt.OperatorNamespace, id.RegistrationUID)
+	s := resolveWithTemplate(ctx, k, id, obj, tmpl, proofs)
 	s.template, s.templateErr = tmpl, err
 	return s
 }
 
-func (rt Runtime) resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj, tmpl *unstructured.Unstructured) Server {
+func resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj, tmpl *unstructured.Unstructured, proofs *kube.AccessTemplatePage) Server {
 	s := Server{Target: Target{Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: string(obj.GetUID())}, Object: obj}
 	owner, err := strconv.ParseInt(obj.GetAnnotations()["gameplane.local/owner-id"], 10, 64)
 	if err == nil && owner > 0 {
@@ -173,7 +174,7 @@ func (rt Runtime) resolveWithTemplate(ctx context.Context, k *kube.Client, id sc
 		s.templateSpec, _, _ = unstructured.NestedMap(tmpl.Object, "spec")
 		s.image, s.dataRoot = effectiveRuntime(obj, s.templateSpec)
 		if s.image != "" && s.dataRoot != "" {
-			def, verifyErr := kube.ResolveAccessTemplate(ctx, k, rt.OperatorNamespace, id.RegistrationUID, tmpl, s.image, s.dataRoot)
+			def, verifyErr := proofs.Resolve(ctx, tmpl, s.image, s.dataRoot)
 			if verifyErr == nil {
 				markers, unverified, err := k.AccessDepartures(ctx, obj, string(tmpl.GetUID()), def.Definitions)
 				if err == nil {

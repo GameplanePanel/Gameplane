@@ -600,6 +600,8 @@ The versioned fleet catalog defines 125 keys. Its 25 historical keys remain subj
 
 Scope-role and binding confirmations use the compact token returned by their respective previews. It expires after 15 minutes and is consumed by a successful write. A new server can inherit under the reviewed future rule. A replacement UID, changed authority or changed effect on a reviewed server requires a fresh preview. For named server requests, the dashboard sends the reviewed UID in `X-Gameplane-Server-UID`. A visible replacement returns HTTP 409. A hidden target returns HTTP 404.
 
+An inventory page reads each signed module's proof ConfigMap once from the selected registration. Each row still checks its own effective template UID, module owner and spec digest. It derives permission definitions from the server's image and data path and checks its departure history independently. A copied template cannot reuse that proof. The next page, request or stream check reads the evidence again.
+
 **Network captures**
 
 The API resolves the actual server or node capture backend before authorizing the request. Each backend has independent read, enable, disable, start, stop, download and delete duties. Each mutation requires the matching backend's metadata view. Node diagnostic opt-in and opt-out also require the existing cluster-wide administrative guard. `captures:manage` retains its historical effects. Feature gates, UID checks, retention and synchronous audit apply to every permitted request.

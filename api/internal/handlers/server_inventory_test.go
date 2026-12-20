@@ -10,6 +10,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/bundlefetch/provenance"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -133,6 +134,86 @@ func TestInventoryPartialPageAndConcurrentAddition(t *testing.T) {
 		}
 		if complete && (lists != 1 || gets != 1) || !complete && (lists != 0 || gets != 2) {
 			t.Fatalf("complete=%v read %d pages and %d individual servers", complete, lists, gets)
+		}
+	}
+}
+
+func TestInventoryReadsSignedProofOncePerPage(t *testing.T) {
+	rt, user, _, _ := inlineTestPlacement(t, "servers:read")
+	k, tmpl := publicationClient(t, "local", "signed")
+	rt.OperatorNamespace = publicationOperatorNS
+	rt.Registry = kube.NewRegistry("local")
+	rt.Registry.Set("local", k)
+	ctx := auth.WithUser(t.Context(), user)
+	read := beginCollection(ctx, rt, k, "local", scope.DefaultNamespace)
+	if read == nil {
+		t.Fatal("missing signed inventory scope")
+	}
+	// A different template UID cannot reuse an approved installation's proof.
+	copied := tmpl.DeepCopy()
+	copied.SetName("copy")
+	copied.SetUID("copy-uid")
+	if _, err := k.Dynamic.Resource(kube.GVRs["templates"]).Create(ctx, copied, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(scope.DefaultNamespace)
+	original, err := servers.Get(ctx, "arena", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []unstructured.Unstructured{*original}
+	for i := 1; i < 100; i++ {
+		item := original.DeepCopy()
+		item.SetName(fmt.Sprintf("match-%d", i))
+		item.SetUID(types.UID(item.GetName()))
+		var setErr error
+		if i == 1 {
+			setErr = unstructured.SetNestedField(item.Object, "other/image", "spec", "image")
+		} else if i == 2 {
+			setErr = unstructured.SetNestedField(item.Object, copied.GetName(), "spec", "templateRef", "name")
+		}
+		if setErr != nil {
+			t.Fatal(setErr)
+		}
+		if _, err := servers.Create(ctx, item, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, *item)
+	}
+	typed := k.Typed.(*kubefake.Clientset)
+	for _, present := range []bool{true, false} {
+		if !present {
+			name := tmpl.GetAnnotations()[provenance.ProofAnnotation]
+			if err := typed.CoreV1().ConfigMaps(publicationOperatorNS).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		typed.ClearActions()
+		views := rt.InventoryViews(ctx, read.pin, read.id, items, true)
+		if len(views) != len(items) {
+			t.Fatalf("servers:read saw %d of %d servers", len(views), len(items))
+		}
+		for i, view := range views {
+			target := view.Server.Target
+			if !present || i == 2 {
+				if target.Template != "" || len(target.Definitions) != 0 {
+					t.Fatalf("row %d inherited another server's proof", i)
+				}
+			} else if target.Template != publicationIdentity || target.Definitions["pause"] == "" {
+				t.Fatalf("row %d lost its verified command", i)
+			}
+		}
+		if present && views[0].Server.Target.Definitions["pause"] == views[1].Server.Target.Definitions["pause"] {
+			t.Fatal("overridden image inherited another server's definition")
+		}
+		var gets int
+		for _, a := range typed.Actions() {
+			if a.Matches("get", "configmaps") {
+				gets++
+			}
+		}
+		if gets != 1 {
+			t.Fatalf("proof present=%v, got %d ConfigMap reads for one proof on this page", present, gets)
 		}
 	}
 }

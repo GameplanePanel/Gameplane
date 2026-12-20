@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -23,11 +25,51 @@ type AccessTemplate struct {
 	Reviewable    bool
 }
 
+// AccessTemplatePage shares immutable operator records within one inventory
+// page. Never retain a page across requests, clients or registration changes.
+// Every server still verifies the record against its own effective snapshot.
+type AccessTemplatePage struct {
+	client                     *Client
+	namespace, registrationUID string
+	mu                         sync.Mutex
+	proofs                     map[string]func() (*corev1.ConfigMap, error)
+}
+
+// NewAccessTemplatePage binds the proof reads to one client and operator namespace.
+func NewAccessTemplatePage(client *Client, namespace, registrationUID string) *AccessTemplatePage {
+	return &AccessTemplatePage{client: client, namespace: namespace, registrationUID: registrationUID}
+}
+
+func (p *AccessTemplatePage) proof(ctx context.Context, name string) (*corev1.ConfigMap, error) {
+	read := func() (*corev1.ConfigMap, error) {
+		return p.client.Typed.CoreV1().ConfigMaps(p.namespace).Get(ctx, name, metav1.GetOptions{})
+	}
+	p.mu.Lock()
+	if p.proofs == nil {
+		p.proofs = make(map[string]func() (*corev1.ConfigMap, error))
+	}
+	if p.proofs[name] == nil {
+		p.proofs[name] = sync.OnceValues(read)
+	}
+	load := p.proofs[name]
+	p.mu.Unlock()
+	return load()
+}
+
 // ResolveAccessTemplate checks the worker's immutable operator evidence. A
 // manual or unsigned installation may be separately reviewed under its own UID.
 func ResolveAccessTemplate(ctx context.Context, client *Client, operatorNamespace, registrationUID string, tmpl *unstructured.Unstructured, image, dataRoot string) (AccessTemplate, error) {
+	return NewAccessTemplatePage(client, operatorNamespace, registrationUID).Resolve(ctx, tmpl, image, dataRoot)
+}
+
+// Resolve computes fresh definitions for this server's runtime image and paths.
+// Access history can remove individual definitions from the resulting map.
+func (p *AccessTemplatePage) Resolve(ctx context.Context, tmpl *unstructured.Unstructured, image, dataRoot string) (AccessTemplate, error) {
 	result := AccessTemplate{Definitions: map[string]string{}, TemplateRoles: map[string]bool{}}
-	if tmpl == nil || tmpl.GetUID() == "" || tmpl.GetDeletionTimestamp() != nil || registrationUID == "" {
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	if tmpl == nil || tmpl.GetUID() == "" || tmpl.GetDeletionTimestamp() != nil || p.registrationUID == "" {
 		return result, nil
 	}
 	spec, ok, err := unstructured.NestedMap(tmpl.Object, "spec")
@@ -39,9 +81,9 @@ func ResolveAccessTemplate(ctx context.Context, client *Client, operatorNamespac
 		return result, fmt.Errorf("invalid access proof annotation: %w", err)
 	}
 	if !declared {
-		result.Identity = "installation:" + registrationUID + "/" + string(tmpl.GetUID())
+		result.Identity = "installation:" + p.registrationUID + "/" + string(tmpl.GetUID())
 	} else {
-		identity, err := verifiedAccessIdentity(ctx, client, operatorNamespace, proofName, tmpl, spec)
+		identity, err := p.verifiedAccessIdentity(ctx, proofName, tmpl, spec)
 		if err != nil {
 			return result, err
 		}
@@ -59,7 +101,8 @@ func ResolveAccessTemplate(ctx context.Context, client *Client, operatorNamespac
 
 // A declared proof cannot downgrade to a former unsigned approval merely
 // because a replica cannot currently verify its publisher or module.
-func verifiedAccessIdentity(ctx context.Context, client *Client, namespace, name string, tmpl *unstructured.Unstructured, spec map[string]any) (string, error) {
+func (p *AccessTemplatePage) verifiedAccessIdentity(ctx context.Context, name string, tmpl *unstructured.Unstructured, spec map[string]any) (string, error) {
+	client, namespace := p.client, p.namespace
 	owner := metav1.GetControllerOf(tmpl)
 	if name == "" || name == provenance.PendingProof {
 		return "", fmt.Errorf("verified module origin missing or pending")
@@ -70,7 +113,7 @@ func verifiedAccessIdentity(ctx context.Context, client *Client, namespace, name
 	if namespace == "" || client == nil || client.Typed == nil {
 		return "", fmt.Errorf("verified origin store unavailable")
 	}
-	cm, err := client.Typed.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
+	cm, err := p.proof(ctx, name)
 	if err != nil {
 		return "", fmt.Errorf("read verified module origin: %w", err)
 	}
