@@ -91,6 +91,7 @@ func TestMultiCluster_GatewayParity(t *testing.T) {
 	t.Run("files-mods-and-selected-CRs", p.operations)
 	t.Run("capture-files-and-identity", p.capture)
 	t.Run("real-Minecraft-RCON-players-and-status", p.minecraft)
+	t.Run("sftp-api", p.sftpProtocol)
 	t.Run("authenticated-denials", p.denials)
 	t.Run("rotation-revocation-and-endpoint-replacement", p.rotation)
 }

@@ -23,7 +23,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func (p *gatewayParity) remoteFileMember(t *testing.T) (string, *APIClient, func(string, []any)) {
+func (p *gatewayParity) newFileMember(t *testing.T) (string, *APIClient, int64) {
 	t.Helper()
 	name, password, id := envInstance.CreateUser(t, p.admin, "@assigned-servers-only", "e2e-remote-sftp")
 	t.Cleanup(func() {
@@ -37,12 +37,22 @@ func (p *gatewayParity) remoteFileMember(t *testing.T) (string, *APIClient, func
 	}
 	panel := envInstance.APIClient(t, name, password)
 	t.Cleanup(panel.Close)
-	assign := func(op string, grants []any) {
+	return name, panel, subject
+}
+
+func (p *gatewayParity) assignFileMember(t *testing.T, subject int64, cluster, op string, grants []any) {
+	t.Helper()
+	changeDirectMemberAt(t, p.admin, "/servers/"+p.name+"/access/members",
+		"?namespace=gameplane-games&cluster="+url.QueryEscape(cluster), subject, op, nil, grants...)
+}
+
+func (p *gatewayParity) remoteFileMember(t *testing.T) (string, *APIClient, func(string, []any)) {
+	t.Helper()
+	name, panel, subject := p.newFileMember(t)
+	return name, panel, func(op string, grants []any) {
 		t.Helper()
-		changeDirectMemberAt(t, p.admin, "/servers/"+p.name+"/access/members",
-			"?namespace=gameplane-games&cluster="+url.QueryEscape(p.cluster), subject, op, nil, grants...)
+		p.assignFileMember(t, subject, p.cluster, op, grants)
 	}
-	return name, panel, assign
 }
 
 func (p *gatewayParity) remoteSSH(t *testing.T) {
@@ -116,10 +126,7 @@ func (p *gatewayParity) remoteSSH(t *testing.T) {
 	assertReadRevoked(dial(), func() {
 		p.expect(t, panel, http.MethodDelete, fmt.Sprintf("/users/me/sftp/keys/%d", keyID), nil, http.StatusNoContent)
 	})
-	if conn, _, err := sftpDial(port, name+"+"+p.name, login, hostKey); err == nil {
-		_ = conn.Close()
-		t.Fatal("revoked remote SSH key admitted a new session")
-	}
+	requireSFTPRefusal(t, p.admin, port, name+"+"+p.name, login, hostKey)
 }
 
 // Exercise both the preview and the actual remote file operation with no
@@ -175,12 +182,9 @@ func (p *gatewayParity) scopedMovePreview(t *testing.T) {
 	p.expect(t, panel, http.MethodGet, "/servers/"+p.name+"/files/read?cluster=local&namespace=gameplane-games&path=/"+from, nil, http.StatusNotFound)
 }
 
-// startRemoteSFTP starts the CI-built daemon in B with no service account or
-// central browser credentials. The private SSH host key and service token are
-// mounted from a test-only Secret. The client pins the generated public key.
-func (p *gatewayParity) startRemoteSFTP(t *testing.T) (int, ssh.PublicKey) {
+func (p *gatewayParity) sftpServiceToken(t *testing.T, cluster string) string {
 	t.Helper()
-	endpoint := "/clusters/" + p.cluster + "/sftp-token"
+	endpoint := "/clusters/" + cluster + "/sftp-token"
 	resp, raw, err := p.admin.Post(endpoint, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -191,14 +195,29 @@ func (p *gatewayParity) startRemoteSFTP(t *testing.T) (int, ssh.PublicKey) {
 		Token string
 	}
 	if resp.StatusCode != http.StatusCreated || json.Unmarshal(raw, &minted) != nil || minted.ID == 0 || minted.Token == "" {
-		t.Fatalf("mint remote registration's service credential: status %d", resp.StatusCode)
+		t.Fatalf("mint registration's service credential: status %d", resp.StatusCode)
 	}
 	t.Cleanup(func() {
-		if resp, _, _ := p.admin.Delete(endpoint + "/" + strconv.FormatInt(minted.ID, 10)); resp != nil {
-			_ = resp.Body.Close()
+		resp, _, err := p.admin.Delete(endpoint + "/" + strconv.FormatInt(minted.ID, 10))
+		if err != nil {
+			t.Errorf("revoke SFTP service credential: %v", err)
+			return
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Errorf("revoke SFTP service credential: status %d", resp.StatusCode)
 		}
 	})
-	relay, ca := remoteSFTPRelay(t, p.admin.BaseURL, p.name, minted.Token)
+	return minted.Token
+}
+
+// startRemoteSFTP starts the CI-built daemon in B with no service account or
+// central browser credentials. The private SSH host key and service token are
+// mounted from a test-only Secret. The client pins the generated public key.
+func (p *gatewayParity) startRemoteSFTP(t *testing.T) (int, ssh.PublicKey) {
+	t.Helper()
+	token := p.sftpServiceToken(t, p.cluster)
+	relay, ca := remoteSFTPRelay(t, p.admin.BaseURL, p.name, token)
 	pub, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +236,7 @@ func (p *gatewayParity) startRemoteSFTP(t *testing.T) (int, ssh.PublicKey) {
 	secrets := k.Secrets(sftpSystemNS)
 	_, err = secrets.Create(t.Context(), &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Data:       map[string][]byte{"host_key": pem.EncodeToMemory(keyPEM), "ca.crt": ca, "token": []byte(minted.Token)},
+		Data:       map[string][]byte{"host_key": pem.EncodeToMemory(keyPEM), "ca.crt": ca, "token": []byte(token)},
 	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)

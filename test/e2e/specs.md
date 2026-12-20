@@ -190,6 +190,22 @@ are removed through test cleanup. CI sets `GAMEPLANE_E2E_REQUIRE_GATEWAY=1`, so 
 missing second cluster fails instead of skipping the scenario. The multicluster
 Go invocation has a 45-minute deadline within the existing 60-minute job budget.
 
+### SFTP authorization
+
+The SFTP lifecycle job uses fourteen login attempts. The test accounts for the
+shared source address and per-user burst limits. Each expected refusal needs a
+new SFTP login audit event for the same user with HTTP 401. The key revocation
+case checks both SSH disconnection and a working independent password session.
+
+The multicluster `sftp-api` test signs in with registration-specific service credentials
+and checks each server's UID against the session and the inventory. It compares
+the browser preview, an authorized listing, cached stat authorization and the
+actual download for the local and remote namesakes. Losing create permission
+during an upload must prevent publication. Removing transport access takes
+effect on the existing session. Revoking the key must invalidate the bearer.
+This test runs independently of the SSH client and deployed daemon. Both
+the protocol test and the SSH jobs must pass before release.
+
 ### Management placement and disruption acceptance
 
 The `management-placement` bucket uses the three-node `management` Kind profile

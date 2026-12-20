@@ -163,7 +163,7 @@ func sftpGeneratePassword(t *testing.T, cli *APIClient, length int) string {
 		Password string `json:"password"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil || len(out.Password) != length {
-		t.Fatalf("generate sftp password: want %d chars, got %q (%v)", length, out.Password, err)
+		t.Fatalf("generate sftp password: want %d chars, got %d (%v)", length, len(out.Password), err)
 	}
 	return out.Password
 }
@@ -175,14 +175,11 @@ func sftpGeneratePassword(t *testing.T, cli *APIClient, length int) string {
 // permission matrix, the audit `source` field, a stopped server, and
 // revocation are checked in the same run.
 //
-// Admin logins: one. Alice (read and write): API login, key login,
-// per-server password login, a reconnect after the simulated network drop in
-// the interrupted-upload subtest, and one refused login after revocation (5
-// of her 6-per-user burst). Bob (read only): API login, password login, and
-// one refused login for a server he cannot read (3). Total 9 logins against
-// the per-IP burst of 10. The reconnect reuses alice's key and replaces the
-// session that the earlier subtests opened, so no extra login is spent on the
-// browse, upload or revocation steps. Any new login here needs a new bucket.
+// The panel and endpoint share the login limiter. The fourteen attempts
+// are admin (1), Alice (5), Bob (3), the scoped member (4) and help desk (1).
+// Alice's count includes reconnecting and trying the revoked key. Reuse her
+// password session to check credential independence. Make room for the final
+// two batches before dialing so a throttle cannot hide a bad permission.
 func TestSFTP_Lifecycle(t *testing.T) {
 	t.Parallel()
 
@@ -373,6 +370,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 	}) {
 		return
 	}
+	afterScoped := time.Now()
 
 	// Interrupted upload (spec US2 scenario 2, SC-003 as amended 2026-11-23):
 	// uploads are atomic. Alice's key session writes the first half, then its
@@ -460,6 +458,13 @@ func TestSFTP_Lifecycle(t *testing.T) {
 		return
 	}
 
+	var passwordSSH *ssh.Client
+	var passwordSFTP *sftp.Client
+	t.Cleanup(func() {
+		if passwordSSH != nil {
+			_ = passwordSSH.Close()
+		}
+	})
 	if !t.Run("per-server-login", func(t *testing.T) {
 		// alice+<server> roots the session at that server's files (OD-3).
 		aliceSrvPW := sftpGeneratePassword(t, alice, 32)
@@ -467,7 +472,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("alice+%s password login: %v", gsName, err)
 		}
-		t.Cleanup(func() { _ = conn.Close() })
+		passwordSSH, passwordSFTP = conn, sc
 		names, err := sftpEntryNames(sc, "/")
 		if err != nil {
 			t.Fatalf("list per-server root: %v", err)
@@ -479,6 +484,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 		return
 	}
 
+	reserveSFTPLogins(t, afterScoped, 12)
 	bob := envInstance.APIClient(t, bobName, bobPW)
 	t.Cleanup(bob.Close)
 	bobPassword := sftpGeneratePassword(t, bob, 24)
@@ -506,10 +512,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 		}
 
 		// A server bob cannot read is refused exactly like a wrong password.
-		if c, _, err := sftpDial(port, bobName+"+e2e-sftp-missing", ssh.Password(bobPassword), hostKey); err == nil {
-			_ = c.Close()
-			t.Fatalf("bob login to an unreadable server: want refusal")
-		}
+		requireSFTPRefusal(t, admin, port, bobName+"+e2e-sftp-missing", ssh.Password(bobPassword), hostKey)
 	}) {
 		return
 	}
@@ -552,6 +555,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 		return
 	}
 
+	reserveSFTPLogins(t, afterScoped, 14)
 	t.Run("revocation", func(t *testing.T) {
 		helpName, helpPassword, helpID := envInstance.CreateUser(t, admin, helpRole, "e2e-sftp-help")
 		t.Cleanup(func() {
@@ -577,16 +581,28 @@ func TestSFTP_Lifecycle(t *testing.T) {
 		if resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("revoke key: status=%d body=%s", resp.StatusCode, body)
 		}
-		// SC-006 and FR-007: an open session ends within 60 s of revocation.
+		// SC-006 and FR-007 require disconnection, even if a subsequent
+		// file request already failed. An unrelated SSH session survives.
+		closed := make(chan struct{})
+		go func() {
+			_ = aliceSSH.Wait()
+			close(closed)
+		}()
 		envInstance.Eventually(t, 60*time.Second, func() (bool, string) {
-			if _, err := sftpEntryNames(aliceSFTP, "/"); err != nil {
-				return true, ""
+			if _, err := sftpEntryNames(aliceSFTP, "/"); err == nil {
+				return false, "Alice's key session can still list servers"
 			}
-			return false, "alice's session still open after key revocation"
+			select {
+			case <-closed:
+				return true, ""
+			default:
+				return false, "SSH connection still open after key revocation"
+			}
 		})
-		if c, _, err := sftpDial(port, aliceName, keyAuth, hostKey); err == nil {
-			_ = c.Close()
-			t.Fatalf("alice key login after revocation: want refusal")
+		requireSFTPRefusal(t, admin, port, aliceName, keyAuth, hostKey)
+		names, err := sftpEntryNames(passwordSFTP, "/review")
+		if err != nil || !sftpContains(names, "allowed.txt") {
+			t.Fatalf("independent password session after key revocation: %v %v", names, err)
 		}
 	})
 }
@@ -690,7 +706,7 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 	}
 	pathPreview := func(verb, operation, path string, value any, want string) {
 		t.Helper()
-		expectSFTPPathPreview(t, panel, server, admin.serverUID, verb, operation, path, value, want)
+		expectSFTPPathPreview(t, panel, "/servers/"+server+"/access/preview", admin.serverUID, verb, operation, path, value, want)
 	}
 	pathPreview("stat", "stat", allowed, nil, "denied")
 	// The same Files permissions reach the dashboard before sftp.connect.
@@ -702,19 +718,13 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 	if resp.StatusCode != 200 || !bytes.Contains(raw, []byte("allowed.txt")) || bytes.Contains(raw, []byte("private.txt")) {
 		t.Fatalf("dashboard listing %d %s", resp.StatusCode, raw)
 	}
-	if conn, _, err := sftpDial(port, name+"+"+server, login, hostKey); err == nil {
-		_ = conn.Close()
-		t.Fatal("server login accepted without sftp.connect")
-	}
+	requireSFTPRefusal(t, admin, port, name+"+"+server, login, hostKey)
 	connect := map[string]any{"action": "sftp.connect"}
 	preview = apply("edit", []map[string]any{{"action": "server.view"}, connect})
 	if preview["sftp.connect/"] != "unavailable" {
 		t.Fatalf("target login requires at least one listable path: %v", preview)
 	}
-	if conn, _, err := sftpDial(port, name+"+"+server, login, hostKey); err == nil {
-		_ = conn.Close()
-		t.Fatal("target login succeeded without any file grants")
-	}
+	requireSFTPRefusal(t, admin, port, name+"+"+server, login, hostKey)
 	preview = apply("edit", append(grants, connect))
 	if preview["sftp.connect/"] != "permitted" {
 		t.Fatal("listable SFTP grant missing from preview")
@@ -786,7 +796,7 @@ func scopedSFTPPaths(t *testing.T, admin *APIClient, writer *sftp.Client, port i
 
 // Compare the user's own operation preview with each of the SSH requests
 // below. The member preview alone cannot describe a two-path move.
-func expectSFTPPathPreview(t *testing.T, panel *APIClient, server, uid, verb, operation, path string, value any, want string) {
+func expectSFTPPathPreview(t *testing.T, panel *APIClient, endpoint, uid, verb, operation, path string, value any, want string) {
 	t.Helper()
 	selected := *panel
 	selected.serverUID = uid
@@ -796,7 +806,7 @@ func expectSFTPPathPreview(t *testing.T, panel *APIClient, server, uid, verb, op
 		"operation": map[string]string{"transport": "SFTP", "name": operation},
 		"value":     value,
 	}}}
-	data := checkedWorkloadRequest(t, &selected, http.MethodPost, "/servers/"+server+"/access/preview", body, http.StatusOK)
+	data := checkedWorkloadRequest(t, &selected, http.MethodPost, endpoint, body, http.StatusOK)
 	var decisions []struct{ Status string }
 	if err := json.Unmarshal(data, &decisions); err != nil || len(decisions) != 1 || decisions[0].Status != want {
 		t.Fatalf("preview %s on %s: %s, want %s (%v)", operation, path, data, want, err)
