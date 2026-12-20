@@ -46,16 +46,25 @@ export function ClusterDetailPage() {
   if (!cluster) return <div className="space-y-4 p-6"><ErrorCard message={intl.formatMessage({ id: "web.cluster_detail.unavailable", defaultMessage: "Cluster unavailable", description: "Cluster detail requested registration is absent or inaccessible" })} /><Button variant="outline" onPress={() => void navigate({ to: "/clusters" })}>{intl.formatMessage({ id: "web.cluster_detail.back_to_clusters", defaultMessage: "Back to clusters", description: "Return to cluster directory" })}</Button></div>;
   const selected = Object.hasOwn(tabs, tab) ? tab as ClusterTab : "overview";
   const readsAccess = readableAccessScopes(me, clusterId, cluster.accessScopes).length > 0;
+  const visibleTabs = (Object.keys(tabs) as ClusterTab[]).filter(key => {
+    // A direct link still explains a denied tab. Do not offer that route
+    // from another tab until the registration grants the corresponding read.
+    if (key === selected) return true;
+    if (key === "nodes") return cluster.canViewInventory === true;
+    return key !== "access" || readsAccess;
+  });
   const clusterName = cluster.displayName || cluster.name;
   return <div className="min-w-0 space-y-6 p-4 sm:p-6">
     {installation.isError && installationFailure}
     {registry.isError && registryFailure}
     <PageHeader title={clusterName} description={intl.formatMessage({ id: "web.cluster_detail.description", defaultMessage: "Cluster connectivity, nodes and configuration.", description: "Cluster detail page description" })} actions={<Button variant="outline" onPress={() => void navigate({ to: "/servers", search: { cluster: cluster.name } })}>{intl.formatMessage({ id: "web.routes.clusters.view_servers", defaultMessage: "View servers", description: "Clusters: button on a cluster card that opens the server list for that cluster; keep it short; its screen-reader name also includes the cluster name" })}</Button>} />
     <Tabs selectedKey={selected} onSelectionChange={(key) => void navigate({ to: "/clusters/$clusterId", params: { clusterId }, search: { tab: String(key) as ClusterTab, ns } })}>
-      <Tabs.List className="max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:rounded-2xl"
+      <Tabs.List className="cluster-detail-tabs max-sm:grid max-sm:grid-cols-2"
         aria-label={intl.formatMessage({ id: "web.cluster_detail.tabs", defaultMessage: "Cluster detail tabs", description: "Accessible cluster tab navigation label" })}>
-        {(Object.keys(tabs) as ClusterTab[]).filter(key => key !== "access" || readsAccess || selected === key).map(key =>
-          <Tab key={key} id={key}>{intl.formatMessage(tabs[key])}</Tab>
+        {visibleTabs.map((key, index) =>
+          <Tab key={key} id={key} className={visibleTabs.length === 3 && index === 2 ? "max-sm:col-span-2" : undefined}>
+            {intl.formatMessage(tabs[key])}
+          </Tab>
         )}
       </Tabs.List>
     </Tabs>

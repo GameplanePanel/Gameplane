@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Card } from "@heroui/react";
+import { Button, Card } from "@heroui/react";
 import { api, APIError } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
@@ -11,7 +11,8 @@ import type { User } from "@/types";
 import { AccessSelect } from "./AccessSelect";
 import { AccessAccountField, isValidAccount, lookupAccount } from "./AccessAccountField";
 import { Coverage, RoleDetails } from "./ScopeImpact";
-import { EditorFooter } from "./EditorFooter";
+import { EditorFooter, ScopeError } from "./EditorFooter";
+import type { DraftPause } from "./scopeQueries";
 import { useScopePreview } from "./useScopePreview";
 import {
   sameIdentity, verifiedScope, type Binding, type BindingImpact, type BindingOperation,
@@ -22,6 +23,7 @@ export function BindingForm({
   cluster,
   namespace,
   actor,
+  pause,
   userId,
   username,
   canLookup = false,
@@ -37,6 +39,7 @@ export function BindingForm({
   onSave,
 }: EditorProps & BindingOperation & {
   actor: User;
+  pause?: DraftPause;
   userId?: number;
   username?: string;
   canLookup?: boolean;
@@ -64,7 +67,7 @@ export function BindingForm({
     isValidAccount(subject, lookupByName) && (lookupByName
       ? (!known || validAccount(known.userId)) && (subject.trim() !== actor.username || can(actor, "*"))
       : validAccount(Number(subject)));
-  const canPreview = validSubject && !!selected && (operation === "revoke" ? previous === selected : !!role);
+  const canPreview = !pause && validSubject && !!selected && (operation === "revoke" ? previous === selected : !!role);
   const body = {
     roleName: selected,
     namespace,
@@ -130,6 +133,14 @@ export function BindingForm({
     onSuccess: onSave,
     onError: (err)=>{if(err instanceof APIError && [401,403,409].includes(err.status)) preview.reset()},
   });
+  // Retain the input while hiding names and permissions until the
+  // sources recover. The previous confirmation is no longer valid.
+  if (pause) return <div className="space-y-3">
+    <ScopeError {...pause} message={intl.formatMessage(m.denied)} />
+    <Button size="sm" variant="ghost" isDisabled={save.isPending} onPress={onCancel}>
+      {intl.formatMessage(m.cancel)}
+    </Button>
+  </div>;
   return (
     <Card className="space-y-3 p-4">
       <h3 className="font-semibold">{intl.formatMessage(rebind ? m.rebind : binding && operation === "assign" ? m.changeRole : m.assignments)}</h3>

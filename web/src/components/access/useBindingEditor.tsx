@@ -8,7 +8,7 @@ import { canLookupAccounts } from "./AccessAccountField";
 import { accessMessages as m } from "./accessMessages";
 import { BindingForm } from "./BindingForm";
 import { ScopeError } from "./EditorFooter";
-import { scopeRolesQuery } from "./scopeQueries";
+import { pauseOnRefresh, scopeRolesQuery, type DraftPause } from "./scopeQueries";
 import {
   assignableRole, sameBinding, verifiedScope,
   type Binding, type BindingOperation, type ReviewScope, type Scope, type ScopeRole,
@@ -17,6 +17,7 @@ import {
 type Location = Pick<Scope, "cluster" | "namespace">;
 interface OpenScope extends Location {
   roles?: ScopeRole[];
+  rolesPause?: DraftPause;
   initialUser?: number;
   reviewId?: string;
   reviewScope?: ReviewScope;
@@ -42,7 +43,7 @@ function mayRemove(actor: User | undefined, row: Binding) {
  * once per distinct actionable scope so a change can never borrow options
  * from a parent scope or a different cluster on the same person's page.
  */
-export function useBindingEditor(actor: User | undefined, bindings: Binding[] | undefined, open?: OpenScope) {
+export function useBindingEditor(actor: User | undefined, bindings: Binding[] | undefined, open?: OpenScope, bindingsPause?: DraftPause) {
   const intl = useOptionalIntl();
   const queryClient = useQueryClient();
   const [choice, setChoice] = useState<BindingOperation | undefined>(
@@ -58,10 +59,16 @@ export function useBindingEditor(actor: User | undefined, bindings: Binding[] | 
     queries: Array.from(scopes.values(), ({cluster, namespace}) => scopeRolesQuery(cluster, namespace, actor?.id)),
   });
   const inventories = new Map<string, ScopeRole[] | undefined>();
-  if (open) inventories.set(locationKey(open), open.roles);
+  const pauses = new Map<string, DraftPause>();
+  if (open) {
+    inventories.set(locationKey(open), open.roles);
+    if (open.rolesPause) pauses.set(locationKey(open), open.rolesPause);
+  }
   keys.forEach((key, index) => {
     const query = queries[index];
-    inventories.set(key, query.isError ? undefined : query.data);
+    const pause = pauseOnRefresh(query);
+    if (pause) pauses.set(key, pause);
+    inventories.set(key, query.isError && !pause ? undefined : query.data);
   });
 
   function eligible(location: Location, userId?: number, rebind?: Binding) {
@@ -71,7 +78,7 @@ export function useBindingEditor(actor: User | undefined, bindings: Binding[] | 
   }
 
   function actions(row: Binding) {
-    if (!mayRemove(actor, row) || !inventories.get(locationKey(row))) return null;
+    if (bindingsPause || pauses.has(locationKey(row)) || !mayRemove(actor, row) || !inventories.get(locationKey(row))) return null;
     const rebind = row.active === false;
     const replace = mayBind(actor, row, "assign", row.userId) && eligible(row, row.userId, rebind ? row : undefined).length > 0;
     return <>
@@ -92,7 +99,7 @@ export function useBindingEditor(actor: User | undefined, bindings: Binding[] | 
   const roles = location && inventories.get(locationKey(location));
   const choices = location ? eligible(location, userId, choice?.rebind ? current : undefined) : [];
   const lookup = canLookupAccounts(actor);
-  const mayAssign = bindings && open && mayBind(actor, open, "assign", open.initialUser) &&
+  const mayAssign = bindings && open && !bindingsPause && !open.rolesPause && mayBind(actor, open, "assign", open.initialUser) &&
     eligible(open, open.initialUser).length > 0;
   const allowed = !!choice && !!actor && !!bindings && !!location && !!roles &&
     (!choice.binding || (!!current && mayRemove(actor, current))) &&
@@ -109,6 +116,7 @@ export function useBindingEditor(actor: User | undefined, bindings: Binding[] | 
     cluster={location.cluster}
     namespace={location.namespace}
     actor={actor}
+    pause={bindingsPause ?? pauses.get(locationKey(location))}
     userId={userId}
     username={current?.username || bindings.find(b => b.userId === userId)?.username}
     operation={choice.operation}

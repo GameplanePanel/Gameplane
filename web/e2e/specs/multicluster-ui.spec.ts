@@ -117,6 +117,17 @@ test.describe("multicluster administration", () => {
       await expectInventoryFits(page, localNode);
       await page.goto("/clusters/remote-demo?tab=configuration");
       await expect(page.getByRole("button", { name: /Download kubeconfig/i })).toBeDisabled();
+      const tabs = page.getByRole("tablist", {name: "Cluster detail tabs"});
+      await expect(tabs.getByRole("tab", {name: "Configuration"})).toHaveAttribute("aria-selected", "true");
+      const layout = await tabs.evaluate(list => ({
+        right: list.getBoundingClientRect().right,
+        overflow: list.scrollWidth - list.clientWidth,
+        clipped: Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]')).some(tab =>
+          tab.scrollWidth > tab.clientWidth || tab.scrollHeight > tab.clientHeight),
+      }));
+      expect(layout.right).toBeLessThanOrEqual(width);
+      expect(layout.overflow).toBeLessThanOrEqual(0);
+      expect(layout.clipped).toBe(false);
       await page.goto("/clusters");
       await page.getByRole("button", { name: "View Servers in Remote demo", exact: true }).click();
       await expect(page).toHaveURL(/\/servers\?cluster=remote-demo$/);

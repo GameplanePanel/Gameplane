@@ -660,3 +660,72 @@ it("rejects a changed assignment count and drops a reviewed role when a differen
   expect(screen.queryByRole("button",{name:"Confirm change"})).toBeNull();
   expect(screen.queryByText(/account-39/)).toBeNull();
 });
+
+it.each(["scope-roles", "scope-bindings"])("keeps input but requires a new preview after a temporary %s failure", async source => {
+  fixtures();
+  let status = 200;
+  const preview = vi.fn();
+  server.use(
+    http.get("/scope-bindings", () => HttpResponse.json([])),
+    http.post("/users/39/bindings/preview", () => {
+      preview();
+      return HttpResponse.json({subjectId: 39, scope, add: role, preview: "reviewed"});
+    }),
+  );
+  server.use(http.get("/" + source, () => status === 200
+    ? HttpResponse.json(source === "scope-roles" ? [role] : [])
+    : new HttpResponse("internal-role-response", {status})));
+  const user = userEvent.setup();
+  const {client} = renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
+  const refresh = () => act(async () => { await client.invalidateQueries({queryKey: ["access", "scope"]}); });
+  await user.click(await screen.findByRole("button", {name: "Assign role"}));
+  await user.type(screen.getByLabelText("Account ID"), "39");
+  await user.click(screen.getByRole("button", {name: /Role name/}));
+  await user.click(await screen.findByRole("option", {name: role.name}));
+  await user.click(screen.getByRole("button", {name: "Preview impact"}));
+  await screen.findByRole("button", {name: "Confirm change"});
+
+  status = 503;
+  await refresh();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Access details are unavailable.");
+  expect(screen.queryByText(/internal-role-response/)).toBeNull();
+  expect(screen.queryByText(/match-lead/)).toBeNull();
+  expect(screen.queryByRole("button", {name: /Preview impact|Confirm change|Assign role/})).toBeNull();
+  status = 200;
+  await user.click(screen.getByRole("button", {name: "Retry"}));
+  expect(await screen.findByLabelText("Account ID")).toHaveValue(39);
+  expect(screen.queryByRole("button", {name: "Confirm change"})).toBeNull();
+  expect(screen.getByRole("button", {name: "Preview impact"})).toBeEnabled();
+  expect(preview).toHaveBeenCalledTimes(1);
+
+  status = 403;
+  await refresh();
+  await screen.findByRole("alert");
+  expect(screen.queryByLabelText("Account ID")).toBeNull();
+  status = 200;
+  await user.click(screen.getByRole("button", {name: "Retry"}));
+  await user.click(await screen.findByRole("button", {name: "Assign role"}));
+  expect(screen.getByLabelText("Account ID")).toHaveValue(null);
+  expect(screen.getByRole("button", {name: "Preview impact"})).toBeDisabled();
+});
+
+it("does not treat a failed assignment count as zero while editing a role", async () => {
+  fixtures();
+  let offline = false;
+  server.use(http.get("/scope-bindings", () => offline
+    ? new HttpResponse("Offline", {status: 503}) : HttpResponse.json([])));
+  const user = userEvent.setup();
+  const {client} = renderWithQuery(<ScopeAccess cluster="west" initialNamespace="games" />);
+  await user.click(await screen.findByRole("button", {name: "Edit"}));
+  await user.type(await screen.findByLabelText("Description"), "night shift");
+  expect(screen.getByRole("button", {name: "Preview impact"})).toBeEnabled();
+  offline = true;
+  await act(async () => {await client.invalidateQueries({queryKey: ["access", "scope"]});});
+  await screen.findByRole("alert");
+  expect(screen.getByRole("button", {name: "Preview impact"})).toBeDisabled();
+  expect(screen.getByLabelText("Description")).toBeDisabled();
+  offline = false;
+  await user.click(screen.getByRole("button", {name: "Retry"}));
+  await waitFor(() => expect(screen.getByRole("button", {name: "Preview impact"})).toBeEnabled());
+  expect(screen.getByLabelText("Description")).toHaveValue("night shift");
+});

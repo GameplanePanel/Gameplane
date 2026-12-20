@@ -566,6 +566,24 @@ input:-webkit-autofill:focus {
   border-radius: 6px;
 }
 
+/* Permission changes can leave a third tab on its own row. Keep both
+   rows inside the track, including longer translated labels. */
+@media (width < 40rem) {
+  .tabs__list.cluster-detail-tabs {
+    width: 100%;
+    min-width: 0;
+    border-radius: 16px;
+  }
+
+  .tabs__list.cluster-detail-tabs .tabs__tab {
+    min-width: 0;
+    height: auto;
+    min-height: 2rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* Keep counts on the same line as their titles. Wrap between tabs and
    scroll this track only if a single translation cannot fit (621384123-135). */
 .tabs__list.users-rbac-tabs {

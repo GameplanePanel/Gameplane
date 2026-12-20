@@ -17,7 +17,7 @@ import { RoleDetails } from "./ScopeImpact";
 import { ScopeError } from "./EditorFooter";
 import { ScopeRoleForm } from "./ScopeRoleForm";
 import { useBindingEditor } from "./useBindingEditor";
-import { canRefreshScope, refused, scopePolling, scopeRolesQuery } from "./scopeQueries";
+import { canRefreshScope, pauseOnRefresh, refused, scopePolling, scopeRolesQuery } from "./scopeQueries";
 import { inheritedSources, scopeRefreshInterval, sameIdentity, verifiedScope, type Binding, type Operation, type ReviewScope, type Scope, type ScopeOptions, type ScopeRole } from "./scopeTypes";
 
 const definitionSources = ["cluster", "namespace", "panel"] as const;
@@ -135,7 +135,10 @@ function ScopePanel({
     enabled: allowed("bindings:read"),
     ...scopePolling,
   });
-  const availableRoles = roles.isError || !allowed("scopeRoles:read") ? undefined : roles.data?.filter(role => role.name !== ASSIGNED_SERVERS_ONLY);
+  const rolesPause = pauseOnRefresh(roles);
+  const draftRoles = !allowed("scopeRoles:read") || (roles.isError && !rolesPause)
+    ? undefined : roles.data?.filter(role => role.name !== ASSIGNED_SERVERS_ONLY);
+  const availableRoles = roles.isError ? undefined : draftRoles;
   const definitionGroups = definitionSources.map(origin => {
     const name = definitionSourceLabel(intl, origin);
     const visible = (availableRoles ?? []).filter(role => {
@@ -153,12 +156,14 @@ function ScopePanel({
       description:"Filter role definitions by the origin of the server roles they include",
     }, {source}),
   }))];
-  const visibleBindings = bindings.isError || !allowed("bindings:read") ? undefined :
+  const bindingsPause = pauseOnRefresh(bindings);
+  const draftBindings = !allowed("bindings:read") || (bindings.isError && !bindingsPause) ? undefined :
     bindings.data?.filter(b => b.cluster === cluster && (namespace === "*" || b.namespace === namespace) &&
       (initialUser === undefined || b.userId === initialUser));
-  const assignment = useBindingEditor(principal.data, visibleBindings, {
-    cluster, namespace, initialUser, roles: availableRoles, reviewId, reviewScope, onReviewClose,
-  });
+  const visibleBindings = bindings.isError ? undefined : draftBindings;
+  const assignment = useBindingEditor(principal.data, draftBindings, {
+    cluster, namespace, initialUser, roles: draftRoles, rolesPause, reviewId, reviewScope, onReviewClose,
+  }, bindingsPause);
   const currentRole = edit?.role && roles.data?.find(r => r.name === edit.role?.name && r.scope &&
     edit.role.scope && verifiedScope(r.scope, cluster, namespace) && sameIdentity(r.scope, edit.role.scope));
   const affected = !currentRole || !allowed("bindings:read") || bindings.isError ? [] :
@@ -175,13 +180,16 @@ function ScopePanel({
   if (edit && canEdit) {
     const needsOptions = edit.operation !== "delete";
     const optionsError = needsOptions && options.error;
+    const assignmentsError = currentRole && allowed("bindings:read") && bindings.error;
+    const readError = roles.error || assignmentsError;
     const availableOptions = needsOptions && !refused(options.error) ? options.data : undefined;
     const retry = () => {
       if (roles.error) void roles.refetch();
+      if (assignmentsError) void bindings.refetch();
       if (optionsError) void options.refetch();
     };
     return <div className="space-y-3">
-      {roles.error ? <ScopeError error={roles.error} onRetry={retry} /> :
+      {readError ? <ScopeError error={readError} message={assignmentsError ? intl.formatMessage(m.denied) : undefined} onRetry={retry} /> :
         optionsError && <ScopeError error={optionsError} message={intl.formatMessage({
           id:"web.access.role_options_unavailable",defaultMessage:"The panel couldn’t load the permissions and server roles you can grant in this scope.",description:"Editor choices could not be verified for the selected cluster and namespace"
         })} onRetry={retry} />}
@@ -194,7 +202,7 @@ function ScopePanel({
         currentRole={currentRole}
         actorId={principal.data?.id}
         assignments={affected}
-        unavailable={roles.isError || !!optionsError || (!!currentRole && bindings.isLoading)}
+        unavailable={!!readError || !!optionsError || (!!currentRole && bindings.isLoading)}
         cluster={cluster}
         namespace={namespace}
         options={availableOptions}

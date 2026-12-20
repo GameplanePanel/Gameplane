@@ -16,7 +16,7 @@ import { serverRoleLabels } from "./ServerRoleChoices";
 import { PersonProfile, type PersonProfileData } from "./PersonProfile";
 import { can, identityDenied, useMe } from "@/lib/auth";
 import { useBindingEditor } from "./useBindingEditor";
-import { scopePolling } from "./scopeQueries";
+import { pauseOnRefresh, scopePolling } from "./scopeQueries";
 import { scopeRefreshInterval, type Binding } from "./scopeTypes";
 import { panelRoleLabel } from "@/lib/panelRole";
 
@@ -55,10 +55,12 @@ export function PersonAccess({
     ...scopePolling,
   });
   const person = !actor || query.isError ? undefined : query.data;
-  const bindings = person?.bindings.filter(row => row.kind === "workload").map(row => ({
-    ...row, userId: id, username: person.profile?.username ?? name ?? "",
+  const pause = pauseOnRefresh(query);
+  const draftPerson = actor && pause ? query.data : person;
+  const bindings = draftPerson?.bindings.filter(row => row.kind === "workload").map(row => ({
+    ...row, userId: id, username: draftPerson.profile?.username ?? name ?? "",
   })) ?? [];
-  const assignment = useBindingEditor(actor, bindings);
+  const assignment = useBindingEditor(actor, bindings, undefined, pause);
   if (principal.isPending) return <LoadingCard message={intl.formatMessage(m.loading)}/>;
   if (!actor) return <ErrorCard message={intl.formatMessage(m.denied)}/>;
   if (assignment.editor) return assignment.editor;

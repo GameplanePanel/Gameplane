@@ -48,6 +48,7 @@ describe("ClusterDetailPage", () => {
     );
     renderWithQuery(<ClusterDetailPage />);
     expect(await screen.findByRole("tab", { name: "Roles & Permissions" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Nodes" })).toBeNull();
     expect(await screen.findByText("east/games")).toBeVisible();
     expect(roles).toHaveBeenCalledTimes(1);
     expect(unexpected).not.toHaveBeenCalled();
@@ -65,6 +66,7 @@ describe("ClusterDetailPage", () => {
     server.use(http.get("/clusters", () => HttpResponse.json({ items: [{ name: "east", displayName: "East", phase: "Healthy", canViewInventory: true }] })));
     renderWithQuery(<ClusterDetailPage />);
     await userEvent.click(await screen.findByRole("button", { name: "View nodes" }));
+    expect(screen.getByRole("tab", { name: "Nodes" })).toBeVisible();
     expect(navigate).toHaveBeenCalledWith({ to: "/clusters/$clusterId", params: { clusterId: "east" }, search: { tab: "nodes" } });
   });
 

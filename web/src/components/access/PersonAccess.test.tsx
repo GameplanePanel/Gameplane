@@ -297,3 +297,39 @@ it("removes a workload assignment from the person view while preserving panel an
   await user.click(screen.getByRole("button", {name: "Back to users"}));
   expect(close).toHaveBeenCalledOnce();
 });
+
+it.each(["people", "roles"])("retains a role choice during a %s outage only for the same binding UID", async source => {
+  let unavailable = false, namespaceUid = "games-1";
+  const next = {name:"next", permissions:[], serverRoles:[], assignable:true};
+  const actor = {cluster:"west", namespace:"games", registrationUid:"reg-west", userId:39, kind:"workload",
+    roleName:"on-call", active:true, revocable:true};
+  server.use(
+    http.get("/access/people/39", () => source === "people" && unavailable ? new HttpResponse("Offline", {status:503})
+      : HttpResponse.json({profile, primary:{role:"viewer",source:"manual"}, memberships:[], bindings:[{...actor, namespaceUid}]})),
+    http.get("/scope-roles", () => source === "roles" && unavailable ? new HttpResponse("Offline", {status:503})
+      : HttpResponse.json([next])),
+  );
+  const user = userEvent.setup();
+  const {client} = renderWithQuery(<PersonAccess id={39} onClose={vi.fn()}/>);
+  const refresh = () => act(async () => {await client.invalidateQueries({queryKey: ["access"]});});
+  await user.click(await screen.findByRole("button", {name: "Change role"}));
+  await user.click(screen.getByRole("button", {name: /Role name/}));
+  await user.click(await screen.findByRole("option", {name: next.name}));
+  const outage = async () => {
+    unavailable = true;
+    await refresh();
+    await screen.findByRole("alert");
+    expect(screen.queryByText(/on-call/)).toBeNull();
+    expect(screen.queryByRole("button", {name: /Preview impact|Confirm change/})).toBeNull();
+    unavailable = false;
+  };
+  await outage();
+  await user.click(screen.getByRole("button", {name: "Retry"}));
+  expect(await screen.findByRole("button", {name: "Preview impact"})).toBeEnabled();
+
+  await outage();
+  namespaceUid = "games-2";
+  await refresh();
+  await user.click(await screen.findByRole("button", {name: "Change role"}));
+  expect(screen.getByRole("button", {name: "Preview impact"})).toBeDisabled();
+});
