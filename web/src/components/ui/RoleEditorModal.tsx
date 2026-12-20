@@ -30,6 +30,7 @@ const selectedTargetKeys = new Set(["servers:security","templates:use","destinat
 type TargetOptions = Record<string,{id:string;name:string;namespace?:string}[]>;
 
 export interface RoleEditorModalProps {
+  actor?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   role: Role | null;
@@ -39,6 +40,7 @@ export interface RoleEditorModalProps {
 }
 
 export function RoleEditorModal({
+  actor,
   open,
   onOpenChange,
   role,
@@ -60,9 +62,10 @@ export function RoleEditorModal({
   const withdrawn = permissions.filter(key => !duties.some(duty=>duty.key===key));
   const targeted=permissions.filter(k=>selectedTargetKeys.has(k) && !withdrawn.includes(k)).sort();
   const options=useQuery({
-    queryKey:["roles","target-options",...targeted],
-    queryFn:()=>api<TargetOptions>("/roles/permissions/options?"+new URLSearchParams(
-      targeted.map(k=>["key",k])).toString(),{cluster:"local"}),
+    queryKey:["roles","target-options",actor,...targeted],
+    gcTime: 0,
+    queryFn:({signal})=>api<TargetOptions>("/roles/permissions/options?"+new URLSearchParams(
+      targeted.map(k=>["key",k])).toString(),{cluster:"local",signal}),
     enabled: query => open && targeted.length > 0 && !unavailable &&
       !(query.state.error instanceof APIError && [401,403].includes(query.state.error.status)),
     refetchInterval:10_000, retry:false,

@@ -308,7 +308,7 @@ export interface RoleWrite {
 
 export const Roles = {
   list: () => api<Role[]>("/roles"),
-  catalog: () => api<{ groups: PermissionGroup[]; grantableKeys: string[] }>("/roles/permissions"),
+  catalog: (signal?: AbortSignal) => api<{ groups: PermissionGroup[]; grantableKeys: string[] }>("/roles/permissions", { signal }),
   create: (body: RoleWrite & { name: string }) =>
     api<Role>("/roles", { method: "POST", body }),
   update: (name: string, body: Omit<RoleWrite, "name">) =>

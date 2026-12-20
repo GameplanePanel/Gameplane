@@ -5,18 +5,14 @@ import {
   ModalHeader, ModalHeading, ModalBody, ModalFooter,
 } from "@heroui/react";
 import { Plus, Pencil, Trash2 } from "lucide-react";
-import { APIError } from "@/lib/api";
-import { can } from "@/lib/auth";
+import { accountAuthority, can } from "@/lib/auth";
 import { Roles as RolesAPI } from "@/lib/endpoints";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { isPanelRoleDefinition, panelRoleLabel } from "@/lib/panelRole";
 import type { Role, User } from "@/types";
 import { RoleEditorModal } from "@/components/ui/RoleEditorModal";
 import { ErrorBanner } from "@/components/ui/ErrorBanner";
-
-function denied(error: unknown) {
-  return error instanceof APIError && [401,403].includes(error.status);
-}
+import { refused as denied, scopePolling } from "./scopeQueries";
 
 function unchanged(selected: Role, current: Role) {
   return selected.name === current.name && selected.description === current.description &&
@@ -30,25 +26,28 @@ export function PanelRoles({me, roles, readError}: {me: User; roles?: Role[]; re
   const canManage = can(me, "roles:manage");
   const canAuthor = (duty: string) => can(me, "roles:read") && (canManage || can(me, duty));
   const writing = canAuthor("roles:create") || canAuthor("roles:edit");
+  const actor = accountAuthority(me);
   const { data:catalog, error:catalogError } = useQuery({
-    queryKey: ["permission-catalog",me.id],
-    queryFn: () => RolesAPI.catalog(),
-    enabled: query => writing && !denied(readError) && !denied(query.state.error),
-    retry:false, refetchInterval:10_000,
+    queryKey: ["permission-catalog", actor],
+    queryFn: ({ signal }) => RolesAPI.catalog(signal),
+    enabled: writing && !denied(readError),
+    gcTime: 0,
+    ...scopePolling,
   });
   const [editing, setEditing] = useState<Role | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Role | null>(null);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["roles"] });
-  const available = !readError && !!roles && !catalogError && !!catalog?.grantableKeys;
+  const keys = Array.isArray(catalog?.grantableKeys) ? catalog.grantableKeys : undefined;
+  const available = !readError && !!roles && !catalogError && !!keys;
   const groups = (catalog?.groups ?? []).map(group => ({
-    ...group, permissions: group.permissions.filter(({key}) => key !== "*" && catalog?.grantableKeys?.includes(key)),
+    ...group, permissions: group.permissions.filter(({key}) => key !== "*" && keys?.includes(key)),
   })).filter(group => group.permissions.length > 0);
   const visible = readError ? [] : (roles ?? []).filter(isPanelRoleDefinition);
   const canEdit = (role: Role) => available && role.editable && role.transferable && canAuthor("roles:edit") &&
     (!role.builtin || canManage) && role.name !== "admin";
   const canDelete = (role: Role) => !role.builtin && role.deletable && role.transferable && canAuthor("roles:delete");
-  const revoked = denied(catalogError) || denied(readError) || (!!catalog && !Array.isArray(catalog.grantableKeys));
+  const revoked = denied(catalogError) || denied(readError) || (!!catalog && !keys);
   if (editing && (revoked || (available && !visible.some(row => canEdit(row) && unchanged(editing,row))))) setEditing(null);
   if (creating && (revoked || !canAuthor("roles:create") || (available && !groups.length))) setCreating(false);
   if (deleting && !visible.some(row => canDelete(row) && unchanged(deleting,row))) setDeleting(null);
@@ -101,6 +100,7 @@ export function PanelRoles({me, roles, readError}: {me: User; roles?: Role[]; re
       {(creating || editing) && (
         <RoleEditorModal
           open
+          actor={actor}
           onOpenChange={(open) => {
             if (!open) {
               setCreating(false);

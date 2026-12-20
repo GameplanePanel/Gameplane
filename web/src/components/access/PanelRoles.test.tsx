@@ -62,6 +62,12 @@ it("requires the primary assignment projection despite merged workload permissio
   await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.queryByRole("button",{name:"New role"})).toBeNull();
   expect(changed).not.toHaveBeenCalled();
+  // A denial stops polling. An explicit refresh can observe a later grant
+  // without restoring the previous proposal.
+  catalog.mockReturnValue(CATALOG);
+  await act(async () => { await client.invalidateQueries({ queryKey: ["permission-catalog"] }); });
+  expect(await screen.findByRole("button", { name: "New role" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("stops advertising writes when grantable keys or role operation flags are absent",async()=>{
@@ -120,4 +126,37 @@ it("retains a narrowed selection during catalog failure and allows removing a wi
   await user.click(retired);
   expect(screen.getByRole("checkbox",{name:/servers:write/})).not.toBeChecked();
   expect(screen.getByRole("button",{name:"Save role"})).toBeEnabled();
+});
+
+it("loads the current catalog and target options when the same operator changes roles", async () => {
+  // Keep inactive entries fresh through the transition to expose scope mistakes.
+  const client = makeClient();
+  client.setDefaultOptions({ queries: { retry: false, gcTime: 60_000, staleTime: 60_000 } });
+  const user = userEvent.setup();
+  const key = "templates:use";
+  const roles = [{ ...custom, permissions: [key], editable: true }];
+  const duty = { key, label: key, namespaced: false };
+  const groups = [...CATALOG.groups, { resource: "templates", label: "Templates", permissions: [duty] }];
+  const panel = (actor: User) => (
+    <QueryClientProvider client={client}>
+      <PanelRoles key={actor.role} roles={roles} me={actor} readError={null} />
+    </QueryClientProvider>
+  );
+  let region = "East";
+  server.use(http.get("/roles/permissions/options", () =>
+    HttpResponse.json({ [key]: [{ id: region.toLowerCase() + "-uid", name: region }] })));
+  catalog.mockReturnValue({ groups, grantableKeys: [key, "servers:write"] });
+  const { rerender } = render(panel(admin));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  expect(await screen.findByRole("checkbox", { name: /East.*east-uid/ })).toBeInTheDocument();
+  expect(screen.getByText("servers:write")).toBeVisible();
+
+  region = "West";
+  catalog.mockReturnValue({ groups, grantableKeys: [key] });
+  rerender(panel({ ...admin, role: "west", permissions: { "*": ["roles:read", "roles:edit", key] } }));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  expect(await screen.findByRole("checkbox", { name: /West.*west-uid/ })).toBeInTheDocument();
+  expect(screen.queryByText("servers:write")).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /East/ })).toBeNull();
+  expect(changed).not.toHaveBeenCalled();
 });
