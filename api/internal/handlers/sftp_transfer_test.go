@@ -212,6 +212,9 @@ func checkSFTPTransferBlocks(t *testing.T, store *db.Store, cluster string) {
 		download("sibling", file, true, http.StatusOK, nil)
 		exec(ctx, "DELETE FROM access_blocks WHERE id='transfer-block'")
 	}
+	t.Run("file-routes", func(t *testing.T) {
+		checkSFTPFileRoutes(t, env, cluster, id, result.SessionToken)
+	})
 }
 
 // Compare the dashboard's operation preview with both transports. A nonmember

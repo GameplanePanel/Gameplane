@@ -27,12 +27,32 @@ Request: `{"sessionTokens": ["gpsftp_…", …]}` (up to 500). Response 204, no 
 
 ## Called by the SFTP server (bearer: SFTP session token `gpsftp_…`)
 
-The session guard pins `cluster` to the token's registration and allows only the following routes.
+The daemon keeps the session token private. The API pins the token to the cluster
+registration. A targeted SSH connection uses the namespace, name and UID returned
+at login as its fixed root. It must reconnect to select a replacement server.
+A tree connection selects a server and UID from the current inventory.
+Neither login form grants access by itself.
 
-- `GET /sftp/v1/servers` returns `{namespace, server, uid, write}` items from `VisibleServers` for the token's cluster. The API rechecks the current registration, session, account and linked service token once after enumeration. The response uses `Cache-Control: no-store`. The `write` value is a hint. Each operation requires its own path check.
-- `GET /servers/{name}/files/{list,stat,download}`
-- `POST /servers/{name}/files/{mkdir,rename}`, `DELETE /servers/{name}/files/delete`
-- `PUT /servers/{name}/files/stream?path=…&offset=N` (OD-6)
+`GET /sftp/v1/servers` returns `{namespace, server, uid, write}` items from
+`VisibleServers` for the token's cluster. The API rechecks the current registration,
+session, account and linked service token once after enumeration. The response
+uses `Cache-Control: no-store`. The `write` value is a hint.
+
+The [session guard](../../../api/internal/auth/sftp_guard.go) also admits the
+following file operations under `/servers/{name}/files/`. Each method is exact.
+
+| Method | Operations |
+|---|---|
+| GET | `list`, `stat`, `download`, `statfs`, `readlink`, `editread`, `editstat` |
+| POST | `mkdir`, `rename`, `chown`, `setattr`, `symlink`, `link`, `editopen`, `edittruncate`, `editsync`, `editcommit` |
+| PUT | `stream`, `editwrite` |
+| DELETE | `delete`, `editabort` |
+
+The guard rejects upgrades and dashboard-only routes, including archive requests
+and multipart uploads. Admission still requires the [file policy](../../../gp-module/pkg/serveraccess/file_requests.go)
+for the operation. Each edit request carries the selected path. Requests after
+`editopen` also carry the edit ID. The agent verifies the original credential,
+UID, path and policy before publication. See the [operation parameters](../../../api/docs/openapi.yaml).
 
 Every file route uses the file-access check below. The daemon supplies exactly one `expectedUID` matching the live GameServer on every file request. For a listing entry younger than 5 seconds it can send `GET /servers/{name}/files/stat?path=…&expectedUID=…&listed=1`. After checking the live target, session, SFTP access and independent stat permission, the API can return 204 without contacting the agent. This authorizes reuse of that entry for the current request only. Open probes with `intent` still reach the agent. A typed delete (`type=file` or `type=dir`) verifies the current permissions and object type without requiring a separate stat.
 
@@ -83,13 +103,19 @@ SFTP session tokens cannot call the dashboard routes (403 `server.forbidden`). T
 
 New endpoint writes require an OpenSSH `SHA256:` fingerprint containing exactly 32 digest bytes encoded as 43 unpadded standard Base64 characters. Older stored values remain available for display. Invalid encodings return `server.sftp.fingerprint_invalid`. The address accepts a host or bracketed IPv6 literal with an optional decimal port from 1 to 65535 and has a limit of 255 UTF-8 bytes. Invalid addresses return `server.sftp.endpoint_invalid`.
 
-## Agent (mTLS, `/v1/targets/{uid}` prefix as today)
+## Agent transport
 
-| Route | Notes |
-|---|---|
-| `GET /files/stat?path=` | `Entry` for one path; 404 if missing |
-| `POST /files/rename` `{from, to, overwrite}` | same server only; refuses reserved names (`.gameplane*` and temp names), root, crossing the data root |
-| `PUT /files/stream?path=&offset=N` | raw body; `offset=0` writes a new temp file; `offset=N` copies the first N bytes of the existing file first (N must be ≤ its size); commit by rename on success; free-space check before writing; limit `files.maxUploadSize` (OD-6) |
+The panel forwards file operations to `/v1/targets/{uid}/scoped/files/{operation}`
+over the authenticated agent connection, directly or through the gateway.
+It supplies one file policy for the same UID. Older agents cannot enforce this
+scope. The panel never retries the request on an unscoped route.
+See the [agent operations](../../../agent/specs.md) and
+[scoped handlers](../../../agent/internal/files/scoped.go).
+
+- `GET stat` returns metadata for an authorized path. A missing permitted path returns 404.
+- `POST rename` takes `{from, to, overwrite}` for one server. Both parents must exist. Reject reserved names, the root and moves outside the data volume.
+- `PUT stream` takes `path` and an optional nonnegative `offset`. For a positive offset, copy the prefix from the current file. The offset cannot exceed its size. Check free space and the upload limit before publishing the staged file.
+- `statfs` and `readlink` require volume-wide stat permission. `chown` and `setattr` require volume-wide write and read permissions. A hard link may have names in multiple subtrees. Both link creation routes require volume-wide create, list, read and download permissions.
 
 ## File-access check (API-internal, research R8)
 
