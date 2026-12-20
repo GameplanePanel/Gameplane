@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { Select, Switch, ListBox, ListBoxItem, Tabs, Tab as TabComponent, Button, Card, CardContent } from "@heroui/react";
 import { APIError } from "@/lib/api";
-import { sessionFetch } from "@/lib/browserSession";
+import { sessionChanged, sessionFetch } from "@/lib/browserSession";
 import { errorTextWithStatus } from "@/lib/errors";
 import { withCluster } from "@/lib/endpoints";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -72,6 +72,7 @@ async function streamSystemLogs(opts: {
     const text = await res.text().catch(() => "");
     throw new APIError(res.status, text);
   }
+  if (opts.signal.aborted) return;
   const pod = res.headers.get("X-Gameplane-Pod");
   if (pod) opts.onPod(pod);
   if (!res.body) return;
@@ -79,6 +80,8 @@ async function streamSystemLogs(opts: {
   const decoder = new TextDecoder();
   for (;;) {
     const { done, value } = await reader.read();
+    if (opts.signal.aborted) return;
+    if (sessionChanged()) throw new DOMException("Session changed", "AbortError");
     if (done) break;
     opts.onChunk(decoder.decode(value, { stream: true }));
   }
@@ -108,7 +111,19 @@ function ClusterSystemLogs() {
   const [follow, setFollow] = useState(false);
   const [pod, setPod] = useState("");
   const [text, setText] = useState("");
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<unknown>();
+  const error = failure ? errorTextWithStatus(failure, String(failure), intl) : "";
+  const active = useRef<AbortController | null>(null);
+  const failed = useCallback((ctrl: AbortController, err: unknown) => {
+    if (ctrl.signal.aborted) return;
+    if ((err instanceof APIError && [401, 403, 404, 409].includes(err.status)) ||
+        (err instanceof DOMException && err.name === "AbortError") || sessionChanged()) {
+      ctrl.abort();
+      setText("");
+      setPod("");
+    }
+    setFailure(err);
+  }, []);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   // Sticks the panel to the bottom on new output; a manual scroll up
   // releases it, scrolling back down re-engages it.
@@ -116,7 +131,7 @@ function ClusterSystemLogs() {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    active.current = ctrl;
     // Pin follow reconnects to the pod the first response picked, so the
     // stream doesn't hop between replicas; a component/tail change resets it.
     let currentPod = "";
@@ -127,7 +142,7 @@ function ClusterSystemLogs() {
       // session (a new component/tail/follow combination).
       setText("");
       setPod("");
-      setError("");
+      setFailure(undefined);
       for (;;) {
         try {
           await streamSystemLogs({
@@ -140,8 +155,7 @@ function ClusterSystemLogs() {
             onChunk: (chunk) => setText((prev) => capBuffer(prev + chunk)),
           });
         } catch (err) {
-          if (ctrl.signal.aborted) return;
-          setError(errorTextWithStatus(err, String(err), intl));
+          failed(ctrl, err);
           return; // only clean stream ends reconnect; errors stop the loop
         }
         // A non-follow fetch is one-shot. The server caps follow streams at
@@ -150,22 +164,20 @@ function ClusterSystemLogs() {
         // Abortable sleep: abort must also resolve the promise, or this
         // async frame stays suspended forever after an unmount/param change.
         await new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, RECONNECT_DELAY_MS);
-          ctrl.signal.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timer);
-              resolve();
-            },
-            { once: true },
-          );
+          const finish = () => {
+            clearTimeout(timer);
+            ctrl.signal.removeEventListener("abort", finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, RECONNECT_DELAY_MS);
+          ctrl.signal.addEventListener("abort", finish, { once: true });
         });
         if (ctrl.signal.aborted) return;
       }
     };
     void run();
     return () => ctrl.abort();
-  }, [component, tail, follow]);
+  }, [component, tail, follow, failed]);
 
   // Auto-scroll to the newest output unless the user scrolled up to read.
   useEffect(() => {
@@ -180,16 +192,21 @@ function ClusterSystemLogs() {
   }, []);
 
   const downloadLogs = async () => {
-    setError("");
+    const ctrl = active.current;
+    if (!pod || !ctrl || ctrl.signal.aborted) return;
+    setFailure(undefined);
     try {
       const res = await sessionFetch(withCluster(logsURL(component, tail, false, pod || undefined)), {
         credentials: "include",
+        signal: ctrl.signal,
       });
       if (!res.ok) {
         const body = await res.text().catch(() => "");
         throw new APIError(res.status, body);
       }
       const blob = await res.blob();
+      if (ctrl.signal.aborted) return;
+      if (sessionChanged()) throw new DOMException("Session changed", "AbortError");
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -197,7 +214,7 @@ function ClusterSystemLogs() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(errorTextWithStatus(err, String(err), intl));
+      failed(ctrl, err);
     }
   };
 
@@ -253,7 +270,7 @@ function ClusterSystemLogs() {
         </span>
 
         <div className="ml-auto">
-          <Button variant="outline" onPress={() => void downloadLogs()}>
+          <Button variant="outline" isDisabled={!pod} onPress={() => void downloadLogs()}>
             <Download className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.admin_logs.download", defaultMessage: "Download", description: "Admin logs: button that downloads the logs shown on screen as a file; keep it short" })}</Button>
         </div>
       </div>
@@ -276,7 +293,10 @@ function ClusterSystemLogs() {
               let parsed: Record<string, unknown> = {};
 
               try {
-                parsed = JSON.parse(line);
+                const entry: unknown = JSON.parse(line);
+                if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+                  parsed = entry as Record<string, unknown>;
+                }
                 if (parsed.ts) timestamp = String(parsed.ts);
                 else if (parsed.time) timestamp = String(parsed.time);
                 if (parsed.level) level = String(parsed.level);
