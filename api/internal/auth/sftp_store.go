@@ -416,9 +416,8 @@ func (s *SessionStore) InsertSFTPServiceToken(ctx context.Context, cluster, dige
 	return s.insertServiceToken(ctx, cluster, digest, prefix, false)
 }
 
-// insertServiceToken is InsertSFTPServiceToken with the seeded flag. A seeded insert first revokes the
-// cluster's earlier seeded tokens (and the sessions minted through them) in the same transaction, so a
-// re-rendered chart secret replaces the previous seeded token instead of counting against the limit.
+// insertServiceToken serializes chart enrollment, limit checks and rotation
+// with administrator issuance and revocation.
 func (s *SessionStore) insertServiceToken(ctx context.Context, cluster, digest, prefix string, seeded bool) (SFTPServiceToken, error) {
 	uid, err := s.sftpGeneration(ctx, cluster)
 	if err != nil {
@@ -433,24 +432,30 @@ func (s *SessionStore) insertServiceToken(ctx context.Context, cluster, digest, 
 	if err := s.authorizeSFTPManagement(ctx, tx, cluster, uid, "sftp:tokens:read", "sftp:tokens:issue"); err != nil {
 		return SFTPServiceToken{}, fmt.Errorf("authorize SFTP service token issuance: %w", err)
 	}
-	if seeded {
-		if err := revokeSeededServiceTokensTx(ctx, tx, cluster, digest); err != nil {
-			return SFTPServiceToken{}, fmt.Errorf("insert sftp service token: %w", err)
-		}
+	tok, err := storeSFTPServiceToken(ctx, tx, cluster, uid, digest, prefix, seeded)
+	if err != nil {
+		return SFTPServiceToken{}, err
 	}
+	if err := tx.Commit(); err != nil {
+		return SFTPServiceToken{}, fmt.Errorf("insert sftp service token: commit: %w", err)
+	}
+	return tok, nil
+}
+
+func storeSFTPServiceToken(ctx context.Context, tx *sql.Tx, cluster, uid, digest, prefix string, seeded bool) (SFTPServiceToken, error) {
 	seededFlag := 0
 	if seeded {
+		known, err := bindStoredSFTPSeed(ctx, tx, cluster, uid, digest)
+		if err != nil || known {
+			return SFTPServiceToken{}, err
+		}
+		if err := revokeSeededServiceTokensTx(ctx, tx, cluster, uid); err != nil {
+			return SFTPServiceToken{}, fmt.Errorf("insert sftp service token: %w", err)
+		}
 		seededFlag = 1
 	}
-
-	var active int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM sftp_service_tokens WHERE cluster = ? AND registration_uid = ? AND revoked_at IS NULL`, cluster, uid,
-	).Scan(&active); err != nil {
-		return SFTPServiceToken{}, fmt.Errorf("insert sftp service token: count: %w", err)
-	}
-	if active >= SFTPMaxActiveServiceTokens {
-		return SFTPServiceToken{}, ErrSFTPServiceTokenLimit
+	if err := checkSFTPTokenLimit(ctx, tx, cluster, uid); err != nil {
+		return SFTPServiceToken{}, err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	tok := SFTPServiceToken{
@@ -464,22 +469,33 @@ func (s *SessionStore) insertServiceToken(ctx context.Context, cluster, digest, 
 		tok.ID, cluster, digest, prefix, now.Format(time.RFC3339), seededFlag, uid); err != nil {
 		return SFTPServiceToken{}, fmt.Errorf("insert sftp service token: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return SFTPServiceToken{}, fmt.Errorf("insert sftp service token: commit: %w", err)
-	}
 	return tok, nil
 }
 
-// ListSFTPServiceTokens returns the cluster's service tokens, newest first, revoked ones included
-// until the sweeper drops them.
+func checkSFTPTokenLimit(ctx context.Context, tx *sql.Tx, cluster, uid string) error {
+	var active int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sftp_service_tokens WHERE cluster = ? AND registration_uid = ? AND revoked_at IS NULL`, cluster, uid,
+	).Scan(&active); err != nil {
+		return fmt.Errorf("count active SFTP service tokens: %w", err)
+	}
+	if active >= SFTPMaxActiveServiceTokens {
+		return ErrSFTPServiceTokenLimit
+	}
+	return nil
+}
+
+// ListSFTPServiceTokens includes recently revoked tokens in the internal
+// history for 30 days. Older revocations still prevent re-enrollment.
 func (s *SessionStore) ListSFTPServiceTokens(ctx context.Context, cluster string) ([]SFTPServiceToken, error) {
 	uid, err := s.sftpGeneration(ctx, cluster)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := s.db.DB.QueryContext(ctx,
-		`SELECT id, cluster, prefix, created_at, last_used_at, revoked_at FROM sftp_service_tokens WHERE cluster = ? AND registration_uid=? ORDER BY created_at DESC, id DESC`,
-		cluster, uid)
+		`SELECT id, cluster, prefix, created_at, last_used_at, revoked_at FROM sftp_service_tokens
+		WHERE cluster = ? AND registration_uid=? AND (revoked_at IS NULL OR revoked_at >= ?)
+		ORDER BY created_at DESC, id DESC`, cluster, uid, time.Now().UTC().Add(-sftpRevokedListWindow).Format(time.RFC3339))
 	if err != nil {
 		return nil, fmt.Errorf("list sftp service tokens: %w", err)
 	}
@@ -572,12 +588,12 @@ func revokeServiceTokenTx(ctx context.Context, tx *sql.Tx, cluster string, id in
 	return true, nil
 }
 
-// revokeSeededServiceTokensTx revokes the active seeded tokens of cluster whose digest differs from
-// keepDigest, with their sessions, inside tx.
-func revokeSeededServiceTokensTx(ctx context.Context, tx *sql.Tx, cluster, keepDigest string) error {
+// A new seed supersedes the current and pre-upgrade seeds. Never mutate
+// credentials or sessions pinned to another registration with the same name.
+func revokeSeededServiceTokensTx(ctx context.Context, tx *sql.Tx, cluster, uid string) error {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id FROM sftp_service_tokens WHERE cluster = ? AND seeded = 1 AND revoked_at IS NULL AND digest <> ?`,
-		cluster, keepDigest)
+		`SELECT id FROM sftp_service_tokens WHERE cluster = ? AND seeded = 1 AND revoked_at IS NULL
+		AND (registration_uid = ? OR registration_uid = '')`, cluster, uid)
 	if err != nil {
 		return fmt.Errorf("list seeded sftp service tokens: %w", err)
 	}

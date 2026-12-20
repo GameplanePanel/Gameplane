@@ -94,3 +94,48 @@ func TestPostgresSFTPSessionWithLargeServiceToken(t *testing.T) {
 	}
 	post("check", http.StatusUnauthorized)
 }
+
+func TestPostgresSFTPSeedRotation(t *testing.T) {
+	store := db.NewPostgresTestStore(t)
+	ctx := t.Context()
+	const cluster = "local"
+	old := auth.SFTPServicePrefix + strings.Repeat("B", 43)
+	current := auth.SFTPServicePrefix + strings.Repeat("C", 43)
+	s := auth.NewSessionStore(store)
+	if err := s.SeedSFTPServiceToken(ctx, cluster, old); err != nil {
+		t.Fatal(err)
+	}
+	// All replicas see the same replacement Secret during the rollout.
+	const replicas = 4
+	results := make(chan error, replicas)
+	start := make(chan struct{})
+	for range replicas {
+		go func() {
+			<-start
+			results <- auth.NewSessionStore(store).SeedSFTPServiceToken(ctx, cluster, current)
+		}()
+	}
+	close(start)
+	for range replicas {
+		if err := <-results; err != nil {
+			t.Errorf("seed from replica: %v", err)
+		}
+	}
+	if _, err := store.DB.ExecContext(ctx, `UPDATE sftp_service_tokens SET revoked_at='2000-01-01T00:00:00Z'
+		WHERE revoked_at IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SeedSFTPServiceToken(ctx, cluster, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AuthenticateSFTPService(ctx, old); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("retired seed after rollback: %v", err)
+	}
+	id, _, err := s.AuthenticateSFTPService(ctx, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.ListSFTPServiceTokens(ctx, cluster); err != nil || len(rows) != 1 || rows[0].ID != id {
+		t.Fatalf("rotated token list: %d rows, %v", len(rows), err)
+	}
+}

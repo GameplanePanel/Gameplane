@@ -254,14 +254,12 @@ func (s *SessionStore) gcOnce(ctx context.Context) {
 		`DELETE FROM mcp_tokens WHERE expires_at < ? OR revoked_at < ?`, mcpCutoff, mcpCutoff); err != nil {
 		slog.Warn("mcp token gc", "err", err)
 	}
-	// SFTP sessions: drop rows an hour after they expired or were revoked (the 30 s session check
-	// treats a missing row as revoked). Revoked service tokens are kept 30 days like MCP tokens.
+	// An expired or revoked SFTP session can be forgotten after an hour.
+	// Keep service token revocations permanently. At startup a deployment
+	// Secret with an unknown digest would be registered as a fresh seed.
 	sftpCutoff := now.Add(-time.Hour).Format(time.RFC3339)
 	if _, err := s.db.DB.ExecContext(ctx, `DELETE FROM sftp_sessions WHERE expires_at < ? OR revoked_at < ?`, sftpCutoff, sftpCutoff); err != nil {
 		slog.Warn("sftp session gc", "err", err)
-	}
-	if _, err := s.db.DB.ExecContext(ctx, `DELETE FROM sftp_service_tokens WHERE revoked_at < ?`, mcpCutoff); err != nil {
-		slog.Warn("sftp service token gc", "err", err)
 	}
 }
 
