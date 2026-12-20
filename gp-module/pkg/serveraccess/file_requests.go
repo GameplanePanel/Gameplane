@@ -24,7 +24,7 @@ func (p FilePolicy) AllowsVolume(actions ...string) bool {
 func (p FilePolicy) AllowsFileRequest(op string, q url.Values) bool {
 	archive := op == "archiveCreate" || op == "archiveDownload"
 	for key, values := range q {
-		if len(values) != 1 && !(archive && key == "path") {
+		if len(values) != 1 && (!archive || key != "path") {
 			return false
 		}
 	}

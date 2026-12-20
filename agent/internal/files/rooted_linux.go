@@ -333,7 +333,16 @@ func (h *handler) listDir(comps []string) ([]Entry, error) {
 			return nil
 		}
 		var st unix.Stat_t
-		if unix.Fstatat(dirFD, n, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || !h.allowsInode(&st) {
+		err := unix.Fstatat(dirFD, n, &st, unix.AT_SYMLINK_NOFOLLOW)
+		// A name may disappear between Readdirnames and the stat. Other
+		// filesystem errors must not look like a successful partial list.
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("stat directory entry: %w", err)
+		}
+		if !h.allowsInode(&st) {
 			return nil
 		}
 		mode := fileModeFromStat(st.Mode)
