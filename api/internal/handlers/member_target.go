@@ -62,11 +62,13 @@ func memberTransaction(w http.ResponseWriter, r *http.Request, store *db.Store, 
 		return nil, access.Server{}, accountDenied(w, r)
 	}
 	pin := rt.Registry.PinWorkloadClient(target.Cluster)
-	if _, ok := boundWorkload(r, rt.Registry, pin.Client(), target.Namespace, chi.URLParam(r, "name")); !ok ||
-		b.Revalidate == nil || !b.Revalidate(ctx, b.Snapshot.UserID) {
+	if _, ok := boundWorkload(r, rt.Registry, pin.Client(), target.Namespace, chi.URLParam(r, "name")); !ok || b.Revalidate == nil {
 		writeAccessError(w, r, db.ErrAccessConflict)
 		return nil, access.Server{}, false
 	}
+	// Recheck before entering the SQL writer. Distinguish a vanished
+	// identity (conflict) from a revoked caller on that same server.
+	permitted := b.Revalidate(ctx, b.Snapshot.UserID)
 	var tx *sql.Tx
 	var err error
 	if write {
@@ -83,6 +85,10 @@ func memberTransaction(w http.ResponseWriter, r *http.Request, store *db.Store, 
 		_ = tx.Rollback()
 		writeAccessError(w, r, db.ErrAccessConflict)
 		return nil, access.Server{}, false
+	}
+	if !permitted {
+		_ = tx.Rollback()
+		return nil, access.Server{}, accountDenied(w, r)
 	}
 	return tx, live, true
 }
