@@ -43,6 +43,13 @@ and trust the central API's dedicated client certificate identity. Use separate
 trust material from the local agent CA. Restrict network access to the central API
 through private networking or an explicit firewall rule.
 
+Before switching the central API, test a file transfer on a stopped server in
+each paired cluster. Upgrade the gateway and the agent image used by file-only
+pods together. The gateway forwards `GET /scoped/files/ready` on the selected
+server's UID-bound route with an empty file policy. Only a matching UID response
+allows the API to proceed to the caller's file permission checks. There is no
+fallback to an unscoped file operation.
+
 Create a Secret in the API credentials namespace (normally `gameplane-system-credentials`):
 
 ```yaml

@@ -163,7 +163,7 @@ Mode: In-pod HTTP/HTTPS sidecar (runs as a container sidecar or as a pod share-p
 | `--log-level` | `info` (from env) | `GAMEPLANE_LOG_LEVEL` | Log verbosity: `debug`, `info`, `warn`, `error` |
 | `--cli-pipe` | `/var/run/gameplane/console.pipe` (from env) | `GAMEPLANE_CLI_PIPE` | Named FIFO pipe used by the `cli` RCON protocol to drive commands via container stdin/PTY |
 | `--max-upload-bytes` | `21474836480` (20 GiB) | — | Size limit in bytes for one `/files/stream` upload, counting the resume offset plus the body (Helm `files.maxUploadSize`) |
-| `--files-only` | `false` | — | Serve only `/files/*`, `/healthz` and metrics; console, logs, mods, players, RCON-backed routes, status, quiesce and the heartbeat are not started (see the file-only pod paragraph below) |
+| `--files-only` | `false` | — | Serve only `/files/*`, UID-scoped file operations, `/healthz` and metrics; console, logs, mods, players, RCON-backed routes, status, quiesce and the heartbeat are not started (see the file-only pod paragraph below) |
 
 Resource usage env vars (set by the operator):
 
@@ -173,7 +173,9 @@ Resource usage env vars (set by the operator):
 | `GAMEPLANE_CPU_LIMIT_MILLICORES` | Game container's CPU limit (for usage percentage calculation) |
 | `GAMEPLANE_MEM_LIMIT_BYTES` | Game container's memory limit |
 
-**File-only pod (`--files-only`, spec 040):** while a GameServer is stopped, the operator may run a short-lived pod `<gs>-files` whose agent is started with `--files-only`. That mode mounts only the file routes (`/files/*`), `/healthz` and the metrics listener, and runs no heartbeat, RCON polling or status writer, so it never patches `status.agent` of a server that is not running. The pod mounts the data volume, the agent TLS Secret and the active mod volume; it has no RCON password or mod-portal credentials and no service-account token.
+**File-only pod (`--files-only`, spec 040)**
+
+While a GameServer is stopped, the operator can run a short-lived `<gs>-files` pod. Its agent serves file routes, including [UID-scoped readiness](#versioned-gateway-targets), `/healthz` and the metrics listener. The agent runs no heartbeat, RCON polling or status writer. The pod mounts the data volume, agent TLS Secret and active mod volume. It has no RCON password, mod-portal credentials or service-account token.
 
 ### Endpoint groups (from mounted routes in cmd/main.go; openapi.yaml documents a subset)
 
@@ -394,6 +396,16 @@ Uploads validate all multipart destinations before writing the selected files.
 Each recursive deletion and archive checks the entries it visits. Directory
 moves also require subtree rights covering new children that a running game
 could create before the rename. Older agents return 404 on the scoped route.
+
+For a stopped server, the API waits until the game pod is gone, then calls
+`GET /v1/targets/{uid}/scoped/files/ready` over mTLS. The probe takes no
+query or body and requires exactly one `X-Gameplane-File-Policy` header
+encoding the selected UID with an empty allow map and no other grants.
+The UID guard rejects a replacement agent. The scoped handler returns
+`200` with `{"uid":"<server UID>"}` without opening the volume. An error,
+a generic health response or a different UID leaves the transfer waiting.
+The API rechecks the original session and file policy separately before
+forwarding the requested operation.
 
 The optional private cluster gateway uses `/v1/targets/{uid}` followed by an
 existing protected agent route. These endpoints apply the same authentication,

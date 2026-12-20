@@ -399,6 +399,11 @@ each entry where `chown` is available (see [Owners and chown](#owners-and-chown)
 **Files of a stopped server do not appear.** Wait a minute and retry. If it keeps failing,
 check that the server's file-only pod (`<server>-files`, label
 `app.kubernetes.io/name=gameplane-files`) in the games namespace is running.
+Verify that the pod uses the upgraded agent image and that any [remote
+gateway](multicluster-agent-gateway.md) is on the same release. The API waits
+for the agent to confirm the current server UID on `/scoped/files/ready`.
+An older image can pass its health check and still fail this probe. Granting
+the user broader file access will not resolve a version mismatch.
 
 **The session closes on its own.** It was idle for longer than
 `sftp.idleTimeout`, the key or password was revoked, the SFTP pod could not

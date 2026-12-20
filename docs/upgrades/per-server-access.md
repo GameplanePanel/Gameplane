@@ -17,6 +17,7 @@ Update game agents, capture sidecars and remote gateways before reopening the pa
 - Live-only log and console readers need the dedicated `/logs/live` stream. A reader without history starts at the end and cannot replay old output after rotation.
 - Kick and Ban, including named game actions, require an uncached roster from `/scoped/players`. A cached player list alone cannot authorize moderation.
 - Content listing, installation, upload and removal require the agent's `/scoped/content/v1/mods` routes. The API and gateway do not retry against legacy paths.
+- Open an authorized file on a stopped server. Its file-only agent and any remote gateway must support `GET /scoped/files/ready` on the UID-bound route. If the file service keeps starting, [check the deployed agent and gateway versions](../sftp.md#troubleshooting).
 - Local packet capture download and cleanup require a sidecar that verifies the capture UID in `/v1/targets/{serverUID}/captures/{name}/uids/{uid}/file`. Review any `fileCleanupUnconfirmed` result before retiring storage.
 
 New, cloned and CSI-restored servers start with capture off. Enable it on the target through its dedicated controls. Change a generated `<name>-auto` backup schedule in **Server Settings**. Direct edits and deletion through the schedules API are refused.

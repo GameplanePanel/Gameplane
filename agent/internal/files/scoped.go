@@ -1,6 +1,7 @@
 package files
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
@@ -47,6 +48,7 @@ func (h *handler) mountFileRoutes(r chi.Router, scoped bool) {
 	r.Group(func(b chi.Router) {
 		b.Use(middleware.Timeout(30 * time.Second))
 		if scoped {
+			b.Get("/ready", scopedFilesReady)
 			mount(b, "GET", "review", (*handler).reviewTree)
 		}
 		mount(b, "POST", "write", (*handler).write)
@@ -68,6 +70,21 @@ func (h *handler) mountFileRoutes(r chi.Router, scoped bool) {
 		mount(b, "POST", "edittruncate", (*handler).editTruncate)
 		mount(b, "POST", "editsync", (*handler).editSync)
 	})
+}
+
+// scopedFilesReady confirms the UID-guarded agent supports scoped file
+// operations without opening any entry, including the data root.
+func scopedFilesReady(w http.ResponseWriter, req *http.Request) {
+	uid := chi.URLParam(req, "uid")
+	expected, err := (sa.FilePolicy{UID: uid, Allow: map[string][]sa.Selector{}}).Encode()
+	policies := req.Header.Values(sa.FilePolicyHeader)
+	if err != nil || len(policies) != 1 || policies[0] != expected || req.URL.RawQuery != "" || req.ContentLength != 0 {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]string{"uid": uid})
 }
 
 func endEdit(commit bool) fileOperation {

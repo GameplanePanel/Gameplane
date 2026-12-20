@@ -7,6 +7,21 @@ import (
 
 // TestOperationAllowlistSetattrAndEditSessions checks the body limits of the
 // setattr, statfs and edit session operations the gateway forwards.
+func TestFileReadinessIsFiniteAndScoped(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		ok           bool
+	}{
+		{"GET", ScopedFilesReady, true}, {"POST", ScopedFilesReady, false}, {"HEAD", ScopedFilesReady, false},
+		{"GET", "/files/ready", false}, {"GET", ScopedFilesReady + "/", false},
+	} {
+		limit, allowed := Allowed(tc.method, tc.path)
+		if allowed != tc.ok || limit != 0 || Streaming(tc.path) || LongRunningOperation(tc.method, tc.path) {
+			t.Errorf("unexpected readiness policy for %s %s", tc.method, tc.path)
+		}
+	}
+}
+
 func TestOperationAllowlistSetattrAndEditSessions(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string

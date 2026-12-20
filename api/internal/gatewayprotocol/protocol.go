@@ -56,6 +56,9 @@ const DefaultStreamBodyLimit int64 = 20 << 30
 // selected data volume and verifies the installed artifact on replacement.
 const ScopedMods = "/scoped/content/v1/mods"
 
+// ScopedFilesReady verifies a UID-matched file agent without reading a file.
+const ScopedFilesReady = "/scoped/files/ready"
+
 // scopedOperation maps only the aliases that share body and deadline
 // policies with their unscoped operations. The forwarded path stays intact.
 func scopedOperation(path string) string {
@@ -70,7 +73,7 @@ func Allowed(method, path string) (int64, bool) {
 	if path == ScopedMods {
 		return 0, method == http.MethodGet || method == http.MethodDelete
 	}
-	if path == "/scoped/files/review" || path == "/scoped/players" {
+	if path == ScopedFilesReady || path == "/scoped/files/review" || path == "/scoped/players" {
 		return 0, method == http.MethodGet
 	}
 	path = scopedOperation(path)
