@@ -20,6 +20,17 @@ func workloadClientReady(k *kube.Client) bool {
 	return k != nil && k.Dynamic != nil && k.Typed != nil
 }
 
+// Recheck the original credential and policy after a slow request and
+// before resolving protected child resources. Workload identity is checked
+// separately through the binding and the pinned registry client.
+func workloadPolicyUnchanged(ctx context.Context, rt *access.Runtime, b access.Binding) bool {
+	if !accessRuntimeReady(rt) {
+		return false
+	}
+	s, err := access.ReloadForCaller(ctx, rt.Store, b.Snapshot.UserID, b.Server.Target)
+	return err == nil && b.Snapshot.SameAuthority(s) && ctx.Err() == nil
+}
+
 // Check the authorization dependencies before revealing whether a cluster,
 // server or child record exists. A request cannot use a different registry.
 func resolveAccessCluster(w http.ResponseWriter, r *http.Request, reg *kube.Registry) (*kube.Client, bool) {

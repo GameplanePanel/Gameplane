@@ -23,7 +23,7 @@ type previewResource struct {
 
 // Resolve the existing child on the server in the URL. A sound decision about
 // a different server or a previous object with the same name cannot be reused.
-func (h settingsAccess) previewRecovery(r *http.Request, b access.Binding, rq access.Request, item previewRequest) (access.Decision, bool) {
+func (h settingsAccess) previewRecovery(r *http.Request, rq access.Request, item previewRequest) (access.Decision, bool) {
 	ctx := r.Context()
 	ref := item.Resource
 	if rq.Selector != (sa.Selector{}) {
@@ -32,6 +32,10 @@ func (h settingsAccess) previewRecovery(r *http.Request, b access.Binding, rq ac
 	kind, _, _ := strings.Cut(rq.Action, ".")
 	if access.RecoveryKind(kind) == "" {
 		return access.Decision{}, false
+	}
+	b, ok := h.boundServer(r)
+	if !ok || !isPanelSession(ctx) {
+		return access.Decision{Request: rq, Status: access.Unavailable}, true
 	}
 	if value, ok := item.Value.(map[string]any); ok {
 		if _, inline := value["backupPolicy"]; inline {
@@ -68,11 +72,8 @@ func (h settingsAccess) previewRecovery(r *http.Request, b access.Binding, rq ac
 	unavailable := func() (access.Decision, bool) { return decide(b, false), true }
 	rt := access.RuntimeFrom(ctx)
 	target := b.Server.Target
-	if rt == nil {
-		return unavailable()
-	}
-	k, ok := rt.Registry.Get(target.Cluster)
-	if !ok || k == nil || k.Dynamic == nil {
+	k, ok := h.reg.Get(target.Cluster)
+	if !ok || !workloadClientReady(k) {
 		return unavailable()
 	}
 	if kind == "servers" {
@@ -138,11 +139,11 @@ func (h settingsAccess) previewRecoveryChange(r *http.Request, b access.Binding,
 		return grant
 	}
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
+	if !accessRuntimeReady(rt) || rt.Registry != h.reg {
 		return decide(false)
 	}
-	k, ok := rt.Registry.Get(target.Cluster)
-	if !ok || k == nil || k.Dynamic == nil {
+	k, ok := h.reg.Get(target.Cluster)
+	if !ok || !workloadClientReady(k) {
 		return decide(false)
 	}
 	var live *unstructured.Unstructured
@@ -157,7 +158,8 @@ func (h settingsAccess) previewRecoveryChange(r *http.Request, b access.Binding,
 			return decide(false)
 		}
 		old, err := rt.ChildBinding(ctx, b.Snapshot.UserID, target.Cluster, target.Namespace, kind, live)
-		if err != nil || !recoveryAllowed(ctx, old, kind+".view", access.Projection(kind+".view"), nil) {
+		if err != nil || old.Server.Target.RegistrationUID != target.RegistrationUID || old.Server.Target.NamespaceUID != target.NamespaceUID ||
+			!recoveryAllowed(ctx, old, kind+".view", access.Projection(kind+".view"), nil) {
 			return decide(false)
 		}
 		if old.Server.Target.UID != target.UID && (rq.Action != "schedules.retarget" || strAt(&job, "spec", "serverRef", "name") != target.Name) {

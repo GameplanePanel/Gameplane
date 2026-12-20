@@ -33,7 +33,7 @@ func MountServerSettingsWithContent(r chi.Router, reg *kube.Registry, auditor *a
 	r.Put("/servers/{name}/settings/{section}", h.put)
 	r.Post("/servers/{name}/access/preview", h.preview)
 	r.Get("/servers/{name}/access/recovery-options", h.recoveryOptions)
-	r.Get("/servers/{name}/activity", serverActivity)
+	r.Get("/servers/{name}/activity", h.serverActivity)
 }
 
 type settingsAccess struct {
@@ -381,6 +381,7 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	pin := h.reg.PinWorkloadClient(b.Server.Target.Cluster)
 	var in struct {
 		Requests    []previewRequest `json:"requests"`
 		ExpectedUID string           `json:"expectedUid,omitempty"`
@@ -394,6 +395,12 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(in.Requests) == 0 || len(in.Requests) > 256 {
 		http.Error(w, "invalid number of requests", http.StatusBadRequest)
+		return
+	}
+	// A suspended account or changed grant during the body read must not
+	// reach provider, recovery or child lookups. Check once for the batch.
+	if !pin.Current(h.reg, b.Server.Target.Cluster) || !workloadPolicyUnchanged(r.Context(), access.RuntimeFrom(r.Context()), b) {
+		http.NotFound(w, r)
 		return
 	}
 	out := make([]access.Decision, 0, len(in.Requests))
@@ -411,7 +418,7 @@ func (h settingsAccess) preview(w http.ResponseWriter, r *http.Request) {
 		if decision, ok := h.previewContent(r, b, rq, item.Value); ok {
 			d = decision
 		}
-		if decision, ok := h.previewRecovery(r, b, rq, item); ok {
+		if decision, ok := h.previewRecovery(r, rq, item); ok {
 			d = decision
 		}
 		if strings.HasPrefix(rq.Action, "settings.") && strings.HasSuffix(rq.Action, ".edit") {

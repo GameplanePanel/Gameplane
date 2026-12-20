@@ -228,7 +228,7 @@ func visibleWorkloadPod(r *http.Request, rt *access.Runtime, k *kube.Client, ns 
 		return corev1.Pod{}, false
 	}
 	live, err := k.ServerPod(ctx, ns, name, server.Object.GetUID())
-	if err != nil || live.UID != pod.UID || !podPolicyUnchanged(ctx, rt, b) {
+	if err != nil || live.UID != pod.UID || !workloadPolicyUnchanged(ctx, rt, b) {
 		return corev1.Pod{}, false
 	}
 	return projectWorkloadPod(live), true
@@ -284,7 +284,7 @@ func visibleWorkloadEvents(r *http.Request, rt *access.Runtime, k *kube.Client, 
 		rq := access.Request{Action: "events.view", Operation: access.Projection("events.view")}
 		if b.Snapshot.Decide(rq, server.Gates(ctx)).Status == access.Permitted {
 			matched := currentWorkloadEvents(ctx, k, b, group)
-			if len(matched) > 0 && podPolicyUnchanged(ctx, rt, b) {
+			if len(matched) > 0 && workloadPolicyUnchanged(ctx, rt, b) {
 				out = append(out, matched...)
 			}
 		}

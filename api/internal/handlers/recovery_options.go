@@ -173,9 +173,9 @@ type destinationReference struct {
 // locations and credentials belong to the separately authorized fleet editor.
 func (h settingsAccess) recoveryOptions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	b, ok := access.ServerFrom(ctx)
+	b, ok := h.boundServer(r)
 	expected := r.URL.Query()["expectedUid"]
-	if !ok || len(expected) != 1 || expected[0] == "" || expected[0] != b.Server.Target.UID {
+	if !ok || !isPanelSession(ctx) || len(expected) != 1 || expected[0] == "" || expected[0] != b.Server.Target.UID {
 		http.NotFound(w, r)
 		return
 	}
@@ -186,7 +186,7 @@ func (h settingsAccess) recoveryOptions(w http.ResponseWriter, r *http.Request) 
 	}
 	t := b.Server.Target
 	k, ok := h.reg.Get(t.Cluster)
-	if !ok || k.Typed == nil {
+	if !ok || !workloadClientReady(k) || !workloadPolicyUnchanged(ctx, access.RuntimeFrom(ctx), b) {
 		http.NotFound(w, r)
 		return
 	}

@@ -20,11 +20,11 @@ type serverActivityItem struct {
 	Status    int    `json:"status"`
 }
 
-func serverActivity(w http.ResponseWriter, req *http.Request) {
+func (h settingsAccess) serverActivity(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
 	rt := access.RuntimeFrom(ctx)
-	b, ok := access.ServerFrom(ctx)
-	if !ok || rt == nil || rt.Store == nil || b.Snapshot.Decide(access.Request{Action: "activity.view", Operation: access.Projection("activity.view")}, b.Server.Gates(ctx)).Status != access.Permitted {
+	b, ok := h.boundServer(req)
+	if !ok || !isPanelSession(ctx) || b.Snapshot.Decide(access.Request{Action: "activity.view", Operation: access.Projection("activity.view")}, b.Server.Gates(ctx)).Status != access.Permitted {
 		http.NotFound(w, req)
 		return
 	}
@@ -34,6 +34,11 @@ func serverActivity(w http.ResponseWriter, req *http.Request) {
 	}
 	before, _ := strconv.ParseInt(req.URL.Query().Get("before"), 10, 64)
 	t := b.Server.Target
+	k, ok := h.reg.Get(t.Cluster)
+	if !ok || !workloadClientReady(k) {
+		http.NotFound(w, req)
+		return
+	}
 	rows, err := rt.Store.DB.QueryContext(ctx, `SELECT e.id,e.ts,e.actor,s.operation,e.status FROM audit_scope_targets s JOIN audit_events e ON e.id=s.event_id
  WHERE s.registration_uid=? AND s.namespace_uid=? AND s.server_uid=? AND s.subject=? AND (CAST(? AS BIGINT)=0 OR s.event_id<?) ORDER BY s.event_id DESC LIMIT ?`, t.RegistrationUID, t.NamespaceUID, t.UID, t.Name, before, before, limit)
 	if err != nil {
@@ -54,7 +59,7 @@ func serverActivity(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, fmt.Errorf("iterate server activity: %w", err))
 		return
 	}
-	if !currentServerBrowser(ctx, nil) {
+	if !currentServerBrowser(ctx, k) {
 		httperr.Write(w, req, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), t.Name))
 		return
 	}

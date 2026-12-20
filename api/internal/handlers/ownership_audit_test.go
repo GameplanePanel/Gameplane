@@ -71,7 +71,7 @@ func TestOwnerPatchesRecheckBeforeDispatch(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		serverActivity(w, r)
+		settingsAccess{reg: reg}.serverActivity(w, r)
 	})
 	exec := func(query string, args ...any) {
 		t.Helper()

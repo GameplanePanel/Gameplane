@@ -77,14 +77,6 @@ func currentControlPlaneReader(ctx context.Context, store *db.Store) bool {
 	return err == nil && live.IsPrimaryAdmin() && ctx.Err() == nil
 }
 
-func podPolicyUnchanged(ctx context.Context, rt *access.Runtime, b access.Binding) bool {
-	if !accessRuntimeReady(rt) {
-		return false
-	}
-	s, err := access.ReloadForCaller(ctx, rt.Store, b.Snapshot.UserID, b.Server.Target)
-	return err == nil && b.Snapshot.SameAuthority(s)
-}
-
 // Server routes need the original admission, including the callback for
 // rechecking its action. A label or an unverified name is insufficient.
 func podWorkload(w http.ResponseWriter, r *http.Request, reg *kube.Registry, name string) (*kube.Client, access.Binding, bool) {
