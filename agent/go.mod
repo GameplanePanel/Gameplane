@@ -12,6 +12,8 @@ replace github.com/GameplanePanel/gameplane/gameaction => ../gameaction
 
 replace github.com/GameplanePanel/gameplane/gp-module => ../gp-module
 
+replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
+
 replace github.com/GameplanePanel/gameplane/i18n => ../i18n
 
 replace github.com/GameplanePanel/gameplane/themepkg => ../themepkg
