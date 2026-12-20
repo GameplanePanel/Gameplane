@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -136,6 +136,37 @@ describe("GlobalSearch", () => {
     });
   });
 
+  it.each([false, true])("tracks keyboard selection through a fleet refresh (replacement: %s)", async (replace) => {
+    const selected = { cluster: "west", namespace: "games", name: "survival", uid: "original" };
+    const sibling = { ...selected, cluster: "east", uid: "other" };
+    const updated = replace ? { ...selected, uid: "replacement" } : selected;
+    let targets = [selected, sibling];
+    server.use(http.get("/fleet/servers", () => HttpResponse.json({
+      items: targets.map(target => ({ target, permissions: [], resource: { metadata: target } })),
+      totalReturned: targets.length, partial: false, issues: [],
+    })));
+    const {client} = renderWithQuery(<GlobalSearch />);
+    const input = screen.getByTestId("search-input");
+    await userEvent.type(input, "survival");
+    await screen.findByText("west / games");
+    await userEvent.keyboard("{ArrowDown}");
+    expect(screen.getByText("west / games").closest("[role=option]")).toHaveAttribute("aria-selected", "true");
+    targets = [sibling, updated];
+    await act(async () => { await client.invalidateQueries({ queryKey: ["fleet", "servers"] }); });
+    await waitFor(() => expect(screen.getAllByRole("option")[0]).toHaveTextContent("east / games"));
+    expect(screen.getByText("east / games").closest("[role=option]")).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByText("west / games").closest("[role=option]")).toHaveAttribute("aria-selected", String(!replace));
+    await userEvent.keyboard("{Enter}");
+    if (replace) {
+      expect(navigateMock).not.toHaveBeenCalled();
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    }
+    expect(navigateMock).toHaveBeenCalledExactlyOnceWith({
+      to: "/servers/$name", params: { name: updated.name },
+      search: { cluster: updated.cluster, ns: updated.namespace, uid: updated.uid },
+    });
+  });
+
   it("navigates to server on Enter key with first match", async () => {
     const servers: GameServer[] = [
       {
@@ -156,13 +187,14 @@ describe("GlobalSearch", () => {
     const input = screen.getByTestId("search-input") as HTMLInputElement;
 
     await userEvent.type(input, "mc");
+    await screen.findByTestId(searchId("mc-survival"));
     fireEvent.keyDown(input, { key: "Enter" });
 
     await waitFor(() => {
       expect(navigateMock).toHaveBeenCalledWith({
         to: "/servers/$name",
         params: { name: "mc-survival" },
-        search: { cluster: "local", ns: "default" },
+        search: { cluster: "local", ns: "default", uid: "local/default/mc-survival" },
       });
     });
   });
@@ -208,7 +240,7 @@ describe("GlobalSearch", () => {
       expect(navigateMock).toHaveBeenCalledWith({
         to: "/servers/$name",
         params: { name: "mc-creative" },
-        search: { cluster: "local", ns: "default" },
+        search: { cluster: "local", ns: "default", uid: "local/default/mc-creative" },
       });
     });
   });
@@ -261,13 +293,15 @@ describe("GlobalSearch", () => {
     await userEvent.type(input, "mc");
 
     const result = await screen.findByTestId(searchId("mc-survival"));
-    await userEvent.click(result.querySelector("a")!);
+    const link = result.querySelector("a")!;
+    expect(new URL(link.href).searchParams.get("uid")).toBe("local/default/mc-survival");
+    await userEvent.click(link);
 
     await waitFor(() => {
       expect(navigateMock).toHaveBeenCalledWith({
         to: "/servers/$name",
         params: { name: "mc-survival" },
-        search: { cluster: "local", ns: "default" },
+        search: { cluster: "local", ns: "default", uid: "local/default/mc-survival" },
       });
     });
   });

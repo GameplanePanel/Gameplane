@@ -787,7 +787,7 @@ describe("ServerDetailPage clone action", () => {
       expect(navigate).toHaveBeenCalledWith({
         to: "/servers/$name",
         params: { name: "alpha-copy" },
-        search: { cluster: "local", ns: "gameplane-games" },
+        search: { cluster: "local", ns: "gameplane-games", uid: "local/gameplane-games/alpha-copy" },
       }),
     );
     expect(screen.queryByLabelText("New name")).not.toBeInTheDocument();
