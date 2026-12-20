@@ -163,9 +163,11 @@ failure. Healthy streams and transfers have no fixed total-duration cap by
 default. Peer certificate expiration, caller cancellation and gateway shutdown
 still end them; operators can set `gateway.maxRequestDuration` to a positive
 duration to impose an additional limit. Ordinary operations and Kubernetes
-identity lookups retain 30-second timeouts. Existing streams can survive trust
-or permission removal until one of those termination conditions; reconnect
-performs fresh authorization and lookup.
+identity lookups retain 30-second timeouts. A change to gateway TLS trust can
+leave an existing stream open. The central API rechecks the caller's session
+and access on active streams. Revocation, a new Block or a failed recheck ends
+the affected stream within five seconds. Reconnecting verifies both access
+and the current gateway credentials.
 
 Gateway health and Kubernetes reachability are separate. The existing Cluster
 health field describes Kubernetes connectivity; it does not claim that the
@@ -183,9 +185,9 @@ ownership, completion state and retention before reaching the fixed local captur
 sidecar port (9091). The sidecar verifies the server and capture UIDs against
 persisted file identity, including after a restart. Remote deletion removes the
 file before deleting its NetworkCapture resource; an unavailable gateway leaves
-the resource available for retry. Old files without this identity binding cannot
-be fetched remotely. No arbitrary sidecar path, address or legacy fallback is
-accepted.
+the resource available for retry. Local and remote requests both require
+a file bound to the original UIDs. For older files or a local
+`fileCleanupUnconfirmed` warning, follow [capture cleanup recovery](gateway-install.md#capture-cleanup-recovery).
 
 `GET /servers/{name}/capabilities` reports the selected server identity and its
 cluster's capture support, enabled state, retention limits and start defaults.

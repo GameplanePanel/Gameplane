@@ -43,10 +43,14 @@ A positive `maxRequestDuration` adds an optional total lifetime (for example
 lookups remain bounded to 30 seconds; connection, TLS handshake and response
 header timeouts also remain in place.
 
-Trust or permission removal prevents new operations but does not immediately
-revoke an existing stream. Use a gateway restart to terminate active sessions
-sooner, or configure a maximum lifetime to bound this window. Reconnection checks
-authorization and trust again. When upgrading with reused Helm values, change an
+The central API rechecks the session, permissions and workload on open
+streams. A revocation, new Block or failed check ends the affected stream
+within five seconds. Changing gateway TLS trust is a separate operation.
+It prevents new requests once the new trust bundle is mounted. Restart
+the gateway to end existing connections sooner, or set a maximum lifetime.
+Reconnection checks authorization and trust again.
+
+When upgrading with reused Helm values, change an
 existing `gateway.maxRequestDuration: 5m` to `0s` to remove the old cutoff.
 
 ## Helm configuration for a fresh remote installation
@@ -345,11 +349,12 @@ schedule this rollout for a suitable maintenance window. Remote requests use onl
 `/v1/targets/{uid}/...`. Old agents or an operator that has not populated this UID
 fail closed with 404; there is no fallback to legacy agent paths.
 
-Capture sidecars also receive the server UID. New capture start requests bind the
-output to both the server UID and NetworkCapture UID on disk. Files created by an
-older sidecar without those bindings remain available through the existing local
-path, but remote file access fails closed. Upgrade all components before expecting
-remote capture downloads or cleanup. See the [parity design](remote-parity.md).
+Upgrade the operator and capture sidecars before reopening capture access.
+Both local and remote file operations check the GameServer and NetworkCapture
+UIDs that the sidecar stores with the file. The API cannot download or remove
+older files that lack this binding. Review retained data before replacing
+the pod, since replacement discards its `emptyDir`. See [capture cleanup
+recovery](#capture-cleanup-recovery).
 
 ## Capture cleanup recovery
 
@@ -359,19 +364,23 @@ deletion. The stop flow also handles
 Pending captures whose sidecar started before a status write failed. Repair
 operator permissions on `networkcaptures/status` if completion cannot persist.
 
-An upgraded sidecar returns 204 after deleting a matching bound file, or 410
+For remote cleanup, a sidecar returns 204 after deleting a matching file or 410
 after confirming that neither its identity nor PCAP exists and no writer is
 active. A retry after a lost response uses the retained identity tombstone.
 The API retains the record on ambiguous 404/409/5xx responses, transport errors
 and unavailable sidecars. Repair gateway connectivity, credentials or sidecar
 availability and retry; none of these failures proves the file is gone.
 
+For local game pods, an unconfirmed file deletion can still remove the
+NetworkCapture record. If the API reports `fileCleanupUnconfirmed`, check
+the audit event and inspect storage on the original pod before retiring it.
+
 If the site cannot be restored, an administrator must inspect the capture's
 `gameplane.local/capture-pod-uid` annotation, the actual Pod UID, and capture
 storage. A container restart preserves emptyDir data; replacement of the Pod
 removes the old emptyDir. Confirm that capture activity has stopped before
-manual cleanup. Historical unbound PCAPs must be handled through the site's local
-maintenance path; remote routes cannot adopt them under a new UID.
+manual cleanup. Use the site's authorized storage maintenance procedure for
+unbound PCAPs. Neither API route can adopt them under a new UID.
 
 Only after confirming no capture remains active and accepting or removing any
 retained file, an administrator may delete the record on the selected cluster:
