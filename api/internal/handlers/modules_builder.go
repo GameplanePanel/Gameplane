@@ -373,14 +373,13 @@ func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	// Publish a bundle in an upload source. Module installation is a
-	// separate action and requires independent authority.
+	// Publishing can reapply an installed module through any upload alias.
 	if body.TargetSource != "" {
 		if !h.canPublish(w, req) {
 			return
 		}
 		src, ok := h.uploadSource(w, req, body.TargetSource)
-		if !ok || !h.writeUploadedPackage(w, req, src, body.Name, files) {
+		if !ok || !h.writeUploadedPackage(w, req, src, body.Name, files, false) {
 			return
 		}
 

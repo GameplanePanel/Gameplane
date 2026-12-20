@@ -452,6 +452,9 @@ func TestMultiCluster_ClusterDispatchAndScopedRBAC(t *testing.T) {
 	}
 
 	checkMissingRemoteTargetsDoNotReachHome(t, admin, clusterID, workloadRole)
+	t.Run("installed-upload-authority", func(t *testing.T) {
+		checkInstalledUpload(t, admin, viewer, viewerID, clusterID)
+	})
 
 	// Last, because it removes cluster B's registration.
 	checkClusterRemoval(t, admin, operatorClient, clusterID, gsName, tmplName)

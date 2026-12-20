@@ -15,22 +15,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
-
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
 func setupTestBuilderRouter(t *testing.T, objects ...runtime.Object) (http.Handler, *kubefake.Clientset) {
 	t.Helper()
-	scheme := runtime.NewScheme()
-	dyn := dynamicfake.NewSimpleDynamicClient(scheme, objects...)
-	k8s := kubefake.NewSimpleClientset()
-	k := &kube.Client{
-		Dynamic: dyn,
-		Typed:   k8s,
-	}
-	return mountModulesRouter(t, k), k8s
+	k := fakeKubeClient(objects...)
+	return mountModulesRouter(t, k), k.Typed.(*kubefake.Clientset)
 }
 
 func TestBuilderScaffold(t *testing.T) {
@@ -611,6 +602,7 @@ func TestBuilderExport_InstallToCluster_UpdateAndConflicts(t *testing.T) {
 	if rr := doWithUser(t, restricted, http.MethodPost, "/modules/builder/export", reqBody, author); rr.Code != http.StatusForbidden {
 		t.Fatalf("published disallowed package: %d %s", rr.Code, rr.Body)
 	}
+	checkBuilderUploadAuthority(t, reqBody)
 	reqBody.IconBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" // 1x1 png
 	jb, _ = json.Marshal(reqBody)
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/modules/builder/export", bytes.NewReader(jb))

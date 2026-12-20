@@ -110,5 +110,9 @@ func (h modulesHandler) canPublish(w http.ResponseWriter, req *http.Request) boo
 	if u == nil {
 		return false
 	}
-	return rbac.InfrastructureAllowed(u, scope.RequestedCluster(req), "", "moduleSources:upload", "modules:manage") || accountDenied(w, req)
+	return canPublishBundle(req, u) || accountDenied(w, req)
+}
+
+func canPublishBundle(req *http.Request, u *auth.User) bool {
+	return rbac.InfrastructureAllowed(u, scope.RequestedCluster(req), "", "moduleSources:upload", "modules:manage")
 }

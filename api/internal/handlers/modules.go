@@ -204,6 +204,11 @@ func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("name must be a DNS label (lowercase, digits, hyphens)"))
 		return
 	}
+	release := h.beginModuleWrite(w, req)
+	if release == nil {
+		return
+	}
+	defer release()
 	sourceUID, ok := h.installationSource(w, req, in.Source, in.Module, in.Version)
 	if !ok {
 		return

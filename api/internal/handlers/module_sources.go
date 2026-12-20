@@ -45,8 +45,9 @@ type sourceRequest struct {
 // (a Secret holding a cosign public key) or keyless (Fulcio issuer +
 // certificate identity) is set.
 type verifySourceSpec struct {
-	Key     *nameRef          `json:"key,omitempty"`
-	Keyless *keylessVerifyReq `json:"keyless,omitempty"`
+	Key                    *nameRef          `json:"key,omitempty"`
+	Keyless                *keylessVerifyReq `json:"keyless,omitempty"`
+	RequireTransparencyLog *bool             `json:"requireTransparencyLog,omitempty"`
 }
 
 type keylessVerifyReq struct {
@@ -230,16 +231,18 @@ func verifyMap(v *verifySourceSpec) map[string]any {
 	if v == nil {
 		return nil
 	}
+	policy := map[string]any{}
 	if v.Key != nil && v.Key.Name != "" {
-		return map[string]any{"key": map[string]any{"name": v.Key.Name}}
+		policy["key"] = map[string]any{"name": v.Key.Name}
+	} else if v.Keyless != nil {
+		policy["keyless"] = map[string]any{"issuer": v.Keyless.Issuer, "identity": v.Keyless.Identity}
+	} else {
+		return nil
 	}
-	if v.Keyless != nil {
-		return map[string]any{"keyless": map[string]any{
-			"issuer":   v.Keyless.Issuer,
-			"identity": v.Keyless.Identity,
-		}}
+	if v.RequireTransparencyLog != nil && *v.RequireTransparencyLog {
+		policy["requireTransparencyLog"] = true
 	}
-	return nil
+	return policy
 }
 
 func (h modulesHandler) createSource(w http.ResponseWriter, req *http.Request) {
@@ -256,8 +259,13 @@ func (h modulesHandler) createSource(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, err)
 		return
 	}
+	release := h.beginModuleWrite(w, req)
+	if release == nil {
+		return
+	}
+	defer release()
 	spec := in.spec()
-	if !h.acceptSource(w, req, nil, spec) {
+	if !h.allowSourceChange(w, req, in.Name, nil, spec) {
 		return
 	}
 	desired := &unstructured.Unstructured{Object: map[string]any{
@@ -282,6 +290,11 @@ func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, err)
 		return
 	}
+	release := h.beginModuleWrite(w, req)
+	if release == nil {
+		return
+	}
+	defer release()
 	existing, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Get(req.Context(), name, metav1.GetOptions{})
 	if err != nil {
 		h.moduleActor(w, req, err)
@@ -291,8 +304,15 @@ func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "module source unavailable", http.StatusConflict)
 		return
 	}
+	// Older clients omit the Rekor flag. Editing a signed source must
+	// preserve its existing requirement unless explicitly changed.
+	if in.Verify != nil && in.Verify.RequireTransparencyLog == nil {
+		if required, _, _ := unstructured.NestedBool(existing.Object, "spec", "verify", "requireTransparencyLog"); required {
+			in.Verify.RequireTransparencyLog = &required
+		}
+	}
 	spec := in.spec()
-	if !h.acceptSource(w, req, existing, spec) {
+	if !h.allowSourceChange(w, req, name, existing, spec) {
 		return
 	}
 	existing.Object["spec"] = spec
@@ -304,6 +324,11 @@ func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
 
 func (h modulesHandler) deleteSource(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
+	release := h.beginModuleWrite(w, req)
+	if release == nil {
+		return
+	}
+	defer release()
 	src, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Get(req.Context(), name, metav1.GetOptions{})
 	if h.moduleActor(w, req, err) == nil {
 		return

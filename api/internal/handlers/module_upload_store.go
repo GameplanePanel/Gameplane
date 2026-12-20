@@ -46,7 +46,7 @@ func (h modulesHandler) currentUploadSource(w http.ResponseWriter, r *http.Reque
 
 // The builder and raw archive endpoints publish into the same storage.
 // Recheck the source and bundle identity before writing either form.
-func (h modulesHandler) writeUploadedPackage(w http.ResponseWriter, r *http.Request, src *unstructured.Unstructured, name string, files map[string][]byte) bool {
+func (h modulesHandler) writeUploadedPackage(w http.ResponseWriter, r *http.Request, src *unstructured.Unstructured, name string, files map[string][]byte, dryRun bool) bool {
 	size := 0
 	for _, file := range files {
 		size += len(file)
@@ -55,7 +55,12 @@ func (h modulesHandler) writeUploadedPackage(w http.ResponseWriter, r *http.Requ
 		httperr.WriteCode(w, r, http.StatusBadRequest, errors.New("invalid module name or bundle size"))
 		return false
 	}
-	if !h.currentUploadSource(w, r, src, name) || !h.canPublish(w, r) {
+	release := h.beginModuleWrite(w, r)
+	if release == nil {
+		return false
+	}
+	defer release()
+	if !h.canPublish(w, r) {
 		return false
 	}
 	cm := &corev1.ConfigMap{
@@ -63,27 +68,30 @@ func (h modulesHandler) writeUploadedPackage(w http.ResponseWriter, r *http.Requ
 		BinaryData: files,
 	}
 	cms := h.k.Typed.CoreV1().ConfigMaps(h.namespace)
-	if _, err := cms.Create(r.Context(), cm, metav1.CreateOptions{}); err == nil {
-		return true
-	} else if !apierrors.IsAlreadyExists(err) {
-		httperr.Write(w, r, err)
-		return false
-	}
 	existing, err := cms.Get(r.Context(), cm.Name, metav1.GetOptions{})
-	if err != nil {
-		httperr.Write(w, r, err)
+	create := apierrors.IsNotFound(err)
+	if !create && h.moduleActor(w, r, err) == nil {
 		return false
 	}
-	if !uploadMatches(existing, name) || existing.Name != cm.Name || existing.Namespace != h.namespace {
+	if !h.allowUploadChange(w, r, src, name) {
+		return false
+	}
+	if !create && (!uploadMatches(existing, name) || existing.Name != cm.Name || existing.Namespace != h.namespace) {
 		httperr.WriteCode(w, r, http.StatusConflict, errors.New("existing ConfigMap is not an upload for this module"))
 		return false
 	}
-	if !h.currentUploadSource(w, r, src, name) || !h.canPublish(w, r) {
-		return false
+	if dryRun {
+		return true
 	}
-	existing.BinaryData = files
-	existing.Data = nil
-	if _, err := cms.Update(r.Context(), existing, metav1.UpdateOptions{}); err != nil {
+	// Never turn a concurrent create into an unchecked overwrite.
+	if create {
+		_, err = cms.Create(r.Context(), cm, metav1.CreateOptions{})
+	} else {
+		existing.BinaryData = files
+		existing.Data = nil
+		_, err = cms.Update(r.Context(), existing, metav1.UpdateOptions{})
+	}
+	if err != nil {
 		httperr.Write(w, r, err)
 		return false
 	}

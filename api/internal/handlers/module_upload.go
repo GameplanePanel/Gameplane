@@ -114,14 +114,12 @@ func (h modulesHandler) uploadBundle(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "module is not permitted by this source", http.StatusForbidden)
 		return
 	}
-	if req.URL.Query().Get("dryRun") == "true" {
-		if h.currentUploadSource(w, req, src, meta.Name) {
-			writeJSON(w, uploadResponse{Module: *meta, DryRun: true})
-		}
+	dryRun := req.URL.Query().Get("dryRun") == "true"
+	if !h.writeUploadedPackage(w, req, src, meta.Name, files, dryRun) {
 		return
 	}
-
-	if !h.writeUploadedPackage(w, req, src, meta.Name, files) {
+	if dryRun {
+		writeJSON(w, uploadResponse{Module: *meta, DryRun: true})
 		return
 	}
 	writeJSONCreated(w, uploadResponse{Module: *meta, ConfigMap: "module-upload-" + meta.Name})
@@ -134,6 +132,11 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid module name"))
 		return
 	}
+	release := h.beginModuleWrite(w, req)
+	if release == nil {
+		return
+	}
+	defer release()
 	source, ok := h.uploadSource(w, req, srcName)
 	if !ok {
 		return
@@ -143,46 +146,11 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Installed Modules pull their bundle through the source on every
-	// upgrade/re-apply; removing the bundle would strand them.
-	mods, err := h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
-	if h.moduleActor(w, req, err) == nil {
-		return
-	}
-	uploads, err := h.k.Dynamic.Resource(kube.GVRModuleSource).List(req.Context(), metav1.ListOptions{})
-	actor := h.moduleActor(w, req, err)
-	if actor == nil {
-		return
-	}
-	// Upload-type sources index the same labeled ConfigMaps. Removing
-	// a package through any alias would also strand those installations.
-	shared := map[string]bool{srcName: true}
-	for i := range uploads.Items {
-		src := &uploads.Items[i]
-		if strAt(src, "spec", "type") == "upload" {
-			shared[src.GetName()] = true
-		}
-	}
-	for i := range mods.Items {
-		name, _, _ := unstructured.NestedString(mods.Items[i].Object, "spec", "name")
-		src, _, _ := unstructured.NestedString(mods.Items[i].Object, "spec", "source", "name")
-		if name == moduleName && shared[src] {
-			if !canReadInstallations(req, actor) {
-				httperr.WriteCode(w, req, http.StatusConflict, errors.New("module is still installed"))
-				return
-			}
-			httperr.WriteCode(w, req, http.StatusConflict,
-				fmt.Errorf("module %q is installed as %q; uninstall it before removing the upload",
-					moduleName, mods.Items[i].GetName()))
-			return
-		}
-	}
-
 	cms := h.k.Typed.CoreV1().ConfigMaps(h.namespace)
 	list, err := cms.List(req.Context(), metav1.ListOptions{
 		LabelSelector: labelModuleUpload + "=true," + labelUploadModuleName + "=" + moduleName,
 	})
-	if h.moduleActor(w, req, err) == nil {
+	if h.moduleActor(w, req, err) == nil || !h.allowUploadChange(w, req, source, moduleName) {
 		return
 	}
 	if len(list.Items) == 0 {
@@ -197,7 +165,9 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	for i := range list.Items {
-		if !h.currentUploadSource(w, req, source, moduleName) {
+		// Installation and publication share the write guard. Revalidate
+		// the selected source and caller before each conditional delete.
+		if i != 0 && !h.currentUploadSource(w, req, source, moduleName) {
 			return
 		}
 		if err := cms.Delete(req.Context(), list.Items[i].Name, moduleDeleteOptions(&list.Items[i])); err != nil && !apierrors.IsNotFound(err) {

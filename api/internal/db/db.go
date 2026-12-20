@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	// Pure-Go SQLite driver; registered as "sqlite" via database/sql.
@@ -38,8 +39,9 @@ var migrations embed.FS
 // Store wraps the database connection and driver name, providing methods
 // for migrations and access to user/session/audit data.
 type Store struct {
-	DB     *sql.DB
-	Driver string
+	DB           *sql.DB
+	Driver       string
+	moduleWrites sync.Mutex
 	// HelmOIDCIssuer is the verified install-time issuer, when enabled.
 	// Set once during startup before concurrent user-management transactions.
 	HelmOIDCIssuer string
