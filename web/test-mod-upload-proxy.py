@@ -57,8 +57,9 @@ def main():
     assert f'const scoped = "{scoped}"' in agent
     gateway_mib = int(re.search(r'ScopedMods\s*\+\s*"/upload":\s*return (\d+)\s*<<\s*20, true', gateway)[1])
     request_mib = int(re.search(r'const modUploadBodyLimit\s*=\s*(\d+)\s*<<\s*20', api)[1])
-    for target in ('path', 'gatewayprotocol.ScopedMods+"/upload"'):
-        assert f"httpProxyLimit({target}, modUploadBodyLimit)" in api, target
+    upload_targets = re.findall(r'httpProxyLimit\(\s*([^,]+),\s*modUploadBodyLimit\s*\)', api)
+    assert upload_targets == ['gatewayprotocol.ScopedMods+"/upload"'], upload_targets
+    assert not re.search(r'httpProxy(?:Limit)?\(\s*(?:path|"/mods/upload")\s*[,)]', api), "unscoped upload proxy"
     file_mib = int(re.search(r'defaultMaxBytes\s*=\s*(\d+)\s*<<\s*20', agent)[1])
     nginx_mib = int(re.search(r'client_max_body_size\s+(\d+)m;', template)[1])
     ingress_mib = int(re.search(r'proxy-body-size:\s*"(\d+)m"', (ROOT / "charts/gameplane/values.yaml").read_text())[1])

@@ -23,7 +23,7 @@ func TestScopedReadinessChecksUIDAndEmptyPolicy(t *testing.T) {
 	header := func(uid string, grant bool) string {
 		p := sa.FilePolicy{UID: uid, Allow: map[string][]sa.Selector{}}
 		if grant {
-			p.Allow["files.stat"] = []sa.Selector{{Path: ".", Mode: "exact"}}
+			p.Allow["files.stat"] = []sa.Selector{{Path: ".", Mode: "subtree"}}
 		}
 		encoded, err := p.Encode()
 		if err != nil {
