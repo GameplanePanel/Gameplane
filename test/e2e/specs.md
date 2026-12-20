@@ -252,6 +252,15 @@ effect on the existing session. Revoking the key must invalidate the bearer.
 This test runs independently of the SSH client and deployed daemon. Both
 the protocol test and the SSH jobs must pass before release.
 
+The paired-cluster `sftp-key-only-revocation` test opens key and password
+sessions on the remote SSH endpoint. The help desk cannot revoke the key while
+the account has a direct server assignment. After the administrator removes
+that assignment, the help desk can revoke the key and still cannot revoke
+the password. The key session must close and a fresh key login must fail.
+Restoring the assignment must make the server visible through the original
+password session. This check uses the server list so a file-transfer failure
+cannot hide a credential regression.
+
 ### Management placement and disruption acceptance
 
 The `management-placement` bucket uses the three-node `management` Kind profile

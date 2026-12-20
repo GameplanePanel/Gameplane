@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -65,4 +66,39 @@ func requireSFTPRefusal(t *testing.T, admin *APIClient, port int, user string, m
 		}
 	}
 	t.Fatalf("missing a new SFTP login refusal for %s", actor)
+}
+
+// The help desk can revoke a covered account's key but has no password duty.
+func sftpKeyHelpDesk(t *testing.T, admin *APIClient, helpRole string) *APIClient {
+	t.Helper()
+	helpName, helpPassword, helpID := envInstance.CreateUser(t, admin, helpRole, "e2e-sftp-help")
+	t.Cleanup(func() {
+		if response, _, _ := admin.Delete("/users/" + helpID); response != nil {
+			_ = response.Body.Close()
+		}
+	})
+	help := envInstance.APIClient(t, helpName, helpPassword)
+	t.Cleanup(help.Close)
+	return help
+}
+
+// Require disconnection even when a file request already failed.
+func requireSFTPDisconnect(t *testing.T, conn *ssh.Client, files *sftp.Client) {
+	t.Helper()
+	closed := make(chan struct{})
+	go func() {
+		_ = conn.Wait()
+		close(closed)
+	}()
+	envInstance.Eventually(t, 60*time.Second, func() (bool, string) {
+		if _, err := sftpEntryNames(files, "/"); err == nil {
+			return false, "revoked key session can still list servers"
+		}
+		select {
+		case <-closed:
+			return true, ""
+		default:
+			return false, "SSH connection still open after key revocation"
+		}
+	})
 }

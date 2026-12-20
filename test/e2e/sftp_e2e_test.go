@@ -550,34 +550,12 @@ func TestSFTP_Lifecycle(t *testing.T) {
 
 	reserveSFTPLogins(t, afterScoped, 14)
 	t.Run("revocation", func(t *testing.T) {
-		helpName, helpPassword, helpID := envInstance.CreateUser(t, admin, helpRole, "e2e-sftp-help")
-		t.Cleanup(func() {
-			if response, _, _ := admin.Delete("/users/" + helpID); response != nil {
-				_ = response.Body.Close()
-			}
-		})
-		help := envInstance.APIClient(t, helpName, helpPassword)
-		t.Cleanup(help.Close)
+		help := sftpKeyHelpDesk(t, admin, helpRole)
 		credentialRequest(t, help, http.MethodDelete, "/users/"+aliceID+"/sftp/password", nil, http.StatusForbidden)
 		credentialRequest(t, help, http.MethodDelete, fmt.Sprintf("/users/%s/sftp/keys/%d", aliceID, keyID), nil, http.StatusNoContent)
 		// SC-006 and FR-007 require disconnection, even if a subsequent
 		// file request already failed. An unrelated SSH session survives.
-		closed := make(chan struct{})
-		go func() {
-			_ = aliceSSH.Wait()
-			close(closed)
-		}()
-		envInstance.Eventually(t, 60*time.Second, func() (bool, string) {
-			if _, err := sftpEntryNames(aliceSFTP, "/"); err == nil {
-				return false, "Alice's key session can still list servers"
-			}
-			select {
-			case <-closed:
-				return true, ""
-			default:
-				return false, "SSH connection still open after key revocation"
-			}
-		})
+		requireSFTPDisconnect(t, aliceSSH, aliceSFTP)
 		requireSFTPRefusal(t, admin, port, aliceName, keyAuth, hostKey)
 		names, err := sftpEntryNames(passwordSFTP, "/review")
 		if err != nil || !sftpContains(names, "allowed.txt") {

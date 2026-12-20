@@ -56,7 +56,7 @@ func (p *gatewayParity) remoteFileMember(t *testing.T) (string, *APIClient, func
 }
 
 func (p *gatewayParity) remoteSSH(t *testing.T) {
-	port, hostKey := p.startRemoteSFTP(t)
+	port, hostKey := p.startRemoteSFTP(t, "sftp-")
 	name, panel, assign := p.remoteFileMember(t)
 	line, login := sftpNewKey(t)
 	keyID := sftpAddKey(t, panel, "remote", line)
@@ -203,7 +203,7 @@ func (p *gatewayParity) sftpServiceToken(t *testing.T, cluster string) string {
 // startRemoteSFTP starts the CI-built daemon in B with no service account or
 // central browser credentials. The private SSH host key and service token are
 // mounted from a test-only Secret. The client pins the generated public key.
-func (p *gatewayParity) startRemoteSFTP(t *testing.T) (int, ssh.PublicKey) {
+func (p *gatewayParity) startRemoteSFTP(t *testing.T, prefix string) (int, ssh.PublicKey) {
 	t.Helper()
 	token := p.sftpServiceToken(t, p.cluster)
 	relay, ca := remoteSFTPRelay(t, p.admin.BaseURL, p.name, token)
@@ -220,7 +220,7 @@ func (p *gatewayParity) startRemoteSFTP(t *testing.T) (int, ssh.PublicKey) {
 		t.Fatal(err)
 	}
 	const mount = "/etc/gameplane/e2e"
-	name := "sftp-" + p.name
+	name := prefix + p.name
 	k := p.remote.K8s.CoreV1()
 	secrets := k.Secrets(sftpSystemNS)
 	_, err = secrets.Create(t.Context(), &corev1.Secret{

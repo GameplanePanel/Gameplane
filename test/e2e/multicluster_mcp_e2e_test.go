@@ -50,7 +50,7 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 	emptyRole := fmt.Sprintf("e2e-mcp-mc-none-%d", suffix)
 	unknownCluster := fmt.Sprintf("e2e-mcp-mc-does-not-exist-%d", suffix)
 
-	mcpMCCreateRole(t, admin, emptyRole, []string{})
+	createMulticlusterPanelRole(t, admin, emptyRole, []string{})
 
 	mcpMCRegisterRemoteCluster(t, admin, clusterID, clusterBName)
 	createE2EWorkloadRole(t, admin, readerRole, clusterID, ns, []string{"servers:read"})
@@ -124,12 +124,12 @@ func TestMultiCluster_TokenRemoteGrant(t *testing.T) {
 	})
 }
 
-// mcpMCCreateRole creates a custom role and removes it at cleanup.
-func mcpMCCreateRole(t *testing.T, admin *APIClient, name string, permissions []string) {
+// createMulticlusterPanelRole creates a custom role and removes it at cleanup.
+func createMulticlusterPanelRole(t *testing.T, admin *APIClient, name string, permissions []string) {
 	t.Helper()
 	resp, body, err := admin.Post("/roles", map[string]any{
 		"name":        name,
-		"description": "MCP token multicluster helper",
+		"description": "Multicluster panel role",
 		"permissions": permissions,
 	})
 	if err != nil {
