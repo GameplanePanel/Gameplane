@@ -5,12 +5,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
@@ -19,17 +16,12 @@ import (
 )
 
 func TestEventStreamAuthorizationAtHandoff(t *testing.T) {
-	for _, mode := range []string{"valid", "wrong frame", "session", "role", "client", "registration", "namespace"} {
+	for _, mode := range []string{"valid", "wrong frame", "session", "logout", "role", "client", "registration", "namespace"} {
 		t.Run(mode, func(t *testing.T) {
 			store, reg := newTestStore(t), bindingTestRegistry()
 			seedRole(t, store, "catalog-reader", "templates:read")
 			id := seedUser(t, store, "subscriber", "catalog-reader", "")
 			pgBind(t, store, id, "catalog-reader")
-			sessions := auth.NewSessionStore(store)
-			token, _, err := sessions.Create(t.Context(), id)
-			if err != nil {
-				t.Fatal(err)
-			}
 			local, _ := reg.Get("local")
 			k := fleetTestClient()
 			k.Typed = local.Typed
@@ -79,6 +71,10 @@ func TestEventStreamAuthorizationAtHandoff(t *testing.T) {
 			})
 			w := &deleteOnFlush{ResponseRecorder: httptest.NewRecorder(), afterFirst: func() {
 				switch mode {
+				case "logout":
+					if _, err := store.DB.ExecContext(t.Context(), "DELETE FROM sessions WHERE user_id=?", id); err != nil {
+						t.Fatal(err)
+					}
 				case "role":
 					if _, err := store.DB.ExecContext(t.Context(), "DELETE FROM role_permissions WHERE role_name='catalog-reader'"); err != nil {
 						t.Fatal(err)
@@ -103,11 +99,8 @@ func TestEventStreamAuthorizationAtHandoff(t *testing.T) {
 					}
 				}
 			}}
-			ctx := access.WithRuntime(t.Context(), rt)
-			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/events", nil)
-			req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
-			stream := sessions.RevalidateStreams(func(*http.Request) bool { return true }, time.Hour, rbac.StreamGrantValidator(reg))
-			sessions.Authenticate(stream(eventsHandler(reg))).ServeHTTP(w, req)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/events", nil)
+			eventSessionRouter(t, rt, id).ServeHTTP(w, req)
 			want := 1
 			switch mode {
 			case "valid":

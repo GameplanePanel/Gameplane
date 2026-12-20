@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -65,7 +64,9 @@ func TestEvents_DeletedObjectProjection(t *testing.T) {
 			local, _ := reg.Get("local")
 			k.Typed = local.Typed
 			reg.Set("local", k)
-			ctx := access.WithRuntime(auth.WithUser(t.Context(), &auth.User{ID: caller}), &access.Runtime{Registry: reg, Store: store})
+			ctx := t.Context()
+			pgBind(t, store, caller, assignedServersOnly)
+			router := eventSessionRouter(t, &access.Runtime{Registry: reg, Store: store}, caller)
 			for _, target := range []*unstructured.Unstructured{server, reused} {
 				if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
 					VALUES(?,'local',?,?,'local-generation',?,?,'[{"action":"server.view"},{"action":"backups.view"},{"action":"schedules.view"},{"action":"restores.view"}]')`, caller, ns, target.GetName(), "uid-"+ns, string(target.GetUID())); err != nil {
@@ -128,7 +129,7 @@ func TestEvents_DeletedObjectProjection(t *testing.T) {
 				// at the list's current resourceVersion.
 				remove()
 			}
-			eventsHandler(reg)(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/events", nil))
+			router.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/events", nil))
 			body := w.Body.String()
 			if strings.Contains(body, `"eventType":"ERROR"`) || tc.revoke && strings.Count(body, `"eventType":"ADDED"`) != 1 {
 				t.Fatalf("expected one live projection before revocation: %s", body)

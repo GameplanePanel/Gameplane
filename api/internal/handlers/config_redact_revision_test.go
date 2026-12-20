@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -10,17 +9,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/watch"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
-	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -356,6 +352,7 @@ func TestRedact_PinnedFleetAndEventsUseSelectedClusterSnapshot(t *testing.T) {
 	k := fleetTestClient(catalogWithoutPasswords())
 	gs := serverWithConfig("alpha", plainConfig())
 	gs.SetNamespace(scope.DefaultNamespace)
+	testObjectIdentity(gs)
 	pinRedactionTemplate(t, k, gs, redactTemplate())
 	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace()).Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -364,7 +361,8 @@ func TestRedact_PinnedFleetAndEventsUseSelectedClusterSnapshot(t *testing.T) {
 	reg := clusterTestRegistry(home)
 	reg.Set("remote", k)
 	reader := inventoryUser("remote", gs.GetNamespace(), "servers:read")
-	rr := inventoryRequest(t, fleetRouter(t, reg, reader), reader, http.MethodGet, "/fleet/servers?cluster=remote")
+	rt := fleetTestRuntime(t, reg)
+	rr := inventoryRequest(t, fleetTestRoutes(t, rt, reader), reader, http.MethodGet, "/fleet/servers?cluster=remote")
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "hello") {
 		t.Fatalf("fleet: %d %s", rr.Code, rr.Body)
 	}
@@ -374,25 +372,13 @@ func TestRedact_PinnedFleetAndEventsUseSelectedClusterSnapshot(t *testing.T) {
 			t.Fatal("remote redaction consulted a home cluster object")
 		}
 	}
-	fw := watch.NewFake()
-	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependWatchReactor("gameservers", func(clienttesting.Action) (bool, watch.Interface, error) { return true, fw, nil })
-	ctx, cancel := context.WithCancel(auth.WithUser(t.Context(), inventoryUser("remote", gs.GetNamespace(), "servers:read")))
-	defer cancel()
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/events?cluster=remote", nil)
-	w := &lockedBuffer{header: http.Header{}}
-	done := make(chan struct{})
-	go func() { defer close(done); eventsHandler(reg)(w, req) }()
-	go fw.Add(gs)
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(w.String(), "data:") && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	queueServerEvents(k, gs)
+	w := do(t, eventSessionRouter(t, rt, reader.ID), http.MethodGet, "/events?cluster=remote", nil)
+	out := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(out, "data: ") || !strings.Contains(out, "hello") {
+		t.Fatalf("missing pinned event: %d %s", w.Code, out)
 	}
-	cancel()
-	<-done
-	if out := w.String(); !strings.Contains(out, "data:") || !strings.Contains(out, "hello") {
-		t.Fatalf("missing pinned event: %s", out)
-	}
-	assertNoSecretLeak(t, w.String())
+	assertNoSecretLeak(t, out)
 	if specConfig(t, gs.Object)["ADMIN_PASSWORD"] != "adm1n" {
 		t.Fatal("SSE redacted the shared watch object in place")
 	}

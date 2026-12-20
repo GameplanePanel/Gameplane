@@ -14,7 +14,6 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
-	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -30,8 +29,29 @@ func MountEvents(r chi.Router, reg *kube.Registry) {
 
 func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
-		if !ok {
+		ctx := req.Context()
+		rt, caller := access.RuntimeFrom(ctx), auth.UserFromContext(ctx)
+		if !accessRuntimeReady(rt) || rt.Registry != reg || !isPanelSession(ctx) ||
+			!scope.ValidTargetQuery(req) || !auth.RevalidateBoundStreamSession(ctx) {
+			accountDenied(w, req)
+			return
+		}
+		clusterID := scope.RequestedCluster(req)
+		ns, err := scope.Resolve(req)
+		if err != nil {
+			accountDenied(w, req)
+			return
+		}
+		// Admission already verified this namespace. Recheck the exact
+		// registration, namespace, client and caller before any watch.
+		k, ok := reg.Get(clusterID)
+		if !ok || !workloadClientReady(k) {
+			accountDenied(w, req)
+			return
+		}
+		watchScope, err := reg.ResolveWorkloadScope(ctx, clusterID, ns)
+		if err != nil || !rbac.EventScopeMatches(ctx, watchScope, k) {
+			accountDenied(w, req)
 			return
 		}
 		flusher, ok := w.(http.Flusher)
@@ -39,45 +59,12 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 			return
 		}
-		// Scope the namespaced watches to the caller's permitted namespace
-		// (viewers are pinned to the default). Previously this watched
-		// metav1.NamespaceAll and streamed every namespace's objects —
-		// including Secret refs / repo URLs — to any authenticated caller,
-		// bypassing the scope check every other read path enforces.
-		ns, err := scope.Resolve(req)
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		// Server and recovery views use current per-object access. Other
-		// kinds require the same scoped permission as their GET route.
-		clusterID, err := scope.ResolveCluster(req, reg)
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		caller := auth.UserFromContext(req.Context())
-		rt := access.RuntimeFrom(req.Context())
-		var watchScope scope.WorkloadIdentity
-		if k == nil || k.Dynamic == nil {
-			workloadError(w, req, errScopeChanged)
-			return
-		}
-		if rt != nil {
-			watchScope, err = reg.ResolveWorkloadScope(req.Context(), clusterID, ns)
-			current, found := reg.Get(clusterID)
-			if err != nil || !watchScope.Verified() || !found || current != k || rt.Registry != reg ||
-				rt.Store == nil || caller == nil || caller.ID <= 0 || !rbac.EventScopeMatches(req.Context(), watchScope) {
-				workloadError(w, req, errScopeChanged)
-				return
-			}
-		}
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 
-		ctx, cancel := context.WithCancel(req.Context())
+		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 
 		// Fan-in: per-CRD watch goroutines send framed events to one
@@ -94,8 +81,8 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		var wg sync.WaitGroup
 		for path, gvr := range kube.GVRs {
 			path, gvr := path, gvr
-			projected := (path == "servers" || access.RecoveryKind(path) != "") && rt != nil && caller != nil
-			if !projected && !canReadKind(caller, path, clusterID, ns) {
+			projected := path == "servers" || access.RecoveryKind(path) != ""
+			if !projected && (path != "templates" || !canReadKind(caller, path, clusterID, ns)) {
 				continue
 			}
 			ri := k.Dynamic.Resource(gvr)
@@ -141,7 +128,7 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 							continue
 						}
 						u, ok := ev.Object.(*unstructured.Unstructured)
-						if !ok || u == nil || rt != nil && !validWatchObject(u, path, ns) {
+						if !ok || !validWatchObject(u, path, ns) {
 							continue
 						}
 						select {
@@ -159,13 +146,13 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 
 		// Opening multiple upstream watches can outlast the original credential.
 		// A queued frame must pass a fresh check before the first flush too.
-		if !auth.RevalidateStreamSession(ctx) {
+		if !auth.RevalidateBoundStreamSession(ctx) || !rbac.EventScopeMatches(ctx, watchScope, k) {
 			return
 		}
 		op := sa.Operation{Transport: "SSE", Name: "GET /events"}
 		for event := range events {
 			u := event.object
-			projected := rt != nil && (event.kind == "servers" || access.RecoveryKind(event.kind) != "")
+			projected := event.kind == "servers" || access.RecoveryKind(event.kind) != ""
 			switch {
 			case projected && event.typ == watch.Deleted:
 				if !rt.CanViewDeletedEvent(ctx, k, watchScope, caller.ID, event.kind, u, op) {
@@ -194,28 +181,22 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 					continue
 				}
 				u = view
-			case rt != nil:
+			case event.kind == "templates":
 				actor, err := currentWorkloadActor(ctx, rt, k, clusterID, "*")
-				if err != nil || event.kind != "templates" || !canReadKind(actor, event.kind, clusterID, ns) {
+				if err != nil || !canReadKind(actor, event.kind, clusterID, ns) {
 					return
 				}
-			case event.kind == "servers":
-				u = u.DeepCopy()
-				newConfigRuleCache(k).redact(ctx, u)
-			}
-			if event.kind == "templates" {
 				u = catalogTemplate(u)
+			default:
+				continue
 			}
 			b, mErr := json.Marshal(map[string]any{"kind": event.kind, "eventType": event.typ, "object": u.Object})
 			if mErr != nil {
 				continue
 			}
-			if rt != nil {
-				live, err := reg.ResolveWorkloadScope(ctx, clusterID, ns)
-				current, found := reg.Get(clusterID)
-				if err != nil || live != watchScope || !found || current != k || !auth.RevalidateStreamSession(ctx) {
-					return
-				}
+			live, err := reg.ResolveWorkloadScope(ctx, clusterID, ns)
+			if err != nil || live != watchScope || !rbac.EventScopeMatches(ctx, live, k) || !auth.RevalidateBoundStreamSession(ctx) {
+				return
 			}
 			if _, werr := fmt.Fprintf(w, "data: %s\n\n", b); werr != nil {
 				cancel() // client gone → stop the watchers

@@ -13,15 +13,10 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 )
 
-// TestResources_ClusterDispatch_Isolation proves the "one apiserver" landmine
-// doesn't apply: a GameServer created against the envtest ("local") cluster
-// is visible with no `?cluster=` param and with `?cluster=local` (backward
-// compatible default), is NOT visible on the empty fake "other" cluster
-// (objects never leak across clusters), and an unregistered `?cluster=ghost`
-// is rejected with 400 rather than 500 or a silent 200.
-func TestResources_ClusterDispatch_Isolation(t *testing.T) {
+func pairedDispatchEnv(t *testing.T, name string) *secAuditEnv {
+	t.Helper()
 	env := secAuditSetup(t, kubeC)
-	cluster := newCluster("other", map[string]any{"kubeconfigSecret": map[string]any{"name": "other-kubeconfig"}}, nil)
+	cluster := newCluster(name, map[string]any{"kubeconfigSecret": map[string]any{"name": "other-kubeconfig"}}, nil)
 	created, err := kubeC.Clusters().Create(t.Context(), cluster, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -32,6 +27,17 @@ func TestResources_ClusterDispatch_Isolation(t *testing.T) {
 	other := fakeKubeClient()
 	seedWorkloadNamespaces(t, other, created.GetName())
 	env.registry.SetWithUID(created.GetName(), created.GetUID(), other)
+	return env
+}
+
+// TestResources_ClusterDispatch_Isolation proves the "one apiserver" landmine
+// doesn't apply: a GameServer created against the envtest ("local") cluster
+// is visible with no `?cluster=` param and with `?cluster=local` (backward
+// compatible default), is NOT visible on the empty fake "other" cluster
+// (objects never leak across clusters), and an unregistered `?cluster=ghost`
+// is rejected with 400 rather than 500 or a silent 200.
+func TestResources_ClusterDispatch_Isolation(t *testing.T) {
+	env := pairedDispatchEnv(t, "other")
 	r, admin, _, _ := workloadEnvRoutes(t, env)
 	name := uniqueResourceName("disp")
 	body := map[string]any{

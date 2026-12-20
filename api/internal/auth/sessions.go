@@ -310,6 +310,11 @@ func (s *SessionStore) Authenticate(next http.Handler) http.Handler {
 }
 
 type streamSessionKey struct{}
+
+type streamSessionCheck struct {
+	recheck func(context.Context) bool
+	bound   bool
+}
 type streamPolicyKey struct{}
 type streamCredentialKey struct{}
 type streamTickKey struct{}
@@ -332,8 +337,16 @@ func StreamTick(ctx context.Context) bool {
 // handoff, after potentially slow upstream setup. The binding is checked
 // separately. A handler outside the stream middleware has no extra check.
 func RevalidateStreamSession(ctx context.Context) bool {
-	check, _ := ctx.Value(streamSessionKey{}).(func(context.Context) bool)
-	return ctx.Err() == nil && (check == nil || check(ctx))
+	check, _ := ctx.Value(streamSessionKey{}).(streamSessionCheck)
+	return ctx.Err() == nil && (check.recheck == nil || check.recheck(ctx))
+}
+
+// RevalidateBoundStreamSession requires both a live credential and an
+// operation bound before the stream validator was installed. A stream
+// mounted without either middleware cannot safely wait for periodic checks.
+func RevalidateBoundStreamSession(ctx context.Context) bool {
+	check, _ := ctx.Value(streamSessionKey{}).(streamSessionCheck)
+	return check.bound && check.recheck != nil && ctx.Err() == nil && check.recheck(ctx)
 }
 
 // RevalidateStreams bounds how long a stream can outlive its session, SQL
@@ -374,7 +387,8 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 				}
 				return panelPermission == "" || active.Can(panelPermission, false, "", "")
 			}
-			ctx, cancel := context.WithCancel(context.WithValue(req.Context(), streamSessionKey{}, sessionValid))
+			validation := streamSessionCheck{recheck: sessionValid, bound: scoped && grantValid != nil}
+			ctx, cancel := context.WithCancel(context.WithValue(req.Context(), streamSessionKey{}, validation))
 			defer cancel()
 			go func() {
 				ticker := time.NewTicker(interval)
@@ -388,7 +402,7 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 						// A stalled checker must not keep the stream alive past its deadline.
 						stopCancel := context.AfterFunc(check, cancel)
 						tick := context.WithValue(check, streamTickKey{}, true)
-						valid := sessionValid(check) && grantValid(tick, initial.ID) && check.Err() == nil
+						valid := sessionValid(check) && grantValid != nil && grantValid(tick, initial.ID) && check.Err() == nil
 						stopCancel()
 						stop()
 						if !valid {

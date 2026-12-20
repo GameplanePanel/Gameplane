@@ -48,12 +48,16 @@ func TestEventStreamPinsWorkloadThroughIdleTicks(t *testing.T) {
 			handler := sessions.Authenticate(MiddlewareWithServerAccess(rt, nil)(stream(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				ctx := req.Context()
 				id, err := reg.ResolveWorkloadScope(ctx, scope.DefaultCluster, scope.DefaultNamespace)
-				if err != nil || !EventScopeMatches(ctx, id) || !StreamGrantValidator(reg)(ctx, 81) {
+				if err != nil || !EventScopeMatches(ctx, id, client) || !StreamGrantValidator(reg)(ctx, 81) {
 					t.Fatal("initial event scope refused", err)
+				}
+				other := auth.WithUser(ctx, &auth.User{ID: 82})
+				if EventScopeMatches(other, id, client) || EventScopeMatches(access.WithRuntime(ctx, &access.Runtime{Registry: reg, Store: store}), id, client) {
+					t.Fatal("event scope accepted a substituted caller or runtime")
 				}
 				wrong := id
 				wrong.NamespaceUID = "other"
-				if EventScopeMatches(ctx, wrong) {
+				if EventScopeMatches(ctx, wrong, client) {
 					t.Fatal("event stream accepted wrong scope")
 				}
 				switch change {
@@ -73,7 +77,7 @@ func TestEventStreamPinsWorkloadThroughIdleTicks(t *testing.T) {
 					}
 				case "client":
 					reg.Set(scope.DefaultCluster, &kube.Client{Typed: client.Typed, Dynamic: client.Dynamic})
-					if EventScopeMatches(ctx, id) {
+					if EventScopeMatches(ctx, id, client) {
 						t.Fatal("registration client changed without closing stream")
 					}
 				case "removed":
@@ -95,8 +99,8 @@ func TestEventStreamPinsWorkloadThroughIdleTicks(t *testing.T) {
 			}
 		})
 	}
-	if !EventScopeMatches(t.Context(), scope.WorkloadIdentity{}) {
-		t.Fatal("unbound fixture changed")
+	if EventScopeMatches(t.Context(), scope.WorkloadIdentity{}, nil) {
+		t.Fatal("accepted a stream without RBAC admission")
 	}
 }
 

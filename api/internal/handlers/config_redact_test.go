@@ -1,16 +1,12 @@
 package handlers
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -336,72 +332,36 @@ func TestRedact_FleetServersHidePasswordValues(t *testing.T) {
 	}
 }
 
-// lockedBuffer is a Flusher ResponseWriter whose body can be read while the
-// SSE handler is still writing.
-type lockedBuffer struct {
-	mu     sync.Mutex
-	header http.Header
-	buf    bytes.Buffer
-}
-
-func (b *lockedBuffer) Header() http.Header { return b.header }
-func (b *lockedBuffer) WriteHeader(_ int)   {}
-func (b *lockedBuffer) Flush()              {}
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
+// Preload a finite watch so each test exercises the real server projection
+// without sleeping, racing the watcher or leaving an open stream on failure.
+func queueServerEvents(k *kube.Client, initial *unstructured.Unstructured, updates ...*unstructured.Unstructured) {
+	fw := watch.NewFakeWithChanSize(1+len(updates), false)
+	fw.Add(initial)
+	for _, next := range updates {
+		fw.Modify(next)
+	}
+	fw.Stop()
+	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependWatchReactor("*", func(a clienttesting.Action) (bool, watch.Interface, error) {
+		if a.GetResource() == kube.GVRs["servers"] {
+			return true, fw, nil
+		}
+		return true, watch.NewEmptyWatch(), nil
+	})
 }
 
 func TestRedact_EventsStreamHidesPasswordValues(t *testing.T) {
-	k := fleetTestClient(redactTemplate())
-	fw := watch.NewFake()
-	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependWatchReactor("gameservers",
-		func(_ clienttesting.Action) (bool, watch.Interface, error) { return true, fw, nil })
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-
-	ctx, cancel := context.WithCancel(auth.WithUser(t.Context(), testAdminUser()))
-	defer cancel()
-	req := httptest.NewRequestWithContext(ctx, "GET", "/events", nil)
-	w := &lockedBuffer{header: http.Header{}}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		eventsHandler(reg)(w, req)
-	}()
-
 	gs := serverWithConfig("alpha", plainConfig())
-	added := make(chan struct{})
+	testObjectIdentity(gs)
 	const lastApplied = "kubectl.kubernetes.io/last-applied-configuration"
 	gs.SetAnnotations(map[string]string{lastApplied: `{"spec":{"config":{"OLD_PASSWORD":"historical-secret"}}}`})
-	go func() {
-		fw.Add(gs)
-		close(added)
-	}()
-	select {
-	case <-added:
-	case <-time.After(5 * time.Second):
-		cancel()
-		t.Fatal("events handler never started the gameservers watch")
+	k := fleetTestClient(redactTemplate(), gs)
+	queueServerEvents(k, gs)
+	r := eventFixture(t, clusterTestRegistry(k), testAdminUser())
+	w := do(t, r, http.MethodGet, "/events", nil)
+	out := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(out, "data: ") || !strings.Contains(out, "hello") {
+		t.Fatalf("missing redacted server frame: %d %s", w.Code, out)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(w.String(), "data:") {
-		if time.Now().After(deadline) {
-			cancel()
-			t.Fatal("no SSE frame was written")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	cancel()
-	<-done
-
-	out := w.String()
 	assertNoSecretLeak(t, out)
 	if strings.Contains(out, lastApplied) || strings.Contains(out, "historical-secret") {
 		t.Fatalf("event exposed last-applied configuration: %s", out)
@@ -472,76 +432,33 @@ func TestRedact_EventsStreamHonoursTemplateChangeBetweenEvents(t *testing.T) {
 	tmpl.Object["spec"] = map[string]any{"configSchema": []any{
 		map[string]any{"name": "TOKEN", "type": "string"},
 	}}
-	k := fleetTestClient(tmpl)
-	fw := watch.NewFakeWithOptions(watch.FakeOptions{ChannelSize: 1})
-	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependWatchReactor("gameservers",
-		func(_ clienttesting.Action) (bool, watch.Interface, error) { return true, fw, nil })
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-
-	ctx, cancel := context.WithCancel(auth.WithUser(t.Context(), testAdminUser()))
-	defer cancel()
-	req := httptest.NewRequestWithContext(ctx, "GET", "/events", nil)
-	w := &lockedBuffer{header: http.Header{}}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		eventsHandler(reg)(w, req)
-	}()
-
-	waitServerEvent := func(eventType watch.EventType) string {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			for line := range strings.SplitSeq(w.String(), "\n") {
-				data, ok := strings.CutPrefix(line, "data: ")
-				if !ok {
-					continue
-				}
-				var event struct {
-					Kind      string          `json:"kind"`
-					EventType watch.EventType `json:"eventType"`
-				}
-				if err := json.Unmarshal([]byte(data), &event); err != nil {
-					t.Fatalf("decode SSE frame: %v", err)
-				}
-				if event.Kind == "servers" && event.EventType == eventType {
-					return data
-				}
-			}
-			time.Sleep(10 * time.Millisecond)
+	first := serverWithConfig("alpha", map[string]any{"TOKEN": "tok-first"})
+	testObjectIdentity(first)
+	next := first.DeepCopy()
+	next.SetResourceVersion("2")
+	if err := unstructured.SetNestedField(next.Object, "tok-second", "spec", "config", "TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	k := fleetTestClient(tmpl, first)
+	queueServerEvents(k, first, next)
+	r := eventFixture(t, clusterTestRegistry(k), testAdminUser())
+	w := &deleteOnFlush{ResponseRecorder: httptest.NewRecorder(), afterFirst: func() {
+		updated := tmpl.DeepCopy()
+		updated.SetResourceVersion("2")
+		updated.Object["spec"] = map[string]any{"configSchema": []any{
+			map[string]any{"name": "TOKEN", "type": "password"},
+		}}
+		if _, err := k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), updated, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
 		}
-		t.Fatalf("no %s server event in stream: %s", eventType, w.String())
-		return ""
-	}
-
-	fw.Add(serverWithConfig("alpha", map[string]any{"TOKEN": "tok-first"}))
-	if first := waitServerEvent(watch.Added); !strings.Contains(first, "tok-first") {
-		t.Fatalf("first server event lost the plain value: %s", first)
-	}
-
-	updated := tmpl.DeepCopy()
-	updated.Object["spec"] = map[string]any{"configSchema": []any{
-		map[string]any{"name": "TOKEN", "type": "password"},
+		if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(next.GetNamespace()).Update(t.Context(), next, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}}
-	if _, err := k.Dynamic.Resource(kube.GVRs["templates"]).Update(t.Context(), updated, metav1.UpdateOptions{}); err != nil {
-		cancel()
-		t.Fatalf("update template: %v", err)
-	}
-
-	fw.Modify(serverWithConfig("alpha", map[string]any{"TOKEN": "tok-second"}))
-	out := waitServerEvent(watch.Modified)
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("events handler did not stop after cancellation")
-	}
-
-	if strings.Contains(w.String(), "tok-second") {
-		t.Fatalf("stream leaked a value that became a password: %s", w.String())
-	}
-	if !strings.Contains(out, configRedactedMarker) {
-		t.Fatalf("second event has no redaction marker: %s", out)
+	r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/events", nil))
+	frames := strings.Split(strings.TrimSpace(w.Body.String()), "\n\n")
+	if w.Code != http.StatusOK || len(frames) != 2 || !strings.Contains(frames[0], "tok-first") ||
+		!strings.Contains(frames[1], configRedactedMarker) || strings.Contains(w.Body.String(), "tok-second") {
+		t.Fatalf("expected one plaintext frame and one redacted frame: %d %s", w.Code, w.Body)
 	}
 }

@@ -42,7 +42,6 @@ func TestPlayerCountsFollowBlocksOnEveryServerProjection(t *testing.T) {
 	MountResources(r, rt.Registry, rt.Store)
 	MountFleet(r, rt.Registry, rt.Store)
 	MountOwnership(r, rt.Registry, rt.Store)
-	MountEvents(r, rt.Registry)
 	assertCount := func(body string, want bool) {
 		t.Helper()
 		var frame struct {
@@ -119,7 +118,7 @@ func TestPlayerCountsFollowBlocksOnEveryServerProjection(t *testing.T) {
 		return true, watch.NewEmptyWatch(), nil
 	})
 	w := &deleteOnFlush{ResponseRecorder: httptest.NewRecorder(), afterFirst: func() { block("players.count") }}
-	r.ServeHTTP(w, httptest.NewRequestWithContext(auth.WithUser(t.Context(), user), http.MethodGet, "/events", nil))
+	eventSessionRouter(t, rt, user.ID).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/events", nil))
 	parts := strings.Split(strings.TrimSpace(w.Body.String()), "\n\n")
 	if w.Code != 200 || len(parts) != 2 {
 		t.Fatalf("stream: %d %s", w.Code, w.Body)

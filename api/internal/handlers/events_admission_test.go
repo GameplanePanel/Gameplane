@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/watch"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -16,7 +15,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -95,9 +93,7 @@ func TestEventStreamDoesNotRevealInaccessibleScopes(t *testing.T) {
 				fw.Stop()
 				return true, fw, nil
 			})
-			r := chi.NewRouter()
-			r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil))
-			MountEvents(r, reg)
+			r := eventSessionRouter(t, &access.Runtime{Registry: reg, Store: store}, caller.ID)
 			unknown := inventoryRequest(t, r, caller, "GET", "/events?cluster=absent")
 			if unknown.Code != http.StatusBadRequest || opened != 0 {
 				t.Fatalf("unknown cluster %d %s", unknown.Code, unknown.Body)
