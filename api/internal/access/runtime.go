@@ -2,6 +2,7 @@ package access
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
@@ -61,7 +62,25 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 	if err != nil {
 		return Server{}, fmt.Errorf("verify server scope: %w", err)
 	}
-	return rt.resolvePinned(ctx, pin, id, name)
+	return rt.resolvePinned(ctx, nil, pin, id, name)
+}
+
+// RefreshIn reloads owner and template inputs under the caller's management
+// transaction. Only the original server, workload and client can be reused.
+// Evaluate the caller's rights on the returned target using this same tx.
+func (rt Runtime) RefreshIn(ctx context.Context, tx *sql.Tx, pin kube.WorkloadClientPin, prior Target) (Server, error) {
+	if tx == nil || rt.Registry == nil || !prior.verified() || !pin.Current(rt.Registry, prior.Cluster) {
+		return Server{}, db.ErrAccessConflict
+	}
+	id, err := rt.Registry.ResolveWorkloadScopeIn(ctx, tx, prior.Cluster, prior.Namespace)
+	if err != nil || id.RegistrationUID != prior.RegistrationUID || id.NamespaceUID != prior.NamespaceUID {
+		return Server{}, db.ErrAccessConflict
+	}
+	live, err := rt.resolvePinned(ctx, tx, pin, id, prior.Name)
+	if err != nil || live.Target.UID != prior.UID {
+		return Server{}, db.ErrAccessConflict
+	}
+	return live, nil
 }
 
 // RefreshStream starts with the identity already verified at admission.
@@ -73,7 +92,7 @@ func (rt Runtime) RefreshStream(ctx context.Context, pin kube.WorkloadClientPin,
 		return Server{}, db.ErrAccessConflict
 	}
 	id := scope.WorkloadIdentity{Cluster: t.Cluster, RegistrationUID: t.RegistrationUID, Namespace: t.Namespace, NamespaceUID: t.NamespaceUID}
-	live, err := rt.resolvePinned(ctx, pin, id, t.Name)
+	live, err := rt.resolvePinned(ctx, nil, pin, id, t.Name)
 	if err != nil {
 		return Server{}, err
 	}
@@ -84,7 +103,7 @@ func (rt Runtime) RefreshStream(ctx context.Context, pin kube.WorkloadClientPin,
 	return live, nil
 }
 
-func (rt Runtime) resolvePinned(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, name string) (Server, error) {
+func (rt Runtime) resolvePinned(ctx context.Context, tx *sql.Tx, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, name string) (Server, error) {
 	k := pin.Client()
 	if !pin.Current(rt.Registry, id.Cluster) || k.Dynamic == nil {
 		return Server{}, fmt.Errorf("unavailable registered cluster")
@@ -94,7 +113,7 @@ func (rt Runtime) resolvePinned(ctx context.Context, pin kube.WorkloadClientPin,
 		return Server{}, err
 	}
 	s := rt.resolveObject(ctx, k, id, obj)
-	again, err := rt.Registry.ResolveWorkloadScope(ctx, id.Cluster, id.Namespace)
+	again, err := rt.Registry.ResolveWorkloadScopeIn(ctx, tx, id.Cluster, id.Namespace)
 	if err != nil || again != id || !pin.Current(rt.Registry, id.Cluster) {
 		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 	}

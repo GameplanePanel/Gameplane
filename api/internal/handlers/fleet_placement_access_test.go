@@ -160,8 +160,10 @@ func TestFleetPaginationRejectsCyclesAndMalformedFilters(t *testing.T) {
 				}
 				return true, list, nil
 			})
-			r := fleetRouter(clusterTestRegistry(k))
-			u := inventoryUser("local", "*", "*")
+			u := inventoryUser("local", "*", "servers:read")
+			u.Perms["local"]["*"]["servers:write"] = struct{}{}
+			u.Perms["local"]["*"]["templates:read"] = struct{}{}
+			r := fleetRouter(t, clusterTestRegistry(k), u)
 			base := "/fleet/" + kind
 			for _, query := range []string{"cluster=local;namespace=other", "limit=1;limit=2", "cluster=%zz"} {
 				rr := inventoryRequest(t, r, u, "GET", base+"?"+query)

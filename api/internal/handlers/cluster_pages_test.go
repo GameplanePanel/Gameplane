@@ -49,6 +49,9 @@ func (s testRegistrationPages) List(ctx context.Context, opts metav1.ListOptions
 			result.Items = []unstructured.Unstructured{*row}
 		}
 	}
+	for i := range result.Items {
+		testObjectIdentity(&result.Items[i])
+	}
 	return result, nil
 }
 

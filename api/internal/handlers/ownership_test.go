@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -29,13 +28,11 @@ func TestStampOwner(t *testing.T) {
 }
 
 func TestOwnership_Transfer(t *testing.T) {
-	store := newTestStore(t)
+	server := newServerObj(scope.DefaultNamespace, "alpha")
+	testObjectIdentity(server)
+	k := fakeKubeClient(server)
+	r, store := ownerOperationRoutes(t, clusterTestRegistry(k))
 	uid := seedUser(t, store, "bob", "viewer", "recipient-password")
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
-	MountOwnership(r, reg, store)
 
 	t.Run("rejects an unknown user", func(t *testing.T) {
 		rr := doWithUser(t, r, "POST", "/servers/alpha:transfer", map[string]any{"userId": 999999}, testAdminUser())
@@ -83,17 +80,15 @@ func TestOwnership_Transfer(t *testing.T) {
 }
 
 func TestOwnership_RetiredCollaborators(t *testing.T) {
-	store := newTestStore(t)
 	obj := newServerObj("gameplane-games", "alpha")
+	testObjectIdentity(obj)
 	obj.SetAnnotations(map[string]string{collaboratorsAnnotation: "9", collaboratorNamesAnnotation: "legacy"})
 	k := fakeKubeClient(obj)
 	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
+	reg.Set(scope.DefaultCluster, fleetTestClient())
 	reg.Set("west", k)
 	admin := testAdminUser()
-	admin.Perms["west"] = admin.Perms[scope.DefaultCluster]
-	r := chi.NewRouter()
-	MountOwnership(r, reg, store)
+	r, _ := ownerOperationRoutes(t, reg)
 	for _, body := range []any{map[string]any{"userIds": []int64{9}}, map[string]any{"usernames": []string{"replacement"}}, map[string]any{"userIds": []int64{}}} {
 		response := doWithUser(t, r, "PUT", "/servers/alpha:collaborators?cluster=west&namespace=gameplane-games", body, admin)
 		const want = `</servers/alpha/access/members?cluster=west&namespace=gameplane-games>; rel="successor-version"`
@@ -134,10 +129,7 @@ func TestStampOwner_StripsCollaborators(t *testing.T) {
 }
 
 func TestOwnership_GetOwnedServers(t *testing.T) {
-	store := newTestStore(t)
-	alice := seedUser(t, store, "alice", "viewer", "")
-	bob := seedUser(t, store, "bob", "viewer", "")
-	charlie := seedUser(t, store, "charlie", "viewer", "")
+	const alice, bob, charlie int64 = 41, 42, 43
 
 	// Create servers with different ownership
 	ownedByAlice := newServerObj("gameplane-games", "owned-by-alice")
@@ -156,11 +148,11 @@ func TestOwnership_GetOwnedServers(t *testing.T) {
 		ownerIDAnnotation: strconv.FormatInt(charlie, 10),
 	})
 
+	testObjectIdentity(ownedByAlice)
+	testObjectIdentity(collaboratorOfBob)
+	testObjectIdentity(notOwned)
 	k := fakeKubeClient(ownedByAlice, collaboratorOfBob, notOwned)
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
-	MountOwnership(r, reg, store)
+	r := fleetRouter(t, clusterTestRegistry(k), &auth.User{ID: alice}, &auth.User{ID: bob}, &auth.User{ID: charlie})
 
 	t.Run("returns owned servers", func(t *testing.T) {
 		rr := doAs(t, r, alice, "GET", "/users/me/servers", nil)

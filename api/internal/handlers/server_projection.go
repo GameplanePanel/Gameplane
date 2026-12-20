@@ -14,6 +14,9 @@ import (
 // before projecting a collection item. The original Kubernetes object never
 // becomes the response to an unauthorized or unavailable lookup.
 func evaluateServer(ctx context.Context, rt *access.Runtime, actor int64, cl, ns string, obj *unstructured.Unstructured) (access.Binding, bool) {
+	if !accessRuntimeReady(rt) || actor <= 0 || ctx.Err() != nil {
+		return access.Binding{}, false
+	}
 	s, err := rt.CurrentInventory(ctx, cl, ns, obj)
 	if err != nil {
 		return access.Binding{}, false

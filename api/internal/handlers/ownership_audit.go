@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -21,9 +22,49 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
+type ownershipTransfer struct {
+	handler                        *ownershipHandler
+	recipient                      int64
+	username, operationID, receipt string
+	scope                          scope.WorkloadIdentity
+	revision                       int64
+}
+
+func (t *ownershipTransfer) prepare(r *http.Request, obj *unstructured.Unstructured) (map[string]any, error) {
+	var err error
+	t.receipt, t.scope, err = t.reviewTransfer(r, obj)
+	if err != nil || t.receipt == "" {
+		return nil, err
+	}
+	annotations := map[string]any{
+		ownerIDAnnotation: strconv.FormatInt(t.recipient, 10), ownerAnnotation: t.username,
+		transferReceiptAnnotation: t.receipt,
+	}
+	return map[string]any{"metadata": map[string]any{"annotations": annotations}}, nil
+}
+
+// The receipt must have survived the gap between writing the journal and
+// acquiring the final lock. Reject a stale policy review or changed recipient.
+func (t *ownershipTransfer) current(ctx context.Context, tx *sql.Tx) bool {
+	var revision int64
+	if err := tx.QueryRowContext(ctx, `SELECT revision FROM access_reset_state WHERE id=1 AND EXISTS
+		(SELECT 1 FROM access_owner_transfer_journal WHERE operation_id=? AND receipt=?)`, t.operationID, t.receipt).Scan(&revision); err != nil || revision != t.revision {
+		return false
+	}
+	username, err := activeGrantRecipient(ctx, t.handler.db, tx, t.recipient)
+	return err == nil && username == t.username
+}
+
+func (t *ownershipTransfer) discard(ctx context.Context) {
+	if _, err := t.handler.db.DB.ExecContext(ctx, "DELETE FROM access_owner_transfer_journal WHERE operation_id=? AND receipt=?", t.operationID, t.receipt); err != nil {
+		slog.Warn("retain uncommitted ownership review", "operation", t.operationID, "err", err)
+	}
+}
+
 // reviewTransfer binds the audit to the precise owner and UID used by the
 // Kubernetes compare-and-swap. A retry reviews its fresh object and owner.
-func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Unstructured, next int64, operationID string) (string, scope.WorkloadIdentity, error) {
+func (t *ownershipTransfer) reviewTransfer(r *http.Request, obj *unstructured.Unstructured) (string, scope.WorkloadIdentity, error) {
+	h, next, operationID := t.handler, t.recipient, t.operationID
 	ctx := r.Context()
 	var id scope.WorkloadIdentity
 	rt := access.RuntimeFrom(ctx)
@@ -86,7 +127,7 @@ func (h *ownershipHandler) reviewTransfer(r *http.Request, obj *unstructured.Uns
 	}
 	// Invalidate any account ceiling review that started before this transfer.
 	// Later reviews also protect both owners while its receipt is pending.
-	if _, err := tx.ExecContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1"); err != nil {
+	if err := tx.QueryRowContext(ctx, "UPDATE access_reset_state SET revision=revision+1 WHERE id=1 RETURNING revision").Scan(&t.revision); err != nil {
 		return "", id, fmt.Errorf("advance ownership review revision: %w", err)
 	}
 	targets := []policyTarget{}
@@ -141,19 +182,21 @@ func (h *ownershipHandler) finishTransfer(ctx context.Context, obj *unstructured
 		!id.Verified() || stamp.Scope != id || stamp.ServerUID != string(obj.GetUID()) || h.reg == nil {
 		return db.ErrAccessConflict
 	}
-	live, err := h.reg.GetServer(ctx, id.Cluster, id.Namespace, obj.GetName())
-	if err != nil || !liveShareOwner(live, id.Namespace, obj.GetName(), stamp.After) || live.GetUID() != obj.GetUID() || live.GetAnnotations()[transferReceiptAnnotation] != raw {
-		return db.ErrAccessConflict
-	}
-	current, err := h.reg.ResolveWorkloadScope(ctx, id.Cluster, id.Namespace)
-	if err != nil || current != id {
-		return db.ErrAccessConflict
-	}
+	pin := h.reg.PinWorkloadClient(id.Cluster)
 	tx, err := h.db.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("begin ownership receipt: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	rt := access.Runtime{Registry: h.reg, Store: h.db}
+	server, err := rt.RefreshIn(ctx, tx, pin, access.Target{
+		Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace,
+		NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: stamp.ServerUID,
+	})
+	live := server.Object
+	if err != nil || !liveShareOwner(live, id.Namespace, obj.GetName(), stamp.After) || live.GetAnnotations()[transferReceiptAnnotation] != raw {
+		return db.ErrAccessConflict
+	}
 	var receipt, data string
 	err = tx.QueryRowContext(ctx, "SELECT receipt,audit_event FROM access_owner_transfer_journal WHERE operation_id=?", stamp.OperationID).Scan(&receipt, &data)
 	if errors.Is(err, sql.ErrNoRows) {

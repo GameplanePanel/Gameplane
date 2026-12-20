@@ -7,6 +7,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -14,29 +15,39 @@ import (
 
 // A placement may submit only the templates and security fields selected in
 // its exact workload. Recheck after polling the catalog before exposing data.
-func allowedPlacement(ctx context.Context, u *auth.User, c fleetCluster, ns string, templates []unstructured.Unstructured) (fleetPlacement, error) {
-	out := fleetPlacement{Cluster: c.id, Namespace: ns, SecurityFields: []string{}}
+func allowedPlacement(ctx context.Context, read *collectionRead, ns string, templates []unstructured.Unstructured) (fleetPlacement, error) {
 	rt := access.RuntimeFrom(ctx)
-	if rt != nil {
-		live, err := currentWorkloadRead(ctx, rt, c.k, c.id, ns, workloadReadCheck{placement: true, verify: func(id scope.WorkloadIdentity, _ db.Reader) error {
-			if c.registration != "" && c.registration != id.RegistrationUID {
-				return errScopeChanged
-			}
-			return nil
-		}})
-		if err != nil {
-			return fleetPlacement{}, err
-		}
-		if !live.Can("templates:read", true, c.id, "") && !live.Can("templates:use", true, c.id, ns) {
-			return fleetPlacement{}, nil
-		}
-		u = live
+	caller := auth.UserFromContext(ctx)
+	if read == nil || !accessRuntimeReady(rt) || rt != read.rt || caller == nil || !read.pin.Current(rt.Registry, read.id.Cluster) {
+		return fleetPlacement{}, errScopeChanged
 	}
-	out.TemplatesLimited = !u.Can("templates:read", true, c.id, "")
+	cl := read.id.Cluster
+	var ids, fields map[string]bool
+	// Read deployment rights and their selected UIDs in one SQL snapshot.
+	// A namespace or client replacement must invalidate the entire result.
+	u, err := currentWorkloadRead(ctx, rt, read.k, cl, ns, workloadReadCheck{placement: true, verify: func(id scope.WorkloadIdentity, q db.Reader) error {
+		if read.id.RegistrationUID != id.RegistrationUID {
+			return errScopeChanged
+		}
+		var err error
+		if caller.Can("templates:use", true, cl, ns) {
+			ids, err = auth.SelectedFleetTargets(ctx, q, caller.ID, id, "templates:use")
+			if err != nil {
+				return err
+			}
+		}
+		if caller.Can("servers:security", true, cl, ns) {
+			fields, err = auth.SelectedFleetTargets(ctx, q, caller.ID, id, "servers:security")
+		}
+		return err
+	}})
+	if err != nil || !read.pin.Current(rt.Registry, cl) {
+		return fleetPlacement{}, errScopeChanged
+	}
+	out := fleetPlacement{Cluster: cl, Namespace: ns, SecurityFields: []string{}, TemplatesLimited: !u.Can("templates:read", true, cl, "")}
 	if out.TemplatesLimited {
-		ids, err := selectedUIDs(ctx, rt, u, c.id, ns, "templates:use")
-		if err != nil {
-			return out, err
+		if !u.Can("templates:use", true, cl, ns) {
+			return fleetPlacement{}, nil
 		}
 		for _, obj := range templates {
 			if obj.GetUID() != "" && ids[string(obj.GetUID())] {
@@ -46,9 +57,15 @@ func allowedPlacement(ctx context.Context, u *auth.User, c fleetCluster, ns stri
 	} else {
 		out.Templates = templates
 	}
-	fields, err := selectedUIDs(ctx, rt, u, c.id, ns, "servers:security")
-	if err != nil {
-		return out, err
+	if !u.Can("servers:security", true, cl, ns) {
+		return out, nil
+	}
+	if u.IsPrimaryAdmin() {
+		def, _ := rbac.LookupFleetPermission("servers:security")
+		fields = make(map[string]bool, len(def.Selection.Fields))
+		for _, field := range def.Selection.Fields {
+			fields[field] = true
+		}
 	}
 	for _, field := range sa.StaticFields("settings.security.edit") {
 		if fields[field] {

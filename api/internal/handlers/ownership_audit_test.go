@@ -127,6 +127,15 @@ func TestOwnerPatchesRecheckBeforeDispatch(t *testing.T) {
 		BEGIN DELETE FROM sessions; END`)
 	call("transfer", body, nil, http.StatusNotFound)
 	exec("DROP TRIGGER revoke_before_patch")
+	exec(`CREATE TRIGGER suspend_recipient AFTER INSERT ON access_owner_transfer_journal
+		BEGIN UPDATE users SET suspended=1 WHERE username='recipient'; END`)
+	call("transfer", body, nil, http.StatusNotFound)
+	exec("DROP TRIGGER suspend_recipient")
+	exec("UPDATE users SET suspended=0 WHERE id=?", recipient)
+	exec(`CREATE TRIGGER policy_changed AFTER INSERT ON access_owner_transfer_journal
+		BEGIN UPDATE access_reset_state SET revision=revision+1 WHERE id=1; END`)
+	call("transfer", body, nil, http.StatusNotFound)
+	exec("DROP TRIGGER policy_changed")
 	var pending, successes int
 	if err := store.DB.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM access_owner_transfer_journal),
 		(SELECT COUNT(*) FROM audit_events WHERE path LIKE '/servers/arena:%' AND status BETWEEN 200 AND 299)`).Scan(&pending, &successes); err != nil || pending != 0 || successes != 0 {
@@ -172,6 +181,7 @@ func TestOwnerTransferAuditMatchesKubernetesReceipt(t *testing.T) {
 	rt := &access.Runtime{Store: store, Registry: reg}
 	k, _ := reg.Get("remote")
 	obj := fleetObject("GameServer", ns, "arena", "server-uid")
+	testObjectIdentity(obj)
 	obj.SetAnnotations(map[string]string{ownerIDAnnotation: strconv.FormatInt(old, 10)})
 	servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
 	if _, err := servers.Create(t.Context(), obj, metav1.CreateOptions{}); err != nil {

@@ -2,14 +2,12 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,18 +22,8 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
-
-// The middleware sees the authorized snapshot; handlers see the live object.
-// This models deletion/recreation between the authorization and handler reads.
-type identitySnapshotFetcher struct{ server *unstructured.Unstructured }
-
-func (f identitySnapshotFetcher) IDs() []string { return []string{scope.DefaultCluster} }
-func (f identitySnapshotFetcher) GetServer(context.Context, string, string, string) (*unstructured.Unstructured, error) {
-	return f.server.DeepCopy(), nil
-}
 
 func identityServer(uid types.UID) *unstructured.Unstructured {
 	gs := newServerObj(scope.DefaultNamespace, "alpha")
@@ -45,30 +33,17 @@ func identityServer(uid types.UID) *unstructured.Unstructured {
 	return gs
 }
 
-func identityRouter(k *kube.Client, authorized *unstructured.Unstructured) http.Handler {
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(identitySnapshotFetcher{authorized}))
-	MountResources(r, reg, nil)
-	MountLifecycle(r, reg)
-	MountTunnelCredentials(r, reg)
-	return r
-}
-
-func identityCloneRouter(t *testing.T, k *kube.Client, authorized *unstructured.Unstructured) http.Handler {
+func identityRouter(t *testing.T, k *kube.Client, authorized *unstructured.Unstructured) http.Handler {
 	t.Helper()
 	dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
 	if err := dyn.Tracker().Create(kube.GVRs["templates"], templateObj("minecraft", nil), ""); err != nil {
 		t.Fatal(err)
 	}
 	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
-	seedRole(t, rt.Store, "owner-cloner", "servers:read", "servers:create", "templates:read")
-	if _, err := rt.Store.DB.ExecContext(t.Context(), "INSERT INTO users(id,username,role) VALUES(42,'owner','owner-cloner')"); err != nil {
-		t.Fatal(err)
-	}
-	actor := &auth.User{ID: 42, Username: "owner"}
-	bindAccountActor(t, rt.Store, actor, "owner-cloner")
+	owner := inventoryUser(scope.DefaultCluster, "*", "servers:read")
+	owner.Perms[scope.DefaultCluster]["*"]["servers:create"] = struct{}{}
+	owner.Perms[scope.DefaultCluster]["*"]["templates:read"] = struct{}{}
+	// Simulate replacement between the original policy check and dispatch.
 	first := true
 	dyn.PrependReactor("get", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) {
 		if first {
@@ -77,7 +52,7 @@ func identityCloneRouter(t *testing.T, k *kube.Client, authorized *unstructured.
 		}
 		return false, nil, nil
 	})
-	return authenticatedWorkloadRoutes(rt, actor)
+	return fleetTestRoutes(t, rt, owner, testAdminUser())
 }
 
 func TestServerIdentity_ReplacedServerRejected(t *testing.T) {
@@ -100,10 +75,7 @@ func TestServerIdentity_ReplacedServerRejected(t *testing.T) {
 		t.Run(tc.method+tc.suffix, func(t *testing.T) {
 			authorized, live := identityServer("authorized"), identityServer("replacement")
 			k := fakeKubeClient(live)
-			router := identityRouter(k, authorized)
-			if tc.suffix == ":clone" {
-				router = identityCloneRouter(t, k, authorized)
-			}
+			router := identityRouter(t, k, authorized)
 			rr := doWithUser(t, router, tc.method, "/servers/alpha"+tc.suffix, tc.body, &auth.User{ID: 42})
 			if rr.Code != http.StatusNotFound {
 				t.Fatalf("got %d %s, want 404 for a replacement", rr.Code, rr.Body)
@@ -114,7 +86,7 @@ func TestServerIdentity_ReplacedServerRejected(t *testing.T) {
 				}
 			}
 			for _, a := range k.Typed.(*kubefake.Clientset).Actions() {
-				if tc.suffix != ":clone" || a.GetResource().Resource != "namespaces" {
+				if a.GetResource().Resource != "namespaces" {
 					t.Fatalf("replacement request accessed a protected object: %v", a)
 				}
 			}
@@ -129,11 +101,11 @@ func TestServerIdentity_CurrentReadSucceeds(t *testing.T) {
 		uid  types.UID
 	}{
 		{"owner", &auth.User{ID: 42}, "authorized"},
-		{"namespace-admin", testAdminUser(), "replacement"},
+		{"primary-admin", testAdminUser(), "current"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			k := fakeKubeClient(identityServer(tc.uid))
-			rr := doWithUser(t, identityRouter(k, identityServer("authorized")), "GET", "/servers/alpha", nil, tc.user)
+			rr := doWithUser(t, identityRouter(t, k, identityServer(tc.uid)), "GET", "/servers/alpha", nil, tc.user)
 			if rr.Code != http.StatusOK {
 				t.Fatalf("got %d %s", rr.Code, rr.Body)
 			}
@@ -198,7 +170,7 @@ func TestServerIdentity_CurrentLifecycleSucceeds(t *testing.T) {
 		t.Run(suffix, func(t *testing.T) {
 			gs := identityServer("authorized")
 			k := fakeKubeClient(gs)
-			rr := doWithUser(t, identityRouter(k, gs), "POST", "/servers/alpha"+suffix, nil, &auth.User{ID: 42})
+			rr := doWithUser(t, identityRouter(t, k, gs), "POST", "/servers/alpha"+suffix, nil, &auth.User{ID: 42})
 			if rr.Code != http.StatusAccepted {
 				t.Fatalf("got %d %s", rr.Code, rr.Body)
 			}
@@ -237,10 +209,7 @@ func TestServerIdentity_CurrentCloneAndDeleteSucceed(t *testing.T) {
 		t.Run(tc.method+tc.suffix, func(t *testing.T) {
 			gs := identityServer("authorized")
 			k := fakeKubeClient(gs)
-			router := identityRouter(k, gs)
-			if tc.suffix == ":clone" {
-				router = identityCloneRouter(t, k, gs)
-			}
+			router := identityRouter(t, k, gs)
 			rr := doWithUser(t, router, tc.method, "/servers/alpha"+tc.suffix, tc.body, &auth.User{ID: 42})
 			if rr.Code != tc.status {
 				t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -276,7 +245,7 @@ func TestServerIdentity_OwnerRetryAllowsSameUID(t *testing.T) {
 		assertIdentityPatch(t, a, "authorized", "11")
 		return false, nil, nil
 	})
-	rr := doWithUser(t, identityRouter(k, gs), "POST", "/servers/alpha:wipe-data", wipeDataReq{Confirm: "alpha"}, &auth.User{ID: 42})
+	rr := doWithUser(t, identityRouter(t, k, gs), "POST", "/servers/alpha:wipe-data", wipeDataReq{Confirm: "alpha"}, &auth.User{ID: 42})
 	if rr.Code != http.StatusAccepted || patches != 2 {
 		t.Fatalf("got %d %s, patches %d", rr.Code, rr.Body, patches)
 	}
@@ -313,7 +282,7 @@ func TestServerIdentity_LifecycleGrantChangeDoesNotRetry(t *testing.T) {
 				}
 				return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "alpha", errors.New("changed after read"))
 			})
-			rr := doWithUser(t, identityRouter(k, gs), "POST", "/servers/alpha"+suffix, nil, &auth.User{ID: 42})
+			rr := doWithUser(t, identityRouter(t, k, gs), "POST", "/servers/alpha"+suffix, nil, &auth.User{ID: 42})
 			if rr.Code != http.StatusConflict || calls != 1 {
 				t.Fatalf("got %d, patch calls %d", rr.Code, calls)
 			}
@@ -341,7 +310,7 @@ func TestServerIdentity_TunnelRotationPinsBothObjects(t *testing.T) {
 		assertIdentityPatch(t, a, "authorized", "10")
 		return false, nil, nil
 	})
-	rr := doWithUser(t, identityRouter(k, gs), "PUT", "/servers/alpha:tunnel-credentials", putReq{Provider: "frp", Values: map[string]string{"token": "rotated"}}, &auth.User{ID: 42})
+	rr := doWithUser(t, identityRouter(t, k, gs), "PUT", "/servers/alpha:tunnel-credentials", putReq{Provider: "frp", Values: map[string]string{"token": "rotated"}}, &auth.User{ID: 42})
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}
@@ -359,7 +328,7 @@ func TestServerIdentity_TunnelSecretConflictStopsMutation(t *testing.T) {
 		assertIdentityPatch(t, a, "credential", "20")
 		return true, nil, apierrors.NewConflict(corev1.Resource("secrets"), "alpha-tunnel-auth", errors.New("replaced after ownership check"))
 	})
-	rr := doWithUser(t, identityRouter(k, gs), "PUT", "/servers/alpha:tunnel-credentials", putReq{Provider: "frp", Values: map[string]string{"token": "rotated"}}, &auth.User{ID: 42})
+	rr := doWithUser(t, identityRouter(t, k, gs), "PUT", "/servers/alpha:tunnel-credentials", putReq{Provider: "frp", Values: map[string]string{"token": "rotated"}}, &auth.User{ID: 42})
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}
@@ -384,7 +353,7 @@ func TestServerIdentity_TunnelDeletePinsSecret(t *testing.T) {
 		}
 		return true, nil, apierrors.NewConflict(corev1.Resource("secrets"), "alpha-tunnel-auth", errors.New("replaced after ownership check"))
 	})
-	rr := doWithUser(t, identityRouter(k, gs), "DELETE", "/servers/alpha:tunnel-credentials", nil, &auth.User{ID: 42})
+	rr := doWithUser(t, identityRouter(t, k, gs), "DELETE", "/servers/alpha:tunnel-credentials", nil, &auth.User{ID: 42})
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}
@@ -403,7 +372,7 @@ func TestServerIdentity_DeleteConflictPreservesServer(t *testing.T) {
 		}
 		return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "alpha", errors.New("changed after read"))
 	})
-	rr := doWithUser(t, identityRouter(k, gs), "DELETE", "/servers/alpha", nil, &auth.User{ID: 42})
+	rr := doWithUser(t, identityRouter(t, k, gs), "DELETE", "/servers/alpha", nil, &auth.User{ID: 42})
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}
@@ -417,8 +386,8 @@ func TestServerIdentity_DeleteRechecksOwnerOnSameUID(t *testing.T) {
 	live := authorized.DeepCopy()
 	live.SetAnnotations(map[string]string{ownerIDAnnotation: "99"})
 	k := fakeKubeClient(live)
-	rr := doWithUser(t, identityRouter(k, authorized), "DELETE", "/servers/alpha", nil, &auth.User{ID: 42})
-	if rr.Code != http.StatusForbidden {
+	rr := doWithUser(t, identityRouter(t, k, authorized), "DELETE", "/servers/alpha", nil, &auth.User{ID: 42})
+	if rr.Code != http.StatusNotFound {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}
 	if _, err := k.GetServer(t.Context(), scope.DefaultNamespace, "alpha"); err != nil {
@@ -443,7 +412,7 @@ func TestServerIdentity_OwnerRetryNeverRebindsReplacement(t *testing.T) {
 				}
 				return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "alpha", errors.New("deleted and recreated after read"))
 			})
-			rr := doWithUser(t, identityRouter(k, gs), "POST", "/servers/alpha:wipe-data", wipeDataReq{Confirm: "alpha"}, user)
+			rr := doWithUser(t, identityRouter(t, k, gs), "POST", "/servers/alpha:wipe-data", wipeDataReq{Confirm: "alpha"}, user)
 			if rr.Code != http.StatusNotFound || patches != 1 {
 				t.Fatalf("got %d %s, patches %d", rr.Code, rr.Body, patches)
 			}
@@ -462,7 +431,7 @@ func TestServerIdentity_TunnelServerConflictKeepsSecret(t *testing.T) {
 		assertIdentityPatch(t, a, "authorized", "10")
 		return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "alpha", errors.New("changed after read"))
 	})
-	rr := doWithUser(t, identityRouter(k, gs), "DELETE", "/servers/alpha:tunnel-credentials", nil, &auth.User{ID: 42})
+	rr := doWithUser(t, identityRouter(t, k, gs), "DELETE", "/servers/alpha:tunnel-credentials", nil, &auth.User{ID: 42})
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}
@@ -485,7 +454,7 @@ func TestServerIdentity_TunnelDeleteIgnoresSecretCreatedAfterCheck(t *testing.T)
 		}
 		return false, nil, nil
 	})
-	rr := doWithUser(t, identityRouter(k, gs), "DELETE", "/servers/alpha:tunnel-credentials", nil, &auth.User{ID: 42})
+	rr := doWithUser(t, identityRouter(t, k, gs), "DELETE", "/servers/alpha:tunnel-credentials", nil, &auth.User{ID: 42})
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -71,7 +70,7 @@ type wipeDataReq struct {
 // back as confirmation.
 func wipeDataHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveAccessCluster(w, req, reg)
 		if !ok {
 			return
 		}
@@ -96,14 +95,11 @@ func wipeDataHandler(reg *kube.Registry) http.HandlerFunc {
 		token := strconv.FormatInt(time.Now().UTC().UnixNano(), 10)
 		// Conditional on the server the ownership check read, so a caller
 		// who loses ownership before the patch lands is refused.
-		if !patchServerAsOwner(w, req, reg, k, ns, name, obj, func(*unstructured.Unstructured) (map[string]any, error) {
-			return map[string]any{
-				"metadata": map[string]any{
-					"annotations": map[string]any{wipeRequestedAnnotation: token},
-				},
-				"spec": map[string]any{"suspend": true},
-			}, nil
-		}, nil) {
+		change := map[string]any{
+			"metadata": map[string]any{"annotations": map[string]any{wipeRequestedAnnotation: token}},
+			"spec":     map[string]any{"suspend": true},
+		}
+		if !patchServerAsOwner(w, req, reg, k, obj, change, nil) {
 			return
 		}
 		w.WriteHeader(http.StatusAccepted)

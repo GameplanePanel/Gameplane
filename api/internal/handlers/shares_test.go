@@ -1300,15 +1300,11 @@ func TestShareLinkRejectedWhenServerRecreated(t *testing.T) {
 // TestServerDeleteRevokesShareLinks verifies that DELETE /servers/{name}
 // revokes that server's share links, and only that server's.
 func TestServerDeleteRevokesShareLinks(t *testing.T) {
-	store := newTestStore(t)
-	ownerID := insertShareTestUser(t, store, "owner-delete-revoke")
-	reg := kube.NewRegistry("local")
-	reg.Set("local", fakeKubeClient(
-		newShareTestServer("srv-del", ownerID),
-		newShareTestServer("srv-keep", ownerID),
-	))
-	r := chi.NewRouter()
-	MountResources(r, reg, store)
+	ownerID := ownerOnlyTestOwnerID
+	server := newShareTestServer("srv-del", ownerID)
+	testObjectIdentity(server)
+	k := shareTestClient(server, newShareTestServer("srv-keep", ownerID))
+	r, store := ownerOperationRoutes(t, clusterTestRegistry(k))
 
 	delToken, _, err := store.CreateShareLink(t.Context(), "local", "gameplane-games", "srv-del", ownerID, false, nil)
 	if err != nil {
@@ -1319,7 +1315,7 @@ func TestServerDeleteRevokesShareLinks(t *testing.T) {
 		t.Fatalf("CreateShareLink srv-keep: %v", err)
 	}
 
-	if status, body := shareReq(t, r, "DELETE", "/servers/srv-del", nil, nil, "203.0.113.64:1"); status != http.StatusNoContent {
+	if status, body := shareReq(t, r, "DELETE", "/servers/srv-del", nil, serverOwnerUser(), "203.0.113.64:1"); status != http.StatusNoContent {
 		t.Fatalf("delete status = %d, want 204; body=%s", status, body)
 	}
 

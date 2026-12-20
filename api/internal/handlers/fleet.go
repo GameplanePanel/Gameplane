@@ -22,7 +22,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -240,22 +239,15 @@ func (h fleetHandler) verifiedCached(ctx context.Context, byID map[string]fleetC
 // to load. Never expose this unfiltered list or raw discovery errors to callers.
 func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetCluster, []fleetIssue) {
 	byID := map[string]fleetCluster{}
-	bound := serverpolicy.RuntimeFrom(ctx) != nil
-	for _, id := range h.reg.IDs() {
-		if bound && id != h.reg.DefaultID() {
-			continue
-		}
-		k, _ := h.reg.Get(id)
+	if k := h.reg.Default(); k != nil {
+		id := h.reg.DefaultID()
 		byID[id] = fleetCluster{id: id, name: id, k: k}
-	}
-	if _, ok := byID[h.reg.DefaultID()]; !ok && h.reg.Default() != nil {
-		byID[h.reg.DefaultID()] = fleetCluster{id: h.reg.DefaultID(), name: h.reg.DefaultID()}
 	}
 	issues := make([]fleetIssue, 0)
 	home := h.reg.Management()
 	applyRegistration := func(obj *unstructured.Unstructured) {
 		id := obj.GetName()
-		if id == h.reg.DefaultID() || bound && obj.GetUID() == "" {
+		if id == h.reg.DefaultID() || obj.GetUID() == "" {
 			return
 		}
 		if obj.GetDeletionTimestamp() != nil {
@@ -281,7 +273,7 @@ func (h fleetHandler) candidates(ctx context.Context, filter string) ([]fleetClu
 			err = errors.New("registration backend changed")
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
-			if bound && filter == "" && home == h.reg.Management() {
+			if filter == "" && home == h.reg.Management() {
 				h.verifiedCached(ctx, byID)
 			} else {
 				delete(byID, filter)
@@ -313,17 +305,6 @@ func fleetReadPermission(kind string) string {
 	return kind + ":read"
 }
 
-func serverFleetAccess(u *auth.User, cl, ns string, obj *unstructured.Unstructured) fleetServerAccess {
-	owner := isServerOwner(obj, u.ID)
-	write := u.Can("servers:write", true, cl, ns)
-	return fleetServerAccess{
-		CanWrite: write, CanControl: write || owner,
-		CanConsole: u.Can("servers:console", true, cl, ns) || owner,
-		CanDelete:  u.Can("*", true, cl, ns) || owner,
-		IsOwner:    owner,
-	}
-}
-
 type fleetScope struct {
 	cluster   fleetCluster
 	namespace string
@@ -346,7 +327,6 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(req.Context(), fleetTimeout)
 		defer cancel()
-		rt := serverpolicy.RuntimeFrom(ctx)
 		clusters, discoveryIssues := h.candidates(ctx, f.cluster)
 		out := fleetResult[fleetResource]{Items: make([]fleetResource, 0), Issues: discoveryIssues, Partial: len(discoveryIssues) > 0}
 		namespaces := append([]string(nil), scope.AllowedNamespaces...)
@@ -358,17 +338,10 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 				if f.namespace != "" && ns != f.namespace {
 					continue
 				}
-				granted := u.Can(fleetReadPermission(kind), true, c.id, ns)
-				if rt != nil {
-					granted = fleetCollectionVisible(u, kind, c.id, ns)
-				} else if granted {
-					out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id, Namespace: ns})
-				}
-				// Ownership is a per-server read fallback, never a backup,
-				// schedule or restore grant. Scan only configured namespaces.
-				if kind == "servers" || granted || rt != nil && serverpolicy.RecoveryKind(kind) != "" {
-					scopes = append(scopes, fleetScope{cluster: c, namespace: ns, granted: granted})
-				}
+				// Individual grants can make one server or recovery visible
+				// without granting collection-wide discovery.
+				granted := fleetCollectionVisible(u, kind, c.id, ns)
+				scopes = append(scopes, fleetScope{cluster: c, namespace: ns, granted: granted})
 			}
 		}
 		// Spend bounded work on explicit grants before ownership-only scans.
@@ -384,9 +357,7 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 		fleetParallel(len(scopes), func(i int) {
 			results[i] = h.readScope(ctx, u, kind, scopes[i], &scanBudget)
 		})
-		if rt != nil {
-			fleetParallel(len(scopes), func(i int) { results[i].refresh(ctx, kind) })
-		}
+		fleetParallel(len(scopes), func(i int) { results[i].refresh(ctx, kind) })
 		for i, result := range results {
 			if result.verified {
 				out.Scopes = append(out.Scopes, fleetScopeView{Cluster: scopes[i].cluster.id, Namespace: scopes[i].namespace})
@@ -422,10 +393,12 @@ func (h fleetHandler) resources(kind string) http.HandlerFunc {
 	}
 }
 
+func (h fleetHandler) runtime(ctx context.Context) *serverpolicy.Runtime {
+	return mountedAccessRuntime(ctx, h.reg, h.store)
+}
+
 func (h fleetHandler) start(w http.ResponseWriter, req *http.Request) (*auth.User, fleetFilter, bool) {
-	u := auth.UserFromContext(req.Context())
-	if u == nil {
-		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+	if !collectionAuthorized(w, req, h.reg, h.store) {
 		return nil, fleetFilter{}, false
 	}
 	f, err := parseFleetFilter(req)
@@ -433,11 +406,7 @@ func (h fleetHandler) start(w http.ResponseWriter, req *http.Request) (*auth.Use
 		httperr.WriteCode(w, req, http.StatusBadRequest, err)
 		return nil, f, false
 	}
-	if h.reg == nil {
-		httperr.WriteCode(w, req, http.StatusServiceUnavailable, errors.New("cluster registry unavailable"))
-		return nil, f, false
-	}
-	return u, f, true
+	return auth.UserFromContext(req.Context()), f, true
 }
 
 func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, s fleetScope, budget *atomic.Int64) fleetScopeResult {
@@ -450,19 +419,18 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 		}
 		return out
 	}
-	if s.cluster.k == nil || s.cluster.k.Dynamic == nil {
+	rt := h.runtime(ctx)
+	if rt == nil || u != auth.UserFromContext(ctx) || !workloadClientReady(s.cluster.k) ||
+		kind != "servers" && serverpolicy.RecoveryKind(kind) == "" {
 		return fail("unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 	defer cancel()
-	if rt := serverpolicy.RuntimeFrom(ctx); rt != nil {
-		out.read = beginCollection(ctx, rt, s.cluster.k, s.cluster.id, s.namespace)
-		if !s.cluster.matches(out.read) {
-			out.read = nil
-			return fail("unavailable")
-		}
+	out.read = beginCollection(ctx, rt, s.cluster.k, s.cluster.id, s.namespace)
+	if !s.cluster.matches(out.read) {
+		out.read = nil
+		return fail("unavailable")
 	}
-	cfgRules := newConfigRuleCache(s.cluster.k)
 	continuation := ""
 	tokens := map[string]bool{}
 	seen := map[string]bool{}
@@ -483,7 +451,7 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 		}
 		count := min(len(list.Items), fleetPageSize, fleetMaxItems-scanned)
 		var views map[int]serverpolicy.Binding
-		if kind == "servers" && out.read != nil {
+		if kind == "servers" {
 			complete := continuation == "" && count == len(list.Items) && !incompleteInventory(list, count, fleetPageSize)
 			views = out.read.rt.InventoryViews(ctx, out.read.pin, out.read.id, list.Items[:count], complete)
 		}
@@ -503,25 +471,16 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 			seen[obj.GetName()] = true
 			var access *fleetServerAccess
 			if kind == "servers" {
-				permissions := serverFleetAccess(u, s.cluster.id, s.namespace, &obj)
-				if out.read != nil {
-					b, visible := views[i]
-					if !visible || !out.read.record(&obj, b.Snapshot) {
-						continue
-					}
-					permissions = effectiveFleetAccess(ctx, b)
-					actions := recoveryCreateActions(ctx, b)
-					permissions.Recovery = &actions
-					obj = *projectCurrentServer(ctx, b)
-				} else if !s.granted && !permissions.IsOwner {
+				b, visible := views[i]
+				if !visible || !out.read.record(&obj, b.Snapshot) {
 					continue
-				} else {
-					gateStaleAgent(&obj)
-					cfgRules.redact(ctx, &obj)
 				}
+				permissions := effectiveFleetAccess(ctx, b)
+				actions := recoveryCreateActions(ctx, b)
+				permissions.Recovery = &actions
+				obj = *projectCurrentServer(ctx, b)
 				access = &permissions
-			}
-			if rt := serverpolicy.RuntimeFrom(ctx); rt != nil && serverpolicy.RecoveryKind(kind) != "" {
+			} else {
 				projected, ok := projectListedRecovery(ctx, rt, s.cluster.k, u.ID, s.cluster.id, s.namespace, kind, &obj, "/fleet/"+kind, out.read)
 				if !ok {
 					continue
@@ -530,7 +489,7 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 			}
 			out.items = append(out.items, fleetResource{Target: fleetTarget{
 				Cluster: s.cluster.id, Namespace: s.namespace, Name: obj.GetName(), UID: string(obj.GetUID()),
-			}, Resource: obj, Permissions: fleetPermissions(u, s.cluster.id, s.namespace), Access: access})
+			}, Resource: obj, Access: access})
 		}
 		if len(list.Items) > fleetPageSize || unfinishedPage(list) {
 			return fail("limit")
@@ -625,11 +584,6 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	out := fleetResult[any]{Items: []any{}, Issues: issues, Partial: len(issues) > 0}
-	if rt == nil {
-		for _, c := range allowed {
-			out.Scopes = append(out.Scopes, fleetScopeView{Cluster: c.id})
-		}
-	}
 	if len(allowed) > min(f.limit, fleetMaxScopes) {
 		allowed = allowed[:min(f.limit, fleetMaxScopes)]
 		out.Partial = true
@@ -644,12 +598,10 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 	results := make([]result, len(allowed))
 	fleetParallel(len(allowed), func(i int) {
 		c := allowed[i]
-		if rt != nil {
-			results[i].read = beginCollection(ctx, rt, c.k, c.id, "*")
-			if !c.matches(results[i].read) {
-				results[i].read = nil
-				return
-			}
+		results[i].read = beginCollection(ctx, rt, c.k, c.id, "*")
+		if !c.matches(results[i].read) {
+			results[i].read = nil
+			return
 		}
 		policy := u.InventoryOn(c.id)
 		if policy.Full {
@@ -674,20 +626,16 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 		}
 		results[i].item = map[string]any{"cluster": c.id, "name": c.name, "view": projected.View, "stats": projected.Stats}
 	})
-	if rt != nil {
-		fleetParallel(len(results), func(i int) {
-			cl := allowed[i].id
-			live, ok := results[i].read.current(ctx)
-			results[i].verified = ok && live.InventoryOn(cl) == u.InventoryOn(cl)
-		})
-	}
+	fleetParallel(len(results), func(i int) {
+		cl := allowed[i].id
+		live, ok := results[i].read.current(ctx)
+		results[i].verified = ok && live.InventoryOn(cl) == u.InventoryOn(cl)
+	})
 	for i, r := range results {
-		if rt != nil {
-			if !r.verified {
-				continue
-			}
-			out.Scopes = append(out.Scopes, fleetScopeView{Cluster: allowed[i].id})
+		if !r.verified {
+			continue
 		}
+		out.Scopes = append(out.Scopes, fleetScopeView{Cluster: allowed[i].id})
 		if r.item != nil {
 			out.Items = append(out.Items, r.item)
 		}
@@ -759,12 +707,11 @@ func (h fleetHandler) readInventory(ctx context.Context, c fleetCluster) (*fleet
 }
 
 func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
-	u := auth.UserFromContext(req.Context())
-	if u == nil {
-		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+	if !collectionAuthorized(w, req, h.reg, h.store) {
 		return
 	}
-	k, ok := resolveCluster(w, req, h.reg)
+	rt := h.runtime(req.Context())
+	k, ok := resolveAccessCluster(w, req, h.reg)
 	if !ok {
 		return
 	}
@@ -774,45 +721,33 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 	}
 	cl := scope.RequestedCluster(req)
 	name := chi.URLParam(req, "name")
-	if b, bound := serverpolicy.ServerFrom(req.Context()); bound {
-		access := struct {
-			fleetServerAccess
-			Target           fleetTarget     `json:"target"`
-			Permissions      []string        `json:"permissions"`
-			AvailableActions []string        `json:"availableActions"`
-			FullSettings     bool            `json:"fullSettings"`
-			Capture          captureControls `json:"capture"`
-		}{effectiveFleetAccess(req.Context(), b), fleetTarget{cl, ns, name, b.Server.Target.UID}, fleetPermissions(u, cl, ns),
-			detailActions(req.Context(), b), b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"), workloadCaptureControls(req.Context(), k, u, b)}
-		if rt := serverpolicy.RuntimeFrom(req.Context()); rt != nil {
-			live, err := currentWorkloadActor(req.Context(), rt, k, cl, ns)
-			if err != nil || !settingsAuthorityCurrent(req.Context(), k, b) {
-				http.NotFound(w, req)
-				return
-			}
-			access.Permissions = fleetPermissions(live, cl, ns)
-		}
-		if _, mcp := auth.MCPTokenFromContext(req.Context()); mcp {
-			access.FullSettings, access.CanWrite, access.CanDelete = false, false, false
-		}
-		writeJSON(w, access)
+	b, bound := boundWorkload(req, h.reg, k, ns, name)
+	if !bound || b.Revalidate == nil {
+		http.NotFound(w, req)
 		return
 	}
-	obj, err := k.GetServer(req.Context(), ns, name)
+	live, err := currentWorkloadActor(req.Context(), rt, k, cl, ns)
 	if err != nil {
-		httperr.Write(w, req, err)
+		http.NotFound(w, req)
 		return
 	}
-	access := serverFleetAccess(u, cl, ns, obj)
-	if !u.Can("servers:read", true, cl, ns) && !access.IsOwner {
-		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-		return
-	}
-	writeJSON(w, struct {
+	access := struct {
 		fleetServerAccess
-		Target      fleetTarget `json:"target"`
-		Permissions []string    `json:"permissions"`
-	}{access, fleetTarget{Cluster: cl, Namespace: ns, Name: obj.GetName(), UID: string(obj.GetUID())}, fleetPermissions(u, cl, ns)})
+		Target           fleetTarget     `json:"target"`
+		Permissions      []string        `json:"permissions"`
+		AvailableActions []string        `json:"availableActions"`
+		FullSettings     bool            `json:"fullSettings"`
+		Capture          captureControls `json:"capture"`
+	}{effectiveFleetAccess(req.Context(), b), fleetTarget{cl, ns, name, b.Server.Target.UID}, fleetPermissions(live, cl, ns),
+		detailActions(req.Context(), b), b.Snapshot.FullBaselineRead() && b.Snapshot.HasFleet("servers:write"), workloadCaptureControls(req.Context(), k, live, b)}
+	if !settingsAuthorityCurrent(req.Context(), k, b) {
+		http.NotFound(w, req)
+		return
+	}
+	if _, mcp := auth.MCPTokenFromContext(req.Context()); mcp {
+		access.FullSettings, access.CanWrite, access.CanDelete = false, false, false
+	}
+	writeJSON(w, access)
 }
 
 func fleetPermissions(u *auth.User, cl, ns string) []string {
@@ -861,19 +796,29 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 		out.Issues = append(out.Issues, *fleetSafeIssue("", "", "limit"))
 	}
 	type templatesResult struct {
+		read      *collectionRead
 		templates []unstructured.Unstructured
 		code      string
 	}
 	results := make([]templatesResult, len(allowed))
 	var budget atomic.Int64
 	budget.Store(fleetMaxScan)
-	fleetParallel(len(allowed), func(i int) { results[i].templates, results[i].code = h.readTemplates(ctx, allowed[i].cluster, &budget) })
+	fleetParallel(len(allowed), func(i int) {
+		c := allowed[i].cluster
+		read := beginCollection(ctx, h.runtime(ctx), c.k, c.id, "*")
+		if !c.matches(read) {
+			return
+		}
+		results[i].read = read
+		results[i].templates, results[i].code = h.readTemplates(ctx, read, &budget)
+	})
 	remaining := fleetMaxItems
 	for i, placement := range allowed {
 		result := results[i]
 		for _, ns := range placement.namespaces {
-			item, err := allowedPlacement(ctx, u, placement.cluster, ns, result.templates)
-			if item.Cluster == "" {
+			item, err := allowedPlacement(ctx, result.read, ns, result.templates)
+			if err != nil || item.Cluster == "" {
+				// An unverified scope cannot be named in an issue, either.
 				continue
 			}
 			out.Scopes = append(out.Scopes, fleetScopeView{Cluster: item.Cluster, Namespace: ns})
@@ -881,11 +826,6 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 				out.Partial = true
 				out.Issues = append(out.Issues, *fleetSafeIssue(item.Cluster, "", result.code))
 				result.code = ""
-			}
-			if err != nil {
-				out.Partial = true
-				out.Issues = append(out.Issues, *fleetSafeIssue(placement.cluster.id, ns, "unavailable"))
-				continue
 			}
 			if len(item.Templates) == 0 {
 				continue
@@ -913,16 +853,13 @@ func (h fleetHandler) placements(w http.ResponseWriter, req *http.Request) {
 	writeJSON(w, out)
 }
 
-func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget *atomic.Int64) ([]unstructured.Unstructured, string) {
+func (h fleetHandler) readTemplates(ctx context.Context, read *collectionRead, budget *atomic.Int64) ([]unstructured.Unstructured, string) {
 	items := make([]unstructured.Unstructured, 0)
-	if c.k == nil || c.k.Dynamic == nil {
+	if read == nil || h.runtime(ctx) != read.rt || !workloadClientReady(read.k) || !read.pin.Current(h.reg, read.id.Cluster) {
 		return items, "unavailable"
 	}
 	ctx, cancel := context.WithTimeout(ctx, fleetScopeTimeout)
 	defer cancel()
-	if rt := serverpolicy.RuntimeFrom(ctx); rt != nil && !c.matches(beginCollection(ctx, rt, c.k, c.id, "*")) {
-		return items, "unavailable"
-	}
 	continuation := ""
 	tokens := map[string]bool{}
 	seen := map[string]bool{}
@@ -933,7 +870,7 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 		if len(items) >= fleetMaxItems || !reserveFleetPage(budget) {
 			return items, "limit"
 		}
-		list, err := c.k.Dynamic.Resource(kube.GVRs["templates"]).List(ctx, metav1.ListOptions{Limit: fleetPageSize, Continue: continuation})
+		list, err := read.k.Dynamic.Resource(kube.GVRs["templates"]).List(ctx, metav1.ListOptions{Limit: fleetPageSize, Continue: continuation})
 		if err != nil || list == nil {
 			return items, fleetErrorCode(err)
 		}
@@ -942,7 +879,7 @@ func (h fleetHandler) readTemplates(ctx context.Context, c fleetCluster, budget 
 		}
 		for i := range min(len(list.Items), fleetPageSize) {
 			obj := list.Items[i]
-			if obj.GetNamespace() == "" && obj.GetName() != "" && obj.GetDeletionTimestamp() == nil && !seen[obj.GetName()] {
+			if obj.GetNamespace() == "" && obj.GetName() != "" && obj.GetUID() != "" && obj.GetDeletionTimestamp() == nil && !seen[obj.GetName()] {
 				seen[obj.GetName()] = true
 				items = append(items, *catalogTemplate(&obj))
 			}

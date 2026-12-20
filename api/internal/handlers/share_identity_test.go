@@ -26,17 +26,14 @@ import (
 func TestDeleteAndTransferRevokeOnlyPreviousServerShares(t *testing.T) {
 	for _, mode := range []string{"delete", "transfer"} {
 		t.Run(mode, func(t *testing.T) {
-			store := newTestStore(t)
-			owner := insertShareTestUser(t, store, "previous-owner")
-			recipient := seedUser(t, store, "recipient", "viewer", "recipient-password")
+			owner := ownerOnlyTestOwnerID
 			gs := serverWithUID("arena", owner, time.Now().Add(-time.Hour), "old")
-			reg := kube.NewRegistry("local")
-			reg.Set("local", fakeKubeClient(gs.DeepCopy()))
-			k := fakeKubeClient(gs)
+			testObjectIdentity(gs)
+			reg := clusterTestRegistry(shareTestClient(gs.DeepCopy()))
+			k := shareTestClient(gs)
 			reg.Set("remote", k)
-			r := chi.NewRouter()
-			MountResources(r, reg, store)
-			MountOwnership(r, reg, store)
+			r, store := ownerOperationRoutes(t, reg)
+			recipient := seedUser(t, store, "recipient", "viewer", "recipient-password")
 			mint := func(ctx context.Context, cl, uid string) string {
 				t.Helper()
 				token, _, err := store.CreateShareLinkForServer(ctx, cl, gs.GetNamespace(), gs.GetName(), uid, owner, false, nil)
@@ -52,23 +49,33 @@ func TestDeleteAndTransferRevokeOnlyPreviousServerShares(t *testing.T) {
 			if mode == "transfer" {
 				verb, method, path = "patch", http.MethodPost, "/servers/arena:transfer"
 			}
-			var newToken, recipientToken string
+			newToken := mint(t.Context(), "remote", "replacement")
+			var recipientToken string
 			k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor(verb, "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
-				// The client is removed and a successor issues a token while the response is in flight.
+				// The client is removed while the response is in flight.
 				reg.Remove("remote")
-				newToken = mint(t.Context(), "remote", "replacement")
-				if mode == "transfer" {
-					var err error
-					recipientToken, _, err = store.CreateShareLinkForServer(t.Context(), "remote", gs.GetNamespace(), gs.GetName(), "old", recipient, false, nil)
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
 				return false, nil, nil
 			})
-			rec := doWithUser(t, r, method, path+"?cluster=remote", map[string]any{"userId": recipient}, &auth.User{ID: owner})
-			if rec.Code != 204 || newToken == "" {
-				t.Fatalf("status %d %s", rec.Code, rec.Body)
+			call := func(actor *auth.User) int {
+				return doWithUser(t, r, method, path+"?cluster=remote", map[string]any{"userId": recipient}, actor).Code
+			}
+			status := call(serverOwnerUser())
+			if mode == "transfer" {
+				// The Kubernetes patch committed, but the SQL receipt must wait
+				// for the original registration to be verified again.
+				if status != http.StatusInternalServerError {
+					t.Fatalf("transfer succeeded without a verified receipt: %d", status)
+				}
+				var err error
+				recipientToken, _, err = store.CreateShareLinkForServer(t.Context(), "remote", gs.GetNamespace(), gs.GetName(), "old", recipient, false, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reg.SetWithUID("remote", "remote-generation", k)
+				status = call(testAdminUser())
+			}
+			if status != http.StatusNoContent {
+				t.Fatalf("status %d", status)
 			}
 			for _, token := range []string{old, legacy} {
 				if _, err := store.LookupShareLink(t.Context(), token); !errors.Is(err, db.ErrShareLinkInvalid) {

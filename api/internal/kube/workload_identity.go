@@ -2,10 +2,12 @@ package kube
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -15,6 +17,12 @@ import (
 // replica's watch still has the previous client under a reused cluster name.
 // A local cluster has no registration CR: kube-system's UID identifies it.
 func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace string) (scope.WorkloadIdentity, error) {
+	return r.ResolveWorkloadScopeIn(ctx, nil, cluster, namespace)
+}
+
+// ResolveWorkloadScopeIn performs the same live checks while a panel
+// transaction is open. Standalone registrations share that transaction.
+func (r *Registry) ResolveWorkloadScopeIn(ctx context.Context, tx *sql.Tx, cluster, namespace string) (scope.WorkloadIdentity, error) {
 	var target scope.WorkloadIdentity
 	if cluster == "" || cluster == "*" {
 		return target, scope.ErrForbiddenCluster
@@ -38,11 +46,10 @@ func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace 
 		}
 		target.RegistrationUID = localUID
 	} else {
-		registrations := start.management.Clusters()
-		if registrations == nil || uid == "" {
+		if uid == "" {
 			return scope.WorkloadIdentity{}, scope.ErrForbiddenCluster
 		}
-		registration, err := registrations.Get(ctx, cluster, metav1.GetOptions{})
+		registration, err := readWorkloadRegistration(ctx, tx, start.management, cluster)
 		if err != nil {
 			return scope.WorkloadIdentity{}, fmt.Errorf("verify cluster registration: %w", err)
 		}
@@ -67,6 +74,23 @@ func (r *Registry) ResolveWorkloadScope(ctx context.Context, cluster, namespace 
 		return scope.WorkloadIdentity{}, scope.ErrForbiddenCluster
 	}
 	return target, nil
+}
+
+func readWorkloadRegistration(ctx context.Context, tx *sql.Tx, management *Client, cluster string) (*unstructured.Unstructured, error) {
+	registrations := management.Clusters()
+	if registrations == nil {
+		return nil, scope.ErrForbiddenCluster
+	}
+	if tx == nil || !management.IsStandalone() {
+		return registrations.Get(ctx, cluster, metav1.GetOptions{})
+	}
+	reader, ok := registrations.(interface {
+		GetRegistrationIn(context.Context, *sql.Tx, string) (*unstructured.Unstructured, error)
+	})
+	if !ok {
+		return nil, scope.ErrForbiddenCluster
+	}
+	return reader.GetRegistrationIn(ctx, tx, cluster)
 }
 
 func workloadNamespaceUID(ctx context.Context, client *Client, namespace string) (string, error) {

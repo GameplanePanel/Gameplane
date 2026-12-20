@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -59,36 +58,23 @@ func stampOwner(obj *unstructured.Unstructured, req *http.Request) {
 	obj.SetAnnotations(ann)
 }
 
-// requireOwnerOrAdmin admits the caller to an owner-only server operation
-// after the server middleware checked its policy, including Blocks. The
-// standalone adapter retains the namespace wildcard check for legacy mounts.
+// requireOwnerOrAdmin uses the middleware's original client and target pin
+// for the exact server. A namespace wildcard cannot establish ownership.
 func requireOwnerOrAdmin(w http.ResponseWriter, req *http.Request, reg *kube.Registry, k *kube.Client, ns, name string) (*unstructured.Unstructured, bool) {
-	u := auth.UserFromContext(req.Context())
-	if u == nil {
-		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+	ctx := req.Context()
+	b, ok := boundWorkload(req, reg, k, ns, name)
+	if !ok || !isPanelSession(ctx) || b.ReadCurrent == nil || b.Revalidate == nil || !b.Snapshot.OwnerAuthority(b.Server.Gates(ctx)) {
+		http.NotFound(w, req)
 		return nil, false
 	}
-	cl, err := scope.ResolveCluster(req, reg)
-	if err != nil {
-		httperr.Write(w, req, err)
+	live, ok := b.ReadCurrent(ctx)
+	if !ok || live.Snapshot.UserID != b.Snapshot.UserID || targetScope(live.Server.Target) != targetScope(b.Server.Target) ||
+		live.Server.Target.Name != name || live.Server.Target.UID != b.Server.Target.UID ||
+		!live.Snapshot.OwnerAuthority(live.Server.Gates(ctx)) || live.Server.Object == nil {
+		http.NotFound(w, req)
 		return nil, false
 	}
-	obj, ok := authorizedServer(w, req, k, ns, name)
-	if !ok {
-		return nil, false
-	}
-	admin := u.Can("*", true, cl, ns)
-	if access.RuntimeFrom(req.Context()) != nil {
-		b, bound := access.ServerFrom(req.Context())
-		admin = bound && b.Snapshot.PrimaryAdmin
-	}
-	_, mcp := auth.MCPTokenFromContext(req.Context())
-	_, sftp := auth.SFTPCallerFromContext(req.Context())
-	if mcp || sftp || !admin && !isServerOwner(obj, u.ID) {
-		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-		return nil, false
-	}
-	return obj, true
+	return live.Server.Object, true
 }
 
 // currentServerBrowser repeats the bound route's permission and UID checks
@@ -99,7 +85,7 @@ func currentServerBrowser(ctx context.Context, k *kube.Client) bool {
 	b, ok := access.ServerFrom(ctx)
 	caller := auth.UserFromContext(ctx)
 	_, mcp := auth.MCPTokenFromContext(ctx)
-	if !ok || rt == nil || rt.Store == nil || rt.Registry == nil || caller == nil || mcp || b.Revalidate == nil || !b.Revalidate(ctx, caller.ID) {
+	if !ok || !accessRuntimeReady(rt) || caller == nil || caller.ID <= 0 || caller.ID != b.Snapshot.UserID || mcp || b.Revalidate == nil || !b.Revalidate(ctx, caller.ID) {
 		return false
 	}
 	tx, err := rt.Store.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -118,56 +104,41 @@ func currentServerBrowser(ctx context.Context, k *kube.Client) bool {
 // re-reads and re-authorizes the server after a resourceVersion conflict.
 const ownerOnlyPatchAttempts = 3
 
-// patchServerAsOwner applies the merge patch that build returns for obj,
-// the server requireOwnerOrAdmin just authorized against. The patch
-// carries obj's UID and resourceVersion, so the API server rejects it with 409
-// Conflict if the server changed after the check read it (for example an
-// ownership transfer by someone else). On a conflict it re-reads the
-// server and repeats the owner-or-admin check before rebuilding the patch,
-// rejecting any replacement UID even for an unbound administrator,
-// so a caller who lost ownership in the meantime is refused. After
-// ownerOnlyPatchAttempts conflicts the client gets 409. Objects served by
-// a real API server always carry a resourceVersion; one without it (test
-// fixtures) is patched unconditionally. ok=false means a response was
-// already written.
-func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Registry, k *kube.Client, ns, name string,
-	obj *unstructured.Unstructured, build func(obj *unstructured.Unstructured) (map[string]any, error),
-	result func(context.Context, *unstructured.Unstructured, error),
-) bool {
-	uid := obj.GetUID()
+// Retry conflicts only after reloading the same authorized server. Both
+// metadata preconditions are mandatory, including on administrative retries.
+func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Registry, k *kube.Client, obj *unstructured.Unstructured, change map[string]any, transfer *ownershipTransfer) bool {
+	ctx := req.Context()
+	uid, ns, name := obj.GetUID(), obj.GetNamespace(), obj.GetName()
 	for attempt := 1; ; attempt++ {
-		if access.RuntimeFrom(req.Context()) != nil && !currentServerBrowser(req.Context(), k) {
-			httperr.Write(w, req, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
+		live, ok := requireOwnerOrAdmin(w, req, reg, k, ns, name)
+		if !ok {
 			return false
 		}
-		change, err := build(obj)
-		if err != nil {
-			httperr.Write(w, req, err)
+		if live.GetUID() != uid || uid == "" || live.GetResourceVersion() == "" {
+			http.NotFound(w, req)
 			return false
 		}
-		if change == nil {
-			return true
+		if transfer != nil {
+			var err error
+			change, err = transfer.prepare(req, live)
+			if err != nil {
+				httperr.Write(w, req, err)
+				return false
+			}
+			if change == nil {
+				return true
+			}
 		}
-		patch := conditionObjectPatch(change, obj)
-		body, err := json.Marshal(patch)
-		if err != nil {
-			httperr.Write(w, req, err)
-			return false
-		}
-		// Preparing a transfer can journal a receipt after the initial
-		// check. If it lost authorization, cancel that undispatched receipt
-		// just as for an absent server returned by the Kubernetes API.
-		if result != nil && access.RuntimeFrom(req.Context()) != nil && !currentServerBrowser(req.Context(), k) {
-			hidden := apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
-			result(req.Context(), nil, hidden)
-			httperr.Write(w, req, hidden)
-			return false
-		}
-		updated, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace(ns).
-			Patch(req.Context(), name, types.MergePatchType, body, metav1.PatchOptions{})
-		if result != nil {
-			result(req.Context(), updated, err)
+		updated, dispatched, err := dispatchOwnerPatch(req, k, live, change, transfer)
+		if transfer != nil {
+			if !dispatched || apierrors.IsConflict(err) || apierrors.IsInvalid(err) || apierrors.IsForbidden(err) || apierrors.IsNotFound(err) {
+				transfer.discard(ctx)
+			} else if err == nil {
+				if updated == nil || transfer.handler.finishTransfer(ctx, updated, transfer.scope, transfer.operationID) != nil {
+					httperr.WriteCode(w, req, http.StatusInternalServerError, errors.New("ownership audit could not be finalized"))
+					return false
+				}
+			}
 		}
 		if err == nil {
 			return true
@@ -176,20 +147,62 @@ func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Regi
 			httperr.Write(w, req, err)
 			return false
 		}
-		var ok bool
-		if obj, ok = requireOwnerOrAdmin(w, req, reg, k, ns, name); !ok {
-			return false
-		}
-		if uid != "" && obj.GetUID() != uid {
-			httperr.Write(w, req, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
-			return false
-		}
 	}
+}
+
+// Hold the same serialization lock as server membership and account writes
+// from the final live check through the Kubernetes compare-and-swap. The
+// journal is already durable, so a lost patch response remains recoverable.
+// The boolean distinguishes an undispatched patch from an uncertain outcome.
+func dispatchOwnerPatch(req *http.Request, k *kube.Client, obj *unstructured.Unstructured, change map[string]any, transfer *ownershipTransfer) (*unstructured.Unstructured, bool, error) {
+	ctx := req.Context()
+	rt := access.RuntimeFrom(ctx)
+	ns, name, cl := obj.GetNamespace(), obj.GetName(), scope.RequestedCluster(req)
+	hidden := apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
+	if !accessRuntimeReady(rt) || !isPanelSession(ctx) {
+		return nil, false, hidden
+	}
+	pin := rt.Registry.PinWorkloadClient(cl)
+	b, bound := boundWorkload(req, rt.Registry, k, ns, name)
+	if !bound || b.Revalidate == nil || !b.Revalidate(ctx, b.Snapshot.UserID) || pin.Client() != k || string(obj.GetUID()) != b.Server.Target.UID || obj.GetResourceVersion() == "" {
+		return nil, false, hidden
+	}
+	body, err := json.Marshal(conditionObjectPatch(change, obj))
+	if err != nil {
+		return nil, false, err
+	}
+	tx, err := rt.Store.BeginUserManagement(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	live, err := rt.RefreshIn(ctx, tx, pin, b.Server.Target)
+	if err != nil {
+		return nil, false, hidden
+	}
+	if _, err := auth.WorkloadCredentialRole(ctx, tx); err != nil {
+		return nil, false, hidden
+	}
+	actor, err := access.LoadIn(ctx, tx, b.Snapshot.UserID, live.Target)
+	if err != nil || !actor.OwnerAuthority(live.Gates(ctx)) {
+		return nil, false, hidden
+	}
+	if live.Object.GetResourceVersion() != obj.GetResourceVersion() || live.Object.GetAnnotations()[ownerIDAnnotation] != obj.GetAnnotations()[ownerIDAnnotation] {
+		return nil, false, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), name, db.ErrAccessConflict)
+	}
+	if transfer != nil && !transfer.current(ctx, tx) || !pin.Current(rt.Registry, cl) || ctx.Err() != nil {
+		return nil, false, hidden
+	}
+	updated, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Patch(ctx, name, types.MergePatchType, body, metav1.PatchOptions{})
+	return updated, true, err
 }
 
 // MountOwnership wires the server ownership and collaborator endpoints.
 func MountOwnership(r chi.Router, reg *kube.Registry, store *db.Store, auditors ...*audit.Auditor) {
 	h := &ownershipHandler{reg: reg, db: store, auditor: firstAuditor(auditors)}
+	if h.auditor == nil && store != nil && store.DB != nil {
+		h.auditor = audit.New(store)
+	}
 	r.Get("/servers/{name}/access/transfer-options", h.transferOptions)
 	r.Post("/servers/{name}:transfer", h.transfer)
 	r.Put("/servers/{name}:collaborators", h.setCollaborators)
@@ -202,11 +215,26 @@ type ownershipHandler struct {
 	db      *db.Store
 }
 
+func (h *ownershipHandler) cluster(w http.ResponseWriter, req *http.Request) (*kube.Client, bool) {
+	if !collectionAuthorized(w, req, h.reg, h.db) {
+		return nil, false
+	}
+	return resolveAccessCluster(w, req, h.reg)
+}
+
 // transferOptions does not grant a directory to a server owner. Check the
 // requested panel duty before reading any accounts and again at handoff.
 func (h *ownershipHandler) transferOptions(w http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
-	b, bound := access.ServerFrom(ctx)
+	k, ok := h.cluster(w, req)
+	if !ok {
+		return
+	}
+	ns, ok := resolveNS(w, req)
+	if !ok {
+		return
+	}
+	b, bound := boundWorkload(req, h.reg, k, ns, chi.URLParam(req, "name"))
 	if !bound || b.ReadCurrent == nil || !b.Snapshot.OwnerAuthority(b.Server.Gates(ctx)) || !isPanelSession(ctx) {
 		accountDenied(w, req)
 		return
@@ -254,7 +282,7 @@ type transferReq struct {
 // transfer reassigns a server's owner annotations to another user after
 // validating the target exists. The audit middleware records the actor.
 func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.cluster(w, req)
 	if !ok {
 		return
 	}
@@ -276,6 +304,10 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.ownership.user_id_required", nil))
 		return
 	}
+	if !currentServerBrowser(req.Context(), k) {
+		http.NotFound(w, req)
+		return
+	}
 	username, err := activeGrantRecipient(req.Context(), h.db, h.db.DB, body.UserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
@@ -285,65 +317,19 @@ func (h *ownershipHandler) transfer(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	operationID := rand.Text()
-	var previous string
-	var target scope.WorkloadIdentity
-	var updated *unstructured.Unstructured
-	if !patchServerAsOwner(w, req, h.reg, k, ns, name, obj, func(live *unstructured.Unstructured) (map[string]any, error) {
-		previous = live.GetAnnotations()[ownerIDAnnotation]
-		annotations := map[string]any{ownerIDAnnotation: strconv.FormatInt(body.UserID, 10), ownerAnnotation: username}
-		if h.auditor != nil {
-			receipt, id, err := h.reviewTransfer(req, live, body.UserID, operationID)
-			if err != nil {
-				return nil, err
-			}
-			if receipt == "" {
-				return nil, nil
-			}
-			annotations[transferReceiptAnnotation] = receipt
-			target = id
-		}
-		return map[string]any{
-			"metadata": map[string]any{
-				"annotations": annotations,
-			},
-		}, nil
-	}, func(ctx context.Context, obj *unstructured.Unstructured, patchErr error) {
-		updated = obj
-		if h.auditor != nil && (apierrors.IsConflict(patchErr) || apierrors.IsInvalid(patchErr) || apierrors.IsForbidden(patchErr) || apierrors.IsNotFound(patchErr)) {
-			if _, err := h.db.DB.ExecContext(ctx, "DELETE FROM access_owner_transfer_journal WHERE operation_id=?", operationID); err != nil {
-				slog.Warn("retain uncommitted ownership review", "operation", operationID, "err", err)
-			}
-		}
-	}) {
+	// Validate the recipient in the review transaction and again immediately
+	// before dispatch. No ownership change can skip the durable receipt.
+	transfer := &ownershipTransfer{handler: h, recipient: body.UserID, username: username, operationID: rand.Text()}
+	if !patchServerAsOwner(w, req, h.reg, k, obj, nil, transfer) {
 		return
 	}
-	// Production retires the prior owner's links with the transfer receipt.
-	// Legacy mounts have no journal. Check the same server and current owner
-	// before cleanup in case a second transfer finished while patching.
-	if h.auditor == nil && previous != strconv.FormatInt(body.UserID, 10) && h.db != nil {
-		live, readErr := k.GetServer(req.Context(), ns, name)
-		if readErr != nil || !liveShareOwner(live, ns, name, body.UserID) || live.GetUID() != obj.GetUID() {
-			slog.Warn("cannot verify ownership transfer for share cleanup", "server", name, "namespace", ns)
-		} else if rerr := h.db.RevokeTransferredServerShares(req.Context(), scope.RequestedCluster(req), ns, name, string(obj.GetUID()), obj.GetCreationTimestamp().Time, body.UserID); rerr != nil {
-			slog.Warn("revoke share links after ownership transfer", "server", name, "namespace", ns, "err", rerr)
-		}
-	}
-	if h.auditor != nil {
-		if updated != nil {
-			if err := h.finishTransfer(req.Context(), updated, target, operationID); err != nil {
-				httperr.WriteCode(w, req, http.StatusInternalServerError, errors.New("ownership audit could not be finalized"))
-				return
-			}
-		}
-		audit.MarkRecorded(req.Context())
-	}
+	audit.MarkRecorded(req.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // setCollaborators retains the authenticated route as a tombstone for old clients.
 func (h *ownershipHandler) setCollaborators(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.cluster(w, req)
 	if !ok {
 		return
 	}
@@ -365,84 +351,44 @@ func (h *ownershipHandler) setCollaborators(w http.ResponseWriter, req *http.Req
 
 // getOwnedServers returns GameServers visible to the caller on the selected cluster.
 func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.cluster(w, req)
 	if !ok {
 		return
 	}
-	u := auth.UserFromContext(req.Context())
-	if u == nil {
-		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
-		return
+	rt := access.RuntimeFrom(req.Context())
+	out := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{}}
+	out.SetAPIVersion("gameplane.local/v1alpha1")
+	out.SetKind("GameServerList")
+	cl := scope.RequestedCluster(req)
+	type pending struct {
+		read *collectionRead
+		list *unstructured.UnstructuredList
 	}
-
-	if rt := access.RuntimeFrom(req.Context()); rt != nil {
-		out := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{}}
-		out.SetAPIVersion("gameplane.local/v1alpha1")
-		out.SetKind("GameServerList")
-		cl := scope.RequestedCluster(req)
-		type pending struct {
-			read *collectionRead
-			list *unstructured.UnstructuredList
-		}
-		scopes := make([]pending, 0, len(scope.AllowedNamespaces))
-		seen := map[string]bool{}
-		for _, ns := range scope.AllowedNamespaces {
-			if seen[ns] {
-				continue
-			}
-			seen[ns] = true
-			read := beginCollection(req.Context(), rt, k, cl, ns)
-			if read == nil {
-				continue
-			}
-			list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(req.Context(), metav1.ListOptions{})
-			if err != nil {
-				httperr.Write(w, req, err)
-				return
-			}
-			if list == nil {
-				continue
-			}
-			projectServerRows(req.Context(), list, read)
-			scopes = append(scopes, pending{read, list})
-		}
-		for _, rows := range scopes {
-			rows.read.finish(req.Context(), rows.list)
-			out.Items = append(out.Items, rows.list.Items...)
-		}
-		writeJSON(w, out)
-		return
-	}
-	// List all servers across all namespaces within the resolved cluster.
-	list, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-		Namespace("").
-		List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
-	}
-
-	// Without the live access runtime this narrow adapter can verify only ownership.
-	filtered := &unstructured.UnstructuredList{
-		Object: list.Object,
-		Items:  make([]unstructured.Unstructured, 0, len(list.Items)),
-	}
-	for i := range list.Items {
-		ann := list.Items[i].GetAnnotations()
-		if ann == nil {
+	scopes := make([]pending, 0, len(scope.AllowedNamespaces))
+	seen := map[string]bool{}
+	for _, ns := range scope.AllowedNamespaces {
+		if seen[ns] {
 			continue
 		}
-		// Check if caller is owner.
-		if ownerIDStr := ann["gameplane.local/owner-id"]; ownerIDStr != "" {
-			if ownerIDStr == strconv.FormatInt(u.ID, 10) {
-				gateStaleAgent(&list.Items[i])
-				filtered.Items = append(filtered.Items, list.Items[i])
-				continue
-			}
+		seen[ns] = true
+		read := beginCollection(req.Context(), rt, k, cl, ns)
+		if read == nil {
+			continue
 		}
-
+		list, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).List(req.Context(), metav1.ListOptions{})
+		if err != nil {
+			httperr.Write(w, req, err)
+			return
+		}
+		if list == nil {
+			continue
+		}
+		projectServerRows(req.Context(), list, read)
+		scopes = append(scopes, pending{read, list})
 	}
-
-	newConfigRuleCache(k).redactList(req.Context(), filtered)
-	writeJSON(w, filtered)
+	for _, rows := range scopes {
+		rows.read.finish(req.Context(), rows.list)
+		out.Items = append(out.Items, rows.list.Items...)
+	}
+	writeJSON(w, out)
 }

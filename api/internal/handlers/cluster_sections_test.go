@@ -34,7 +34,6 @@ func TestClusterInventorySectionsAndFleetProjection(t *testing.T) {
 	router := chi.NewRouter()
 	router.Use(rbac.Middleware(reg))
 	MountCluster(router, reg, nil, "central-build", true, "edge")
-	MountFleet(router, reg, nil)
 	for _, tc := range []struct {
 		key, route, field, hidden, denied string
 	}{
@@ -51,7 +50,7 @@ func TestClusterInventorySectionsAndFleetProjection(t *testing.T) {
 			if read.Code != 200 || json.Unmarshal(read.Body.Bytes(), &fields) != nil || fields[tc.field] == nil || fields[tc.hidden] != nil {
 				t.Fatalf("section %s: %d %s", tc.route, read.Code, read.Body)
 			}
-			item := inventoryRequest(t, router, reader, http.MethodGet, "/fleet/inventory?cluster=west")
+			item := inventoryRequest(t, fleetRouter(t, reg, reader), reader, http.MethodGet, "/fleet/inventory?cluster=west")
 			if item.Code != 200 || strings.Contains(item.Body.String(), "private-home-node") ||
 				strings.Contains(item.Body.String(), "private-west-node") != (tc.key == "cluster:nodes:read") {
 				t.Fatalf("fleet projection: %d %s", item.Code, item.Body)

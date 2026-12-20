@@ -2,15 +2,44 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"slices"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+// A handler and the middleware must use the same policy store and clients.
+func mountedAccessRuntime(ctx context.Context, reg *kube.Registry, store *db.Store) *access.Runtime {
+	rt := access.RuntimeFrom(ctx)
+	u := auth.UserFromContext(ctx)
+	if !accessRuntimeReady(rt) || rt.Registry != reg || rt.Store != store || u == nil || u.ID <= 0 || ctx.Err() != nil {
+		return nil
+	}
+	return rt
+}
+
+// Verify the session before performing even the first discovery lookup.
+func collectionAuthorized(w http.ResponseWriter, req *http.Request, reg *kube.Registry, store *db.Store) bool {
+	ctx := req.Context()
+	if auth.UserFromContext(ctx) == nil {
+		httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+		return false
+	}
+	if mountedAccessRuntime(ctx, reg, store) == nil {
+		return accountDenied(w, req)
+	}
+	if _, err := auth.WorkloadCredentialRole(ctx, store.DB); err != nil {
+		return accountDenied(w, req)
+	}
+	return true
+}
 
 // A listing can span many pages or workloads. Keep the identity from before
 // the first read and the authority used for each visible server. Multiple
@@ -26,7 +55,7 @@ type collectionRead struct {
 }
 
 func beginCollection(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string) *collectionRead {
-	if rt == nil || rt.Registry == nil || k == nil {
+	if !accessRuntimeReady(rt) || !workloadClientReady(k) {
 		return nil
 	}
 	pin := rt.Registry.PinWorkloadClient(cl)
