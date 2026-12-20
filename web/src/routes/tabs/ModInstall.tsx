@@ -2,7 +2,7 @@ import {httpAction, useServerActionDecisions} from "@/lib/useServerActionDecisio
 import { useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Download, Package, Upload, X } from "lucide-react";
+import { ArrowLeft, Download, Package, Upload } from "lucide-react";
 import { Button, Input } from "@heroui/react";
 import type { RegistryProject } from "@/types";
 import { RegistryBrowser, RegistryIcon, registryDownloads } from "@/components/registry-browser";
@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import type { MessageDescriptor } from "react-intl";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { MOD_CATEGORIES, errMsg, INSTALL_MODE_LABELS, type Banner, type InstallBody } from "./modContent";
+import { ModNotice } from "./ModNotice";
 
 type InstallMode = "search" | "url" | "upload";
 
@@ -122,23 +123,7 @@ export function InstallPage({
         </div>
       </header>
 
-      {banner && (
-        <div
-          className={cn(
-            "rounded border px-3 py-2 text-sm",
-            banner.kind === "ok"
-              ? "border-border bg-surface/40 text-fg"
-              : "border-danger/40 bg-danger/10 text-danger",
-          )}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <span className="font-mono break-all">{banner.text}</span>
-            <Button variant="ghost" size="sm" onPress={onDismiss} isIconOnly aria-label={intl.formatMessage({ id: "web.routes.tabs.mods.dismiss", defaultMessage: "dismiss", description: "Mods tab: icon-only button that closes the message banner; read by screen readers; keep it short" })}>
-              <X className="h-3 w-3" />
-            </Button>
-          </div>
-        </div>
-      )}
+      <ModNotice banner={banner} onDismiss={onDismiss} />
 
       {browsing ? (
         <div className="min-h-0 flex-1">

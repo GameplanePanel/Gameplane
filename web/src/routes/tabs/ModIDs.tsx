@@ -10,6 +10,7 @@ import { RegistryBrowser, RegistryIcon, registryDownloads, providerLabel } from 
 import { cn } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { MOD_CATEGORIES, errMsg, type Banner } from "./modContent";
+import { ModNotice } from "./ModNotice";
 
 // modIDPattern mirrors the API's modIDPattern (api/internal/handlers/
 // mod_ids.go) and the CRD's ModRef.ID validation — client-side so the Add
@@ -243,23 +244,7 @@ export function ModsByIdTab({
         <p>{intl.formatMessage({ id: "web.routes.tabs.mods.this_game_s_server_downloads_its_own", defaultMessage: "This game’s server downloads its own mods. Select them here — Gameplane passes the list to the server at launch.", description: "Mods tab: info note at the top of the by-ID mods view saying the game server downloads its own mods and Gameplane passes the list at launch" })}</p>
       </div>
 
-      {banner && (
-        <div
-          className={cn(
-            "rounded border px-3 py-2 text-sm",
-            banner.kind === "ok"
-              ? "border-border bg-surface/40 text-fg"
-              : "border-danger/40 bg-danger/10 text-danger",
-          )}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <span className="font-mono break-all">{banner.text}</span>
-            <Button variant="ghost" size="sm" onPress={() => setBanner(null)} isIconOnly aria-label={intl.formatMessage({ id: "web.routes.tabs.mods.dismiss", defaultMessage: "dismiss", description: "Mods tab: icon-only button that closes the message banner; read by screen readers; keep it short" })}>
-              <X className="h-3 w-3" />
-            </Button>
-          </div>
-        </div>
-      )}
+      <ModNotice banner={banner} onDismiss={() => setBanner(null)} />
 
       {isError && (
         <div className="rounded border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">

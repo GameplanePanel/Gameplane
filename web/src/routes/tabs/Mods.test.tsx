@@ -406,6 +406,9 @@ describe("ModsTab", () => {
     renderWithQuery(<ModsTab name="s1" tmpl={tmpl(withInstall)} />);
     await openInstall();
     expect(await screen.findByText("Your role does not allow managing mods.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Your role does not allow managing mods.");
+    fireEvent.click(screen.getByRole("button", { name: "dismiss" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows an error when the mod list fails to load", async () => {
@@ -433,6 +436,7 @@ describe("ModsTab", () => {
     expect(await screen.findByText("could not remove mod")).toBeInTheDocument();
     // The confirm dialog closes on failure.
     await waitFor(() => expect(screen.queryByText("Remove mod")).not.toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent("could not remove mod");
   });
 
   it("hides management for viewers", async () => {
@@ -621,6 +625,7 @@ describe("ModsTab", () => {
     // filename-bearing banner text specifically (route()'s install mock
     // defaults to naming the installed file "fetched.jar").
     expect(await screen.findByText(/Installed fetched\.jar/)).toBeInTheDocument();
+    expect(screen.getByText(/Installed fetched\.jar/)).toHaveAttribute("role", "status");
     fireEvent.click(screen.getByRole("button", { name: "dismiss" }));
     await waitFor(() =>
       expect(screen.queryByText(/Installed fetched\.jar/)).not.toBeInTheDocument(),

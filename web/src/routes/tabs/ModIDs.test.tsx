@@ -377,6 +377,7 @@ describe("ModsTab — id-managed mods (capabilities.mods.idList)", () => {
     expect(await screen.findByText("Added")).toBeInTheDocument();
     await saveReviewedMods();
     expect(await screen.findByText(/Saved/)).toBeInTheDocument();
+    expect(screen.getByText(/Saved/)).toHaveAttribute("role", "status");
     fireEvent.click(screen.getByRole("button", { name: "dismiss" }));
 
     await waitFor(() => expect(screen.queryByText(/Saved/)).not.toBeInTheDocument());
