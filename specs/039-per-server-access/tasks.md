@@ -31,6 +31,8 @@ T002 records approval of the four role definitions. Their implementation was ver
 
 ## Release-criterion evidence
 
+These jobs ran on `65c7ae54d`. Check [later verification and release requirements](#verification-after-the-beta-baseline) before using the results for a newer revision.
+
 | Criterion | Verified behavior and fixtures | Passing CI jobs |
 | --- | --- | --- |
 | SC-01 | Alex uses different grants on Survival and Staging in one namespace. Both REST and the dashboard exclude Production, and the two-cluster run distinguishes same-named servers. [Same-namespace browser](../../web/e2e/specs/live/per-server-access.spec.ts) | [Live browser](https://github.com/GameplanePanel/Gameplane/actions/runs/49022662024/job/150791552414) · [Deployed roles](https://github.com/GameplanePanel/Gameplane/actions/runs/49022662024/job/150791552610) · [Paired clusters](https://github.com/GameplanePanel/Gameplane/actions/runs/49022662024/job/150791552413) |
@@ -52,9 +54,19 @@ T002 records approval of the four role definitions. Their implementation was ver
 
 The dashboard suite passed 4,131 tests in 298 files with 92.99% statement coverage. Both architectures ran the live dashboard and the deployed two-cluster tests. [amd64 browser](https://github.com/GameplanePanel/Gameplane/actions/runs/49022662024/job/150791552414) · [arm64 browser](https://github.com/GameplanePanel/Gameplane/actions/runs/49022662024/job/150790604188) · [amd64 paired clusters](https://github.com/GameplanePanel/Gameplane/actions/runs/49022662024/job/150791552413) · [arm64 paired clusters](https://github.com/GameplanePanel/Gameplane/actions/runs/49022662024/job/150790604174)
 
+## Verification after the beta baseline
+
+The table above records the historical run at `65c7ae54d`. Use the [current checks](https://github.com/GameplanePanel/Gameplane/pull/1237/checks) for the release decision. In particular, a passing component build or submodule freshness check alone cannot verify a client against the new API.
+
+- **SC-02 and SC-03.** The [SQLite rehearsal](../../api/internal/db/cutover_rehearsal_test.go) and [PostgreSQL rehearsal](../../api/internal/db/cutover_postgres_test.go) exercise the cutover with real databases. [Both ran in the PostgreSQL job at `63027daf5`](https://github.com/GameplanePanel/Gameplane/actions/runs/50620280117/job/156196363850). Follow the [checkpoint refresh procedure](../../docs/upgrades/per-server-access.md#refresh-the-recovery-checkpoint) before relying on a backup from an earlier beta. Verify a retained copy independently before recovery.
+- **SC-04, SC-06, SC-07, SC-09, SC-10 and SC-14.** The [shipped role requests](../../api/internal/handlers/shipped_roles_http_test.go) and [live policy changes](../../api/internal/handlers/admin_policy_http_test.go) check the HTTP results for direct and inherited authority. The [invitation tests](../../api/internal/handlers/account_setup_test.go) exercise activation and renewal with real browser sessions. Recheck both role selection and the resulting decisions after changes.
+- **SC-01, SC-05, SC-08, SC-11, SC-12, SC-13 and SC-16.** The [web suite at `63027daf5`](https://github.com/GameplanePanel/Gameplane/actions/runs/50620280117/job/156196363975) passed 4,786 tests in 320 files. Run the [CI matrix](../../.github/workflows/ci.yaml) with `ci: full-run`. Include API and operator envtest, the gateway and agent, catalog fixtures, the browser suites and the paired-cluster tests. Compare the [fleet keys](contracts/fleet-permissions.md) and [server actions](contracts/permission-catalog.md) with the [reference comparison](reference-panels.md).
+- **SC-15.** The [archive regression](../../api/internal/handlers/archive_revocation_test.go) checks revocation during export. [SQLite](../../api/internal/handlers/sftp_transfer_test.go) and [PostgreSQL](../../api/internal/handlers/sftp_transfer_postgres_test.go) exercise transfer revocation at the API. Also require the [deployed SFTP lifecycle](../../test/e2e/sftp_e2e_test.go) and [paired-cluster transfer](../../test/e2e/remote_sftp_transfer_e2e_test.go) with the actual release pins. The [SFTP companion checks](https://github.com/GameplanePanel/sftp/actions/runs/50621408820) use the component workflow’s Gameplane baseline.
+
 ## Maintainer handoff
 
 The [upgrade procedure](../../docs/upgrades/per-server-access.md) covers dry run, fencing, activation, explicit reassignment, retry and recovery.
 
-- Keep the SFTP gitlink on a merged revision. After [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11) merges, pin its merged revision on SFTP's `master`, including UID-pinned reads and listing cache, edit sessions and retries after invalid offsets. Rerun the SFTP end-to-end checks against the release pin.
-- The beta tag pins `modules` at `d33222bbe`, which packages CS2 1.1.0. After [module #90](https://github.com/GameplanePanel/module/pull/90) merges, update the `modules` gitlink to publish CS2 1.3.0, preserving the image update from CS2 1.2.0.
+- After [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11) merges, pin a merged revision with the expected server UID, typed deletion, edit sessions and directory and read revalidation. Until then the API denies file operations from an older daemon. Rerun the local and paired-cluster SFTP tests with that pin.
+- The beta tag used `modules` at `d33222bbe` (CS2 1.1.0). The branch now includes `6f8654c86` (CS2 1.2.0). After [module #90](https://github.com/GameplanePanel/module/pull/90) merges, update the gitlink to CS2 1.3.0. Verify the Match referee declarations, the preserved image update and the minimum panel version against the merged template.
+- After [website #86](https://github.com/GameplanePanel/website/pull/86) merges, update the `website` gitlink and rename the [feature entry](../../FEATURES.md) to “Hand off server ownership and delegate server roles” in the same change. Run the feature synchronization check in CI.
