@@ -325,14 +325,8 @@ func (h membershipHandler) renewInvitation(w http.ResponseWriter, r *http.Reques
 	}
 	ctx = withOwnershipInventory(ctx)
 	r = r.WithContext(ctx)
-	server, err := freshMemberServer(ctx, b.Server)
-	if err != nil {
-		writeAccessError(w, r, err)
-		return
-	}
-	tx, err := h.store.BeginUserManagement(ctx)
-	if err != nil {
-		httperr.Write(w, r, err)
+	tx, server, ok := memberTransaction(w, r, h.store, b, true)
+	if !ok {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()

@@ -160,9 +160,9 @@ func readPendingSetup(ctx context.Context, q db.Reader, subject int64, digest st
 	return p, nil
 }
 
-// Resolve Kubernetes identities outside the management transaction. A live
-// namespace or server replacement invalidates the original invitation.
-func (p pendingSetup) resolve(ctx context.Context, rt *access.Runtime) ([]access.Server, bool) {
+// Pin the reviewed placements before taking the management lock. Authority
+// is evaluated on the current objects inside the activation transaction.
+func (p pendingSetup) resolve(ctx context.Context, rt *access.Runtime) ([]memberTarget, bool) {
 	selected := []setupTarget{p.single}
 	if p.targets.Valid {
 		selected = nil
@@ -173,14 +173,14 @@ func (p pendingSetup) resolve(ctx context.Context, rt *access.Runtime) ([]access
 		return nil, false
 	}
 	seen := make(map[[3]string]bool, len(selected))
-	servers := make([]access.Server, len(selected))
+	servers := make([]memberTarget, len(selected))
 	for i, pin := range selected {
 		key := [3]string{pin.RegistrationUID, pin.NamespaceUID, pin.UID}
 		if rt == nil || rt.Registry == nil || !pin.Verified() || !scope.Allowed(pin.Namespace) || pin.Name == "" || pin.UID == "" || seen[key] {
 			return nil, false
 		}
-		server, err := rt.Resolve(ctx, pin.Cluster, pin.Namespace, pin.Name)
-		if err != nil || targetScope(server.Target) != pin.WorkloadIdentity || server.Target.UID != pin.UID {
+		server, ok := pinMemberTarget(ctx, rt, pin.Cluster, pin.Namespace, pin.Name, pin.UID)
+		if !ok || targetScope(server.target) != pin.WorkloadIdentity {
 			return nil, false
 		}
 		seen[key] = true
@@ -268,7 +268,7 @@ func (p pendingSetup) allowed(ctx context.Context, tx *sql.Tx, actorID int64, se
 
 // Recheck the exact invitation after hashing and remote lookups. Acceptance
 // is authorized by the current link issuer. Renewal uses the signed-in actor.
-func (p pendingSetup) confirm(w http.ResponseWriter, r *http.Request, tx *sql.Tx, store *db.Store, digest string, actorID int64, servers []access.Server) bool {
+func (p pendingSetup) confirm(w http.ResponseWriter, r *http.Request, tx *sql.Tx, store *db.Store, digest string, actorID int64, pins []memberTarget) bool {
 	if !localEnrollmentEnabled(w, r, store, tx) {
 		return false
 	}
@@ -279,6 +279,10 @@ func (p pendingSetup) confirm(w http.ResponseWriter, r *http.Request, tx *sql.Tx
 	if err != nil {
 		httperr.Write(w, r, err)
 		return false
+	}
+	servers, valid := currentMemberTargets(r.Context(), store, tx, pins)
+	if !valid {
+		return accountDenied(w, r)
 	}
 	ok, err := p.allowed(r.Context(), tx, actorID, servers)
 	if err != nil {

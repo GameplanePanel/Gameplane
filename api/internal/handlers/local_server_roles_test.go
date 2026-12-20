@@ -51,8 +51,10 @@ func TestLocalRoleScopeAndLifecycle(t *testing.T) {
 			next.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), &auth.User{ID: actor, Perms: perms})))
 		})
 	})
+	auditor := audit.New(store)
+	router.Use(audit.Middleware(auditor))
 	router.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, rbac.NewFileAccess(reg, reg)))
-	MountServerMembers(router, store, audit.New(store))
+	MountServerMembers(router, store, auditor)
 	MountMemberOptions(router, store)
 	call := func(method, path, uid string, body any, want int) []byte {
 		t.Helper()
@@ -130,6 +132,20 @@ func TestLocalRoleScopeAndLifecycle(t *testing.T) {
 	var count int
 	if err := store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM deleted_server_role_ids WHERE id=?", role.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("deleted role ID was not reserved: %v", err)
+	}
+	for _, operation := range []string{"create-server-role", "delete-server-role"} {
+		var reason string
+		err := store.DB.QueryRowContext(ctx, `SELECT e.reason FROM audit_events e JOIN audit_scope_targets a ON a.event_id=e.id
+			WHERE e.target=? AND a.operation=? AND a.subject='arena' AND a.server_uid=? AND a.registration_uid='local-generation' AND a.namespace_uid=?`,
+			role.ID, operation, uid, "uid-"+ns).Scan(&reason)
+		var receipt struct {
+			Operation, ServerUID string
+			Role                 access.RoleOption
+		}
+		if err != nil || json.Unmarshal([]byte(reason), &receipt) != nil || receipt.Operation != operation || receipt.ServerUID != uid ||
+			receipt.Role.ID != role.ID || !receipt.Role.ServerOnly || len(receipt.Role.Grants) != 2 {
+			t.Fatalf("missing server role audit for %s: %v %s", operation, err, reason)
+		}
 	}
 	// A withdrawn template permission must not make a removable server role
 	// disappear from management, or return it to the assignment picker.

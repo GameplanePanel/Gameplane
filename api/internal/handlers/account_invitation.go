@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -37,23 +36,14 @@ type invitationImpact struct {
 	Decisions []access.Change `json:"decisions"`
 }
 
-type invitationResolver func(context.Context, string, string, string) (access.Server, error)
-
 func mountInvitations(r chi.Router, h membershipHandler) {
-	resolve := func(ctx context.Context, cluster, ns, name string) (access.Server, error) {
-		rt := access.RuntimeFrom(ctx)
-		if rt == nil || rt.Registry == nil {
-			return access.Server{}, db.ErrAccessChange
-		}
-		return rt.Resolve(ctx, cluster, ns, name)
-	}
-	r.Post("/users/invitations/preview", h.invitation(true, resolve))
-	r.Post("/users/invitations", h.invitation(false, resolve))
+	r.Post("/users/invitations/preview", h.invitation(true))
+	r.Post("/users/invitations", h.invitation(false))
 }
 
 // The same target and transfer checks serve single-member edits and combined
 // invitations. A new account and every selected assignment commit together.
-func (h membershipHandler) invitation(preview bool, resolve invitationResolver) http.HandlerFunc {
+func (h membershipHandler) invitation(preview bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		u := auth.UserFromContext(ctx)
@@ -102,25 +92,30 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			writeAccessError(w, r, db.ErrAccessChange)
 			return
 		}
-		servers := make([]access.Server, len(body.Targets))
+		rt := access.RuntimeFrom(ctx)
+		if !accessRuntimeReady(rt) || rt.Store != h.store {
+			accountDenied(w, r)
+			return
+		}
+		pins := make([]memberTarget, len(body.Targets))
 		seen := map[[3]string]bool{}
 		for i, selection := range body.Targets {
 			if selection.Cluster == "" || !scope.Allowed(selection.Namespace) || selection.Name == "" || selection.UID == "" || (len(selection.RoleIDs) == 0) == (len(selection.Grants) == 0) {
 				writeAccessError(w, r, db.ErrAccessChange)
 				return
 			}
-			s, err := resolve(ctx, selection.Cluster, selection.Namespace, selection.Name)
-			if err != nil || s.Target.UID != selection.UID {
+			p, ok := pinMemberTarget(ctx, rt, selection.Cluster, selection.Namespace, selection.Name, selection.UID)
+			if !ok {
 				accountDenied(w, r)
 				return
 			}
-			id := [3]string{s.Target.RegistrationUID, s.Target.NamespaceUID, s.Target.UID}
+			id := [3]string{p.target.RegistrationUID, p.target.NamespaceUID, p.target.UID}
 			if seen[id] {
 				writeAccessError(w, r, db.ErrAccessChange)
 				return
 			}
 			seen[id] = true
-			servers[i] = s
+			pins[i] = p
 		}
 		tx, err := h.store.BeginUserManagement(ctx)
 		if err != nil {
@@ -128,6 +123,11 @@ func (h membershipHandler) invitation(preview bool, resolve invitationResolver) 
 			return
 		}
 		defer func() { _ = tx.Rollback() }()
+		servers, valid := currentMemberTargets(ctx, h.store, tx, pins)
+		if !valid {
+			accountDenied(w, r)
+			return
+		}
 		actors := make([]access.Snapshot, len(servers))
 		gates := make([]access.Gates, len(servers))
 		for i, s := range servers {

@@ -62,14 +62,8 @@ func (h membershipHandler) localRole(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	server, err := freshMemberServer(ctx, bound.Server)
-	if err != nil {
-		writeAccessError(w, r, err)
-		return
-	}
-	tx, err := h.store.BeginUserManagement(ctx)
-	if err != nil {
-		httperr.Write(w, r, err)
+	tx, server, ok := memberTransaction(w, r, h.store, bound, true)
+	if !ok {
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
@@ -133,7 +127,7 @@ func (h membershipHandler) localRole(w http.ResponseWriter, r *http.Request) {
 		httperr.Write(w, r, fmt.Errorf("advance local server role revision: %w", err))
 		return
 	}
-	audit.AttributeServer(ctx, targetScope(t), "members."+duty, t.Name, t.UID)
+	audit.AttributeServer(ctx, targetScope(t), operation, t.Name, t.UID)
 	if err := commitPolicyChange(r, tx, h.auditor, u, role.ID, status, operation, rand.Text(), map[string]any{
 		"scope": targetScope(t), "serverUid": t.UID, "role": role,
 	}); err != nil {

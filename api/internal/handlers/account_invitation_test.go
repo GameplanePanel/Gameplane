@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,9 +13,10 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestAtomicInvitation(t *testing.T) {
@@ -59,13 +59,32 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 		t.Fatal(err)
 	}
 	h := membershipHandler{store, audit.New(store)}
-	version := "1"
-	var generation int64 = 1
-	resolve := func(_ context.Context, cluster, ns, name string) (access.Server, error) {
-		obj := &unstructured.Unstructured{}
+	rt := &access.Runtime{Store: store, Registry: bindingTestRegistry()}
+	ctx = access.WithRuntime(ctx, rt)
+	servers := rt.Registry.Default().Dynamic.Resource(kube.GVRs["servers"]).Namespace(scope.DefaultNamespace)
+	names := []string{"one", "two", "three"}
+	for i := range 65 {
+		names = append(names, "selected-"+strconv.Itoa(i))
+	}
+	for _, name := range names {
+		obj := fleetObject("GameServer", scope.DefaultNamespace, name, "uid-"+name)
+		obj.SetResourceVersion("1")
+		obj.SetGeneration(1)
+		if _, err := servers.Create(ctx, obj, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update := func(version string, generation int64) {
+		t.Helper()
+		obj, err := servers.Get(ctx, "two", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
 		obj.SetResourceVersion(version)
 		obj.SetGeneration(generation)
-		return access.Server{Object: obj, Target: access.Target{Cluster: cluster, RegistrationUID: "cluster-uid", Namespace: ns, NamespaceUID: "ns-uid", Name: name, UID: "uid-" + name}}, nil
+		if _, err := servers.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	g := access.DirectAssignment{Grants: []sa.Grant{{Action: "server.view"}}}
 	target := invitationTarget{Cluster: scope.DefaultCluster, Namespace: scope.DefaultNamespace, Name: "one", UID: "uid-one", DirectAssignment: g}
@@ -85,7 +104,7 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 		}
 		req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(raw))
 		w := httptest.NewRecorder()
-		audit.Middleware(h.auditor)(h.invitation(preview, resolve)).ServeHTTP(w, req.WithContext(auth.WithUser(ctx, caller)))
+		audit.Middleware(h.auditor)(h.invitation(preview)).ServeHTTP(w, req.WithContext(auth.WithUser(ctx, caller)))
 		return w
 	}
 	count := func(query string, want int) {
@@ -136,7 +155,7 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 	count(users, 0)
 	count(members, 0)
 	body.Preview = probe()
-	generation++
+	update("2", 2)
 	if w := call(false, body); w.Code != 409 {
 		t.Fatalf("stale save %d: %s", w.Code, w.Body)
 	}
@@ -155,7 +174,7 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 		t.Fatal(err)
 	}
 	body.Preview = probe()
-	version = "2" // A status-only write must leave the reviewed invitation valid.
+	update("3", 2) // A status-only write must leave the reviewed invitation valid.
 	if w := call(false, body); w.Code != 200 {
 		t.Fatalf("save %d: %s", w.Code, w.Body)
 	}
@@ -254,8 +273,8 @@ func atomicInvitationCases(t *testing.T, store *db.Store) {
 	checkInvitationTargetLimit(t, call, count, target)
 	leadID := seedUser(t, store, "bulk-inviter-without-lookup", assignedServersOnly, "")
 	if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,registration_uid,namespace_uid,server_uid,cluster,namespace,server_name,grants)
-		VALUES (?,'cluster-uid','ns-uid','uid-one',?,?,?,'[{"action":"server.view"},{"action":"members.view"},{"action":"members.invite"}]')`,
-		leadID, target.Cluster, target.Namespace, target.Name); err != nil {
+		VALUES (?,'local-generation',?,'uid-one',?,?,?,'[{"action":"server.view"},{"action":"members.view"},{"action":"members.invite"}]')`,
+		leadID, "uid-"+target.Namespace, target.Cluster, target.Namespace, target.Name); err != nil {
 		t.Fatal(err)
 	}
 	caller = &auth.User{ID: leadID, Username: "bulk-inviter-without-lookup"}

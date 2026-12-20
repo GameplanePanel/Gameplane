@@ -62,22 +62,6 @@ func pendingMemberReviews(ctx context.Context, tx db.Reader, subject int64, t ac
 	return count, nil
 }
 
-// Resolve again after reading the body or inventory, before taking the SQL
-// lock. The original UID is mandatory, but the owner and template rights must
-// come from the current object even when the UID has stayed the same.
-func freshMemberServer(ctx context.Context, prior access.Server) (access.Server, error) {
-	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return access.Server{}, db.ErrAccessConflict
-	}
-	t := prior.Target
-	live, err := rt.Resolve(ctx, t.Cluster, t.Namespace, t.Name)
-	if err != nil || targetScope(live.Target) != targetScope(t) || live.Target.UID != t.UID {
-		return access.Server{}, db.ErrAccessConflict
-	}
-	return live, nil
-}
-
 func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 	b, ok := access.ServerFrom(r.Context())
 	if !ok {
@@ -85,22 +69,17 @@ func (h membershipHandler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	server, err := freshMemberServer(ctx, b.Server)
-	if err != nil {
-		writeAccessError(w, r, err)
+	tx, server, ok := memberTransaction(w, r, h.store, b, false)
+	if !ok {
 		return
 	}
 	t := server.Target
-	tx, err := h.store.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
-	if err != nil {
-		httperr.Write(w, r, fmt.Errorf("begin membership snapshot: %w", err))
-		return
-	}
 	defer func() { _ = tx.Rollback() }()
 	user, ok := primaryActor(w, r, tx)
 	if !ok {
 		return
 	}
+	var err error
 	b.Snapshot, err = access.LoadIn(ctx, tx, user.ID, t)
 	if err != nil {
 		httperr.Write(w, r, err)
@@ -225,14 +204,8 @@ func (h membershipHandler) change(operation string) http.HandlerFunc {
 			}
 			body.UserID = id
 		}
-		server, err := freshMemberServer(ctx, b.Server)
-		if err != nil {
-			writeAccessError(w, r, err)
-			return
-		}
-		tx, err := h.store.BeginUserManagement(ctx)
-		if err != nil {
-			httperr.Write(w, r, err)
+		tx, server, ok := memberTransaction(w, r, h.store, b, true)
+		if !ok {
 			return
 		}
 		defer func() { _ = tx.Rollback() }()

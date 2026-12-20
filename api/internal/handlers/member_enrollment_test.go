@@ -13,10 +13,10 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
@@ -48,10 +48,10 @@ func TestPrepareMemberAccountAndAcceptOneTimeInvitation(t *testing.T) {
 				t.Fatal(err)
 			}
 			reqCtx := auth.WithUser(access.WithRuntime(req.Context(), rt), &auth.User{ID: actor, Perms: perms})
-			reqCtx = access.WithBinding(reqCtx, access.Binding{Server: access.Server{Target: target, Object: &unstructured.Unstructured{}}})
 			next.ServeHTTP(w, req.WithContext(reqCtx))
 		})
 	})
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
 	MountServerMembers(r, store, audit.New(store))
 	public := AcceptMemberInvitation(rt, auth.NewRegistry(store, nil, nil, "", nil))
 	call := func(handler http.Handler, path, uid string, body any, want int) []byte {

@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"database/sql"
-	"fmt"
 	"net/http"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -24,14 +22,8 @@ func MountMemberOptions(r chi.Router, store *db.Store) {
 		}
 		cfg := memberEnrollmentConfig()
 		localSetup := cfg.loginURL != "" && auth.NewRegistry(store, nil, nil, "", nil).LocalEnabled(ctx)
-		server, err := freshMemberServer(ctx, b.Server)
-		if err != nil {
-			writeAccessError(w, r, err)
-			return
-		}
-		tx, err := store.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
-		if err != nil {
-			httperr.Write(w, r, fmt.Errorf("begin member options snapshot: %w", err))
+		tx, server, ok := memberTransaction(w, r, store, b, false)
+		if !ok {
 			return
 		}
 		defer func() { _ = tx.Rollback() }()
