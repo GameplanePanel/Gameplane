@@ -23,16 +23,9 @@ TAG="${3:-${GAMEPLANE_E2E_TAG:-e2e}}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${HERE}/../.." && pwd)"
 
-# The release to upgrade FROM. Bump this at release time to the previous
-# published version.
-#
-# Deliberately an explicit constant rather than "resolve the newest published
-# chart": a regression test that silently changes what it tests is not a
-# regression test.
-#
-# 0.6.2 is the last stable release — its chart and operator/api/agent
-# images exist on GHCR — so this is the genuine upgrade path that users take
-# to the next release.
+# Pin the standalone access cutover fixture to a published release with the
+# migration 028 database. Keep defaultUpgradeFromVersion in the Go fixture
+# in sync. CI supplies GAMEPLANE_UPGRADE_FROM to exercise older migrations.
 FROM_VERSION="${GAMEPLANE_UPGRADE_FROM:-0.6.2}"
 # Releases from v0.4.0 on are published under the GameplanePanel org on GHCR;
 # v0.3.0 and older stay under the original ghcr.io/valgulnecron owner.
