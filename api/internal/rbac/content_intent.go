@@ -23,7 +23,7 @@ func BindContentIntent(ctx context.Context, action string) bool {
 	}
 	intent, _ := ctx.Value(contentIntentKey{}).(*contentIntent)
 	if intent == nil {
-		return access.RuntimeFrom(ctx) == nil
+		return false
 	}
 	return intent.action.CompareAndSwap(nil, &action)
 }

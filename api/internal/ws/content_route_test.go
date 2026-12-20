@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -116,5 +118,48 @@ func TestContentRoutesRequireScopedAgentAndCurrentIntent(t *testing.T) {
 	call("POST", "/install", approved, 403)
 	if calls.Load() != 9 || block.Load() {
 		t.Fatal("missing provider verification or dispatch after block")
+	}
+}
+
+func TestContentDispatchRefusesReplacementTemplate(t *testing.T) {
+	if rbac.BindContentIntent(t.Context(), "content.install") {
+		t.Fatal("bound an install without route admission")
+	}
+	for _, tc := range []struct{ method, suffix string }{
+		{"GET", ""}, {"DELETE", "?name=file.jar"}, {"POST", "/upload"}, {"POST", "/install"},
+	} {
+		t.Run(tc.method+tc.suffix, func(t *testing.T) {
+			ctx, store, k, reg := newGameRouteFixture(t, map[string]any{
+				"image": "game",
+				"capabilities": map[string]any{"mods": map[string]any{
+					"path": "mods", "install": map[string]any{"allowedHosts": []any{"example.com"}},
+				}},
+			}, `[{"action":"server.view"},{"action":"content.view"},{"action":"content.remove"},{"action":"content.upload"},{"action":"content.installUrl"}]`)
+			transport := &recordingAgentTransport{}
+			p := &proxy{k: k, transport: transport}
+			r := chi.NewRouter()
+			r.Use(rbac.MiddlewareWithServerAccess(&access.Runtime{Store: store, Registry: reg}, nil))
+			dispatched := false
+			path, _, _ := strings.Cut("/mods"+tc.suffix, "?")
+			r.MethodFunc(tc.method, "/servers/{name}"+path, func(w http.ResponseWriter, req *http.Request) {
+				templates := k.Dynamic.Resource(kube.GVRs["templates"])
+				original, err := templates.Get(ctx, "tmplx", metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				original.SetUID("replacement")
+				if _, err := templates.Update(ctx, original, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				dispatched = true
+				p.contentHTTP(path)(w, req)
+			})
+			rr := httptest.NewRecorder()
+			body := strings.NewReader(`{"url":"https://example.com/file.jar"}`)
+			r.ServeHTTP(rr, httptest.NewRequestWithContext(ctx, tc.method, "/servers/alpha/mods"+tc.suffix, body))
+			if !dispatched || rr.Code != http.StatusForbidden || transport.operation.path != "" {
+				t.Fatalf("dispatched=%t, status=%d, agent path=%s", dispatched, rr.Code, transport.operation.path)
+			}
+		})
 	}
 }

@@ -236,7 +236,8 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 					return false
 				}
 				for _, op := range ops {
-					if op.Action == "content.upload" && !server.SameContentPolicy(srv) {
+					if (op.Action == "content.upload" || op.Action == "content.remove" ||
+						op.Operation.Name == "GET /servers/{name}/mods") && !server.SameContentPolicy(srv) {
 						return false
 					}
 					if s.Decide(op, g).Status != access.Permitted {

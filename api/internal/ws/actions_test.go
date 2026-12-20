@@ -38,7 +38,7 @@ func newActionsFakeClient(t *testing.T, tmplSpec map[string]any) *kube.Client {
 	tmpl := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameTemplate",
-		"metadata":   map[string]any{"name": "tmplx"},
+		"metadata":   map[string]any{"name": "tmplx", "uid": "template-uid"},
 		"spec":       tmplSpec,
 	}}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
