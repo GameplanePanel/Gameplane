@@ -2,26 +2,13 @@ package serveraccess
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 )
 
 // Release fixtures record the inputs actually consumed by the reviewed
 // mappings from GameplanePanel/module@d33222bbe3b3e5683686ccb68eb4f04077597f3c.
 // Other commands, keys and metrics must never be selected by these seeds.
-const tf2Mapping = `{
-	"game":"team-fortress-2",
-	"image":"cm2network/tf2:latest@sha256:39c03ecbee022350a13aec49c7948263c00b5a0d5874b72faf0f4193de863e7b",
-	"storage":{"mountPath":"/home/steam/tf-dedicated","size":"15Gi"},
-	"env":[{"name":"HOME","value":"/home/steam"}],
-	"rcon":{"passwordEnv":"SRCDS_RCONPW","port":27015,"protocol":"source"},
-	"consoleMode":"rcon",
-	"configSchema":[{"default":"Gameplane TF2 Server","name":"SRCDS_HOSTNAME","type":"string"}],
-	"capabilities":{
-		"actions":[{"command":"say \"{{.Params.message}}\"","id":"broadcast","params":[{"displayName":"Message","name":"message","required":true,"type":"string"}]}],
-		"mods":{"extensions":[".so",".smx"],"install":{"allowedHosts":["github.com",".githubusercontent.com"],"maxSizeMB":256},"path":"tf/addons"}
-	}
-}`
-
 const palworldMapping = `{
 	"game":"palworld",
 	"image":"thijsvanloef/palworld-server-docker:latest@sha256:4145c58737fcd9f9f03d35de6bf33c0008b829b65d3080822bc46830bdb38fdf",
@@ -32,15 +19,19 @@ const palworldMapping = `{
 }`
 
 func TestBundledMappingsMatchReviewedDefinitions(t *testing.T) {
+	tf2Mapping, err := os.ReadFile("testdata/tf2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
 	roles := BaseRoleSeeds()
 	for _, tc := range []struct {
 		act, fixture string
 		role         Role
 	}{
-		{"files.write", tf2Mapping, roles[2]},
-		{"actions.run", tf2Mapping, roles[3]},
-		{"settings.game.edit", tf2Mapping, roles[3]},
-		{"settings.environment.view", tf2Mapping, roles[3]},
+		{"files.write", string(tf2Mapping), roles[2]},
+		{"actions.run", string(tf2Mapping), roles[3]},
+		{"settings.game.edit", string(tf2Mapping), roles[3]},
+		{"settings.environment.view", string(tf2Mapping), roles[3]},
 		{"metrics.view", palworldMapping, roles[3]},
 	} {
 		t.Run(tc.act, func(t *testing.T) {

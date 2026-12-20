@@ -48,6 +48,11 @@ func publicationClient(t *testing.T, cluster, alias string) (*kube.Client, *unst
 			"roles":             []any{map[string]any{"id": "referee", "displayName": "Referee", "permissions": []any{"pause"}}},
 		},
 	}
+	return verifiedTemplateClient(t, cluster, alias, publicationIdentity, spec)
+}
+
+func verifiedTemplateClient(t *testing.T, cluster, alias, identity string, spec map[string]any) (*kube.Client, *unstructured.Unstructured) {
+	t.Helper()
 	obj := fleetObject("GameTemplate", "", alias, "tpl-"+cluster)
 	obj.Object["spec"] = spec
 	controller := true
@@ -57,13 +62,14 @@ func publicationClient(t *testing.T, cluster, alias string) (*kube.Client, *unst
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := provenance.TemplateProof{Identity: publicationIdentity, Bundle: "sha256:bundle", TemplateUID: string(obj.GetUID()), ModuleUID: string(owner.UID), SpecDigest: digest}
+	proof := provenance.TemplateProof{Identity: identity, Bundle: "sha256:bundle", TemplateUID: string(obj.GetUID()), ModuleUID: string(owner.UID), SpecDigest: digest}
 	obj.SetAnnotations(map[string]string{provenance.ProofAnnotation: proof.Name()})
 	raw, err := json.Marshal(proof)
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := fleetObject("GameServer", scope.DefaultNamespace, "arena", "server-"+cluster)
+	server.SetResourceVersion("1")
 	server.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": alias}}
 	client := fleetTestClient(obj, server)
 	for name, uid := range map[string]string{metav1.NamespaceSystem: "reg-" + cluster, scope.DefaultNamespace: "ns-" + cluster} {
