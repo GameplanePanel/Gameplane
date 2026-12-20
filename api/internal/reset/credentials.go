@@ -11,10 +11,12 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
-// LegacyCredentialQueries lists the durable credential fields present in
+// legacyCredentialQueries lists the durable credential fields present in
 // the predecessor schema. Both backup formats compare the same projections.
 // Omit usage timestamps and transient sessions, which legitimately expire.
-func LegacyCredentialQueries(ctx context.Context, q db.Reader) (map[string]string, error) {
+// The digest uses the defaults that migration will assign. A physical
+// PostgreSQL COPY comparison must request only columns in the source.
+func legacyCredentialQueries(ctx context.Context, q db.Reader, normalize bool) (map[string]string, error) {
 	var version string
 	if err := q.QueryRowContext(ctx, "SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil {
 		return nil, fmt.Errorf("read credential schema: %w", err)
@@ -24,9 +26,12 @@ func LegacyCredentialQueries(ctx context.Context, q db.Reader) (map[string]strin
 		"oidc_links": "SELECT user_id,issuer,subject FROM oidc_links",
 		"api_tokens": "SELECT token,user_id FROM api_tokens",
 	}
-	share := "SELECT id,namespace,server_name,created_by,can_start,token_hash,expires_at,revoked_at,cluster"
+	// A pre-UID link uses its creation second to rule out a new server.
+	share := "SELECT id,namespace,server_name,created_by,can_start,token_hash,created_at,expires_at,revoked_at,cluster"
 	if version >= "013" {
 		share += ",server_uid"
+	} else if normalize {
+		share += ",''"
 	}
 	queries["share_links"] = share + " FROM share_links"
 	if version >= "023" {
@@ -35,7 +40,14 @@ func LegacyCredentialQueries(ctx context.Context, q db.Reader) (map[string]strin
 	if version >= "024" {
 		queries["sftp_ssh_keys"] = "SELECT id,user_id,public_key,fingerprint FROM sftp_ssh_keys"
 		queries["sftp_passwords"] = "SELECT user_id,hash FROM sftp_passwords"
-		queries["sftp_service_tokens"] = "SELECT id,cluster,digest,revoked_at FROM sftp_service_tokens"
+		// Only a chart seed can re-enroll an unbound service token.
+		service := "SELECT id,cluster,digest,revoked_at"
+		if version >= "026" {
+			service += ",seeded"
+		} else if normalize {
+			service += ",0"
+		}
+		queries["sftp_service_tokens"] = service + " FROM sftp_service_tokens"
 	}
 	if version >= "025" {
 		queries["sftp_cluster_endpoints"] = "SELECT cluster,address,host_key_fingerprint FROM sftp_cluster_endpoints"
@@ -45,8 +57,8 @@ func LegacyCredentialQueries(ctx context.Context, q db.Reader) (map[string]strin
 
 // FencedCredentialQueries binds the backup to the same audit anchors as the
 // live database. Keep the versioned recovery policy independent of retention.
-func FencedCredentialQueries(ctx context.Context, q db.Reader) (map[string]string, error) {
-	queries, err := LegacyCredentialQueries(ctx, q)
+func FencedCredentialQueries(ctx context.Context, q db.Reader, normalize bool) (map[string]string, error) {
+	queries, err := legacyCredentialQueries(ctx, q, normalize)
 	if err != nil {
 		return nil, fmt.Errorf("inspect legacy credential schema: %w", err)
 	}
@@ -58,7 +70,7 @@ func FencedCredentialQueries(ctx context.Context, q db.Reader) (map[string]strin
 // unused role need not advance the audit head. Normalize migration defaults
 // so the fenced input is stable across an interrupted schema upgrade.
 func fencedDigest(ctx context.Context, q db.Reader, migrated bool, report Report) (string, error) {
-	queries, err := FencedCredentialQueries(ctx, q)
+	queries, err := FencedCredentialQueries(ctx, q, true)
 	if err != nil {
 		return "", fmt.Errorf("inspect fenced credential tables: %w", err)
 	}
@@ -73,7 +85,8 @@ func fencedDigest(ctx context.Context, q db.Reader, migrated bool, report Report
 	} else if ok {
 		login = "sftp_username"
 	}
-	queries["users"] = "SELECT id,pw_hash," + epoch + "," + login + " FROM users"
+	// An unclaimed display name is a default SFTP login.
+	queries["users"] = "SELECT id,display_name,pw_hash," + epoch + "," + login + " FROM users"
 	queries["roles"] = "SELECT name,builtin FROM roles"
 	if migrated {
 		queries["roles"] += " WHERE name <> '@assigned-servers-only'"

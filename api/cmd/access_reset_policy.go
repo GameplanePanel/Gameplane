@@ -66,24 +66,24 @@ func postgresPolicy(ctx context.Context, q db.Reader) (map[string]postgresPolicy
 	if err != nil {
 		return nil, fmt.Errorf("inspect account role source migration: %w", err)
 	}
-	users := "SELECT id,username,role,pw_hash FROM users"
+	users := "SELECT id,username,display_name,role,pw_hash"
 	if hasSource {
-		users = "SELECT id,username,role,pw_hash,session_epoch,role_source FROM users"
+		users += ",session_epoch,role_source"
 	} else if hasEpoch, err := db.HasMigration(ctx, q, "019_session_epoch.sql"); err != nil {
 		return nil, fmt.Errorf("inspect session epoch migration: %w", err)
 	} else if hasEpoch {
-		users = "SELECT id,username,role,pw_hash,session_epoch FROM users"
+		users += ",session_epoch"
 	}
 	if hasLogin, err := db.HasMigration(ctx, q, "027_sftp_login_name.sql"); err != nil {
 		return nil, fmt.Errorf("inspect SFTP login migration: %w", err)
 	} else if hasLogin {
-		users = "SELECT id,username,role,pw_hash,session_epoch,role_source,sftp_username FROM users"
+		users += ",sftp_username"
 	}
-	queries, err := reset.FencedCredentialQueries(ctx, q)
+	queries, err := reset.FencedCredentialQueries(ctx, q, false)
 	if err != nil {
 		return nil, fmt.Errorf("inspect PostgreSQL credentials: %w", err)
 	}
-	queries["users"] = users
+	queries["users"] = users + " FROM users"
 	queries["roles"] = "SELECT name,builtin FROM roles"
 	queries["role_permissions"] = "SELECT role_name,permission FROM role_permissions"
 	queries["user_role_bindings"] = "SELECT user_id,role_name,cluster,namespace FROM user_role_bindings"

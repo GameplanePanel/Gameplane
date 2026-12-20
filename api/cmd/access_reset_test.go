@@ -166,13 +166,13 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 	defer store.Close()
 	if _, err := store.DB.ExecContext(ctx, `CREATE TABLE schema_migrations(version TEXT);
 		INSERT INTO schema_migrations VALUES ('022_user_role_source.sql');
-		CREATE TABLE users(id INTEGER,username TEXT,role TEXT,pw_hash TEXT,session_epoch INTEGER,role_source TEXT);
-		INSERT INTO users VALUES (1,'admin','admin','hash',1,'manual'),(2,'alex','custom',NULL,0,'sso');
+		CREATE TABLE users(id INTEGER,username TEXT,role TEXT,pw_hash TEXT,session_epoch INTEGER,role_source TEXT,display_name TEXT);
+		INSERT INTO users VALUES (1,'admin','admin','hash',1,'manual',NULL),(2,'alex','custom',NULL,0,'sso','guest');
 		CREATE TABLE oidc_links(user_id INTEGER,issuer TEXT,subject TEXT);
 		CREATE TABLE config(key TEXT,value TEXT);
 		INSERT INTO config VALUES ('auth','provider'),('authCredentialBindings','recipients'),('modRegistryCredentialBindings','registries');
 		CREATE TABLE api_tokens(token TEXT,user_id INTEGER);
-		CREATE TABLE share_links(id TEXT,namespace TEXT,server_name TEXT,created_by INTEGER,can_start INTEGER,token_hash TEXT,expires_at TEXT,revoked_at TEXT,cluster TEXT,server_uid TEXT);
+		CREATE TABLE share_links(id TEXT,namespace TEXT,server_name TEXT,created_by INTEGER,can_start INTEGER,token_hash TEXT,created_at TEXT,expires_at TEXT,revoked_at TEXT,cluster TEXT,server_uid TEXT);
 		CREATE TABLE roles(name TEXT,builtin INTEGER);
 		INSERT INTO roles VALUES ('admin',1),('custom',0);
 		CREATE TABLE role_permissions(role_name TEXT,permission TEXT);
@@ -189,9 +189,9 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 		"COPY panel.audit_events (id, hash) FROM stdin;\n42\tlatest\n\\.\n" + links +
 		"COPY panel.config (key, value) FROM stdin;\nauth\tprovider\nauthCredentialBindings\trecipients\nmodRegistryCredentialBindings\tregistries\ntelemetry\tignored\n\\.\n" +
 		"COPY panel.api_tokens (token, user_id) FROM stdin;\n\\.\n" +
-		"COPY panel.share_links (id, namespace, server_name, created_by, can_start, token_hash, expires_at, revoked_at, cluster, server_uid) FROM stdin;\n\\.\n" +
-		"COPY panel.users (username, id, \"role\", role_source, session_epoch, pw_hash, extra) FROM stdin;\n" +
-		"alex\t2\tcustom\tsso\t0\t\\N\tignored\nadmin\t1\tadmin\tmanual\t1\thash\tignored\n\\.\n" +
+		"COPY panel.share_links (id, namespace, server_name, created_by, can_start, token_hash, created_at, expires_at, revoked_at, cluster, server_uid) FROM stdin;\n\\.\n" +
+		"COPY panel.users (username, id, \"role\", role_source, session_epoch, pw_hash, display_name, extra) FROM stdin;\n" +
+		"alex\t2\tcustom\tsso\t0\t\\N\tguest\tignored\nadmin\t1\tadmin\tmanual\t1\thash\t\\N\tignored\n\\.\n" +
 		"COPY panel.roles (name, builtin) FROM stdin;\ncustom\t0\nadmin\t1\n\\.\n" +
 		"COPY panel.role_permissions (role_name, permission) FROM stdin;\nadmin\t*\ncustom\tservers:read\n\\.\n" +
 		"COPY panel.user_role_bindings (user_id, role_name, cluster, namespace) FROM stdin;\n" +
@@ -210,6 +210,7 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 	}
 	for name, changed := range map[string]string{
 		"stale password":          strings.Replace(data, "\thash\t", "\told\t", 1),
+		"default SFTP login":      strings.Replace(data, "\tguest\t", "\tother\t", 1),
 		"stale provider":          strings.Replace(data, "\tprovider\n", "\told\n", 1),
 		"recipient history":       strings.Replace(data, "authCredentialBindings\trecipients\n", "", 1),
 		"registry history":        strings.Replace(data, "modRegistryCredentialBindings\tregistries\n", "", 1),

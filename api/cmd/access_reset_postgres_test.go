@@ -67,6 +67,8 @@ func TestPostgresResetVerifiesCustomDump(t *testing.T) {
 		"UPDATE access_reset_state SET active=0 WHERE id=1",
 		"INSERT INTO users(id,username,role) VALUES (1,'admin','admin')",
 		"INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind) VALUES (1,'admin','local','*','primary')",
+		"INSERT INTO share_links(id,namespace,server_name,created_by,token_hash,created_at) VALUES ('old','games','survival',1,'private-old','2026-07-01T00:00:00Z')",
+		"INSERT INTO sftp_service_tokens(id,cluster,digest,prefix,created_at,seeded) VALUES (7,'local','private-seed','test','2026-07-01T00:00:00Z',1)",
 	} {
 		if _, err := live.DB.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -132,28 +134,30 @@ func TestPostgresResetVerifiesCustomDump(t *testing.T) {
 	if err := checkPostgresCopy(bytes.NewReader(data), expected(), wrong); err == nil {
 		t.Fatal("a dump with the wrong audit head passed")
 	}
-	for _, change := range []string{
-		"INSERT INTO config(key,value,updated_at) VALUES ('auth','changed','now')",
-		"INSERT INTO sftp_passwords(user_id,hash,length,created_at) VALUES (1,'rotated',32,'now')",
-		"UPDATE users SET sftp_username='different' WHERE id=1",
+	for _, tc := range []struct{ change, undo string }{
+		{"UPDATE users SET display_name='private-alias' WHERE id=1", "UPDATE users SET display_name=NULL WHERE id=1"},
+		{"UPDATE sftp_service_tokens SET seeded=0 WHERE id=7", "UPDATE sftp_service_tokens SET seeded=1 WHERE id=7"},
+		{"UPDATE share_links SET created_at='2026-07-01T00:00:01Z' WHERE id='old'", "UPDATE share_links SET created_at='2026-07-01T00:00:00Z' WHERE id='old'"},
+		{"INSERT INTO config(key,value,updated_at) VALUES ('auth','changed','now')", "DELETE FROM config WHERE key='auth'"},
+		{"INSERT INTO sftp_passwords(user_id,hash,length,created_at) VALUES (1,'rotated',32,'now')", "DELETE FROM sftp_passwords"},
+		{"UPDATE users SET sftp_username='different' WHERE id=1", "UPDATE users SET sftp_username=NULL WHERE id=1"},
 	} {
-		if _, err := live.DB.ExecContext(ctx, change); err != nil {
+		if _, err := live.DB.ExecContext(ctx, tc.change); err != nil {
 			t.Fatal(err)
 		}
 		before := fence
 		fence = dryRun()
-		if before.Digest == fence.Digest || checkPostgresCopy(bytes.NewReader(data), expected(), fence) == nil {
-			t.Fatalf("accepted a stale backup after %s", change)
+		if before.AuditID != fence.AuditID || before.AuditHash != fence.AuditHash || before.Digest == fence.Digest ||
+			checkPostgresCopy(bytes.NewReader(data), expected(), fence) == nil {
+			t.Fatalf("failed to isolate a stale dump after %s", tc.change)
 		}
-	}
-	for _, revert := range []string{"DELETE FROM config WHERE key='auth'", "DELETE FROM sftp_passwords", "UPDATE users SET sftp_username=NULL WHERE id=1"} {
-		if _, err := live.DB.ExecContext(ctx, revert); err != nil {
+		if _, err := live.DB.ExecContext(ctx, tc.undo); err != nil {
 			t.Fatal(err)
 		}
-	}
-	fence = dryRun()
-	if err := checkPostgresCopy(bytes.NewReader(data), expected(), fence); err != nil {
-		t.Fatalf("reverting credentials did not restore parity: %v", err)
+		fence = dryRun()
+		if before.Digest != fence.Digest || checkPostgresCopy(bytes.NewReader(data), expected(), fence) != nil {
+			t.Fatalf("reverting %s did not restore parity", tc.change)
+		}
 	}
 	if _, err := live.DB.ExecContext(ctx, `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind)
 		VALUES (1,'viewer','remote','games','legacy')`); err != nil {

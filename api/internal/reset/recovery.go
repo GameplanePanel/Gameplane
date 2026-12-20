@@ -106,19 +106,23 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 	}
 	h := sha256.New()
 	encoder := json.NewEncoder(h)
-	queries, err := LegacyCredentialQueries(ctx, tx)
+	queries, err := legacyCredentialQueries(ctx, tx, false)
 	if err != nil {
 		return result, fmt.Errorf("inspect recovery credential tables: %w", err)
 	}
 	// Use named columns. Only authorization fields belong in a checkpoint.
 	maps.Copy(queries, serverPolicyQueries())
-	queries["users"] = "SELECT id,username,role,role_source,suspended,pw_hash,session_epoch,sftp_username FROM users"
+	queries["users"] = "SELECT id,username,display_name,role,role_source,suspended,pw_hash,session_epoch,sftp_username FROM users"
 	queries["access_owner_transfer_journal"] = "SELECT operation_id,receipt,audit_event FROM access_owner_transfer_journal"
 	queries["access_reset_review"] = "SELECT id,source,subject_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,prior_role,disposition,decided_by,decided_at,evidence,observed_at FROM access_reset_review"
 	queries["access_reset_state"] = "SELECT revision FROM access_reset_state"
 	queries["sftp_service_tokens"] = "SELECT id,cluster,digest,revoked_at,seeded,registration_uid FROM sftp_service_tokens"
 	queries["sftp_cluster_endpoints"] = "SELECT cluster,address,host_key_fingerprint,registration_uid FROM sftp_cluster_endpoints"
-	queries["member_account_invitations"] = "SELECT user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch,token_hash,expires_at,primary_role,targets,token_issuer_id FROM member_account_invitations"
+	// Setup requires both addresses to agree. Other profile email changes
+	// do not affect authorization.
+	queries["member_account_invitations"] = `SELECT i.user_id,i.issuer_id,i.registration_uid,i.namespace_uid,i.server_uid,
+		i.email,u.email,i.session_epoch,i.token_hash,i.expires_at,i.primary_role,i.targets,i.token_issuer_id
+		FROM member_account_invitations i LEFT JOIN users u ON u.id=i.user_id`
 	if err := encodePolicies(ctx, tx, encoder, queries); err != nil {
 		return result, fmt.Errorf("hash recovery policy: %w", err)
 	}

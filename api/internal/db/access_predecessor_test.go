@@ -9,6 +9,12 @@ import (
 // 028. Both database rehearsals enter through the real upgrade migration.
 func PrepareAccessPredecessor(t *testing.T, s *Store) {
 	t.Helper()
+	PrepareAccessSchemaBefore(t, s, "029")
+}
+
+// PrepareAccessSchemaBefore stops before the named migration prefix.
+func PrepareAccessSchemaBefore(t *testing.T, s *Store, next string) {
+	t.Helper()
 	ctx := t.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -23,7 +29,7 @@ func PrepareAccessPredecessor(t *testing.T, s *Store) {
 		t.Fatal(err)
 	}
 	for _, file := range files {
-		if file.name >= "029" {
+		if file.name >= next {
 			break
 		}
 		body, err := fs.ReadFile(migrations, file.path)
@@ -34,8 +40,10 @@ func PrepareAccessPredecessor(t *testing.T, s *Store) {
 			t.Fatal(file.name, err)
 		}
 	}
-	if err := seedTelemetryState(ctx, tx, false); err != nil {
-		t.Fatal(err)
+	if next > "015" {
+		if err := seedTelemetryState(ctx, tx, false); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)

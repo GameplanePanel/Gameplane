@@ -100,6 +100,8 @@ For Helm, scale the published API Deployment to zero while ingress and external 
 
 The command checks the SHA-256 of a private backup copy before opening the database for writes. SQLite checks the copy read-only for integrity. PostgreSQL reads the custom archive without executing its SQL. Both compare the audit anchors, accounts, authentication settings, durable credentials, OIDC identities, roles, permissions and bindings against the fenced installation. A matching audit head alone is insufficient. The latest migration must match the pre-cutover schema, and the highest audit ID and its hash must match the fence.
 
+A share issued before servers had UIDs depends on the link creation time. A chart-managed SFTP token can re-enroll only if its original seed flag survives. A display name can also be the default SFTP login. The backup and fence cover all three. When switching binaries before activation, rerun the dry run and rebuild the fence from the trusted installation and matching backup. Keep the original fence for retries of an activation that already committed.
+
 The command refreshes the registration and server inventory after backup inspection, reruns the live report and commits schema migrations, the review queue, the reset boundary and the audit event in one transaction. After an interruption, restart the same command with the original fenced inputs, including the audit position and primary binding confirmations. An inactive upgraded database still requires a matching backup. A successful retry for the same boundary returns `active: true` and `activated: false`. It preserves decisions made since activation.
 
 ## Verify and reopen
@@ -136,7 +138,7 @@ The API accepts `POST /access/review/{inventoryItemId}/returning/preview` with `
 
 ## Refresh the recovery checkpoint
 
-Recovery requires a **version 2 checkpoint**. Earlier beta checkpoints omit credential and revocation data. Before relying on a backup, run the current binary against the trusted, activated installation with writers fenced, take a matching SQL and workload backup, and verify the checkpoint while the installation is still trusted.
+Recovery requires a **version 2 checkpoint** made with the current binary. Earlier beta builds can omit credential and revocation data even if they write version 2. Refresh the checkpoint after upgrading. Before relying on a backup, run the current binary against the trusted, activated installation with writers fenced, take a matching SQL and workload backup, and verify the checkpoint while the installation is still trusted.
 
 ```sh
 umask 077
@@ -147,7 +149,7 @@ jq -e '.version == 2' checkpoint-v2.json
 
 If retention removed every audit event, the latest ID and hash must still agree in `audit.checkpoint` and `audit.head`. A version 2 checkpoint made after full pruning by an older beta may show `auditId: 0` and an empty `auditHash`. Refresh it using the commands above on the trusted installation **before recovery**. An installation with no events and neither audit record keeps the empty position.
 
-Retain that file and the audit head independently of the backup. Refresh both after issuing or revoking credentials, renewing invitations, resetting passwords, changing sign-in providers or modifying access. The fingerprint covers password hashes, session epochs, OIDC links, sign-in settings, the identity provider and mod registry credential histories, MCP and SFTP credentials, endpoint identities and share links. For account setup it includes the token digest, expiry, issuer, role and reviewed server identities. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
+Retain that file and the audit head independently of the backup. Refresh both after issuing or revoking credentials, renewing invitations, resetting passwords, changing sign-in providers or modifying access. Also refresh them after a display name or SFTP login change. The fingerprint covers password hashes, session epochs, OIDC links, sign-in settings, provider and mod registry credential histories, MCP and SFTP credentials, endpoint identities and share links with their creation times. It includes both the pending account and invitation email addresses, token digest, expiry, issuer, role and reviewed server identities. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
 
 If the trusted installation is unavailable and you have only an older checkpoint, keep traffic fenced. Recover a matching independently verified backup or reconcile the missing decisions and credential revocations against trusted external evidence before establishing a new recovery point. Generating a checkpoint from an unverified restore cannot prove that revocations survived.
 
