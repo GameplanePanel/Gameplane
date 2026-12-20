@@ -114,6 +114,52 @@ non-Helm pruning controllers may not honor Helm's retention annotation. Configur
 the actual deployment controller's retention mechanism before changing an
 existing installation. The profile does not migrate the database or its users.
 
+## Remote workload identity
+
+Grant the identity in the **registered kubeconfig** a named `get` on each
+managed Namespace. The central API reads its UID before resolving access,
+including for primary panel administrators. A healthy `/version` probe alone
+does not establish workload access. Use a ClusterRole and ClusterRoleBinding
+on the remote cluster because Namespaces are cluster-scoped. Bind the following
+rule alongside existing workload permissions, replacing the example name with
+the exact managed names.
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gameplane-central-namespace-identity
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [gameplane-games]
+    verbs: [get]
+```
+
+In each managed game namespace include the following rule in the registered
+identity's Role. It lets the panel verify an owned Service's numeric
+LoadBalancer ingress before displaying it on a public share. Missing access
+hides an unverified endpoint.
+
+```yaml
+- apiGroups: [""]
+  resources: [services]
+  verbs: [get]
+```
+
+Check the credential directly from a trusted administration host.
+
+```sh
+kubectl --kubeconfig remote-kubeconfig.yaml auth can-i get namespaces/gameplane-games
+kubectl --kubeconfig remote-kubeconfig.yaml auth can-i get services -n gameplane-games
+```
+
+Neither check requires listing namespaces. The combined local API also reads
+the `kube-system` UID to identify its home cluster. The remote registration
+already has an independent UID. These grants belong to the registered
+identity. Keep the gateway ServiceAccount namespace-scoped.
+
+
 ## Remote inventory permissions
 
 The central API reads node inventory and storage totals directly from the selected
@@ -181,18 +227,13 @@ Kubernetes version. The Gameplane version identifies the central API build.
 Node-join token creation and kubeconfig issuance remain local-only operations and
 are unavailable while viewing a remote cluster.
 
-Kubernetes credentials and dashboard-user grants are separate. Once the remote
-registration's client has loaded, create a custom role containing `cluster:read`
-in **Users & RBAC → Roles**. Edit the intended user, choose that remote cluster,
-select the reader role and **All namespaces**, then add the grant. This grants
-inventory access only to that cluster; the user's local primary role and existing
-game-namespace grants remain separate. Changing a user's grants revokes their
-sessions, so that user must sign in again.
-
-Remote all-namespace roles may contain `cluster:read`, `modules:read`,
-`modules:manage`, `templates:read`, `templates:write`, and namespaced permissions.
-Wildcard or central-administration permissions are rejected, and a
-role cannot gain them later while it has remote all-namespace bindings.
+Dashboard permissions are separate from Kubernetes credentials. In the
+cluster’s **Access** tab, preview a workload role with `cluster:read` and
+assign it for the whole registration. Leave inherited server roles empty if
+the person only needs infrastructure access. The grant applies on the next
+request and leaves the account's primary panel role unchanged. See
+[workload roles](multicluster-ui.md#user-access) for namespace assignments
+and role changes.
 
 ### Optional OpenEBS thin-pool capacity
 

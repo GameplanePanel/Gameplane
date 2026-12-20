@@ -87,7 +87,7 @@ func TestStandalone_HelmPanelLifecycle(t *testing.T) {
 	p.expect(admin, http.MethodGet, "/admin/system-logs/api", nil, http.StatusNotImplemented)
 
 	// Step 3: refuse disallowed kubeconfigs, then register this Kind cluster.
-	first := standaloneRemoteAccount(t, "standalone-remote-a-"+suffix)
+	first := standaloneRemoteAccount(t, "standalone-remote-a-"+suffix, true)
 	for name, kubeconfig := range map[string]string{
 		"plain HTTP":           standaloneKubeconfig(t, "http://kubernetes.default.svc", first, false),
 		"outside allowed CIDR": standaloneKubeconfig(t, "https://203.0.113.10", first, false),
@@ -142,7 +142,7 @@ func TestStandalone_HelmPanelLifecycle(t *testing.T) {
 
 	// Step 5: replace the kubeconfig, revoke the first credential, and keep
 	// reaching the remote through the replacement.
-	second := standaloneRemoteAccount(t, "standalone-remote-b-"+suffix)
+	second := standaloneRemoteAccount(t, "standalone-remote-b-"+suffix, false)
 	p.expect(admin, http.MethodPut, "/clusters/"+standaloneCluster+"/kubeconfig", map[string]any{
 		"kubeconfig": standaloneKubeconfig(t, "https://kubernetes.default.svc", second, false),
 	}, http.StatusNoContent)
@@ -151,6 +151,13 @@ func TestStandalone_HelmPanelLifecycle(t *testing.T) {
 	}
 	standaloneWaitRevoked(t, first)
 	p.waitHealthy(admin)
+	// A healthy /version and access to GameServers are insufficient. Even
+	// the panel's primary admin needs a verified game namespace UID.
+	hidden := p.expect(admin, http.MethodGet, "/servers/"+game+query, nil, http.StatusNotFound)
+	if strings.Contains(string(hidden), uid) {
+		t.Fatal("server identity leaked without the namespace read")
+	}
+	grantRemoteNamespace(t, second.account)
 	p.waitServer(admin, "/servers/"+game+query, uid)
 
 	// Step 6: restart the API; the database and key survive, so the
@@ -397,31 +404,63 @@ func (p *standalonePanel) restart() {
 	})
 }
 
-// standaloneAccount is a ServiceAccount in the panel namespace, bound to
-// cluster-admin, and a bound token for it. Deleting the account revokes the
-// token.
+// standaloneAccount holds a bound token for the registered kubeconfig.
+// Its game RoleBinding and named namespace read are independent.
 type standaloneAccount struct {
 	account, token string
 }
 
-func standaloneRemoteAccount(t *testing.T, name string) standaloneAccount {
+func standaloneRemoteAccount(t *testing.T, name string, identity bool) standaloneAccount {
 	t.Helper()
 	ctx := t.Context()
 	k := envInstance.K8s
 	if _, err := k.CoreV1().ServiceAccounts(standaloneNamespace).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}}, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create remote ServiceAccount %s: %v", name, err)
 	}
+	rbac := k.RbacV1()
+	subject := []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: name, Namespace: standaloneNamespace}}
+	role := &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{"gameplane.local"}, Resources: []string{"gametemplates"}, Verbs: []string{"get"}},
+			{NonResourceURLs: []string{"/version", "/version/"}, Verbs: []string{"get"}},
+		},
+	}
+	if _, err := rbac.ClusterRoles().Create(ctx, role, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create remote template and version reader: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = rbac.ClusterRoles().Delete(context.Background(), name, metav1.DeleteOptions{})
+	})
 	binding := &rbacv1.ClusterRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "cluster-admin"},
-		Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: name, Namespace: standaloneNamespace}},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: name},
+		Subjects:   subject,
 	}
-	if _, err := k.RbacV1().ClusterRoleBindings().Create(ctx, binding, metav1.CreateOptions{}); err != nil {
+	if _, err := rbac.ClusterRoleBindings().Create(ctx, binding, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("bind remote ServiceAccount %s: %v", name, err)
 	}
 	t.Cleanup(func() {
-		_ = k.RbacV1().ClusterRoleBindings().Delete(context.Background(), name, metav1.DeleteOptions{})
+		_ = rbac.ClusterRoleBindings().Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
+	games := rbac.RoleBindings(standaloneGames)
+	if _, err := games.Create(ctx, &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "gameplane-api-games"},
+		Subjects:   subject,
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("bind managed game namespace: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = games.Delete(context.Background(), name, metav1.DeleteOptions{})
+	})
+	verifyNativeGrants(t, []nativeGrant{
+		{standaloneNamespace + "/" + name, "get", "gameplane.local", "gameservers", "", standaloneGames, "probe", true},
+		{standaloneNamespace + "/" + name, "get", "", "namespaces", "", "", standaloneGames, false},
+	})
+	if identity {
+		grantRemoteNamespace(t, name)
+	}
 	expiry := int64(3600)
 	token, err := k.CoreV1().ServiceAccounts(standaloneNamespace).CreateToken(ctx, name,
 		&authenticationv1.TokenRequest{Spec: authenticationv1.TokenRequestSpec{ExpirationSeconds: &expiry}}, metav1.CreateOptions{})
@@ -429,6 +468,29 @@ func standaloneRemoteAccount(t *testing.T, name string) standaloneAccount {
 		t.Fatalf("issue token for %s: %v", name, err)
 	}
 	return standaloneAccount{account: name, token: token.Status.Token}
+}
+
+func grantRemoteNamespace(t *testing.T, account string) {
+	t.Helper()
+	roles := envInstance.K8s.RbacV1().ClusterRoles()
+	role, err := roles.Get(t.Context(), account, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	role.Rules = append(role.Rules, rbacv1.PolicyRule{
+		APIGroups: []string{""}, Resources: []string{"namespaces"}, ResourceNames: []string{standaloneGames}, Verbs: []string{"get"},
+	})
+	if _, err := roles.Update(t.Context(), role, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	actor := standaloneNamespace + "/" + account
+	verifyNativeGrants(t, []nativeGrant{
+		{actor, "get", "", "namespaces", "", "", standaloneGames, true},
+		{actor, "get", "", "namespaces", "", "", "kube-system", false},
+		{actor, "list", "", "namespaces", "", "", "", false},
+		{actor, "get", "", "services", "", standaloneGames, "probe", true},
+		{actor, "list", "", "services", "", standaloneGames, "", false},
+	})
 }
 
 // standaloneKubeconfig builds a token kubeconfig for server, trusting the Kind

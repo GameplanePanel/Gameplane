@@ -132,7 +132,10 @@ unverified-TLS kubeconfigs; registers the Kind cluster with a ServiceAccount tok
 checks that registration adds no binding for the primary administrator; creates
 a GameServer with that administrator's existing session and waits for the
 operator's StatefulSet;
-replaces the kubeconfig, revokes the first token and reads the server again;
+replaces the kubeconfig and revokes the first token. A healthy registration
+with GameServer reads but no named Namespace read must hide the server from
+the primary admin. Granting `get` on that Namespace alone restores access
+without allowing namespace enumeration or a `kube-system` read. The test then
 restarts the API pod and reads it again; then deletes the server and the
 registration. The panel has its own database, key and login limiter (2 logins),
 so it spends none of the shared panel's login budget.

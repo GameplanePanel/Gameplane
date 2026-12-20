@@ -944,6 +944,9 @@ Kubernetes permissions only in the intended game namespaces. The chart adds the
 StatefulSet read permission for the local API; existing custom remote credentials
 must be updated too.
 
+For either registration path, grant the remote kubeconfig identity [`get` on each managed Namespace by name](gateway-install.md#remote-workload-identity). A cluster can report healthy while its workloads remain hidden if the API cannot verify their namespace UIDs. Include namespaced Service reads to verify LoadBalancer addresses on personal share links.
+
+
 ### Optional remote agent access
 
 Add a [private gateway in the target cluster](gateway-install.md) and

@@ -66,11 +66,7 @@ registration for configuration does not grant node inventory access.
 
 ## User access
 
-Kubernetes credentials and dashboard-user grants are separate. The registered
-kubeconfig needs permission to read the target cluster's resources; users need
-grants for the cluster and namespace they are accessing. See
-[remote inventory permissions](gateway-install.md#remote-inventory-permissions)
-for the Kubernetes roles.
+The registered kubeconfig needs [named Namespace reads](gateway-install.md#remote-workload-identity) for the UID of every managed namespace, including when a primary panel administrator opens the cluster. Check these separately from [remote inventory permissions](gateway-install.md#remote-inventory-permissions) and the user's cluster and namespace grants.
 
 Open the cluster's **Access** tab to review or create a workload role for a registration or namespace. Select the infrastructure permissions the person needs. Leave server-role inheritance empty for infrastructure-only access, or select the server roles that should apply to current and future matching servers. A published template-only role applies only to servers that match its approved identity.
 

@@ -323,6 +323,7 @@ remain available, but agent-backed operations are unavailable.
 The central API must reach each target's Kubernetes API directly. The gateway
 does not tunnel Kubernetes traffic. Use a kubeconfig containing credentials and
 CA data that are usable from the central host. Grant the credential's identity
+[named Namespace reads](gateway-install.md#remote-workload-identity) and
 Kubernetes access to the required Gameplane resources, plus the
 [streaming](install.md#pod-logs-and-pty-console-permissions) and
 [inventory](gateway-install.md#remote-inventory-permissions) permissions for
@@ -497,7 +498,7 @@ for the singleton boundary and the separate database readiness probe.
 | API cannot write `/data` | Restore volume ownership to `65532:65532`. A host bind mount needs those permissions too. |
 | API reports a missing key or credential authentication failure | Restore the original `panel.key` with its database. A new key cannot decrypt existing credentials. |
 | Registered cluster is unhealthy | Check the Kubernetes API address from the panel's network, embedded credentials, CA data, and target RBAC. Registration polling runs every 30 seconds. |
-| Cluster appears, but workload requests return 403 | Add the user's remote cluster/namespace grant, then sign in again. Also check the registered kubeconfig's Kubernetes permissions. |
+| Cluster is healthy, but workloads are empty or return 403 or 404 | Check [named Namespace reads](gateway-install.md#remote-workload-identity) with the registered kubeconfig, then review the person's access for that registration and namespace. |
 | Inventory works, but files or RCON do not | Check gateway routing, its cluster ID, certificate hostname, and central client URI SAN. Kubernetes health does not test the gateway. |
 | Module uploads fail | Check ConfigMap permissions and the matching operator namespace on the panel and target. |
 
