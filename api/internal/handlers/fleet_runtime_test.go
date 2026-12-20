@@ -75,8 +75,8 @@ func TestFleetAccessRequiresBindingForExactCallerAndTarget(t *testing.T) {
 	if b.Revalidate == nil || !b.Revalidate(ctx, user.ID) {
 		t.Fatal("missing live authorized control")
 	}
-	copy := fleetObject("GameServer", gs.GetNamespace(), "sibling", "sibling-id")
-	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace()).Create(ctx, copy, metav1.CreateOptions{}); err != nil {
+	sibling := fleetObject("GameServer", gs.GetNamespace(), "sibling", "sibling-id")
+	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace()).Create(ctx, sibling, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	r := chi.NewRouter()

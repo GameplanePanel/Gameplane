@@ -55,7 +55,17 @@ type collectionRead struct {
 }
 
 func beginCollection(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string) *collectionRead {
-	if !accessRuntimeReady(rt) || !workloadClientReady(k) {
+	if k == nil || k.Dynamic == nil {
+		return nil
+	}
+	return beginTypedCollection(ctx, rt, k, cl, ns)
+}
+
+// Fleet inventory can verify registration and typed resources even when
+// a storage source is unavailable. Only a live reader of the verified
+// scope may receive the corresponding availability issue.
+func beginTypedCollection(ctx context.Context, rt *access.Runtime, k *kube.Client, cl, ns string) *collectionRead {
+	if !accessRuntimeReady(rt) || k == nil || k.Typed == nil {
 		return nil
 	}
 	pin := rt.Registry.PinWorkloadClient(cl)

@@ -167,19 +167,23 @@ func TestFleetHiddenAndMissingFiltersMatch(t *testing.T) {
 }
 
 func TestFleetCachedRemoteCannotOutliveRegistration(t *testing.T) {
-	for _, mode := range []string{"missing", "incomplete", "standalone", "replaced", "hidden"} {
+	for _, mode := range []string{"missing", "incomplete", "standalone", "replaced", "offline-replaced", "hidden"} {
 		t.Run(mode, func(t *testing.T) {
 			rt, u, home, _ := inlineTestPlacement(t)
 			if mode != "hidden" {
 				bindAccountActor(t, rt.Store, u, "admin")
 			}
 			remote, _ := rt.Registry.Get("remote")
+			original := remote.Dynamic.(*dynamicfake.FakeDynamicClient)
+			if mode == "offline-replaced" {
+				remote.Dynamic = nil
+			}
 			if mode != "standalone" {
 				if err := home.Clusters().Delete(t.Context(), "remote", metav1.DeleteOptions{}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if mode == "replaced" {
+			if mode == "replaced" || mode == "offline-replaced" {
 				cr := newCluster("remote", nil, nil)
 				cr.SetUID("replacement")
 				if _, err := home.Clusters().Create(t.Context(), cr, metav1.CreateOptions{}); err != nil {
@@ -210,7 +214,7 @@ func TestFleetCachedRemoteCannotOutliveRegistration(t *testing.T) {
 					t.Fatalf("cached client distinguishable through %s: %s %s", path, all, direct)
 				}
 			}
-			if actions := remote.Dynamic.(*dynamicfake.FakeDynamicClient).Actions(); mode != "standalone" && len(actions) > 0 {
+			if actions := original.Actions(); mode != "standalone" && len(actions) > 0 {
 				t.Fatalf("queried stale workload: %v", actions)
 			}
 		})

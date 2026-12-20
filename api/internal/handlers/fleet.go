@@ -598,7 +598,7 @@ func (h fleetHandler) inventory(w http.ResponseWriter, req *http.Request) {
 	results := make([]result, len(allowed))
 	fleetParallel(len(allowed), func(i int) {
 		c := allowed[i]
-		results[i].read = beginCollection(ctx, rt, c.k, c.id, "*")
+		results[i].read = beginTypedCollection(ctx, rt, c.k, c.id, "*")
 		if !c.matches(results[i].read) {
 			results[i].read = nil
 			return
