@@ -227,7 +227,13 @@ func TestFleetCompatibilityLiveServers(t *testing.T) {
 			for _, denied := range []compatCredential{retired, blocked} {
 				denied.check(t, handler, row, "srv-uid", http.StatusNotFound)
 			}
-			if row.condition == "owner" {
+			// The frozen fleet table records the old outer gate. Spec 039
+			// confines personal links to their owner even for panel admins.
+			if strings.HasSuffix(row.path, ":shares") || strings.Contains(row.path, "/shares/") {
+				operator.check(t, handler, row, "srv-uid", http.StatusForbidden)
+				admin.check(t, handler, row, "srv-uid", http.StatusForbidden)
+				owner.check(t, handler, row, "srv-uid", http.StatusNoContent)
+			} else if row.condition == "owner" {
 				operator.check(t, handler, row, "srv-uid", http.StatusForbidden)
 				want := http.StatusNoContent
 				if strings.HasSuffix(row.path, ":collaborators") {

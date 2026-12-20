@@ -106,6 +106,7 @@ func TestCreateAndCloneCheckEverySelectedSecurityField(t *testing.T) {
 		src := obj.DeepCopy()
 		src.SetName(tc.name + "-source")
 		src.SetUID(types.UID(tc.name + "-uid"))
+		src.SetResourceVersion("1")
 		src.SetGeneration(4)
 		if _, err := servers.Create(ctx, src, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)

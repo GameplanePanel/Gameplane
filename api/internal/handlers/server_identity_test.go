@@ -198,6 +198,18 @@ func TestServerIdentity_CurrentLifecycleSucceeds(t *testing.T) {
 	}
 }
 
+func TestServerIdentity_ProvisionOnlyOwnerCannotCloneIdlePolicy(t *testing.T) {
+	gs := identityServer("authorized")
+	k := fakeKubeClient(gs)
+	rr := doWithUser(t, identityRouter(t, k, gs), "POST", "/servers/alpha:clone", cloneReq{NewName: "copy"}, &auth.User{ID: 42})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("cloned privileged idle settings: %d %s", rr.Code, rr.Body)
+	}
+	if _, err := k.GetServer(t.Context(), scope.DefaultNamespace, "copy"); !apierrors.IsNotFound(err) {
+		t.Fatalf("denied clone created an object: %v", err)
+	}
+}
+
 func TestServerIdentity_CurrentCloneAndDeleteSucceed(t *testing.T) {
 	for _, tc := range []struct {
 		method, suffix string
@@ -209,6 +221,8 @@ func TestServerIdentity_CurrentCloneAndDeleteSucceed(t *testing.T) {
 	} {
 		t.Run(tc.method+tc.suffix, func(t *testing.T) {
 			gs := identityServer("authorized")
+			// This owner may provision a basic server but has no fleet write grant.
+			unstructured.RemoveNestedField(gs.Object, "spec", "idle")
 			k := fakeKubeClient(gs)
 			router := identityRouter(t, k, gs)
 			rr := doWithUser(t, router, tc.method, "/servers/alpha"+tc.suffix, tc.body, &auth.User{ID: 42})
