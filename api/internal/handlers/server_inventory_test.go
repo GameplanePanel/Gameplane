@@ -167,9 +167,10 @@ func TestInventoryReadsSignedProofOncePerPage(t *testing.T) {
 		item.SetName(fmt.Sprintf("match-%d", i))
 		item.SetUID(types.UID(item.GetName()))
 		var setErr error
-		if i == 1 {
+		switch i {
+		case 1:
 			setErr = unstructured.SetNestedField(item.Object, "other/image", "spec", "image")
-		} else if i == 2 {
+		case 2:
 			setErr = unstructured.SetNestedField(item.Object, copied.GetName(), "spec", "templateRef", "name")
 		}
 		if setErr != nil {
