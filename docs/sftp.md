@@ -359,7 +359,9 @@ An active transfer stops within five seconds of access being withdrawn.
 After two seconds idle, the daemon rechecks access before returning
 buffered bytes. A read that takes more than five seconds also requires a
 current check before delivery. A new download or range request checks
-access itself. A denial discards the open response and all held bytes.
+access itself. If a file shrinks, a slow retry at the end of the file
+requires a fresh check before the client receives a partial packet.
+A denial discards that packet, the open response and all held bytes.
 A reader keeps at most 128 skipped ranges and 4 MiB of data for
 out-of-order requests.
 
