@@ -141,7 +141,27 @@ export async function seededServer(name: string, res: Pick<APIResponse, "ok" | "
 // without passing ?namespace=. The description annotation mirrors what the
 // create-server wizard writes (gameplane.local/description).
 export async function seedServer(request: APIRequestContext, opts: SeedServerOpts): Promise<SeededServer> {
-  const res = await apiSend(request, "POST", "/servers", {
+  return seededServer(opts.name, await createGameServer(request, opts));
+}
+
+// A deleting GameServer is already hidden by the API, but its finalizers
+// can still reserve the name. Retry only an explicit create conflict. The
+// successful POST must supply the identity used by the new cleanup.
+export async function recreateSeededServer(
+  request: APIRequestContext, previous: SeededServer, template: string,
+): Promise<SeededServer> {
+  const opts = { name: previous.name, template };
+  let response = await createGameServer(request, opts);
+  for (const wait of [250, 500, 1_000, 2_000, 4_000, 5_000, 5_000, 5_000]) {
+    if (response.status() !== 409) break;
+    await delay(wait);
+    response = await createGameServer(request, opts);
+  }
+  return seededServer(opts.name, response);
+}
+
+function createGameServer(request: APIRequestContext, opts: SeedServerOpts) {
+  return apiSend(request, "POST", "/servers", {
     apiVersion: "gameplane.local/v1alpha1",
     kind: "GameServer",
     metadata: {
@@ -152,7 +172,6 @@ export async function seedServer(request: APIRequestContext, opts: SeedServerOpt
     },
     spec: { templateRef: { name: opts.template } },
   });
-  return seededServer(opts.name, res);
 }
 
 // Generic mutating call with the CSRF header. Path is relative to the request's baseURL.

@@ -9,6 +9,7 @@ import { refereeControls, seedRefereeTemplate, type RefereePolicy } from "./_ref
 import {
   apiSend,
   deleteSeededServer,
+  recreateSeededServer,
   seedHeaders,
   seedRole,
   seedServer,
@@ -797,21 +798,8 @@ test.describe("per-server access on a live panel", () => {
       await reviewer.goto("/login");
       await new LoginPage(reviewer).login(ref.username, ref.password);
       await reviewer.waitForURL((url) => !url.pathname.startsWith("/login"));
-      const expectVisibility = async (seen: Seeded[], unseen: Seeded[]) => {
-        // Wait for the operator's effective GameTemplate and UID before checking the dashboard.
-        for (const server of seen) {
-          await expect
-            .poll(
-              async () =>
-                (
-                  await ctx.request.get(location(server.name), {
-                    headers: { Accept: "application/json" },
-                  })
-                ).status(),
-              { timeout: 45_000 },
-            )
-            .toBe(200);
-        }
+      const expectVisibility = async (seen: SeededServer[], unseen: SeededServer[]) => {
+        for (const server of seen) await waitForVisibleServer(ctx.request, server);
         await reviewer.goto("/servers");
         for (const s of seen)
           await expect(
@@ -873,17 +861,16 @@ test.describe("per-server access on a live panel", () => {
             { timeout: 60_000 },
           )
           .toBe(404);
-        const next = await seedServer(request, { name: server.name, template });
+        const next = await recreateSeededServer(request, server, template);
         clean.push(next);
+        expect(next.uid).not.toBe(server.uid);
+        await waitForVisibleServer(request, next, template);
         // Cleanup of the old fixture must never delete its replacement.
         const stale = await deleteSeededServer(request, server);
         expect(stale.status()).toBe(409);
-        const replacement = await read<{ metadata: { uid: string } }>(
-          request,
-          target,
-        );
-        expect(replacement.metadata.uid).not.toBe(old.metadata.uid);
+        const replacement = await read<{ metadata: { uid: string; deletionTimestamp?: string } }>(request, target);
         expect(replacement.metadata.uid).toBe(next.uid);
+        expect(replacement.metadata.deletionTimestamp).toBeUndefined();
         return next;
       };
       outsider = await replaceTemplate(outsider, cs2.name);
@@ -969,3 +956,32 @@ test.describe("per-server access on a live panel", () => {
     }
   });
 });
+
+async function waitForVisibleServer(
+  request: APIRequestContext,
+  server: SeededServer,
+  expectedTemplate?: string,
+) {
+  // A change between the initial lookup and the detail projection fails
+  // closed. Only absence is transient. A stale pin or wrong UID must fail.
+  await expect.poll(async () => {
+    const response = await request.get(location(server.name), {
+      headers: { Accept: "application/json", "X-Gameplane-Server-UID": server.uid },
+    });
+    if (response.status() === 404) return false;
+    expect(response.status(), server.name).toBe(200);
+    const current: {
+      metadata: { name: string; namespace: string; uid: string; annotations?: Record<string, string> };
+      spec?: { templateRef?: { name: string } };
+      status?: { templateRevision?: { effective?: string } };
+    } = await response.json();
+    expect(current.metadata).toMatchObject({ name: server.name, namespace, uid: server.uid });
+    if (!expectedTemplate) return true;
+
+    // Only the admin reads the operator's admitted snapshot. The referee
+    // must be able to verify identity without access to template settings.
+    expect(current.spec?.templateRef?.name).toBe(expectedTemplate);
+    const pin = current.metadata.annotations?.["gameplane.local/effective-template-revision"];
+    return !!pin && current.status?.templateRevision?.effective === pin;
+  }, { timeout: 45_000, message: "Waiting for " + server.name + " at UID " + server.uid }).toBe(true);
+}

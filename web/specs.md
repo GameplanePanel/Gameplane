@@ -791,6 +791,13 @@ open. The test checks the preview, direct refusal, continued use of Unpause
 and restoration of Pause after removal. Packaging and the real game's RCON
 transport are separate release checks.
 
+When replacing a fixture under the same name, wait for the operator to
+record the effective template on the new UID. A terminating object can be
+hidden while its finalizers still reserve its name. Only a refused create
+with HTTP 409 permits a retry. The test requires a new creation receipt,
+rejects cleanup using the previous UID and reads back the surviving server.
+The referee checks visible server identities without template settings.
+
 ### Review access removed during the upgrade
 
 A primary administrator sees pending people, server assignments, scope assignments and unknown targets in Users. Person details show only that person’s entries. Inspect a removed assignment, preview keeping it removed or choose a reviewed replacement. Bind a replacement to the exact review ID, person and destination identity. A resolved or changed entry closes its outstanding review. Returning inventory can add observations to the queue without granting access.
