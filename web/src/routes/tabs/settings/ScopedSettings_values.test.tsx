@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { resourceKey, ResourceTargetProvider } from "@/lib/resourceTarget";
@@ -21,7 +21,9 @@ function mount(views: Record<string, View>, duties: string[] = [], absent = fals
   const previews: { action: string; value?: unknown }[] = [];
   let configured = !absent;
   let version = "41";
-  const responses: { delayWrite?: Promise<void>; credentialError?: boolean } = {};
+  const responses: { delayWrite?: Promise<void>; credentialError?: boolean; canRemove?: boolean; canReplace?: boolean } = {
+    canRemove: !absent, canReplace: true,
+  };
   const denied = new Set<string>();
   vi.stubGlobal(
     "fetch",
@@ -50,7 +52,9 @@ function mount(views: Record<string, View>, duties: string[] = [], absent = fals
       if (url.searchParams.get("expectedUid") !== target.uid) throw new Error("missing selected UID");
       if (path.endsWith(":tunnel-credentials")) {
         if (responses.credentialError) return new Response(null, {status: 403});
-        if (init.method === "GET") return Response.json({ configured });
+        if (init.method === "GET") return Response.json({
+          configured, canRemove: responses.canRemove, canReplace: responses.canReplace,
+        });
         writes.push({ path, method: init.method!, body, version: url.searchParams.get("resourceVersion") });
         if (url.searchParams.get("resourceVersion") !== version) return new Response(null, { status: 409 });
         configured = init.method === "PUT";
@@ -277,6 +281,65 @@ it("withdraws cached tunnel status and controls when the credential read is refu
   });
   await waitFor(() => expect(screen.queryByText("Configured")).toBeNull());
   expect(screen.queryByRole("button", {name:"Remove tunnel credentials"})).toBeNull();
+});
+
+it("withdraws a credential draft on loss of replacement authority and cannot replay it on restoration", async () => {
+  const {client, responses, writes} = mount({
+    networking: {fields: {"tunnel.credentials": null}, controls: {"tunnel.credentials": {kind:"credentials", editable:false}}},
+  }, ["tunnelCredentials.replace","tunnelCredentials.remove"]);
+  const refresh = () => act(async () => {
+    await client.invalidateQueries({queryKey: resourceKey(target, "tunnel-credential-presence")});
+  });
+  fireEvent.change(await screen.findByRole("combobox", {name:"Provider"}),{target:{value:"frp"}});
+  fireEvent.change(screen.getByLabelText("Tunnel credentials",{selector:"input"}),{target:{value:"retired"}});
+  expect(screen.getByRole("button",{name:"Save credential"})).toBeEnabled();
+  delete responses.canReplace;
+  delete responses.canRemove;
+  await refresh();
+  await waitFor(()=>expect(screen.queryByRole("button",{name:"Save credential"})).toBeNull());
+  expect(screen.queryByRole("button",{name:"Remove tunnel credentials"})).toBeNull();
+  responses.canReplace = true;
+  await refresh();
+  expect(await screen.findByRole("button",{name:"Save credential"})).toBeDisabled();
+  expect(screen.getByLabelText("Tunnel credentials",{selector:"input"})).toHaveValue("");
+  expect(writes).toEqual([]);
+});
+
+it("can remove a confirmed broken credential reference without treating it as configured", async () => {
+  const {client, responses, writes} = mount({
+    networking: {fields: {"tunnel.credentials": null}, controls: {"tunnel.credentials": {kind:"credentials", editable:false}}},
+  }, ["tunnelCredentials.remove"],true);
+  expect(await screen.findByText("Not configured")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"Remove tunnel credentials"})).toBeNull();
+  responses.canRemove = true;
+  await act(async () => {
+    await client.invalidateQueries({queryKey: resourceKey(target,"tunnel-credential-presence")});
+  });
+  fireEvent.click(await screen.findByRole("button",{name:"Remove tunnel credentials"}));
+  await waitFor(()=>expect(writes[0]).toMatchObject({method:"DELETE",version:"41"}));
+});
+
+it("locks an enabled provider recipient and removes the enable option until setup succeeds", async () => {
+  const networking = {
+    fields: {"tunnel.credentials": null, "tunnel.provider":"frp", "tunnel.enabled": true},
+    controls: {"tunnel.credentials": {kind:"credentials", editable:false},
+      "tunnel.provider":control("string","Service"),"tunnel.enabled":control("boolean","Tunnel enabled")},
+  };
+  const {refetch, client, responses} = mount({networking}, ["tunnelCredentials.remove","tunnelCredentials.replace"]);
+  expect(await screen.findByText("Configured")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"Remove tunnel credentials"})).toBeNull();
+  expect(screen.getByLabelText("Service")).toBeDisabled();
+  const provider = within(await screen.findByRole("combobox",{name:"Provider"}));
+  expect(provider.getByRole("option",{name:"frp"})).toBeVisible();
+  expect(provider.queryByRole("option",{name:"playit"})).toBeNull();
+  networking.fields["tunnel.enabled"] = false;
+  await refetch("networking","42");
+  expect(await screen.findByRole("button",{name:"Remove tunnel credentials"})).toBeEnabled();
+  responses.credentialError = true;
+  await act(async () => {
+    await client.invalidateQueries({queryKey:resourceKey(target,"tunnel-credential-presence")});
+  });
+  await waitFor(()=>expect(screen.getByRole("option",{name:"true"})).toBeDisabled());
 });
 
 it("discards a conflicting tunnel replacement without sending it against a refreshed resource version", async () => {

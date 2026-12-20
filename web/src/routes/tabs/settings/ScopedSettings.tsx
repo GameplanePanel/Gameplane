@@ -11,6 +11,7 @@ import { booleanChoice, CONFIG_REDACTED_MARKER } from "@/lib/validation";
 import { ManagedContentField } from "@/components/server/ManagedContentField";
 import { plainLaunchArguments } from "@/lib/contentConfig";
 import { ScopedTunnelCredentials } from "./ScopedTunnelCredentials";
+import { tunnelRecipient, useTunnelPresence } from "./useTunnelPresence";
 import { editableControl, fieldPreview, useSettingsDrafts, useTypedSettings, type Draft, type Section } from "./useTypedSettings";
 
 const messages = defineMessages({
@@ -167,9 +168,15 @@ export function FieldEditor({
   const intl = useOptionalIntl();
   const qc = useQueryClient();
   const { queryKey, query, data, path } = useTypedSettings(target, section);
+  const networking = section === "networking";
+  const tunnel = useTunnelPresence(target, networking && data?.controls?.["tunnel.credentials"]?.kind === "credentials" &&
+    Object.hasOwn(data.fields, "tunnel.credentials"));
+  const recipientLocked = networking && (data?.fields["tunnel.enabled"] === true ||
+    tunnel.read && (!tunnel.status || tunnel.bound));
+  const canEnable = !tunnel.read || tunnel.status?.configured === true;
   // Reopening this section while its PUT is in flight must not offer a second
   // edit that would then be cleared by the first request's success handler.
-  const saving = useIsMutating({mutationKey: queryKey}) > 0;
+  const saving = useIsMutating({mutationKey: queryKey}) > 0 || (networking && tunnel.saving);
   const baseline = draft?.base ?? data;
   const values: Record<string, unknown> = {};
   const requests: Record<string, ActionRequest> = {};
@@ -186,6 +193,12 @@ export function FieldEditor({
       continue;
     }
     const parsed = parseInput(text, ctrl.kind);
+    if (networking && (tunnelRecipient(key) && recipientLocked ||
+      key === "tunnel.enabled" && parsed.value === true && !canEnable ||
+      key === "tunnel.provider" && !["frp","tailscale","playit"].includes(text))) {
+      valid = false;
+      continue;
+    }
     if (!parsed.valid || (ctrl.contentControl === "appendMods" && !plainLaunchArguments(text))) {
       valid = false;
       continue;
@@ -195,7 +208,7 @@ export function FieldEditor({
   }
   const permitted = useServerActionDecisions(target, requests);
   const canSave =
-    valid && Object.keys(values).length > 0 && Object.keys(requests).every((key) => permitted(key));
+    valid && !saving && Object.keys(values).length > 0 && Object.keys(requests).every((key) => permitted(key));
   const save = useMutation({
     mutationKey: queryKey,
     mutationFn: async () => {
@@ -212,6 +225,7 @@ export function FieldEditor({
       await Promise.all([
         qc.invalidateQueries({ queryKey: resourceKey(target, "typed-settings") }),
         qc.invalidateQueries({ queryKey: resourceKey(target, "server") }),
+          networking && qc.invalidateQueries({ queryKey: tunnel.queryKey }),
       ]);
     },
   });
@@ -243,7 +257,10 @@ export function FieldEditor({
               key={key}
               target={target}
               resourceVersion={data.resourceVersion}
-              refresh={() => void query.refetch()}
+              controls={tunnel}
+              savedProvider={data.fields["tunnel.provider"]}
+              enabled={data.fields["tunnel.enabled"] === true}
+              locked={saving || !!draft}
             />
           );
         const label =
@@ -262,8 +279,10 @@ export function FieldEditor({
             onRemove={() => change(key,"",true)} onUndo={() => change(key,"")} disabled={saving}/>;
         }
         const text = (editable ? draft?.edits[key] : undefined) ?? displayInput(val, kind, control?.choices);
-        const disabled = !editable || saving;
-        const options = kind === "boolean" ? ["true", "false"] : kind === "password" ? undefined : control?.choices;
+        const disabled = !editable || saving || (recipientLocked && tunnelRecipient(key));
+        const provider = networking && key === "tunnel.provider";
+        const options = provider ? ["frp","tailscale","playit"] :
+          kind === "boolean" ? ["true", "false"] : kind === "password" ? undefined : control?.choices;
         const status = data.securityStatus?.[key];
         return (
           <div key={key} className="space-y-1">
@@ -276,9 +295,10 @@ export function FieldEditor({
                   value={text}
                   onChange={(e) => change(key, e.target.value)}
                 >
-                  <option value="">{intl.formatMessage(messages.inherit)}</option>
+                  <option value="" disabled={provider}>{intl.formatMessage(messages.inherit)}</option>
                   {options.map((value) => (
-                    <option key={value} value={value}>
+                    <option key={value} value={value}
+                      disabled={networking && key === "tunnel.enabled" && value === "true" && !canEnable}>
                       {value}
                     </option>
                   ))}

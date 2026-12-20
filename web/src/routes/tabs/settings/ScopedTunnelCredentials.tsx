@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@heroui/react";
 import { defineMessages } from "react-intl";
 import { api, APIError } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
 import { httpAction, useServerActionDecisions } from "@/lib/useServerActionDecisions";
+import type { TunnelControls } from "./useTunnelPresence";
 
 const keys = { frp: "token", tailscale: "authKey", playit: "secretKey" } as const;
 const operation = "/servers/{name}:tunnel-credentials";
@@ -29,29 +30,48 @@ const requests = {
 export function ScopedTunnelCredentials({
   target,
   resourceVersion,
-  refresh,
+  controls,
+  savedProvider,
+  enabled,
+  locked,
 }: {
   target: ResourceTarget;
   resourceVersion: string;
-  refresh: () => void;
+  controls: TunnelControls;
+  savedProvider?: unknown;
+  enabled?: boolean;
+  locked?: boolean;
 }) {
   const intl = useOptionalIntl();
+  const client = useQueryClient();
   const allowed = useServerActionDecisions(target, requests);
   const [provider, setProvider] = useState<keyof typeof keys | "">("");
   const [secret, setSecret] = useState("");
   const [editVersion, setEditVersion] = useState("");
-  const params = new URLSearchParams({ namespace: target.namespace ?? "", expectedUid: target.uid ?? "" });
-  const path = "/servers/" + encodeURIComponent(target.name) + ":tunnel-credentials?" + params;
-  const credentials = useQuery({
-    queryKey: resourceKey(target, "tunnel-credential-presence"),
-    enabled: !!target.uid,
-    queryFn: ({ signal }) => api<{ configured: boolean }>(path, { cluster: target.cluster, signal }),
-    retry: false,
-    refetchInterval: 10000,
-  });
+  const {path, status, queryKey, saving} = controls;
+  // A credentials-only delegate can know the provider without being allowed
+  // to read that separate setting. A visible provider must match exactly.
+  const providers = Object.keys(keys).filter(id => savedProvider === undefined || savedProvider === id);
+  const replace = status?.canReplace === true && allowed("replace") && providers.length > 0;
+  const remove = !enabled && status?.canRemove === true && allowed("remove");
+  const ready = !!provider && providers.includes(provider) && !!secret.trim() && !!editVersion;
+  if ((provider || secret) && (!status?.canReplace || (!allowed.checking && !replace) ||
+    (provider && !providers.includes(provider)))) {
+    setSecret("");
+    setProvider("");
+    setEditVersion("");
+  }
+  const refresh = () => Promise.all([
+    client.invalidateQueries({queryKey}),
+    client.invalidateQueries({queryKey:resourceKey(target,"typed-settings")}),
+    client.invalidateQueries({queryKey:resourceKey(target,"server")}),
+  ]);
   const save = useMutation({
-    mutationFn: (mode: "replace" | "remove") =>
-      api<void>(
+    mutationKey: queryKey,
+    mutationFn: (mode: "replace" | "remove") => {
+      if (locked || !resourceVersion || (mode === "replace" ? !replace || !ready : !remove))
+        throw new Error("Tunnel credential change unavailable");
+      return api<void>(
         path + "&resourceVersion=" + encodeURIComponent(mode === "replace" ? editVersion : resourceVersion),
         {
           method: mode === "replace" ? "PUT" : "DELETE",
@@ -59,20 +79,20 @@ export function ScopedTunnelCredentials({
           body:
             mode === "replace" && provider ? { provider, values: { [keys[provider]]: secret } } : undefined,
         },
-      ),
+      );
+    },
     onSuccess: () => {
       setSecret("");
       setProvider("");
       setEditVersion("");
-      void credentials.refetch();
-      refresh();
+      return refresh();
     },
     onError: (err) => {
-      if (err instanceof APIError && err.status === 409) {
+      if (err instanceof APIError && [403,404,409].includes(err.status)) {
         setSecret("");
         setProvider("");
         setEditVersion("");
-        refresh();
+        return refresh();
       }
     },
   });
@@ -82,14 +102,19 @@ export function ScopedTunnelCredentials({
     description: "Label for the tunnel credential field and its status section",
   });
   return (
-    <fieldset className="space-y-2" disabled={save.isPending}>
+    <fieldset className="space-y-2" disabled={saving || locked}>
       <legend className="text-sm font-medium">{label}</legend>
-      {credentials.data && !credentials.isError && (
+      {status && (
         <output>
-          {intl.formatMessage(credentials.data.configured ? presence.configured : presence.unconfigured)}
+          {intl.formatMessage(status.configured ? presence.configured : presence.unconfigured)}
         </output>
       )}
-      {credentials.data && !credentials.isError && allowed("replace") && (
+      <p className="text-xs text-muted">{intl.formatMessage({
+        id: "web.routes.tabs.settings.scoped.tunnel_setup",
+        defaultMessage: "Save the provider before storing credentials. To change providers, disable the tunnel and remove its credentials first.",
+        description: "Explains the order of server tunnel setup and how to change the credential recipient.",
+      })}</p>
+      {replace && (
         <div className="flex flex-wrap items-end gap-2">
           <label>
             {intl.formatMessage({
@@ -114,7 +139,7 @@ export function ScopedTunnelCredentials({
                   description: "Prompt before choosing the tunnel provider that will receive a credential.",
                 })}
               </option>
-              {Object.keys(keys).map((id) => (
+              {providers.map((id) => (
                 <option key={id} value={id}>
                   {id}
                 </option>
@@ -131,7 +156,7 @@ export function ScopedTunnelCredentials({
           />
           <Button
             size="sm"
-            isDisabled={!provider || !secret || !editVersion || save.isPending}
+            isDisabled={!ready || !resourceVersion || saving || locked}
             onPress={() => save.mutate("replace")}
           >
             {intl.formatMessage({
@@ -142,11 +167,11 @@ export function ScopedTunnelCredentials({
           </Button>
         </div>
       )}
-      {credentials.data?.configured && !credentials.isError && allowed("remove") && (
+      {remove && (
         <Button
           size="sm"
           variant="ghost"
-          isDisabled={!resourceVersion || save.isPending}
+          isDisabled={!resourceVersion || saving || locked}
           onPress={() => save.mutate("remove")}
         >
           {intl.formatMessage({

@@ -1,11 +1,12 @@
 import { useMemo } from "react";
 import type { GameServer, GameTemplate } from "@/types";
-import { useResourceAccess, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
+import { hasServerAction, useResourceAccess, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
 import { useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
 import { contentEnvironment, plainLaunchArguments } from "@/lib/contentConfig";
 import { credentialEnvironment, reservedEnvironmentSecrets } from "@/lib/configCredentials";
 import { CONFIG_REDACTED_MARKER } from "@/lib/validation";
 import { editableControl, fieldPreview, useTypedSettings } from "./useTypedSettings";
+import { networkingChanges, sameTunnel, tunnelRecipient, useTunnelPresence } from "./useTunnelPresence";
 import type { SectionKey } from "./sections";
 
 const securityKeys = ["runAsUser", "runAsGroup", "fsGroup", "volumeOwnershipCheck"] as const;
@@ -24,7 +25,7 @@ export function useFullSettingsControls(
   const security = useTypedSettings(target, "security", canSecurity && (selected === "security" || securityChanges.length > 0));
   const securityFields = securityKeys.filter(key => security.data?.controls?.[key]?.editable === true &&
     Object.hasOwn(security.data.fields, key));
-  const requests: Record<string, ActionRequest> = {};
+  const requests: Record<string, ActionRequest> = networkingChanges(baseline?.spec.networking, draft?.spec.networking);
   let valid = true;
   for (const key of securityChanges) {
     if (!securityFields.includes(key)) valid = false;
@@ -68,7 +69,17 @@ export function useFullSettingsControls(
     aliases.has(row.name) || row.value === CONFIG_REDACTED_MARKER) === true;
   const env = draft?.spec.env ?? [];
   const envChanged = JSON.stringify(env) !== JSON.stringify(baseline?.spec.env ?? []);
-  const tunnelChanged = JSON.stringify(draft?.spec.networking?.tunnel) !== JSON.stringify(baseline?.spec.networking?.tunnel);
+  const before = baseline?.spec.networking?.tunnel;
+  const after = draft?.spec.networking?.tunnel;
+  const tunnelChanged = !sameTunnel(before, after);
+  const tunnel = useTunnelPresence(target, hasServerAction(access,"settings.networking.view") &&
+    (selected === "networking" || tunnelChanged));
+  if (tunnelChanged) {
+    if (after?.enabled && !before?.enabled && tunnel.status?.configured !== true) valid = false;
+    if (Object.values(requests).some(item => tunnelRecipient(item.selector?.field ?? "")) &&
+      (!tunnel.status || tunnel.bound || before?.enabled)) valid = false;
+  }
+  if (tunnel.saving) valid = false;
   if (envChanged || tunnelChanged) {
     if (env.some(row => reserved.has(row.valueFrom?.secretKeyRef?.name ?? ""))) valid = false;
   }
@@ -88,8 +99,8 @@ export function useFullSettingsControls(
       draft?.spec.version !== baseline?.spec.version)) valid = false;
   const permitted = useServerActionDecisions(target, requests, true);
   return {
-    locked, removalOnly, securityFields, envLocked, aliases, restrictedEnv, reserved, credentials,
+    locked, removalOnly, securityFields, envLocked, aliases, restrictedEnv, reserved, credentials, tunnel,
     valid: valid && Object.keys(requests).every(key => permitted(key)),
-    checking: permitted.checking || security.query.isLoading || game.query.isLoading,
+    checking: permitted.checking || security.query.isLoading || game.query.isLoading || tunnel.loading || tunnel.saving,
   };
 }

@@ -299,7 +299,7 @@ export const handlers = [
 
   // Tunnel credentials: GET returns configured status, PUT sets credentials, DELETE removes.
   http.get(/\/servers\/[^/]+:tunnel-credentials$/, () =>
-    HttpResponse.json({ configured: false, secretName: "", keys: [] }),
+    HttpResponse.json({ configured: false, canReplace: false, canRemove: false }),
   ),
   http.put(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),
   http.delete(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),
@@ -1251,7 +1251,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
 
     // Tunnel credentials
     http.get(/\/servers\/[^/]+:tunnel-credentials$/, () =>
-      HttpResponse.json({ configured: false, secretName: "", keys: [] }),
+      HttpResponse.json({ configured: false, canReplace: false, canRemove: false }),
     ),
     http.put(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),
     http.delete(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),

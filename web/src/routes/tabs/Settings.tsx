@@ -25,6 +25,7 @@ import { DangerSection } from "./settings/Danger";
 import { ScopedSettings, FieldEditor } from "./settings/ScopedSettings";
 import { useSettingsDrafts } from "./settings/useTypedSettings";
 import { useFullSettingsControls } from "./settings/useFullSettingsControls";
+import { sameTunnel } from "./settings/useTunnelPresence";
 import { useInlineBackupPolicy } from "./settings/useInlineBackupPolicy";
 import { samePolicy } from "@/lib/scheduleChanges";
 import { applyCapture, PartialCaptureSave, splitCaptureChange, useCaptureSettings, withCapture } from "./settings/captureSettings";
@@ -196,6 +197,10 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
         throw new SettingsConflictError(intl);
       }
       const original = baselineRef.current!;
+      // Enabling or editing a tunnel must never merge onto a different relay.
+      const tunnel = original.spec.networking?.tunnel;
+      if (!sameTunnel(tunnel, next.spec.networking?.tunnel) && !sameTunnel(tunnel, latest.spec.networking?.tunnel))
+        throw new SettingsConflictError(intl);
       if (policy.changed && !samePolicy(original.spec.backupPolicy, latest.spec.backupPolicy)) throw new SettingsConflictError(intl);
       const {general, toggle} = splitCaptureChange(original, next);
       const merged = mergeDraftOntoLatest(general, original, latest, intl);
@@ -213,6 +218,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
     onSuccess: (saved) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
       void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "typed-settings") });
+      void qc.invalidateQueries({ queryKey: controls.tunnel.queryKey });
       void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "access") });
       void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "captures") });
       const clone = structuredClone(saved);
@@ -244,6 +250,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
         }, {reason:errMsg(err.reason, intl)}));
         void qc.invalidateQueries({ queryKey: ["fleet"] });
         void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "typed-settings") });
+        void qc.invalidateQueries({ queryKey: controls.tunnel.queryKey });
         void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "server") });
       } else if (err instanceof SettingsConflictError || (err instanceof APIError && [409,412].includes(err.status))) {
         setConflict(true);
@@ -347,7 +354,9 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
           {section === "version"    && <VersionSection    draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} />}
           {section === "config" && raw && <GameConfigSection draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} storedConfig={baseline?.spec.config} locked={controls.locked} removalOnly={controls.removalOnly} onValidityChange={validityCallbacks.config} />}
           {section === "resources"  && <ResourcesSection  draft={draft} onChange={onChangeDraft} template={template} />}
-          {section === "networking" && <NetworkingSection draft={draft} onChange={onChangeDraft} template={template} onValidityChange={validityCallbacks.networking} />}
+          {section === "networking" && <NetworkingSection draft={draft} onChange={onChangeDraft} template={template}
+            tunnelControls={controls.tunnel} storedTunnel={baseline?.spec.networking?.tunnel}
+            onValidityChange={validityCallbacks.networking} />}
           {section === "env" && raw && <EnvVarsSection locked={controls.envLocked} aliases={controls.aliases}
             credentials={controls.credentials} reserved={controls.reserved} stored={baseline?.spec.env}
             restricted={controls.restrictedEnv} draft={draft} onChange={onChangeDraft} template={template} />}

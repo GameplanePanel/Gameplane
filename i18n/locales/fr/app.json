@@ -12531,29 +12531,9 @@
     "defaultMessage": "En attente",
     "description": "Networking: address status badge when the address assignment is still pending"
   },
-  "web.routes.tabs.settings.networking.cancel": {
-    "defaultMessage": "Annuler",
-    "description": "Button that closes the tunnel credential form without saving"
-  },
   "web.routes.tabs.settings.networking.comma_separated_tags_optional": {
     "defaultMessage": "Tags séparés par des virgules (facultatif).",
     "description": "Networking: hint under the Tailscale tags field saying tags are comma-separated and optional"
-  },
-  "web.routes.tabs.settings.networking.configured": {
-    "defaultMessage": "Configuré",
-    "description": "Networking: status text beside the tunnel credentials, shown when credentials are already stored"
-  },
-  "web.routes.tabs.settings.networking.credential_label_frp": {
-    "defaultMessage": "jeton frp",
-    "description": "Networking: name of the frp credential, shown as the credential input placeholder and in the help text"
-  },
-  "web.routes.tabs.settings.networking.credential_label_playit": {
-    "defaultMessage": "clé secrète playit",
-    "description": "Networking: name of the playit.gg credential, shown as the credential input placeholder and in the help text"
-  },
-  "web.routes.tabs.settings.networking.credential_label_tailscale": {
-    "defaultMessage": "clé d’authentification Tailscale",
-    "description": "Networking: name of the Tailscale credential, shown as the credential input placeholder and in the help text"
   },
   "web.routes.tabs.settings.networking.current_assignment": {
     "defaultMessage": "Attribution actuelle",
@@ -12709,15 +12689,7 @@
   },
   "web.routes.tabs.settings.networking.provider": {
     "defaultMessage": "Fournisseur",
-    "description": "Networking: field label for the tunnel provider picker, shown when a tunnel is enabled"
-  },
-  "web.routes.tabs.settings.networking.provider_and_credential_required": {
-    "defaultMessage": "Fournisseur et valeur d'identifiant requis",
-    "description": "Networking: error shown when a tunnel credential is saved without a provider or a value"
-  },
-  "web.routes.tabs.settings.networking.provider_stored_in_a_kubernetes_secret": {
-    "defaultMessage": "{provider} : stocké dans un Secret Kubernetes, jamais affiché.",
-    "description": "Networking: sentence with provider in span"
+    "description": "Networking: field label for the tunnel provider picker."
   },
   "web.routes.tabs.settings.networking.public_address_assigned_at_runtime": {
     "defaultMessage": "Adresse publique attribuée à l'exécution",
@@ -12743,17 +12715,9 @@
     "defaultMessage": "Retirer",
     "description": "Networking: icon-only button that removes one port mapping or key-value entry; read by screen readers; keep it short"
   },
-  "web.routes.tabs.settings.networking.remove_credential_failed": {
-    "defaultMessage": "Échec de la suppression de l'identifiant",
-    "description": "Networking: fallback error shown when removing a tunnel credential fails"
-  },
   "web.routes.tabs.settings.networking.remove_tunnel_credentials": {
     "defaultMessage": "Retirer les identifiants du tunnel",
     "description": "Networking: icon-only button that removes the stored tunnel credentials; read by screen readers; keep it short"
-  },
-  "web.routes.tabs.settings.networking.replace": {
-    "defaultMessage": "Remplacer",
-    "description": "Button that replaces the saved tunnel credential with a new one"
   },
   "web.routes.tabs.settings.networking.requested_address": {
     "defaultMessage": "Adresse demandée",
@@ -12766,18 +12730,6 @@
   "web.routes.tabs.settings.networking.save_credential": {
     "defaultMessage": "Enregistrer l'identifiant",
     "description": "Button that saves the tunnel credential"
-  },
-  "web.routes.tabs.settings.networking.save_credential_failed": {
-    "defaultMessage": "Échec de l'enregistrement de l'identifiant",
-    "description": "Networking: fallback error shown when saving a tunnel credential fails"
-  },
-  "web.routes.tabs.settings.networking.saving": {
-    "defaultMessage": "Enregistrement...",
-    "description": "Save button label while the tunnel credential is being saved"
-  },
-  "web.routes.tabs.settings.networking.secret_secretname": {
-    "defaultMessage": "Secret : {secretName}",
-    "description": "Networking: sentence with secretName in div"
   },
   "web.routes.tabs.settings.networking.server_address": {
     "defaultMessage": "Adresse du serveur",
@@ -12994,6 +12946,10 @@
   "web.routes.tabs.settings.scoped.status": {
     "defaultMessage": "Souhaité : {desired} · Appliqué : {applied}",
     "description": "Security setting: desired and current applied values for this field only."
+  },
+  "web.routes.tabs.settings.scoped.tunnel_setup": {
+    "defaultMessage": "Enregistrez le fournisseur avant de stocker les identifiants. Pour changer de fournisseur, désactivez le tunnel puis supprimez ses identifiants.",
+    "description": "Explains the order of server tunnel setup and how to change the credential recipient."
   },
   "web.routes.tabs.settings.scoped.unconfigured": {
     "defaultMessage": "Non configuré",

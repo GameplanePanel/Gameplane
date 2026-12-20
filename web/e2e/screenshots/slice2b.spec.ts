@@ -221,8 +221,7 @@ test.describe("Slice 2b: Mods/Modpacks/Backups + Settings (Desktop — 1440x900)
     await page.goto("/servers/mc-survival");
     await clickTab(page, "Settings");
     await clickTab(page, "Networking");
-    // Provider field only renders when tunnel is enabled in the spec. Use
-    // Expose field (always present) to confirm the Networking section loaded.
+    // Exposure is visible independently of the tunnel credential duties.
     await expect(page.getByText(/^expose$/i)).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(200);
     await capture(page, "J5pjJ3");
