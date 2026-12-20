@@ -70,7 +70,10 @@ export async function seedTemplate(
   request: APIRequestContext,
   name: string,
   serverAccess?: Record<string, unknown>,
-  mode: "idle" | "shell" = "idle",
+  mode: "idle" | "shell" | {
+    command: string[];
+    actions: { id: string; displayName: string; command: string; transport: "stdin" }[];
+  } = "idle",
 ): Promise<Seeded> {
   const res = await apiSend(request, "POST", "/templates", {
     apiVersion: "gameplane.local/v1alpha1",
@@ -82,7 +85,10 @@ export async function seedTemplate(
       game: "busybox",
       version: "1",
       image: "busybox:1.36",
-      command: mode === "shell" ? ["sh"] : ["sh", "-c", "echo gameplane-ready && sleep 100000"],
+      command: typeof mode === "object"
+        ? mode.command
+        : mode === "shell" ? ["sh"] : ["sh", "-c", "echo gameplane-ready && sleep 100000"],
+      ...(typeof mode === "object" ? { capabilities: { actions: mode.actions } } : {}),
       ports: [{ name: "noop", containerPort: 12345, advertise: true, protocol: "TCP" }],
       // The live console test opens the same PTY route as deployed clients.
       consoleMode: "pty",

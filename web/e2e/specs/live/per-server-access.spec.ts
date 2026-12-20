@@ -5,6 +5,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { LoginPage } from "../../pages/LoginPage";
+import { refereeControls, seedRefereeTemplate, type RefereePolicy } from "./_referee";
 import {
   apiSend,
   deleteSeededServer,
@@ -721,29 +722,23 @@ test.describe("per-server access on a live panel", () => {
     let roleCreated = false;
     let policyPath = "";
     try {
-      const cs2 = await seedTemplate(request, "cs2-" + tag, {
-          permissions: [{ id: "match-status", action: "server.view" }],
-          roles: [
-            {
-              id: "match-referee",
-              displayName: "Match referee " + tag,
-              permissions: ["match-status"],
-            },
-          ],
-        }),
+      const cs2 = await seedRefereeTemplate(request, tag),
         valheim = await seedTemplate(request, "valheim-" + tag);
       clean.push(cs2, valheim);
       const proposalPath = "/access/templates/" + cs2.name;
       await change(request, proposalPath, { operation: "approve" });
       policyPath = proposalPath;
-      const publication = await read<{
-        candidate: { identity: string };
-        policy: { roles: Record<string, { id: string }> };
-      }>(request, policyPath);
+      const publication = await read<{ policy: RefereePolicy }>(request, policyPath);
+      const { policy } = publication;
+      expect(policy.declared.administrator).toEqual(["pause", "resume"]);
+      expect(policy.activatedRecommendations["power-user"]).toBeUndefined();
+      const selectors = policy.permissions.pause.grant.selectors;
+      expect(selectors).toEqual([expect.objectContaining({ actionId: "pause-match" })]);
       const scopeRoleId = Object.keys(publication.policy.roles).find(
         (k) => publication.policy.roles[k].id === "match-referee",
       );
-      expect(scopeRoleId).toBeTruthy();
+      if (!scopeRoleId) throw new Error("Match referee was not published");
+      expect(policy.roles[scopeRoleId].permissions).toEqual(["match-status", "pause", "resume"]);
       const ref = await seedUser(request, {
         username: "ref-" + tag,
         role: "@assigned-servers-only",
@@ -842,6 +837,24 @@ test.describe("per-server access on a live panel", () => {
         [existing, match, independent],
         [outsider, elsewhere],
       );
+      await reviewer.goto(detail(existing.name, existing.uid));
+      const controls = refereeControls(request, reviewer, existing);
+      await controls.beforeBlock();
+      const id = "pause-" + tag;
+      await change(request, "/access/blocks/" + id, {
+        operation: "create",
+        rule: {
+          id, cluster: "local", namespace, server: existing.name, serverUid: existing.uid,
+          subjectUser: ref.id, action: "actions.run", selectors,
+        },
+      });
+      try {
+        await controls.duringBlock();
+      } finally {
+        await change(request, "/access/blocks/" + id, { operation: "remove" });
+      }
+      await controls.afterBlock();
+
       // templateRef is immutable. The supported change creates a new UID at the same name.
       const replaceTemplate = async (server: SeededServer, template: string) => {
         const target = location(server.name);

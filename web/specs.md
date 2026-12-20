@@ -776,6 +776,14 @@ Server Detail → Access separates direct membership from inherited fleet or wor
 - **Game template roles** (`/users?tab=template-roles`) compares the candidate with the published role. Inspect the originating template and revision, selected contribution and effects before confirming. A server-specific review uses the effective template, including a pinned revision. Changed template or server identity, a different selection or an obsolete digest requires another review.
 - **Blocks** (`/users?tab=blocks`) deny matching actions for the selected subject and target. An empty selector list covers all targets of that kind. Server-local roles apply only on their server. A stale target requires explicit rebind to a verified replacement. Discard a preview when the subject, rule or identity changes.
 
+The [live referee test](e2e/specs/live/per-server-access.spec.ts) checks existing
+and future matches. It uses the CS2 permission and command IDs with a small
+[PTY fixture](e2e/specs/live/_referee.ts) that records delivery. A primary
+administrator blocks Pause on one server while the referee keeps the page
+open. The test checks the preview, direct refusal, continued use of Unpause
+and restoration of Pause after removal. Packaging and the real game's RCON
+transport are separate release checks.
+
 ### Review access removed during the upgrade
 
 A primary administrator sees pending people, server assignments, scope assignments and unknown targets in Users. Person details show only that person’s entries. Inspect a removed assignment, preview keeping it removed or choose a reviewed replacement. Bind a replacement to the exact review ID, person and destination identity. A resolved or changed entry closes its outstanding review. Returning inventory can add observations to the queue without granting access.
