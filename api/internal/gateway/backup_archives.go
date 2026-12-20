@@ -2,9 +2,12 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -14,9 +17,53 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
 )
 
-// backupExportWorkerPort is the port the backup export worker listens on
-// inside its ClusterIP Service (spec 041).
-const backupExportWorkerPort = "9443"
+// Both worker certificates cover the complete in-cluster Service name.
+// Use it consistently with the local API, without relying on search domains.
+func archiveWorkerURL(service, namespace, path, uid string) string {
+	return "https://" + service + "." + namespace + ".svc.cluster.local:9443/" + path + "/" + uid
+}
+
+// Limit each dial independently of the stream. A dropped first connection
+// must leave time for another attempt before the gateway deadline.
+func (h *handler) archiveTransport() (*http.Transport, error) {
+	transport, err := h.transport(h.cfg.AgentTLS)
+	if err != nil {
+		return nil, err
+	}
+	if dial := transport.DialContext; dial != nil {
+		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			attempt, cancel := context.WithTimeout(ctx, workerconn.DialTimeout)
+			defer cancel()
+			return dial(attempt, network, addr)
+		}
+	}
+	return transport, nil
+}
+
+// Neither a worker response nor the incoming upload reader's error belongs
+// in the log. Keep the diagnostic independent of the request and its body.
+func logArchiveFailure(ctx context.Context, operation string, err error) {
+	slog.WarnContext(ctx, "gateway archive worker request failed", "operation", operation, "cause", archiveFailureCause(err))
+}
+
+func archiveFailureCause(err error) string {
+	var op *net.OpError
+	var lookup *net.DNSError
+	var cert *tls.CertificateVerificationError
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.As(err, &lookup):
+		return "dns"
+	case errors.As(err, &cert):
+		return "certificate"
+	case errors.As(err, &op) && op.Op == "dial":
+		return "connect"
+	}
+	return "transfer"
+}
 
 // serveBackupExport streams one ready backup archive from its export worker.
 // Every identity in the route is re-checked on each request: the GameServer,
@@ -60,13 +107,13 @@ func (h *handler) serveBackupExport(w http.ResponseWriter, req *http.Request, ta
 		http.NotFound(w, req)
 		return
 	}
-	transport, err := h.transport(h.cfg.AgentTLS)
+	transport, err := h.archiveTransport()
 	if err != nil {
 		http.Error(w, "backup export credentials unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer transport.CloseIdleConnections()
-	upstreamURL := "https://" + export.Status.ServiceName + "." + target.Namespace + ".svc.cluster.local:" + backupExportWorkerPort + "/export/" + target.ExportUID
+	upstreamURL := archiveWorkerURL(export.Status.ServiceName, target.Namespace, "export", target.ExportUID)
 	resp, err := workerconn.Do(ctx, transport.RoundTrip, func(rctx context.Context, _ io.Reader) (*http.Request, error) {
 		return http.NewRequestWithContext(rctx, http.MethodGet, upstreamURL, nil)
 	}, nil)
@@ -75,6 +122,7 @@ func (h *handler) serveBackupExport(w http.ResponseWriter, req *http.Request, ta
 		return
 	}
 	if err != nil {
+		logArchiveFailure(ctx, "export", err)
 		http.Error(w, "backup export worker unavailable", http.StatusBadGateway)
 		return
 	}
@@ -142,10 +190,6 @@ func copyFlushing(w http.ResponseWriter, body io.Reader) error {
 		}
 	}
 }
-
-// restoreUploadWorkerPort is the port the archive receiver worker listens on
-// inside its ClusterIP Service (spec 041).
-const restoreUploadWorkerPort = "9443"
 
 // restoreUploadDefaultMaxBytes caps one upload body when the gateway has no
 // configured limit (spec 041: 20 GiB).
@@ -216,13 +260,13 @@ func (h *handler) serveRestoreUpload(w http.ResponseWriter, req *http.Request, t
 		http.NotFound(w, req)
 		return
 	}
-	transport, err := h.transport(h.cfg.AgentTLS)
+	transport, err := h.archiveTransport()
 	if err != nil {
 		http.Error(w, "restore upload credentials unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	defer transport.CloseIdleConnections()
-	upstreamURL := "https://" + receiver + "." + target.Namespace + ".svc:" + restoreUploadWorkerPort + "/upload/" + target.RestoreUID
+	upstreamURL := archiveWorkerURL(receiver, target.Namespace, "upload", target.RestoreUID)
 	resp, err := workerconn.Do(ctx, transport.RoundTrip, func(rctx context.Context, b io.Reader) (*http.Request, error) {
 		upstream, err := http.NewRequestWithContext(rctx, http.MethodPut, upstreamURL, b)
 		if err != nil {
@@ -236,6 +280,7 @@ func (h *handler) serveRestoreUpload(w http.ResponseWriter, req *http.Request, t
 		return
 	}
 	if err != nil {
+		logArchiveFailure(ctx, "upload", err)
 		http.Error(w, "restore upload worker unavailable; the archive was not confirmed", http.StatusBadGateway)
 		return
 	}

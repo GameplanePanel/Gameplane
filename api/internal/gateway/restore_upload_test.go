@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
@@ -10,9 +11,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/workerconn"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -176,11 +179,39 @@ func TestRestoreUploadRejectsMissingLengthMethodAndQuery(t *testing.T) {
 	}
 }
 
+func TestArchiveFailureCauseOmitsRequestData(t *testing.T) {
+	private := errors.New("private filename from request body")
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{context.Canceled, "canceled"},
+		{context.DeadlineExceeded, "deadline"},
+		{&net.OpError{Op: "dial", Err: &net.DNSError{Err: private.Error()}}, "dns"},
+		{&tls.CertificateVerificationError{Err: private}, "certificate"},
+		{&net.OpError{Op: "dial", Err: private}, "connect"},
+		{private, "transfer"},
+	} {
+		if cause := archiveFailureCause(tc.err); cause != tc.want {
+			t.Errorf("archive failure cause = %q, want %q", cause, tc.want)
+		}
+	}
+}
+
 func TestRestoreUploadStreamsBodyToBoundReceiver(t *testing.T) {
+	checkUploadToBoundReceiver(t, false)
+}
+
+func TestRestoreUploadRetriesBeforeSendingToColdReceiver(t *testing.T) {
+	checkUploadToBoundReceiver(t, true)
+}
+
+func checkUploadToBoundReceiver(t *testing.T, cold bool) {
+	t.Helper()
 	h, cert := newFixture(t)
 	target := restoreUploadFixture(t, h, "Receiving", "rs-svc", "same-name", true)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut || r.URL.Path != "/upload/restore-uid" || r.Host != "rs-svc.games.svc:9443" {
+		if r.Method != http.MethodPut || r.URL.Path != "/upload/restore-uid" || r.Host != "rs-svc.games.svc.cluster.local:9443" {
 			t.Errorf("unexpected worker request %s %s %s", r.Method, r.Host, r.URL.Path)
 		}
 		if r.ContentLength != int64(len(restoreUploadBody)) {
@@ -197,7 +228,24 @@ func TestRestoreUploadStreamsBodyToBoundReceiver(t *testing.T) {
 		_, _ = w.Write([]byte("ok"))
 	}))
 	defer upstream.Close()
-	h.transport = workerTransport(t, upstream)
+	var attempts atomic.Int32
+	h.transport = func(files TLSFiles) (*http.Transport, error) {
+		tr, err := workerTransport(t, upstream)(files)
+		if err != nil {
+			return nil, err
+		}
+		dial := tr.DialContext
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if until, ok := ctx.Deadline(); !ok || time.Until(until) > workerconn.DialTimeout {
+				t.Error("worker dial has no bounded retry budget")
+			}
+			if attempts.Add(1) == 1 && cold {
+				return nil, &net.OpError{Op: "dial", Net: network, Err: &net.DNSError{IsNotFound: true}}
+			}
+			return dial(ctx, network, addr)
+		}
+		return tr, nil
+	}
 	req := request(t, cert, http.MethodPut, restoreUploadPathFor(t, target))
 	req.Body = io.NopCloser(strings.NewReader(restoreUploadBody))
 	req.ContentLength = int64(len(restoreUploadBody))
@@ -210,6 +258,13 @@ func TestRestoreUploadStreamsBodyToBoundReceiver(t *testing.T) {
 	}
 	if rr.Body.String() != "ok" {
 		t.Fatalf("body=%q", rr.Body.String())
+	}
+	want := int32(1)
+	if cold {
+		want++
+	}
+	if attempts.Load() != want {
+		t.Errorf("worker dials = %d, want %d", attempts.Load(), want)
 	}
 }
 
