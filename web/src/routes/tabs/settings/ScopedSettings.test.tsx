@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ResourceTargetProvider, resourceKey } from "@/lib/resourceTarget";
@@ -17,8 +18,8 @@ const access = {
   isCollaborator: false,
 };
 
-function mount(returnedUID: string = target.uid, conflict = false) {
-  const live = {uid: returnedUID, editable: true};
+function mount(returnedUID: string = target.uid, conflict = false, version = false) {
+  const live = { uid: returnedUID, editable: true, tag: "java17" };
   const writes: Record<string, unknown>[] = [];
   const previews: {
     expectedUid: string;
@@ -42,7 +43,7 @@ function mount(returnedUID: string = target.uid, conflict = false) {
       );
     }
     if (
-      url.pathname !== "/servers/arena/settings/networking" ||
+      url.pathname !== "/servers/arena/settings/" + (version ? "version" : "networking") ||
       url.searchParams.get("expectedUid") !== target.uid
     )
       throw new Error("unexpected request " + url.pathname);
@@ -52,6 +53,17 @@ function mount(returnedUID: string = target.uid, conflict = false) {
     } else {
       reads.push(url.pathname);
     }
+    if (version) return Response.json({
+      uid: live.uid, resourceVersion: "23",
+      fields: { version: "stable" },
+      controls: { version: { kind: "string", editable: true, versionChoices: {
+        versions: [{ id: "stable", displayName: "Stable", default: true }],
+        customVersion: {
+          selectionOnly: true, pattern: "^[0-9.]+$", images: [{ runtimeTag: live.tag }],
+          loaders: [{ loader: "forge", displayName: "Forge" }, { loader: "fabric", displayName: "Fabric" }],
+        },
+      } } },
+    });
     return Response.json({
       uid: live.uid,
       resourceVersion: "23",
@@ -65,7 +77,9 @@ function mount(returnedUID: string = target.uid, conflict = false) {
   vi.stubGlobal("fetch", fetcher);
   const onDirtyChange = vi.fn();
   const {client, unmount} = renderWithQuery(
-    <ResourceTargetProvider target={target} access={access}>
+    <ResourceTargetProvider target={target} access={version ? {
+      ...access, availableActions: ["settings.version.view", "settings.version.edit"],
+    } : access}>
       <SettingsTab name={target.name} ns={target.namespace} onDirtyChange={onDirtyChange} />
     </ResourceTargetProvider>,
   );
@@ -157,5 +171,55 @@ it("rechecks the same hostname draft after revocation and recovery and discards 
   expect(await screen.findByRole("alert")).toBeVisible();
   expect(screen.queryByRole("textbox",{name:"Hostname"})).toBeNull();
   expect(screen.queryByRole("button",{name:"Save changes"})).toBeNull();
+  expect(writes).toHaveLength(0);
+});
+
+it("previews and saves the combined custom version and loader on the selected server", async () => {
+  const { client, writes, previews, live } = mount(target.uid, false, true);
+  expect(await screen.findByRole("radio", { name: /Stable/ })).toBeChecked();
+  const save = screen.getByRole("button", { name: "Save changes" });
+  await userEvent.click(screen.getByRole("radio", { name: /Custom version/ }));
+  expect(save).toBeDisabled();
+  const version = screen.getByLabelText("Version");
+  fireEvent.change(version, { target: { value: "invalid" } });
+  expect(save).toBeDisabled();
+  expect(previews).toHaveLength(0);
+  fireEvent.change(version, { target: { value: "1.19" } });
+  fireEvent.change(screen.getByLabelText("Loader"), { target: { value: "fabric" } });
+  expect(screen.getByText(/on image java17/)).toBeVisible();
+  await waitFor(() => expect(save).toBeEnabled());
+  expect(previews.at(-1)).toMatchObject({ expectedUid: target.uid, requests: [{
+    action: "settings.version.edit", selector: { field: "version" }, value: "1.19+fabric",
+  }] });
+  const refresh = () => act(async () => {
+    await client.invalidateQueries({ queryKey: resourceKey(target, "decisions") });
+  });
+  live.editable = false;
+  await refresh();
+  await waitFor(() => expect(save).toBeDisabled());
+  expect(version).toHaveValue("1.19");
+  expect(writes).toHaveLength(0);
+  live.editable = true;
+  await refresh();
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await waitFor(() => expect(writes).toEqual([
+    { uid: target.uid, resourceVersion: "23", fields: { version: "1.19+fabric" } },
+  ]));
+});
+
+it("does not reinterpret a version draft when the template changes its runtime", async () => {
+  const { client, writes, live } = mount(target.uid, false, true);
+  await userEvent.click(await screen.findByRole("radio", { name: /Custom version/ }));
+  fireEvent.change(screen.getByLabelText("Version"), { target: { value: "1.19" } });
+  const save = screen.getByRole("button", { name: "Save changes" });
+  await waitFor(() => expect(save).toBeEnabled());
+  live.tag = "java21";
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: resourceKey(target, "typed-settings", "version") });
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Discard your edits");
+  expect(save).toBeDisabled();
+  fireEvent.click(save);
   expect(writes).toHaveLength(0);
 });

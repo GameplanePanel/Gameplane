@@ -59,12 +59,20 @@ describe("VersionSection", () => {
   it("warns about an image override and clears it", async () => {
     const draft = makeServer({ spec: { templateRef: { name: "x" }, image: "my/pin:1" } });
     const onChange = vi.fn();
-    render(<VersionSection draft={draft} onChange={onChange} template={versionedTemplate()} />);
+    render(<VersionSection canOverrideImage draft={draft} onChange={onChange} template={versionedTemplate()} />);
     expect(screen.getByText(/Image override active/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /Clear override/ }));
     const next = onChange.mock.calls.at(-1)![0];
     expect(next.spec.image).toBeUndefined();
+  });
+
+  it("keeps the warning but offers no way to remove a protected image", () => {
+    const draft = makeServer({ spec: { templateRef: { name: "x" }, image: "my/pin:1" } });
+    render(<VersionSection draft={draft} onChange={vi.fn()} template={versionedTemplate()} disabled />);
+    expect(screen.getByText(/Image override active/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Clear override/ })).toBeNull();
+    for (const option of screen.getAllByRole("radio")) expect(option).toBeDisabled();
   });
 
   it("explains itself when the template has no catalog", () => {

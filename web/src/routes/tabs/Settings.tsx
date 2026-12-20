@@ -13,7 +13,7 @@ import { settingsConfigErrors } from "@/lib/jvmStartup";
 
 import { GeneralSection } from "./settings/General";
 import { VersionSection } from "./settings/Version";
-import { resolveCustomVersion } from "@/lib/customVersion";
+import { resolveCustomVersion, selectedVersion } from "@/lib/customVersion";
 import { GameConfigSection } from "./settings/GameConfig";
 import { ResourcesSection } from "./settings/Resources";
 import { NetworkingSection } from "./settings/Networking";
@@ -178,7 +178,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
   // invalid editor text that has not yet been committed into the draft.
   const draftValid = controls.valid && capture.valid && policy.valid && !!template && !!draft &&
     settingsConfigErrors(template, draft, intl, baseline?.spec.config).length === 0 &&
-    customVersionOk(template, draft) &&
+    (selectedVersion(draft.spec) === selectedVersion(baseline?.spec) || customVersionOk(template, draft)) &&
     Object.values(sectionValidity).every(Boolean);
 
   if (!draftValid && fileWarnOpen) setFileWarnOpen(false);
@@ -303,7 +303,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
     if (savingRef.current) return;
     const original = baselineRef.current?.spec;
     const changed = JSON.stringify(next.spec.config) !== JSON.stringify(original?.config) ||
-      JSON.stringify(next.spec.env) !== JSON.stringify(original?.env) || next.spec.version !== original?.version;
+      JSON.stringify(next.spec.env) !== JSON.stringify(original?.env) || selectedVersion(next.spec) !== selectedVersion(original);
     setEditedSchema(changed ? editedSchema ?? schema : undefined);
     setDraft(next);
     setDirty(baselineRef.current ? isDirty(next, baselineRef.current) : false);
@@ -352,8 +352,9 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
         <fieldset key={section === "sharelinks" ? "sharelinks" : draftRevision} disabled={save.isPending} inert={save.isPending} className="min-w-0 flex-1 overflow-auto border-0 p-6 scrollbar-thin">
           {typed && <FieldEditor key={typed} section={typed} target={resourceTarget} draft={drafts[typed]}
             changeDraft={(next) => changeDraft(typed, next)} />}
-          {section === "general"    && <GeneralSection    draft={draft} onChange={onChangeDraft} template={template} />}
-          {section === "version"    && <VersionSection    draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} />}
+          {section === "general"    && <GeneralSection canOverrideImage={access.canOverrideImage} draft={draft} onChange={onChangeDraft} template={template} />}
+          {section === "version" && raw && <VersionSection disabled={!controls.canEditVersion}
+            canOverrideImage={access.canOverrideImage} draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} />}
           {section === "config" && raw && <GameConfigSection draft={draft} onChange={onChangeDraft} template={template} moduleText={moduleText} storedConfig={baseline?.spec.config} locked={controls.locked} removalOnly={controls.removalOnly} onValidityChange={validityCallbacks.config} />}
           {section === "resources"  && <ResourcesSection  draft={draft} onChange={onChangeDraft} template={template} />}
           {section === "networking" && <NetworkingSection draft={draft} onChange={onChangeDraft} template={template}
@@ -456,8 +457,8 @@ function isDirty(a: GameServer, b: GameServer): boolean {
 // Ignore display-only changes and status polls. A changed field type could
 // otherwise present an unsaved password as a plain text field.
 function schemaIdentity(template: GameTemplate): string {
-  const { configSchema, capabilities, versions, image, rcon } = template.spec;
-  return JSON.stringify([template.metadata.uid, image, configSchema, capabilities?.mods, versions, rcon?.passwordEnv, rcon?.passwordSecretRef]);
+  const { configSchema, capabilities, versions, customVersion, image, rcon } = template.spec;
+  return JSON.stringify([template.metadata.uid, image, configSchema, capabilities?.mods, versions, customVersion, rcon?.passwordEnv, rcon?.passwordSecretRef]);
 }
 
 // Strip status + resourceVersion before diffing so server-side updates

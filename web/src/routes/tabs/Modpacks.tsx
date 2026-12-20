@@ -109,7 +109,10 @@ export function ModpacksTab({
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   // All loaders toggle for the browser; off by default.
-  const [allLoaders, setAllLoaders] = useState(false);
+  const mayReadVersion = hasServerAction(access, "settings.version.view");
+  const maySwitchVersion = mayReadVersion && hasServerAction(access, "settings.version.edit");
+  const [showAll, setAllLoaders] = useState(false);
+  const allLoaders = maySwitchVersion && showAll;
 
   const modpackKey = resourceKey(resourceTarget, "modpack", name, ns);
   const serverKey = resourceKey(resourceTarget, "server", name, ns);
@@ -137,17 +140,13 @@ export function ModpacksTab({
   const canInstallDeps = hasDepsMode && verified && canView && canBrowse && !viewError &&
     hasServerAction(access, "content.installUrl");
 
-  const gv = activeVersion(tmpl, server);
+  const gv = mayReadVersion ? activeVersion(tmpl, server) : undefined;
   const loaderLabel = gv?.loader ? gv.loader.charAt(0).toUpperCase() + gv.loader.slice(1) : "";
   const mcVersionLabel = gv?.gameVersion
     ? intl.formatMessage({ id: "web.routes.tabs.modpacks.minecraft_version", defaultMessage: "Minecraft {version}", description: "Modpacks: label for the server's Minecraft version in the active modpack card; {version} is the version number" }, { version: gv.gameVersion })
     : "";
   const mcLabel = [mcVersionLabel, loaderLabel].filter(Boolean).join(" · ");
-  // The server's current version entry; picks that need another one switch it.
-  // A stale spec.version matches no entry, and the server then runs the
-  // template's default entry, so that is the version the switch is measured from.
-  const currentVersion = gv ?? tmpl?.spec.versions?.find((v) => v.default) ?? tmpl?.spec.versions?.[0];
-  const currentVersionId = currentVersion?.id;
+  const currentVersionId = gv?.id;
 
   const installMut = useMutation({
     mutationFn: (body: ModpackInstallBody) => Servers.installModpack(name, body, ns, destination?.uid),
@@ -209,7 +208,7 @@ export function ModpacksTab({
   const canRemove = verified && !!activePack && hasServerAction(access, "content.packRemove");
   const readyToChange = canChange && !modpackInFlight(view);
   const readyToRemove = canRemove && (!modpackInFlight(view) || view?.phase === "BackupFailed");
-  const review = JSON.stringify([resourceTarget, currentVersionId, activePack, destination, providers.map(p => [p.provider, modeFor(p.provider)])]);
+  const review = JSON.stringify([resourceTarget, maySwitchVersion, currentVersionId, activePack, destination, providers.map(p => [p.provider, modeFor(p.provider)])]);
   const [previous, setPrevious] = useState(review);
   if (previous !== review) setPrevious(review);
   if (previous !== review || !readyToChange) {
@@ -276,7 +275,7 @@ export function ModpacksTab({
   const serverVersionChange =
     confirm && switchTo
       ? {
-          from: customSuffix(currentVersion?.displayName || currentVersion?.id || server?.spec?.version || "", !!currentVersion?.custom),
+          from: customSuffix(gv?.displayName || gv?.id || "", !!gv?.custom),
           to: customSuffix(confirm.version.serverVersionName || switchTo, !!confirm.version.customVersion),
         }
       : undefined;
@@ -355,7 +354,7 @@ export function ModpacksTab({
           pillButtons={true}
           allLoaders={allLoaders}
           onAllLoadersChange={setAllLoaders}
-          hasAllLoaders={(p) => modeFor(p) === "env"}
+          hasAllLoaders={(p) => maySwitchVersion && modeFor(p) === "env"}
           renderItem={(p, provider) => {
             const envMode = modeFor(provider) === "env";
             const canManage = envMode ? readyToChange : modeFor(provider) === "deps" && canInstallDeps;

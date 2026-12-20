@@ -3,6 +3,7 @@ import type { GameServer, GameTemplate } from "@/types";
 import { hasServerAction, useResourceAccess, resourceCan, type ResourceTarget } from "@/lib/resourceTarget";
 import { useServerActionDecisions, type ActionRequest } from "@/lib/useServerActionDecisions";
 import { contentEnvironment, plainLaunchArguments } from "@/lib/contentConfig";
+import { selectedVersion } from "@/lib/customVersion";
 import { credentialEnvironment, reservedEnvironmentSecrets } from "@/lib/configCredentials";
 import { CONFIG_REDACTED_MARKER } from "@/lib/validation";
 import { editableControl, fieldPreview, useTypedSettings } from "./useTypedSettings";
@@ -27,6 +28,17 @@ export function useFullSettingsControls(
     Object.hasOwn(security.data.fields, key));
   const requests: Record<string, ActionRequest> = networkingChanges(baseline?.spec.networking, draft?.spec.networking);
   let valid = true;
+  const selection = selectedVersion(draft?.spec);
+  const versionChanged = selection !== selectedVersion(baseline?.spec);
+  const version = useTypedSettings(target, "version", !!template && hasServerAction(access, "settings.version.view") &&
+    (selected === "version" || versionChanged));
+  const canEditVersion = version.data?.controls?.version?.editable === true &&
+    Object.hasOwn(version.data.fields, "version");
+  if (versionChanged) {
+    if (!canEditVersion) valid = false;
+    else requests.version = fieldPreview("version", "version", selection || null, false);
+  }
+  if (draft?.spec.image !== baseline?.spec.image && !access?.canOverrideImage) valid = false;
   for (const key of securityChanges) {
     if (!securityFields.includes(key)) valid = false;
     else requests["security." + key] = fieldPreview("security", key, draft?.spec.security?.[key] ?? null, false);
@@ -96,11 +108,12 @@ export function useFullSettingsControls(
   // When a template becomes private, a previous raw edit must be explicitly
   // discarded. An unchanged opaque map is still safe to retain on a full PUT.
   if (!template && (JSON.stringify(draft?.spec.config) !== JSON.stringify(baseline?.spec.config) ||
-      draft?.spec.version !== baseline?.spec.version)) valid = false;
+    versionChanged)) valid = false;
   const permitted = useServerActionDecisions(target, requests, true);
   return {
-    locked, removalOnly, securityFields, envLocked, aliases, restrictedEnv, reserved, credentials, tunnel,
+    locked, removalOnly, securityFields, envLocked, aliases, restrictedEnv, reserved, credentials, tunnel, canEditVersion,
     valid: valid && Object.keys(requests).every(key => permitted(key)),
-    checking: permitted.checking || security.query.isLoading || game.query.isLoading || tunnel.loading || tunnel.saving,
+    checking: permitted.checking || security.query.isLoading || game.query.isLoading || version.query.isLoading ||
+      tunnel.loading || tunnel.saving,
   };
 }

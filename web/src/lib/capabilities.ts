@@ -33,6 +33,7 @@ export function activeVersion(
   tmpl: GameTemplate | undefined,
   gs: GameServer | undefined,
 ): GameVersion | undefined {
+  if (tmpl?.spec.capabilities?.mods?.activeLoader !== undefined) return undefined;
   const custom = gs?.spec?.customVersion;
   if (custom) {
     const res = resolveCustomVersion(tmpl?.spec.customVersion, custom);
@@ -65,13 +66,14 @@ export function resolveModVolume(
   if (!mods) return undefined;
   const loaders = mods.loaders;
   const ver = activeVersion(tmpl, gs);
+  const loader = mods.activeLoader ?? ver?.loader;
   if (loaders && Object.keys(loaders).length > 0) {
-    const entry = ver?.loader ? loaders[ver.loader] : undefined;
+    const entry = loader && Object.hasOwn(loaders, loader) ? loaders[loader] : undefined;
     if (!entry) return undefined;
-    return { path: entry.path, displayName: entry.displayName, loader: ver?.loader, versionLabel: ver?.displayName };
+    return { path: entry.path, displayName: entry.displayName, loader, versionLabel: ver?.displayName };
   }
   if (mods.path) {
-    return { path: mods.path, loader: ver?.loader, versionLabel: ver?.displayName };
+    return { path: mods.path, loader, versionLabel: ver?.displayName };
   }
   return undefined;
 }
@@ -109,8 +111,8 @@ export function serverHasModpacks(
   const loaders = tmpl?.spec.capabilities?.mods?.loaders;
   // Per-loader model (e.g. Minecraft): gate on a modpack-capable loader.
   if (loaders && Object.keys(loaders).length > 0) {
-    const loader = activeVersion(tmpl, gs)?.loader;
-    return loader !== undefined && MODPACK_LOADERS.has(loader);
+    const loader = tmpl?.spec.capabilities?.mods?.activeLoader ?? activeVersion(tmpl, gs)?.loader;
+    return !!loader && Object.hasOwn(loaders, loader) && MODPACK_LOADERS.has(loader);
   }
   // No per-loader model → keep the prior template-level behavior.
   return true;

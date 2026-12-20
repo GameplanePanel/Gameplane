@@ -40,6 +40,33 @@ describe("mergeDraftOntoLatest", () => {
     expect(latest.spec.config!.MAX_PLAYERS).toBe("16");
   });
 
+  it("refuses concurrent changes to the version and loader of one custom choice", () => {
+    const baseline = server();
+    delete baseline.spec.version;
+    baseline.spec.customVersion = { version: "1.20", loader: "forge" };
+    const draft = structuredClone(baseline);
+    const latest = structuredClone(baseline);
+    draft.spec.customVersion = { version: "1.21", loader: "forge" };
+    latest.spec.customVersion = { version: "1.20", loader: "fabric" };
+    expect(() => mergeDraftOntoLatest(draft, baseline, latest)).toThrow(SettingsConflictError);
+
+    latest.spec.customVersion = draft.spec.customVersion;
+    latest.spec.suspend = true;
+    expect(mergeDraftOntoLatest(draft, baseline, latest).spec).toMatchObject({
+      suspend: true, customVersion: draft.spec.customVersion,
+    });
+  });
+
+  it("never merges catalog and custom choices from an unpinned baseline", () => {
+    const baseline = server();
+    delete baseline.spec.version;
+    const draft = structuredClone(baseline);
+    const latest = structuredClone(baseline);
+    draft.spec.version = "stable";
+    latest.spec.customVersion = { version: "1.21", loader: "fabric" };
+    expect(() => mergeDraftOntoLatest(draft, baseline, latest)).toThrow(SettingsConflictError);
+  });
+
   it("rejects divergent changes to the same spec field or metadata key", () => {
     for (const field of ["config", "label", "annotation"] as const) {
       const baseline = server();

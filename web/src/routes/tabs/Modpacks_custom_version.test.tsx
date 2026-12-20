@@ -118,7 +118,7 @@ function renderTab() {
     <ResourceTargetProvider
       target={{ cluster: "local", name: "s1", namespace: "games", uid: "server-uid" }}
       access={{
-        availableActions: ["content.view", "content.browse", "content.packInstall"],
+        availableActions: ["content.view", "content.browse", "content.packInstall", "settings.version.view", "settings.version.edit"],
         canWrite: true, canControl: true, canConsole: true, canDelete: false,
         isOwner: false, isCollaborator: false,
         permissions: ["servers:read", "servers:write"],

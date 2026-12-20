@@ -101,12 +101,12 @@ function fabricTmpl(): GameTemplate {
   };
 }
 
-function renderTab() {
+function renderTab(versions = ["settings.version.view", "settings.version.edit"]) {
   return baseRenderWithQuery(
     <ResourceTargetProvider
       target={{ cluster: "local", name: "s1", namespace: "games", uid: "server-uid" }}
       access={{
-        availableActions: ["content.view", "content.browse", "content.packInstall"],
+        availableActions: ["content.view", "content.browse", "content.packInstall", ...versions],
         canWrite: true, canControl: true, canConsole: true, canDelete: false,
         isOwner: false, isCollaborator: false,
         permissions: ["servers:read", "servers:write"],
@@ -118,6 +118,15 @@ function renderTab() {
 }
 
 describe("Modpacks All loaders", () => {
+  it.each([[], ["settings.version.view"]].map(versions => ({versions})))(
+    "keeps pack browsing without a version switch when allowed $versions", async ({versions}) => {
+      route();
+      renderTab(versions);
+      expect(await screen.findByRole("button", { name: "Install…" })).toBeEnabled();
+      expect(screen.queryByRole("switch", { name: "All loaders" })).toBeNull();
+      expect(screen.queryByText(/Minecraft 1.21.1/)).toBeNull();
+    },
+  );
   it("installs a pack version that needs another server version, after the warning", async () => {
     posts.length = 0;
     allLoadersSeen.length = 0;

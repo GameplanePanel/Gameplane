@@ -4,11 +4,13 @@ import { api } from "@/lib/api";
 import type { ContentControl } from "@/lib/contentConfig";
 import { resourceKey, type ResourceTarget } from "@/lib/resourceTarget";
 import { httpAction, type ActionRequest } from "@/lib/useServerActionDecisions";
+import type { GameTemplate } from "@/types";
 
 interface Control {
   kind: string;
   label?: string;
   choices?: string[];
+  versionChoices?: Pick<GameTemplate["spec"], "versions" | "customVersion">;
   editable: boolean;
   contentControl?: ContentControl;
   removalOnly?: boolean;
@@ -16,7 +18,8 @@ interface Control {
 export function editableControl(control?: Control, base?: Control): control is Control {
   if (!control?.editable || !base?.editable || control.kind !== base.kind ||
     control.contentControl !== base.contentControl || !!control.removalOnly !== !!base.removalOnly ||
-    JSON.stringify(control.choices) !== JSON.stringify(base.choices)) return false;
+    JSON.stringify(control.versionChoices) !== JSON.stringify(base.versionChoices) ||
+      JSON.stringify(control.choices) !== JSON.stringify(base.choices)) return false;
   return control.contentControl === undefined || control.contentControl === "appendMods" ||
     (control.removalOnly === true && ["mods", "modpack", "protected"].includes(control.contentControl));
 }

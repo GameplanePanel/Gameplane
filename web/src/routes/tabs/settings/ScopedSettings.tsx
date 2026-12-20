@@ -10,6 +10,8 @@ import { useServerActionDecisions, type ActionRequest } from "@/lib/useServerAct
 import { booleanChoice, CONFIG_REDACTED_MARKER } from "@/lib/validation";
 import { ManagedContentField } from "@/components/server/ManagedContentField";
 import { plainLaunchArguments } from "@/lib/contentConfig";
+import { resolveCustomVersion, selectedVersion, versionChoice } from "@/lib/customVersion";
+import { VersionPicker } from "./Version";
 import { ScopedTunnelCredentials } from "./ScopedTunnelCredentials";
 import { tunnelRecipient, useTunnelPresence } from "./useTunnelPresence";
 import { editableControl, fieldPreview, useSettingsDrafts, useTypedSettings, type Draft, type Section } from "./useTypedSettings";
@@ -192,6 +194,14 @@ export function FieldEditor({
       stale = true;
       continue;
     }
+    if (section === "version") {
+      const { customVersion } = versionChoice(text);
+      const choices = ctrl.versionChoices;
+      if (!choices || (customVersion && !resolveCustomVersion(choices.customVersion, customVersion).ok)) {
+        valid = false;
+        continue;
+      }
+    }
     const parsed = parseInput(text, ctrl.kind);
     if (networking && (tunnelRecipient(key) && recipientLocked ||
       key === "tunnel.enabled" && parsed.value === true && !canEnable ||
@@ -280,6 +290,16 @@ export function FieldEditor({
         }
         const text = (editable ? draft?.edits[key] : undefined) ?? displayInput(val, kind, control?.choices);
         const disabled = !editable || saving || (recipientLocked && tunnelRecipient(key));
+        if (section === "version" && key === "version") {
+          const locked = disabled || !control?.versionChoices;
+          return <div key={key} className="space-y-3">
+            <VersionPicker value={versionChoice(text)} options={control?.versionChoices} disabled={locked}
+              onChange={(choice) => change(key, selectedVersion(choice))} />
+            {!locked && text && <Button size="sm" variant="outline" onPress={() => change(key, "", true)}>
+              {intl.formatMessage(messages.inherit)}
+            </Button>}
+          </div>;
+        }
         const provider = networking && key === "tunnel.provider";
         const options = provider ? ["frp","tailscale","playit"] :
           kind === "boolean" ? ["true", "false"] : kind === "password" ? undefined : control?.choices;

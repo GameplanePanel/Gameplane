@@ -390,7 +390,7 @@ Slice 2b of the HeroUI rebuild covers the Mods, Modpacks, Backups and Settings t
 
 2. **Modpacks** (`web/src/routes/tabs/Modpacks.tsx`)
    - Show declared providers, compatible versions and the visible active pack. Review the selected pack and its effects before installation or removal.
-   - “All loaders” is off by default for environment-based installs. Turn it on to browse other game versions and loaders. The picker labels the version each pack runs on. If the template can run a pack only with a custom version, it shows the version, loader and “(custom)”. Confirm the switch before saving. The request carries either `serverVersion` or `customVersion`. Changing the version of an installed pack keeps the current filter.
+   - “All loaders” is off by default for environment-based installs. Users with Version view and edit can turn it on to browse other game versions and loaders. The picker labels the version each pack runs on. If the template can run a pack only with a custom version, it shows the version, loader and “(custom)”. Confirm the switch before saving. The request carries either `serverVersion` or `customVersion`. Changing the version of an installed pack keeps the current filter.
 
 3. **Backups** (`web/src/routes/tabs/Backups.tsx`)
    - Independent views cover backups, schedules and restores on this server.
@@ -450,6 +450,8 @@ All rebuilt Slice 2b files import **only** from `@heroui/react` and `@/component
 ### State Preservation Rule
 
 The full Settings editor keeps a shared server draft and validation state across sections. Scoped settings keep a draft for each permitted section. Refreshes must preserve active edits and in-flight saves. Compare the original, proposed and latest values before changing the server. Reject a conflict or replacement identity. The full editor writes `PUT /servers/{name}`, typed editors write `PUT /servers/{name}/settings/{section}`, and dedicated operations handle protected changes. See [Settings sub-sections](#serverdetail-settings-sub-sections).
+
+Settings → Version uses the same picker for full and scoped access. Scoped users see only the approved choices, loader labels and runtime tags. A preview covers the version and loader together. Changing either one while another editor changes the selection requires a fresh review. Unrelated edits can still merge. General and Version offer image controls only when the selected server reports `canOverrideImage`. If the version is private, content tabs use the server’s active loader hint without guessing a version from the template default.
 
 ### Design Import Rule (FR-012)
 

@@ -217,6 +217,9 @@ export interface ModIDListDecl {
 // `idList` is mutually exclusive with path/loaders in practice — see
 // ModIDListDecl.
 export interface ModsCapability {
+  // Server-only hint for choosing the right mod directory when the current
+  // version is hidden. An empty string means no active loader.
+  activeLoader?: string;
   path?: string;
   loaders?: Record<string, ModLoaderDecl>;
   extensions?: string[];
@@ -341,7 +344,9 @@ export interface CustomVersionRule {
   displayName?: string;
   placeholder?: string;
   pattern: string;
-  versionEnv: string;
+  /** Scoped selections include runtime tags and omit the launch environment. */
+  selectionOnly?: boolean;
+  versionEnv?: string;
   loaders: CustomVersionLoader[];
   images: CustomVersionImage[];
   snapshotImages?: CustomVersionImage[];
@@ -355,7 +360,8 @@ export interface CustomVersionLoader {
 
 export interface CustomVersionImage {
   below?: string;
-  image: string;
+  image?: string;
+  runtimeTag?: string;
 }
 
 // A typed game version and the loader to run it with

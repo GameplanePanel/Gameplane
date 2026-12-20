@@ -1,6 +1,7 @@
 import { defineMessages, type IntlShape } from "react-intl";
 
 import { englishIntl } from "@/lib/i18n/format";
+import { selectedVersion } from "@/lib/customVersion";
 import type { GameServer } from "@/types";
 
 const MESSAGES = defineMessages({
@@ -28,6 +29,12 @@ export function mergeDraftOntoLatest(
 ): GameServer {
   // Never carry edits from a deleted server onto a namesake replacement.
   if (baseline.metadata.uid !== latest.metadata.uid) throw new SettingsConflictError(intl);
+  // Catalog ID, custom version and loader are one choice. Merging their
+  // individual keys could run a combination neither editor selected.
+  const before = selectedVersion(baseline.spec);
+  const proposed = selectedVersion(draft.spec);
+  const current = selectedVersion(latest.spec);
+  if (proposed !== before && current !== before && current !== proposed) throw new SettingsConflictError(intl);
   const out = structuredClone(latest);
   // These maps use absence and an empty object interchangeably. Clearing the
   // last baseline key must still preserve keys another writer added meanwhile.
