@@ -319,7 +319,8 @@ describe("CaptureWidget", () => {
       let items = [makeCapture({captureId:"leftover"})];
       server.use(
         http.get(/servers\/alpha:captures$/, () => HttpResponse.json({captures:items, total:items.length})),
-        http.delete(/servers\/alpha:capture$/, () => {
+        http.delete(/servers\/alpha:capture$/, ({ request }) => {
+          expect(request.headers.get("X-Gameplane-Capture-UID")).toBe(items[0].uid);
           items = [];
           return HttpResponse.json({deleted:true, captureId:"leftover", fileCleanupUnconfirmed:true});
         }),

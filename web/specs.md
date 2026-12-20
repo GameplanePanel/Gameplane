@@ -447,6 +447,13 @@ All rebuilt Slice 2b files import **only** from `@heroui/react` and `@/component
 
 `CaptureWidget.tsx` uses the selected workload’s capture capabilities. Starting, stopping, inspecting metadata, downloading and deleting each require a current decision. The warning explains that downloadable captures can contain sensitive data. Disabling new captures leaves authorized historical rows available in Settings after a successful read. A failed refresh hides stale rows. If metadata deletion succeeds without confirmation of local file cleanup, show that outcome.
 
+The dashboard sends the reviewed `X-Gameplane-Capture-UID` as well as the
+server UID for details, stop, download and delete. History actions require
+a capture UID. The detail query, stop polling and delete confirmation all
+follow the selected UID. A same-name replacement closes a pending delete
+dialog even if its creation timestamp matches. See `CaptureWidget.test.tsx`
+and `resourceClient.test.ts`.
+
 ### State Preservation Rule
 
 The full Settings editor keeps a shared server draft and validation state across sections. Scoped settings keep a draft for each permitted section. Refreshes must preserve active edits and in-flight saves. Compare the original, proposed and latest values before changing the server. Reject a conflict or replacement identity. The full editor writes `PUT /servers/{name}`, typed editors write `PUT /servers/{name}/settings/{section}`, and dedicated operations handle protected changes. See [Settings sub-sections](#serverdetail-settings-sub-sections).

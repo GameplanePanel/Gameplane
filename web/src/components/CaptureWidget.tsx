@@ -33,7 +33,7 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { Chip } from "@/components/ui/PhaseChip";
 import { formatBytes } from "@/lib/utils";
 import { useFormat } from "@/lib/i18n/format";
-import type { GameServer } from "@/types";
+import type { GameServer, NetworkCapture } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
 const DEFAULT_RETENTION_SECONDS = 86400; // 24h — FR-007's engineering default, not a legal mandate.
@@ -87,7 +87,7 @@ export function CaptureWidget({ name, ns, gs, historyOnly = false }: Props) {
   // operator completes the capture once its sidecar has stopped (F-259), so
   // the list is polled faster until that capture leaves Pending/Running —
   // see captureListRefetchMs.
-  const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [stopping, setStopping] = useState<Pick<NetworkCapture, "captureId" | "uid"> | null>(null);
 
   // All hooks above this point must run unconditionally on every render —
   // useMe() resolves from `undefined` to a real user after mount, which
@@ -101,18 +101,20 @@ export function CaptureWidget({ name, ns, gs, historyOnly = false }: Props) {
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Captures.list(name, ns),
     enabled: canRead,
     retry: false,
-    refetchInterval: (query) => captureListRefetchMs(query.state.data, stoppingId),
+    refetchInterval: (query) => captureListRefetchMs(query.state.data, stopping?.captureId ?? null, stopping?.uid),
   });
 
   const captures = canRead && list.isSuccess ? list.data : undefined;
   const activeCapture = (captures?.captures ?? []).find(isCaptureActive);
   const details = useQuery({
-    queryKey: resourceKey(resourceTarget, "capture", name, activeCapture?.captureId, ns),
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Captures.get(name, activeCapture!.captureId, ns),
-    enabled: !!activeCapture && canRead && enabled && !historyOnly,
+    queryKey: resourceKey(resourceTarget, "capture", name, activeCapture?.captureId, ns, activeCapture?.uid),
+    queryFn: ({ signal }) => resourceClient.withSignal(signal).Captures.get(name, activeCapture!.captureId, ns, activeCapture!.uid),
+    enabled: !!activeCapture?.uid && canRead && enabled && !historyOnly,
   });
 
-  const activeCaptureDetails = details.isSuccess && details.data?.captureId === activeCapture?.captureId ? details.data : undefined;
+  const activeCaptureDetails = details.isSuccess && activeCapture?.uid &&
+    details.data?.uid === activeCapture.uid && details.data.captureId === activeCapture.captureId
+    ? details.data : undefined;
   const enableMut = useMutation({
     mutationFn: () => Captures.enable(name, ns),
     onSuccess: () => {
@@ -130,10 +132,10 @@ export function CaptureWidget({ name, ns, gs, historyOnly = false }: Props) {
     },
   });
   const stopMut = useMutation({
-    mutationFn: (captureId: string) => Captures.stop(name, captureId, ns),
-    onSuccess: (_stopped, captureId) => {
+    mutationFn: ({ captureId, uid }: NetworkCapture) => Captures.stop(name, captureId, ns, uid),
+    onSuccess: (_stopped, { captureId, uid }) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
-      setStoppingId(captureId);
+      setStopping({ captureId, uid });
       return qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "captures", name, ns) });
     },
   });
@@ -281,8 +283,8 @@ export function CaptureWidget({ name, ns, gs, historyOnly = false }: Props) {
               <Button
                 size="sm"
                 variant="outline"
-                onPress={() => stopMut.mutate(activeCapture.captureId)}
-                isDisabled={activeCapture.controls?.stop !== true || stopMut.isPending}
+                onPress={() => stopMut.mutate(activeCapture)}
+                isDisabled={!activeCapture.uid || activeCapture.controls?.stop !== true || stopMut.isPending}
               >{intl.formatMessage({ id: "web.components.capture_widget.stop_capture", defaultMessage: "Stop Capture", description: "Capture widget: button that stops the running capture; keep it short" })}</Button>
             </div>
             {stopMut.error && <ErrorBanner err={stopMut.error} />}

@@ -209,6 +209,8 @@ export interface CaptureDeleteResponse {
 function makeCaptures(request: typeof api, scopedURL: (path: string) => string, raw: (path: string, init?: RequestInit) => Promise<Response> = sessionFetch) {
   const api = request;
   const withClusterParam = scopedURL;
+  const captureHeaders = (uid?: string): Record<string, string> =>
+    uid === undefined ? {} : { "X-Gameplane-Capture-UID": uid };
   return {
   // POST /servers/{name}:capture-enable
   enable: (name: string, ns?: string) =>
@@ -223,22 +225,23 @@ function makeCaptures(request: typeof api, scopedURL: (path: string) => string, 
     api<NetworkCapture>(withNS(`/servers/${name}:capture-start`, ns), { method: "POST", body }),
   // POST /servers/{name}:capture-stop — captureId goes in the JSON body,
   // not a query param (captureStopReq, capture.go).
-  stop: (name: string, captureId: string, ns?: string) =>
+  stop: (name: string, captureId: string, ns?: string, uid?: string) =>
     api<NetworkCapture>(withNS(`/servers/${name}:capture-stop`, ns), {
       method: "POST",
+      headers: captureHeaders(uid),
       body: { captureId },
     }),
   // GET /servers/{name}:captures
   list: (name: string, ns?: string) =>
     api<NetworkCaptureList>(withNS(`/servers/${name}:captures`, ns)),
   // GET /servers/{name}:capture?id={id}
-  get: (name: string, id: string, ns?: string) =>
-    api<NetworkCapture>(withNS(`/servers/${name}:capture?id=${encodeURIComponent(id)}`, ns)),
+  get: (name: string, id: string, ns?: string, uid?: string) =>
+    api<NetworkCapture>(withNS(`/servers/${name}:capture?id=${encodeURIComponent(id)}`, ns), { headers: captureHeaders(uid) }),
   // DELETE /servers/{name}:capture?id={id}
-  remove: (name: string, id: string, ns?: string) =>
+  remove: (name: string, id: string, ns?: string, uid?: string) =>
     api<CaptureDeleteResponse>(
       withNS(`/servers/${name}:capture?id=${encodeURIComponent(id)}`, ns),
-      { method: "DELETE" },
+      { method: "DELETE", headers: captureHeaders(uid) },
     ),
   // GET /servers/{name}:capture-file?id={id} — binary PCAPNG (research.md
   // Decision 1: streamed straight through from the sidecar). Bypasses
@@ -246,11 +249,11 @@ function makeCaptures(request: typeof api, scopedURL: (path: string) => string, 
   // Audit.exportCsv's Blob-download pattern (web/src/lib/endpoints.ts).
   // A GET carries no CSRF header, consistent with api<T>()'s own rule
   // (mutating = method !== GET/HEAD/OPTIONS).
-  download: async (name: string, id: string, ns?: string): Promise<Blob> => {
+  download: async (name: string, id: string, ns?: string, uid?: string): Promise<Blob> => {
     const path = withClusterParam(
       withNS(`/servers/${name}:capture-file?id=${encodeURIComponent(id)}`, ns),
     );
-    const res = await raw(path, { method: "GET", credentials: "include" });
+    const res = await raw(path, { method: "GET", credentials: "include", headers: captureHeaders(uid) });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       throw new APIError(res.status, text);

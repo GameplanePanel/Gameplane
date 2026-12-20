@@ -24,6 +24,22 @@ describe("immutable resource transport", () => {
       expect(uid()).toBeNull();
     }
   });
+  it("sends both reviewed UIDs only to the selected capture", async () => {
+    const { Captures } = createRequestClient({ cluster: "site", namespace: "games", name: "alpha", uid: "server-1" });
+    await Captures.get("alpha", "cap-one", "games", "reviewed");
+    await Captures.download("alpha", "cap-one", "games", "reviewed");
+    await Captures.stop("alpha", "cap-one", "games", "reviewed");
+    await Captures.remove("alpha", "cap-one", "games", "reviewed");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    for (const [url, init] of fetchMock.mock.calls) {
+      const headers = new Headers(init.headers);
+      expect(headers.get("X-Gameplane-Server-UID")).toBe("server-1");
+      expect(headers.get("X-Gameplane-Capture-UID")).toBe("reviewed");
+      expect(new URL(url, "http://test").searchParams.get("cluster")).toBe("site");
+    }
+    await Captures.list("alpha");
+    expect(new Headers(fetchMock.mock.lastCall![1].headers).has("X-Gameplane-Capture-UID")).toBe(false);
+  });
   it("pins same-name reads and writes to independent cluster/namespace clients", async () => {
     const scope = { cluster: "remote-a", namespace: "games-a" };
     const first = createResourceClient(scope);

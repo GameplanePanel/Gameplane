@@ -91,12 +91,13 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
   const { Captures } = useResourceClient(target);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<NetworkCapture | null>(null);
-  const reviewed = deleteTarget && completed.find(row => row.captureId === deleteTarget.captureId &&
+  const reviewed = deleteTarget?.uid && completed.find(row =>
+    row.uid === deleteTarget.uid && row.captureId === deleteTarget.captureId &&
     row.createdAt === deleteTarget.createdAt && row.controls?.delete === true);
   if (deleteTarget && !reviewed) setDeleteTarget(null);
-  if (expandedId && !completed.some(row => row.captureId === expandedId)) setExpandedId(null);
+  if (expandedId && !completed.some(row => (row.uid || row.captureId) === expandedId)) setExpandedId(null);
   const deleteMut = useMutation({
-    mutationFn: (captureId: string) => Captures.remove(name, captureId, ns),
+    mutationFn: ({ captureId, uid }: NetworkCapture) => Captures.remove(name, captureId, ns, uid),
     onSuccess: (response) => {
       if (response?.fileCleanupUnconfirmed) onCleanupWarning();
       void qc.invalidateQueries({ queryKey: ["fleet"] });
@@ -105,15 +106,15 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
     },
   });
   const fileMut = useMutation({
-    mutationFn: (captureId: string) => Captures.download(name, captureId, ns),
+    mutationFn: ({ captureId, uid }: NetworkCapture) => Captures.download(name, captureId, ns, uid),
   });
-  const download = (captureId: string) => {
-    fileMut.mutate(captureId, { onSuccess: (blob) => {
+  const download = (capture: NetworkCapture) => {
+    fileMut.mutate(capture, { onSuccess: (blob) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `capture-${captureId}.pcapng`;
+      a.download = `capture-${capture.captureId}.pcapng`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -145,9 +146,10 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
               <TableBody>
                 {completed.flatMap((c) => {
                   const expiry = c.expiresAt ? expiryLabel(c.expiresAt, intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })) : null;
+                  const key = c.uid || c.captureId;
                   const downloadable = c.phase === "Completed";
                   return [
-                    <TableRow key={c.captureId}>
+                    <TableRow key={key}>
                       <TableCell className="font-mono text-sm">{c.captureId}</TableCell>
                       <TableCell>
                         <Chip
@@ -180,8 +182,8 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
                             size="sm"
                             variant="ghost"
                             aria-label={intl.formatMessage({ id: "web.components.capture_widget.download_capture_aria", defaultMessage: "Download capture {id}", description: "Capture table: aria-label of the download button; {id} is the capture id" }, { id: c.captureId })}
-                            isDisabled={c.controls?.download !== true || !canDownload || !downloadable || fileMut.isPending}
-                            onPress={() => download(c.captureId)}
+                            isDisabled={!c.uid || c.controls?.download !== true || !canDownload || !downloadable || fileMut.isPending}
+                            onPress={() => download(c)}
                           >
                             <Download className="h-4 w-4" />
                           </Button>
@@ -190,8 +192,8 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
                             size="sm"
                             variant="ghost"
                             aria-label={intl.formatMessage({ id: "web.components.capture_widget.view_capture_aria", defaultMessage: "View capture {id}", description: "Capture table: aria-label of the view button; {id} is the capture id" }, { id: c.captureId })}
-                            onPress={() => setExpandedId(expandedId === c.captureId ? null : c.captureId)}
-                            aria-expanded={expandedId === c.captureId}
+                            onPress={() => setExpandedId(expandedId === key ? null : key)}
+                            aria-expanded={expandedId === key}
                           >
                             <Eye className="h-4 w-4" />
                           </Button>
@@ -201,15 +203,15 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
                             variant="ghost"
                             aria-label={intl.formatMessage({ id: "web.components.capture_widget.delete_capture_aria", defaultMessage: "Delete capture {id}", description: "Capture table: aria-label of the delete button; {id} is the capture id" }, { id: c.captureId })}
                             className="text-danger"
-                            isDisabled={c.controls?.delete !== true} onPress={() => { deleteMut.reset(); setDeleteTarget(c); }}
+                            isDisabled={!c.uid || c.controls?.delete !== true} onPress={() => { deleteMut.reset(); setDeleteTarget(c); }}
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
                       </TableCell>
                     </TableRow>,
-                    expandedId === c.captureId && (
-                      <TableRow key={`${c.captureId}-detail`}>
+                    expandedId === key && (
+                      <TableRow key={`${key}-detail`}>
                         <TableCell colSpan={9} className="bg-default-50 px-4 py-3 text-xs text-default-500">
                           <dl className="grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-4">
                             <dt className="font-medium">{intl.formatMessage({ id: "web.components.capture_widget.created", defaultMessage: "Created", description: "Capture widget: label in the expanded details of a capture row, followed by when the capture was created" })}</dt>
@@ -255,7 +257,7 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
               <Button
                 variant="danger"
                 isDisabled={!reviewed || deleteMut.isPending}
-                onPress={() => reviewed && deleteMut.mutate(reviewed.captureId)}
+                onPress={() => reviewed && deleteMut.mutate(reviewed)}
               >
                 {deleteMut.isPending ? intl.formatMessage({ id: "web.components.capture_widget.working", defaultMessage: "Working…", description: "Capture widget: delete confirmation button label while the request is pending" }) : intl.formatMessage({ id: "web.components.capture_widget.delete_capture_button", defaultMessage: "Delete capture", description: "Capture widget: delete button label in the delete confirmation" })}
               </Button>

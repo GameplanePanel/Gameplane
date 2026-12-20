@@ -109,6 +109,27 @@ describe("CaptureWidget", () => {
       expect(document.body.innerHTML).not.toContain("cap-remote");
     });
 
+    it("withdraws a deletion review on a same-name, same-timestamp replacement", async () => {
+      let row = completed;
+      server.use(
+        http.get("/servers/alpha/capabilities", () => HttpResponse.json({ target, capture: ready })),
+        http.get(/servers\/alpha:captures$/, () => HttpResponse.json({ captures: [row], total: 1, limit: 100, offset: 0 })),
+      );
+      const { client } = renderWithQuery(<CaptureWidget name="alpha" ns="gameplane-games" gs={makeServer()} />, ["captures:manage"], target);
+      const remove = { name: "Delete capture cap-remote" };
+      await userEvent.click(await screen.findByRole("button", remove));
+      expect(await screen.findByRole("alertdialog")).toHaveTextContent(row.captureId);
+      const refetch = () => act(() => client.refetchQueries({ queryKey: resourceKey(target, "captures") }));
+      row = { ...completed, uid: "replacement" };
+      await refetch();
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(screen.getByRole("button", remove)).toBeEnabled();
+      row = { ...completed, uid: "" };
+      await refetch();
+      await waitFor(() => expect(screen.getByRole("button", remove)).toBeDisabled());
+      expect(screen.getByRole("button", { name: "Download capture cap-remote" })).toBeDisabled();
+    });
+
     it("denies legacy capture permission alone and withholds missing row actions", async () => {
       server.use(
         http.get("/servers/alpha/capabilities", () => HttpResponse.json({ target, capture: ready })),
@@ -198,6 +219,7 @@ describe("CaptureWidget", () => {
       server.use(
         http.get("/servers/alpha/capabilities", () => HttpResponse.json({ target, capture: { ...ready, enabled: false } })),
         http.get(/servers\/alpha:capture-file$/, ({ request }) => {
+          expect(request.headers.get("X-Gameplane-Capture-UID")).toBe(completed.uid);
           requests.push(new URL(request.url));
           return new HttpResponse(new Blob(["remote pcapng"]), { headers: { "Content-Type": "application/octet-stream" } });
         }),
@@ -741,7 +763,8 @@ describe("CaptureWidget", () => {
         http.get(/servers\/alpha:capture$/, () =>
           HttpResponse.json(activeCap),
         ),
-        http.post(/servers\/alpha:capture-stop(\?.*)?$/, async () => {
+        http.post(/servers\/alpha:capture-stop(\?.*)?$/, async ({ request }) => {
+          expect(request.headers.get("X-Gameplane-Capture-UID")).toBe(activeCap.uid);
           await stopGate;
           return HttpResponse.json({ ...activeCap, phase: "Completed", completedAt: new Date().toISOString() });
         }),

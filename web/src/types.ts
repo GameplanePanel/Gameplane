@@ -657,6 +657,7 @@ export type CapturePhase = "Pending" | "Running" | "Completed" | "Failed" | "Exp
 // — the API's formatOptionalTime never emits null.
 export interface NetworkCapture {
   controls?: { stop: boolean; download: boolean; delete: boolean };
+  uid: string;
   captureId: string;
   phase: CapturePhase;
   serverName: string;
