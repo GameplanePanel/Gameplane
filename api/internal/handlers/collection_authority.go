@@ -18,6 +18,7 @@ import (
 type collectionRead struct {
 	rt    *access.Runtime
 	k     *kube.Client
+	pin   kube.WorkloadClientPin
 	id    scope.WorkloadIdentity
 	seen  map[string]access.Snapshot
 	stale map[string]bool
@@ -28,12 +29,12 @@ func beginCollection(ctx context.Context, rt *access.Runtime, k *kube.Client, cl
 	if rt == nil || rt.Registry == nil || k == nil {
 		return nil
 	}
+	pin := rt.Registry.PinWorkloadClient(cl)
 	id, err := rt.Registry.ResolveWorkloadScope(ctx, cl, ns)
-	current, ok := rt.Registry.Get(cl)
-	if err != nil || !ok || current != k || !id.Verified() || id.Cluster != cl || id.Namespace != ns {
+	if err != nil || pin.Client() != k || !pin.Current(rt.Registry, cl) || !id.Verified() || id.Cluster != cl || id.Namespace != ns {
 		return nil
 	}
-	return &collectionRead{rt: rt, k: k, id: id, seen: map[string]access.Snapshot{}, stale: map[string]bool{}, rows: map[string]string{}}
+	return &collectionRead{rt: rt, k: k, pin: pin, id: id, seen: map[string]access.Snapshot{}, stale: map[string]bool{}, rows: map[string]string{}}
 }
 
 // Bind the row internally even for failed restores whose server identity must
@@ -60,25 +61,30 @@ func (c *collectionRead) record(obj *unstructured.Unstructured, s access.Snapsho
 }
 
 func (c *collectionRead) current(ctx context.Context) (*auth.User, bool) {
-	if c == nil {
+	caller := auth.UserFromContext(ctx)
+	if c == nil || caller == nil || !c.pin.Current(c.rt.Registry, c.id.Cluster) {
 		return nil, false
 	}
 	actor, err := currentWorkloadRead(ctx, c.rt, c.k, c.id.Cluster, c.id.Namespace, workloadReadCheck{verify: func(target scope.WorkloadIdentity, q db.Reader) error {
 		if target != c.id {
 			return errScopeChanged
 		}
-		for uid, prior := range c.seen {
-			live, err := access.LoadIn(ctx, q, prior.UserID, prior.Target)
-			if err != nil {
-				return err
-			}
-			if !prior.SameAuthority(live) {
-				c.stale[uid] = true
+		targets := make([]access.Target, 0, len(c.seen))
+		for _, prior := range c.seen {
+			targets = append(targets, prior.Target)
+		}
+		live, err := access.LoadInventoryIn(ctx, q, caller.ID, targets)
+		if err != nil {
+			return err
+		}
+		for _, s := range live {
+			if !c.seen[s.Target.UID].SameAuthority(s) {
+				c.stale[s.Target.UID] = true
 			}
 		}
 		return nil
 	}})
-	return actor, err == nil && ctx.Err() == nil
+	return actor, err == nil && ctx.Err() == nil && c.pin.Current(c.rt.Registry, c.id.Cluster)
 }
 
 func (c *collectionRead) visible(uid string) bool {

@@ -77,8 +77,9 @@ type block struct {
 	stale            bool
 }
 type fleetGrant struct {
-	source Source
-	key    string
+	source     Source
+	key        string
+	namespaced bool
 }
 
 // Snapshot contains only grants that match this caller and target.

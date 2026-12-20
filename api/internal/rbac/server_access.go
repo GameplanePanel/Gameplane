@@ -96,7 +96,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 						}
 						return
 					}
-					r = r.WithContext(access.WithBinding(ctx, binding))
+					r = r.WithContext(access.WithBinding(auth.WithStreamPolicy(ctx, ""), binding))
 				}
 				next.ServeHTTP(w, r)
 				return
@@ -198,6 +198,9 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 					return false
 				}
 				for _, op := range ops {
+					if op.Action == "content.upload" && !server.SameContentPolicy(srv) {
+						return false
+					}
 					if s.Decide(op, g).Status != access.Permitted {
 						return false
 					}
@@ -222,7 +225,13 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				load = access.Load
 			}
 			reload := func(check context.Context) (access.Binding, bool) {
-				live, err := rt.Resolve(check, cl, ns, name)
+				var live access.Server
+				var err error
+				if auth.StreamTick(check) {
+					live, err = rt.RefreshStream(check, pin, server)
+				} else {
+					live, err = rt.Resolve(check, cl, ns, name)
+				}
 				if err != nil || live.Target.UID != server.Target.UID || live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
 					return access.Binding{}, false
 				}
@@ -240,10 +249,10 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				_, ok := reload(check)
 				return ok
 			}}
-			if fileRoute || r.Method == http.MethodGet && (r.URL.Path == "/servers/"+name || r.URL.Path == "/servers/"+name+"/access/transfer-options") {
+			if fileRoute || captureFile || r.Method == http.MethodGet && (r.URL.Path == "/servers/"+name || r.URL.Path == "/servers/"+name+"/access/transfer-options") {
 				binding.ReadCurrent = reload
 			}
-			ctx = access.WithBinding(ctx, binding)
+			ctx = access.WithBinding(auth.WithStreamPolicy(ctx, ""), binding)
 			r = r.WithContext(ctx)
 			if capture {
 				if !duty.Server && !duty.Node {

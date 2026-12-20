@@ -118,7 +118,7 @@ func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 			return
 		}
 		if cl := scope.RequestedCluster(req); !scoped && !u.Can("templates:read", false, cl, "") {
-			if access := serverFleetAccess(u, cl, ns, server); !access.IsOwner && !access.IsCollaborator {
+			if access := serverFleetAccess(u, cl, ns, server); !access.IsOwner {
 				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 				return
 			}
@@ -231,12 +231,8 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 			list, err = k.Dynamic.Resource(gvr).Namespace(ns).List(req.Context(), metav1.ListOptions{})
 		}
 		if err == nil && list != nil && gvr.Resource == "gameservers" {
-			if rt := access.RuntimeFrom(req.Context()); rt != nil {
-				ns, ok := resolveNS(w, req)
-				if !ok {
-					return
-				}
-				projectServerRows(req.Context(), rt, scope.RequestedCluster(req), ns, list, read)
+			if access.RuntimeFrom(req.Context()) != nil {
+				projectServerRows(req.Context(), list, read)
 				read.finish(req.Context(), list)
 			} else {
 				for i := range list.Items {

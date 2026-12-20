@@ -71,7 +71,7 @@ type fleetServerAccess struct {
 	CanViewMembers bool      `json:"canViewMembers"`
 	CanDelete      bool      `json:"canDelete"`
 	IsOwner        bool      `json:"isOwner"`
-	IsCollaborator bool      `json:"isCollaborator"`
+	IsCollaborator bool      `json:"isCollaborator"` // Retired response field. Always false.
 }
 
 type fleetResource struct {
@@ -481,6 +481,12 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 		if len(list.Items) < fleetPageSize {
 			budget.Add(int64(fleetPageSize - len(list.Items)))
 		}
+		count := min(len(list.Items), fleetPageSize, fleetMaxItems-scanned)
+		var views map[int]serverpolicy.Binding
+		if kind == "servers" && out.read != nil {
+			complete := continuation == "" && count == len(list.Items) && !incompleteInventory(list, count, fleetPageSize)
+			views = out.read.rt.InventoryViews(ctx, out.read.pin, out.read.id, list.Items[:count], complete)
+		}
 		for i := range min(len(list.Items), fleetPageSize) {
 			if scanned >= fleetMaxItems {
 				return fail("limit")
@@ -498,8 +504,8 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 			var access *fleetServerAccess
 			if kind == "servers" {
 				permissions := serverFleetAccess(u, s.cluster.id, s.namespace, &obj)
-				if rt := serverpolicy.RuntimeFrom(ctx); rt != nil {
-					b, visible := evaluateServer(ctx, rt, u.ID, s.cluster.id, s.namespace, &obj)
+				if out.read != nil {
+					b, visible := views[i]
 					if !visible || !out.read.record(&obj, b.Snapshot) {
 						continue
 					}
@@ -507,7 +513,7 @@ func (h fleetHandler) readScope(ctx context.Context, u *auth.User, kind string, 
 					actions := recoveryCreateActions(ctx, b)
 					permissions.Recovery = &actions
 					obj = *projectCurrentServer(ctx, b)
-				} else if !s.granted && !permissions.IsOwner && !permissions.IsCollaborator {
+				} else if !s.granted && !permissions.IsOwner {
 					continue
 				} else {
 					gateStaleAgent(&obj)
@@ -798,7 +804,7 @@ func (h fleetHandler) serverAccess(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	access := serverFleetAccess(u, cl, ns, obj)
-	if !u.Can("servers:read", true, cl, ns) && !access.IsOwner && !access.IsCollaborator {
+	if !u.Can("servers:read", true, cl, ns) && !access.IsOwner {
 		httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 		return
 	}

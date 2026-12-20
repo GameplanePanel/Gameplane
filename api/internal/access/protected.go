@@ -18,6 +18,12 @@ func (s Snapshot) OwnerAuthority(g Gates) bool {
 // HasFleet checks an independently scoped fleet permission for this target.
 // Selector/protected-field and credential limits still apply at the operation.
 func (s Snapshot) HasFleet(key string) bool {
+	return s.HasFleetAt(key, true)
+}
+
+// HasFleetAt restricts cluster-wide duties to primary and whole-cluster
+// sources even when the selected resource is in a named namespace.
+func (s Snapshot) HasFleetAt(key string, allowNamespace bool) bool {
 	if !s.enabled {
 		return false
 	}
@@ -25,7 +31,7 @@ func (s Snapshot) HasFleet(key string) bool {
 		return true
 	}
 	for _, g := range s.fleet {
-		if g.key == key {
+		if g.key == key && (!g.namespaced || allowNamespace) {
 			return true
 		}
 	}

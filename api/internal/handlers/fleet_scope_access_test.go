@@ -82,8 +82,14 @@ func TestFleetRechecksScopeDuringDiscovery(t *testing.T) {
 				if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace()).Create(t.Context(), second, metav1.CreateOptions{}); err != nil {
 					t.Fatal(err)
 				}
-				k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", "gameservers", func(a clienttesting.Action) (bool, runtime.Object, error) {
-					if a.(clienttesting.GetAction).GetName() == "second" && !changed {
+				// Revoke after the batch's first policy snapshot, before handoff.
+				lists := 0
+				k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
+					lists++
+					return false, nil, nil
+				})
+				k.Typed.(*kubefake.Clientset).PrependReactor("get", "namespaces", func(a clienttesting.Action) (bool, runtime.Object, error) {
+					if lists == 2 && a.(clienttesting.GetAction).GetName() == gs.GetNamespace() && !changed {
 						changed = true
 						if err := blockContentAction(t.Context(), rt, u.ID, "server.view"); err != nil {
 							t.Error(err)

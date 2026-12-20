@@ -310,6 +310,23 @@ func (s *SessionStore) Authenticate(next http.Handler) http.Handler {
 }
 
 type streamSessionKey struct{}
+type streamPolicyKey struct{}
+type streamCredentialKey struct{}
+type streamTickKey struct{}
+
+// WithStreamPolicy records which authority the route rechecks. A resource
+// binding supplies its own live grant validator and passes an empty panel key.
+// An unbound panel operation supplies its exact primary permission instead.
+func WithStreamPolicy(ctx context.Context, panelPermission string) context.Context {
+	return context.WithValue(ctx, streamPolicyKey{}, panelPermission)
+}
+
+// StreamTick is true only during an open stream's periodic grant check.
+// Admission, handoff and mutation checks still use the full resolver.
+func StreamTick(ctx context.Context) bool {
+	tick, _ := ctx.Value(streamTickKey{}).(bool)
+	return tick
+}
 
 // RevalidateStreamSession checks the original credential again at stream
 // handoff, after potentially slow upstream setup. The binding is checked
@@ -329,6 +346,7 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 				return
 			}
 			initial := UserFromContext(req.Context())
+			panelPermission, scoped := req.Context().Value(streamPolicyKey{}).(string)
 			recheck, ok := s.streamRecheck(req)
 			if !ok || initial == nil {
 				httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
@@ -337,9 +355,24 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 			sessionValid := func(ctx context.Context) bool {
 				check, stop := context.WithTimeout(ctx, interval)
 				defer stop()
+				if scoped {
+					// The resource validator loads the target's grants. Looking up
+					// every other registration here also couples their availability.
+					check = context.WithValue(check, streamCredentialKey{}, true)
+				}
 				active, found := recheck(check)
-				return found && active != nil && active.ID == initial.ID && active.Role == initial.Role &&
-					reflect.DeepEqual(active.Perms, initial.Perms) && check.Err() == nil
+				if !found || active == nil || active.ID != initial.ID || check.Err() != nil {
+					return false
+				}
+				if !scoped {
+					// Older callers without an exact grant binding must still fail
+					// closed if their original SQL authority changes.
+					return active.Role == initial.Role && reflect.DeepEqual(active.Perms, initial.Perms)
+				}
+				if initial.IsPrimaryAdmin() && !active.IsPrimaryAdmin() {
+					return false
+				}
+				return panelPermission == "" || active.Can(panelPermission, false, "", "")
 			}
 			ctx, cancel := context.WithCancel(context.WithValue(req.Context(), streamSessionKey{}, sessionValid))
 			defer cancel()
@@ -354,7 +387,8 @@ func (s *SessionStore) RevalidateStreams(isStream func(*http.Request) bool, inte
 						check, stop := context.WithTimeout(ctx, interval)
 						// A stalled checker must not keep the stream alive past its deadline.
 						stopCancel := context.AfterFunc(check, cancel)
-						valid := sessionValid(check) && grantValid(check, initial.ID) && check.Err() == nil
+						tick := context.WithValue(check, streamTickKey{}, true)
+						valid := sessionValid(check) && grantValid(tick, initial.ID) && check.Err() == nil
 						stopCancel()
 						stop()
 						if !valid {

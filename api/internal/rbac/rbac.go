@@ -160,6 +160,9 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 				return
 			}
+			if req.URL.Path == "/admin/audit/export" && req.Method == http.MethodGet {
+				req = req.WithContext(auth.WithStreamPolicy(req.Context(), r.perm))
+			}
 			// Owner-only server operations need the server's owner or an
 			// admin ("*" in the resolved cluster and namespace), even when
 			// the caller holds the route's namespace permission.

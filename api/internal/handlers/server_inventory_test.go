@@ -1,0 +1,138 @@
+package handlers
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
+)
+
+func TestServerListBatchesOneHundredUIDs(t *testing.T) {
+	rt, u, k, gs := inlineTestPlacement(t, "servers:read")
+	r := mountedFleet(rt)
+	for i := 1; i < 100; i++ {
+		item := gs.DeepCopy()
+		item.SetName(fmt.Sprintf("arena-%d", i))
+		item.SetUID(types.UID("uid-" + item.GetName()))
+		if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace()).Create(t.Context(), item, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dynamic := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+	typed := k.Typed.(*kubefake.Clientset)
+	for _, path := range []string{"/servers", "/fleet/servers?cluster=local&namespace=" + scope.DefaultNamespace + "&limit=100"} {
+		dynamic.ClearActions()
+		typed.ClearActions()
+		response := doWithUser(t, r, http.MethodGet, path, nil, u)
+		var result struct{ Items []json.RawMessage }
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || len(result.Items) != 100 {
+			t.Fatalf("%s returned status %d with %d items", path, response.Code, len(result.Items))
+		}
+		calls := map[string]int{}
+		for _, a := range append(dynamic.Actions(), typed.Actions()...) {
+			calls[a.GetVerb()+" "+a.GetResource().Resource]++
+		}
+		if calls["get gameservers"] != 0 || calls["list gameservers"] != 2 || calls["get gametemplates"] != 1 ||
+			calls["get namespaces"] < 4 || calls["get namespaces"] > 12 {
+			t.Fatalf("%s did not batch live server, catalog and scope reads: %v", path, calls)
+		}
+	}
+}
+
+func TestInventoryRefreshUsesLatestMatchingUIDAndIsolatesPinnedTemplates(t *testing.T) {
+	rt, u, k, gs := inlineTestPlacement(t, "servers:read")
+	ctx := auth.WithUser(t.Context(), u)
+	ns := gs.GetNamespace()
+	read := beginCollection(ctx, rt, k, "local", ns)
+	if read == nil {
+		t.Fatal("no collection identity")
+	}
+	list := &unstructured.UnstructuredList{}
+	for _, name := range []string{"arena", "pinned", "changed", "gone", "foreign"} {
+		item := gs.DeepCopy()
+		item.SetName(name)
+		if name != "arena" {
+			item.SetUID(types.UID("uid-" + name))
+		}
+		list.Items = append(list.Items, *item)
+	}
+	current := list.DeepCopy()
+	current.Items[0].SetResourceVersion("38")
+	current.Items[1].SetAnnotations(map[string]string{kube.EffectiveTemplateRevisionAnnotation: strings.Repeat("1", 64)})
+	current.Items[2].SetUID("replacement")
+	now := metav1.Now()
+	current.Items[3].SetDeletionTimestamp(&now)
+	current.Items[4].SetNamespace("foreign")
+	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, current, nil
+	})
+	views := rt.InventoryViews(ctx, read.pin, read.id, list.Items, true)
+	if len(views) != 2 || views[0].Server.Object == nil || views[0].Server.Object.GetResourceVersion() != "38" ||
+		views[1].Server.Object == nil || views[1].Server.Target.UID != "uid-pinned" {
+		t.Fatalf("wrong identities or stale version in %d rows", len(views))
+	}
+	reads := 0
+	for _, a := range k.Typed.(*kubefake.Clientset).Actions() {
+		if a.Matches("get", "configmaps") {
+			reads++
+		}
+	}
+	if reads != 1 || views[1].Server.ContentTemplate() != nil {
+		t.Fatal("a missing pinned snapshot inherited the catalog")
+	}
+}
+
+func TestInventoryPartialPageAndConcurrentAddition(t *testing.T) {
+	rt, u, k, gs := inlineTestPlacement(t, "servers:read")
+	ctx := auth.WithUser(t.Context(), u)
+	read := beginCollection(ctx, rt, k, "local", gs.GetNamespace())
+	if read == nil {
+		t.Fatal("no collection identity")
+	}
+	// The current first page contains a new sibling. Do not add it to the
+	// caller's page or omit an original UID that moved to a later page.
+	listed := []unstructured.Unstructured{*gs, *fleetObject("GameServer", gs.GetNamespace(), "gone", "old-uid")}
+	dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dyn.PrependReactor("list", "gameservers", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if opts := a.(interface{ GetListOptions() metav1.ListOptions }).GetListOptions(); opts.Limit != int64(len(listed)) {
+			t.Errorf("unbounded inventory refresh: %+v", opts)
+		}
+		page := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{
+			*fleetObject("GameServer", gs.GetNamespace(), "added", "new-uid"),
+			*fleetObject("GameServer", gs.GetNamespace(), "gone", "replacement"),
+		}}
+		page.SetContinue("next")
+		return true, page, nil
+	})
+	for _, complete := range []bool{true, false} {
+		dyn.ClearActions()
+		views := rt.InventoryViews(ctx, read.pin, read.id, listed, complete)
+		if len(views) != 1 || views[0].Server.Target.UID != string(gs.GetUID()) {
+			t.Fatalf("complete=%v returned %d views, expected only arena", complete, len(views))
+		}
+		lists, gets := 0, 0
+		for _, a := range dyn.Actions() {
+			if a.Matches("list", "gameservers") {
+				lists++
+			}
+			if a.Matches("get", "gameservers") {
+				gets++
+			}
+		}
+		if complete && (lists != 1 || gets != 1) || !complete && (lists != 0 || gets != 2) {
+			t.Fatalf("complete=%v read %d pages and %d individual servers", complete, lists, gets)
+		}
+	}
+}

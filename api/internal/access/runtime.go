@@ -41,12 +41,37 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 	if rt.Registry == nil || namespace == "*" || name == "" {
 		return Server{}, db.ErrAccessConflict
 	}
+	pin := rt.Registry.PinWorkloadClient(cluster)
 	id, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
 	if err != nil {
 		return Server{}, fmt.Errorf("verify server scope: %w", err)
 	}
-	k, ok := rt.Registry.Get(cluster)
-	if !ok || k == nil || k.Dynamic == nil {
+	return rt.resolvePinned(ctx, pin, id, name)
+}
+
+// RefreshStream starts with the identity already verified at admission.
+// A periodic check reads the live object, effective template and workload
+// scope once each. No cached result authorizes a subsequent check or request.
+func (rt Runtime) RefreshStream(ctx context.Context, pin kube.WorkloadClientPin, prior Server) (Server, error) {
+	t := prior.Target
+	if !auth.StreamTick(ctx) || !t.verified() {
+		return Server{}, db.ErrAccessConflict
+	}
+	id := scope.WorkloadIdentity{Cluster: t.Cluster, RegistrationUID: t.RegistrationUID, Namespace: t.Namespace, NamespaceUID: t.NamespaceUID}
+	live, err := rt.resolvePinned(ctx, pin, id, t.Name)
+	if err != nil {
+		return Server{}, err
+	}
+	if live.Target.UID != t.UID || live.Target.OwnerID != t.OwnerID ||
+		live.templateUID != prior.templateUID || live.Target.Template != t.Template {
+		return Server{}, db.ErrAccessConflict
+	}
+	return live, nil
+}
+
+func (rt Runtime) resolvePinned(ctx context.Context, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, name string) (Server, error) {
+	k := pin.Client()
+	if !pin.Current(rt.Registry, id.Cluster) || k.Dynamic == nil {
 		return Server{}, fmt.Errorf("unavailable registered cluster")
 	}
 	obj, err := readLiveServer(ctx, k, id, name)
@@ -54,9 +79,8 @@ func (rt Runtime) Resolve(ctx context.Context, cluster, namespace, name string) 
 		return Server{}, err
 	}
 	s := rt.resolveObject(ctx, k, id, obj)
-	again, err := rt.Registry.ResolveWorkloadScope(ctx, cluster, namespace)
-	current, ok := rt.Registry.Get(cluster)
-	if err != nil || again != id || !ok || current != k {
+	again, err := rt.Registry.ResolveWorkloadScope(ctx, id.Cluster, id.Namespace)
+	if err != nil || again != id || !pin.Current(rt.Registry, id.Cluster) {
 		return Server{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 	}
 	return s, nil
@@ -95,13 +119,20 @@ func (rt Runtime) InspectPinned(ctx context.Context, pin kube.WorkloadClientPin,
 // resolveObject derives policy inputs from an object obtained from the verified
 // workload client. The caller verifies its identity and brackets the lookup.
 func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj *unstructured.Unstructured) Server {
+	tmpl, err := k.EffectiveGameTemplate(ctx, obj)
+	if err != nil {
+		tmpl = nil
+	}
+	return rt.resolveWithTemplate(ctx, k, id, obj, tmpl)
+}
+
+func (rt Runtime) resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj, tmpl *unstructured.Unstructured) Server {
 	s := Server{Target: Target{Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID, Name: obj.GetName(), UID: string(obj.GetUID())}, Object: obj}
 	owner, err := strconv.ParseInt(obj.GetAnnotations()["gameplane.local/owner-id"], 10, 64)
 	if err == nil && owner > 0 {
 		s.Target.OwnerID = owner
 	}
-	tmpl, err := k.EffectiveGameTemplate(ctx, obj)
-	if err == nil && tmpl != nil && tmpl.GetDeletionTimestamp() == nil {
+	if tmpl != nil && tmpl.GetDeletionTimestamp() == nil {
 		s.templateUID = string(tmpl.GetUID())
 		s.templateSpec, _, _ = unstructured.NestedMap(tmpl.Object, "spec")
 		s.image, s.dataRoot = effectiveRuntime(obj, s.templateSpec)

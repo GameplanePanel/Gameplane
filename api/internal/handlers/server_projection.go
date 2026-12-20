@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -34,12 +33,12 @@ func currentServerDetail(ctx context.Context, prior access.Binding, cluster, nam
 }
 
 // Call read.finish after the last namespace's rows are collected.
-func projectServerRows(ctx context.Context, rt *access.Runtime, cl, ns string, list *unstructured.UnstructuredList, read *collectionRead) {
+func projectServerRows(ctx context.Context, list *unstructured.UnstructuredList, read *collectionRead) {
 	items := make([]unstructured.Unstructured, 0, len(list.Items))
-	u := auth.UserFromContext(ctx)
-	if u != nil {
+	if read != nil {
+		views := read.rt.InventoryViews(ctx, read.pin, read.id, list.Items, !incompleteInventory(list, len(list.Items), 0))
 		for i := range list.Items {
-			b, ok := evaluateServer(ctx, rt, u.ID, cl, ns, &list.Items[i])
+			b, ok := views[i]
 			if ok && read.record(&list.Items[i], b.Snapshot) {
 				items = append(items, *projectCurrentServer(ctx, b))
 			}

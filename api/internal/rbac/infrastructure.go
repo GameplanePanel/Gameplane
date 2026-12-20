@@ -15,6 +15,10 @@ import (
 type infrastructureDuty struct{ key, broad string }
 
 func (d infrastructureDuty) granted(u *auth.User, cl, ns string) bool {
+	return d.grantedBy(ns, func(key, namespace string) bool { return u.Can(key, true, cl, namespace) })
+}
+
+func (d infrastructureDuty) grantedBy(ns string, has func(key, namespace string) bool) bool {
 	p, ok := fleetRegistry[d.key]
 	if !ok {
 		return false
@@ -22,21 +26,21 @@ func (d infrastructureDuty) granted(u *auth.User, cl, ns string) bool {
 	if p.Scope == FleetCluster {
 		ns = ""
 	}
-	if !u.Can(d.key, true, cl, ns) && (d.broad == "" || !u.Can(d.broad, true, cl, ns)) {
+	if !has(d.key, ns) && (d.broad == "" || !has(d.broad, ns)) {
 		return false
 	}
 	for _, required := range p.Operations[0].Views {
 		allowed := false
 		for _, key := range required.AnyOf {
-			if u.Can(key, true, cl, ns) {
+			if has(key, ns) {
 				allowed = true
 				break
 			}
 			switch key {
 			case "moduleSources:read", "modules:installed:read", "modules:catalog:read":
-				allowed = u.Can("modules:read", true, cl, "")
+				allowed = has("modules:read", "")
 			case "captures:server:read", "captures:node:read":
-				allowed = u.Can("captures:manage", true, cl, ns)
+				allowed = has("captures:manage", ns)
 			}
 			if allowed {
 				break

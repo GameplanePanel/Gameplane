@@ -65,14 +65,22 @@ func readSnapshot(ctx context.Context, store *db.Store, userID int64, target Tar
 	return readPolicy(ctx, store, userID, target, policyChange{})
 }
 
-func readPolicy(ctx context.Context, store *db.Store, userID int64, target Target, change policyChange) (Snapshot, error) {
+func beginPolicyRead(ctx context.Context, store *db.Store) (*sql.Tx, error) {
 	opts := sql.TxOptions{ReadOnly: true}
 	if store.Driver == "postgres" {
 		opts.Isolation = sql.LevelRepeatableRead
 	}
 	tx, err := store.DB.BeginTx(ctx, &opts)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("begin access snapshot: %w", err)
+		return nil, fmt.Errorf("begin access snapshot: %w", err)
+	}
+	return tx, nil
+}
+
+func readPolicy(ctx context.Context, store *db.Store, userID int64, target Target, change policyChange) (Snapshot, error) {
+	tx, err := beginPolicyRead(ctx, store)
+	if err != nil {
+		return Snapshot{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, mcp := auth.MCPTokenFromContext(ctx); change.provision && mcp {
@@ -282,7 +290,7 @@ func (s Snapshot) loadSources(ctx context.Context, q db.Reader, actor policyPrin
 		}
 		for _, key := range grant.Permissions {
 			if key != "*" {
-				s.fleet = append(s.fleet, fleetGrant{key: key, source: Source{Kind: "scoped-fleet", ID: key, Role: grant.Role, Scope: scopeID}})
+				s.fleet = append(s.fleet, fleetGrant{key: key, namespaced: grant.Scope.Namespace != "*", source: Source{Kind: "scoped-fleet", ID: key, Role: grant.Role, Scope: scopeID}})
 			}
 		}
 		if err := s.readRoles(ctx, q, Source{Kind: "inherited-role", ID: grant.Role, Scope: scopeID},

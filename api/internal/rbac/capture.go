@@ -18,6 +18,7 @@ type CaptureDuty struct {
 	// The handler performs a second read. Downloads cannot follow a
 	// replacement between the initial permission check and that read.
 	captureUID types.UID
+	backend    string
 }
 type captureKey struct{}
 
@@ -78,7 +79,8 @@ func CaptureFrom(ctx context.Context) (CaptureDuty, bool) {
 
 // Allows checks the capture's persisted backend and its trusted server owner.
 func (d CaptureDuty) Allows(t access.Target, nc *kube.NetworkCapture) bool {
-	if !kube.CaptureOwnedBy(nc, t.Namespace, t.Name, types.UID(t.UID)) || d.captureUID != "" && d.captureUID != nc.UID {
+	if !kube.CaptureOwnedBy(nc, t.Namespace, t.Name, types.UID(t.UID)) ||
+		d.captureUID != "" && (d.captureUID != nc.UID || d.backend != kube.CaptureBackend(nc)) {
 		return false
 	}
 	switch kube.CaptureBackend(nc) {
@@ -93,7 +95,7 @@ func (d CaptureDuty) Allows(t access.Target, nc *kube.NetworkCapture) bool {
 
 func bindCaptureDownload(ctx context.Context, b access.Binding, rt *access.Runtime, k *kube.Client, d *CaptureDuty, ids []string) (access.Binding, bool) {
 	t := b.Server.Target
-	if !currentTransferClient(rt, t.Cluster, k) || len(ids) != 1 || ids[0] == "" || b.Revalidate == nil {
+	if !currentTransferClient(rt, t.Cluster, k) || len(ids) != 1 || ids[0] == "" || b.ReadCurrent == nil {
 		return b, false
 	}
 	id := ids[0]
@@ -101,15 +103,29 @@ func bindCaptureDownload(ctx context.Context, b access.Binding, rt *access.Runti
 	if err != nil || !currentTransferClient(rt, t.Cluster, k) || nc == nil || nc.Name != id || nc.UID == "" || !d.Allows(t, nc) {
 		return b, false
 	}
-	d.captureUID = nc.UID
-	revalidate := b.Revalidate
+	d.captureUID, d.backend = nc.UID, kube.CaptureBackend(nc)
+	reload := b.ReadCurrent
+	b.ReadCurrent = nil
 	b.Revalidate = func(check context.Context, person int64) bool {
-		if !revalidate(check, person) || !currentTransferClient(rt, t.Cluster, k) {
+		if person != b.Snapshot.UserID || !currentTransferClient(rt, t.Cluster, k) {
 			return false
+		}
+		current, valid := reload(check)
+		if !valid {
+			return false
+		}
+		// Only the actual backend and its prerequisite views are needed.
+		// A namespace grant cannot keep a cluster-wide node capture open.
+		has := func(key, ns string) bool {
+			return current.Snapshot.HasFleetAt(key, ns != "" && WorkloadPermissionAllowed(key, true))
+		}
+		allowed := CaptureDuty{
+			Server: (infrastructureDuty{"captures:server:download", "captures:manage"}).grantedBy(t.Namespace, has),
+			Node:   (infrastructureDuty{"captures:node:download", "captures:manage"}).grantedBy(t.Namespace, has),
 		}
 		live, err := k.GetNetworkCapture(check, t.Namespace, id)
 		return err == nil && currentTransferClient(rt, t.Cluster, k) && live != nil && live.Name == id &&
-			live.Status.Phase == kube.CapturePhaseCompleted && d.Allows(t, live)
+			live.Status.Phase == kube.CapturePhaseCompleted && d.Allows(t, live) && allowed.Allows(t, live)
 	}
 	return b, true
 }

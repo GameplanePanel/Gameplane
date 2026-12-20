@@ -403,7 +403,7 @@ func (h *ownershipHandler) getOwnedServers(w http.ResponseWriter, req *http.Requ
 			if list == nil {
 				continue
 			}
-			projectServerRows(req.Context(), rt, cl, ns, list, read)
+			projectServerRows(req.Context(), list, read)
 			scopes = append(scopes, pending{read, list})
 		}
 		for _, rows := range scopes {

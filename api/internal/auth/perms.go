@@ -16,7 +16,7 @@ import (
 // edit takes effect on the user's next request without re-issuing their
 // session.
 func (s *SessionStore) LoadPerms(ctx context.Context, userID int64) (map[string]map[string]map[string]struct{}, error) {
-	if s.workloads == nil {
+	if s.workloads == nil || ctx.Value(streamCredentialKey{}) != nil {
 		return LoadPrimaryPerms(ctx, s.db.DB, userID)
 	}
 	opts := &sql.TxOptions{ReadOnly: true}

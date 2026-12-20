@@ -48,7 +48,7 @@ func dispatchEvents(w http.ResponseWriter, req *http.Request, next http.Handler,
 		httperr.Write(w, req, scope.ErrForbiddenCluster)
 		return
 	}
-	next.ServeHTTP(w, req.WithContext(context.WithValue(ctx, eventScopeKey{}, pin)))
+	next.ServeHTTP(w, req.WithContext(context.WithValue(auth.WithStreamPolicy(ctx, ""), eventScopeKey{}, pin)))
 }
 
 func (e *eventScope) matches(id scope.WorkloadIdentity) bool {
