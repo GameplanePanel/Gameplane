@@ -129,7 +129,9 @@ function AuditEvents({ rows }: { rows: ScopedAuditPage["items"] }) {
             <span>{event.subject}</span>
           </div>
           <span className="order-4 md:order-none"><MethodPill method={event.method} /></span>
-          <span className={`order-5 justify-self-end text-xs font-medium md:order-none md:justify-self-start ${status < 400 ? "text-success-soft-foreground" : access.tone}`}>{access.label} · {status}</span>
+          <span className={`order-5 justify-self-end text-xs font-medium md:order-none md:justify-self-start ${status < 400 ? "text-success-soft-foreground" : access.tone}`}>
+            {intl.formatMessage(m.outcome, { outcome: access.label, status: String(status) })}
+          </span>
         </li>;
       })}
     </ol>

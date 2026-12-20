@@ -8559,6 +8559,10 @@
     "defaultMessage": "Plus anciens",
     "description": "Button to see the next page of older audit events"
   },
+  "web.routes.audit_log.scope.outcome": {
+    "defaultMessage": "{outcome} · {status}",
+    "description": "Audit event result and HTTP status code in the scoped audit log"
+  },
   "web.routes.audit_log.scope.panel": {
     "defaultMessage": "Tout le panneau",
     "description": "Panel-wide audit trail in the audit scope picker"

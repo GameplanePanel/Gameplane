@@ -2940,6 +2940,7 @@
   "web.routes.audit_log.scope.description": "8bd70143436a",
   "web.routes.audit_log.scope.newer": "718c45696575",
   "web.routes.audit_log.scope.older": "03281c889c28",
+  "web.routes.audit_log.scope.outcome": "d0dabed151fe",
   "web.routes.audit_log.scope.panel": "f07b63854a11",
   "web.routes.audit_log.scope.scope": "cf337adfeb3b",
   "web.routes.audit_log.scope.subject": "68971283841a",

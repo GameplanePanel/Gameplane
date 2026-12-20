@@ -43,6 +43,11 @@ const descriptors = defineMessages({
     defaultMessage: "Older",
     description: "Button to see the next page of older audit events",
   },
+  outcome: {
+    id: "web.routes.audit_log.scope.outcome",
+    defaultMessage: "{outcome} · {status}",
+    description: "Audit event result and HTTP status code in the scoped audit log",
+  },
   unavailable: {
     id: "web.routes.audit_log.scope.unavailable",
     defaultMessage: "Audit events are unavailable for this scope.",

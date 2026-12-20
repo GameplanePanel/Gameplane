@@ -149,3 +149,13 @@ it("keeps panel export and chain verification separate from whole-cluster review
   expect(await screen.findByText("panel-only")).toBeVisible();
   expect(screen.queryByText("limited")).toBeNull();
 });
+
+it("pairs each localized outcome with its original HTTP status", async () => {
+  const items = [204, 403, 409, 503].map(status => event(status, "match", "power.restart", status));
+  server.use(http.get("/scope-audit", () => HttpResponse.json({ total: items.length, items })));
+  openAudit();
+  expect(await screen.findByText("Allowed · 204")).toBeVisible();
+  expect(screen.getByText("Denied · 403")).toBeVisible();
+  expect(screen.getByText("Failed · 409")).toBeVisible();
+  expect(screen.getByText("Error · 503")).toBeVisible();
+});
