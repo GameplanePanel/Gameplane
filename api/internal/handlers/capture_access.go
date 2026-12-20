@@ -190,7 +190,7 @@ func captureWorkloadBackend(ctx context.Context, k *kube.Client, obj *unstructur
 	if !checked || !ok || obj == nil || b.Server.Object == nil || obj.GetDeletionTimestamp() != nil ||
 		obj.GetNamespace() != b.Server.Target.Namespace || obj.GetName() != b.Server.Target.Name ||
 		obj.GetUID() == "" || string(obj.GetUID()) != b.Server.Target.UID ||
-		obj.GetResourceVersion() == "" || obj.GetResourceVersion() != b.Server.Object.GetResourceVersion() {
+		!sameCaptureInputs(b.Server.Object, obj) {
 		return "", false
 	}
 	if d.Node && d.Server {

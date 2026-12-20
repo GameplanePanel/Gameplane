@@ -3,17 +3,20 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -243,5 +246,114 @@ func TestCaptureListIgnoresOtherServerAndRejectsPartialInventory(t *testing.T) {
 	rr = doWithUser(t, r, "GET", path, nil, actor)
 	if rr.Code < 500 || strings.Contains(rr.Body.String(), "cap-") {
 		t.Fatalf("partial list released: %d %s", rr.Code, rr.Body)
+	}
+}
+
+// A real apiserver checks resourceVersion on a merge patch. Emulate that
+// conflict explicitly because the dynamic fake normally ignores versions.
+func TestCaptureToggleRetriesOnlyStatusChanges(t *testing.T) {
+	for _, tc := range []struct {
+		verb, change   string
+		status, writes int
+	}{
+		{"enable", "status", http.StatusOK, 2},
+		{"disable", "status", http.StatusOK, 2},
+		{"enable", "replacement", http.StatusForbidden, 1},
+		{"enable", "backend", http.StatusForbidden, 1},
+		{"enable", "owner", http.StatusForbidden, 1},
+		{"enable", "revoked", http.StatusForbidden, 1},
+		{"disable", "active", http.StatusForbidden, 1},
+		{"enable", "contention", http.StatusConflict, retry.DefaultRetry.Steps},
+	} {
+		t.Run(tc.verb+"/"+tc.change, func(t *testing.T) {
+			enable := tc.verb == "enable"
+			rt, actor, k, dyn := capturePolicyFixture(t, "captures:manage", !enable)
+			const ns = scope.DefaultNamespace
+			ctx := t.Context()
+			server, err := k.GetServer(ctx, ns, "arena")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gvr := kube.GVRs["servers"]
+			save := func() {
+				t.Helper()
+				if err := dyn.Tracker().Update(gvr, server, ns); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := unstructured.SetNestedField(server.Object, !enable, "spec", "capture", "enabled"); err != nil {
+				t.Fatal(err)
+			}
+			save()
+			writes := 0
+			dyn.PrependReactor("patch", "gameservers", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				writes++
+				raw := action.(clienttesting.PatchAction).GetPatch()
+				var patch unstructured.Unstructured
+				if err := json.Unmarshal(raw, &patch.Object); err != nil {
+					t.Fatal(err)
+				}
+				requested, present, err := unstructured.NestedBool(patch.Object, "spec", "capture", "enabled")
+				if err != nil || !present || requested != enable || patch.GetUID() != "server-uid" ||
+					patch.GetResourceVersion() != server.GetResourceVersion() || patch.Object["status"] != nil {
+					t.Fatalf("unconditional or incorrect capture patch: %s", raw)
+				}
+				if writes > 1 && tc.change != "contention" {
+					return false, nil, nil
+				}
+				server.SetResourceVersion("16")
+				server.Object["status"] = map[string]any{"phase": "Running"}
+				switch tc.change {
+				case "replacement":
+					server.SetUID("new-uid")
+				case "backend":
+					if err := unstructured.SetNestedField(server.Object, true, "spec", "capture", "nodeDiagnostic"); err != nil {
+						t.Fatal(err)
+					}
+				case "owner":
+					server.SetAnnotations(map[string]string{ownerIDAnnotation: "81"})
+				case "active":
+					server.Object["status"] = map[string]any{"capture": map[string]any{"activeCapture": "another"}}
+				case "revoked":
+					if _, err := rt.Store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name=? AND permission='captures:manage'", actor.Role); err != nil {
+						t.Fatal(err)
+					}
+				}
+				save()
+				return true, nil, apierrors.NewConflict(gvr.GroupResource(), "arena", errors.New("status changed"))
+			})
+			r := chi.NewRouter()
+			auditor := audit.New(rt.Store)
+			r.Use(rbac.MiddlewareWithServerAccess(rt, nil, auditor))
+			MountCapture(r, rt.Registry, auditor, captureTestCfg, "", "", "")
+			path := "/servers/arena:capture-" + tc.verb
+			rr := doWithUser(t, r, http.MethodPost, path, nil, actor)
+			if rr.Code != tc.status || writes != tc.writes {
+				t.Fatalf("status %d writes %d, want %d and %d: %s", rr.Code, writes, tc.status, tc.writes, rr.Body)
+			}
+			live, err := k.GetServer(ctx, ns, "arena")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, present, err := unstructured.NestedBool(live.Object, "spec", "capture", "enabled")
+			if err != nil || !present || (got == enable) != (tc.status == http.StatusOK) || strAt(live, "status", "phase") != strAt(server, "status", "phase") {
+				t.Fatalf("capture toggle or controller status changed unexpectedly: %v", live.Object)
+			}
+			var events int
+			if err := rt.Store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_events WHERE path=? AND status=?", path, tc.status).Scan(&events); err != nil || events != 1 {
+				t.Fatalf("expected one audit result, got %d: %v", events, err)
+			}
+			if !enable {
+				stops := 0
+				for _, a := range dyn.Actions() {
+					if a.GetResource() == kube.GVRNetworkCapture && a.GetVerb() == "patch" {
+						stops++
+					}
+				}
+				if stops != 1 {
+					t.Fatalf("disabled with %d stop requests", stops)
+				}
+			}
+		})
 	}
 }

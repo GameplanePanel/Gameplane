@@ -26,7 +26,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
@@ -404,15 +403,8 @@ func (h *captureHandler) captureEnable(w http.ResponseWriter, req *http.Request)
 		h.captureBackendDenied(w, req, name)
 		return
 	}
-	if !h.requireCurrentCapture(w, req, k, name) {
-		return
-	}
-	patched, err := h.patchCaptureEnabled(req.Context(), k, ns, name, true)
-	if err != nil {
-		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "patch_failed", http.StatusInternalServerError) {
-			return
-		}
-		httperr.Write(w, req, err)
+	patched, ok := h.patchCaptureEnabled(w, req, k, u, true)
+	if !ok {
 		return
 	}
 
@@ -501,15 +493,8 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	if !h.requireCurrentCapture(w, req, k, name) {
-		return
-	}
-	patched, err := h.patchCaptureEnabled(req.Context(), k, ns, name, false)
-	if err != nil {
-		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "patch_failed", http.StatusInternalServerError) {
-			return
-		}
-		httperr.Write(w, req, err)
+	patched, ok := h.patchCaptureEnabled(w, req, k, u, false)
+	if !ok {
 		return
 	}
 
@@ -540,39 +525,6 @@ func stopActiveCaptures(ctx context.Context, k *kube.Client, captures []kube.Net
 		}
 	}
 	return nil
-}
-
-// patchCaptureEnabled merge-patches spec.capture.enabled and returns the
-// apiserver's resulting object. The operator reconciles everything
-// downstream of this field (rule 10) — this never touches a pod or the
-// ephemeralcontainers subresource directly. Patching only "spec" (never
-// submitting a "status" key) means the returned object's status is left
-// untouched by the apiserver, so callers can read status.capture straight
-// off the response.
-func (h *captureHandler) patchCaptureEnabled(ctx context.Context, k *kube.Client, ns, name string, enabled bool) (*unstructured.Unstructured, error) {
-	patch := map[string]any{
-		"spec": map[string]any{
-			"capture": map[string]any{
-				"enabled": enabled,
-			},
-		},
-	}
-	b, ok := access.ServerFrom(ctx)
-	if !ok || b.Server.Object == nil || b.Server.Object.GetResourceVersion() == "" ||
-		b.Server.Target.UID == "" || b.Server.Target.Namespace != ns || b.Server.Target.Name != name {
-		return nil, errScopeDenied
-	}
-	patch["metadata"] = map[string]any{"uid": b.Server.Target.UID, "resourceVersion": b.Server.Object.GetResourceVersion()}
-	patchBytes, err := json.Marshal(patch)
-	if err != nil {
-		return nil, fmt.Errorf("patch game server %s capture.enabled: marshal patch: %w", name, err)
-	}
-	u, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).
-		Patch(ctx, name, types.MergePatchType, patchBytes, metav1.PatchOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("patch game server %s capture.enabled: %w", name, err)
-	}
-	return u, nil
 }
 
 // captureToggleResponse builds the enable/disable response body straight

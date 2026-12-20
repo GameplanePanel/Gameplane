@@ -370,15 +370,15 @@ workload capture-management permission and server write access.
 
 - **POST `/servers/{name}:capture-enable`** — Enable capture sidecar injection on a GameServer (sets `spec.capture.enabled = true`, triggers live injection)
   - Enable and start use the selected cluster's feature flag. For a remote cluster, authenticated gateway capabilities supply that flag plus retention/default duration/default size settings; an incompatible or unreachable gateway fails closed before mutation.
-  - Patches GameServer spec directly; operator watches and injects sidecar as ephemeral container live into running pod (rule 10: operator is authoritative)
+  - The API patches only `spec.capture.enabled`. The operator injects the ephemeral container into the running Pod.
   - Requires enable and read on the selected workload backend, or its historical capture-management grant
-  - Audit: synchronous write before response with reason "feature_disabled", "server_not_found", "terminating", "patch_failed", or "" on success
+  - Both enable and disable can retry a conflict caused by a status update on the same server. Each attempt checks the caller, server UID, current backend and resource version. Changes to the spec, ownership or a newly active capture require a fresh request. If status updates keep racing the write, refresh after HTTP 409.
 
 - **POST `/servers/{name}:capture-disable`** — Disable capture on a GameServer (sets `spec.capture.enabled = false`)
-  - First requests a stop of every Pending/Running capture (the `gameplane.local/stop-requested` annotation, see "Network capture stop flow" under `:capture-stop`), then patches GameServer spec directly; operator stops any running capture and rejects new ones, but the ephemeral container remains in place until the next pod recreation (Kubernetes design constraint: ephemeral containers cannot be removed without pod recreation)
-  - **ASYMMETRY (US2 central design point):** Disabling stops accepting new capture-start requests and stops any running capture but the container lingers until the pod is next recreated (e.g., on node drain, replica restart, or manual delete)
+  - The API requests a stop for each authorized Pending or Running capture and clears the flag. The operator stops captures and refuses new ones. Kubernetes keeps an injected ephemeral container until the Pod is recreated.
+  - A status retry repeats only the flag update. It does not issue duplicate stop requests.
   - Requires disable and read on the selected workload backend, or its historical capture-management grant
-  - Audit: synchronous write before response with reason "feature_disabled", "server_not_found", "terminating", "patch_failed", or "" on success
+  - Both actions write a synchronous audit result before returning. A rejected retry records the access denial or final patch failure.
 
 ### SFTP access (spec 040)
 
