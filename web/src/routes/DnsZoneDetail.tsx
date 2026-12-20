@@ -6,14 +6,14 @@ import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SettingsNav } from "@/components/ui/SettingsNav";
 import { ZoneDetail } from "@/components/dns/ZoneDetail";
-import { adminSettingsNav, can, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, identityDenied, useMe } from "@/lib/auth";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 
 export function DnsZoneDetailPage() {
   const intl = useOptionalIntl();
   const navigate = useNavigate();
-  const { data: me } = useMe();
+  const { data: me, error } = useMe();
   const { name } = useParams({ from: "/app-layout/admin/dns-zones/$name" });
   const { cluster = "local" } = useSearch({ from: "/app-layout/admin/dns-zones/$name" });
 
@@ -31,7 +31,9 @@ export function DnsZoneDetailPage() {
           onSelect={(key) => void navigate({ to: "/admin", search: { section: key } })}
         />
         <div className="min-w-0">
-          <ZoneDetail key={JSON.stringify([me?.id,cluster,name])} name={name} cluster={cluster} />
+          {me && !identityDenied(error) && can(me, "*") && (
+            <ZoneDetail key={JSON.stringify([me.id, cluster, name])} name={name} cluster={cluster} />
+          )}
         </div>
       </div>
     </div>

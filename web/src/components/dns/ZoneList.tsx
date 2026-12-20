@@ -19,7 +19,7 @@ import {
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { createDNSZone } from "@/lib/api";
-import { can, useMe } from "@/lib/auth";
+import { can, identityDenied, useMe } from "@/lib/auth";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { useMediaQuery } from "@/lib/media";
 import { formatRelative } from "@/lib/utils";
@@ -43,7 +43,7 @@ const COLUMN_CLASS = "px-3 py-2 text-xs font-normal text-muted";
 
 export function ZoneList() {
   const meQuery = useMe();
-  const isAdmin = meQuery.isSuccess && can(meQuery.data, "*");
+  const isAdmin = !identityDenied(meQuery.error) && can(meQuery.data, "*");
   const clusterQuery = useDnsClusters();
   const zoneQuery = useDnsZones(isAdmin ? clusterQuery.clusters : [], isAdmin);
   // Withdraw drafts, credentials and notices together if the actor or any
