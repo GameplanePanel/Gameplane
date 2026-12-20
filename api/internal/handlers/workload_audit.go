@@ -63,7 +63,7 @@ func (h *userHandler) scopeAudit(w http.ResponseWriter, req *http.Request) {
 		workloadError(w, req, fmt.Errorf("count scope audit events: %w", err))
 		return
 	}
-	rows, err := tx.QueryContext(req.Context(), "SELECT e.id,e.ts,e.method,s.operation,s.subject,e.status"+where+" AND (?=0 OR e.id<?) ORDER BY e.id DESC LIMIT ?", id.RegistrationUID, id.NamespaceUID, id.NamespaceUID, before, before, limit)
+	rows, err := tx.QueryContext(req.Context(), "SELECT e.id,e.ts,e.method,s.operation,s.subject,e.status"+where+" AND (CAST(? AS BIGINT)=0 OR e.id<?) ORDER BY e.id DESC LIMIT ?", id.RegistrationUID, id.NamespaceUID, id.NamespaceUID, before, before, limit)
 	if err != nil {
 		workloadError(w, req, fmt.Errorf("read scope audit events: %w", err))
 		return

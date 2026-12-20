@@ -15,15 +15,21 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 func TestAuditDutyIsBoundToTheVerifiedNamespace(t *testing.T) {
+	auditDutyCases(t, newTestStore(t))
+}
+
+func auditDutyCases(t *testing.T, store *db.Store) {
+	t.Helper()
 	original := scope.AllowedNamespaces
 	scope.AllowedNamespaces = append(append([]string{}, original...), "sibling-games")
 	t.Cleanup(func() { scope.AllowedNamespaces = original })
-	store, reg := newTestStore(t), bindingTestRegistry()
+	reg := bindingTestRegistry()
 	admin, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
 	ns := scope.DefaultNamespace
 	commitScopeRole(t, admin, "create", "audit-reader", "?cluster=remote&namespace="+ns, map[string]any{"permissions": []string{"audit:scope:read"}})

@@ -1149,7 +1149,7 @@ func (a *Auditor) Page(req *http.Request, limit int, before int64) ([]Event, err
 	rows, err := a.db.DB.QueryContext(req.Context(),
 		`SELECT id, ts, actor, method, path, COALESCE(target,''), status, COALESCE(ip,''), COALESCE(reason,''), COALESCE(source,'')
 		 FROM audit_events
-		 WHERE (? = 0 OR id < ?)
+		 WHERE (CAST(? AS BIGINT) = 0 OR id < ?)
 		 ORDER BY id DESC
 		 LIMIT ?`, before, before, pageSize,
 	)
