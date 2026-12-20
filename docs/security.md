@@ -90,6 +90,15 @@ Two modes, configurable independently:
   State validated through a short-lived cookie; `id_token` signature
   verified against the provider's JWKS.
 
+A dashboard tab binds requests to the session present when the page loads
+or when its own sign-in succeeds. Signing in from another tab replaces the
+shared cookies. The old tab stops using its previous editors and streams,
+discards private query data and loads the dashboard again at the next
+identity check. Save edits before changing accounts. Ordinary permission
+refreshes and temporary connection errors preserve the current account’s
+drafts. A rejected identity clears its cached data. The API checks the
+session, CSRF header and current access independently on each mutation.
+
 On first OIDC login for a subject, Gameplane creates a user row. Without
 role mappings the role is `viewer` and admins must promote new OIDC users
 manually; with role mappings the role comes from the user's IdP groups (see
@@ -1160,6 +1169,20 @@ retention sweep, and a per-insert head anchors the newest row, so a
 `DELETE FROM audit_events WHERE id > N` — truncating only the tail, which
 would otherwise leave every surviving link internally consistent — is
 detected too.
+
+On SQLite and PostgreSQL, retention checks events in ID order and removes
+only a verified sequence at the start of the trail. It compares timestamps
+including fractional seconds without rewriting them. For example, if event
+41 is still current and event 42 has an older timestamp, both stay until
+41 expires. An unreadable timestamp also stops the sweep. With a durable
+webhook and `api.audit.retentionKeepUndelivered=true`, delivery must reach
+an event before retention can remove it.
+
+A sweep commits the checkpoint, event deletion and removal of the matching
+scope index rows together. If verification fails, preserve the database and
+external records, run `GET /admin/audit/verify` with `audit:read`, and inspect
+the first reported event. Do not edit timestamps or delete individual rows
+to advance retention.
 
 **Be precise about what this catches.** The chain is unkeyed: it recomputes
 hashes from row content and two config-table entries, and `config` is

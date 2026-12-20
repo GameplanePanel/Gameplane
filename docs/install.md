@@ -616,14 +616,14 @@ delivery health is visible at `/metrics` as
 
 ### Audit log
 
-Every mutating API request is recorded to the `audit_events` table and served at
-`GET /admin/audit` (and `GET /admin/audit/export` for a full CSV/JSON dump).
-Beyond the database, the trail can be fanned out to external systems — each sink
-**mirrors**, it never gates: events always land in the database regardless, and
-a slow or down sink never blocks or fails a request.
+Use `audit:read` to inspect the panel trail at `GET /admin/audit` and download
+CSV or JSON at `GET /admin/audit/export`. A scoped reviewer uses `GET /scope-audit`
+with `audit:scope:read` for the selected cluster or namespace.
 
-- `api.audit.retentionDays` — prune events older than N days (`0` = keep
-  forever, the default).
+- `api.audit.retentionDays` — `0` keeps all events. A positive value enables a daily
+  sweep in event ID order. It stops at the first timestamp at or after the cutoff
+  or one it cannot parse. Older events with later IDs can therefore stay longer.
+  See [audit log integrity](security.md#audit-log-integrity) before investigating a stalled sweep.
 - `api.audit.retentionKeepUndelivered` — set `true` so retention never deletes
   an event the audit webhook has not delivered yet, however old. A long
   receiver outage then grows the audit table instead of losing events; they
@@ -639,7 +639,7 @@ a slow or down sink never blocks or fails a request.
   losing them. An event can arrive twice after a restart: each carries its
   row `id` and `hash` (also sent as the `Idempotency-Key` header) so the
   receiver can drop repeats. Watch
-  `gameplane_audit_webhook_events_total{result="sent|failed|dropped"}` on
+  `gameplane_audit_webhook_events_total{result="sent|failed|dropped|retained"}` on
   `/metrics`: a growing `failed` count means the receiver is refusing or
   unreachable and events are waiting, `dropped` counts events that
   `api.audit.retentionDays` removed before the receiver took them, and

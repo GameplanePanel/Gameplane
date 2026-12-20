@@ -345,9 +345,9 @@ api:
     # the 'helm.sh/resource-policy: keep' annotation so Helm does not prune it.
     existingClaim: ""
 
-  # Audit-event retention. 0 keeps audit rows forever (default); set a
-  # positive number of days to have the API prune older events daily so the
-  # audit_events table doesn't grow unbounded on long-lived installs.
+  # Zero keeps audit events indefinitely. A positive age in days enables
+  # daily removal in event ID order. The first unexpired or unreadable
+  # timestamp also protects every later event. See docs/security.md.
   audit:
     retentionDays: 0
     # When true, retentionDays never deletes an event the webhook below has
