@@ -86,11 +86,11 @@ func TestGatewayRemovalCannotDeleteConcurrentRotation(t *testing.T) {
 
 func checkGatewayRemovalDuringRotation(t *testing.T, detached bool, want int) {
 	t.Helper()
-	_, home, reg, _ := standaloneHandlerStore(t)
+	store, home, reg, _ := standaloneHandlerStore(t)
 	if _, err := home.Clusters().Create(t.Context(), newCluster("remote", map[string]any{}, nil), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	router := standaloneClustersRouter(home, reg)
+	router := standaloneClustersRouter(t, store, home, reg)
 	original := gatewayCertificateRequest(t)
 	if rr := doClusters(t, router, http.MethodPut, "/clusters/remote/gateway", original); rr.Code != http.StatusNoContent {
 		t.Fatalf("initial configure: %d %s", rr.Code, rr.Body)
@@ -137,11 +137,11 @@ func checkGatewayRemovalDuringRotation(t *testing.T, detached bool, want int) {
 }
 
 func TestConcurrentGatewayConfigurationsKeepURLAndCredentialsTogether(t *testing.T) {
-	_, home, reg, _ := standaloneHandlerStore(t)
+	store, home, reg, _ := standaloneHandlerStore(t)
 	if _, err := home.Clusters().Create(t.Context(), newCluster("remote", map[string]any{}, nil), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	router := standaloneClustersRouter(home, reg)
+	router := standaloneClustersRouter(t, store, home, reg)
 	first, second := gatewayCertificateRequest(t), gatewayCertificateRequest(t)
 	second.URL = "https://second.example.invalid"
 	interleaved := false
@@ -182,11 +182,11 @@ func assertLiveGateway(t *testing.T, home *kube.Client, want clusterGatewayReque
 }
 
 func TestGatewayRotationAndClusterDeletionCleanOnlyDetachedCredentials(t *testing.T) {
-	_, home, reg, _ := standaloneHandlerStore(t)
+	store, home, reg, _ := standaloneHandlerStore(t)
 	if _, err := home.Clusters().Create(t.Context(), newCluster("remote", map[string]any{}, nil), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	router := standaloneClustersRouter(home, reg)
+	router := standaloneClustersRouter(t, store, home, reg)
 	previous := ""
 	for range 2 {
 		in := gatewayCertificateRequest(t)
@@ -218,7 +218,7 @@ func TestGatewayRotationAndClusterDeletionCleanOnlyDetachedCredentials(t *testin
 }
 
 func TestClusterDeletionPreservesRecreatedKubeconfig(t *testing.T) {
-	_, home, reg, _ := standaloneHandlerStore(t)
+	store, home, reg, _ := standaloneHandlerStore(t)
 	name := clusterKubeconfigSecretName("remote")
 	registration := newCluster("remote", map[string]any{"kubeconfigSecret": map[string]any{"name": name}}, nil)
 	if _, err := home.Clusters().Create(t.Context(), registration, metav1.CreateOptions{}); err != nil {
@@ -248,7 +248,7 @@ func TestClusterDeletionPreservesRecreatedKubeconfig(t *testing.T) {
 			}
 		}}
 	}
-	if rr := doClusters(t, standaloneClustersRouter(home, reg), http.MethodDelete, "/clusters/remote", nil); rr.Code != http.StatusNoContent {
+	if rr := doClusters(t, standaloneClustersRouter(t, store, home, reg), http.MethodDelete, "/clusters/remote", nil); rr.Code != http.StatusNoContent {
 		t.Fatalf("delete: %d %s", rr.Code, rr.Body)
 	}
 	current, err := secrets(standaloneTestNamespace).Get(t.Context(), name, metav1.GetOptions{})
@@ -263,7 +263,7 @@ func TestStandaloneGatewayConfigurationEncryptsCredentialsAndStoresOnlyReference
 		t.Fatal(err)
 	}
 	in := gatewayCertificateRequest(t)
-	router := standaloneClustersRouter(home, reg)
+	router := standaloneClustersRouter(t, store, home, reg)
 	configured := doClusters(t, router, http.MethodPut, "/clusters/remote/gateway", in)
 	if configured.Code != http.StatusNoContent || configured.Body.Len() != 0 {
 		t.Fatalf("configure: %d %s", configured.Code, configured.Body)
@@ -323,13 +323,13 @@ func TestGatewayRejectsNonHTTPSOriginsAndInvalidPEMWithoutWritingSecrets(t *test
 	valid := gatewayCertificateRequest(t)
 	for _, badURL := range []string{"http://gateway.example.invalid", "https://user:password@gateway.example.invalid", "https://gateway.example.invalid/path", "https://gateway.example.invalid?token=private", "https://gateway.example.invalid#fragment", "https://"} {
 		t.Run(badURL, func(t *testing.T) {
-			_, home, reg, _ := standaloneHandlerStore(t)
+			store, home, reg, _ := standaloneHandlerStore(t)
 			if _, err := home.Clusters().Create(t.Context(), newCluster("remote", map[string]any{}, nil), metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			in := valid
 			in.URL = badURL
-			rr := doClusters(t, standaloneClustersRouter(home, reg), http.MethodPut, "/clusters/remote/gateway", in)
+			rr := doClusters(t, standaloneClustersRouter(t, store, home, reg), http.MethodPut, "/clusters/remote/gateway", in)
 			if rr.Code != http.StatusBadRequest {
 				t.Fatalf("invalid URL accepted: %d %s", rr.Code, rr.Body)
 			}
@@ -340,7 +340,7 @@ func TestGatewayRejectsNonHTTPSOriginsAndInvalidPEMWithoutWritingSecrets(t *test
 	}
 	for _, field := range []string{"ca", "certificate", "key"} {
 		t.Run(field, func(t *testing.T) {
-			_, home, reg, _ := standaloneHandlerStore(t)
+			store, home, reg, _ := standaloneHandlerStore(t)
 			if _, err := home.Clusters().Create(t.Context(), newCluster("remote", map[string]any{}, nil), metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
@@ -353,7 +353,7 @@ func TestGatewayRejectsNonHTTPSOriginsAndInvalidPEMWithoutWritingSecrets(t *test
 			case "key":
 				in.ClientKey = "private-invalid-key"
 			}
-			rr := doClusters(t, standaloneClustersRouter(home, reg), http.MethodPut, "/clusters/remote/gateway", in)
+			rr := doClusters(t, standaloneClustersRouter(t, store, home, reg), http.MethodPut, "/clusters/remote/gateway", in)
 			if rr.Code != http.StatusBadRequest || strings.Contains(rr.Body.String(), "private-invalid") {
 				t.Fatalf("invalid PEM response: %d %s", rr.Code, rr.Body)
 			}
@@ -376,7 +376,7 @@ func TestGatewayRemovalDeletesOnlyGeneratedSecretWithBothOwnershipLabels(t *test
 		{"external-reference", "externally-owned-gateway", map[string]string{clusterGatewayLabel: "true", ManagedByLabel: managedByValue}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, home, reg, _ := standaloneHandlerStore(t)
+			store, home, reg, _ := standaloneHandlerStore(t)
 			_, err := home.Clusters().Create(t.Context(), newCluster("remote", map[string]any{"agentGateway": map[string]any{"url": "https://gateway.example.invalid", "tlsSecretRef": map[string]any{"name": tc.secretName}}}, nil), metav1.CreateOptions{})
 			if err != nil {
 				t.Fatal(err)
@@ -385,7 +385,7 @@ func TestGatewayRemovalDeletesOnlyGeneratedSecretWithBothOwnershipLabels(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			rr := doClusters(t, standaloneClustersRouter(home, reg), http.MethodDelete, "/clusters/remote/gateway", nil)
+			rr := doClusters(t, standaloneClustersRouter(t, store, home, reg), http.MethodDelete, "/clusters/remote/gateway", nil)
 			if rr.Code != http.StatusNoContent {
 				t.Fatalf("remove: %d %s", rr.Code, rr.Body)
 			}

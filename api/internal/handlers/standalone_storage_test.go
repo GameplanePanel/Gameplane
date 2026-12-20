@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -20,7 +19,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/controlplane"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 const standaloneTestNamespace = "gameplane-system"
@@ -63,9 +61,9 @@ func standaloneHandlerStore(t *testing.T) (*db.Store, *kube.Client, *kube.Regist
 	return store, home, reg, keyPath
 }
 
-func standaloneClustersRouter(home *kube.Client, reg *kube.Registry) http.Handler {
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
+func standaloneClustersRouter(t *testing.T, store *db.Store, home *kube.Client, reg *kube.Registry) http.Handler {
+	t.Helper()
+	r := liveClusterTestRouter(t, reg, store)
 	MountClusters(r, reg, home, standaloneTestNamespace)
 	return r
 }
@@ -88,7 +86,7 @@ func assertManagementCiphertext(t *testing.T, store *db.Store, name string, sens
 
 func TestStandaloneClusterHTTPRegistrationPersistsEncryptedAndDeletesCleanly(t *testing.T) {
 	store, home, reg, keyPath := standaloneHandlerStore(t)
-	router := standaloneClustersRouter(home, reg)
+	router := standaloneClustersRouter(t, store, home, reg)
 	empty := doClusters(t, router, http.MethodGet, "/clusters/", nil)
 	var collection clustersListResp
 	if empty.Code != http.StatusOK || json.Unmarshal(empty.Body.Bytes(), &collection) != nil ||
@@ -113,7 +111,7 @@ func TestStandaloneClusterHTTPRegistrationPersistsEncryptedAndDeletesCleanly(t *
 	}
 	reg = kube.NewRegistry("local")
 	reg.SetManagement(home)
-	router = standaloneClustersRouter(home, reg)
+	router = standaloneClustersRouter(t, store, home, reg)
 	stored, err := home.Secrets(standaloneTestNamespace).Get(t.Context(), clusterKubeconfigSecretName("remote"), metav1.GetOptions{})
 	if err != nil || string(stored.Data["kubeconfig"]) != standaloneTestKubeconfig {
 		t.Fatalf("reopened credential: %v", err)
@@ -156,8 +154,8 @@ func TestStandaloneClusterHTTPRegistrationPersistsEncryptedAndDeletesCleanly(t *
 func TestStandaloneRegistrationRejectsRemoteOnlyWorkloadPermissions(t *testing.T) {
 	for _, permission := range []string{"servers:write", "cluster:read"} {
 		t.Run(permission, func(t *testing.T) {
-			_, home, reg, _ := standaloneHandlerStore(t)
-			router := standaloneClustersRouter(home, reg)
+			store, home, reg, _ := standaloneHandlerStore(t)
+			router := standaloneClustersRouter(t, store, home, reg)
 			created := doClusters(t, router, http.MethodPost, "/clusters/", clusterCreateReq{Name: "remote", Kubeconfig: standaloneTestKubeconfig})
 			if created.Code != http.StatusCreated {
 				t.Fatalf("fixture registration: %d %s", created.Code, created.Body)
@@ -174,7 +172,11 @@ func TestStandaloneRegistrationRejectsRemoteOnlyWorkloadPermissions(t *testing.T
 				req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), user), request.method, request.path, bytes.NewBufferString(`{}`))
 				rr := httptest.NewRecorder()
 				router.ServeHTTP(rr, req)
-				if rr.Code != http.StatusForbidden {
+				want := http.StatusNotFound
+				if request.method == http.MethodPost {
+					want = http.StatusForbidden
+				}
+				if rr.Code != want {
 					t.Errorf("remote-only %s allowed %s %s: %d %s", permission, request.method, request.path, rr.Code, rr.Body)
 				}
 			}

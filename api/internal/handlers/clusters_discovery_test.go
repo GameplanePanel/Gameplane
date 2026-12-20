@@ -7,14 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubetesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 func TestClusterDiscovery_FiltersRegistrationsAndInventoryCapability(t *testing.T) {
@@ -32,7 +30,7 @@ func TestClusterDiscovery_FiltersRegistrationsAndInventoryCapability(t *testing.
 		{"local configuration reader", "local", "*", "config:read", []string{"local"}, false},
 		{"panel configuration manager", "local", "*", "config:manage", []string{"local"}, false},
 		{"remote binding cannot confer panel configuration", "remote", "*", "config:manage", nil, false},
-		{"namespace admin", "remote", "gameplane-games", "*", []string{"remote"}, false},
+		{"namespace wildcard does not grant a new binding", "remote", "gameplane-games", "*", nil, false},
 		{"unrelated permission", "remote", "gameplane-games", "backups:read", nil, false},
 		{"namespace inventory is insufficient", "remote", "gameplane-games", "cluster:read", nil, false},
 		{"wildcard server reader", "*", "gameplane-games", "servers:read", []string{"local", "hidden", "remote"}, false},
@@ -46,8 +44,8 @@ func TestClusterDiscovery_FiltersRegistrationsAndInventoryCapability(t *testing.
 			)
 			reg := clusterTestRegistry(home)
 			reg.Set("remote", inventoryClient("remote-node", "v1.31.2", "7Gi"))
-			r := chi.NewRouter()
-			r.Use(rbac.Middleware(reg))
+			reg.Set("hidden", fakeKubeClient())
+			r := liveClusterTestRouter(t, reg, nil)
 			MountClusters(r, reg, home, "gameplane-system")
 			MountCluster(r, reg, nil, "test", true, "edge")
 			u := inventoryUser(tc.cluster, tc.namespace, tc.permission)
@@ -83,9 +81,9 @@ func TestClusterDiscovery_FiltersRegistrationsAndInventoryCapability(t *testing.
 func TestClusterDiscovery_LocalOnlyRoutes(t *testing.T) {
 	home := fakeKubeClientWithClusters(newCluster("remote", nil, nil))
 	reg := clusterTestRegistry(home)
-	router := chi.NewRouter()
+	router := liveClusterTestRouter(t, reg, nil)
 	MountClusters(router, reg, nil, "gameplane-system")
-	user := inventoryUser("*", "*", "cluster:read")
+	user := testAdminUser()
 
 	list := inventoryRequest(t, router, user, http.MethodGet, "/clusters/")
 	var got clustersListResp
@@ -95,7 +93,7 @@ func TestClusterDiscovery_LocalOnlyRoutes(t *testing.T) {
 	if list.Code != http.StatusOK || len(got.Items) != 1 || got.Items[0].Name != "local" || !got.Items[0].CanViewInventory {
 		t.Fatalf("local-only discovery: status=%d items=%+v", list.Code, got.Items)
 	}
-	if kubeClientCalls(t, home) != 0 {
+	if inventoryDataCalls(t, home) != 0 {
 		t.Fatal("local-only discovery contacted Kubernetes for remote registrations")
 	}
 	for _, route := range []struct {
@@ -113,19 +111,18 @@ func TestClusterDiscovery_LocalOnlyRoutes(t *testing.T) {
 			t.Errorf("%s %s = %d, want %d", route.method, route.path, response.Code, route.status)
 		}
 	}
-	if kubeClientCalls(t, home) != 0 {
+	if inventoryDataCalls(t, home) != 0 {
 		t.Fatal("local-only administration request contacted Kubernetes")
 	}
 }
 
 func TestClusterDiscovery_RetainsDisconnectedRegistration(t *testing.T) {
-	home := fakeKubeClientWithClusters(newCluster("offline", map[string]any{"displayName": "Offline cluster"}, map[string]any{"phase": "Healthy"}))
+	home := fakeKubeClientWithClusters(fixtureRegistration("offline", map[string]any{"displayName": "Offline cluster"}, map[string]any{"phase": "Healthy"}))
 	reg := clusterTestRegistry(home)
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
+	r := liveClusterTestRouter(t, reg, nil)
 	MountClusters(r, reg, home, "gameplane-system")
 	MountCluster(r, reg, nil, "test", false, "")
-	u := inventoryUser("offline", "*", "cluster:read")
+	u := testAdminUser()
 	rr := inventoryRequest(t, r, u, http.MethodGet, "/clusters/")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body)
@@ -134,8 +131,13 @@ func TestClusterDiscovery_RetainsDisconnectedRegistration(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Items) != 1 || got.Items[0].Name != "offline" || got.Items[0].Phase != "Unhealthy" || !got.Items[0].CanViewInventory {
+	if len(got.Items) != 2 || got.Items[1].Name != "offline" || got.Items[1].Phase != "Unhealthy" || !got.Items[1].CanViewInventory {
 		t.Fatalf("disconnected registration lost: %+v", got.Items)
+	}
+	unverified := inventoryUser("offline", "*", "cluster:read")
+	hidden := inventoryRequest(t, r, unverified, http.MethodGet, "/clusters/")
+	if hidden.Code != http.StatusOK || strings.Contains(hidden.Body.String(), "offline") {
+		t.Fatalf("disconnected workload grant revealed a registration: %s", hidden.Body)
 	}
 	for _, route := range []string{"/cluster", "/cluster/info", "/cluster/stats"} {
 		rr := inventoryRequest(t, r, u, http.MethodGet, route+"?cluster=offline")
@@ -148,8 +150,7 @@ func TestClusterDiscovery_RetainsDisconnectedRegistration(t *testing.T) {
 func TestClusterDiscovery_RequiresAuthentication(t *testing.T) {
 	home := fakeKubeClientWithClusters()
 	reg := clusterTestRegistry(home)
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
+	r := liveClusterTestRouter(t, reg, nil)
 	MountClusters(r, reg, home, "gameplane-system")
 	rr := inventoryRequest(t, r, nil, http.MethodGet, "/clusters/")
 	if rr.Code != http.StatusUnauthorized || strings.Contains(rr.Body.String(), "local") || kubeClientCalls(t, home) != 0 {
@@ -173,8 +174,7 @@ func TestClusterDiscovery_MissingCRDOnlyFallsBackToLocal(t *testing.T) {
 				return true, nil, tc.err
 			})
 			reg := clusterTestRegistry(home)
-			r := chi.NewRouter()
-			r.Use(rbac.Middleware(reg))
+			r := liveClusterTestRouter(t, reg, nil)
 			MountClusters(r, reg, home, "gameplane-system")
 			rr := inventoryRequest(t, r, inventoryUser("local", "*", "cluster:read"), http.MethodGet, "/clusters/")
 			if rr.Code != tc.status || strings.Contains(rr.Body.String(), "private") {
@@ -194,17 +194,17 @@ func TestClusterDiscovery_MissingCRDOnlyFallsBackToLocal(t *testing.T) {
 }
 
 func TestClusterDiscovery_ClientWithoutTypedInventoryIsUnavailable(t *testing.T) {
-	home := fakeKubeClientWithClusters(newCluster("remote", nil, map[string]any{"phase": "Healthy"}))
+	home := fakeKubeClientWithClusters(fixtureRegistration("remote", nil, map[string]any{"phase": "Healthy"}))
 	reg := clusterTestRegistry(home)
 	reg.Set("remote", &kube.Client{})
-	r := chi.NewRouter()
+	r := liveClusterTestRouter(t, reg, nil)
 	MountClusters(r, reg, home, "gameplane-system")
-	rr := inventoryRequest(t, r, inventoryUser("remote", "*", "cluster:read"), http.MethodGet, "/clusters/")
+	rr := inventoryRequest(t, r, testAdminUser(), http.MethodGet, "/clusters/")
 	var got clustersListResp
 	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if rr.Code != http.StatusOK || len(got.Items) != 1 || got.Items[0].Phase != "Unhealthy" {
+	if rr.Code != http.StatusOK || len(got.Items) != 2 || got.Items[1].Phase != "Unhealthy" {
 		t.Fatalf("unavailable client not reported: status=%d items=%+v", rr.Code, got.Items)
 	}
 }

@@ -50,6 +50,7 @@ func TestRegistrationSelectorsOnRealRoutes(t *testing.T) {
 	east.SetUID("e1")
 	management := fakeKubeClientWithClusters(west, east)
 	local := clusterActionsClient(t)
+	identifyTestCSR(local)
 	local.Typed.(*kubefake.Clientset).PrependReactor("get", "certificatesigningrequests", signedCSRReactor)
 	if _, err = local.Typed.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "home"}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -179,28 +180,31 @@ func TestRegistrationDispatchRechecksBrowserAndCurrentAuthority(t *testing.T) {
 	sessions := auth.NewSessionStore(store)
 	ctx := t.Context()
 	rt := &access.Runtime{Registry: reg, Store: store}
-	if rbac.RegistrationMatches(access.WithRuntime(ctx, rt), "remote", "remote-generation") {
+	if rbac.RegistrationMatches(ctx, "remote", "remote-generation", "cluster:remove") ||
+		rbac.RegistrationMatches(access.WithRuntime(ctx, rt), "remote", "remote-generation", "cluster:remove") {
 		t.Fatal("a runtime request accepted an unpinned registration")
 	}
-	for _, tc := range []struct{ method, path, name, uid string }{
-		{"POST", "/clusters", "", rbac.RegistrationCollection},
-		{"DELETE", "/clusters/remote", "remote", "remote-generation"},
-		{"POST", "/cluster/kubeconfig", "local", "local-generation"},
+	for _, tc := range []struct{ method, path, name, uid, key string }{
+		{"POST", "/clusters", "", rbac.RegistrationCollection, "cluster:register"},
+		{"DELETE", "/clusters/remote", "remote", "remote-generation", "cluster:remove"},
+		{"POST", "/cluster/kubeconfig", "local", "local-generation", "cluster:issueKubeconfig"},
 	} {
 		cookie, csrf, err := sessions.Create(ctx, actor)
 		if err != nil {
 			t.Fatal(err)
 		}
 		handler := sessions.Authenticate(rbac.MiddlewareWithServerAccess(rt, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !rbac.RegistrationMatches(r.Context(), tc.name, tc.uid) ||
-				rbac.RegistrationMatches(r.Context(), tc.name, "replacement") ||
-				rbac.RegistrationMatches(r.Context(), "different", tc.uid) {
+			if !rbac.RegistrationMatches(r.Context(), tc.name, tc.uid, tc.key) ||
+				rbac.RegistrationMatches(r.Context(), tc.name, "replacement", tc.key) ||
+				rbac.RegistrationMatches(r.Context(), "different", tc.uid, tc.key) ||
+				rbac.RegistrationMatches(r.Context(), tc.name, tc.uid, "cluster:joinNode") ||
+				rbac.RegistrationMatches(access.WithRuntime(r.Context(), &access.Runtime{Store: store, Registry: bindingTestRegistry()}), tc.name, tc.uid, tc.key) {
 				t.Fatalf("missing registration pin on %s", tc.path)
 			}
 			if err := sessions.DeleteForUser(r.Context(), actor); err != nil {
 				t.Fatal(err)
 			}
-			if rbac.RegistrationMatches(r.Context(), tc.name, tc.uid) {
+			if rbac.RegistrationMatches(r.Context(), tc.name, tc.uid, tc.key) {
 				t.Fatalf("revoked session accepted on %s", tc.path)
 			}
 			w.WriteHeader(http.StatusNoContent)

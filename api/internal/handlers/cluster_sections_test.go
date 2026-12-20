@@ -6,11 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	kubefake "k8s.io/client-go/kubernetes/fake"
-
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 func TestClusterUsageReportsMeasuredCapacity(t *testing.T) {
@@ -31,8 +28,7 @@ func TestClusterInventorySectionsAndFleetProjection(t *testing.T) {
 	west := inventoryClient("private-west-node", "v1.31.0", "4Gi")
 	reg := clusterTestRegistry(home)
 	reg.Set("west", west)
-	router := chi.NewRouter()
-	router.Use(rbac.Middleware(reg))
+	router := liveClusterTestRouter(t, reg, nil)
 	MountCluster(router, reg, nil, "central-build", true, "edge")
 	for _, tc := range []struct {
 		key, route, field, hidden, denied string

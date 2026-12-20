@@ -124,18 +124,27 @@ type clustersHandler struct {
 
 func (h clustersHandler) managementCurrent(ctx context.Context) bool {
 	rt := access.RuntimeFrom(ctx)
-	return ctx.Err() == nil && (rt == nil || h.reg != nil && h.reg == rt.Registry && h.reg.Management() == h.k)
+	return ctx.Err() == nil && accessRuntimeReady(rt) && h.reg == rt.Registry && h.k != nil && h.reg.Management() == h.k
 }
 
 func (h clustersHandler) canRegister(ctx context.Context) bool {
-	return h.managementCurrent(ctx) && rbac.RegistrationMatches(ctx, "", rbac.RegistrationCollection)
+	return h.managementCurrent(ctx) && rbac.RegistrationMatches(ctx, "", rbac.RegistrationCollection, "cluster:register")
+}
+
+func (h clustersHandler) admitRegistration(w http.ResponseWriter, req *http.Request, name, key string) bool {
+	ctx := req.Context()
+	if !h.managementCurrent(ctx) || !rbac.RegistrationAdmitted(ctx, name, key) {
+		http.NotFound(w, req)
+		return false
+	}
+	return true
 }
 
 // Each compare-and-swap retries against a new object. Verify both the original
 // generation and current actor before issuing any credential or object write.
-func (h clustersHandler) registrationMatches(ctx context.Context, name string, obj *unstructured.Unstructured) bool {
+func (h clustersHandler) registrationMatches(ctx context.Context, name string, obj *unstructured.Unstructured, key string) bool {
 	return obj != nil && obj.GetName() == name && obj.GetNamespace() == "" && obj.GetDeletionTimestamp() == nil &&
-		h.managementCurrent(ctx) && rbac.RegistrationMatches(ctx, name, string(obj.GetUID()))
+		h.managementCurrent(ctx) && rbac.RegistrationMatches(ctx, name, string(obj.GetUID()), key)
 }
 
 // A replacement or another registration can reference a fixed-name Secret
@@ -272,9 +281,6 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 	_, token := auth.MCPTokenFromContext(ctx)
 	if h.k != nil && !token {
 		out.CanRegister = p.registrations.Allows("cluster:register", rbac.RegistrationCollection)
-		if rt == nil {
-			out.CanRegister = p.user.Can("cluster:manage", false, "", "")
-		}
 	}
 	for _, row := range rows {
 		if !p.visible(row) {
@@ -299,27 +305,27 @@ func (h clustersHandler) list(w http.ResponseWriter, req *http.Request) {
 			if !token && registryRead && len(item.RegistrationActions) > 0 {
 				item.ClusterOps = &h.clusterOps
 			}
-			if rt == nil || registryRead || inventory.Health {
+			if registryRead || inventory.Health {
 				item.Phase = "Healthy"
 			}
 		} else {
-			h.projectRegistration(&item, row.remote, inventory, registryRead, rt != nil)
+			h.projectRegistration(&item, row.remote, inventory, registryRead)
 		}
 		out.Items = append(out.Items, item)
 	}
 	writeJSON(w, out)
 }
 
-func (h clustersHandler) projectRegistration(item *clusterRegistryView, registration *unstructured.Unstructured, inventory auth.ClusterInventory, registryRead, scoped bool) {
+func (h clustersHandler) projectRegistration(item *clusterRegistryView, registration *unstructured.Unstructured, inventory auth.ClusterInventory, registryRead bool) {
 	item.DisplayName, _, _ = unstructured.NestedString(registration.Object, "spec", "displayName")
 	if registryRead {
 		ref, _, _ := unstructured.NestedString(registration.Object, "spec", "kubeconfigSecret", "name")
 		item.Credentials = &registrationPresence{Kubeconfig: ref != "", Gateway: gatewayCredentialName(registration) != ""}
 	}
-	if scoped && !inventory.Health && !registryRead {
+	if !inventory.Health && !registryRead {
 		return
 	}
-	if !scoped || inventory.Full {
+	if inventory.Full {
 		item.ControlPlaneNamespace, _, _ = unstructured.NestedString(registration.Object, "spec", "controlPlaneNamespace")
 		if item.ControlPlaneNamespace == "" {
 			item.ControlPlaneNamespace = defaultClusterControlPlaneNamespace
@@ -342,6 +348,9 @@ func (h clustersHandler) projectRegistration(item *clusterRegistryView, registra
 }
 
 func (h clustersHandler) create(w http.ResponseWriter, req *http.Request) {
+	if !h.admitRegistration(w, req, "", "cluster:register") {
+		return
+	}
 	var in clusterCreateReq
 	if !decodeAccessRequest(w, req, &in) {
 		return
@@ -490,6 +499,9 @@ func (h clustersHandler) registerKubernetesCluster(ctx context.Context, secret *
 
 func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
+	if !h.admitRegistration(w, req, name, "cluster:remove") {
+		return
+	}
 
 	// Reject deletion of the default cluster.
 	if name == h.reg.DefaultID() {
@@ -509,7 +521,7 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if !h.registrationMatches(req.Context(), name, u) {
+	if !h.registrationMatches(req.Context(), name, u, "cluster:remove") {
 		http.NotFound(w, req)
 		return
 	}
@@ -532,7 +544,7 @@ func (h clustersHandler) delete(w http.ResponseWriter, req *http.Request) {
 		if err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
-		if !h.registrationMatches(ctx, name, current) {
+		if !h.registrationMatches(ctx, name, current, "cluster:remove") {
 			return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name)
 		}
 		if err := h.k.Clusters().Delete(ctx, name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(current)}); err != nil {

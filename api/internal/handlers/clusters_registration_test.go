@@ -1,12 +1,15 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -72,7 +75,7 @@ func TestStandaloneRegistrationRecoversOwnedMatchingOrphanThroughRoute(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	rr := doClusters(t, standaloneClustersRouter(home, reg), http.MethodPost, "/clusters/", clusterCreateReq{Name: "remote", Kubeconfig: standaloneTestKubeconfig})
+	rr := doClusters(t, standaloneClustersRouter(t, store, home, reg), http.MethodPost, "/clusters/", clusterCreateReq{Name: "remote", Kubeconfig: standaloneTestKubeconfig})
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("retry must recover the orphan: %d %s", rr.Code, rr.Body)
 	}
@@ -99,9 +102,18 @@ func TestKubernetesRegistrationCancellationUsesIndependentCleanupContext(t *test
 	defer cancel()
 	home.ClusterStore = cancelledRegistrationStore{ClusterStore: home.Clusters(), cancel: cancel}
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "cluster-remote-kubeconfig", Labels: map[string]string{kube.ClusterKubeconfigLabel: "true"}}, Data: map[string][]byte{"kubeconfig": []byte(standaloneTestKubeconfig)}}
-	h := clustersHandler{k: home, namespace: standaloneTestNamespace}
-	if err := h.registerKubernetesCluster(ctx, secret, newCluster("remote", nil, nil)); err == nil {
-		t.Fatal("cancelled registration succeeded")
+	reg := clusterTestRegistry(home)
+	router := liveClusterTestRouter(t, reg, nil)
+	MountClusters(router, reg, home, standaloneTestNamespace)
+	body, err := json.Marshal(clusterCreateReq{Name: "remote", Kubeconfig: standaloneTestKubeconfig})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(auth.WithUser(ctx, testAdminUser()), http.MethodPost, "/clusters", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if ctx.Err() == nil || rec.Code == http.StatusCreated {
+		t.Fatal("registration did not reach the cancellation boundary")
 	}
 	if _, err := home.Secrets(standaloneTestNamespace).Get(t.Context(), secret.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("cancelled Kubernetes registration stranded a credential: %v", err)

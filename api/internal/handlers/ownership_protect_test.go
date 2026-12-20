@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"testing"
 
@@ -11,7 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
-	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -182,16 +182,19 @@ func TestConfig_ResetRoleMapping_NoAuthRow_WritesNothing(t *testing.T) {
 }
 
 func TestSignClientCert_NameIsDNSSafeForAnyUsername(t *testing.T) {
-	cs := fake.NewSimpleClientset()
+	k := clusterActionsClient(t)
+	cs := k.Typed.(*fake.Clientset)
 	var created string
 	cs.PrependReactor("create", "certificatesigningrequests", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		created = a.(k8stesting.CreateAction).GetObject().(*certv1.CertificateSigningRequest).Name
 		return false, nil, nil
 	})
 	cs.PrependReactor("get", "certificatesigningrequests", signedCSRReactor)
-	h := &clusterActions{k: &kube.Client{Typed: cs, Config: &rest.Config{}}, enabled: true}
-	if _, err := h.signClientCert(t.Context(), "Alice+ab12@Example.com", []byte("csr")); err != nil {
-		t.Fatalf("sign: %v", err)
+	h := clusterActionTestRouter(t, k, true, "", "Alice+ab12@Example.com")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster/kubeconfig", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sign: HTTP %d", rec.Code)
 	}
 	if !regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`).MatchString(created) {
 		t.Fatalf("CSR name %q is not DNS-safe", created)

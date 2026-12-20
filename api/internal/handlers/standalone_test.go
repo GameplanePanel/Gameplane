@@ -60,7 +60,7 @@ func TestStandaloneDiscoveryDoesNotInventLocalCluster(t *testing.T) {
 	home := fakeKubeClientWithClusters()
 	reg := kube.NewRegistry("local")
 	reg.SetManagement(home)
-	rr := doClusters(t, mountClustersRouter(home, reg), http.MethodGet, "/clusters/", nil)
+	rr := doClusters(t, mountClustersRouter(t, home, reg), http.MethodGet, "/clusters/", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body)
 	}

@@ -26,6 +26,9 @@ import (
 // or applying an old request to a deleted/recreated registration.
 func (h clustersHandler) replaceKubeconfig(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
+	if !h.admitRegistration(w, req, name, "cluster:replaceKubeconfig") {
+		return
+	}
 	if name == h.reg.DefaultID() || !dnsLabelRE.MatchString(name) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("select a registered remote cluster"))
 		return
@@ -46,7 +49,7 @@ func (h clustersHandler) replaceKubeconfig(w http.ResponseWriter, req *http.Requ
 		httperr.Write(w, req, err)
 		return
 	}
-	if !h.registrationMatches(req.Context(), name, registration) {
+	if !h.registrationMatches(req.Context(), name, registration, "cluster:replaceKubeconfig") {
 		httperr.Write(w, req, apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name))
 		return
 	}
@@ -65,7 +68,7 @@ func (h clustersHandler) replaceKubeconfig(w http.ResponseWriter, req *http.Requ
 	}
 	secretName := clusterKubeconfigSecretName(name) + "-" + hex.EncodeToString(nonce)
 	immutable := true
-	if !h.registrationMatches(req.Context(), name, registration) {
+	if !h.registrationMatches(req.Context(), name, registration, "cluster:replaceKubeconfig") {
 		http.NotFound(w, req)
 		return
 	}
@@ -127,7 +130,7 @@ func (h clustersHandler) updateKubeconfigRegistration(ctx context.Context, origi
 		if err != nil {
 			return err
 		}
-		if current == nil || current.GetUID() != original.GetUID() || !h.registrationMatches(ctx, original.GetName(), current) {
+		if current == nil || current.GetUID() != original.GetUID() || !h.registrationMatches(ctx, original.GetName(), current, "cluster:replaceKubeconfig") {
 			return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), original.GetName())
 		}
 		live, _, err := unstructured.NestedMap(current.Object, "spec", "kubeconfigSecret")

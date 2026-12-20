@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -70,8 +69,9 @@ func TestCluster_View(t *testing.T) {
 	cs.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{GitVersion: "v1.31.2"}
 	k := &kube.Client{Typed: cs}
 
-	r := chi.NewRouter()
-	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
+	reg := clusterTestRegistry(k)
+	r := liveClusterTestRouter(t, reg, nil)
+	MountCluster(r, reg, nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster", nil))
@@ -113,8 +113,9 @@ func TestCluster_Stats(t *testing.T) {
 	)
 	k := &kube.Client{Typed: cs}
 
-	r := chi.NewRouter()
-	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
+	reg := clusterTestRegistry(k)
+	r := liveClusterTestRouter(t, reg, nil)
+	MountCluster(r, reg, nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster/stats", nil))
@@ -174,8 +175,9 @@ func TestCluster_Info_NilStore(t *testing.T) {
 	cs.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{GitVersion: "v1.30.0"}
 	k := &kube.Client{Typed: cs}
 
-	r := chi.NewRouter()
-	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
+	reg := clusterTestRegistry(k)
+	r := liveClusterTestRouter(t, reg, nil)
+	MountCluster(r, reg, nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster/info", nil))
@@ -207,8 +209,9 @@ func TestCluster_Info_ReportsClusterOpsAndChannel(t *testing.T) {
 	cs := fake.NewSimpleClientset()
 	k := &kube.Client{Typed: cs}
 
-	r := chi.NewRouter()
-	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", true, "edge")
+	reg := clusterTestRegistry(k)
+	r := liveClusterTestRouter(t, reg, nil)
+	MountCluster(r, reg, nil, "v9.9.9-test", true, "edge")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster/info", nil))
@@ -239,6 +242,10 @@ func TestCluster_Info_ReportsClusterOpsAndChannel(t *testing.T) {
 func mockAPIServer(t *testing.T, nodes []corev1.Node, metrics http.HandlerFunc) *kube.Client {
 	t.Helper()
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/namespaces/kube-system", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"kube-system","uid":"local-generation"}}`))
+	})
 	mux.HandleFunc("/api/v1/nodes", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		list := corev1.NodeList{
@@ -275,8 +282,9 @@ func TestCluster_View_MetricsAvailable(t *testing.T) {
 			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"cp-0"},"usage":{"cpu":"645424538n","memory":"2717804Ki"}}]}`))
 		})
 
-	r := chi.NewRouter()
-	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
+	reg := clusterTestRegistry(k)
+	r := liveClusterTestRouter(t, reg, nil)
+	MountCluster(r, reg, nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster", nil))
@@ -319,8 +327,9 @@ func TestCluster_View_MetricsAbsent(t *testing.T) {
 			http.NotFound(w, r) // metrics.k8s.io not registered — the common case
 		})
 
-	r := chi.NewRouter()
-	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
+	reg := clusterTestRegistry(k)
+	r := liveClusterTestRouter(t, reg, nil)
+	MountCluster(r, reg, nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster", nil))
@@ -386,8 +395,9 @@ func TestCluster_PodCount(t *testing.T) {
 	cs.Discovery().(*fakediscovery.FakeDiscovery).FakedServerVersion = &version.Info{GitVersion: "v1.31.0"}
 	k := &kube.Client{Typed: cs}
 
-	r := chi.NewRouter()
-	MountCluster(r, clusterTestRegistry(k), nil, "v9.9.9-test", false, "")
+	reg := clusterTestRegistry(k)
+	r := liveClusterTestRouter(t, reg, nil)
+	MountCluster(r, reg, nil, "v9.9.9-test", false, "")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster", nil))

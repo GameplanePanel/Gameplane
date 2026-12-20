@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -24,8 +23,9 @@ func clusterInfoName(t *testing.T, generalJSON string) string {
 		}
 	}
 	k := &kube.Client{Typed: fake.NewSimpleClientset()}
-	r := chi.NewRouter()
-	MountCluster(r, clusterTestRegistry(k), store, "v1", false, "")
+	reg := clusterTestRegistry(k)
+	r := liveClusterTestRouter(t, reg, store)
+	MountCluster(r, reg, store, "v1", false, "")
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), inventoryUser("local", "*", "cluster:read")), http.MethodGet, "/cluster/info", nil))
 	if rr.Code != http.StatusOK {

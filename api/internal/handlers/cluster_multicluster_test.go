@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -21,7 +20,6 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 func inventoryUser(cluster, namespace, permission string) *auth.User {
@@ -55,8 +53,7 @@ func TestClusterInventory_SelectsClientAndMetadata(t *testing.T) {
 	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO config(key, value) VALUES ('general', '{"instanceName":"Home instance"}')`); err != nil {
 		t.Fatal(err)
 	}
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
+	r := liveClusterTestRouter(t, reg, store)
 	MountCluster(r, reg, store, "central-api-build", true, "edge")
 	for _, tc := range []struct {
 		query, cluster, node, version, label string
@@ -68,7 +65,7 @@ func TestClusterInventory_SelectsClientAndMetadata(t *testing.T) {
 		{"?cluster=remote", "remote", "remote-node", "v1.31.2", "remote", 7, false},
 	} {
 		t.Run(tc.cluster+tc.query, func(t *testing.T) {
-			before := kubeClientCalls(t, home)
+			before := inventoryDataCalls(t, home)
 			user := inventoryUser(tc.cluster, "*", "cluster:read")
 			for _, route := range []string{"/cluster", "/cluster/info", "/cluster/stats"} {
 				rr := inventoryRequest(t, r, user, http.MethodGet, route+tc.query)
@@ -105,7 +102,7 @@ func TestClusterInventory_SelectsClientAndMetadata(t *testing.T) {
 					}
 				}
 			}
-			if tc.cluster == "remote" && kubeClientCalls(t, home) != before {
+			if tc.cluster == "remote" && inventoryDataCalls(t, home) != before {
 				t.Fatal("remote inventory touched home client")
 			}
 		})
@@ -124,33 +121,28 @@ func TestClusterInventory_RejectsUnauthorizedAndUnavailable(t *testing.T) {
 			{"local grant cannot read remote", "remote", inventoryUser("local", "*", "*"), 403, false},
 			{"remote grant cannot read local", "local", inventoryUser("remote", "*", "cluster:read"), 403, false},
 			{"namespace wildcard cannot read inventory", "remote", inventoryUser("remote", "gameplane-games", "*"), 403, false},
-			{"unknown", "missing", inventoryUser("*", "*", "cluster:read"), 400, true},
-			{"invalid cluster ID", "*", inventoryUser("*", "*", "cluster:read"), 400, false},
-			{"registered without client", "disconnected", inventoryUser("disconnected", "*", "cluster:read"), 503, true},
-			{"nil client", "nil-client", inventoryUser("nil-client", "*", "cluster:read"), 503, false},
+			{"unknown", "missing", testAdminUser(), 400, true},
+			{"invalid cluster ID", "*", testAdminUser(), 400, false},
+			{"registered without client", "disconnected", testAdminUser(), 503, true},
+			{"nil client", "nil-client", testAdminUser(), 503, false},
 		} {
 			t.Run(route+"/"+tc.name, func(t *testing.T) {
-				home := fakeKubeClientWithClusters(newCluster("disconnected", nil, nil))
+				home := fakeKubeClientWithClusters(fixtureRegistration("disconnected", nil, nil))
 				remote := inventoryClient("remote-node", "v1.31.2", "7Gi")
 				reg := clusterTestRegistry(home)
 				reg.Set("remote", remote)
 				reg.Set("nil-client", nil)
-				r := chi.NewRouter()
-				r.Use(rbac.Middleware(reg))
+				r := liveClusterTestRouter(t, reg, nil)
 				MountCluster(r, reg, nil, "test", true, "edge")
 				rr := inventoryRequest(t, r, tc.user, http.MethodGet, route+"?cluster="+tc.selected)
 				if rr.Code != tc.want {
 					t.Fatalf("status=%d want=%d body=%s", rr.Code, tc.want, rr.Body)
 				}
-				if len(home.Typed.(*kubefake.Clientset).Actions()) != 0 || kubeClientCalls(t, remote) != 0 {
+				if inventoryDataCalls(t, home) != 0 || inventoryDataCalls(t, remote) != 0 {
 					t.Fatal("denied request accessed inventory")
 				}
-				wantCalls := 0
-				if tc.registrationLookup {
-					wantCalls = 1
-				}
-				if kubeClientCalls(t, home) != wantCalls {
-					t.Fatalf("home calls=%d want=%d", kubeClientCalls(t, home), wantCalls)
+				if tc.registrationLookup && kubeClientCalls(t, home) == 0 {
+					t.Fatal("missing live registration lookup")
 				}
 			})
 		}
@@ -174,8 +166,7 @@ func TestClusterInventory_RemoteUpstreamErrorsFailClosed(t *testing.T) {
 				home := inventoryClient("home-node", "v1.30.1", "2Gi")
 				reg := clusterTestRegistry(home)
 				reg.Set("remote", &kube.Client{Typed: cs})
-				r := chi.NewRouter()
-				r.Use(rbac.Middleware(reg))
+				r := liveClusterTestRouter(t, reg, nil)
 				MountCluster(r, reg, nil, "test", true, "edge")
 				rr := inventoryRequest(t, r, inventoryUser("remote", "*", "cluster:read"), http.MethodGet, route+"?cluster=remote")
 				if rr.Code != status {
@@ -184,7 +175,7 @@ func TestClusterInventory_RemoteUpstreamErrorsFailClosed(t *testing.T) {
 				if strings.Contains(rr.Body.String(), "private-upstream-details") {
 					t.Fatal("upstream error details leaked")
 				}
-				if kubeClientCalls(t, home) != 0 {
+				if inventoryDataCalls(t, home) != 0 {
 					t.Fatal("remote failure fell back to home")
 				}
 			})
@@ -200,10 +191,10 @@ func TestClusterInventory_RemotePVFailureDoesNotReportZeroStorage(t *testing.T) 
 	})
 	reg := clusterTestRegistry(home)
 	reg.Set("remote", remote)
-	r := chi.NewRouter()
+	r := liveClusterTestRouter(t, reg, nil)
 	MountCluster(r, reg, nil, "test", false, "")
 	rr := inventoryRequest(t, r, inventoryUser("remote", "*", "cluster:read"), http.MethodGet, "/cluster/stats?cluster=remote")
-	if rr.Code != http.StatusForbidden || kubeClientCalls(t, home) != 0 {
+	if rr.Code != http.StatusForbidden || inventoryDataCalls(t, home) != 0 {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body)
 	}
 }
@@ -222,7 +213,7 @@ func TestClusterInventory_RemoteMetricsAreOptionalAndSelected(t *testing.T) {
 			})
 			reg := clusterTestRegistry(home)
 			reg.Set("remote", remote)
-			r := chi.NewRouter()
+			r := liveClusterTestRouter(t, reg, nil)
 			MountCluster(r, reg, nil, "test", false, "")
 			rr := inventoryRequest(t, r, inventoryUser("remote", "*", "cluster:read"), http.MethodGet, "/cluster?cluster=remote")
 			if rr.Code != http.StatusOK {
@@ -246,7 +237,7 @@ func TestClusterInventory_RemoteMetricsAreOptionalAndSelected(t *testing.T) {
 			} else if node.CPU.Used != nil || node.Memory.Used != nil {
 				t.Fatal("missing metrics were reported as measured usage")
 			}
-			if kubeClientCalls(t, home) != 0 {
+			if inventoryDataCalls(t, home) != 0 {
 				t.Fatal("remote metrics used home client")
 			}
 		})
@@ -258,8 +249,7 @@ func TestClusterActions_RejectRemoteBeforeCredentialOperations(t *testing.T) {
 		for _, route := range []string{"/cluster/nodes:join", "/cluster/kubeconfig"} {
 			home := fakeKubeClient()
 			reg := clusterTestRegistry(home)
-			r := chi.NewRouter()
-			r.Use(rbac.Middleware(reg))
+			r := liveClusterTestRouter(t, reg, nil)
 			MountClusterActions(r, home, enabled, "")
 			rr := inventoryRequest(t, r, inventoryUser("*", "*", "*"), http.MethodPost, route+"?cluster=remote")
 			if rr.Code != http.StatusNotImplemented {
@@ -277,15 +267,14 @@ func TestClusterInventory_PathVariantsCannotBypassSelectedAuthorization(t *testi
 	remote := inventoryClient("remote-node", "v1.31.2", "7Gi")
 	reg := clusterTestRegistry(home)
 	reg.Set("remote", remote)
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
+	r := liveClusterTestRouter(t, reg, nil)
 	MountCluster(r, reg, nil, "test", true, "edge")
 	for _, path := range []string{"/cluster/", "/cluster/info/", "/cluster/stats/", "//cluster", "/cluster//info", "/%63luster", "/cluster%2finfo"} {
 		rr := inventoryRequest(t, r, inventoryUser("local", "*", "*"), http.MethodGet, path+"?cluster=remote")
 		if rr.Code != http.StatusForbidden && rr.Code != http.StatusNotFound {
 			t.Fatalf("%s: status=%d body=%s", path, rr.Code, rr.Body)
 		}
-		if kubeClientCalls(t, home) != 0 || kubeClientCalls(t, remote) != 0 {
+		if inventoryDataCalls(t, home) != 0 || inventoryDataCalls(t, remote) != 0 {
 			t.Fatalf("%s accessed inventory through an alternate path", path)
 		}
 	}

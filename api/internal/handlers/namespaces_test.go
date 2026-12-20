@@ -23,10 +23,11 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-func mountNamespacesRouter(k *kube.Client) *chi.Mux {
+func mountNamespacesRouter(t *testing.T, k *kube.Client) *chi.Mux {
+	t.Helper()
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
+	r := liveClusterTestRouter(t, reg, nil)
 	MountNamespaces(r, reg)
 	return r
 }
@@ -77,7 +78,7 @@ func decodeNamespaces(t *testing.T, rr *httptest.ResponseRecorder) []string {
 func TestNamespaces_FiltersToPermittedNamespaces(t *testing.T) {
 	withAllowedNamespaces(t, []string{scope.DefaultNamespace, "extra-a", "extra-b"})
 	k := fakeKubeClient()
-	r := mountNamespacesRouter(k)
+	r := mountNamespacesRouter(t, k)
 
 	u := &auth.User{ID: 1, Perms: map[string]map[string]map[string]struct{}{
 		scope.DefaultCluster: {
@@ -107,7 +108,7 @@ func TestNamespaces_FiltersToPermittedNamespaces(t *testing.T) {
 func TestNamespaces_ForbiddenNamespacesLeftOut(t *testing.T) {
 	withAllowedNamespaces(t, []string{scope.DefaultNamespace, "secret-ns"})
 	k := fakeKubeClient()
-	r := mountNamespacesRouter(k)
+	r := mountNamespacesRouter(t, k)
 
 	// No binding at all for secret-ns: it must never appear, even though
 	// it's on the server-side allow-list.
@@ -130,7 +131,7 @@ func TestNamespaces_ForbiddenNamespacesLeftOut(t *testing.T) {
 func TestNamespaces_ClusterWideBindingGrantsAll(t *testing.T) {
 	withAllowedNamespaces(t, []string{scope.DefaultNamespace, "extra-a", "extra-b"})
 	k := fakeKubeClient()
-	r := mountNamespacesRouter(k)
+	r := mountNamespacesRouter(t, k)
 
 	u := &auth.User{ID: 3, Role: "admin", Perms: map[string]map[string]map[string]struct{}{
 		scope.DefaultCluster: {"*": namespacesPermSet("*")},
@@ -156,7 +157,7 @@ func TestNamespaces_ClusterWideBindingGrantsAll(t *testing.T) {
 func TestNamespaces_BindingOnAnotherClusterDoesNotLeak(t *testing.T) {
 	withAllowedNamespaces(t, []string{scope.DefaultNamespace, "extra-a"})
 	k := fakeKubeClient()
-	r := mountNamespacesRouter(k)
+	r := mountNamespacesRouter(t, k)
 
 	// A cluster-wide binding on a DIFFERENT cluster must not grant
 	// namespaced servers:read on scope.DefaultCluster (cross-cluster
@@ -175,23 +176,18 @@ func TestNamespaces_BindingOnAnotherClusterDoesNotLeak(t *testing.T) {
 	}
 }
 
-// TestNamespaces_NoUserReturnsEmpty exercises the handler directly with no
-// user in context, a path rbac.Middleware makes unreachable in production
-// (it 401s before the handler runs). The handler itself has no
-// authentication of its own and relies on that middleware for it — this
-// test only pins the handler's own no-user behavior in isolation.
-func TestNamespaces_NoUserReturnsEmpty(t *testing.T) {
+func TestNamespaces_RequiresAuthentication(t *testing.T) {
 	withAllowedNamespaces(t, []string{scope.DefaultNamespace})
-	k := fakeKubeClient()
-	r := mountNamespacesRouter(k)
-
-	rr := doNamespaces(t, r, nil, "")
-	if rr.Code != http.StatusOK {
-		t.Fatalf("got %d %s", rr.Code, rr.Body)
+	reg := clusterTestRegistry(fakeKubeClient())
+	rr := doNamespaces(t, listNamespacesHandler(reg), nil, "")
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated discovery answered %d", rr.Code)
 	}
-	got := decodeNamespaces(t, rr)
-	if len(got) != 0 {
-		t.Fatalf("got %v, want none", got)
+
+	r := mountNamespacesRouter(t, reg.Default())
+	rr = doNamespaces(t, r, &auth.User{ID: 5}, "")
+	if rr.Code != http.StatusOK || len(decodeNamespaces(t, rr)) != 0 {
+		t.Fatalf("authenticated caller without servers got %d %s", rr.Code, rr.Body)
 	}
 	// The handler builds the slice with make([]string, 0, ...) so the
 	// authoritative "no namespaces" answer serializes as [], not null —
@@ -208,7 +204,7 @@ func TestNamespaces_NoUserReturnsEmpty(t *testing.T) {
 func TestNamespaces_ResponseShape(t *testing.T) {
 	withAllowedNamespaces(t, []string{scope.DefaultNamespace})
 	k := fakeKubeClient()
-	r := mountNamespacesRouter(k)
+	r := mountNamespacesRouter(t, k)
 
 	u := &auth.User{ID: 5, Perms: map[string]map[string]map[string]struct{}{
 		scope.DefaultCluster: {scope.DefaultNamespace: namespacesPermSet("servers:read")},
@@ -229,7 +225,7 @@ func TestNamespaces_ResponseShape(t *testing.T) {
 func TestNamespaces_UnknownClusterRejected(t *testing.T) {
 	withAllowedNamespaces(t, []string{scope.DefaultNamespace})
 	k := fakeKubeClient()
-	r := mountNamespacesRouter(k)
+	r := mountNamespacesRouter(t, k)
 
 	u := &auth.User{ID: 6, Perms: map[string]map[string]map[string]struct{}{
 		scope.DefaultCluster: {"*": namespacesPermSet("*")},

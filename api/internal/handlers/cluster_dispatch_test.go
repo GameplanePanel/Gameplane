@@ -141,6 +141,8 @@ func TestCredentialIssuanceRechecksRevocationBeforeCreateAndAfterWait(t *testing
 		{"before-join", "/cluster/nodes:join", 0, 0},
 		{"after-join", "/cluster/nodes:join", 1, 0},
 		{"before-csr", "/cluster/kubeconfig", 0, 0},
+		{"missing-csr-uid", "/cluster/kubeconfig", 1, 0},
+		{"missing-csr-version", "/cluster/kubeconfig", 1, 0},
 		{"before-approval", "/cluster/kubeconfig", 1, 0},
 		{"demote-before-approval", "/cluster/kubeconfig", 1, 0},
 		{"after-signing", "/cluster/kubeconfig", 1, 1},
@@ -150,6 +152,7 @@ func TestCredentialIssuanceRechecksRevocationBeforeCreateAndAfterWait(t *testing
 		t.Run(tc.stage, func(t *testing.T) {
 			f := kubernetesRegistration(t)
 			cs := f.local.Typed.(*kubefake.Clientset)
+			identifyTestCSR(f.local)
 			reached := false
 			f.beforeDispatch = func(ctx context.Context) {
 				reached = true
@@ -160,7 +163,16 @@ func TestCredentialIssuanceRechecksRevocationBeforeCreateAndAfterWait(t *testing
 					f.runtime.Registry.Set("local", bindingTestRegistry().Default())
 				}
 			}
-			cs.PrependReactor("create", "*", func(ktesting.Action) (bool, runtime.Object, error) {
+			cs.PrependReactor("create", "*", func(a ktesting.Action) (bool, runtime.Object, error) {
+				if tc.stage == "missing-csr-uid" || tc.stage == "missing-csr-version" {
+					csr := a.(ktesting.CreateAction).GetObject().(*certv1.CertificateSigningRequest)
+					if tc.stage == "missing-csr-uid" {
+						csr.ResourceVersion = "1"
+					} else {
+						csr.UID = "issued-csr"
+					}
+					return true, csr, nil
+				}
 				if tc.stage == "after-join" || tc.stage == "before-approval" {
 					f.revoke(t.Context(), t)
 				}
@@ -218,7 +230,7 @@ func TestJoinWithInvalidCAProducesNoBootstrapCredential(t *testing.T) {
 func TestClusterCleanupLeavesCredentialsReusedByCurrentRegistration(t *testing.T) {
 	f := kubernetesRegistration(t)
 	h := clustersHandler{k: f.home, reg: f.runtime.Registry, namespace: standaloneTestNamespace}
-	ctx := t.Context()
+	ctx := access.WithRuntime(t.Context(), f.runtime)
 	live, err := h.k.Clusters().Get(ctx, "remote", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)

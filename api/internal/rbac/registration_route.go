@@ -9,32 +9,43 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 type registrationPin struct {
 	name, uid, key string
-	actor          int64
+	actor          *auth.User
+	store          *db.Store
+	registry       *kube.Registry
+	management     *kube.Client
 }
 type registrationKey struct{}
 
+// RegistrationAdmitted checks the exact browser, installation and action
+// before the handler may read configuration or credentials.
+func RegistrationAdmitted(ctx context.Context, name, key string) bool {
+	p, ok := ctx.Value(registrationKey{}).(registrationPin)
+	return ok && RegistrationMatches(ctx, name, p.uid, key)
+}
+
 // RegistrationMatches binds a subsequent CAS or removal to the exact generation
 // authorized by the router, including when a connection credential is offline.
-// Refresh the exact browser session and duty after slow reads or CSR approval.
-func RegistrationMatches(ctx context.Context, name, uid string) bool {
+// Refresh the original browser session and duty after slow reads or CSR approval.
+func RegistrationMatches(ctx context.Context, name, uid, key string) bool {
 	rt := access.RuntimeFrom(ctx)
 	p, ok := ctx.Value(registrationKey{}).(registrationPin)
-	if !ok {
-		return rt == nil
-	}
 	u := auth.UserFromContext(ctx)
-	if uid == "" || p.name != name || p.uid != uid || u == nil || u.ID != p.actor || rt == nil || rt.Store == nil {
+	if !ok || ctx.Err() != nil || uid == "" || p.name != name || p.uid != uid || p.key != key ||
+		u == nil || u.ID <= 0 || u != p.actor || rt == nil || rt.Store != p.store || rt.Registry != p.registry ||
+		p.store == nil || p.store.DB == nil || p.registry == nil || p.management == nil || p.registry.Management() != p.management {
 		return false
 	}
 	policy, err := requestRegistrationPolicy(ctx, rt, u)
-	return err == nil && policy.Allows(p.key, uid)
+	return err == nil && policy.Allows(key, uid) && p.registry.Management() == p.management && ctx.Err() == nil
 }
 
 func requestRegistrationPolicy(ctx context.Context, rt *access.Runtime, u *auth.User) (RegistrationPolicy, error) {
@@ -64,10 +75,11 @@ func requestRegistrationPolicy(ctx context.Context, rt *access.Runtime, u *auth.
 }
 
 func dispatchRegistration(w http.ResponseWriter, r *http.Request, next http.Handler, rt *access.Runtime, u *auth.User, key, name string) {
-	if rt == nil || rt.Store == nil || rt.Registry == nil {
+	if rt == nil || rt.Store == nil || rt.Store.DB == nil || rt.Registry == nil || rt.Registry.Management() == nil {
 		http.Error(w, "registration policy unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	management := rt.Registry.Management()
 	local := rt.Registry.DefaultID()
 	if key == "cluster:joinNode" || key == "cluster:issueKubeconfig" {
 		if scope.RequestedCluster(r) != local {
@@ -109,5 +121,10 @@ func dispatchRegistration(w http.ResponseWriter, r *http.Request, next http.Hand
 		httperr.WriteMessage(w, r, messages.New(httperr.IDConflictRetry, nil))
 		return
 	}
-	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), registrationKey{}, registrationPin{name, uid, key, u.ID})))
+	if rt.Registry.Management() != management {
+		http.NotFound(w, r)
+		return
+	}
+	pin := registrationPin{name: name, uid: uid, key: key, actor: u, registry: rt.Registry, store: rt.Store, management: management}
+	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), registrationKey{}, pin)))
 }

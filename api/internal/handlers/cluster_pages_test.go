@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -61,12 +62,13 @@ func TestRegistrationDiscoveryAndCredentialCleanupRequireCompleteInventory(t *te
 			home := fakeKubeClientWithClusters()
 			home.ClusterStore = testRegistrationPages{home.Clusters(), scenario}
 			h := clustersHandler{k: home, reg: clusterTestRegistry(home), namespace: "gameplane-system"}
+			ctx := access.WithRuntime(t.Context(), &access.Runtime{Registry: h.reg, Store: newTestStore(t)})
 			const secretName = "cluster-candidate-kubeconfig"
 			createClusterTestSecret(t, home, secretName, map[string]string{kube.ClusterKubeconfigLabel: "true"})
-			if h.credentialDetached(t.Context(), "candidate", secretName) {
+			if h.credentialDetached(ctx, "candidate", secretName) {
 				t.Fatal("in-use or unverified credential classified as detached")
 			}
-			if allowed, err := h.checkRegistrationCredential(t.Context(), "candidate", secretName, true); allowed || (err == nil && scenario != "complete") {
+			if allowed, err := h.checkRegistrationCredential(ctx, "candidate", secretName, true); allowed || (err == nil && scenario != "complete") {
 				t.Fatalf("registration allowed=%t error=%v", allowed, err)
 			}
 			if err := deleteClusterKubeconfigSecret(t.Context(), home, h.namespace, "candidate", secretName); err == nil {
@@ -75,7 +77,7 @@ func TestRegistrationDiscoveryAndCredentialCleanupRequireCompleteInventory(t *te
 			if _, err := home.Secrets(h.namespace).Get(t.Context(), secretName, metav1.GetOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			rec := doClusters(t, mountClustersRouter(home, h.reg), http.MethodGet, "/clusters/", nil)
+			rec := doClusters(t, mountClustersRouter(t, home, h.reg), http.MethodGet, "/clusters/", nil)
 			body := rec.Body.String()
 			if scenario == "complete" {
 				if rec.Code != 200 || !strings.Contains(body, "alpha") || !strings.Contains(body, "beta") {

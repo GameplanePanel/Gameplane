@@ -103,8 +103,12 @@ func (h *clusterHandler) forRequest(w http.ResponseWriter, req *http.Request) (*
 		httperr.Write(w, req, scope.ErrForbiddenCluster)
 		return nil, false
 	}
-	if h.reg == nil {
-		httperr.WriteCode(w, req, http.StatusServiceUnavailable, errors.New("cluster registry unavailable"))
+	rt := access.RuntimeFrom(req.Context())
+	if !accessRuntimeReady(rt) || rt.Registry != h.reg || h.store != nil && h.store != rt.Store {
+		accountDenied(w, req)
+		return nil, false
+	}
+	if !collectionAuthorized(w, req, h.reg, rt.Store) {
 		return nil, false
 	}
 	k, ok := h.reg.Get(id)
@@ -137,12 +141,14 @@ func (h *clusterHandler) forRequest(w http.ResponseWriter, req *http.Request) (*
 	}
 	selected := *h
 	selected.k, selected.clusterID = k, id
-	if rt := access.RuntimeFrom(req.Context()); rt != nil {
-		selected.read = beginCollection(req.Context(), rt, k, id, "*")
-		if selected.read == nil {
-			httperr.Write(w, req, scope.ErrForbiddenCluster)
-			return nil, false
-		}
+	selected.read = beginTypedCollection(req.Context(), rt, k, id, "*")
+	if selected.read == nil {
+		httperr.Write(w, req, scope.ErrForbiddenCluster)
+		return nil, false
+	}
+	if !selected.inventoryCurrent(req) {
+		accountDenied(w, req)
+		return nil, false
 	}
 	if id != h.reg.DefaultID() {
 		selected.clusterOps = false
@@ -151,19 +157,26 @@ func (h *clusterHandler) forRequest(w http.ResponseWriter, req *http.Request) (*
 	return &selected, true
 }
 
+func (h *clusterHandler) inventoryCurrent(req *http.Request) bool {
+	before := auth.UserFromContext(req.Context())
+	live, ok := h.read.current(req.Context())
+	return ok && before != nil && live.InventoryOn(h.clusterID) == before.InventoryOn(h.clusterID) &&
+		live.InventoryOn(h.clusterID).Allows(req.URL.Path)
+}
+
 func (h *clusterHandler) writeInventory(w http.ResponseWriter, req *http.Request, payload any) {
-	if h.read != nil {
-		before := auth.UserFromContext(req.Context())
-		live, ok := h.read.current(req.Context())
-		if !ok || before == nil || live.InventoryOn(h.clusterID) != before.InventoryOn(h.clusterID) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
+	if !h.inventoryCurrent(req) {
+		accountDenied(w, req)
+		return
 	}
 	writeJSON(w, payload)
 }
 
 func (h *clusterHandler) writeError(w http.ResponseWriter, req *http.Request, err error) {
+	if !h.inventoryCurrent(req) {
+		accountDenied(w, req)
+		return
+	}
 	if h.clusterID != h.reg.DefaultID() && !apierrors.IsForbidden(err) && !apierrors.IsUnauthorized(err) && !apierrors.IsNotFound(err) {
 		httperr.WriteCode(w, req, http.StatusServiceUnavailable, err)
 		return

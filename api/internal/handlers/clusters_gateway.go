@@ -38,6 +38,9 @@ func gatewaySecretName(name string) string { return "cluster-" + name + "-gatewa
 
 func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
+	if !h.admitRegistration(w, req, name, "cluster:configureGateway") {
+		return
+	}
 	if name == h.reg.DefaultID() || !dnsLabelRE.MatchString(name) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("select a registered remote cluster"))
 		return
@@ -69,7 +72,7 @@ func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Reque
 		httperr.Write(w, req, err)
 		return
 	}
-	if !h.registrationMatches(req.Context(), name, registration) {
+	if !h.registrationMatches(req.Context(), name, registration, "cluster:configureGateway") {
 		httperr.Write(w, req, apierrors.NewNotFound(kube.GVRCluster.GroupResource(), name))
 		return
 	}
@@ -83,7 +86,7 @@ func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Reque
 	}
 	secretName := gatewaySecretName(name) + "-" + hex.EncodeToString(nonce)
 	immutable := true
-	if !h.registrationMatches(req.Context(), name, registration) {
+	if !h.registrationMatches(req.Context(), name, registration, "cluster:configureGateway") {
 		http.NotFound(w, req)
 		return
 	}
@@ -118,12 +121,15 @@ func (h clustersHandler) configureGateway(w http.ResponseWriter, req *http.Reque
 
 func (h clustersHandler) removeGateway(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
+	if !h.admitRegistration(w, req, name, "cluster:configureGateway") {
+		return
+	}
 	registration, err := h.k.Clusters().Get(req.Context(), name, metav1.GetOptions{})
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
-	if !h.registrationMatches(req.Context(), name, registration) {
+	if !h.registrationMatches(req.Context(), name, registration, "cluster:configureGateway") {
 		http.NotFound(w, req)
 		return
 	}
@@ -208,7 +214,7 @@ func (h clustersHandler) updateGatewayRegistration(ctx context.Context, original
 		if err != nil {
 			return err
 		}
-		if current == nil || current.GetUID() != original.GetUID() || !h.registrationMatches(ctx, original.GetName(), current) {
+		if current == nil || current.GetUID() != original.GetUID() || !h.registrationMatches(ctx, original.GetName(), current, "cluster:configureGateway") {
 			return apierrors.NewNotFound(kube.GVRCluster.GroupResource(), original.GetName())
 		}
 		live, _, err := unstructured.NestedMap(current.Object, "spec", "agentGateway")

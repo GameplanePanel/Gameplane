@@ -8,6 +8,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
@@ -20,40 +21,86 @@ type namespacesResponse struct {
 	Namespaces []string `json:"namespaces"`
 }
 
-// MountNamespaces wires GET /namespaces: the namespaces the caller may read
-// GameServers in, for the resolved `?cluster=` (defaulting to the local
-// cluster). It exists so the web dashboard can fan out GET /servers across
-// every namespace it is allowed to see (F-263) instead of only the default
-// namespace scope.Resolve falls back to.
-//
-// The permission check reuses the exact rule rbac.Middleware enforces for
-// GET /servers (rbac.ReadPermission + auth.User.Can) rather than
-// duplicating it, so the two never drift: a namespace is only listed here
-// if a real GET /servers?namespace=<ns> against it would be allowed.
+// MountNamespaces lists namespaces where a caller may read GameServers.
+// Fleet readers can list an empty namespace. Assigned-server and
+// inventory-only readers need at least one visible server.
 func MountNamespaces(r chi.Router, reg *kube.Registry) {
 	r.Get("/namespaces", listNamespacesHandler(reg))
 }
 
-func visibleServerNamespace(ctx context.Context, u *auth.User, cl, ns string) bool {
-	rt := access.RuntimeFrom(ctx)
-	return rt != nil && u != nil && rt.VisibleServerInNamespace(ctx, u.ID, cl, ns)
-}
-
-func canListServers(ctx context.Context, reg *kube.Registry, u *auth.User, perm, cl, ns string) bool {
-	if !u.Can(perm, rbac.Namespaced(perm), cl, ns) {
-		return false
+// Resolve every candidate before the final SQL checks. A slow scan of a
+// second namespace must not preserve a withdrawn grant from the first.
+func visibleNamespaces(ctx context.Context, rt *access.Runtime, u *auth.User, cl, perm string) []string {
+	allowed := make([]string, 0, len(scope.AllowedNamespaces))
+	pin := rt.Registry.PinWorkloadClient(cl)
+	k := pin.Client()
+	if !workloadClientReady(k) {
+		return allowed
 	}
-	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return true
+	type candidate struct {
+		ns     string
+		direct access.Target
 	}
-	k, _ := reg.Get(cl)
-	current, err := currentWorkloadActor(ctx, rt, k, cl, ns)
-	return err == nil && current.Can(perm, rbac.Namespaced(perm), cl, ns)
+	var candidates []candidate
+	for _, ns := range scope.AllowedNamespaces {
+		if u.Can(perm, rbac.Namespaced(perm), cl, ns) {
+			current, err := currentWorkloadActor(ctx, rt, k, cl, ns)
+			if err == nil && current.Can(perm, rbac.Namespaced(perm), cl, ns) {
+				candidates = append(candidates, candidate{ns: ns})
+				continue
+			}
+		}
+		if target := rt.DiscoveryTarget(ctx, u.ID, cl, ns); target.UID != "" {
+			candidates = append(candidates, candidate{ns: ns, direct: target})
+		}
+	}
+	for _, row := range candidates {
+		if row.direct.UID != "" {
+			live, ok := currentDiscoveryTarget(ctx, rt, row.direct)
+			if !ok {
+				continue
+			}
+			row.direct = live
+		}
+		check := workloadReadCheck{verify: func(id scope.WorkloadIdentity, q db.Reader) error {
+			if row.direct.UID == "" {
+				return nil
+			}
+			if targetScope(row.direct) != id {
+				return errScopeChanged
+			}
+			s, err := access.LoadIn(ctx, q, u.ID, row.direct)
+			view := access.Request{Action: "server.view", Operation: access.Projection("server.view")}
+			if err != nil || s.Decide(view, access.Server{Target: row.direct}.Gates(ctx)).Status != access.Permitted {
+				return errScopeDenied
+			}
+			return nil
+		}}
+		current, err := currentWorkloadRead(ctx, rt, k, cl, row.ns, check)
+		if err == nil && (row.direct.UID != "" || current.Can(perm, rbac.Namespaced(perm), cl, row.ns)) {
+			allowed = append(allowed, row.ns)
+		}
+	}
+	if !pin.Current(rt.Registry, cl) {
+		return []string{}
+	}
+	return allowed
 }
 
 func listNamespacesHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
+		rt := access.RuntimeFrom(req.Context())
+		if auth.UserFromContext(req.Context()) == nil {
+			httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+			return
+		}
+		if !accessRuntimeReady(rt) {
+			accountDenied(w, req)
+			return
+		}
+		if !collectionAuthorized(w, req, reg, rt.Store) {
+			return
+		}
 		cl, err := scope.ResolveCluster(req, reg)
 		if err != nil {
 			httperr.Write(w, req, err)
@@ -66,11 +113,9 @@ func listNamespacesHandler(reg *kube.Registry) http.HandlerFunc {
 			writeJSON(w, namespacesResponse{Namespaces: []string{}})
 			return
 		}
-		allowed := make([]string, 0, len(scope.AllowedNamespaces))
-		for _, ns := range scope.AllowedNamespaces {
-			if canListServers(req.Context(), reg, u, perm, cl, ns) || visibleServerNamespace(req.Context(), u, cl, ns) {
-				allowed = append(allowed, ns)
-			}
+		allowed := visibleNamespaces(req.Context(), rt, u, cl, perm)
+		if !collectionAuthorized(w, req, reg, rt.Store) {
+			return
 		}
 		if _, isToken := auth.MCPTokenFromContext(req.Context()); isToken && len(allowed) == 0 && !u.CanDiscoverCluster(cl) {
 			httperr.WriteMessage(w, req, messages.New("server.cluster_forbidden", nil))

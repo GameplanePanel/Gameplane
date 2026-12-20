@@ -33,16 +33,16 @@ func walkRegistrations(ctx context.Context, storage kube.ClusterStore, visit fun
 // optional CRD is the only error that can degrade to local-only discovery.
 func (h clustersHandler) registrations(ctx context.Context, rt *access.Runtime) ([]discoveredRegistration, error) {
 	var out []discoveredRegistration
-	if rt != nil && (rt.Store == nil || rt.Registry != h.reg || h.k != nil && !h.managementCurrent(ctx)) {
+	if !accessRuntimeReady(rt) || rt.Registry != h.reg || h.k != nil && !h.managementCurrent(ctx) {
+		return nil, errScopeDenied
+	}
+	if _, err := auth.WorkloadCredentialRole(ctx, rt.Store.DB); err != nil {
 		return nil, errScopeDenied
 	}
 	local := h.reg.DefaultID()
 	if h.reg.Default() != nil {
-		var uid string
-		if rt != nil {
-			uid, _ = h.reg.RegistrationUID(ctx, local)
-		}
-		if rt == nil || uid != "" && uid != rbac.RegistrationCollection {
+		uid, _ := h.reg.RegistrationUID(ctx, local)
+		if uid != "" && uid != rbac.RegistrationCollection {
 			out = append(out, discoveredRegistration{name: local, uid: uid})
 		}
 	}
@@ -56,7 +56,7 @@ func (h clustersHandler) registrations(ctx context.Context, rt *access.Runtime) 
 	var remote []discoveredRegistration
 	_, err := walkRegistrations(ctx, storage, func(row *unstructured.Unstructured) bool {
 		name, uid := row.GetName(), string(row.GetUID())
-		if name == local || name == "" || name == "*" || row.GetNamespace() != "" || row.GetDeletionTimestamp() != nil || rt != nil && (uid == "" || uid == rbac.RegistrationCollection) {
+		if name == local || name == "" || name == "*" || row.GetNamespace() != "" || row.GetDeletionTimestamp() != nil || uid == "" || uid == rbac.RegistrationCollection {
 			return true
 		}
 		remote = append(remote, discoveredRegistration{name, uid, row})
@@ -126,10 +126,15 @@ func readDiscoveryPolicy(ctx context.Context, rt *access.Runtime, actor int64, v
 	return p, nil
 }
 
+// Discovery can scan other sites after finding a visible server. Refresh
+// the UID and owner before the final SQL policy read. A replacement must
+// qualify independently on the next request.
+func currentDiscoveryTarget(ctx context.Context, rt *access.Runtime, target access.Target) (access.Target, bool) {
+	server, err := rt.Resolve(ctx, target.Cluster, target.Namespace, target.Name)
+	return server.Target, err == nil && server.Target.UID == target.UID && targetScope(server.Target) == targetScope(target)
+}
+
 func (h clustersHandler) discovery(ctx context.Context, rt *access.Runtime, caller *auth.User, rows []discoveredRegistration) (discoveryPolicy, error) {
-	if rt == nil {
-		return discoveryPolicy{user: caller}, nil
-	}
 	grants, err := auth.ReadWorkloadGrants(ctx, rt.Store.DB, caller.ID)
 	if err != nil {
 		return discoveryPolicy{}, err
@@ -166,7 +171,13 @@ func (h clustersHandler) discovery(ctx context.Context, rt *access.Runtime, call
 		}
 	}
 	if scanned {
-		p, err = readDiscoveryPolicy(ctx, rt, caller.ID, verified, targets)
+		current := targets[:0]
+		for _, target := range targets {
+			if live, ok := currentDiscoveryTarget(ctx, rt, target); ok {
+				current = append(current, live)
+			}
+		}
+		p, err = readDiscoveryPolicy(ctx, rt, caller.ID, auth.VerifiedScopes(ctx, h.reg, grants), current)
 	}
 	if h.k != nil && !h.managementCurrent(ctx) {
 		return discoveryPolicy{}, errScopeDenied

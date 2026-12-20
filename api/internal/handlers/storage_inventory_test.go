@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -23,7 +22,6 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 const inventoryPoolAnnotationFixture = `{"provider":"openebs-lvm","namespace":"openebs","volumeGroup":"openebs-chicago-1","thinPool":"openebs-chicago-1_thinpool","storageClasses":["openebs-lvm"]}`
@@ -108,8 +106,7 @@ func inventoryPoolRequestFixture(t *testing.T, route string, remote *kube.Client
 	if route == "/fleet/inventory" {
 		return inventoryRequest(t, fleetRouter(t, reg, user), user, http.MethodGet, route+"?cluster=remote"), home
 	}
-	router := chi.NewRouter()
-	router.Use(rbac.Middleware(reg))
+	router := liveClusterTestRouter(t, reg, nil)
 	MountCluster(router, reg, nil, "test", false, "")
 	return inventoryRequest(t, router, user, http.MethodGet, route+"?cluster=remote"), home
 }
