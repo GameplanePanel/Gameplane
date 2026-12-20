@@ -27,6 +27,8 @@
 - Check the template's `spec.security` offline. `validateSecurityRisky` and `validateSecurityOwnershipCheck` in `internal/validator/rules.go` run from `validator.go` next to `validateConfigSchemaRules`. A `risky` member must be one of `runAsUser`, `runAsGroup`, `fsGroup` or `volumeOwnershipCheck` (error otherwise), a `risky` reason may be at most 200 characters (`maxSecurityRiskReasonLength`, error), and `volumeOwnershipCheck` without `fsGroup` is a warning. All three report under `RuleTemplateSchemaViolation`.
 - Show the resolved security defaults, the ownership policy and the risky settings with their reasons in `preview` output. `internal/preview/security.go` (`buildSecurityPreview`) builds the block; `Result.Security` in `internal/preview/preview.go` carries it and `FormatHuman` prints it. With `fsGroup` set and no policy, the resolved ownership policy is `OnlyWhenWrong` (built-in default); a policy without `fsGroup` is flagged as having no effect.
 
+- Check the template's `spec.customVersion` (spec 050) offline: `validateCustomVersion` in `internal/validator/custom_version.go` runs the shared `gameversion.CheckRule` (anchored, portable pattern; unique loaders; increasing bounds with an open last range) under `custom-version-invalid` (error), requires every custom version image to be pinned by digest (`image-unpinned`, error), and warns under `custom-version-loader-unknown` about a loader that no `spec.versions` entry and no `capabilities.mods.loaders` key names.
+
 ## Non-goals / boundaries
 
 - Does not manage live Kubernetes clusters or CRD reconciliation (owned by `operator/`).

@@ -1,0 +1,3 @@
+# SFTP uploads are writable by the game, and SFTP chown works
+
+Files and folders created over SFTP or in the Files tab now join the game's filesystem group with group write, so the game server can save into an uploaded world or config. SFTP `ls -l` shows real owners, and `chown`/`chgrp` (one entry at a time) can set the game's uid and gid when the game pod is not under Restricted admission and its template sets `runAsUser`; for that the agent sidecar gets the `CHOWN` capability, so game servers restart once after the operator upgrade. Under Restricted admission (the default) chown is refused as unsupported. See [SFTP owners and chown](../../docs/sftp.md#owners-and-chown).

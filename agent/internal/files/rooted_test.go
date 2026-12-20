@@ -348,7 +348,7 @@ func TestRooted_SymlinkedRootStillServes(t *testing.T) {
 
 func TestRooted_RelativeSymlinkToDotTargetIsDotfile(t *testing.T) {
 	h, root, _ := raceHandler(t)
-	if err := os.Symlink(".hidden/x", filepath.Join(root, "rel")); err != nil {
+	if err := os.Symlink(".gameplane-x/x", filepath.Join(root, "rel")); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
 	rr := serve(t, h.read, http.MethodGet, "/files/read?path=/rel", nil)

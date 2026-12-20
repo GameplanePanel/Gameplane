@@ -144,7 +144,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	if agentPath == "/files/stream" || agentPath == "/scoped/files/stream" {
+	if fileOp := strings.TrimPrefix(agentPath, "/scoped"); fileOp == "/files/stream" || fileOp == "/files/editwrite" {
 		maxBody = h.cfg.FilesMaxUploadBytes
 	}
 	stream := gatewayprotocol.Streaming(agentPath)

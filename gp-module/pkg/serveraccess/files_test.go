@@ -2,6 +2,8 @@ package serveraccess
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,9 +18,108 @@ func TestLiteralFilePaths(t *testing.T) {
 			t.Errorf("literal selector mismatch for %q", name)
 		}
 	}
-	for _, name := range []string{"a/%2e%2E/b", "a/%252f/b", "../file", "a//b", "a\x00b"} {
+	for _, name := range []string{"a/%2e%2E/b", "a/%252f/b", "x%25%32%66y", "a/.%25%32%45/b", "../file", "a//b", "a\x00b"} {
 		if ValidFilePath(name) {
 			t.Errorf("ambiguous path %q", name)
+		}
+	}
+}
+
+func TestFilePolicyRejectsMalformedGrantsAndBlocks(t *testing.T) {
+	root := Selector{Path: ".", Mode: "subtree"}
+	for _, group := range []map[string][]Selector{
+		{"files.missing": {root}},
+		{"server.view": {root}},
+		{"files.read": nil},
+		{"files.read": {}},
+		{"files.read": {root, root}},
+		{"files.read": {{Path: "visible", Mode: "other"}}},
+		{"files.read": {{Path: ".", Mode: "exact"}}},
+		{"files.read": {{Path: "/other", Mode: "subtree"}}},
+		{"files.read": {{Path: "a/%25%32%66", Mode: "exact"}}},
+		{"files.read": {{Path: "x", Mode: "exact", Field: "secret"}}},
+		{"files.read": {{Path: "x", Mode: "exact", Template: "unresolved", Definition: "old"}}},
+	} {
+		for _, p := range []FilePolicy{
+			{UID: "one", Allow: group},
+			{UID: "one", Allow: map[string][]Selector{"files.read": {root}}, Block: group},
+		} {
+			raw, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.Encode(); err == nil {
+				t.Fatalf("encoded malformed policy: %s", raw)
+			}
+			if decoded, err := DecodeFilePolicy(base64.RawURLEncoding.EncodeToString(raw)); err == nil || decoded.Allow != nil {
+				t.Fatalf("accepted malformed projection %s", raw)
+			}
+		}
+	}
+	for _, wire := range []string{
+		`{"uid":"one","uid":"two","allow":{}}`,
+		`{"uid":"one","allow":{},"blocks":{"files.read":[{"path":".","mode":"subtree"}]}}`,
+		`{"uid":"one","allow":{},"block":{"files.read":[{"path":".","mode":"subtree"}]},"block":{}}`,
+		`{"uid":"one","allow":{"files.read":[{"path":"a","path":".","mode":"subtree"}]}}`,
+		`{"uid":"one","allow":{},"editOwner":"user"}`,
+	} {
+		if _, err := DecodeFilePolicy(base64.RawURLEncoding.EncodeToString([]byte(wire))); err == nil {
+			t.Fatalf("accepted ambiguous policy %s", wire)
+		}
+	}
+}
+
+func TestRootGrantDoesNotReachInvalidPaths(t *testing.T) {
+	const list = "files.list"
+	p := FilePolicy{Allow: map[string][]Selector{list: {{Path: ".", Mode: "subtree"}}}}
+	for _, dir := range []string{"", "/", "../other", "a//b", "a/%252e", "a%25%32%66b", "bad\x00name"} {
+		if p.Allows(list, dir) || p.Reachable(list, dir) || p.AllowsTree(list, dir) || p.AllowsChild(dir, list) {
+			t.Fatalf("invalid directory became visible: %q", dir)
+		}
+	}
+}
+
+func TestFileRequestRequiresCanonicalSelectorsAndOneOperation(t *testing.T) {
+	p := FilePolicy{UID: "one", Allow: map[string][]Selector{}, EditOwner: strings.Repeat("1", 64)}
+	for _, action := range Catalog() {
+		if action.SelectorKind == PathSelector {
+			p.Allow[action.ID] = []Selector{{Path: ".", Mode: "subtree"}}
+		}
+	}
+	for _, tc := range []struct {
+		op, query string
+		want      bool
+	}{
+		{"stat", "path=file&intent=write&follow=true", true},
+		{"stat", "path=file&intent=", false},
+		{"stat", "path=file&intent=read&intent=write", false},
+		{"statfs", "path=file&intent=read", false},
+		{"readlink", "path=file&intent=mkdir", false},
+		{"editopen", "path=x&existing=true", true},
+		{"editopen", "path=x&existing=1", false},
+		{"editopen", "path=x&excl=true&existing=true", false},
+		{"editread", "path=x&id=a&id=b", false},
+		{"editcommit", "path=x", false},
+		{"setattr", "path=x&path=y", false},
+		{"symlink", "path=x&target=/absolute", false},
+		{"symlink", "path=dir/x&target=../file", true},
+		{"symlink", "path=x&target=foo/%252e", false},
+		{"link", "path=x&target=y&target=z", false},
+		{"link", "path=x&target=/", false},
+		{"link", "path=x&target=/file", true},
+		{"write", "path=x&target=z", false},
+		{"archiveDownload", "path=x&path=y", true},
+		{"archiveCreate", "path=x&dest=out.zip&dest=second.zip", false},
+		{"stream", "path=x&offset=-1", false},
+		{"stream", "path=x&offset=1", true},
+		{"unknown", "path=x", false},
+	} {
+		q, err := url.ParseQuery(tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.AllowsFileRequest(tc.op, q); got != tc.want {
+			t.Fatalf("%s?%s = %t, want %t", tc.op, tc.query, got, tc.want)
 		}
 	}
 }

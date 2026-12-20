@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -13,14 +14,27 @@ import (
 )
 
 // stat returns the Entry for one path (spec 040 T005). A symlink at the final
-// component is reported as itself (lstat), like /files/list; it is never followed.
+// component is reported as itself (lstat), like /files/list, unless
+// follow=true asks for its target (resolved inside the data root).
 func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	// follow=true answers for a link's target (SFTP stat); without it the
+	// link itself (lstat).
+	follow := req.URL.Query().Get("follow") == "true"
+	comps, err := h.followed(req.URL.Query().Get("path"), follow)
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
 	e, err := h.statEntry(comps)
+	if err == nil && follow && strings.HasPrefix(e.Mode, "L") {
+		if h.policy != nil && !h.followLinks {
+			h.fail(w, os.ErrPermission)
+			return
+		}
+		// A dangling or unauthorized link must not supply a successful
+		// SFTP open probe or metadata for a followed entry.
+		err = os.ErrNotExist
+	}
 	if h.policy != nil && req.URL.Query().Get("intent") != "" {
 		name := relative(comps)
 		intent := req.URL.Query().Get("intent")
@@ -48,6 +62,28 @@ func (h *handler) stat(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	httpjson.Write(w, http.StatusOK, e)
+}
+
+// followedTarget resolves raw like followed with the last link followed, and
+// refuses a dangling last link with errLinkTraversal (400, like a read or
+// write through it): an operation that acts on a link's target (chown,
+// setstat) must never change the link itself when its target is missing.
+func (h *handler) followedTarget(raw string) ([]string, error) {
+	comps, err := h.followed(raw, true)
+	if err != nil || len(comps) == 0 {
+		return comps, err
+	}
+	e, err := h.statEntry(comps)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return comps, nil
+		}
+		return nil, err
+	}
+	if strings.HasPrefix(e.Mode, "L") {
+		return nil, errLinkTraversal
+	}
+	return comps, nil
 }
 
 func (h *handler) statInfo(comps []string) (unix.Stat_t, error) {
@@ -79,6 +115,9 @@ func (h *handler) statEntry(comps []string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
+	if !h.allowsInode(&st) {
+		return Entry{}, os.ErrPermission
+	}
 	mode := fileModeFromStat(st.Mode)
 	path, name := "/", ""
 	if len(comps) > 0 {
@@ -92,5 +131,7 @@ func (h *handler) statEntry(comps []string) (Entry, error) {
 		Mode:    mode.String(),
 		Dir:     mode.IsDir(),
 		ModTime: time.Unix(st.Mtim.Unix()).UTC().Format(time.RFC3339),
+		UID:     st.Uid,
+		GID:     st.Gid,
 	}, nil
 }

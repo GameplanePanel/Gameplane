@@ -899,6 +899,9 @@ func validateGameServer(ctx context.Context, k *kube.Client, cl, ns, name string
 	if err := validateSnapshotDataSource(ctx, k, cl, ns, desired, live); err != nil {
 		return err
 	}
+	if err := validateCustomVersion(ctx, k, desired, live); err != nil {
+		return err
+	}
 	if !admitInlinePolicy(ctx, k, cl, ns, name, desired, live) {
 		return errors.New("backup policy is unavailable at this placement")
 	}

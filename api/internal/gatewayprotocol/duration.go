@@ -19,10 +19,14 @@ func LongRunningOperation(method, path string) bool {
 		return Streaming(path) || path == "/files/download" || path == "/logs/download"
 	}
 	if method == http.MethodPut {
-		return path == "/files/stream"
+		return path == "/files/stream" || path == "/files/editwrite"
 	}
 	if path == ScopedMods+"/install" || path == ScopedMods+"/upload" {
 		return method == http.MethodPost
 	}
-	return method == http.MethodPost && (path == "/files/upload" || path == "/mods/upload" || path == "/mods/install")
+	if method == http.MethodDelete {
+		return path == "/files/editabort"
+	}
+	return method == http.MethodPost && (path == "/files/upload" || path == "/mods/upload" || path == "/mods/install" ||
+		path == "/files/editopen" || path == "/files/editcommit")
 }

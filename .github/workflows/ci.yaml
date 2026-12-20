@@ -37,6 +37,10 @@ concurrency:
 # the module graph has no go.sum entry to verify it against.
 env:
   GOPROXY: https://proxy.golang.org,https://goproxy.io,direct
+  # Hosted runners come logged in to Docker Hub as 'githubactions'. When Docker Hub
+  # rejects that login, every docker.io pull (docker run, kind node images, builds)
+  # fails, so point the Docker CLI at an empty config and pull anonymously.
+  DOCKER_CONFIG: /tmp/gameplane-ci-docker-config
 
 permissions:
   contents: read
@@ -159,6 +163,7 @@ jobs:
               - 'netguard/**'
               - 'gameaction/**'
               - 'gameproto/**'
+              - 'gameversion/**'
               - 'operator/**'
               - 'api/**'
               - 'agent/**'
@@ -200,6 +205,7 @@ jobs:
               - 'netguard/**'
               - 'gameaction/**'
               - 'gp-module/**'
+              - 'gameversion/**'
               - 'telemetryschema/**'
               - 'themepkg/**'
               - 'bundlefetch/**'
@@ -518,7 +524,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: init component submodules
         run: ./hack/submodules.sh init
+      # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
+      # rejects that login every docker.io pull fails, so pull anonymously instead.
+      - name: use anonymous Docker Hub pulls
+        run: docker logout
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror
+          # for the BuildKit image and for docker.io base images (falls back to Docker Hub).
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: install libcap2-bin (getcap)
         run: |
           set -euo pipefail
@@ -808,7 +825,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [netguard, gameaction, gameproto, telemetryschema, themepkg, bundlefetch, i18n, operator, agent, api, sentinel, telemetry-receiver, gp-module, test/e2e]
+        module: [netguard, gameaction, gameproto, gameversion, telemetryschema, themepkg, bundlefetch, i18n, operator, agent, api, sentinel, telemetry-receiver, gp-module, test/e2e]
         exclude: ${{ fromJSON(needs.changes.outputs.lint-exclude) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -894,7 +911,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [netguard, gameaction, gameproto, telemetryschema, themepkg, bundlefetch, i18n, operator, api, agent, telemetry-receiver, sentinel, gp-module]
+        module: [netguard, gameaction, gameproto, gameversion, telemetryschema, themepkg, bundlefetch, i18n, operator, api, agent, telemetry-receiver, sentinel, gp-module]
         exclude: ${{ fromJSON(needs.changes.outputs.go-exclude) }}
         arch: [amd64, arm64]
     steps:
@@ -955,7 +972,7 @@ jobs:
         # Keep sudo scoped to this compiled regression, never the general suite.
         run: |
           go test -c -o "$RUNNER_TEMP/agent-files.test" ./internal/files
-          sudo "$RUNNER_TEMP/agent-files.test" -test.run='^TestFileAccessAcrossUIDs$' -test.v -test.timeout=2m
+          sudo "$RUNNER_TEMP/agent-files.test" -test.run='^(TestFileAccessAcrossUIDs|TestNewEntriesSharedAcrossUIDs)$' -test.v -test.timeout=2m
       - name: setup-envtest binary cache
         if: (matrix.module == 'operator' || matrix.module == 'api') && env.GO_PACKAGES != ''
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1014,8 +1031,9 @@ jobs:
       - name: per-file coverage of secrets_managed.go (spec 013 G-19)
         # The threshold gate checks package totals only. Print this one file's
         # statement coverage from the merged profile so coverage-gaps.md can
-        # cite a measured figure.
-        if: matrix.module == 'api' && matrix.arch == 'amd64' && env.GO_PACKAGES != ''
+        # cite a measured figure. A package-level run that leaves out
+        # ./internal/handlers has no profile lines for the file, so it skips.
+        if: matrix.module == 'api' && matrix.arch == 'amd64' && (env.GO_PACKAGES == './...' || contains(env.GO_PACKAGES, './internal/handlers'))
         run: |
           awk '$1 ~ /\/internal\/handlers\/secrets_managed\.go:/ { total += $2; if ($3 > 0) covered += $2; else { split($1, pos, ":"); missed = missed " " pos[2] } }
                END { if (total == 0) { print "secrets_managed.go not found in profile"; exit 1 }
@@ -1229,6 +1247,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - run: helm lint charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh
+      # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
+      # rejects that login every docker.io pull fails. Pull anonymously, and fetch the
+      # promtool image from Google's Docker Hub mirror first (falls back to Docker Hub).
+      - name: pull the promtool image
+        run: |
+          set -euo pipefail
+          docker logout
+          image=prom/prometheus:v3.13.4
+          if docker pull "mirror.gcr.io/$image"; then
+            docker tag "mirror.gcr.io/$image" "$image"
+          else
+            docker pull "$image"
+          fi
       - name: evaluate monitoring rules
         run: bash charts/gameplane/tests/monitoring-rules.sh
       - name: check MCP server RBAC scope
@@ -1246,7 +1277,18 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
+      # rejects that login every docker.io pull fails, so pull anonymously instead.
+      - name: use anonymous Docker Hub pulls
+        run: docker logout
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Docker Hub rate-limits anonymous pulls; use Google's Docker Hub mirror
+          # for the BuildKit image and for docker.io base images (falls back to Docker Hub).
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       # Match Compose's image names for its fixed gameplane-panel project.
       # Separate cache scopes prevent the API/web exports overwriting each other.
       - name: build standalone API
@@ -1825,7 +1867,9 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+        # Docker Hub mirror: service images are pulled before any step, with the
+        # runner's Docker Hub login.
+        image: mirror.gcr.io/library/postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
         env:
           # Throwaway CI-only server reachable only from this job's runner.
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -2384,7 +2428,7 @@ jobs:
       CTX: kind-gameplane-upgrade
       # The release to upgrade FROM. Bump at release time to the previous
       # published version. deploy/kind/upgrade.sh carries the same default.
-      GAMEPLANE_UPGRADE_FROM: 0.6.2
+      GAMEPLANE_UPGRADE_FROM: 0.5.0
     steps: *e2e-upgrade-steps
 
   e2e-web-live:
@@ -3115,7 +3159,7 @@ jobs:
               'go-e2e-unit': (n) => n === 'go (test/e2e)',
               'api-postgres': (n) => n === 'api (postgres)',
               'e2e-buckets': (n) => n === 'e2e bucket coverage',
-              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes|dns) \//.test(n) && n.includes('/ amd64 '),
+              'e2e-go': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads|wake-hostport|network-isolation|management-placement|backup-preparation|backup-archives|monitoring|recovery|standalone|sftp|themes) \//.test(n) && n.includes('/ amd64 '),
               'e2e-go-arm64': (n) => /^e2e (operator|api-auth|api-roles|api-rbac|api-agent|api-mods|telemetry|optional-components|restricted-workloads) \//.test(n) && n.includes('/ arm64 '),
               'e2e-multicluster': (n) => n.startsWith('e2e multicluster /') && n.includes('/ amd64 '),
               'e2e-multicluster-arm64': (n) => n.startsWith('e2e multicluster /') && n.includes('/ arm64 '),

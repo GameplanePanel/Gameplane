@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
+	"github.com/GameplanePanel/gameplane/gameversion"
 )
 
 // Spec 035 FR-014 ("All loaders"): a modpack browse can list every pack
@@ -30,11 +31,54 @@ func allLoadersRequested(req *http.Request) bool {
 
 // currentServerVersionID is the server's selected template version id; when the
 // server selects none, the default entry the operator would run.
+// A server on a custom version (spec 050) returns its "<version>+<loader>" id.
 func currentServerVersionID(target *modTarget) string {
+	if sel, ok := customVersionSelection(target.server); ok {
+		return gameversion.ID(sel)
+	}
 	if selected, _, _ := unstructured.NestedString(target.server.Object, "spec", "version"); selected != "" {
 		return selected
 	}
 	return entryID(activeVersionEntry(target.template, ""))
+}
+
+// customVersionTarget validates a POST customVersion (spec 050) that switches
+// the server to a custom version: the template's rule accepts it, and the pack
+// version body.Version exists for that loader and game version. It returns the
+// custom entry. errServerVersionMismatch means the request cannot be honoured;
+// any other error is a provider failure.
+func (h *registryHandler) customVersionTarget(ctx context.Context, target *modTarget, prov providerCfg, body modpackInstallBody) (map[string]any, error) {
+	if body.CustomVersion == nil || body.Version == "" {
+		return nil, errServerVersionMismatch
+	}
+	sel := gameversion.Selection{Version: body.CustomVersion.Version, Loader: body.CustomVersion.Loader}
+	rule, err := templateCustomVersionRule(target.template)
+	if err != nil {
+		return nil, errServerVersionMismatch
+	}
+	resolved, err := gameversion.Resolve(rule, sel)
+	if err != nil {
+		return nil, errServerVersionMismatch
+	}
+	entry := customEntryMap(sel, &resolved)
+	p, ok := h.providerFor(ctx, prov)
+	if !ok {
+		return nil, errNoRegistry
+	}
+	versions, err := p.Versions(ctx, body.Project, registry.Filter{
+		Loader:      sel.Loader,
+		GameVersion: sel.Version,
+		ProjectType: "modpack",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mod registry versions failed: %w", err)
+	}
+	if !slices.ContainsFunc(versions, func(v registry.Version) bool {
+		return v.ID == body.Version && entryFits(entry, v)
+	}) {
+		return nil, errServerVersionMismatch
+	}
+	return entry, nil
 }
 
 // serverVersionTarget validates a POST serverVersion that switches the server
@@ -101,9 +145,18 @@ func matchServerVersions(tmpl *unstructured.Unstructured, selected string, versi
 // allowed accepts (nil allows all). A disallowed entry is never named, and the
 // server's current entry is preferred only when it is allowed.
 func matchServerVersionsAllowed(tmpl *unstructured.Unstructured, selected string, versions []registry.Version, allowed func(map[string]any) bool) []registry.Version {
+	return matchServerVersionsFrom(tmpl, activeVersionEntry(tmpl, selected), versions, allowed)
+}
+
+// matchServerVersionsFrom is matchServerVersionsAllowed for a server whose
+// current entry is current (a catalog or custom entry, serverVersionEntry).
+// A pack version no catalog entry can run, exactly or as the closest entry,
+// runs as a custom version when the template's rule accepts one of its game
+// versions with one of its loaders (spec 050 FR-007); the row then names
+// that custom version instead of a catalog id.
+func matchServerVersionsFrom(tmpl *unstructured.Unstructured, current map[string]any, versions []registry.Version, allowed func(map[string]any) bool) []registry.Version {
 	permitted := func(e map[string]any) bool { return allowed == nil || allowed(e) }
 	entries := templateVersionEntries(tmpl)
-	current := activeVersionEntry(tmpl, selected)
 	if current != nil && !permitted(current) {
 		current = nil
 	}
@@ -123,10 +176,18 @@ func matchServerVersionsAllowed(tmpl *unstructured.Unstructured, selected string
 			entry = closestEntry(tmpl, current, v, permitted)
 		}
 		if entry == nil {
+			entry = customTargetFor(tmpl, v, permitted)
+		}
+		if entry == nil {
 			continue
 		}
-		v.ServerVersion, _ = entry["id"].(string)
 		v.ServerVersionName, _ = entry["displayName"].(string)
+		if isCustomEntry(entry) {
+			loader, gameVersion := loaderGameVersion(entry)
+			v.CustomVersion = &registry.CustomVersion{Version: gameVersion, Loader: loader}
+		} else {
+			v.ServerVersion, _ = entry["id"].(string)
+		}
 		out = append(out, v)
 	}
 	return out

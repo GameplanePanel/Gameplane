@@ -1,6 +1,7 @@
 package rbac
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -138,6 +139,8 @@ func TestFleetCompatibilityLiveServers(t *testing.T) {
 	}
 	fileUser, blockedFileUser := sftp(9, "sftp"), sftp(10, "blocked-sftp")
 	rt := &access.Runtime{Registry: reg, Store: store}
+	var editOwner string
+	var editContext context.Context
 	sentinel := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, ok := access.ServerFrom(r.Context())
 		if !ok || b.Server.Target.UID != "srv-uid" || b.Server.Target.NamespaceUID != "namespace" ||
@@ -147,6 +150,14 @@ func TestFleetCompatibilityLiveServers(t *testing.T) {
 		if strings.Contains(r.URL.Path, "/files/") {
 			if policy, bound := BoundFilePolicy(r.Context()); !bound || policy.UID != "srv-uid" {
 				t.Errorf("%s dispatched without its file policy", r.URL.Path)
+			} else if strings.HasSuffix(r.URL.Path, "/editopen") {
+				editOwner = policy.EditOwner
+				editContext = r.Context()
+				if _, err := policy.Encode(); err != nil || len(editOwner) != 64 {
+					t.Errorf("invalid credential binding for edit session: %v", err)
+				}
+			} else if policy.EditOwner != "" {
+				t.Errorf("%s included an unnecessary edit identity", r.URL.Path)
 			}
 		}
 		w.Header().Set("X-Test-Handoff", "true")
@@ -154,6 +165,36 @@ func TestFleetCompatibilityLiveServers(t *testing.T) {
 	})
 	live := MiddlewareWithServerAccess(rt, NewFileAccess(reg, reg))(sentinel)
 	handler := sessions.Authenticate(sessions.MCPTokenGuard(sessions.SFTPSessionGuard(live)))
+	t.Run("scoped edit owner", func(t *testing.T) {
+		open := compatRoute{method: http.MethodPost, path: "/servers/srv/files/editopen"}
+		seen := map[string]bool{}
+		for _, client := range []compatCredential{operator, fileUser, sftp(9, "another-sftp")} {
+			editContext = nil
+			client.check(t, handler, open, "srv-uid", http.StatusNoContent)
+			owner := editOwner
+			client.check(t, handler, open, "srv-uid", http.StatusNoContent)
+			if editContext == nil || owner == "" || editOwner != owner || seen[owner] {
+				t.Fatalf("edit owner was unstable or reused for %s", client.name)
+			}
+			seen[owner] = true
+			binding, bound := access.ServerFrom(editContext)
+			if !bound || binding.Revalidate == nil || !binding.Revalidate(editContext, 9) || binding.Revalidate(editContext, 10) {
+				t.Fatalf("invalid edit handoff check for %s", client.name)
+			}
+			// A replacement transport can report all the same object UIDs.
+			// Neither a browser nor SFTP can resume the old transfer with it.
+			original := reg.Default()
+			reg.Set(scope.DefaultCluster, &kube.Client{Typed: original.Typed, Dynamic: original.Dynamic})
+			accepted := binding.Revalidate(editContext, 9)
+			reg.Set(scope.DefaultCluster, original)
+			if accepted {
+				t.Errorf("resumed %s edit on a replacement cluster client", client.name)
+			}
+		}
+		fileUser.check(t, handler, open, "old-uid", http.StatusForbidden)
+		blockedFileUser.check(t, handler, open, "srv-uid", http.StatusNotFound)
+		mcpWrite.check(t, handler, open, "srv-uid", http.StatusForbidden)
+	})
 	named := 0
 	for _, row := range loadCompatRoutes(t) {
 		if !strings.HasPrefix(row.path, "/servers/srv") && !strings.HasPrefix(row.path, "/ws/servers/srv/") {

@@ -91,6 +91,31 @@ func sessionDigest(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// FileEditOwner gives the agent an opaque identity for this credential on
+// one registration and namespace. An edit ID alone never authorizes resuming
+// a different browser or SFTP session's unpublished work.
+func FileEditOwner(req *http.Request, registrationUID, namespaceUID string) string {
+	ctx := req.Context()
+	u := UserFromContext(ctx)
+	if _, mcp := MCPTokenFromContext(ctx); mcp || u == nil || u.ID <= 0 || u.mcpDigest != "" || registrationUID == "" || namespaceUID == "" {
+		return ""
+	}
+	digest := u.browserDigest
+	caller, sftp := SFTPCallerFromContext(ctx)
+	if sftp {
+		token, ok := bearerSFTPSession(req)
+		if !ok || caller.SessionID <= 0 || digest != "" {
+			return ""
+		}
+		digest = sessionDigest(token)
+	}
+	if digest == "" {
+		return ""
+	}
+	return sessionDigest(fmt.Sprintf("file-edit\x00%s\x00%s\x00%d\x00%d\x00%d\x00%s",
+		registrationUID, namespaceUID, u.ID, u.sessionEpoch, caller.SessionID, digest))
+}
+
 // Create writes a new session row for the given user and returns the
 // values that need to go back on the response (raw session cookie value +
 // CSRF token). Only the digest of the session value is persisted.

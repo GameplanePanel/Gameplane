@@ -77,6 +77,7 @@
       "paths": ["test/e2e/testdata/dns/"] },
     { "tests": "^TestDNS_MinecraftJavaSRVJoin_Joined$", "components": ["modules"],
       "paths": ["test/e2e/internal/minecraft-java/", "test/e2e/gamebot_helpers_e2e_test.go", "test/e2e/minecraft_bot_e2e_test.go"] },
+    { "tests": "^TestGameServer_(CustomVersion|MinecraftJavaCustomVersionBot_Joined)$", "components": ["operator", "gameversion"] },
     { "tests": "^TestCISelection_", "components": [],
       "paths": ["hack/ci_scope.py", ".github/workflows/ci.yaml", "test/e2e/buckets.sh", "test/e2e/suite-components.json"] }
   ],

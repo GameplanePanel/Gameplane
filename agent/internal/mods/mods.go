@@ -84,6 +84,7 @@ func Routes(dataRoot string, spec *caps.Mods) func(chi.Router) {
 }
 
 func (h *handler) mount(r chi.Router) {
+	r = r.With(h.refuseLinkedDir)
 	r.Get("/mods", h.list)
 	r.Post("/mods/install", func(w http.ResponseWriter, req *http.Request) { h.install(w, req, false) })
 	r.Post("/mods/upload", h.upload)

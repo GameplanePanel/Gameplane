@@ -69,7 +69,7 @@ func ContentResolver(set registrySet) access.ContentResolver {
 		if !configured {
 			return out, errNoRegistry
 		}
-		loader, gv := activeVersion(target.template, strAt(s.Object, "spec", "version"))
+		loader, gv := entryLoaderGameVersion(serverVersionEntry(target.template, target.server))
 		versions, err := p.Versions(ctx, project, registry.Filter{Loader: loader, GameVersion: gv})
 		if err != nil {
 			return out, err

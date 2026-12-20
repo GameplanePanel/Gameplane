@@ -77,6 +77,21 @@ func TestScopedMultipartRejectsLateSymlinkBeforePublishing(t *testing.T) {
 	if err := os.Symlink("first", filepath.Join(root, "last")); err != nil {
 		t.Fatal(err)
 	}
+	checkLateUploadDenial(t, root)
+}
+
+func TestScopedMultipartRejectsLateHardLinkBeforePublishing(t *testing.T) {
+	root := t.TempDir()
+	private := filepath.Join(root, "private")
+	put(t, private, "protected")
+	if err := os.Link(private, filepath.Join(root, "last")); err != nil {
+		t.Fatal(err)
+	}
+	checkLateUploadDenial(t, root)
+}
+
+func checkLateUploadDenial(t *testing.T, root string) {
+	t.Helper()
 	var body bytes.Buffer
 	m := multipart.NewWriter(&body)
 	for _, name := range []string{"first", "last"} {

@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"path"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -61,48 +61,13 @@ func filePathsAllowed(p sa.FilePolicy, action FileAction, paths []string) bool {
 		return p.Allows("files.read", from) && p.Allows("files.create", to) ||
 			p.Allows("files.list", from) && p.Allows("files.mkdir", to)
 	}
+	op := string(action)
+	if action == FileUpload {
+		op = "stream"
+	}
 	for _, raw := range paths {
-		name, ok := sa.CanonicalFilePath(raw)
-		if !ok || name == "." && action != FileList && action != FileStat && action != "multipart" {
+		if !p.AllowsFileRequest(op, url.Values{"path": {raw}}) {
 			return false
-		}
-		switch action {
-		case FileList:
-			if !p.Reachable("files.list", name) {
-				return false
-			}
-		case "multipart":
-			if !p.AllowsChild(name, "files.upload", "files.create", "files.list") &&
-				!p.AllowsChild(name, "files.upload", "files.write", "files.read") {
-				return false
-			}
-		case FileUpload:
-			if !p.CanProbe("write", name) {
-				return false
-			}
-		case FileDelete:
-			if !p.CanProbe("delete", name) {
-				return false
-			}
-		case FileWrite:
-			create := p.Allows("files.create", name) && p.Allows("files.list", name)
-			replace := p.Allows("files.write", name) && p.Allows("files.read", name)
-			if !create && !replace {
-				return false
-			}
-		case FileCreate, FileMkdir:
-			if !p.Allows("files."+string(action), name) || !p.Allows("files.list", name) {
-				return false
-			}
-		case FileDownload, "archiveDownload", "archiveCreate":
-			if !p.Allows("files."+string(action), name) || !p.Allows("files.read", name) ||
-				action == "archiveDownload" && !p.Allows("files.download", name) {
-				return false
-			}
-		default:
-			if !p.Allows("files."+string(action), name) {
-				return false
-			}
 		}
 	}
 	return true
@@ -113,7 +78,10 @@ func bindFileRequest(ctx context.Context, req *http.Request, b access.Binding, a
 	if user := auth.UserFromContext(ctx); user == nil || user.ID != b.Snapshot.UserID || rt == nil {
 		return ctx, ErrFileAccessDenied
 	}
-	_, sftp := auth.SFTPCallerFromContext(ctx)
+	caller, sftp := auth.SFTPCallerFromContext(ctx)
+	if sftp && caller.SessionID <= 0 {
+		return ctx, ErrFileAccessDenied
+	}
 	policy, ok := b.Snapshot.FilePolicy(ctx, b.Server, sftp)
 	if !ok {
 		return ctx, ErrFileAccessDenied
@@ -122,87 +90,49 @@ func bindFileRequest(ctx context.Context, req *http.Request, b access.Binding, a
 	if err != nil {
 		return ctx, ErrFileAccessDenied
 	}
-	paths := q["path"]
-	if strings.HasSuffix(req.URL.Path, "/files/review") {
-		if sftp || len(req.Header.Values("X-Gameplane-Server-UID")) != 1 || req.Header.Get("X-Gameplane-Server-UID") != b.Server.Target.UID || len(paths) != 1 {
-			return ctx, ErrFileAccessDenied
-		}
-		name, valid := sa.CanonicalFilePath(paths[0])
-		if !valid || name == "." || !policy.Allows("files.list", name) {
-			return ctx, ErrFileAccessDenied
-		}
-	}
-	if sftp && (len(q["expectedUID"]) != 1 || q.Get("expectedUID") != b.Server.Target.UID) {
-		return ctx, ErrFileAccessDenied
-	}
-	if q.Has("intent") {
-		if !sftp || action != FileStat || len(q["intent"]) != 1 || len(paths) != 1 {
-			return ctx, ErrFileAccessDenied
-		}
-		p, ok := sa.CanonicalFilePath(paths[0])
-		if !ok || p == "." || !policy.CanProbe(q.Get("intent"), p) {
-			return ctx, ErrFileAccessDenied
-		}
-		// The agent returns only the values needed to open the authorized
-		// operation and checks the actual filesystem object before doing so.
-		action = ""
-	}
-	if action == FileUpload && req.Method == http.MethodPost {
-		action = "multipart"
-	}
-	if strings.HasSuffix(req.URL.Path, "/archive") {
-		if len(paths) == 0 {
-			return ctx, ErrFileAccessDenied
-		}
-		action = "archiveDownload"
-		if req.Method == http.MethodPost {
-			action = "archiveCreate"
-			if len(q["dest"]) != 1 || !filePathsAllowed(policy, FileCreate, q["dest"]) {
-				return ctx, ErrFileAccessDenied
-			}
-		}
-	} else if action != FileRename {
-		if len(paths) == 0 {
-			paths = []string{"."}
-		}
-		if len(paths) != 1 {
-			return ctx, ErrFileAccessDenied
-		}
-	} else {
-		paths = nil
-	}
-	if action != "" && !filePathsAllowed(policy, action, paths) {
-		return ctx, ErrFileAccessDenied
-	}
-	if action == FileUpload && q.Has("offset") {
-		offset, err := strconv.ParseInt(q.Get("offset"), 10, 64)
-		if err != nil || offset < 0 || len(q["offset"]) != 1 {
-			return ctx, ErrFileAccessDenied
-		}
-		if offset > 0 {
-			// Resuming always copies bytes from an existing file.
-			name, _ := sa.CanonicalFilePath(paths[0])
-			if !policy.Allows("files.read", name) || !policy.Allows("files.write", name) {
-				return ctx, ErrFileAccessDenied
-			}
-		}
-	}
 	target := b.Server.Target
+	routeAction, server, ok := FileActionForRoute(req.Method, req.URL.Path)
+	if !ok || routeAction != action || server != target.Name ||
+		(sftp || q.Has("expectedUID")) && (len(q["expectedUID"]) != 1 || q.Get("expectedUID") != target.UID) {
+		return ctx, ErrFileAccessDenied
+	}
+	op := path.Base(req.URL.Path)
+	if op == "review" && (sftp || len(req.Header.Values("X-Gameplane-Server-UID")) != 1 ||
+		req.Header.Get("X-Gameplane-Server-UID") != target.UID) {
+		return ctx, ErrFileAccessDenied
+	}
+	if q.Has("intent") && !sftp {
+		return ctx, ErrFileAccessDenied
+	}
+	if op == "archive" {
+		op = "archiveDownload"
+		if req.Method == http.MethodPost {
+			op = "archiveCreate"
+		}
+	}
+	wire := policy
+	if strings.HasPrefix(op, "edit") {
+		wire.EditOwner = auth.FileEditOwner(req, target.RegistrationUID, target.NamespaceUID)
+	}
+	if !wire.AllowsFileRequest(op, q) {
+		return ctx, ErrFileAccessDenied
+	}
+	// The resolver pinned the workload client before reading the server.
+	// An independent lookup by UID would accept a replacement client with
+	// the same object IDs and duplicate work at every stream check.
+	reload := b.ReadCurrent
+	b.ReadCurrent = nil
 	b.Revalidate = func(check context.Context, id int64) bool {
-		if id != b.Snapshot.UserID {
+		if id != b.Snapshot.UserID || reload == nil {
 			return false
 		}
-		live, err := rt.Resolve(check, target.Cluster, target.Namespace, target.Name)
-		if err != nil || live.Target.UID != target.UID || live.Target.NamespaceUID != target.NamespaceUID || live.Target.RegistrationUID != target.RegistrationUID {
+		current, valid := reload(check)
+		if !valid {
 			return false
 		}
-		current, err := access.Load(check, rt.Store, id, live.Target)
-		if err != nil {
-			return false
-		}
-		active, allowed := current.FilePolicy(check, live, sftp)
-		return allowed && reflect.DeepEqual(policy, active)
+		active, allowed := current.Snapshot.FilePolicy(check, current.Server, sftp)
+		return allowed && reflect.DeepEqual(policy, active) && check.Err() == nil
 	}
 	ctx = access.WithBinding(ctx, b)
-	return context.WithValue(ctx, filePolicyKey{}, policy), nil
+	return context.WithValue(ctx, filePolicyKey{}, wire), nil
 }

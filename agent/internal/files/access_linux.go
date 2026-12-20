@@ -186,7 +186,7 @@ func (a fileAccess) apply(f *os.File) error {
 	return f.Chmod(mode)
 }
 
-func (a fileAccess) unchanged(dirFD int, name string) bool {
+func (a fileAccess) unchanged(dirFD int, name string, replaceLink bool) bool {
 	var st unix.Stat_t
 	err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if errors.Is(err, unix.ENOENT) {
@@ -195,9 +195,10 @@ func (a fileAccess) unchanged(dirFD int, name string) bool {
 	if err != nil {
 		return false
 	}
-	// Replacing a raced-in symlink is safe: rename does not follow it.
+	// A legacy rename can replace a symlink without following it. Scoped
+	// edits must still refer to the regular file authorized at open.
 	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
-		return true
+		return replaceLink
 	}
 	return a.exists && st.Dev == a.stat.Dev && st.Ino == a.stat.Ino && st.Ctim == a.stat.Ctim && st.Uid == a.stat.Uid && st.Gid == a.stat.Gid && st.Mode == a.stat.Mode
 }

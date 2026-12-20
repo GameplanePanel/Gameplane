@@ -68,9 +68,18 @@ func TestStat_Missing(t *testing.T) {
 
 func TestStat_DotfileRejected(t *testing.T) {
 	h, root, _ := raceHandler(t)
-	put(t, filepath.Join(root, ".env"), "secret")
-	if code, _, body := statFor(t, h, "/files/stat?path=/.env"); code != http.StatusBadRequest {
+	put(t, filepath.Join(root, ".gameplane-env"), "secret")
+	if code, _, body := statFor(t, h, "/files/stat?path=/.gameplane-env"); code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%q, want 400", code, body)
+	}
+}
+
+func TestStat_PlainDotfileAllowed(t *testing.T) {
+	h, root, _ := raceHandler(t)
+	put(t, filepath.Join(root, ".env"), "secret")
+	code, e, body := statFor(t, h, "/files/stat?path=/.env")
+	if code != http.StatusOK || e.Name != ".env" {
+		t.Fatalf("status=%d entry=%+v body=%q, want 200 .env", code, e, body)
 	}
 }
 

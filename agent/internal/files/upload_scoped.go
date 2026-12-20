@@ -7,7 +7,6 @@ import (
 	"mime/multipart"
 	"os"
 	"slices"
-	"strings"
 
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	"golang.org/x/sys/unix"
@@ -17,6 +16,9 @@ import (
 // first part. Unlinked staging files preserve bounded memory and cannot be
 // opened from the game volume by name.
 func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error {
+	if len(parents) >= maxFileDepth {
+		return errArchiveLimit
+	}
 	type stagedPart struct {
 		name string
 		f    *os.File
@@ -43,7 +45,7 @@ func (h *handler) scopedUpload(reader *multipart.Reader, parents []string) error
 			continue
 		}
 		_, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
-		if err != nil || name != params["filename"] || !sa.ValidFilePath(name) || strings.HasPrefix(name, ".") || seen[name] || len(staged) >= maxUploadFiles {
+		if err != nil || name != params["filename"] || !sa.ValidFilePath(name) || name == "." || reservedName(name) || seen[name] || len(staged) >= maxUploadFiles {
 			return errBadPath
 		}
 		seen[name] = true
@@ -113,7 +115,7 @@ func (h *handler) checkUploadTarget(parents []string, name string) error {
 		}
 	case err != nil:
 		return err
-	case st.Mode&unix.S_IFMT != unix.S_IFREG || !h.allowed(target, "write", "read"):
+	case st.Mode&unix.S_IFMT != unix.S_IFREG || !h.allowsInode(&st) || !h.allowed(target, "write", "read"):
 		return os.ErrPermission
 	}
 	return nil

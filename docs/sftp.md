@@ -183,14 +183,96 @@ panel username always keeps working too.
   operations, subject to each operation's view requirements and Blocks.
 - The root and the server folders are read-only over SFTP. You create, rename
   and delete files inside a server, not the server folder itself.
-- Dotfiles are never listed or created over SFTP.
+- Dotfiles such as `.env` are listed and can be read, written, renamed and
+  deleted like any other file. Gameplane's own files are hidden and refused:
+  names starting with `.gameplane` (for example `.gameplane-mods.json`) and the
+  temporary names of writes in progress. The Files tab shows the same.
 - An SFTP session has no shell, no commands and no port forwarding. It only
   moves files.
+
+### Owners and chown
+
+`ls -l` shows each entry's numeric owner and group. Files and folders you
+create over SFTP or in the Files tab belong to the agent (uid 643143, shown as
+`gameplane`; agents before this version used 65532) and to the game's
+filesystem group (the template's `fsGroup`), with group write, so the game
+server can change, rename and delete them. You do not need `chown` after an
+upload.
+
+Where `chown` works (see below), the agent also hands entries over by itself
+each time the server or its file access starts: everything an agent owns
+(uid 65532 or 643143) goes to the game's uid, and agent groups go to the
+game's group. When you change the server's user, the next start also moves
+the files of the old user to the new one. Under Restricted admission this
+cannot happen; each start of file access while the server is stopped gives
+the game's filesystem group read and write on every entry instead, on volumes
+where Kubernetes applies `fsGroup` (not `hostPath` volumes).
+
+`chown` and `chgrp` work when the game pod is not under Restricted admission
+(`podSecurity.enforceRestricted=false`) and the template sets the game's
+`runAsUser`. They need `servers:write`, change one entry at a time (use
+`chown` per file or folder; OpenSSH has no recursive `chown`), and accept only
+the game's uid and gid, the `fsGroup` and the agent's own ids. Any other owner,
+root included, is refused with "Permission denied". Under Restricted admission
+they fail with "Bad message".
 
 A login that is refused for any reason (wrong password, revoked key, no access
 to the server in the username, a disabled account) gets the same generic
 refusal from the SFTP server. The client shows only a failed login. This is on
 purpose, so a refusal does not reveal which servers exist.
+
+### What works like OpenSSH
+
+The endpoint behaves like OpenSSH's `sftp-server`, so common clients and sync
+tools work without special settings.
+
+Commands that work in `sftp`:
+
+- `chmod` (up to `0777`), `put -p` and `get -p` (times), and truncate. They are
+  applied. `chown` and `chgrp` work as described above.
+- `df` shows the free space of the server's volume. Folders above a server
+  answer a fixed read-only record.
+- `cp` copies a file on the server (it is read and written through the API as
+  one atomic write).
+- `cd ~` goes to `/`. `ls -l` shows `root` for uid 0 and `gameplane` for the
+  agent (643143, and 65532 from earlier versions).
+  Other ids stay numeric.
+- `ln -s` makes a symbolic link, `ln` makes a hard link (same server only), and
+  `readlink` shows a link's target. `stat` follows links and `lstat` does not.
+- Append mode, writes in any order, overwriting a file in place, reading a file
+  while it is open for writing, and truncating an open file all work. The file
+  is replaced atomically when the handle closes. If the connection drops, the
+  old file stays. A file opened and closed without a write is left untouched.
+- `fsync` is accepted, and `rename` replaces an existing target like
+  `posix-rename`.
+
+Extensions answered: `fstatvfs@openssh.com`, `statvfs@openssh.com`,
+`fsync@openssh.com`, `lsetstat@openssh.com`, `limits@openssh.com`,
+`expand-path@openssh.com`, `copy-data`, `home-directory`,
+`users-groups-by-id@openssh.com`, `posix-rename@openssh.com` and
+`hardlink@openssh.com`.
+
+Links stay inside the server's folder. `ln -s` with an absolute target takes it
+as an SFTP path: it must be in the same server, and the link is stored relative
+to its own folder, so the game reads it the same way. A relative target may not
+climb above the server folder. Links made in other ways (by the game, for
+example) are resolved inside the server folder like a chroot when you follow
+them over SFTP. The mode and size of a server's own folder can't be changed,
+because it is the game's data root; its times can.
+
+What does not work:
+
+- Setuid, setgid and sticky bits cannot be set.
+- `chmod` and `touch` on files owned by the game's user fail with "Permission
+  denied", because the agent is not root.
+- A link that points outside the server folder can be created, but it resolves
+  inside the folder.
+- There is no recursive `rm`. SFTP has none, so clients delete file by file, as
+  with OpenSSH.
+- A request the server cannot accept (for example a bad attribute or a file over
+  `files.maxUploadSize`) answers "Bad message" or "file too large". Refusals of
+  dotfile or path escapes stay "Permission denied".
+- Kernels older than 5.6 refuse any path that goes through a link.
 
 ### Listing cache
 
@@ -224,7 +306,7 @@ there.
 An admin sets up a remote endpoint under **Clusters**, in the cluster's SFTP
 drawer:
 
-1. Click **Create service token**. The token is shown once. Gameplane keeps
+1. Click **Create token**. The token is shown once. Gameplane keeps
    two active tokens per cluster at most, so revoke an old one before making a
    third.
 2. Install the chart on the remote cluster with SFTP on and the central panel
@@ -305,11 +387,18 @@ an admin confirms it.
 path grants in **Server → Access**, including both destination rights for an
 overwrite. Server folders themselves are read-only over SFTP.
 
+**The game cannot write a world or config I uploaded.** Files uploaded before
+this version belong to the agent without group write. Uploading over an
+existing file keeps its old group and mode, so delete the file first
+(`rm <path>`) and then upload it again, or use `chown <game uid> <path>` on
+each entry where `chown` is available (see [Owners and chown](#owners-and-chown)).
+
 **An upload stops with "file too large".** The file is bigger than
 `files.maxUploadSize`. Raise the value with `helm upgrade --reuse-values`.
 
 **Files of a stopped server do not appear.** Wait a minute and retry. If it keeps failing,
-check that the `gameplane-files` pod in the games namespace is running.
+check that the server's file-only pod (`<server>-files`, label
+`app.kubernetes.io/name=gameplane-files`) in the games namespace is running.
 
 **The session closes on its own.** It was idle for longer than
 `sftp.idleTimeout`, the key or password was revoked, the SFTP pod could not

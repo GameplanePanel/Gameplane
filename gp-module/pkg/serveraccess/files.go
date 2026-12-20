@@ -14,6 +14,8 @@ type FilePolicy struct {
 	UID   string                `json:"uid"`
 	Allow map[string][]Selector `json:"allow"`
 	Block map[string][]Selector `json:"block,omitempty"`
+	// EditOwner binds a multi-request edit to its originating credential.
+	EditOwner string `json:"editOwner,omitempty"`
 }
 
 // FilePolicyHeader carries the panel's UID-bound selector projection over mTLS.
@@ -30,6 +32,9 @@ func CanonicalFilePath(raw string) (string, bool) {
 
 // Encode bounds the policy before placing it in an agent request header.
 func (p FilePolicy) Encode() (string, error) {
+	if !p.validProjection() {
+		return "", errors.New("invalid file policy")
+	}
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return "", err
@@ -38,6 +43,32 @@ func (p FilePolicy) Encode() (string, error) {
 		return "", errors.New("file policy exceeds transport limit")
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// The panel resolves template qualifications and expands a blanket Block
+// to an explicit root subtree before transport. An empty or malformed Block
+// on the wire cannot safely be interpreted as an empty list of denials.
+func (p FilePolicy) validProjection() bool {
+	if p.Allow == nil || !ValidFilePath(p.UID) || p.UID == "." || strings.Contains(p.UID, "/") ||
+		strings.TrimSpace(p.UID) != p.UID || p.EditOwner != "" && !isHexKey(p.EditOwner, 32) {
+		return false
+	}
+	for _, group := range []map[string][]Selector{p.Allow, p.Block} {
+		for id, selectors := range group {
+			action, ok := registry[id]
+			if !ok || action.SelectorKind != PathSelector || len(selectors) == 0 {
+				return false
+			}
+			seen := make(map[Selector]bool, len(selectors))
+			for _, sel := range selectors {
+				if sel.Template != "" || !action.validSelector(sel) || seen[sel] {
+					return false
+				}
+				seen[sel] = true
+			}
+		}
+	}
+	return true
 }
 
 // DecodeFilePolicy reads a policy received on the authenticated agent route.
@@ -50,8 +81,13 @@ func DecodeFilePolicy(header string) (FilePolicy, error) {
 	if err != nil {
 		return p, err
 	}
-	err = json.Unmarshal(raw, &p)
-	if err != nil || p.UID == "" || p.Allow == nil {
+	if json.Unmarshal(raw, &p) != nil {
+		return FilePolicy{}, errors.New("invalid file policy")
+	}
+	// Only Encode emits this private header. Comparing its canonical bytes
+	// catches duplicate keys, unknown fields and lossy UTF-8 replacement.
+	encoded, err := p.Encode()
+	if err != nil || encoded != header {
 		return FilePolicy{}, errors.New("invalid file policy")
 	}
 	return p, nil
@@ -82,6 +118,9 @@ func (p FilePolicy) Allows(action, target string) bool {
 // Reachable reports whether any permitted target lies at or below the directory.
 // An exact Block can hide a directory's own metadata while permitting a child.
 func (p FilePolicy) Reachable(action, dir string) bool {
+	if !ValidFilePath(dir) {
+		return false
+	}
 	if p.Allows(action, dir) {
 		return true
 	}
@@ -160,6 +199,9 @@ func (p FilePolicy) AllowsChild(dir string, actions ...string) bool {
 // AllowsTree proves coverage for all possible descendants. This is required for
 // atomic directory renames: another writer may add a child immediately before renameat.
 func (p FilePolicy) AllowsTree(action, dir string) bool {
+	if !ValidFilePath(dir) {
+		return false
+	}
 	for _, b := range p.Block[action] {
 		if matchesPath(b, dir) || dir == "." || strings.HasPrefix(b.Path, dir+"/") {
 			return false
@@ -183,7 +225,7 @@ func (p FilePolicy) CanProbe(intent, name string) bool {
 	case "read":
 		return p.Allows("files.read", name) && p.Allows("files.download", name)
 	case "write":
-		return p.Allows("files.upload", name) && (p.Allows("files.create", name) && p.Allows("files.list", name) || p.Allows("files.write", name) && p.Allows("files.read", name))
+		return p.Allows("files.upload", name) && p.canWrite(name)
 	case "mkdir":
 		return p.Allows("files.mkdir", name) && p.Allows("files.list", name)
 	case "delete":

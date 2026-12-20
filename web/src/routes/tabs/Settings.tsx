@@ -13,6 +13,7 @@ import { settingsConfigErrors } from "@/lib/jvmStartup";
 
 import { GeneralSection } from "./settings/General";
 import { VersionSection } from "./settings/Version";
+import { resolveCustomVersion } from "@/lib/customVersion";
 import { GameConfigSection } from "./settings/GameConfig";
 import { ResourcesSection } from "./settings/Resources";
 import { NetworkingSection } from "./settings/Networking";
@@ -177,6 +178,7 @@ function FullSettingsTab({ gs, name, ns, initialSection = "general", onDirtyChan
   // invalid editor text that has not yet been committed into the draft.
   const draftValid = controls.valid && capture.valid && policy.valid && !!template && !!draft &&
     settingsConfigErrors(template, draft, intl, baseline?.spec.config).length === 0 &&
+    customVersionOk(template, draft) &&
     Object.values(sectionValidity).every(Boolean);
 
   if (!draftValid && fileWarnOpen) setFileWarnOpen(false);
@@ -468,4 +470,11 @@ function serializeForDiff(gs: GameServer) {
 
 function errMsg(err: unknown, intl: IntlShape): string {
   return errorTextIntl(intl, err, intl.formatMessage({ id: "web.routes.tabs.settings.save_failed", defaultMessage: "save failed", description: "Settings: error shown when saving the server settings fails and the error has no message" }));
+}
+
+// customVersionOk is false while Settings → Version holds a typed version the
+// template refuses (spec 050); the API would refuse it too.
+function customVersionOk(template: GameTemplate, server: GameServer): boolean {
+  const sel = server.spec.customVersion;
+  return !sel || resolveCustomVersion(template.spec.customVersion, sel).ok;
 }

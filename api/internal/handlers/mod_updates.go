@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
@@ -168,8 +167,7 @@ func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
 	if !target.stillReadable(w, req) {
 		return
 	}
-	selected, _, _ := unstructured.NestedString(gs.Object, "spec", "version")
-	activeLoader, activeGameVersion := activeVersion(tmpl, selected)
+	activeLoader, activeGameVersion := entryLoaderGameVersion(serverVersionEntry(tmpl, gs))
 	declared := map[string]providerCfg{}
 	for _, p := range registryProviders(tmpl) {
 		if p.individualMods() {

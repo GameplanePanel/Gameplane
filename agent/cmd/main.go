@@ -86,6 +86,9 @@ func main() {
 		logLevel       string
 		maxUploadBytes int64
 		filesOnly      bool
+		chownUID       int
+		chownGID       int
+		chownFrom      string
 	)
 	flag.StringVar(&addr, "addr", ":8090", "HTTP listen address")
 	flag.StringVar(&metricsAddr, "metrics-addr", envOr("GAMEPLANE_METRICS_ADDR", ":9090"),
@@ -124,10 +127,20 @@ func main() {
 		"size limit in bytes for one /files/stream upload (Helm files.maxUploadSize)")
 	flag.BoolVar(&filesOnly, "files-only", false,
 		"serve only /files/*, /healthz and metrics (file-only pod for a stopped server)")
+	flag.IntVar(&chownUID, "chown-uid", -1,
+		"game uid that /files/chown may set (the operator passes it only with the CHOWN capability; 0 or -1 disables chown)")
+	flag.IntVar(&chownGID, "chown-gid", -1,
+		"game gid that /files/chown may set besides the agent's own groups (-1 for none)")
+	flag.StringVar(&chownFrom, "chown-from-uid", "",
+		"comma-separated former game uids whose files go to --chown-uid at start (agent ids always do)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: parseLogLevel(logLevel)}))
 	slog.SetDefault(logger)
+
+	if chownUID > 0 {
+		go handOverFiles(logger, dataRoot, chownUID, chownGID, chownFrom)
+	}
 
 	if err := validateTLSFlags(certFile, keyFile); err != nil {
 		logger.Error("tls flags", "err", err)
@@ -227,6 +240,8 @@ func main() {
 		actionSpecs:    actionSpecs,
 		statusSource:   statusSource,
 		filesOnly:      filesOnly,
+		chownUID:       chownUID,
+		chownGID:       chownGID,
 	}
 	r.Group(func(protected chi.Router) {
 		protected.Use(authCheck.Middleware)
@@ -392,6 +407,9 @@ type protectedRoutes struct {
 	actionSpecs    []caps.ServerAction
 	statusSource   *status.Source
 	filesOnly      bool
+	// chownUID and chownGID are the game owner /files/chown may set; -1 disables it.
+	chownUID int
+	chownGID int
 }
 
 // mount registers the protected routes on protected. A files-only pod stops
@@ -405,7 +423,8 @@ func (p protectedRoutes) mount(protected chi.Router) {
 	// middleware.Timeout (F-103): applying a request-scoped deadline to
 	// them force-closes the socket / aborts the download every time the
 	// deadline elapses, regardless of whether the stream is still healthy.
-	files.Mount(protected, p.dataRoot, files.WithMaxUploadBytes(p.maxUploadBytes))
+	files.Mount(protected, p.dataRoot, files.WithMaxUploadBytes(p.maxUploadBytes),
+		files.WithSharedGroup(files.DetectSharedGroup()), files.WithChown(p.chownUID, p.chownGID))
 	if p.filesOnly {
 		return
 	}
@@ -441,6 +460,31 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// handOverFiles gives the game's user the files under dataRoot that an agent
+// wrote or a former game user owns (files.HandOver). It runs in the
+// background: a large data folder takes a while, and the game and the file
+// browser do not wait for it.
+func handOverFiles(logger *slog.Logger, dataRoot string, uid, gid int, from string) {
+	var fromUIDs []int
+	for f := range strings.SplitSeq(from, ",") {
+		if f = strings.TrimSpace(f); f == "" {
+			continue
+		}
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			logger.Warn("ignoring bad --chown-from-uid value", "value", f)
+			continue
+		}
+		fromUIDs = append(fromUIDs, n)
+	}
+	changed, err := files.HandOver(dataRoot, uid, gid, fromUIDs)
+	if err != nil {
+		logger.Warn("hand files to the game user", "uid", uid, "changed", changed, "err", err)
+		return
+	}
+	logger.Info("handed files to the game user", "uid", uid, "changed", changed)
 }
 
 // parseLogLevel maps a --log-level value to a slog.Level. Unknown values

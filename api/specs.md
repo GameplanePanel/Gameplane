@@ -1,6 +1,6 @@
 # api — Specification
 
-**Status:** pre-v1 (v0.6.2)  
+**Status:** pre-v1 (v0.6.3)  
 **Module / package:** github.com/GameplanePanel/gameplane/api
 
 ## Purpose
@@ -145,12 +145,13 @@ The HTTP server listens on `:8000` (configurable) with these route groups. Prome
 - `/servers/{name}/console` — WebSocket: RCON/exec; cluster-dispatch
 - `/servers/{name}:start`, `:stop`, `:restart` — actions (operator-handled)
 - Start and stop check the live server UID and action, then patch `spec.suspend` with UID and resource version preconditions. A conflicting status update can be retried. Replacement or deletion returns 404. An accepted request returns 202 and the operator performs the transition.
-- `PUT /servers/{name}:collaborators` returns 410 after the access reset. Use `/servers/{name}/access/members` and its preview endpoint for direct memberships. `POST /servers/{name}:transfer` requires effective visibility plus ownership or target-admin authority.
+- `PUT /servers/{name}:collaborators` returns 410 after the access reset. Use `/servers/{name}/access/members` and its preview endpoint for direct memberships. `POST /servers/{name}:transfer` requires effective visibility plus ownership or primary panel administration.
 - `GET /servers/{name}:tunnel-credentials` returns only `configured`, `canReplace` and `canRemove`. Supply `expectedUid` and `resourceVersion` from the selected server to protect edits. The status reflects the saved provider and a valid key in the managed Secret. An inactive provider's key cannot make the tunnel ready. A disabled, dangling managed reference can still be removed.
 - `PUT` requires the saved `provider` and one nonempty, unmasked credential in `values` (`frp` uses `token`, `tailscale` uses `authKey`, `playit` uses `secretKey`). Save the frp relay first. Only a server's dedicated, exclusively owned Secret is writable. Rotation prunes inactive provider keys only with removal authority. The operator mounts just the active key.
 - A credential change requires its dedicated permission and the credential field view. A Block on the corresponding networking field also applies. Enabling through the panel requires the saved provider's key. Disabling preserves the reference and works even if the Secret is missing. `DELETE` requires a disabled tunnel. To change the provider or frp recipient, [remove the credential first](../docs/tunnels.md#save-the-provider-and-credentials).
 - `/servers/{name}/files/*` — file browser, upload, download (proxied to agent); cluster-dispatch
   Editor saves through `POST /servers/{name}/files/write` have a 30-second deadline. For longer transfers use `/files/upload` or `/files/stream`. The API rechecks authorization during all three operations.
+  SFTP and the file browser share the same UID-bound file policy. Only a stat of an entry already in a listing can reuse its authorized metadata. Reading a link target, following a link, checking the filesystem and probing a file operation require a fresh agent decision. See [file permissions](../specs/039-per-server-access/contracts/permission-catalog.md) for the required actions.
 - `GET /servers/{name}/players/operators` returns authorized Minecraft Java operator identities through the selected UID and gateway. Stable identifiers require a separate player identity projection.
 - `/servers/{name}:capture-enable`, `:capture-disable` — sidecar lifecycle actions (fully implemented; see "Network capture endpoints" below)
 - `/servers/{name}:capture-start` — POST: start a network packet capture (creates NetworkCapture CR, transitions to Pending)
@@ -184,7 +185,7 @@ The HTTP server listens on `:8000` (configurable) with these route groups. Prome
 - `/modules/catalog` — GET: merged catalog across sources, with installation state
 - `/modules/{name}/locales/{tag}` — GET: the module's translated messages for a language as a flat id → message map, read from the operator-written `<name>-locales` ConfigMap. The tag falls back to its base language; an unknown or malformed tag, or a module without translations, returns `200 {}`; values are the validated ICU message strings, uncompiled. 404 only when the Module does not exist. Requires `modules:read`.
 - `/modules/builder/{archetypes,scaffold,validate,preview,export}` — module builder workflow
-- `/servers/{name}/mods/registry/providers`, `/servers/{name}/mods/registry/search`, `/servers/{name}/mods/registry/projects/{project}/versions` (`?type=modpack` returns pack versions for the server's Minecraft version and loader, newest first; with `allLoaders=true` it returns every version a template version entry runs, each with `serverVersion`/`serverVersionName`: an exact loader + Minecraft version match first, else the closest entry (same loader, the image the template uses for that Minecraft version; the server's current entry, then the nearest at or above, then the nearest below; spec 035 OD-15), and search drops the loader and version filters; POST `/servers/{name}/modpack` with `serverVersion` also switches `spec.version` after checking the pack version against that entry, first with the entry's loader and Minecraft version, then with its loader only for a closest entry, spec 035 FR-014), `/servers/{name}/mods/registry/projects/{project}/modpack` (GET, deps-mode packs) — live mod registry queries (CurseForge, Modrinth, FTB, Spigot, etc.)
+- `/servers/{name}/mods/registry/providers`, `/servers/{name}/mods/registry/search`, `/servers/{name}/mods/registry/projects/{project}/versions` (`?type=modpack` returns pack versions for the server's Minecraft version and loader, newest first; with `allLoaders=true` it returns every version a template version entry runs, each with `serverVersion`/`serverVersionName`: an exact loader + Minecraft version match first, else the closest entry (same loader, the image the template uses for that Minecraft version; the server's current entry, then the nearest at or above, then the nearest below; spec 035 OD-15), and search drops the loader and version filters; POST `/servers/{name}/modpack` with `serverVersion` also switches `spec.version` after checking the pack version against that entry, first with the entry's loader and Minecraft version, then with its loader only for a closest entry, spec 035 FR-014; a pack version no catalog entry runs, exactly or as the closest entry, is offered as a custom version target `customVersion {version, loader}` when the template's `spec.customVersion` rule accepts one of its game versions with one of its loaders, and POST with `customVersion` writes `spec.customVersion` and removes `spec.version` in the same update after checking the pack version for that loader and game version (both fields → 400 `server.modpack.server_version_both_set`), spec 050 FR-007; for a server on a custom version the Mods search, versions and updates filter on its loader and typed version), `/servers/{name}/mods/registry/projects/{project}/modpack` (GET, deps-mode packs) — live mod registry queries (CurseForge, Modrinth, FTB, Spigot, etc.)
 - `/servers/{name}/modpack` — GET: active pack, phase, backup, missing manual-download files; POST: install or change version (202, writes `spec.modpack` only); DELETE `?backupFirst=`: remove the pack (202, deletes `spec.modpack`, sets `gameplane.local/modpack-remove`). See [Modpacks (spec 035)](#modpacks-spec-035)
 - `/admin/registries/curseforge/share` — GET/PUT: admin toggle for sharing the managed CurseForge key with game servers (`config:manage`)
 - `/servers/{name}/mods/updates` — GET: available updates for a mod
@@ -647,16 +648,16 @@ The API resolves the actual server or node capture backend before authorizing th
 
 **External (go.mod):**
 - `github.com/go-chi/chi/v5` v5.5.0 — HTTP router, middleware
-- `github.com/coder/websocket` v1.8.15 — WebSocket upgrade + streaming
+- `github.com/coder/websocket` v1.8.16 — WebSocket upgrade + streaming
 - `github.com/coreos/go-oidc/v3` v3.22.0 — OIDC provider discovery + token validation
 - `github.com/go-jose/go-jose/v4` v4.1.9 — OIDC JWT parsing (transitive via go-oidc)
 - `github.com/jackc/pgx/v5` v5.13.0 — PostgreSQL driver (build tag: postgres, experimental)
 - `github.com/minio/minio-go/v7` v7.4.1 — S3-compatible client (audit sink)
 - `github.com/prometheus/client_golang` v1.25.0 — Prometheus metrics
 - `modernc.org/sqlite` v1.64.0 — SQLite driver (production, tested)
-- `golang.org/x/crypto` v0.59.0 — argon2id password hashing
+- `golang.org/x/crypto` v0.61.0 — argon2id password hashing
 - `golang.org/x/oauth2` v0.38.0 — OAuth2 token exchange (OIDC flow)
-- `k8s.io/api` v0.37.3, `k8s.io/apimachinery` v0.37.3, `k8s.io/client-go` v0.37.3 — Kubernetes API
+- `k8s.io/api` v0.37.4, `k8s.io/apimachinery` v0.37.4, `k8s.io/client-go` v0.37.4 — Kubernetes API
 - `sigs.k8s.io/controller-runtime` v0.25.3 — K8s client (dynamic unstructured access)
 
 Verify from `/api/go.mod`.
@@ -776,6 +777,9 @@ Foreign keys are enforced only on Postgres (modernc-sqlite runs with FK OFF); th
 - **Central administration:** cluster node-join/kubeconfig, users, provider credentials, module catalog and installation management remain central administrative operations. `TestHomeClientMounts_ServeHomeClusterOnly` and `TestHomeClientMounts_MatchMain` retain their local-client boundary checks. Remote routing, identity and isolation tests cover the registry-backed mounts separately.
 - **File selection archives:** GET `/servers/{name}/files/archive` returns an attachment; POST creates a ZIP on the server. Both proxy repeated `path` parameters, preserve agent errors and honor the selected cluster and namespace. File manager requests can carry `X-Gameplane-Server-UID`; direct browser downloads can supply `expectedUID` in the query. The API rejects a mismatch with 409 before contacting the agent.
 - **Gateway-enabled agent routes:** the production mount enables selected-cluster RCON, game-file logs/downloads, files, players, status and agent-based mods through the optional gateway. RCON module actions use that gateway; stdin actions, Pod logs and PTY attach use the selected Kubernetes client. GET `/servers/{name}/mods/updates` uses `MountModUpdatesWithRegistry` so its template and agent reads target the same selected cluster. Consumers mounted without the remote resolver retain the legacy 501 guard; missing or invalid gateway configuration fails closed rather than using a local agent. Tests: `TestModUpdatesRoutesAgentAndTemplateToRemoteCluster`, `TestModUpdatesRemoteCannotUseLocalOnlyAgent` and `ws/gateway_client_test.go` cover remote routing and fail-closed behavior.
+
+### Custom game version (spec 050)
+- GameServer create, update and clone (`validateAndProtectGameServer` → `validateCustomVersion` in `handlers/custom_version.go`) check `spec.customVersion {version, loader}` against the server's effective template's `spec.customVersion` rule through the shared `gameversion` module: both `spec.version` and `spec.customVersion` → 400 `server.custom_version.both_set`; no rule (or a broken one) → `server.custom_version.not_supported`; pattern → `server.custom_version.invalid`; loader → `server.custom_version.unknown_loader`; no covering image range → `server.custom_version.no_image`; a template read failure → 503. An unchanged selection is not checked again. Changing it needs only the write permission that changing `spec.version` needs; `spec.image` stays admin-only.
 
 ### Server log history
 

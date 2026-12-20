@@ -225,6 +225,9 @@ func TestSelectedFileEffectsPrecedeDispatch(t *testing.T) {
 		ctx = access.WithRuntime(ctx, &access.Runtime{Store: store})
 		ctx = access.WithBinding(ctx, access.Binding{Server: access.Server{Target: target}, Snapshot: snapshot})
 		req := httptest.NewRequestWithContext(ctx, method, "/servers/srv/files/"+url, nil)
+		if sftp {
+			req.Header.Set("Authorization", "Bearer "+auth.SFTPSessionTokenPrefix+"file-tests")
+		}
 		action, server, ok := FileActionForRoute(method, req.URL.Path)
 		if !ok {
 			t.Fatalf("unknown file route %s", request)
@@ -246,10 +249,33 @@ func TestSelectedFileEffectsPrecedeDispatch(t *testing.T) {
 	const download = "GET " + archive
 	bind(download, false, http.StatusOK)
 	bind(create, false, http.StatusOK)
+	for _, request := range []string{
+		"POST editopen?path=world/private&existing=true&keep=true",
+		"GET editread?path=world/private&id=one&offset=0&length=5",
+		"PUT editwrite?path=world/private&id=one&offset=5",
+		"GET editstat?path=world/private&id=one",
+		"POST edittruncate?path=world/private&id=one&size=1",
+		"POST editsync?path=world/private&id=one",
+		"POST editcommit?path=world/private&id=one",
+		"DELETE editabort?path=world/private&id=one",
+	} {
+		bind(request, true, http.StatusOK)
+	}
+	for _, request := range []string{
+		"POST editopen?path=outside", "POST editcommit?path=outside&id=one",
+		"POST setattr?path=world/private&size=0", "POST chown?path=world/public&uid=1",
+		"POST link?path=world/public&target=outside", "POST symlink?path=world/public&target=private",
+		"GET statfs?path=world/public&intent=read", "GET readlink?path=world/private&intent=write",
+	} {
+		bind(request, true, http.StatusForbidden)
+	}
 	block("download", "world/private", "exact")
+	bind("GET editread?path=world/private&id=one&offset=0&length=5", true, http.StatusForbidden)
 	bind(download, false, http.StatusForbidden)
 	bind(create, false, http.StatusOK)
 	block("read", "world/private", "exact")
+	bind("POST editopen?path=world/private&existing=true", true, http.StatusForbidden)
+	bind("POST editopen?path=world/private&excl=true", true, http.StatusOK)
 	bind(create, false, http.StatusForbidden)
 	bind("POST archive?path=world/public&dest=other", false, http.StatusForbidden)
 	bind("POST archive?path=world/public&dest=world/backup.zip", false, http.StatusOK)
@@ -264,6 +290,9 @@ func TestSelectedFileEffectsPrecedeDispatch(t *testing.T) {
 	bind(stream, false, http.StatusForbidden)
 	bind("PUT stream?path=world/public", true, http.StatusOK)
 	block("upload", "world/public", "exact")
+	bind("POST editopen?path=world/public", true, http.StatusForbidden)
+	bind("PUT editwrite?path=world/public&id=one&offset=0", true, http.StatusForbidden)
+	bind("POST editcommit?path=world/public&id=one", true, http.StatusForbidden)
 	bind("PUT stream?path=world/public", true, http.StatusForbidden)
 	block("create", "world/archive", "subtree")
 	bind("POST upload?path=world/archive", false, http.StatusOK) // can still overwrite

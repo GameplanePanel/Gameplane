@@ -88,7 +88,7 @@ New endpoint writes require an OpenSSH `SHA256:` fingerprint containing exactly 
 | Route | Notes |
 |---|---|
 | `GET /files/stat?path=` | `Entry` for one path; 404 if missing |
-| `POST /files/rename` `{from, to, overwrite}` | same server only; refuses dotfiles, root, crossing the data root |
+| `POST /files/rename` `{from, to, overwrite}` | same server only; refuses reserved names (`.gameplane*` and temp names), root, crossing the data root |
 | `PUT /files/stream?path=&offset=N` | raw body; `offset=0` writes a new temp file; `offset=N` copies the first N bytes of the existing file first (N must be ≤ its size); commit by rename on success; free-space check before writing; limit `files.maxUploadSize` (OD-6) |
 
 ## File-access check (API-internal, research R8)

@@ -223,6 +223,15 @@ func (r *NetworkCaptureReconciler) reconcile(ctx context.Context, req ctrl.Reque
 		// case there is nothing left to stop. Record the failure as a condition
 		// but continue to release the lock and transition to retention.
 		if err := r.SidecarClient.StopCapture(ctx, nc.Namespace, nc.Spec.ServerRef.Name, nc.Name, captureOwnerUID(nc.OwnerReferences, nc.Spec.ServerRef.Name), string(nc.UID)); err != nil {
+			// The sidecar is still closing the file: ask again shortly,
+			// as completeRequestedStop does, instead of recording a
+			// failed stop. Bounded by the same timeout, counted from the
+			// completion time the old API wrote.
+			if isCaptureStillFinalizingError(err) && legacyStopAge(&nc, stopTime.Time) < pendingStopUnreachableTimeout {
+				log.FromContext(ctx).Info("capture file still finalizing; retrying stop",
+					"capture", nc.Name, "gameserver", nc.Spec.ServerRef.Name)
+				return ctrl.Result{RequeueAfter: stillFinalizingRetryAfter}, nil
+			}
 			meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{
 				Type:               "SidecarStopFailed",
 				Status:             metav1.ConditionTrue,
@@ -675,6 +684,15 @@ func (r *NetworkCaptureReconciler) completeRequestedStop(ctx context.Context, nc
 		stopped.Reason = "never_started"
 		stopped.Message = "stop requested before the sidecar started capturing"
 	} else if err := r.SidecarClient.StopCapture(ctx, nc.Namespace, serverName, nc.Name, captureOwnerUID(nc.OwnerReferences, nc.Spec.ServerRef.Name), string(nc.UID)); err != nil && !isCaptureAlreadyStoppedError(err) {
+		// The sidecar is still closing the file (another path began the
+		// finish): completing now would offer an unclosed file for download.
+		// Ask again shortly, bounded like an unreachable sidecar, so the
+		// GameServer's capture lock is never held forever.
+		if isCaptureStillFinalizingError(err) && stopRequestAge(nc, now.Time) < pendingStopUnreachableTimeout {
+			log.FromContext(ctx).Info("capture file still finalizing; retrying stop",
+				"capture", nc.Name, "gameserver", serverName)
+			return ctrl.Result{RequeueAfter: stillFinalizingRetryAfter}, nil
+		}
 		meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{
 			Type:               "SidecarStopFailed",
 			Status:             metav1.ConditionTrue,
@@ -703,6 +721,11 @@ func (r *NetworkCaptureReconciler) completeRequestedStop(ctx context.Context, nc
 	}
 	return ctrl.Result{}, nil
 }
+
+// stillFinalizingRetryAfter is how soon completeRequestedStop asks the
+// sidecar again after it answered that the capture file is still being
+// closed (the sidecar's own Retry-After is 1 s).
+const stillFinalizingRetryAfter = 2 * time.Second
 
 // pendingStopUnreachableTimeout bounds how long completeRequestedStop keeps
 // retrying an ambiguous sidecar status error for a stop-requested Pending
@@ -787,6 +810,28 @@ func stopRequestAge(nc *gameplanev1alpha1.NetworkCapture, now time.Time) time.Du
 		return now.Sub(nc.CreationTimestamp.Time)
 	}
 	return time.Duration(math.MaxInt64)
+}
+
+// legacyStopAge is how long ago a capture completed by a pre-F-259 API was
+// stopped: its completion time when set, otherwise the stop-request age.
+func legacyStopAge(nc *gameplanev1alpha1.NetworkCapture, now time.Time) time.Duration {
+	if nc.Status.CompletionTime != nil && !nc.Status.CompletionTime.IsZero() {
+		return now.Sub(nc.Status.CompletionTime.Time)
+	}
+	return stopRequestAge(nc, now)
+}
+
+// isCaptureStillFinalizingError reports whether err is the sidecar's 503 for
+// a stop that found the capture file still being closed by another path
+// (capture-sidecar internal/httpserver, stillFinalizingMessage): the stop
+// should be retried, and the capture must not be completed yet.
+func isCaptureStillFinalizingError(err error) bool {
+	var httpErr *agent.HTTPError
+	if !errors.As(err, &httpErr) {
+		return false
+	}
+	return httpErr.StatusCode == http.StatusServiceUnavailable &&
+		strings.Contains(strings.ToLower(httpErr.Body), "still finalizing")
 }
 
 // isCaptureAlreadyStoppedError reports whether err is the sidecar's response

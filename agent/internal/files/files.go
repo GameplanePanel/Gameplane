@@ -15,12 +15,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 	"golang.org/x/sys/unix"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
@@ -34,9 +34,10 @@ import (
 // enforced in one place.
 var errPathOutOfRoot = errors.New("path escapes root")
 
-// errDotfile rejects any path with a dot-prefixed component. Dotfiles in the
-// data root hold agent-managed state (e.g. the mods manifest) and are not
-// part of the file-browser surface. Like errPathOutOfRoot it is safe to echo.
+// errDotfile rejects any path with a reserved component (follow_linux.go):
+// Gameplane's own state, such as the mods manifest, and the temporary files
+// of writes in progress. Other dotfiles are ordinary files. The message is
+// kept for clients that match it. Like errPathOutOfRoot it is safe to echo.
 var errDotfile = errors.New("dotfile access denied")
 
 // errFileExists is a client-safe conflict for create-only operations.
@@ -67,34 +68,11 @@ var errBadRename = errors.New("invalid rename")
 // errBadOffset refuses a resume offset beyond the existing file's size.
 var errBadOffset = errors.New("offset beyond existing file size")
 
-// hasDotComponent reports whether the slash-separated relative path rel
-// (already stripped of its leading slash) has a dot-prefixed component.
-func hasDotComponent(rel string) bool {
-	return strings.HasPrefix(rel, ".") || strings.Contains(rel, "/.")
-}
-
-// readableDotfiles are the only dotfiles /files/read serves: the pack
-// manifests the itzg image writes at the data root, which the API reads to
-// adopt a legacy modpack (spec 035, research R6). Exact root-level names; no
-// other operation, directory or dotfile is affected.
-var readableDotfiles = map[string]struct{}{
-	".modrinth-modpack-manifest.json": {},
-	".curseforge-manifest.json":       {},
-}
-
-// readComponents is components() for /files/read: it additionally admits the
-// readableDotfiles names, matched exactly after the leading slash is trimmed.
-func (h *handler) readComponents(rel string) ([]string, error) {
-	if _, ok := readableDotfiles[strings.TrimPrefix(rel, "/")]; ok {
-		return []string{strings.TrimPrefix(rel, "/")}, nil
-	}
-	return h.components(rel)
-}
-
 type handler struct {
 	policy          *sa.FilePolicy
 	shared          *handler
 	operation       string
+	followLinks     bool
 	ctx             context.Context
 	reviewRemaining *int // optional bound for a read-only directory inspection
 	archiveLock     sync.Mutex
@@ -120,6 +98,19 @@ type handler struct {
 	// with a known length have claimed on the volume but not yet written.
 	reserveMu sync.Mutex
 	reserved  uint64
+
+	// sharedGroup is the game's filesystem group (the pod fsGroup); it
+	// applies only when hasSharedGroup is set. New files and folders join it
+	// with group write so the game container, which runs as another uid, can
+	// change what was uploaded.
+	sharedGroup    int
+	hasSharedGroup bool
+
+	// chown lists the owners /files/chown may set; disabled by default.
+	chown chownIDs
+
+	// edits holds the open edit sessions (session_linux.go).
+	edits editSessions
 }
 
 // DefaultMaxUploadBytes is the /files/stream limit when no option sets one
@@ -138,32 +129,22 @@ func WithMaxUploadBytes(n int64) Option {
 	}
 }
 
+// WithSharedGroup makes new files and folders join group gid with group
+// write (see DetectSharedGroup). A negative gid leaves them 0644 and 0755.
+func WithSharedGroup(gid int) Option {
+	return func(h *handler) {
+		h.sharedGroup, h.hasSharedGroup = gid, gid >= 0
+	}
+}
+
 // Mount registers the file-browser HTTP handlers on the supplied router.
 func Mount(r chi.Router, root string, opts ...Option) {
 	h := &handler{root: filepath.Clean(root), maxUploadBytes: DefaultMaxUploadBytes}
 	for _, opt := range opts {
 		opt(h)
 	}
-	h.mountScoped(r)
-	r.Route("/files", func(r chi.Router) {
-		// Transfers can legitimately outlive the ordinary operation timeout.
-		r.Get("/download", h.download)
-		r.Get("/archive", h.archive)
-		r.Post("/archive", h.archive)
-		r.Post("/upload", h.upload)
-		r.Put("/stream", h.stream)
-		r.Group(func(bounded chi.Router) {
-			bounded.Use(middleware.Timeout(30 * time.Second))
-			bounded.Post("/write", h.write)
-			bounded.Get("/list", h.list)
-			bounded.Get("/stat", h.stat)
-			bounded.Get("/read", h.read)
-			bounded.Post("/create", h.create)
-			bounded.Post("/mkdir", h.mkdir)
-			bounded.Post("/rename", h.rename)
-			bounded.Delete("/delete", h.del)
-		})
-	})
+	r.Route("/files", func(r chi.Router) { h.mountFileRoutes(r, false) })
+	r.Route("/scoped/files", func(r chi.Router) { h.mountFileRoutes(r, true) })
 }
 
 // Entry is one directory item returned by /files/list.
@@ -174,6 +155,10 @@ type Entry struct {
 	Mode    string `json:"mode"`
 	Dir     bool   `json:"dir"`
 	ModTime string `json:"modTime"`
+	// UID and GID are the numeric owner and group. SFTP clients read them
+	// before chown/chgrp and in "ls -l".
+	UID uint32 `json:"uid"`
+	GID uint32 `json:"gid"`
 }
 
 // resolve validates the client-supplied path lexically (dot components,
@@ -186,8 +171,13 @@ func (h *handler) resolve(rel string) (string, error) {
 	if rel == "" {
 		return h.root, nil
 	}
-	if hasDotComponent(rel) {
+	if hasReservedComponent(rel) {
 		return "", errDotfile
+	}
+	// ".." is refused outright rather than clamped at the root, so a request
+	// that tries to climb out gets a 400, not a file it did not name.
+	if slices.Contains(strings.Split(rel, "/"), "..") {
+		return "", errPathOutOfRoot
 	}
 	abs := filepath.Join(h.root, filepath.Clean("/"+rel))
 	if !strings.HasPrefix(abs, h.root+string(os.PathSeparator)) && abs != h.root {
@@ -206,6 +196,9 @@ func (h *handler) components(rel string) ([]string, error) {
 		}
 		if p == "." {
 			return nil, nil
+		}
+		if strings.Count(p, "/") >= maxFileDepth {
+			return nil, errArchiveLimit
 		}
 	}
 	p, err := h.resolve(rel)
@@ -241,7 +234,7 @@ func (h *handler) fail(w http.ResponseWriter, err error) {
 }
 
 func (h *handler) list(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -251,25 +244,11 @@ func (h *handler) list(w http.ResponseWriter, req *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	if h.policy != nil {
-		visible := out[:0]
-		for _, entry := range out {
-			p := strings.TrimPrefix(entry.Path, "/")
-			if h.allowed(p, "list") {
-				visible = append(visible, entry)
-				continue
-			}
-			if entry.Dir && h.policy.Reachable("files.list", p) {
-				visible = append(visible, Entry{Name: entry.Name, Path: entry.Path, Dir: true})
-			}
-		}
-		out = visible
-	}
 	httpjson.Write(w, http.StatusOK, out)
 }
 
 func (h *handler) read(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.readComponents(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -298,11 +277,11 @@ func (h *handler) read(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "file too large; use /files/download", http.StatusRequestEntityTooLarge)
 		return
 	}
-	http.ServeContent(w, req, fi.Name(), fi.ModTime(), f)
+	http.ServeContent(w, req, fi.Name(), fi.ModTime(), io.NewSectionReader(f, 0, fi.Size()))
 }
 
 func (h *handler) download(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -366,7 +345,8 @@ func (h *handler) storeRequest(w http.ResponseWriter, req *http.Request, createO
 			defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
 		}
 	}
-	comps, err := h.components(req.URL.Query().Get("path"))
+	// A write follows a link to its target; a create makes a new entry.
+	comps, err := h.followed(req.URL.Query().Get("path"), !createOnly)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -414,7 +394,7 @@ func (h *handler) upload(w http.ResponseWriter, req *http.Request) {
 		h.badRequest(w, err)
 		return
 	}
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -506,7 +486,7 @@ func (h *handler) storePart(comps []string, filename string, src io.Reader, limi
 	if name == "." || name == ".." || name == string(os.PathSeparator) {
 		return errors.New("invalid filename")
 	}
-	if strings.HasPrefix(name, ".") {
+	if reservedName(name) {
 		return errDotfile
 	}
 	return h.storeIn(comps, name, ".upload-", false, storeReplace, func(dst io.Writer) error {
@@ -524,7 +504,7 @@ func (h *handler) storePart(comps []string, filename string, src io.Reader, limi
 }
 
 func (h *handler) mkdir(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), false)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -537,7 +517,7 @@ func (h *handler) mkdir(w http.ResponseWriter, req *http.Request) {
 }
 
 func (h *handler) del(w http.ResponseWriter, req *http.Request) {
-	comps, err := h.components(req.URL.Query().Get("path"))
+	comps, err := h.followed(req.URL.Query().Get("path"), false)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -566,7 +546,7 @@ func (h *handler) del(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "type cannot be combined with recursive", http.StatusBadRequest)
 		return
 	}
-	// A recursive delete refuses trees containing dot-prefixed entries, since a
+	// A recursive delete refuses trees containing reserved entries, since a
 	// direct request for such a path is denied too. A symlink is deleted as the
 	// link it is, never dereferenced.
 	if err := h.removePath(comps, recursive, kind); err != nil {
@@ -580,9 +560,12 @@ func (h *handler) del(w http.ResponseWriter, req *http.Request) {
 // limits as 413. Internal error details are logged rather than returned.
 func httpErr(w http.ResponseWriter, err error) {
 	var tooLarge *http.MaxBytesError
+	var denied *deniedError
 	switch {
 	case errors.As(err, &tooLarge):
 		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, errArchiveLimit):
+		http.Error(w, errArchiveLimit.Error(), http.StatusRequestEntityTooLarge)
 	case errors.Is(err, errFileExists):
 		http.Error(w, errFileExists.Error(), http.StatusConflict)
 	case errors.Is(err, errNotFile) || errors.Is(err, errNotDir):
@@ -597,6 +580,9 @@ func httpErr(w http.ResponseWriter, err error) {
 		http.Error(w, errBadRename.Error(), http.StatusBadRequest)
 	case errors.Is(err, os.ErrNotExist):
 		http.Error(w, "not found", http.StatusNotFound)
+	case errors.As(err, &denied):
+		// The path is relative to the data root, as the client sent it.
+		http.Error(w, denied.Error(), http.StatusForbidden)
 	case errors.Is(err, os.ErrPermission):
 		http.Error(w, "forbidden", http.StatusForbidden)
 	default:

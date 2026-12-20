@@ -34,7 +34,7 @@ export function visibleSections(access: ServerAccess, full?: { draft: GameServer
     const typed = hasServerAction(access, "settings." + (sectionActions[key] ?? key) + ".view");
     if (!full) return typed;
     const { draft, template, raw } = full;
-    if (key === "version") return raw && !!template?.spec.versions?.length;
+    if (key === "version") return raw && (!!template?.spec.versions?.length || !!template?.spec.customVersion);
     if (key === "config") return raw ? !!template?.spec.configSchema?.length ||
       Object.keys(draft.spec.config ?? {}).length > 0 : !!template && typed;
     if (key === "env") return raw || (!!template && typed);

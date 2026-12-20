@@ -16,7 +16,7 @@ import (
 // that is renamed over the target only once the body has been copied in full.
 func (h *handler) stream(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
-	comps, err := h.components(q.Get("path"))
+	comps, err := h.followed(q.Get("path"), true)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -38,7 +38,11 @@ func (h *handler) stream(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer func() { _ = req.Body.Close() }()
-	body := http.MaxBytesReader(w, req.Body, h.maxUploadBytes-offset)
+	limit := h.maxUploadBytes - offset
+	if h.policy != nil && req.ContentLength >= 0 {
+		limit = req.ContentLength
+	}
+	body := http.MaxBytesReader(w, req.Body, limit)
 	defer func() { _ = body.Close() }()
 
 	err = h.storeStream(comps, offset, req.ContentLength, body)
@@ -126,8 +130,15 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 		if !known {
 			src = &spaceGuard{res: res, dirFD: dirFD, r: body, next: streamRecheckBytes}
 		}
-		if _, err := io.Copy(dst, src); err != nil {
+		if h.policy != nil {
+			src = archiveReader{h.ctx, src}
+		}
+		n, err := io.Copy(dst, src)
+		if err != nil {
 			return fmt.Errorf("copy body %q: %w", name, err)
+		}
+		if h.policy != nil && known && n != contentLength {
+			return errBadPath
 		}
 		return nil
 	})
@@ -286,7 +297,11 @@ func (h *handler) copyPrefix(dst io.Writer, dirFD int, parents []string, name st
 	if fi.Size() < n {
 		return errBadOffset
 	}
-	if _, err := io.CopyN(dst, f, n); err != nil {
+	var src io.Reader = f
+	if h.policy != nil {
+		src = archiveReader{h.ctx, f}
+	}
+	if _, err := io.CopyN(dst, src, n); err != nil {
 		return fmt.Errorf("copy prefix %q: %w", name, err)
 	}
 	return nil

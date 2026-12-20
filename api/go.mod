@@ -33,9 +33,14 @@ replace github.com/GameplanePanel/gameplane/bundlefetch => ../bundlefetch
 // both inside the go.work workspace and for standalone `go build ./api/...`.
 replace github.com/GameplanePanel/gameplane/i18n => ../i18n
 
+// gameversion is the shared custom game version resolver (spec 050); an
+// in-repo module (no published version) resolved locally.
+replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
+
 require (
 	github.com/GameplanePanel/gameplane/bundlefetch v0.0.0
 	github.com/GameplanePanel/gameplane/gameaction v0.0.0
+	github.com/GameplanePanel/gameplane/gameversion v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0

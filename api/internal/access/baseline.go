@@ -78,6 +78,24 @@ func historicalOperations() map[routeAction]string {
 	record(write, "SFTP", "files.rename", "rename")
 	record(write, "SFTP", "files.mkdir", "mkdir")
 	record(write, "SFTP", "files.delete", "remove")
+	// OpenSSH extensions shipped before the scoped cutover. Keep the
+	// original key for each individual effect, including read prerequisites.
+	record(read, "HTTP", "files.stat", get+"/files/statfs", get+"/files/readlink")
+	record(write, "HTTP", "files.write", post+"/files/chown", post+"/files/setattr")
+	record(read, "HTTP", "files.read", post+"/files/chown", post+"/files/setattr")
+	record(write, "HTTP", "files.create", post+"/files/link", post+"/files/symlink")
+	record(read, "HTTP", "files.list files.read files.download", post+"/files/link", post+"/files/symlink")
+	record(write, "HTTP", "files.upload files.write files.create", post+"/files/editopen",
+		put+"/files/editwrite", get+"/files/editread", get+"/files/editstat",
+		post+"/files/edittruncate", post+"/files/editsync", post+"/files/editcommit", del+"/files/editabort")
+	record(read, "HTTP", "files.read files.download", get+"/files/editread")
+	record(read, "SFTP", "files.stat", "statvfs", "readlink")
+	record(read, "SFTP", "files.read", "setstat", "chown")
+	record(write, "SFTP", "files.write", "setstat", "chown")
+	record(write, "SFTP", "files.create", "hardlink", "symlink")
+	record(read, "SFTP", "files.list files.read files.download", "hardlink", "symlink")
+	record(write, "SFTP", "files.upload files.write files.create", "edit session")
+	record(read, "SFTP", "files.read files.download", "read while editing")
 	record(read, "HTTP", "content.view", get+"/mods", get+"/modpack", get+"/mods/ids")
 	record(read, "HTTP", "content.browse", get+"/mods/updates", get+"/mods/registry/providers", get+"/mods/registry/search", get+"/mods/registry/projects/{project}/versions", get+"/mods/registry/projects/{project}/modpack")
 	record(write, "HTTP", "content.install content.update content.installUrl", post+"/mods/install")

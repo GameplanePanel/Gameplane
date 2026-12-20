@@ -54,7 +54,7 @@ func (s Snapshot) FilePolicy(ctx context.Context, srv Server, sftp bool) (sa.Fil
 		}
 		for _, assignment := range s.allows {
 			for _, grant := range assignment.grants {
-				if grant.Action != id {
+				if grant.Action != id || sa.ValidateGrant(grant) != nil {
 					continue
 				}
 				for _, sel := range grant.Selectors {
@@ -62,9 +62,7 @@ func (s Snapshot) FilePolicy(ctx context.Context, srv Server, sftp bool) (sa.Fil
 						continue
 					}
 					unqualified := sa.Selector{Path: sel.Path, Mode: sel.Mode}
-					if !slices.Contains(policy.Allow[id], unqualified) {
-						policy.Allow[id] = append(policy.Allow[id], unqualified)
-					}
+					policy.Allow[id] = append(policy.Allow[id], unqualified)
 				}
 			}
 		}
@@ -79,9 +77,7 @@ func (s Snapshot) FilePolicy(ctx context.Context, srv Server, sftp bool) (sa.Fil
 			for _, sel := range block.selectors {
 				// A stale or changed mapping retains a conservative path hold until reviewed.
 				unqualified := sa.Selector{Path: sel.Path, Mode: sel.Mode}
-				if !slices.Contains(policy.Block[id], unqualified) {
-					policy.Block[id] = append(policy.Block[id], unqualified)
-				}
+				policy.Block[id] = append(policy.Block[id], unqualified)
 			}
 		}
 		order := func(a, b sa.Selector) int {
@@ -90,16 +86,19 @@ func (s Snapshot) FilePolicy(ctx context.Context, srv Server, sftp bool) (sa.Fil
 			}
 			return strings.Compare(a.Mode, b.Mode)
 		}
-		slices.SortFunc(policy.Allow[id], order)
-		slices.SortFunc(policy.Block[id], order)
+		// Qualifications and independent assignments can collapse onto the
+		// same path. Sort once before deduplication on each file request.
+		for _, group := range []map[string][]sa.Selector{policy.Allow, policy.Block} {
+			if len(group[id]) > 1 {
+				slices.SortFunc(group[id], order)
+				group[id] = slices.Compact(group[id])
+			}
+		}
 	}
 	return policy, !sftp || policy.Reachable("files.list", ".")
 }
 
 func verifiedFileSelector(srv Server, g sa.Grant, s sa.Selector) bool {
-	if sa.ValidateGrant(g) != nil {
-		return false
-	}
 	if ref := g.TemplatePermission; ref != nil {
 		return srv.Target.Template == ref.Template && !srv.Target.Unverified[ref.ID] && srv.Target.Definitions[ref.ID] == ref.Definition
 	}

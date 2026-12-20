@@ -4,7 +4,7 @@ Facts read from `origin/master` at `71a2db19` on 2026-11-22. Each item states wh
 
 ## R1. The agent file API and its gaps
 
-- `agent/internal/files/files.go:81-99` mounts `/files/{download,archive,upload,list,read,write,create,mkdir,delete}`. Paths are resolved component by component below the data root with symlinks refused (`rooted_linux.go`); dotfiles are refused (`hasDotComponent`).
+- `agent/internal/files/files.go:81-99` mounts `/files/{download,archive,upload,list,read,write,create,mkdir,delete}`. Paths are resolved component by component below the data root with symlinks refused (`rooted_linux.go`); dotfiles are refused (`hasDotComponent`). Amended 2026-12-18: links now resolve inside the data root (chroot-style) and only reserved names are refused; dotfiles are visible.
 - `download` already serves `Range` through `http.ServeContent` (`files.go:241`), so download resume needs no agent change. The gateway forwards `Range` (`api/internal/gateway/server.go:139`).
 - Missing for SFTP: **stat** of one path (SFTP `STAT`/`LSTAT`/`FSTAT`), **rename** (SFTP `RENAME`, `posix-rename@openssh.com`; WinSCP uploads to `*.filepart` and renames), and an **offset/streaming upload** (`upload` is multipart with a 64 MiB per-file cap, `files.go:249-253`, `maxFormSize` 64 MiB at `files.go:300`).
 - `list` returns `Entry{Name,Path,Size,Mode,Dir,ModTime}` (`files.go:101-109`), enough for SFTP `READDIR` attributes.

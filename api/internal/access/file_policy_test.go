@@ -1,11 +1,36 @@
 package access
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
+
+func TestProjectedFileSelectorsRemainCanonicalAcrossAssignments(t *testing.T) {
+	f := newPolicy(t)
+	a := target("a")
+	private := sa.Selector{Mode: "subtree", Path: "private"}
+	visible := sa.Selector{Mode: "exact", Path: "notes"}
+	paths := sa.Grant{Action: "files.read", Selectors: []sa.Selector{private, visible}}
+	f.direct(a, "", sa.Grant{Action: "server.view"}, paths)
+	f.exec("INSERT INTO server_access_roles(id,name,grants) VALUES('files','Files',?)", grantsJSON(t, []sa.Grant{paths}))
+	f.binding(a, "inherited", "*", "", "files")
+	for _, id := range []string{"one", "two"} {
+		f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
+			VALUES(?,?,'local','registration-a','games','namespace-a','files.read','[{"mode":"subtree","path":"private"}]')`, id, alex)
+	}
+	ctx := auth.WithUser(t.Context(), &auth.User{ID: alex})
+	p, ok := f.snap(a).FilePolicy(ctx, Server{Target: a}, false)
+	if !ok || !slices.Equal(p.Allow["files.read"], []sa.Selector{visible, private}) ||
+		!slices.Equal(p.Block["files.read"], []sa.Selector{private}) || p.Allows("files.read", "private/file") {
+		t.Fatalf("unexpected projection %+v", p)
+	}
+	if _, err := p.Encode(); err != nil {
+		t.Fatalf("cannot send projected policy to the agent: %v", err)
+	}
+}
 
 func TestFilePolicyCredentialAndLiveTarget(t *testing.T) {
 	f := newPolicy(t)

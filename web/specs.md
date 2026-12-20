@@ -1,6 +1,6 @@
 # web — Specification
 
-**Status:** pre-v1 (v0.6.2)  
+**Status:** pre-v1 (v0.6.3)  
 **Module / package:** @gameplane/web  
 **Build:** Vite 8.4 + React 19.3 + TypeScript 7.0 (strict)
 
@@ -389,7 +389,7 @@ Slice 2b of the HeroUI rebuild covers the Mods, Modpacks, Backups and Settings t
 
 2. **Modpacks** (`web/src/routes/tabs/Modpacks.tsx`)
    - Show declared providers, compatible versions and the visible active pack. Review the selected pack and its effects before installation or removal.
-   - "All loaders" switch (spec 035 FR-014, env-mode registries only, off by default): search drops the server's loader and Minecraft version filters, the install picker lists every version a template version entry runs ("Runs on …"), and the confirmation warns when the install switches the server version (sent as `serverVersion`). Change version stays filtered.
+   - “All loaders” is off by default for environment-based installs. Turn it on to browse other game versions and loaders. The picker labels the version each pack runs on. If the template can run a pack only with a custom version, it shows the version, loader and “(custom)”. Confirm the switch before saving. The request carries either `serverVersion` or `customVersion`. Changing the version of an installed pack keeps the current filter.
 
 3. **Backups** (`web/src/routes/tabs/Backups.tsx`)
    - Independent views cover backups, schedules and restores on this server.
@@ -463,6 +463,7 @@ Every file in slice 2b imports **only** from `@heroui/react` and `@/components/u
 
 1. **Create Server Wizard** (`web/src/routes/CreateServer.tsx`)
    - Choose a template and, if offered, a version. Configure the server, network and resources before reviewing the submission.
+   - A template with `customVersion` (spec 050) adds a Custom version card. Enter a version and loader. The form checks the pattern, loader and image range before continuing. Review shows the selection as custom and the request omits `version`.
    - Each step validates its fields. Returning to an earlier step preserves the draft on the same placement.
    - After creation, use server Networking settings to configure the tunnel and its credentials.
 
@@ -743,7 +744,7 @@ vitest.config.ts            # Coverage gates (lines 92 / functions 76 / branches
 playwright.config.ts        # Mock + live test modes, serial execution (login state is shared)
 eslint.config.js            # JavaScript, React Hooks and FormatJS rules
 .oxlintrc.json              # React and TypeScript rules, including type-aware promise checks
-package.json                # @gameplane/web v0.6.2; dev: vite, npm scripts for build/test/lint
+package.json                # @gameplane/web v0.6.3; dev: vite, npm scripts for build/test/lint
 ```
 
 ## Access management (spec 039)
@@ -804,7 +805,7 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
 
 ## Routing & Pages
 
-**Router:** TanStack Router v1.170 in `src/router/tree.tsx` defines a two-level structure:
+**Router:** TanStack Router v1.171 in `src/router/tree.tsx` defines a two-level structure:
 - Root route → `<Outlet>`
 - Login route (`/login`) → public sign-in and one-time invitation acceptance through `#invite=…`
 - App layout (`/app-layout`) → contains all authenticated pages
@@ -999,7 +1000,7 @@ The full editor compares the draft with its original baseline and fetches the la
 The list below describes the full editor. The effective template, available fields and separate rights for capture, sharing, backup and lifecycle operations determine which sections and controls appear.
 
 1. **General** — Server name, description, game-icon image field with placeholder from template's image or "(template image)" when no template
-2. **Version** — Template version selector (triggers container restart)
+2. **Version** — Choose a catalog version or, where the template permits one, enter a custom version and loader. The full editor clears the other selection and validates the custom version before saving. A version change restarts the game.
 2a. **Game configuration** — `GameConfigSection` and `ConfigFields` use the effective schema and the current field controls. With a limited schema, use the typed game editor. Only a successful full schema read can identify obsolete keys for removal. Unset fields inherit a validated default or calculated value. Explicit empty values are distinct from clearing a setting. Validate required, enum, integer bounds, boolean spellings and UTF-8 byte lengths. The API repeats validation.
     - Stored passwords, RCON password aliases and sibling fields targeting the same environment variable are write-only. Keep `__gameplane_redacted__` unchanged until the user explicitly replaces or removes the value. Clearing the text input alone preserves the stored value. Optional removal supports Undo. Never render the marker as a value.
     - Content-controlled variables use Mods or Modpacks. Eligible legacy values may be cleared when `removalOnly` permits it. A protected registry credential also needs the registry removal duty. Supported append fields allow plain launch arguments without mod selection. Startup-only edits take effect at the next start. Other configuration edits can restart the server. Minecraft Java previews the resolved launcher heap sizes.
@@ -1223,37 +1224,37 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 **Runtime:**
 - `react@19.3.1` — React library
 - `react-dom@19.3.1` — DOM renderer
-- `@tanstack/react-router@1.170.46` — file-based routing (via tree.tsx)
-- `@tanstack/react-query@5.108.4` — data fetching, caching, invalidation
-- `@tanstack/react-virtual@3.14.28` — virtualized lists for large tables
-- `@heroui/react@3.2.8` — component library (Button, Card, Modal, Table, Tabs, etc.); underlies every atom in `web/src/components/ui/`
+- `@tanstack/react-router@1.171.0` — file-based routing (via tree.tsx)
+- `@tanstack/react-query@5.108.7` — data fetching, caching, invalidation
+- `@tanstack/react-virtual@3.14.34` — virtualized lists for large tables
+- `@heroui/react@3.2.9` — component library (Button, Card, Modal, Table, Tabs, etc.); underlies every atom in `web/src/components/ui/`
 - `@heroui/styles` — HeroUI's semantic token / theme layer, mapped to Gameplane brand tokens (see `specs/done_014-heroui-web-rebuild/contracts/theme-tokens.md`)
 - `clsx@2.1.1` — conditional classNames
-- `tailwind-merge@3.7.1` — Tailwind class conflict resolution
+- `tailwind-merge@3.7.3` — Tailwind class conflict resolution
 - `tailwindcss@^4.3.3` — utility-first CSS framework
-- `lucide-react@^1.81.0` — SVG icon library
+- `lucide-react@^1.91.0` — SVG icon library
 - `@monaco-editor/react@^4.7.0` — code editor (lazy-loaded, file/config edit tabs)
 - `@xterm/xterm@^6.0.0` — terminal emulator (Console tab)
 - `@xterm/addon-fit@^0.11.0` — xterm fit-to-container addon
 
 **Dev:**
 - `typescript@7.0.2` — strict type checking
-- `vite@^8.4.0` — build + dev server
-- `@vitejs/plugin-react@^6.3.0` — React JSX transform + fast refresh
+- `vite@^8.4.2` — build + dev server
+- `@vitejs/plugin-react@^6.3.1` — React JSX transform + fast refresh
 - `vitest@^5.0.0` — unit test runner (Jest-like API, Vite-integrated)
 - `@vitest/coverage-v8@^5.1.2` — V8 coverage reporter
 - `@testing-library/react@16.3.3` — component test utilities
 - `@testing-library/jest-dom@8.0.0` — DOM matchers
-- `@testing-library/user-event@14.6.13` — user interaction simulation
-- `msw@^3.0.8` — Mock Service Worker for request interception (e2e mock mode)
+- `@testing-library/user-event@14.6.15` — user interaction simulation
+- `msw@^3.0.10` — Mock Service Worker for request interception (e2e mock mode)
 - `vitest-websocket-mock@0.8.0` — WebSocket mock for unit tests
 - `@playwright/test@^1.66.0` — browser e2e testing (mock + live modes)
-- `jsdom@^31.0.1` — DOM implementation for unit tests
-- `eslint@10.15.0` and `@babel/eslint-parser` — lint JavaScript, TypeScript and TSX
+- `jsdom@^31.2.0` — DOM implementation for unit tests
+- `eslint@10.17.0` and `@babel/eslint-parser` — lint JavaScript, TypeScript and TSX
 - `eslint-plugin-react-hooks@7.1.1` — React Hooks and compiler diagnostics
 - `oxlint` and `oxlint-tsgolint` — React rules and type-aware TypeScript linting
-- `tailwindcss@^4.3.3` + `postcss@^8.5.33` + `autoprefixer@^10.7.0` — CSS processing
-- `@tanstack/router-devtools@1.167.4` — TanStack Router dev tools (optional, for debugging)
+- `tailwindcss@^4.3.3` + `postcss@^8.5.35` + `autoprefixer@^10.7.1` — CSS processing
+- `@tanstack/router-devtools@1.167.5` — TanStack Router dev tools (optional, for debugging)
 
 ## Security considerations
 

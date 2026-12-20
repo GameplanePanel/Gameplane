@@ -1380,6 +1380,288 @@ spec:
                 - pty
                 - none
                 type: string
+              customVersion:
+                description: |-
+                  CustomVersion, when set, lets a server run a game version that is not
+                  in Versions: the user types the version and picks a loader, and the
+                  operator resolves the image and env from this rule (spec 050). Shape
+                  only is checked at admission; gp-module validate and the operator
+                  check the rest (pattern syntax, bound order, open last range).
+                properties:
+                  displayName:
+                    description: |-
+                      DisplayName labels the choice in the version picker. Defaults to a
+                      localized "Custom version".
+                    maxLength: 64
+                    type: string
+                  images:
+                    description: |-
+                      Images maps release versions to images: the first entry whose Below
+                      is above the version wins; the last entry has no Below.
+                    items:
+                      description: CustomVersionImage is one image range of a custom
+                        version rule.
+                      properties:
+                        below:
+                          description: |-
+                            Below is the exclusive upper bound of the range (a release such as
+                            "1.17" or a weekly id such as "21w19"). Empty on the last entry only.
+                          maxLength: 32
+                          type: string
+                        image:
+                          description: Image is the pinned container reference for
+                            the range.
+                          maxLength: 512
+                          minLength: 1
+                          type: string
+                      required:
+                      - image
+                      type: object
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                  loaders:
+                    description: Loaders are the loaders a custom version can run
+                      with.
+                    items:
+                      description: CustomVersionLoader is one loader offered for custom
+                        versions.
+                      properties:
+                        displayName:
+                          description: DisplayName labels the loader in the picker,
+                            e.g. "Forge".
+                          maxLength: 64
+                          minLength: 1
+                          type: string
+                        env:
+                          description: Env is applied for this loader before VersionEnv,
+                            e.g. TYPE=FORGE.
+                          items:
+                            description: EnvVar represents an environment variable
+                              present in a Container.
+                            properties:
+                              name:
+                                description: |-
+                                  Name of the environment variable.
+                                  May consist of any printable ASCII characters except '='.
+                                type: string
+                              value:
+                                description: |-
+                                  Variable references $(VAR_NAME) are expanded
+                                  using the previously defined environment variables in the container and
+                                  any service environment variables. If a variable cannot be resolved,
+                                  the reference in the input string will be unchanged. Double $$ are reduced
+                                  to a single $, which allows for escaping the $(VAR_NAME) syntax: i.e.
+                                  "$$(VAR_NAME)" will produce the string literal "$(VAR_NAME)".
+                                  Escaped references will never be expanded, regardless of whether the variable
+                                  exists or not.
+                                  Defaults to "".
+                                type: string
+                              valueFrom:
+                                description: Source for the environment variable's
+                                  value. Cannot be used if value is not empty.
+                                properties:
+                                  configMapKeyRef:
+                                    description: Selects a key of a ConfigMap.
+                                    properties:
+                                      key:
+                                        description: |-
+                                          The key to select from the ConfigMap's Data field.
+                                          Keys in the BinaryData field are not currently propagated to container env vars.
+                                        type: string
+                                      name:
+                                        default: ""
+                                        description: |-
+                                          Name of the referent.
+                                          This field is effectively required, but due to backwards compatibility is
+                                          allowed to be empty. Instances of this type with an empty value here are
+                                          almost certainly wrong.
+                                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                        type: string
+                                      optional:
+                                        description: Specify whether the ConfigMap
+                                          or its key must be defined
+                                        type: boolean
+                                    required:
+                                    - key
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                  fieldRef:
+                                    description: |-
+                                      Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels['<KEY>']`, `metadata.annotations['<KEY>']`,
+                                      spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.
+                                    properties:
+                                      apiVersion:
+                                        description: Version of the schema the FieldPath
+                                          is written in terms of, defaults to "v1".
+                                        type: string
+                                      fieldPath:
+                                        description: Path of the field to select in
+                                          the specified API version.
+                                        type: string
+                                    required:
+                                    - fieldPath
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                  fileKeyRef:
+                                    description: |-
+                                      FileKeyRef selects a key of the env file.
+                                      Requires the EnvFiles feature gate to be enabled.
+                                    properties:
+                                      key:
+                                        description: |-
+                                          The key within the env file. An invalid key will prevent the pod from starting.
+                                          The keys defined within a source may consist of any printable ASCII characters except '='.
+                                          During Alpha stage of the EnvFiles feature gate, the key size is limited to 128 characters.
+                                        type: string
+                                      optional:
+                                        default: false
+                                        description: |-
+                                          Specify whether the file or its key must be defined. If the file or key
+                                          does not exist, then the env var is not published.
+                                          If optional is set to true and the specified key does not exist,
+                                          the environment variable will not be set in the Pod's containers.
+
+                                          If optional is set to false and the specified key does not exist,
+                                          an error will be returned during Pod creation.
+                                        type: boolean
+                                      path:
+                                        description: |-
+                                          The path within the volume from which to select the file.
+                                          Must be relative and may not contain the '..' path or start with '..'.
+                                        type: string
+                                      volumeName:
+                                        description: The name of the volume mount
+                                          containing the env file.
+                                        type: string
+                                    required:
+                                    - key
+                                    - path
+                                    - volumeName
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                  resourceFieldRef:
+                                    description: |-
+                                      Selects a resource of the container: only resources limits and requests
+                                      (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.
+                                    properties:
+                                      containerName:
+                                        description: 'Container name: required for
+                                          volumes, optional for env vars'
+                                        type: string
+                                      divisor:
+                                        anyOf:
+                                        - type: integer
+                                        - type: string
+                                        description: Specifies the output format of
+                                          the exposed resources, defaults to "1"
+                                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                        x-kubernetes-int-or-string: true
+                                      resource:
+                                        description: 'Required: resource to select'
+                                        type: string
+                                    required:
+                                    - resource
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                  secretKeyRef:
+                                    description: Selects a key of a secret in the
+                                      pod's namespace
+                                    properties:
+                                      key:
+                                        description: The key of the secret to select
+                                          from.  Must be a valid secret key.
+                                        type: string
+                                      name:
+                                        default: ""
+                                        description: |-
+                                          Name of the referent.
+                                          This field is effectively required, but due to backwards compatibility is
+                                          allowed to be empty. Instances of this type with an empty value here are
+                                          almost certainly wrong.
+                                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                        type: string
+                                      optional:
+                                        description: Specify whether the Secret or
+                                          its key must be defined
+                                        type: boolean
+                                    required:
+                                    - key
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                type: object
+                            required:
+                            - name
+                            type: object
+                          maxItems: 16
+                          type: array
+                        loader:
+                          description: Loader is the mod-loader key, as GameVersion.Loader.
+                          maxLength: 40
+                          pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - displayName
+                      - loader
+                      type: object
+                    maxItems: 32
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - loader
+                    x-kubernetes-list-type: map
+                  pattern:
+                    description: |-
+                      Pattern is an anchored regular expression the typed version must
+                      match. Only the syntax Go RE2 and JavaScript read the same way is
+                      allowed (checked by gp-module validate).
+                    maxLength: 512
+                    minLength: 1
+                    type: string
+                  placeholder:
+                    description: |-
+                      Placeholder is the example shown in the empty version field, e.g.
+                      "1.7.10".
+                    maxLength: 32
+                    type: string
+                  snapshotImages:
+                    description: |-
+                      SnapshotImages maps weekly snapshots (YYwNNx) to images, with bounds
+                      written as YYwNN. Empty means weekly snapshots are refused.
+                    items:
+                      description: CustomVersionImage is one image range of a custom
+                        version rule.
+                      properties:
+                        below:
+                          description: |-
+                            Below is the exclusive upper bound of the range (a release such as
+                            "1.17" or a weekly id such as "21w19"). Empty on the last entry only.
+                          maxLength: 32
+                          type: string
+                        image:
+                          description: Image is the pinned container reference for
+                            the range.
+                          maxLength: 512
+                          minLength: 1
+                          type: string
+                      required:
+                      - image
+                      type: object
+                    maxItems: 16
+                    type: array
+                  versionEnv:
+                    description: |-
+                      VersionEnv is the env var that receives the typed version, e.g.
+                      VERSION for itzg/minecraft-server.
+                    maxLength: 128
+                    pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                    type: string
+                required:
+                - images
+                - loaders
+                - pattern
+                - versionEnv
+                type: object
               description:
                 description: Description is free-form markdown describing the template.
                 type: string

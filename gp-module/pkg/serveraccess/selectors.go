@@ -1,6 +1,7 @@
 package serveraccess
 
 import (
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"regexp"
@@ -56,15 +57,41 @@ func ValidPath(p string) bool {
 		!encodedOctet.MatchString(p) && strings.IndexFunc(p, unicode.IsControl) == -1
 }
 
-// Reject ambiguous encoded separators and dot components, including repeated
-// percent encoding. Other percent sequences are ordinary filename bytes.
-var ambiguousPath = regexp.MustCompile(`(?i)%(25)*2f|(^|/)(\.|%(25)*2e){1,2}(/|$)`)
-
 // ValidFilePath checks an already decoded, data-root-relative POSIX path.
 // Selectors compare literal bytes and component boundaries, never globs.
 func ValidFilePath(p string) bool {
-	return fs.ValidPath(p) && strings.IndexFunc(p, unicode.IsControl) == -1 &&
-		(!strings.Contains(p, "%") || !ambiguousPath.MatchString(p))
+	if !fs.ValidPath(p) || strings.IndexFunc(p, unicode.IsControl) >= 0 {
+		return false
+	}
+	if strings.Contains(p, "%") {
+		for part := range strings.SplitSeq(p, "/") {
+			if strings.Contains(part, "%") && ambiguousComponent(part) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// A nested escape can encode even the hex digits of a slash or dot, for
+// example %25%32%66. Collapse escapes on a scratch stack in linear time.
+// Never change the literal path used for matching or filesystem operations.
+func ambiguousComponent(part string) bool {
+	buf := make([]byte, 0, len(part))
+	for i := 0; i < len(part); i++ {
+		buf = append(buf, part[i])
+		for len(buf) >= 3 && buf[len(buf)-3] == '%' {
+			j := len(buf) - 3
+			if _, err := hex.Decode(buf[j:j+1], buf[j+1:]); err != nil {
+				break
+			}
+			if buf[j] == '/' {
+				return true
+			}
+			buf = buf[:j+1]
+		}
+	}
+	return string(buf) == "." || string(buf) == ".."
 }
 
 // ValidateGrant validates the stored action and the shape of each selector.

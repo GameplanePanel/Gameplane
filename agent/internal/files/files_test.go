@@ -112,6 +112,12 @@ func TestList_FiltersDotfiles(t *testing.T) {
 		t.Fatalf("write dotfile: %v", err)
 	}
 
+	for _, reserved := range []string{".gameplane-mods.json", ".upload-123"} {
+		if err := os.WriteFile(filepath.Join(root, reserved), []byte("internal"), 0o600); err != nil {
+			t.Fatalf("write reserved: %v", err)
+		}
+	}
+
 	resp := get(t, srvURL, "/files/list", url.Values{"path": []string{"/"}})
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -121,16 +127,13 @@ func TestList_FiltersDotfiles(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&ents); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	// Should have exactly one entry: normal.txt.
-	if len(ents) != 1 {
-		t.Fatalf("got %d entries, want 1: %+v", len(ents), ents)
+	// The plain dotfile is listed like any file; reserved names are not.
+	names := map[string]bool{}
+	for _, e := range ents {
+		names[e.Name] = true
 	}
-	if ents[0].Name != "normal.txt" {
-		t.Fatalf("got entry %q, want 'normal.txt'", ents[0].Name)
-	}
-	// Verify the dotfile actually exists on disk (to confirm the filter works).
-	if _, err := os.Stat(filepath.Join(root, ".hidden")); err != nil {
-		t.Fatalf("dotfile does not exist: %v", err)
+	if len(ents) != 2 || !names["normal.txt"] || !names[".hidden"] {
+		t.Fatalf("got %+v, want normal.txt and .hidden only", ents)
 	}
 }
 
@@ -811,11 +814,32 @@ func TestDelete(t *testing.T) {
 		}
 	})
 
-	t.Run("recursive refuses tree containing dotfile", func(t *testing.T) {
+	t.Run("recursive deletes tree containing plain dotfile", func(t *testing.T) {
+		if err := os.MkdirAll(filepath.Join(root, "pd", "sub"), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "pd", "sub", ".state"), []byte("x"), 0o600); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodDelete, srvURL+"/files/delete?path=/pd&recursive=true", nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("delete: %v", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("status=%d", resp.StatusCode)
+		}
+		if _, err := os.Stat(filepath.Join(root, "pd")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("tree still exists: %v", err)
+		}
+	})
+
+	t.Run("recursive refuses tree containing reserved name", func(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(root, "w", "sub"), 0o755); err != nil {
 			t.Fatalf("mkdir: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(root, "w", "sub", ".state"), []byte("x"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, "w", "sub", ".gameplane-state"), []byte("x"), 0o600); err != nil {
 			t.Fatalf("write: %v", err)
 		}
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodDelete, srvURL+"/files/delete?path=/w&recursive=true", nil)
@@ -827,8 +851,8 @@ func TestDelete(t *testing.T) {
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("status=%d", resp.StatusCode)
 		}
-		if _, err := os.Stat(filepath.Join(root, "w", "sub", ".state")); err != nil {
-			t.Fatalf("dotfile removed: %v", err)
+		if _, err := os.Stat(filepath.Join(root, "w", "sub", ".gameplane-state")); err != nil {
+			t.Fatalf("reserved file removed: %v", err)
 		}
 	})
 
@@ -952,35 +976,51 @@ func TestHttpErr_GenericMappedTo500(t *testing.T) {
 	}
 }
 
-// TestResolve_DotfileAccess rejects dotfile access (paths starting with . or
-// containing /.) to prevent access to sensitive files like .gameplane-mods.json
-// or .bashrc, as specified in the security contract.
+// TestResolve_DotfileAccess rejects reserved names (.gameplane*, and the
+// temporary-file prefixes) anywhere in a path, lets plain dotfiles resolve, and
+// still refuses ".." components.
 func TestResolve_DotfileAccess(t *testing.T) {
 	root := t.TempDir()
 	resolved, _ := filepath.EvalSymlinks(root)
 	h := &handler{root: resolved}
 
-	tests := []struct {
+	reserved := []struct {
 		path string
 		desc string
 	}{
-		{".gameplane-mods.json", "dotfile at root"},
-		{".bashrc", "hidden config file"},
-		{".hidden", "hidden directory"},
-		{"foo/.hidden", "dotfile in subdirectory"},
-		{"foo/.hidden/file", "file inside dotfile directory"},
-		{"/.hidden", "dotfile with leading slash"},
-		{"./.hidden", "dotfile with leading dot-slash"},
+		{".gameplane-mods.json", "reserved name at root"},
+		{".gameplane", "bare reserved prefix"},
+		{".upload-123", "temporary upload file"},
+		{".write-abc", "temporary write file"},
+		{"foo/.gameplane-x", "reserved name in subdirectory"},
+		{"foo/.gameplane-x/file", "file inside reserved directory"},
+		{"/.gameplane-x", "reserved name with leading slash"},
+		{"./.gameplane-x", "reserved name with leading dot-slash"},
 	}
-
-	for _, tt := range tests {
+	for _, tt := range reserved {
 		t.Run(tt.desc, func(t *testing.T) {
 			_, err := h.resolve(tt.path)
 			if err == nil {
-				t.Fatalf("resolve(%q) should reject dotfile access, but succeeded", tt.path)
+				t.Fatalf("resolve(%q) should reject reserved name, but succeeded", tt.path)
 			}
 			if !strings.Contains(err.Error(), "dotfile") {
 				t.Errorf("error should mention 'dotfile', got: %v", err)
+			}
+		})
+	}
+
+	for _, p := range []string{".bashrc", ".hidden", "foo/.hidden", "foo/.hidden/file", "/.hidden", "./.hidden", ".state", ".gamepla", ".uploads"} {
+		t.Run("plain dotfile "+p, func(t *testing.T) {
+			if _, err := h.resolve(p); err != nil {
+				t.Fatalf("resolve(%q) should allow plain dotfile, got: %v", p, err)
+			}
+		})
+	}
+
+	for _, p := range []string{"..", "../x", "foo/../x", "/../x", ".hidden/../x"} {
+		t.Run("dot-dot "+p, func(t *testing.T) {
+			if _, err := h.resolve(p); !errors.Is(err, errPathOutOfRoot) {
+				t.Fatalf("resolve(%q) = %v, want errPathOutOfRoot", p, err)
 			}
 		})
 	}
@@ -1053,8 +1093,9 @@ func TestUpload_DotfileRejected(t *testing.T) {
 }
 
 // TestResolve_SymlinkToDotfileRejected confirms a plain-named symlink cannot
-// be used to reach a dotfile or a dot-directory inside the root: the dotfile
-// check is applied to the symlink-resolved path as well as the requested one.
+// be used to reach a reserved name or a reserved directory inside the root: the
+// reserved-name check is applied to the symlink-resolved path as well as the
+// requested one.
 func TestResolve_SymlinkToDotfileRejected(t *testing.T) {
 	root := t.TempDir()
 	resolved, err := filepath.EvalSymlinks(root)
@@ -1064,13 +1105,14 @@ func TestResolve_SymlinkToDotfileRejected(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(resolved, ".gameplane-mods.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if err := os.Mkdir(filepath.Join(resolved, ".state"), 0o750); err != nil {
+	if err := os.Mkdir(filepath.Join(resolved, ".gameplane-state"), 0o750); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(resolved, ".gameplane-mods.json"), filepath.Join(resolved, "manifest")); err != nil {
+	// Links are relative: they resolve inside the root to the reserved names.
+	if err := os.Symlink(".gameplane-mods.json", filepath.Join(resolved, "manifest")); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(resolved, ".state"), filepath.Join(resolved, "state")); err != nil {
+	if err := os.Symlink(".gameplane-state", filepath.Join(resolved, "state")); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
 	h := &handler{root: resolved}
@@ -1112,7 +1154,7 @@ func TestRead_SymlinkToDotfileRejected(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".gameplane-mods.json"), []byte("secret-manifest"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if err := os.Symlink(filepath.Join(root, ".gameplane-mods.json"), filepath.Join(root, "manifest")); err != nil {
+	if err := os.Symlink(".gameplane-mods.json", filepath.Join(root, "manifest")); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
 	resp := get(t, srvURL, "/files/read", url.Values{"path": []string{"/manifest"}})
@@ -1123,6 +1165,23 @@ func TestRead_SymlinkToDotfileRejected(t *testing.T) {
 	body := readBody(resp)
 	if body != "dotfile access denied\n" {
 		t.Fatalf("body=%q, want %q", body, "dotfile access denied\n")
+	}
+	// Absolute targets planted by the game: "/.gameplane-mods.json" resolves
+	// inside the root (chroot style) and the full host path of the file is
+	// read by the walk's link check; both name the reserved file.
+	for name, target := range map[string]string{
+		"abs-chroot": "/.gameplane-mods.json",
+		"abs-host":   filepath.Join(root, ".gameplane-mods.json"),
+	} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatalf("symlink %s: %v", name, err)
+		}
+		resp := get(t, srvURL, "/files/read", url.Values{"path": []string{"/" + name}})
+		got := readBody(resp)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || got != "dotfile access denied\n" {
+			t.Fatalf("read %s -> %s: status=%d body=%q, want 400 dotfile access denied", name, target, resp.StatusCode, got)
+		}
 	}
 }
 

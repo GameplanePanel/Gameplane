@@ -73,13 +73,13 @@ func (h *handler) archive(w http.ResponseWriter, req *http.Request) {
 		// before that first mutation and recheck when reading actual bytes.
 		if h.policy != nil {
 			if err := walk(nil); err != nil {
-				h.archiveError(w, err)
+				h.fail(w, err)
 				return
 			}
 		}
 		err = h.createFile(dest, write)
 		if err != nil {
-			h.archiveError(w, err)
+			h.fail(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
@@ -97,7 +97,7 @@ func (h *handler) archive(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if err = write(tmp); err != nil {
-		h.archiveError(w, err)
+		h.fail(w, err)
 		return
 	}
 	size, err := tmp.Seek(0, io.SeekCurrent)
@@ -108,14 +108,6 @@ func (h *handler) archive(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Disposition", "attachment; filename=\"selection.zip\"")
 	w.Header().Set("Content-Type", "application/zip")
 	http.ServeContent(w, req, "selection.zip", time.Time{}, io.NewSectionReader(tmp, 0, size))
-}
-
-func (h *handler) archiveError(w http.ResponseWriter, err error) {
-	if errors.Is(err, errArchiveLimit) {
-		http.Error(w, errArchiveLimit.Error(), http.StatusRequestEntityTooLarge)
-		return
-	}
-	h.fail(w, err)
 }
 
 func (h *handler) archivePaths(paths []string) ([][]string, int, error) {
@@ -170,7 +162,7 @@ func (a *selectionArchive) add(components []string, name string) error {
 	if a.names[name] {
 		return errBadPath
 	}
-	if len(a.names) >= maxArchiveEntries || len(components) > 128 {
+	if len(a.names) >= maxArchiveEntries || len(components) > maxFileDepth {
 		return errArchiveLimit
 	}
 	a.names[name] = true
@@ -234,8 +226,8 @@ func (a *selectionArchive) addFolder(components []string, name string, folder *o
 			return fmt.Errorf("list archive directory: %w", err)
 		}
 		for _, child := range names {
-			if strings.HasPrefix(child, ".") {
-				return errDotfile
+			if reservedName(child) {
+				continue
 			}
 			if strings.ContainsAny(child, "\\:") {
 				return errBadPath

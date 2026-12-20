@@ -214,12 +214,19 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				RetiredCollaborators(w, cl, ns, name)
 				return
 			}
+			fileRoute := dispatch == "fleet" && strings.HasPrefix(r.URL.Path, "/servers/"+name+"/files/")
+			load := access.ReloadForCaller
+			if caller, sftp := auth.SFTPCallerFromContext(ctx); fileRoute && sftp && caller.SessionID > 0 {
+				// SFTP validates the original session separately at handoff and
+				// on every stream tick. ReloadForCaller is for browsers and MCP.
+				load = access.Load
+			}
 			reload := func(check context.Context) (access.Binding, bool) {
 				live, err := rt.Resolve(check, cl, ns, name)
 				if err != nil || live.Target.UID != server.Target.UID || live.Target.NamespaceUID != server.Target.NamespaceUID || live.Target.RegistrationUID != server.Target.RegistrationUID {
 					return access.Binding{}, false
 				}
-				current, err := access.ReloadForCaller(check, rt.Store, snap.UserID, live.Target)
+				current, err := load(check, rt.Store, snap.UserID, live.Target)
 				if err != nil || !permitted(current, live, check) || !pin.Current(rt.Registry, cl) ||
 					install != nil && !install.permits(check, server, live, current) || check.Err() != nil {
 					return access.Binding{}, false
@@ -233,7 +240,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				_, ok := reload(check)
 				return ok
 			}}
-			if r.Method == http.MethodGet && (r.URL.Path == "/servers/"+name || r.URL.Path == "/servers/"+name+"/access/transfer-options") {
+			if fileRoute || r.Method == http.MethodGet && (r.URL.Path == "/servers/"+name || r.URL.Path == "/servers/"+name+"/access/transfer-options") {
 				binding.ReadCurrent = reload
 			}
 			ctx = access.WithBinding(ctx, binding)

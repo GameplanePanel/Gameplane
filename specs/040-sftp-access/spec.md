@@ -10,7 +10,7 @@
 
 ## Background
 
-Today the only way to reach a game server's files is the dashboard's Files tab (`web/src/routes/tabs/Files.tsx`). The API proxies each request (`api/internal/ws/dialer.go`, `/servers/{name}/files/*`) over mTLS to the in-pod agent sidecar (`agent/internal/files/`), which serves `list`, `read`, `download`, `archive`, `write`, `create`, `upload`, `mkdir` and `delete` below the data root, with dotfiles and symlink escapes refused. Reads need `servers:read`, writes need `servers:write` (or ownership of the server), and both work on remote clusters through the agent gateway.
+Today the only way to reach a game server's files is the dashboard's Files tab (`web/src/routes/tabs/Files.tsx`). The API proxies each request (`api/internal/ws/dialer.go`, `/servers/{name}/files/*`) over mTLS to the in-pod agent sidecar (`agent/internal/files/`), which serves `list`, `read`, `download`, `archive`, `write`, `create`, `upload`, `mkdir` and `delete` below the data root, with dotfiles and symlink escapes refused (at the time of writing; since 2026-12-18 dotfiles are shown except Gameplane's reserved names, and links resolve inside the data root, see FR-010). Reads need `servers:read`, writes need `servers:write` (or ownership of the server), and both work on remote clusters through the agent gateway.
 
 Server admins want to use desktop SFTP clients (FileZilla, WinSCP, `sftp`, editor plugins) to move worlds, mods and configs. The reporter on #1051 runs a separate sftpgo pod on the game PVCs as a workaround, which bypasses Gameplane permissions and the audit log. In the issue thread the reporter agreed that one SFTP address per cluster, with each user restricted to their own servers, is the ideal shape.
 
@@ -29,7 +29,7 @@ A user with read access to some game servers opens their SFTP client, connects t
 **Acceptance Scenarios**:
 
 1. **Given** a user who can read servers A and B but not C, **When** they connect and list the root, **Then** they see folders for A and B only, and nothing reveals that C exists.
-2. **Given** a connected user, **When** they open A's folder, **Then** they see the same files and folders as the dashboard Files tab, with sizes and modification times, and no dotfiles.
+2. **Given** a connected user, **When** they open A's folder, **Then** they see the same files and folders as the dashboard Files tab, with sizes and modification times, dotfiles included except Gameplane's reserved names (names starting with `.gameplane` and the temporary names of writes in progress).
 3. **Given** an interrupted download of a large file, **When** the client resumes it, **Then** the transfer continues from where it stopped and the result matches the original.
 4. **Given** a user whose read access to A is removed while connected, **When** they next list or open anything in A, **Then** the request is refused.
 
@@ -48,7 +48,7 @@ A user with write access to a server uploads a mod jar, edits a config file in p
 1. **Given** write access to A, **When** the user uploads a 2 GiB file, **Then** it lands in A complete, and a client that uploads to a temporary name and renames it at the end (WinSCP default) also succeeds.
 2. **Given** write access to A, **When** an upload is interrupted (the connection is lost before the client closes the file), **Then** no partial file is left (an existing file keeps its old content), and when the client sends the file again the finished file matches the source. Uploads are atomic (amended 2026-11-23, valgul). A client that stops sending and closes the file normally (OpenSSH `sftp` on Ctrl-C) ends a complete upload as far as the protocol shows, so what it sent is kept (clarified 2026-12-01, valgul).
 3. **Given** read-only access to B, **When** the user tries to upload, rename, delete or make a folder in B, **Then** the client gets "permission denied" and B is unchanged.
-4. **Given** any user, **When** they try to create, rename or delete a top-level server folder, or reach a path outside the server's data root (`..`, symlinks, dotfiles), **Then** the request is refused.
+4. **Given** any user, **When** they try to create, rename or delete a top-level server folder, or reach a path that resolves outside the server's data root (`..`, or a link that would leave it) or a reserved name, **Then** the request is refused.
 5. **Given** any write through SFTP, **When** an admin opens the audit log, **Then** the entry names the user, the server, the operation, the path and that it came from SFTP.
 
 ---
@@ -114,7 +114,7 @@ A user stops a server, or it falls asleep when idle, and then opens its folder o
 - A volume fills up during an upload: the client gets an error and no half-written file replaces the old one.
 - A user has hundreds of servers: listing the root still answers within the success criterion.
 - A path holds characters SFTP clients send in other encodings: names are treated as UTF-8 and invalid names are refused, not mangled.
-- Symlinks inside the data root: shown neither as followable links nor as escape routes, matching the dashboard.
+- Symlinks inside the data root: followed only inside the data root, like a chroot. An absolute or `..` target resolves inside the root and never leaves it, matching the dashboard.
 - Very many concurrent sessions or transfers from one user: capped so one user cannot starve others.
 - The remote cluster's agent gateway is down: that cluster's folders fail with a clear error, the rest keep working.
 
@@ -144,7 +144,7 @@ A user stops a server, or it falls asleep when idle, and then opens its folder o
 
 - **FR-009**: After a login as `<user>`, the root MUST list one folder per game server on that endpoint's cluster that the file-access check (FR-011a) lets the user list, and nothing else: `/<server>` for the cluster's default games namespace and `/_namespaces/<namespace>/<server>` for other namespaces (OD-3).
 - **FR-009a**: A login as `<user>+<server>` or `<user>+<namespace>/<server>` MUST open directly in that server's files, with the same credentials and permission checks as FR-009. If the user cannot read that server, or it does not exist, the login MUST fail with the same generic message as a wrong password.
-- **FR-010**: Inside a server folder, the user MUST see exactly what the dashboard Files tab shows for that server: the same data root, with dotfiles hidden and symlink escapes refused.
+- **FR-010**: Inside a server folder, the user MUST see exactly what the dashboard Files tab shows for that server: the same data root, with dotfiles visible except Gameplane's reserved names, and links resolving inside the data root only. Amended 2026-12-18: full OpenSSH sftp-server parity; dotfiles and in-root links approved by the maintainer.
 - **FR-011**: Every SFTP operation and every Files tab operation MUST be allowed or refused by the same file-access check (FR-011a), on every operation, not only at login.
 - **FR-011a**: All file permission decisions (which servers a user sees, and each list, stat, read, download, create, write, upload, rename, mkdir and delete, with the paths involved) MUST go through one shared file-access check in the API. Neither the SFTP component nor any route may test a permission key itself. Today the check maps reads to `servers:read` and changes to `servers:write` or ownership/collaboration, exactly as the Files tab does now; when spec 039 (per-server access) lands, its evaluator replaces that mapping inside the check, and SFTP follows without code changes.
 - **FR-011b**: Where the check can refuse single paths (spec 039 path grants), a folder listing MUST leave out entries the user may not list, and a rename MUST be allowed only when the user may remove the source and create or overwrite the destination.
@@ -158,10 +158,10 @@ A user stops a server, or it falls asleep when idle, and then opens its folder o
 
 **File operations**
 
-- **FR-014**: The SFTP endpoint MUST support listing a folder, stat of one path, download with resume from an offset, upload, upload resume (write at an offset or append) onto a file that is already stored, overwrite, rename/move within one server, mkdir, delete of files and of empty folders, and recursive delete as the client requests it.
-- **FR-015**: The agent sidecar's file API MUST gain the operations FR-014 needs that it lacks today: stat, rename/move, read from an offset, and write at an offset or append. The new operations MUST keep the existing guarantees: rooted at the data root, no dotfiles, no symlink following, and safe against a path changing between check and use.
+- **FR-014**: The SFTP endpoint MUST support listing a folder, stat of one path, download with resume from an offset, upload, upload resume (write at an offset or append) onto a file that is already stored, overwrite, rename/move within one server, mkdir, delete of files and of empty folders, and recursive delete as the client requests it. Since 2026-12-18 it also supports writes anywhere in a file (append, out-of-order, overwrite in place, read while open for writing, truncate on a handle) through an edit session, symlinks and hardlinks, `statvfs`, `fsync`, server-side copy and the other OpenSSH extensions listed in `docs/sftp.md`. Amended 2026-12-18: full OpenSSH sftp-server parity; dotfiles and in-root links approved by the maintainer.
+- **FR-015**: The agent sidecar's file API MUST gain the operations FR-014 needs that it lacks today: stat, rename/move, read from an offset, and write at an offset or append. The new operations MUST keep the existing guarantees: rooted at the data root, no reserved names, links resolved inside the data root only (chroot-style), and safe against a path changing between check and use. Amended 2026-12-18: full OpenSSH sftp-server parity; dotfiles and in-root links approved by the maintainer.
 - **FR-016**: An upload that fails or is cancelled MUST NOT leave a partly written file in place of an existing file of the same name. An SFTP client that closes the file normally after every write succeeded has not cancelled, as far as the protocol shows: that upload completes with what was sent. Once any write has failed, the close commits nothing and an existing file keeps its old content (US2 scenario 2; clarified 2026-12-01, valgul).
-- **FR-017**: Changing file modes, owners and timestamps (`chmod`, `chown`, `utime`) MUST either be accepted as a no-op or refused consistently; it MUST NOT change ownership inside the volume.
+- **FR-017**: Changing file modes, owners and timestamps (`chmod`, `chown`, `utime`) MUST be applied like OpenSSH's sftp-server: mode (up to 0777), times and truncate take effect, and `chown` follows the rules of the chown amendment. Setuid, setgid and sticky bits are not settable, and files owned by the game's user are refused. Amended 2026-12-18: full OpenSSH sftp-server parity; dotfiles and in-root links approved by the maintainer.
 - **FR-018**: Transfers MUST NOT be cut off by the short per-request timeouts used for small file operations; they MUST be limited only by the file upload size limit (OD-6), the volume's free space and an idle timeout.
 - **FR-018a**: One upload size limit MUST apply to SFTP and the dashboard Files tab alike, configurable in Helm with a default of 20 GiB, and an upload that would not fit in the volume's free space MUST be refused before writing (OD-6).
 - **FR-018b**: The dashboard Files tab MUST upload through the same streaming path as SFTP, show progress for each file, and let the user cancel; a cancelled or failed upload follows FR-016.
@@ -202,7 +202,7 @@ A user stops a server, or it falls asleep when idle, and then opens its folder o
 - One address per cluster (OD-3) matches what the reporter asked for in #1051; dedicated per-server ports or port pools are a possible later spec.
 - File permissions reuse the existing catalog (`servers:read` to read, `servers:write` or ownership to change), behind the file-access check (FR-011a); no new permission is added. Reconciling with spec 039's per-server roles and `files.*` actions is deferred (valgul, 2026-11-23): 039 plugs its evaluator into the check, and adds an action for rename or keeps the delete-plus-create rule of FR-011b.
 - The SFTP component is optional and off by default, like the MCP server and the audit syslog bridge.
-- The dotfile, symlink and data-root rules are the same as the dashboard Files tab (the upload size limit is shared, OD-6); SFTP gets no wider view of the volume than the dashboard.
+- The reserved-name, in-root link and data-root rules are the same as the dashboard Files tab (the upload size limit is shared, OD-6); SFTP gets no wider view of the volume than the dashboard.
 - Host key type is a modern one (Ed25519) generated once at install and kept in a Secret.
 - The Files tab needs no new screen; it gains offline access through FR-013d and streaming uploads with progress through FR-018b (both states designed first). The other new dashboard UI is the profile's SFTP section (and admin revoke on the Users page), which is designed in `design.fig` first (core rule 1).
 

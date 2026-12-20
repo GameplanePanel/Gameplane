@@ -205,6 +205,7 @@ func ValidateFiles(dirName string, files map[string][]byte, opts ValidateOptions
 			findings = append(findings, validatePlayerQuery(node)...)
 			findings = append(findings, validateSRV(node)...)
 			findings = append(findings, validateServerAccess(node)...)
+			findings = append(findings, validateCustomVersion(node)...)
 		}
 	}
 
