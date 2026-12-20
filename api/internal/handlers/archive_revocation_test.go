@@ -37,8 +37,13 @@ func (g archiveTestGateway) BackupExportDownload(ctx context.Context, target gat
 }
 
 func TestExportRevocationClosesWorkerAndRefusesReopen(t *testing.T) {
-	for _, cluster := range []string{"local", "remote"} {
-		t.Run(cluster, func(t *testing.T) {
+	for _, scenario := range []struct{ cluster, change string }{
+		{"local", "download-block"}, {"remote", "download-block"},
+		{"local", "view-block"}, {"remote", "view-block"},
+		{"local", "replacement"}, {"remote", "replacement"},
+	} {
+		cluster := scenario.cluster
+		t.Run(cluster+"/"+scenario.change, func(t *testing.T) {
 			ctx := t.Context()
 			const ns = scope.DefaultNamespace
 			uid := cluster + "-registration"
@@ -113,7 +118,9 @@ func TestExportRevocationClosesWorkerAndRefusesReopen(t *testing.T) {
 			r.Post("/restores/{name}:confirm", h.confirm)
 			MountResources(r, reg, store)
 			MountServerSettings(r, reg, nil)
-			archiveDuties(t, r, store, k, cluster, uid)
+			if scenario.change == "download-block" {
+				archiveDuties(t, r, store, k, cluster, uid)
+			}
 			panel := httptest.NewServer(r)
 			defer panel.Close()
 			start := func() *http.Response {
@@ -151,12 +158,18 @@ func TestExportRevocationClosesWorkerAndRefusesReopen(t *testing.T) {
 			if _, err := io.ReadFull(stream.Body, prefix); err != nil || string(prefix) != "part" {
 				t.Fatalf("export first bytes: %q %v", prefix, err)
 			}
-			want := http.StatusForbidden
-			if cluster == "local" {
+			want := http.StatusNotFound
+			switch scenario.change {
+			case "download-block":
+				want = http.StatusForbidden
 				exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
 					VALUES('export-block',67,?,?,?,'ns-uid','backups.download','[]')`, cluster, uid, ns)
 				previewDownload(http.StatusOK, access.Denied)
-			} else {
+			case "view-block":
+				exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+					VALUES('view-block',67,?,?,?,'ns-uid','alpha','server-uid','server.view','[]')`, cluster, uid, ns)
+				previewDownload(http.StatusNotFound, "")
+			case "replacement":
 				servers := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns)
 				if err := servers.Delete(ctx, gs.GetName(), metav1.DeleteOptions{}); err != nil {
 					t.Fatal(err)
@@ -166,7 +179,6 @@ func TestExportRevocationClosesWorkerAndRefusesReopen(t *testing.T) {
 				if _, err := servers.Create(ctx, replacement, metav1.CreateOptions{}); err != nil {
 					t.Fatal(err)
 				}
-				want = http.StatusNotFound
 				previewDownload(http.StatusNotFound, "")
 			}
 			select {
