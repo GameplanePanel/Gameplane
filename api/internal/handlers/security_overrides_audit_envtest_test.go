@@ -42,10 +42,11 @@ import (
 // that writes security rows, backed by its own audit store and a home
 // registry on client. The control-plane namespace holds the switch ConfigMap.
 type secAuditEnv struct {
-	r      *chi.Mux
-	store  *db.Store
-	client *kube.Client
-	ns     string
+	r        *chi.Mux
+	store    *db.Store
+	client   *kube.Client
+	registry *kube.Registry
+	ns       string
 }
 
 // secAuditStore opens a private in-memory audit store for one test.
@@ -84,11 +85,9 @@ func secAuditSetup(t *testing.T, client *kube.Client) *secAuditEnv {
 	r := chi.NewRouter()
 	r.Use(audit.Middleware(auditor))
 	r.Use(rbac.Middleware(reg))
-	MountResources(r, reg, nil, auditor)
-	MountLifecycle(r, reg, auditor)
 	MountSecuritySettings(r, reg, auditor)
 	MountAudit(r, auditor)
-	return &secAuditEnv{r: r, store: store, client: client, ns: ns}
+	return &secAuditEnv{r: r, store: store, client: client, registry: reg, ns: ns}
 }
 
 // putConfigMap creates the switch ConfigMap with value in the env namespace.
@@ -248,10 +247,11 @@ func secAuditDeleteServer(t *testing.T, name string) {
 
 func TestSecurityAuditEnv_CreateWritesOneChangeRow(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, admin, _, _ := workloadEnvRoutes(t, env)
 	name := uniqueResourceName("sec-aud-create")
 	secAuditDeleteServer(t, name)
 
-	rr := secOvDo(t, env.r, adminUser(), http.MethodPost, "/servers", secOvPutBody(name, secOvStored(), nil))
+	rr := secOvDo(t, server, admin, http.MethodPost, "/servers", secOvPutBody(name, secOvStored(), nil))
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("admin create = %d, want 201; body=%s", rr.Code, rr.Body.String())
 	}
@@ -274,10 +274,11 @@ func TestSecurityAuditEnv_CreateWritesOneChangeRow(t *testing.T) {
 
 func TestSecurityAuditEnv_UpdateChangeRowAndNoRowWhenUnchanged(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, admin, _, _ := workloadEnvRoutes(t, env)
 	name := uniqueResourceName("sec-aud-upd")
 	secOvFixture(t, name, secOvStored())
 
-	rr := secOvDo(t, env.r, adminUser(), http.MethodPut, "/servers/"+name,
+	rr := secOvDo(t, server, admin, http.MethodPut, "/servers/"+name,
 		secOvPutBody(name, map[string]any{"runAsUser": map[string]any{"value": int64(3000)}}, nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin update = %d, want 200; body=%s", rr.Code, rr.Body.String())
@@ -295,7 +296,7 @@ func TestSecurityAuditEnv_UpdateChangeRowAndNoRowWhenUnchanged(t *testing.T) {
 	}
 
 	// An unrelated edit that sends the same block back writes no security row.
-	rr = secOvDo(t, env.r, adminUser(), http.MethodPut, "/servers/"+name,
+	rr = secOvDo(t, server, admin, http.MethodPut, "/servers/"+name,
 		secOvPutBody(name, map[string]any{"runAsUser": map[string]any{"value": int64(3000)}},
 			map[string]any{"sec-test": "same-block"}))
 	if rr.Code != http.StatusOK {
@@ -333,10 +334,11 @@ func TestSecurityAuditEnv_CloneChangeRow(t *testing.T) {
 
 func TestSecurityAuditEnv_PermissionRefusalRow(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, _, writer, _ := workloadEnvRoutes(t, env)
 	name := uniqueResourceName("sec-aud-forbid")
 	secOvFixture(t, name, secOvStored())
 
-	rr := secOvDo(t, env.r, secOvWriter(), http.MethodPut, "/servers/"+name,
+	rr := secOvDo(t, server, writer, http.MethodPut, "/servers/"+name,
 		secOvPutBody(name, secOvChanged(), nil))
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("writer changed block = %d, want 403; body=%s", rr.Code, rr.Body.String())
@@ -349,12 +351,13 @@ func TestSecurityAuditEnv_PermissionRefusalRow(t *testing.T) {
 
 func TestSecurityAuditEnv_RootRefusalRows(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, _, _, holder := workloadEnvRoutes(t, env)
 	env.putConfigMap(t, "false")
 
 	t.Run("update", func(t *testing.T) {
 		name := uniqueResourceName("sec-aud-root-upd")
 		secOvFixture(t, name, secOvStored())
-		rr := secOvDo(t, env.r, secOvHolder(), http.MethodPut, "/servers/"+name,
+		rr := secOvDo(t, server, holder, http.MethodPut, "/servers/"+name,
 			secOvPutBody(name, map[string]any{"runAsUser": map[string]any{"value": int64(0)}}, nil))
 		if rr.Code != http.StatusForbidden {
 			t.Fatalf("root update while off = %d, want 403; body=%s", rr.Code, rr.Body.String())
@@ -368,7 +371,7 @@ func TestSecurityAuditEnv_RootRefusalRows(t *testing.T) {
 	t.Run("create", func(t *testing.T) {
 		name := uniqueResourceName("sec-aud-root-create")
 		secAuditDeleteServer(t, name)
-		rr := secOvDo(t, env.r, secOvHolder(), http.MethodPost, "/servers",
+		rr := secOvDo(t, server, holder, http.MethodPost, "/servers",
 			secOvPutBody(name, map[string]any{"fsGroup": map[string]any{"value": int64(0)}}, nil))
 		if rr.Code != http.StatusForbidden {
 			t.Fatalf("root create while off = %d, want 403; body=%s", rr.Code, rr.Body.String())
@@ -382,10 +385,11 @@ func TestSecurityAuditEnv_RootRefusalRows(t *testing.T) {
 
 func TestSecurityAuditEnv_InvalidRefusalRow(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, _, _, holder := workloadEnvRoutes(t, env)
 	name := uniqueResourceName("sec-aud-invalid")
 	secAuditDeleteServer(t, name)
 
-	rr := secOvDo(t, env.r, secOvHolder(), http.MethodPost, "/servers",
+	rr := secOvDo(t, server, holder, http.MethodPost, "/servers",
 		secOvPutBody(name, map[string]any{"fsGroup": map[string]any{"value": int64(-1)}}, nil))
 	if rr.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("invalid fsGroup = %d, want 422; body=%s", rr.Code, rr.Body.String())
@@ -400,11 +404,12 @@ func TestSecurityAuditEnv_InvalidRefusalRow(t *testing.T) {
 // the middleware row records the failed request as the fallback.
 func TestSecurityAuditEnv_ChangeRowFailureStopsSave(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, _, _, holder := workloadEnvRoutes(t, env)
 	secAuditFailOn(t, env.store, "security:%")
 	name := uniqueResourceName("sec-aud-wfail")
 	secAuditDeleteServer(t, name)
 
-	rr := secOvDo(t, env.r, secOvHolder(), http.MethodPost, "/servers", secOvPutBody(name, secOvStored(), nil))
+	rr := secOvDo(t, server, holder, http.MethodPost, "/servers", secOvPutBody(name, secOvStored(), nil))
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("create with failing audit = %d, want 500; body=%s", rr.Code, rr.Body.String())
 	}
@@ -424,8 +429,9 @@ func TestSecurityAuditEnv_SaveFailedRows(t *testing.T) {
 
 	t.Run("create", func(t *testing.T) {
 		env := secAuditSetup(t, failing)
+		server, admin, _, _ := workloadEnvRoutes(t, env)
 		name := uniqueResourceName("sec-aud-sfc")
-		rr := secOvDo(t, env.r, adminUser(), http.MethodPost, "/servers", secOvPutBody(name, secOvStored(), nil))
+		rr := secOvDo(t, server, admin, http.MethodPost, "/servers", secOvPutBody(name, secOvStored(), nil))
 		if rr.Code != http.StatusConflict {
 			t.Fatalf("create with failing save = %d, want 409; body=%s", rr.Code, rr.Body.String())
 		}
@@ -438,9 +444,10 @@ func TestSecurityAuditEnv_SaveFailedRows(t *testing.T) {
 
 	t.Run("update", func(t *testing.T) {
 		env := secAuditSetup(t, failing)
+		server, admin, _, _ := workloadEnvRoutes(t, env)
 		name := uniqueResourceName("sec-aud-sfu")
 		secOvFixture(t, name, secOvStored())
-		rr := secOvDo(t, env.r, adminUser(), http.MethodPut, "/servers/"+name,
+		rr := secOvDo(t, server, admin, http.MethodPut, "/servers/"+name,
 			secOvPutBody(name, secOvChanged(), nil))
 		if rr.Code != http.StatusConflict {
 			t.Fatalf("update with failing save = %d, want 409; body=%s", rr.Code, rr.Body.String())
@@ -457,11 +464,12 @@ func TestSecurityAuditEnv_SaveFailedRows(t *testing.T) {
 // generic middleware row as the record of the request.
 func TestSecurityAuditEnv_RefusalRowFailureFallsBackToMiddleware(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, _, writer, _ := workloadEnvRoutes(t, env)
 	secAuditFailOn(t, env.store, "security_forbidden")
 	name := uniqueResourceName("sec-aud-rfall")
 	secOvFixture(t, name, secOvStored())
 
-	rr := secOvDo(t, env.r, secOvWriter(), http.MethodPut, "/servers/"+name,
+	rr := secOvDo(t, server, writer, http.MethodPut, "/servers/"+name,
 		secOvPutBody(name, secOvChanged(), nil))
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("refusal with failing audit = %d, want 403; body=%s", rr.Code, rr.Body.String())
@@ -475,6 +483,7 @@ func TestSecurityAuditEnv_RefusalRowFailureFallsBackToMiddleware(t *testing.T) {
 // The flip row is written once per changed value, and the hash chain still verifies.
 func TestSecurityAuditEnv_FlipRowAndChainVerifies(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, admin, _, _ := workloadEnvRoutes(t, env)
 	env.putConfigMap(t, "false")
 
 	rr := secOvDo(t, env.r, adminUser(), http.MethodPut, "/security-settings?cluster="+scope.DefaultCluster,
@@ -490,7 +499,7 @@ func TestSecurityAuditEnv_FlipRowAndChainVerifies(t *testing.T) {
 
 	name := uniqueResourceName("sec-aud-chain")
 	secAuditDeleteServer(t, name)
-	if rr := secOvDo(t, env.r, adminUser(), http.MethodPost, "/servers",
+	if rr := secOvDo(t, server, admin, http.MethodPost, "/servers",
 		secOvPutBody(name, secOvStored(), nil)); rr.Code != http.StatusCreated {
 		t.Fatalf("create for chain = %d, want 201; body=%s", rr.Code, rr.Body.String())
 	}

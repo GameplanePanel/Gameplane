@@ -27,12 +27,12 @@ func TestResources_Update_GameServerKeepsLiveOwnership(t *testing.T) {
 	live := newServerObj("gameplane-games", "alpha")
 	live.SetFinalizers([]string{"gameplane.local/keep"})
 	k := fakeKubeClient(live)
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
 		"metadata": map[string]any{
-			"name": "alpha", "namespace": "gameplane-games",
+			"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1",
 			"ownerReferences": dangling(), "finalizers": []any{"evil/x"},
 		},
 		"spec": map[string]any{"templateRef": map[string]any{"name": "minecraft"}},
@@ -58,8 +58,8 @@ func TestResources_Create_ClearsClientOwnership(t *testing.T) {
 		{"/servers", "GameServer"},
 		{"/backups", "Backup"},
 	} {
-		k := fakeKubeClient()
-		r := mountResourcesRouter(k)
+		k := fakeKubeClient(redactTemplate())
+		var r http.Handler
 		body := map[string]any{
 			"apiVersion": "gameplane.local/v1alpha1",
 			"kind":       tc.kind,
@@ -71,6 +71,8 @@ func TestResources_Create_ClearsClientOwnership(t *testing.T) {
 		if tc.kind == "Backup" {
 			r = recoveryTestRouter(t, k)
 			body["spec"] = map[string]any{"serverRef": map[string]any{"name": "alpha"}, "strategy": "volume-snapshot"}
+		} else {
+			r = adminWorkloadRoutes(t, k)
 		}
 		rr := do(t, r, "POST", tc.path, body)
 		if rr.Code != http.StatusCreated {

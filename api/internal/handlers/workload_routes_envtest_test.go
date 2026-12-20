@@ -23,15 +23,14 @@ import (
 func workloadEnvRoutes(t *testing.T, env *secAuditEnv) (http.Handler, *auth.User, *auth.User, *auth.User) {
 	t.Helper()
 	store := env.store
-	reg := clusterTestRegistry(env.client)
-	reg.SetControlPlaneNamespace(env.ns)
+	reg := env.registry
 	rt := &access.Runtime{Registry: reg, Store: store}
 	tmpl := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1", "kind": "GameTemplate",
 		"metadata": map[string]any{"name": "minecraft"},
 		"spec":     map[string]any{"displayName": "Minecraft", "game": "minecraft", "version": "1", "image": "ghcr.io/test/x:1"},
 	}}
-	templates := env.client.Dynamic.Resource(gvrTemplates())
+	templates := kubeC.Dynamic.Resource(gvrTemplates())
 	created, err := templates.Create(t.Context(), tmpl, metav1.CreateOptions{})
 	if err != nil && !apierrors.IsAlreadyExists(err) {
 		t.Fatal(err)
@@ -41,15 +40,27 @@ func workloadEnvRoutes(t *testing.T, env *secAuditEnv) (http.Handler, *auth.User
 			_ = templates.Delete(context.Background(), created.GetName(), metav1.DeleteOptions{Preconditions: objectDeletePreconditions(created)})
 		})
 	}
-	seedRole(t, store, "clone-writer", "templates:read", "servers:read", "servers:write")
-	seedRole(t, store, "clone-holder", "templates:read", "servers:read", "servers:write", "servers:security")
+	seedRole(t, store, "security-writer", "templates:read", "servers:read", "servers:write")
+	seedRole(t, store, "security-holder", "templates:read", "servers:read", "servers:write", "servers:security")
 	admin := workloadTestActor(t, store, "admin-rbac", "admin")
-	writer := workloadTestActor(t, store, "sec-op", "clone-writer")
-	holder := workloadTestActor(t, store, "sec-holder", "clone-holder")
+	writer := workloadTestActor(t, store, "sec-op", "security-writer")
+	holder := workloadTestActor(t, store, "sec-holder", "security-holder")
 	auditor := audit.New(store)
 	r := chi.NewRouter()
 	r.Use(audit.Middleware(auditor), rbac.MiddlewareWithServerAccess(rt, nil))
 	MountLifecycle(r, reg, auditor)
 	MountResources(r, reg, store, auditor)
+	MountTunnelCredentials(r, reg)
 	return r, admin, writer, holder
+}
+
+// Send generic resource requests through the real access middleware, using
+// the same actor and registry throughout each envtest scenario.
+func gameServerEnv(t *testing.T, env *secAuditEnv) func(string, string, any) *http.Response {
+	t.Helper()
+	r, admin, _, _ := workloadEnvRoutes(t, env)
+	return func(method, path string, body any) *http.Response {
+		t.Helper()
+		return doWithUser(t, r, method, path, body, admin).Result()
+	}
 }

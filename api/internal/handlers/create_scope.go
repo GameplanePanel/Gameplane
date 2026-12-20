@@ -19,11 +19,8 @@ type createScope struct {
 
 func pinCreateScope(r *http.Request, reg *kube.Registry, k *kube.Client, ns string) (*createScope, bool) {
 	rt := access.RuntimeFrom(r.Context())
-	if rt == nil {
-		return nil, true
-	}
 	cl := scope.RequestedCluster(r)
-	if reg == nil || rt.Registry != reg || k == nil || k.Dynamic == nil {
+	if !accessRuntimeReady(rt) || rt.Registry != reg || !workloadClientReady(k) {
 		return nil, false
 	}
 	pin := reg.PinWorkloadClient(cl)
@@ -36,10 +33,7 @@ func pinCreateScope(r *http.Request, reg *kube.Registry, k *kube.Client, ns stri
 
 func (p *createScope) matches(ctx context.Context) bool {
 	rt := access.RuntimeFrom(ctx)
-	if p == nil {
-		return rt == nil
-	}
-	if rt == nil || !p.client.Current(rt.Registry, p.target.Cluster) {
+	if p == nil || !accessRuntimeReady(rt) || !p.client.Current(rt.Registry, p.target.Cluster) {
 		return false
 	}
 	id, err := rt.Registry.ResolveWorkloadScope(ctx, p.target.Cluster, p.target.Namespace)

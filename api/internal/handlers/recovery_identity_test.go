@@ -119,15 +119,13 @@ func TestGenericRestoreConfirmsOnlyAnUnambiguousLiveUpload(t *testing.T) {
 
 func TestSnapshotSelectionPinsArePrivateAndCannotBeRetargeted(t *testing.T) {
 	snapshot, backup := snapshotSourceObjects()
-	backup.SetAnnotations(map[string]string{access.RecoveryServerUID: "uid-copy"})
-	_ = unstructured.SetNestedField(backup.Object, "copy", "spec", "serverRef", "name")
-	k := fakeKubeClient(snapshot, backup, templateObj("minecraft", nil))
+	k := snapshotServerClient(snapshot, backup)
 	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
 	u := workloadTestActor(t, rt.Store, "clone-admin", "admin")
-	router := mountResourcesRouter(k)
+	router := authenticatedWorkloadRoutes(rt, u)
 	desired := snapshotSourceServer("copy")
 	desired.SetAnnotations(map[string]string{access.RecoveryBackupUID: "forged", snapshotUIDAnnotation: "forged"})
-	rec := doWithUser(t, router, http.MethodPost, "/servers", desired, testAdminUser())
+	rec := do(t, router, http.MethodPost, "/servers", desired)
 	if rec.Code != 201 || strings.Contains(rec.Body.String(), "access-") {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
@@ -146,7 +144,7 @@ func TestSnapshotSelectionPinsArePrivateAndCannotBeRetargeted(t *testing.T) {
 			t.Fatalf("incorrect pins: %v", ann)
 		}
 		live.SetAnnotations(map[string]string{access.RecoveryBackupUID: "another", snapshotUIDAnnotation: "another"})
-		rec := doWithUser(t, router, http.MethodPut, "/servers/copy", live, testAdminUser())
+		rec := do(t, router, http.MethodPut, "/servers/copy", live)
 		if rec.Code != 200 || strings.Contains(rec.Body.String(), "access-") {
 			t.Fatalf("ordinary edit: %d %s", rec.Code, rec.Body)
 		}
@@ -177,7 +175,7 @@ func TestSnapshotSelectionPinsArePrivateAndCannotBeRetargeted(t *testing.T) {
 	}
 	live := load()
 	unstructured.RemoveNestedField(live.Object, "spec", "storage", "dataSource")
-	if rec := doWithUser(t, router, http.MethodPut, "/servers/copy", live, testAdminUser()); rec.Code != 200 {
+	if rec := do(t, router, http.MethodPut, "/servers/copy", live); rec.Code != 200 {
 		t.Fatalf("clear: %d %s", rec.Code, rec.Body)
 	}
 	if ann := load().GetAnnotations(); ann[access.RecoveryBackupUID] != "" || ann[snapshotUIDAnnotation] != "" {

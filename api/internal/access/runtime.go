@@ -31,9 +31,24 @@ type Server struct {
 	Target           Target
 	Object           *unstructured.Unstructured
 	settingResources *unstructured.Unstructured
+	template         *unstructured.Unstructured
+	templateErr      error
 	templateSpec     map[string]any
 	templateUID      string
 	image, dataRoot  string
+}
+
+// ResolvedTemplate returns the catalog or pinned revision used for this
+// decision. Only a catalog reader may receive its redacted representation.
+// Server-scoped callers use DisplayTemplate's allowlist instead.
+func (s Server) ResolvedTemplate() (*unstructured.Unstructured, error) {
+	if s.templateErr != nil {
+		return nil, s.templateErr
+	}
+	if s.template == nil {
+		return nil, db.ErrAccessConflict
+	}
+	return s.template.DeepCopy(), nil
 }
 
 // Resolve brackets the live UID lookup with registration/namespace verification.
@@ -123,7 +138,9 @@ func (rt Runtime) resolveObject(ctx context.Context, k *kube.Client, id scope.Wo
 	if err != nil {
 		tmpl = nil
 	}
-	return rt.resolveWithTemplate(ctx, k, id, obj, tmpl)
+	s := rt.resolveWithTemplate(ctx, k, id, obj, tmpl)
+	s.template, s.templateErr = tmpl, err
+	return s
 }
 
 func (rt Runtime) resolveWithTemplate(ctx context.Context, k *kube.Client, id scope.WorkloadIdentity, obj, tmpl *unstructured.Unstructured) Server {

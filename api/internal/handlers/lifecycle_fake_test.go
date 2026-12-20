@@ -101,7 +101,7 @@ func TestLifecycle_StartUnknown(t *testing.T) {
 
 func TestLifecycle_WipeData(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountLifecycleRouter(k)
+	r := adminWorkloadRoutes(t, k)
 
 	t.Run("requires matching confirmation", func(t *testing.T) {
 		rr := doWithUser(t, r, "POST", "/servers/alpha:wipe-data", map[string]any{"confirm": "wrong"}, testAdminUser())
@@ -164,7 +164,7 @@ func TestLifecycleRejectsAmbiguousConfirmationAndCloneTargets(t *testing.T) {
 
 func TestLifecycle_Clone(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"), templateObj("minecraft", nil))
-	r := cloneTestRouter(t, k)
+	r := adminWorkloadRoutes(t, k)
 
 	t.Run("happy path", func(t *testing.T) {
 		rr := do(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"})

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -31,7 +30,8 @@ const redactNS = "gameplane-games"
 // fields, one of them required.
 func redactTemplate() *unstructured.Unstructured {
 	tmpl := templateObj("minecraft", nil)
-	tmpl.Object["spec"] = map[string]any{"configSchema": []any{
+	testObjectIdentity(tmpl)
+	tmpl.Object["spec"] = map[string]any{"image": "game:1", "configSchema": []any{
 		map[string]any{"name": "MOTD", "type": "string"},
 		map[string]any{"name": "RCON_PASSWORD", "type": "password"},
 		map[string]any{"name": "ADMIN_PASSWORD", "type": "password", "required": true},
@@ -90,7 +90,7 @@ func sameConfig(a, b map[string]any) bool {
 
 func TestRedact_GetAndListHidePasswordValues(t *testing.T) {
 	k := fakeKubeClient(redactTemplate(), serverWithConfig("alpha", plainConfig()))
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	want := map[string]any{"MOTD": "hello", "RCON_PASSWORD": configRedactedMarker, "ADMIN_PASSWORD": configRedactedMarker}
 
 	rr := do(t, r, "GET", "/servers/alpha", nil)
@@ -124,7 +124,7 @@ func TestRedact_GetAndListHidePasswordValues(t *testing.T) {
 
 func TestRedact_EmptyPasswordIsNotMasked(t *testing.T) {
 	k := fakeKubeClient(redactTemplate(), serverWithConfig("alpha", map[string]any{"MOTD": "hi", "RCON_PASSWORD": ""}))
-	rr := do(t, mountResourcesRouter(k), "GET", "/servers/alpha", nil)
+	rr := do(t, adminWorkloadRoutes(t, k), "GET", "/servers/alpha", nil)
 	got := configFromBody(t, rr.Body.Bytes())
 	if got["RCON_PASSWORD"] != "" || got["MOTD"] != "hi" {
 		t.Fatalf("config = %v, want empty password left empty", got)
@@ -134,7 +134,10 @@ func TestRedact_EmptyPasswordIsNotMasked(t *testing.T) {
 func TestRedact_UnreadableTemplateFailsClosed(t *testing.T) {
 	t.Run("template missing", func(t *testing.T) {
 		k := fakeKubeClient(serverWithConfig("alpha", plainConfig()))
-		rr := do(t, mountResourcesRouter(k), "GET", "/servers/alpha", nil)
+		rr := do(t, adminWorkloadRoutes(t, k), "GET", "/servers/alpha", nil)
+		if rr.Code != http.StatusOK || len(configFromBody(t, rr.Body.Bytes())) != len(plainConfig()) {
+			t.Fatalf("missing catalog response: %d %s", rr.Code, rr.Body)
+		}
 		assertNoSecretLeak(t, rr.Body.String())
 		for key, val := range configFromBody(t, rr.Body.Bytes()) {
 			if val != configRedactedMarker {
@@ -146,7 +149,7 @@ func TestRedact_UnreadableTemplateFailsClosed(t *testing.T) {
 		gs := serverWithConfig("alpha", plainConfig())
 		delete(gs.Object["spec"].(map[string]any), "templateRef")
 		k := fakeKubeClient(redactTemplate(), gs)
-		rr := do(t, mountResourcesRouter(k), "GET", "/servers/alpha", nil)
+		rr := do(t, adminWorkloadRoutes(t, k), "GET", "/servers/alpha", nil)
 		assertNoSecretLeak(t, rr.Body.String())
 		if got := configFromBody(t, rr.Body.Bytes()); got["MOTD"] != configRedactedMarker {
 			t.Fatalf("MOTD = %v, want marker", got["MOTD"])
@@ -158,7 +161,7 @@ func updateBody(cfg map[string]any) map[string]any {
 	return map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": redactNS},
+		"metadata":   map[string]any{"name": "alpha", "namespace": redactNS, "resourceVersion": "1"},
 		"spec":       map[string]any{"templateRef": map[string]any{"name": "minecraft"}, "config": cfg},
 	}
 }
@@ -202,9 +205,9 @@ func TestRedact_UpdateRules(t *testing.T) {
 			want: plainConfig(),
 		},
 		{
-			name: "unreadable template: a new value still replaces and empty keeps", withTemplate: false,
+			name: "unreadable template: new values are not verifiable", withTemplate: false,
 			in:   map[string]any{"MOTD": marker, "RCON_PASSWORD": "n3w", "ADMIN_PASSWORD": ""},
-			want: map[string]any{"MOTD": "hello", "RCON_PASSWORD": "n3w", "ADMIN_PASSWORD": "adm1n"},
+			want: plainConfig(),
 		},
 	}
 	for _, tc := range cases {
@@ -214,8 +217,12 @@ func TestRedact_UpdateRules(t *testing.T) {
 				objs = append(objs, redactTemplate())
 			}
 			k := fakeKubeClient(objs...)
-			rr := do(t, mountResourcesRouter(k), "PUT", "/servers/alpha", updateBody(tc.in))
-			if rr.Code != http.StatusOK {
+			rr := do(t, adminWorkloadRoutes(t, k), "PUT", "/servers/alpha", updateBody(tc.in))
+			wantCode := http.StatusOK
+			if !tc.withTemplate && tc.in["RCON_PASSWORD"] != marker {
+				wantCode = http.StatusForbidden
+			}
+			if rr.Code != wantCode {
 				t.Fatalf("put: %d %s", rr.Code, rr.Body)
 			}
 			assertNoSecretLeak(t, rr.Body.String())
@@ -228,7 +235,7 @@ func TestRedact_UpdateRules(t *testing.T) {
 
 func TestRedact_CreateDropsMarkerAndRedactsResponse(t *testing.T) {
 	k := fakeKubeClient(redactTemplate())
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
@@ -257,7 +264,7 @@ func TestRedact_CreateDropsMarkerAndRedactsResponse(t *testing.T) {
 
 func TestRedact_CloneResponseHidesPasswordsButCopiesStoredValues(t *testing.T) {
 	k := fakeKubeClient(redactTemplate(), serverWithConfig("alpha", plainConfig()))
-	r := cloneTestRouter(t, k)
+	r := adminWorkloadRoutes(t, k)
 	rr := do(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"})
 	if rr.Code != http.StatusOK {
 		t.Fatalf("clone: %d %s", rr.Code, rr.Body)
@@ -271,12 +278,11 @@ func TestRedact_CloneResponseHidesPasswordsButCopiesStoredValues(t *testing.T) {
 func TestRedact_OwnedServersHidePasswordValues(t *testing.T) {
 	gs := serverWithConfig("alpha", plainConfig())
 	gs.SetAnnotations(map[string]string{ownerIDAnnotation: "7"})
+	testObjectIdentity(gs)
 	k := fakeKubeClient(redactTemplate(), gs)
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
-	MountOwnership(r, reg, newTestStore(t))
-	rr := doWithUser(t, r, "GET", "/users/me/servers", nil, &auth.User{ID: 7, Username: "alice"})
+	actor := &auth.User{ID: 7}
+	r := fleetRouter(t, clusterTestRegistry(k), actor)
+	rr := doWithUser(t, r, "GET", "/users/me/servers", nil, actor)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("owned: %d %s", rr.Code, rr.Body)
 	}
@@ -300,7 +306,7 @@ func TestRedact_FleetServersHidePasswordValues(t *testing.T) {
 	gs.Object["spec"] = map[string]any{"templateRef": map[string]any{"name": "minecraft"}, "config": plainConfig()}
 	reg := clusterTestRegistry(fleetTestClient(gs, redactTemplate()))
 	u := inventoryUser("local", scope.DefaultNamespace, "servers:read")
-	rr := inventoryRequest(t, fleetRouter(reg), u, http.MethodGet, "/fleet/servers")
+	rr := inventoryRequest(t, fleetRouter(t, reg, u), u, http.MethodGet, "/fleet/servers")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("fleet: %d %s", rr.Code, rr.Body)
 	}
@@ -398,7 +404,7 @@ func TestRedact_EventsStreamHidesPasswordValues(t *testing.T) {
 func TestRedact_UpdateMarkerRestoresStoredValueOnAnyKey(t *testing.T) {
 	k := fakeKubeClient(redactTemplate(), serverWithConfig("alpha", plainConfig()))
 	in := map[string]any{"MOTD": configRedactedMarker, "RCON_PASSWORD": configRedactedMarker, "ADMIN_PASSWORD": configRedactedMarker}
-	rr := do(t, mountResourcesRouter(k), "PUT", "/servers/alpha", updateBody(in))
+	rr := do(t, adminWorkloadRoutes(t, k), "PUT", "/servers/alpha", updateBody(in))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("put: %d %s", rr.Code, rr.Body)
 	}
@@ -410,7 +416,7 @@ func TestRedact_UpdateMarkerRestoresStoredValueOnAnyKey(t *testing.T) {
 func TestRedact_UpdateMarkerForAbsentStoredKeyIsDropped(t *testing.T) {
 	k := fakeKubeClient(redactTemplate(), serverWithConfig("alpha", plainConfig()))
 	in := map[string]any{"MOTD": "hello", "EXTRA": configRedactedMarker, "RCON_PASSWORD": configRedactedMarker, "ADMIN_PASSWORD": configRedactedMarker}
-	rr := do(t, mountResourcesRouter(k), "PUT", "/servers/alpha", updateBody(in))
+	rr := do(t, adminWorkloadRoutes(t, k), "PUT", "/servers/alpha", updateBody(in))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("put: %d %s", rr.Code, rr.Body)
 	}
@@ -433,7 +439,7 @@ func TestRedact_UpdateMarkerPreservesNonStringStoredValue(t *testing.T) {
 		"MOTD": "hello", "RCON_PASSWORD": configRedactedMarker, "ADMIN_PASSWORD": configRedactedMarker,
 		"MAX_PLAYERS": configRedactedMarker, "OPS": configRedactedMarker,
 	}
-	rr := do(t, mountResourcesRouter(k), "PUT", "/servers/alpha", updateBody(in))
+	rr := do(t, adminWorkloadRoutes(t, k), "PUT", "/servers/alpha", updateBody(in))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("put: %d %s", rr.Code, rr.Body)
 	}

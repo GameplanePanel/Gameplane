@@ -30,7 +30,15 @@ func TestServerTemplate_OwnershipWithoutTemplatesRead(t *testing.T) {
 	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(redactNS).Create(t.Context(), gs, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	router := mountResourcesRouter(k)
+	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+	owner, former := &auth.User{ID: 7}, &auth.User{ID: 42}
+	seedFleetActor(t, rt, owner)
+	seedFleetActor(t, rt, former)
+	seedRole(t, rt.Store, "servers-only", "servers:read")
+	reader := workloadTestActor(t, rt.Store, "server-reader", "servers-only")
+	seedRole(t, rt.Store, "catalog-only", "templates:read")
+	catalog := workloadTestActor(t, rt.Store, "catalog-reader", "catalog-only")
+	router := authenticatedWorkloadRoutes(rt, nil)
 	get := func(u *auth.User) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), u), http.MethodGet, "/servers/alpha/template", nil)
 		rr := httptest.NewRecorder()
@@ -39,27 +47,30 @@ func TestServerTemplate_OwnershipWithoutTemplatesRead(t *testing.T) {
 	}
 
 	t.Run("retired collaborator", func(t *testing.T) {
-		if rr := get(&auth.User{ID: 42}); rr.Code != http.StatusForbidden {
+		if rr := get(former); rr.Code != http.StatusNotFound {
 			t.Fatalf("former collaborator template read: %d", rr.Code)
 		}
 	})
 	t.Run("owner", func(t *testing.T) {
-		rr := get(&auth.User{ID: 7})
+		rr := get(owner)
 		var got map[string]any
 		if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &got) != nil {
 			t.Fatalf("unexpected answer: %d %s", rr.Code, rr.Body)
 		}
 		md, _ := got["metadata"].(map[string]any)
-		if md["name"] != catalogWithoutPasswords().GetName() {
+		if md["name"] != catalogWithoutPasswords().GetName() || strings.Contains(rr.Body.String(), "configSchema") {
 			t.Fatalf("unexpected template: %v", got["metadata"])
 		}
 	})
 
-	t.Run("server reader without a server grant", func(t *testing.T) {
-		u := inventoryUser("local", "*", "servers:read")
-		u.ID = 100
-		if rr := get(u); rr.Code != http.StatusForbidden {
-			t.Fatalf("template read without templates:read or a server grant: %d %s", rr.Code, rr.Body)
+	t.Run("server reader receives display controls only", func(t *testing.T) {
+		if rr := get(reader); rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "configSchema") {
+			t.Fatalf("server-only template read: %d %s", rr.Code, rr.Body)
+		}
+	})
+	t.Run("catalog reader without a server grant", func(t *testing.T) {
+		if rr := get(catalog); rr.Code != http.StatusNotFound || strings.Contains(rr.Body.String(), "configSchema") {
+			t.Fatalf("template read without server visibility: %d %s", rr.Code, rr.Body)
 		}
 	})
 }

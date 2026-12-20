@@ -53,11 +53,12 @@ func secRootValue(v int64) map[string]any { return map[string]any{"value": v} }
 
 func TestSecurityRootEnv_CreateRefusedWhileOffAcceptedWhenOn(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, _, _, holder := workloadEnvRoutes(t, env)
 	env.putConfigMap(t, "false")
 
 	refused := uniqueResourceName("sec-root-create-off")
 	secAuditDeleteServer(t, refused)
-	rr := secOvDo(t, env.r, secOvHolder(), http.MethodPost, "/servers",
+	rr := secOvDo(t, server, holder, http.MethodPost, "/servers",
 		secOvPutBody(refused, secRootBlock(map[string]any{"runAsUser": secRootValue(0)}), nil))
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("root create while off = %d, want 403; body=%s", rr.Code, rr.Body.String())
@@ -73,7 +74,7 @@ func TestSecurityRootEnv_CreateRefusedWhileOffAcceptedWhenOn(t *testing.T) {
 	secRootSwitch(t, env, "true")
 	accepted := uniqueResourceName("sec-root-create-on")
 	secAuditDeleteServer(t, accepted)
-	rr = secOvDo(t, env.r, secOvHolder(), http.MethodPost, "/servers",
+	rr = secOvDo(t, server, holder, http.MethodPost, "/servers",
 		secOvPutBody(accepted, secRootBlock(map[string]any{"runAsUser": secRootValue(0)}), nil))
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("root create while on = %d, want 201; body=%s", rr.Code, rr.Body.String())
@@ -82,11 +83,12 @@ func TestSecurityRootEnv_CreateRefusedWhileOffAcceptedWhenOn(t *testing.T) {
 
 func TestSecurityRootEnv_FSGroupRootAndImageDefault(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, _, _, holder := workloadEnvRoutes(t, env)
 	env.putConfigMap(t, "false")
 
 	rootFS := uniqueResourceName("sec-root-fs0")
 	secAuditDeleteServer(t, rootFS)
-	rr := secOvDo(t, env.r, secOvHolder(), http.MethodPost, "/servers",
+	rr := secOvDo(t, server, holder, http.MethodPost, "/servers",
 		secOvPutBody(rootFS, secRootBlock(map[string]any{"fsGroup": secRootValue(0)}), nil))
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("fsGroup 0 while off = %d, want 403; body=%s", rr.Code, rr.Body.String())
@@ -97,7 +99,7 @@ func TestSecurityRootEnv_FSGroupRootAndImageDefault(t *testing.T) {
 
 	imageFS := uniqueResourceName("sec-root-fsimg")
 	secAuditDeleteServer(t, imageFS)
-	rr = secOvDo(t, env.r, secOvHolder(), http.MethodPost, "/servers",
+	rr = secOvDo(t, server, holder, http.MethodPost, "/servers",
 		secOvPutBody(imageFS, secRootBlock(map[string]any{"fsGroup": map[string]any{"useImageDefault": true}}), nil))
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("fsGroup image default while off = %d, want 201; body=%s", rr.Code, rr.Body.String())
@@ -106,11 +108,12 @@ func TestSecurityRootEnv_FSGroupRootAndImageDefault(t *testing.T) {
 
 func TestSecurityRootEnv_UpdateRefusedWhileOff(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, _, _, holder := workloadEnvRoutes(t, env)
 	env.putConfigMap(t, "false")
 	name := uniqueResourceName("sec-root-upd")
 	secOvFixture(t, name, secOvStored())
 
-	rr := secOvDo(t, env.r, secOvHolder(), http.MethodPut, "/servers/"+name,
+	rr := secOvDo(t, server, holder, http.MethodPut, "/servers/"+name,
 		secOvPutBody(name, secRootBlock(map[string]any{"runAsGroup": map[string]any{"useImageDefault": true}}), nil))
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("root group update while off = %d, want 403; body=%s", rr.Code, rr.Body.String())
@@ -120,7 +123,7 @@ func TestSecurityRootEnv_UpdateRefusedWhileOff(t *testing.T) {
 	}
 
 	secRootSwitch(t, env, "true")
-	rr = secOvDo(t, env.r, secOvHolder(), http.MethodPut, "/servers/"+name,
+	rr = secOvDo(t, server, holder, http.MethodPut, "/servers/"+name,
 		secOvPutBody(name, secRootBlock(map[string]any{"runAsGroup": map[string]any{"useImageDefault": true}}), nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("root group update while on = %d, want 200; body=%s", rr.Code, rr.Body.String())
@@ -131,12 +134,13 @@ func TestSecurityRootEnv_UpdateRefusedWhileOff(t *testing.T) {
 // and removing or replacing it is always allowed.
 func TestSecurityRootEnv_StoredRootUnrelatedSaveRemovalAndReplacement(t *testing.T) {
 	env := secAuditSetup(t, kubeC)
+	server, _, _, holder := workloadEnvRoutes(t, env)
 	env.putConfigMap(t, "false")
 
 	t.Run("unrelated save passes", func(t *testing.T) {
 		name := uniqueResourceName("sec-root-keep")
 		secOvFixture(t, name, secRootBlock(map[string]any{"runAsUser": secRootValue(0)}))
-		rr := secOvDo(t, env.r, secOvHolder(), http.MethodPut, "/servers/"+name,
+		rr := secOvDo(t, server, holder, http.MethodPut, "/servers/"+name,
 			secOvPutBody(name, secRootBlock(map[string]any{"runAsUser": secRootValue(0)}),
 				map[string]any{"sec-test": "unrelated"}))
 		if rr.Code != http.StatusOK {
@@ -147,7 +151,7 @@ func TestSecurityRootEnv_StoredRootUnrelatedSaveRemovalAndReplacement(t *testing
 	t.Run("replacement with non-root passes", func(t *testing.T) {
 		name := uniqueResourceName("sec-root-repl")
 		secOvFixture(t, name, secRootBlock(map[string]any{"runAsUser": secRootValue(0)}))
-		rr := secOvDo(t, env.r, secOvHolder(), http.MethodPut, "/servers/"+name,
+		rr := secOvDo(t, server, holder, http.MethodPut, "/servers/"+name,
 			secOvPutBody(name, secRootBlock(map[string]any{"runAsUser": secRootValue(2000)}), nil))
 		if rr.Code != http.StatusOK {
 			t.Fatalf("replacement while off = %d, want 200; body=%s", rr.Code, rr.Body.String())
@@ -157,7 +161,7 @@ func TestSecurityRootEnv_StoredRootUnrelatedSaveRemovalAndReplacement(t *testing
 	t.Run("removal passes", func(t *testing.T) {
 		name := uniqueResourceName("sec-root-rm")
 		secOvFixture(t, name, secRootBlock(map[string]any{"runAsUser": secRootValue(0)}))
-		rr := secOvDo(t, env.r, secOvHolder(), http.MethodPut, "/servers/"+name,
+		rr := secOvDo(t, server, holder, http.MethodPut, "/servers/"+name,
 			secOvPutBody(name, nil, nil))
 		if rr.Code != http.StatusOK {
 			t.Fatalf("removal while off = %d, want 200; body=%s", rr.Code, rr.Body.String())

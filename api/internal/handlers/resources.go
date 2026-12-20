@@ -90,12 +90,7 @@ func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.
 // approved controls. A cluster catalog reader can retrieve the full template.
 func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		u := auth.UserFromContext(req.Context())
-		if u == nil {
-			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-			return
-		}
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveAccessCluster(w, req, reg)
 		if !ok {
 			return
 		}
@@ -103,43 +98,30 @@ func effectiveTemplateHandler(reg *kube.Registry) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		server, ok := authorizedServer(w, req, k, ns, chi.URLParam(req, "name"))
+		ctx, name := req.Context(), chi.URLParam(req, "name")
+		prior, ok := resourceServer(req, reg, k, ns, name)
 		if !ok {
+			accountDenied(w, req)
 			return
 		}
-		b, scoped := access.ServerFrom(req.Context())
-		if scoped && (!u.Can("templates:read", false, b.Server.Target.Cluster, "") && !b.Snapshot.PrimaryAdmin) {
-			live, valid := refreshedServerBinding(req.Context(), k, b)
-			if !valid || !b.Snapshot.SameAuthority(live.Snapshot) {
-				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-				return
-			}
-			writeJSON(w, live.Server.DisplayTemplate(req.Context(), live.Snapshot))
+		cl := prior.Server.Target.Cluster
+		catalog := prior.Snapshot.HasFleetAt("templates:read", false) &&
+			(prior.Snapshot.PrimaryAdmin || auth.UserFromContext(ctx).Can("templates:read", false, cl, ""))
+		live, ok := currentResourceServer(req, reg, k, prior)
+		if !ok {
+			accountDenied(w, req)
 			return
 		}
-		if cl := scope.RequestedCluster(req); !scoped && !u.Can("templates:read", false, cl, "") {
-			if access := serverFleetAccess(u, cl, ns, server); !access.IsOwner {
-				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-				return
-			}
+		if !catalog {
+			writeJSON(w, live.Server.DisplayTemplate(ctx, live.Snapshot))
+			return
 		}
-		tmpl, err := k.EffectiveGameTemplate(req.Context(), server)
+		tmpl, err := live.Server.ResolvedTemplate()
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
-		tmpl = catalogTemplate(tmpl)
-		if scoped {
-			ctx, cl := req.Context(), b.Server.Target.Cluster
-			current, err := currentWorkloadActor(ctx, access.RuntimeFrom(ctx), k, cl, "*")
-			if err != nil || b.Revalidate == nil || !b.Revalidate(ctx, u.ID) ||
-				!current.IsPrimaryAdmin() && !current.Can("templates:read", false, cl, "") {
-				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-				return
-			}
-			tmpl = b.WithControlHints(ctx, tmpl)
-		}
-		writeJSON(w, tmpl.Object)
+		writeJSON(w, live.WithControlHints(ctx, catalogTemplate(tmpl)).Object)
 	}
 }
 
@@ -228,18 +210,15 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 				return
 			}
 			read = beginCollection(req.Context(), access.RuntimeFrom(req.Context()), k, scope.RequestedCluster(req), ns)
+			if read == nil && (gvr.Resource == "gameservers" || access.RecoveryKind(gvr.Resource) != "") {
+				http.NotFound(w, req)
+				return
+			}
 			list, err = k.Dynamic.Resource(gvr).Namespace(ns).List(req.Context(), metav1.ListOptions{})
 		}
 		if err == nil && list != nil && gvr.Resource == "gameservers" {
-			if access.RuntimeFrom(req.Context()) != nil {
-				projectServerRows(req.Context(), list, read)
-				read.finish(req.Context(), list)
-			} else {
-				for i := range list.Items {
-					gateStaleAgent(&list.Items[i])
-				}
-				newConfigRuleCache(k).redactList(req.Context(), list)
-			}
+			projectServerRows(req.Context(), list, read)
+			read.finish(req.Context(), list)
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && list != nil {
 			rt, u := access.RuntimeFrom(req.Context()), auth.UserFromContext(req.Context())
@@ -289,28 +268,20 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 				return
 			}
 			if gvr.Resource == "gameservers" {
-				if prior, bound := access.ServerFrom(req.Context()); bound {
-					live, ok := currentServerDetail(req.Context(), prior, scope.RequestedCluster(req), ns, name)
-					if !ok {
-						httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
-						return
-					}
-					writeJSON(w, projectCurrentServer(req.Context(), live))
+				prior, ok := resourceServer(req, reg, k, ns, name)
+				if !ok {
+					accountDenied(w, req)
 					return
 				}
-				if access.RuntimeFrom(req.Context()) != nil {
+				live, ok := currentResourceServer(req, reg, k, prior)
+				if !ok {
 					httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
 					return
 				}
-				obj, ok = authorizedServer(w, req, k, ns, name)
-				if !ok {
-					return
-				}
-				gateStaleAgent(obj)
-				newConfigRuleCache(k).redact(req.Context(), obj)
-			} else {
-				obj, err = k.Dynamic.Resource(gvr).Namespace(ns).Get(req.Context(), name, metav1.GetOptions{})
+				writeJSON(w, projectCurrentServer(req.Context(), live))
+				return
 			}
+			obj, err = k.Dynamic.Resource(gvr).Namespace(ns).Get(req.Context(), name, metav1.GetOptions{})
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && obj != nil {
 			var visible bool
@@ -348,7 +319,7 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			httperr.Write(w, req, err)
 			return
 		}
-		if placement != nil && !placement.matches(req.Context()) {
+		if !cluster(gvr) && !placement.matches(req.Context()) {
 			http.Error(w, "placement unavailable", http.StatusForbidden)
 			return
 		}
@@ -363,8 +334,12 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		// is ever taken from the client.
 		protectOwnership(obj, nil)
 		protectBackupRestoreAnnotations(gvr.Resource, obj, nil)
-		// Record the creating user as the server's owner (informational).
+		// The authenticated creator owns the new server at this placement.
 		if gvr.Resource == "gameservers" {
+			if obj.GetNamespace() != "" && obj.GetNamespace() != ns {
+				accountDenied(w, req)
+				return
+			}
 			if !validServerName(obj.GetName()) {
 				httperr.WriteMessage(w, req, messages.New("server.lifecycle.name_invalid", nil))
 				return
@@ -449,12 +424,14 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			httperr.Write(w, req, err)
 			return
 		}
-		if gvr.Resource == "gameservers" {
-			created = created.DeepCopy()
-			newConfigRuleCache(k).redact(req.Context(), created)
-		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
+		if gvr.Resource == "gameservers" {
+			if projected := placement.createdServer(req, obj.GetName(), created); projected != nil {
+				_ = json.NewEncoder(w).Encode(projected)
+			}
+			return
+		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" {
 			projected, visible := childProjection(req, k, kind, created)
 			if visible {
@@ -472,12 +449,29 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		if !ok {
 			return
 		}
+		name := chi.URLParam(req, "name")
+		var bound access.Binding
+		if gvr.Resource == "gameservers" {
+			ns, ok := resolveNS(w, req)
+			if !ok {
+				return
+			}
+			bound, ok = resourceServer(req, reg, k, ns, name)
+			if !ok || !bound.Snapshot.HasFleet("servers:write") {
+				accountDenied(w, req)
+				return
+			}
+		}
 		obj, err := decode(req.Body)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
-		name := chi.URLParam(req, "name")
+		if gvr.Resource == "gameservers" && (obj.GetName() != "" && obj.GetName() != name ||
+			obj.GetNamespace() != "" && obj.GetNamespace() != bound.Server.Target.Namespace) {
+			accountDenied(w, req)
+			return
+		}
 		obj.SetName(name)
 		if rejectRetiredAnnotations(w, obj) {
 			return
@@ -488,52 +482,51 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		// spec.networking.tunnel.provider switch and prune the superseded
 		// provider's credential — so it is declared outside this block.
 		var live *unstructured.Unstructured
-		var cfgRules *configRuleCache
 		var changeReason string
 		if gvr.Resource == "gameservers" {
-			ns, ok := resolveNS(w, req)
+			ns := bound.Server.Target.Namespace
+			current, ok := currentResourceServer(req, reg, k, bound)
 			if !ok {
+				accountDenied(w, req)
 				return
 			}
-			var getErr error
-			live, getErr = k.Dynamic.Resource(gvr).Namespace(ns).
-				Get(req.Context(), name, metav1.GetOptions{})
-			if getErr != nil && !apierrors.IsNotFound(getErr) {
-				httperr.Write(w, req, getErr)
+			live = current.Server.Object
+			if obj.GetUID() != "" && obj.GetUID() != live.GetUID() ||
+				live.GetResourceVersion() == "" || obj.GetResourceVersion() == "" {
+				http.Error(w, "server update is unavailable", http.StatusForbidden)
 				return
 			}
-			bound, active := access.ServerFrom(req.Context())
-			if active {
-				if live == nil || live.GetDeletionTimestamp() != nil || string(live.GetUID()) != bound.Server.Target.UID ||
-					obj.GetUID() != "" && obj.GetUID() != live.GetUID() ||
-					!recoveryIdentityMatches(req, "X-Gameplane-Server-UID", bound.Server.Target.UID) ||
-					live.GetResourceVersion() == "" || obj.GetResourceVersion() == "" {
-					http.Error(w, "server update is unavailable", http.StatusForbidden)
-					return
-				}
-				// Controller status updates can race both the caller's read and
-				// admission. Never apply the old body to a different revision.
-				if live.GetResourceVersion() != obj.GetResourceVersion() || live.GetResourceVersion() != bound.Server.Object.GetResourceVersion() {
-					httperr.WriteMessage(w, req, messages.New(httperr.IDConflictRetry, nil))
-					return
-				}
-				obj.SetUID(live.GetUID())
+			// Controller status updates can race both the caller's read and
+			// admission. Never apply the old body to a different revision.
+			if live.GetResourceVersion() != obj.GetResourceVersion() || live.GetResourceVersion() != bound.Server.Object.GetResourceVersion() {
+				httperr.WriteMessage(w, req, messages.New(httperr.IDConflictRetry, nil))
+				return
 			}
+			obj.SetUID(live.GetUID())
+			obj.SetNamespace(ns)
 			protectServerAnnotations(obj, live)
 			protectOwnership(obj, live)
 			// The dashboard sends spec back wholesale, so password config values
 			// arrive as the redaction marker: keep the stored value for those.
-			cfgRules = newConfigRuleCache(k)
+			cfgRules := newConfigRuleCache(k)
 			writeRules := restoreRedactedConfig(req.Context(), cfgRules, obj, live)
 			if !restoreRedactedEnv(obj, live) {
 				httperr.WriteMessage(w, req, messages.New("server.content.legacy_override", nil))
 				return
 			}
-			if active && !checkServerFieldDiff(req, bound, obj, live, content) {
+			cl := scope.RequestedCluster(req)
+			// Security selectors can preserve fields missing from a limited
+			// editor's view. Apply those rules before the generic field diff,
+			// including the localized refusal and its audit event.
+			if err := validateSecurityOverride(req.Context(), cl, ns, obj, live); err != nil {
+				writeSecurityRefusal(req, auditor, name, err)
+				writeServerValidationError(w, req, err)
+				return
+			}
+			if !checkServerFieldDiff(req, bound, obj, live, content) {
 				http.Error(w, "server update is unavailable", http.StatusForbidden)
 				return
 			}
-			cl := scope.RequestedCluster(req)
 			if err := validateAndProtectGameServer(req.Context(), k, cl, ns, name, obj, live); err != nil {
 				writeSecurityRefusal(req, auditor, name, err)
 				writeServerValidationError(w, req, err)
@@ -549,14 +542,12 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				return
 			}
 			changeReason = securityChangeReason(req.Context(), k, obj, live)
-			if active {
-				if !serverDestinationsCurrent(req, k, obj, live) {
-					http.Error(w, "server update is unavailable", http.StatusForbidden)
-					return
-				}
-				if !checkSettingsWrite(w, req, k, bound, obj, live) {
-					return
-				}
+			if !serverDestinationsCurrent(req, k, obj, live) {
+				http.Error(w, "server update is unavailable", http.StatusForbidden)
+				return
+			}
+			if !checkSettingsWrite(w, req, k, bound, obj, live) {
+				return
 			}
 		}
 		if gvr.Resource != "gameservers" {
@@ -606,12 +597,17 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				writeSecuritySaveFailed(req, auditor, name, err)
 			}
 			if err == nil && gvr.Resource == "gameservers" {
-				pruneTunnelProviderOnSpecChange(req.Context(), k, ns, name, live, updated)
-				updated = updated.DeepCopy()
-				cfgRules.redact(req.Context(), updated)
-				if b, ok := access.ServerFrom(req.Context()); ok {
-					updated = projectServer(req.Context(), b, updated)
+				if !sameServerResult(updated, ns, name, bound.Server.Target.UID) {
+					accountDenied(w, req)
+					return
 				}
+				current, ok := currentResourceServer(req, reg, k, bound)
+				if !ok {
+					accountDenied(w, req)
+					return
+				}
+				pruneTunnelProviderOnSpecChange(req.Context(), k, ns, name, live, updated)
+				updated = projectCurrentServer(req.Context(), current)
 			}
 		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" && err == nil && updated != nil {
@@ -690,20 +686,21 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 				}
 			}
 			if gvr == kube.GVRs["servers"] {
-				obj, ok := authorizedServer(w, req, k, ns, name)
-				if !ok {
+				prior, ok := resourceServer(req, reg, k, ns, name)
+				rt := access.RuntimeFrom(req.Context())
+				if !ok || !prior.Snapshot.OwnerAuthority(prior.Server.Gates(req.Context())) ||
+					store != nil && store != rt.Store {
+					accountDenied(w, req)
 					return
 				}
-				// Repeat the owner-only check against the same snapshot used by
-				// the delete preconditions. Middleware authenticates production
-				// requests; direct handler fixtures may omit the caller.
-				if u := auth.UserFromContext(req.Context()); u != nil &&
-					!u.Can("*", true, scope.RequestedCluster(req), ns) && !isServerOwner(obj, u.ID) {
-					httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
+				live, ok := currentResourceServer(req, reg, k, prior)
+				if !ok || live.Server.Object.GetResourceVersion() == "" ||
+					!live.Snapshot.OwnerAuthority(live.Server.Gates(req.Context())) {
+					httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
 					return
 				}
-				deleted = obj
-				options.Preconditions = objectDeletePreconditions(obj)
+				deleted = live.Server.Object
+				options.Preconditions = objectDeletePreconditions(deleted)
 			}
 			if kind := access.RecoveryKind(gvr.Resource); kind != "" {
 				child, ok := childDelete(req, k, kind, ns, name)
@@ -723,11 +720,12 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 			httperr.Write(w, req, err)
 			return
 		}
-		if store != nil && deleted != nil {
+		if deleted != nil {
+			shares := access.RuntimeFrom(req.Context()).Store
 			// Keep the cluster and UID used by the deletion, even if the
 			// registration disappears or the name is reused before cleanup.
 			clusterID := scope.RequestedCluster(req)
-			if rerr := store.RevokeServerShares(req.Context(), clusterID, ns, name, string(deleted.GetUID()), deleted.GetCreationTimestamp().Time); rerr != nil {
+			if rerr := shares.RevokeServerShares(req.Context(), clusterID, ns, name, string(deleted.GetUID()), deleted.GetCreationTimestamp().Time); rerr != nil {
 				slog.Warn("revoke share links after server delete", "server", name, "namespace", ns, "err", rerr)
 			}
 		}

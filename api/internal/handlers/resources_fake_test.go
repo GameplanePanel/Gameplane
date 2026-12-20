@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -22,8 +23,8 @@ func mountResourcesRouter(k *kube.Client) *chi.Mux {
 }
 
 func TestResources_NamespacedCRUD(t *testing.T) {
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountResourcesRouter(k)
+	k := fakeKubeClient(redactTemplate(), newServerObj("gameplane-games", "alpha"))
+	r := adminWorkloadRoutes(t, k)
 
 	t.Run("list namespaced", func(t *testing.T) {
 		rr := do(t, r, "GET", "/servers/", nil)
@@ -69,14 +70,14 @@ func TestResources_NamespacedCRUD(t *testing.T) {
 
 func TestResources_DecodeBadJSON(t *testing.T) {
 	k := fakeKubeClient()
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	for _, body := range []string{"not json", "null", `[]`, `{}{}`, "{\"metadata\":{\"name\":\"\xff\"}}"} {
 		rr := doRaw(t, r, "POST", "/servers/", body)
 		if rr.Code != http.StatusBadRequest {
 			t.Fatalf("malformed resource = %d %s, want 400", rr.Code, rr.Body)
 		}
 	}
-	if kubeClientCalls(t, k) != 0 {
+	if len(k.Dynamic.(*dynamicfake.FakeDynamicClient).Actions()) != 0 {
 		t.Fatal("malformed resource reached Kubernetes")
 	}
 }
@@ -187,14 +188,14 @@ func TestDecode_OversizeRejected(t *testing.T) {
 	// A valid JSON prefix followed only by whitespace still counts in full.
 	const payload = `{"apiVersion":"gameplane.local/v1alpha1","kind":"GameServer","metadata":{"name":"alpha"},"spec":{"templateRef":{"name":"minecraft"}}}`
 	body := payload + strings.Repeat(" ", maxBodyBytes-len(payload))
-	k := fakeKubeClient()
-	r := mountResourcesRouter(k)
+	k := fakeKubeClient(redactTemplate())
+	r := adminWorkloadRoutes(t, k)
 	for _, oversized := range []string{body + " ", `{"spec":{"junk":"` + strings.Repeat("a", maxBodyBytes) + `"}}`} {
 		if rr := doRaw(t, r, "POST", "/servers/", oversized); rr.Code != http.StatusBadRequest {
 			t.Fatalf("oversize = %d, want 400", rr.Code)
 		}
 	}
-	if kubeClientCalls(t, k) != 0 {
+	if len(k.Dynamic.(*dynamicfake.FakeDynamicClient).Actions()) != 0 {
 		t.Fatal("oversize body reached Kubernetes")
 	}
 	if rr := doRaw(t, r, "POST", "/servers/", body); rr.Code != http.StatusCreated {

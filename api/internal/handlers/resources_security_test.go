@@ -73,14 +73,14 @@ func testAdminUser() *auth.User {
 }
 
 func TestResources_Security_CaptureBypassBlocked(t *testing.T) {
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountResourcesRouter(k)
+	k := fakeKubeClient(redactTemplate(), newServerObj("gameplane-games", "alpha"))
+	r, admin, writer := serverPermissionRoutes(t, k)
 
 	// Operator without captures:manage attempts to enable capture via generic PUT
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"capture": map[string]any{
@@ -89,32 +89,33 @@ func TestResources_Security_CaptureBypassBlocked(t *testing.T) {
 		},
 	}
 
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, testOperatorUser())
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator PUT with capture: got %d %s, want 403", rr.Code, rr.Body)
 	}
 
 	// The dedicated action also checks the feature flag and audits the change.
 	// Even an administrator cannot bypass it using generic CRUD.
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, testAdminUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, admin)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("admin PUT with capture: got %d %s, want 403", rr.Code, rr.Body)
 	}
 	body["metadata"].(map[string]any)["name"] = "beta"
-	rr = doWithUser(t, r, "POST", "/servers", body, testAdminUser())
+	delete(body["metadata"].(map[string]any), "resourceVersion")
+	rr = doWithUser(t, r, "POST", "/servers", body, admin)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("admin POST with capture: got %d %s, want 403", rr.Code, rr.Body)
 	}
 }
 
 func TestResources_Security_ServiceAccountNameOverrideBlocked(t *testing.T) {
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountResourcesRouter(k)
+	k := fakeKubeClient(redactTemplate(), newServerObj("gameplane-games", "alpha"))
+	r, admin, writer := serverPermissionRoutes(t, k)
 
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef":        map[string]any{"name": "minecraft"},
 			"serviceAccountName": "privileged-controller-sa",
@@ -122,7 +123,7 @@ func TestResources_Security_ServiceAccountNameOverrideBlocked(t *testing.T) {
 	}
 
 	// Operator cannot set serviceAccountName on PUT
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, testOperatorUser())
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator PUT with serviceAccountName: got %d %s, want 403", rr.Code, rr.Body)
 	}
@@ -131,32 +132,32 @@ func TestResources_Security_ServiceAccountNameOverrideBlocked(t *testing.T) {
 	createBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "gamma", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "gamma", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef":        map[string]any{"name": "minecraft"},
 			"serviceAccountName": "privileged-controller-sa",
 		},
 	}
-	rr = doWithUser(t, r, "POST", "/servers/", createBody, testOperatorUser())
+	rr = doWithUser(t, r, "POST", "/servers/", createBody, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator POST with serviceAccountName: got %d %s, want 403", rr.Code, rr.Body)
 	}
 
 	// Admin can set serviceAccountName
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, testAdminUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, admin)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin PUT with serviceAccountName: got %d %s, want 200", rr.Code, rr.Body)
 	}
 }
 
 func TestResources_Security_ImageOverrideBlocked(t *testing.T) {
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountResourcesRouter(k)
+	k := fakeKubeClient(redactTemplate(), newServerObj("gameplane-games", "alpha"))
+	r, admin, writer := serverPermissionRoutes(t, k)
 
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"image":       "evil.registry.io/stealer:latest",
@@ -164,7 +165,7 @@ func TestResources_Security_ImageOverrideBlocked(t *testing.T) {
 	}
 
 	// Operator cannot set image override on PUT
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, testOperatorUser())
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator PUT with image: got %d %s, want 403", rr.Code, rr.Body)
 	}
@@ -173,19 +174,19 @@ func TestResources_Security_ImageOverrideBlocked(t *testing.T) {
 	createBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "delta", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "delta", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"image":       "evil.registry.io/stealer:latest",
 		},
 	}
-	rr = doWithUser(t, r, "POST", "/servers/", createBody, testOperatorUser())
+	rr = doWithUser(t, r, "POST", "/servers/", createBody, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator POST with image: got %d %s, want 403", rr.Code, rr.Body)
 	}
 
 	// Admin can set image override
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, testAdminUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, admin)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin PUT with image: got %d %s, want 200", rr.Code, rr.Body)
 	}
@@ -289,14 +290,16 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 	server := newServerObj("gameplane-games", "alpha")
 	server.SetUID("alpha-uid")
 
-	k := fakeKubeClient(server, resticSecret, alphaTunnelSecret, foreignSecret, labeledSecret, staleSecret)
-	r := mountResourcesRouter(k)
+	envSecret := alphaTunnelSecret.DeepCopy()
+	envSecret.SetName("alpha-game-env")
+	k := fakeKubeClient(redactTemplate(), server, resticSecret, alphaTunnelSecret, envSecret, foreignSecret, labeledSecret, staleSecret)
+	r, admin, writer := serverPermissionRoutes(t, k)
 
 	// 1. Operator attempts to reference restic-repo-backups (unowned secret) -> 403
 	evilBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"env": []any{
@@ -312,7 +315,7 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 			},
 		},
 	}
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", evilBody, testOperatorUser())
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", evilBody, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator PUT with unowned secret ref: got %d %s, want 403", rr.Code, rr.Body)
 	}
@@ -321,7 +324,7 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 	foreignBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"env": []any{
@@ -337,7 +340,7 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 			},
 		},
 	}
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", foreignBody, testOperatorUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", foreignBody, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator PUT with foreign same-named secret ref: got %d %s, want 403", rr.Code, rr.Body)
 	}
@@ -346,7 +349,7 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 	labeledBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"env": []any{
@@ -362,7 +365,7 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 			},
 		},
 	}
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", labeledBody, testOperatorUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", labeledBody, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator PUT with labeled secret ref: got %d %s, want 403", rr.Code, rr.Body)
 	}
@@ -371,7 +374,7 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 	staleBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"env": []any{
@@ -387,16 +390,16 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 			},
 		},
 	}
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", staleBody, testOperatorUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", staleBody, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator PUT with stale secret ref: got %d %s, want 403", rr.Code, rr.Body)
 	}
 
-	// 5. Operator sets a server-owned Secret with matching UID -> 200 OK
+	// Ownership and purpose are both required. Tunnel keys cannot become environment values.
 	safeSecretBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"env": []any{
@@ -412,7 +415,15 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 			},
 		},
 	}
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", safeSecretBody, testOperatorUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", safeSecretBody, writer)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("repurposed tunnel Secret for the environment: %d %s", rr.Code, rr.Body)
+	}
+	env := safeSecretBody["spec"].(map[string]any)["env"].([]any)
+	entry := env[0].(map[string]any)
+	entry["name"] = "GAME_AUTH"
+	entry["valueFrom"].(map[string]any)["secretKeyRef"].(map[string]any)["name"] = envSecret.GetName()
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", safeSecretBody, writer)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("operator PUT with server-owned secret ref: got %d %s, want 200", rr.Code, rr.Body)
 	}
@@ -421,7 +432,7 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 	literalBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"env": []any{
@@ -432,13 +443,13 @@ func TestResources_Security_SecretRefExfiltrationBlocked(t *testing.T) {
 			},
 		},
 	}
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", literalBody, testOperatorUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", literalBody, writer)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("operator PUT with literal env: got %d %s, want 200", rr.Code, rr.Body)
 	}
 
 	// 4. Admin is also refused when setting unowned secret reference -> 403
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", evilBody, testAdminUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", evilBody, admin)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("admin PUT with arbitrary secret ref: got %d %s, want 403", rr.Code, rr.Body)
 	}
@@ -478,14 +489,14 @@ func TestResources_Security_TunnelCredentialsSecretProtected(t *testing.T) {
 		},
 	}
 
-	k := fakeKubeClient(serverAlpha, resticSecret, ownedTunnelSecret)
-	r := mountResourcesRouter(k)
+	k := fakeKubeClient(redactTemplate(), serverAlpha, resticSecret, ownedTunnelSecret)
+	r, admin, writer := serverPermissionRoutes(t, k)
 
 	// 1. Operator attempts to set unowned Secret reference in spec.networking.tunnel -> 403 Forbidden
 	evilBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"networking": map[string]any{
@@ -497,16 +508,16 @@ func TestResources_Security_TunnelCredentialsSecretProtected(t *testing.T) {
 			},
 		},
 	}
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", evilBody, testOperatorUser())
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", evilBody, writer)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("operator PUT with unowned tunnel secret: got %d %s, want 403", rr.Code, rr.Body)
 	}
 
-	// 2. Operator sets server-owned Secret reference -> 200 OK
+	// Even a server-owned credential must be linked using the dedicated route.
 	safeBody := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"networking": map[string]any{
@@ -518,13 +529,13 @@ func TestResources_Security_TunnelCredentialsSecretProtected(t *testing.T) {
 			},
 		},
 	}
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", safeBody, testOperatorUser())
-	if rr.Code != http.StatusOK {
-		t.Fatalf("operator PUT with server-owned tunnel secret: got %d %s, want 200", rr.Code, rr.Body)
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", safeBody, writer)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("generic update linked a tunnel credential: %d %s", rr.Code, rr.Body)
 	}
 
 	// 3. Admin is also refused when setting unowned tunnel secret reference -> 403
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", evilBody, testAdminUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", evilBody, admin)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("admin PUT with unowned tunnel secret: got %d %s, want 403", rr.Code, rr.Body)
 	}

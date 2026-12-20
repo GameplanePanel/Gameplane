@@ -26,6 +26,7 @@ import (
 // the dynamic client path end-to-end against a real apiserver with
 // the Gameplane CRDs installed.
 func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("smp")
 
 	body := map[string]any{
@@ -38,13 +39,13 @@ func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
 	}
 
 	// CREATE.
-	resp := doJSON(t, http.MethodPost, "/servers", body)
+	resp := request(http.MethodPost, "/servers", body)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /servers status = %d, want 201; body=%s", resp.StatusCode, raw)
 	}
 
 	// GET.
-	resp = doJSON(t, http.MethodGet, "/servers/"+name, nil)
+	resp = request(http.MethodGet, "/servers/"+name, nil)
 	raw := readBody(t, resp)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /servers/%s status = %d", name, resp.StatusCode)
@@ -63,7 +64,7 @@ func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
 	// confirm the on-cluster object reflects it. Changing templateRef via
 	// PUT is covered separately by TestResources_GameServerUpdate_TemplateRefImmutable.
 	got["spec"].(map[string]any)["suspend"] = true
-	resp = doJSON(t, http.MethodPut, "/servers/"+name, got)
+	resp = request(http.MethodPut, "/servers/"+name, got)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusOK {
 		t.Fatalf("PUT /servers/%s status = %d; body=%s", name, resp.StatusCode, raw)
 	}
@@ -75,7 +76,7 @@ func TestResources_GameServerCRUDRoundTrip(t *testing.T) {
 	}
 
 	// DELETE.
-	resp = doJSON(t, http.MethodDelete, "/servers/"+name, nil)
+	resp = request(http.MethodDelete, "/servers/"+name, nil)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("DELETE /servers/%s status = %d; body=%s", name, resp.StatusCode, raw)
 	}
@@ -154,6 +155,7 @@ func TestScheduleDeletePreconditions(t *testing.T) {
 
 // Both REST write endpoints must return the CRD's field-specific error.
 func TestResources_ProbeHosts(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	for _, tc := range []struct {
 		kind, path string
 		spec       map[string]any
@@ -173,7 +175,7 @@ func TestResources_ProbeHosts(t *testing.T) {
 					// Pass template authoring authorization to exercise CRD validation.
 					return doWithUser(t, mountedR, method, path, payload, testAdminUser()).Result()
 				}
-				return doJSON(t, method, path, payload)
+				return request(method, path, payload)
 			}
 			assertInvalid := func(method, path string, payload map[string]any, field string) {
 				t.Helper()
@@ -216,6 +218,7 @@ func TestResources_ProbeHosts(t *testing.T) {
 // (409, before the request ever reaches the apiserver's CEL rule) with a
 // clear message, and the on-cluster object is left untouched (F-047).
 func TestResources_GameServerUpdate_TemplateRefImmutable(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("smp")
 
 	body := map[string]any{
@@ -226,7 +229,7 @@ func TestResources_GameServerUpdate_TemplateRefImmutable(t *testing.T) {
 			"templateRef": map[string]any{"name": "minecraft"},
 		},
 	}
-	resp := doJSON(t, http.MethodPost, "/servers", body)
+	resp := request(http.MethodPost, "/servers", body)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /servers status = %d, want 201; body=%s", resp.StatusCode, raw)
 	}
@@ -236,8 +239,10 @@ func TestResources_GameServerUpdate_TemplateRefImmutable(t *testing.T) {
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 
+	stored := getDynamic(t, gvrServers(), scope.DefaultNamespace, name)
+	body["metadata"].(map[string]any)["resourceVersion"] = stored.GetResourceVersion()
 	body["spec"].(map[string]any)["templateRef"] = map[string]any{"name": "valheim"}
-	resp = doJSON(t, http.MethodPut, "/servers/"+name, body)
+	resp = request(http.MethodPut, "/servers/"+name, body)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusConflict {
 		t.Fatalf("PUT /servers/%s (templateRef change) status = %d, want 409; body=%s",
 			name, resp.StatusCode, raw)
@@ -305,14 +310,15 @@ func TestResources_TemplateIsClusterScoped(t *testing.T) {
 // outside scope.AllowedNamespaces is rejected (resolveNS short-circuits
 // with a forbidden response) before the resource reaches the cluster.
 func TestResources_RejectsBadNamespace(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("bad")
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
 		"metadata":   map[string]any{"name": name},
-		"spec":       map[string]any{"templateRef": map[string]any{"name": "x"}},
+		"spec":       map[string]any{"templateRef": map[string]any{"name": "minecraft"}},
 	}
-	resp := doJSON(t, http.MethodPost, "/servers?namespace=not-on-allowlist", body)
+	resp := request(http.MethodPost, "/servers?namespace=not-on-allowlist", body)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d; body=%s", resp.StatusCode, raw)
 	}
@@ -327,8 +333,9 @@ func TestResources_RejectsBadNamespace(t *testing.T) {
 // TestResources_GetMissingResource404 — GET on a name that doesn't
 // exist returns the same 404 as a hidden resource.
 func TestResources_GetMissingResource404(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("ghost")
-	resp := doJSON(t, http.MethodGet, "/servers/"+name, nil)
+	resp := request(http.MethodGet, "/servers/"+name, nil)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET missing got %d, want 404; body=%s", resp.StatusCode, raw)
 	}
@@ -337,14 +344,15 @@ func TestResources_GetMissingResource404(t *testing.T) {
 // TestResources_ListReturnsCreated — POST creates one, then LIST
 // includes it.
 func TestResources_ListReturnsCreated(t *testing.T) {
+	request := gameServerEnv(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("listed")
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
 		"metadata":   map[string]any{"name": name},
-		"spec":       map[string]any{"templateRef": map[string]any{"name": "x"}},
+		"spec":       map[string]any{"templateRef": map[string]any{"name": "minecraft"}},
 	}
-	resp := doJSON(t, http.MethodPost, "/servers", body)
+	resp := request(http.MethodPost, "/servers", body)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST status = %d, want 201; body=%s", resp.StatusCode, raw)
 	}
@@ -354,7 +362,7 @@ func TestResources_ListReturnsCreated(t *testing.T) {
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 
-	resp = doJSON(t, http.MethodGet, "/servers", nil)
+	resp = request(http.MethodGet, "/servers", nil)
 	data := readBody(t, resp)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("LIST status = %d", resp.StatusCode)

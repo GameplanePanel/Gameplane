@@ -18,10 +18,14 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// Recovery objects contain server and repository identities. A mount without
-// access middleware must reject requests before looking up even a single name.
+// Server and recovery routes both require a live, authenticated workload
+// registry. Other CRDs have their own authorization and projection rules.
 func resolveResourceCluster(w http.ResponseWriter, r *http.Request, reg *kube.Registry, resource string) (*kube.Client, bool) {
-	if access.RecoveryKind(resource) == "" {
+	if resource == "gameservers" {
+		if r.Method != http.MethodGet && !isPanelSession(r.Context()) {
+			return nil, accountDenied(w, r)
+		}
+	} else if access.RecoveryKind(resource) == "" {
 		return resolveCluster(w, r, reg)
 	}
 	return resolveAccessCluster(w, r, reg)
@@ -72,6 +76,18 @@ func projectRecoveryRow(ctx context.Context, rt *access.Runtime, actor int64, cl
 	for _, p := range [][]string{{"status", "phase"}, {"spec", "strategy"}} {
 		copyProjection(out, obj, p)
 	}
+	if kind == "backups" || kind == "schedules" {
+		// Preserve the declared effects without passing through arbitrary
+		// values from malformed or older objects.
+		switch strAt(obj, "spec", "powerPolicy") {
+		case "preserve", "stop-copy-restart":
+			copyProjection(out, obj, []string{"spec", "powerPolicy"})
+		}
+		switch strAt(obj, "spec", "volumePolicy") {
+		case "primary-only", "all-data":
+			copyProjection(out, obj, []string{"spec", "volumePolicy"})
+		}
+	}
 	if b.Server.Target.Name == strAt(obj, "spec", "serverRef", "name") {
 		copyProjection(out, obj, []string{"spec", "serverRef", "name"})
 	}
@@ -105,7 +121,7 @@ func projectRecoveryRow(ctx context.Context, rt *access.Runtime, actor int64, cl
 		for _, key := range []string{"nextScheduleTime", "lastSuccessfulTime"} {
 			copyProjection(out, obj, []string{"status", key})
 		}
-		for _, key := range []string{"schedule", "suspend", "startingDeadlineSeconds", "powerPolicy", "volumePolicy", "quiesce", "retention", "concurrencyPolicy"} {
+		for _, key := range []string{"schedule", "suspend", "startingDeadlineSeconds", "quiesce", "retention", "concurrencyPolicy"} {
 			copyProjection(out, obj, []string{"spec", key})
 		}
 	case "restores":
@@ -414,8 +430,9 @@ func grantArchive(r *http.Request, k *kube.Client, kind, name, uid, action strin
 	if err != nil || u == nil || u.ID <= 0 || !workloadClientReady(k) || !accessRuntimeReady(rt) || uid == "" || !isPanelSession(r.Context()) {
 		return false
 	}
-	if !(kind == "servers" && (action == "restores.upload" || action == "restores.applyExisting") ||
-		kind == "backups" && action == "backups.download") {
+	serverAction := kind == "servers" && (action == "restores.upload" || action == "restores.applyExisting")
+	backupAction := kind == "backups" && action == "backups.download"
+	if !serverAction && !backupAction {
 		return false
 	}
 	ctx := r.Context()

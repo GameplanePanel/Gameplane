@@ -80,10 +80,19 @@ func authenticatedWorkloadRoutes(rt *access.Runtime, actor *auth.User) *chi.Mux 
 	return r
 }
 
-func cloneTestRouter(t *testing.T, k *kube.Client) *chi.Mux {
+func serverPermissionRoutes(t *testing.T, k *kube.Client) (*chi.Mux, *auth.User, *auth.User) {
 	t.Helper()
 	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
-	return authenticatedWorkloadRoutes(rt, workloadTestActor(t, rt.Store, "clone-admin", "admin"))
+	seedRole(t, rt.Store, "server-writer", "templates:read", "servers:read", "servers:write")
+	admin := workloadTestActor(t, rt.Store, "alice", "admin")
+	writer := workloadTestActor(t, rt.Store, "bob", "server-writer")
+	return authenticatedWorkloadRoutes(rt, nil), admin, writer
+}
+
+func adminWorkloadRoutes(t *testing.T, k *kube.Client) *chi.Mux {
+	t.Helper()
+	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+	return authenticatedWorkloadRoutes(rt, workloadTestActor(t, rt.Store, "workload-admin", "admin"))
 }
 
 func recoveryTestRouter(t *testing.T, k *kube.Client) *chi.Mux {
@@ -92,5 +101,5 @@ func recoveryTestRouter(t *testing.T, k *kube.Client) *chi.Mux {
 	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(scope.DefaultNamespace).Create(t.Context(), server, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	return cloneTestRouter(t, k)
+	return adminWorkloadRoutes(t, k)
 }

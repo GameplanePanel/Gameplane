@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -46,14 +45,42 @@ func snapshotSourceObjects() (*unstructured.Unstructured, *unstructured.Unstruct
 	return snapshot, backup
 }
 
+func snapshotServerClient(snapshot, backup *unstructured.Unstructured, servers ...runtime.Object) *kube.Client {
+	source := fleetObject("GameServer", scope.DefaultNamespace, "source", "source-uid")
+	annotations := backup.GetAnnotations()
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	annotations[kube.RecoveryServerUID] = string(source.GetUID())
+	backup.SetAnnotations(annotations)
+	_ = unstructured.SetNestedField(backup.Object, source.GetName(), "spec", "serverRef", "name")
+	return fakeKubeClient(append([]runtime.Object{snapshot, backup, source, redactTemplate()}, servers...)...)
+}
+
 func snapshotSourceUser(cluster, namespace string, permissions ...string) *auth.User {
 	grants := make(map[string]struct{}, len(permissions))
 	for _, permission := range permissions {
 		grants[permission] = struct{}{}
 	}
-	return &auth.User{ID: 2, Username: "restorer", Role: "custom", Perms: map[string]map[string]map[string]struct{}{
-		cluster: {namespace: grants},
-	}}
+	u := &auth.User{ID: 2, Username: "restorer", Role: assignedServersOnly,
+		Perms: map[string]map[string]map[string]struct{}{cluster: {namespace: grants}}}
+	// Isolate the scoped writes under test from the required read duties.
+	for _, cl := range []string{cluster, scope.DefaultCluster} {
+		if u.Perms[cl] == nil {
+			u.Perms[cl] = map[string]map[string]struct{}{}
+		}
+		u.Perms[cl]["*"] = map[string]struct{}{"servers:read": {}, "templates:read": {}, "backups:read": {}}
+	}
+	return u
+}
+
+func snapshotRoutes(t *testing.T, k *kube.Client, cluster string, user *auth.User) (http.Handler, *kube.Registry) {
+	t.Helper()
+	rt := fakeWorkloadRuntime(t, k, cluster)
+	if user != nil {
+		seedFleetActor(t, rt, user)
+	}
+	return authenticatedWorkloadRoutes(rt, user), rt.Registry
 }
 
 func TestResources_SnapshotSourceRequiresBothScopedPermissions(t *testing.T) {
@@ -72,16 +99,22 @@ func TestResources_SnapshotSourceRequiresBothScopedPermissions(t *testing.T) {
 		} {
 			t.Run(method+"/"+tc.name, func(t *testing.T) {
 				snapshot, backup := snapshotSourceObjects()
-				k := fakeKubeClient(snapshot, backup)
+				k := snapshotServerClient(snapshot, backup)
+				desired := snapshotSourceServer("alpha")
 				path, want := "/servers/", http.StatusCreated
 				if method == http.MethodPut {
-					k = fakeKubeClient(snapshot, backup, newServerObj("gameplane-games", "alpha"))
+					k = snapshotServerClient(snapshot, backup, newServerObj("gameplane-games", "alpha"))
+					desired.SetResourceVersion("1")
 					path, want = "/servers/alpha", http.StatusOK
 				}
 				if !tc.allowed {
 					want = http.StatusForbidden
 				}
-				rr := doWithUser(t, mountResourcesRouter(k), method, path, snapshotSourceServer("alpha"), tc.user)
+				if tc.user == nil {
+					want = http.StatusUnauthorized
+				}
+				router, _ := snapshotRoutes(t, k, scope.DefaultCluster, tc.user)
+				rr := do(t, router, method, path, desired)
 				if rr.Code != want {
 					t.Fatalf("got %d %s, want %d", rr.Code, rr.Body, want)
 				}
@@ -129,7 +162,7 @@ func TestResources_SnapshotSourceRejectsUntrustedProvenance(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			snapshot, backup := snapshotSourceObjects()
 			tc.change(snapshot, backup)
-			rr := doWithUser(t, mountResourcesRouter(fakeKubeClient(snapshot, backup)), http.MethodPost, "/servers/", snapshotSourceServer("alpha"), testAdminUser())
+			rr := do(t, adminWorkloadRoutes(t, snapshotServerClient(snapshot, backup)), http.MethodPost, "/servers/", snapshotSourceServer("alpha"))
 			if rr.Code != http.StatusForbidden {
 				t.Fatalf("got %d %s, want 403", rr.Code, rr.Body)
 			}
@@ -139,16 +172,18 @@ func TestResources_SnapshotSourceRejectsUntrustedProvenance(t *testing.T) {
 
 func TestResources_SnapshotSourceUnchangedDoesNotRequireRestore(t *testing.T) {
 	live := snapshotSourceServer("alpha")
+	testObjectIdentity(live)
 	desired := live.DeepCopy()
 	desired.Object["spec"].(map[string]any)["suspend"] = true
 	// The source may have expired after provisioning; ordinary server updates
 	// must not require it to remain available.
-	rr := doWithUser(t, mountResourcesRouter(fakeKubeClient(live)), http.MethodPut, "/servers/alpha", desired, testOperatorUser())
+	router, _, writer := serverPermissionRoutes(t, fakeKubeClient(live, redactTemplate()))
+	rr := doWithUser(t, router, http.MethodPut, "/servers/alpha", desired, writer)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("got %d %s, want 200", rr.Code, rr.Body)
 	}
 	unstructured.RemoveNestedField(desired.Object, "spec", "storage", "dataSource", "kind")
-	rr = doWithUser(t, mountResourcesRouter(fakeKubeClient(live)), http.MethodPut, "/servers/alpha", desired, testOperatorUser())
+	rr = doWithUser(t, router, http.MethodPut, "/servers/alpha", desired, writer)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("same selection with default kind rechecked: %d %s", rr.Code, rr.Body)
 	}
@@ -192,19 +227,21 @@ func TestResources_SnapshotSourceRejectsUnfinishedOrAbortedCapture(t *testing.T)
 			t.Run(tc.name+"/"+method, func(t *testing.T) {
 				snapshot, backup := snapshotSourceObjects()
 				tc.change(snapshot, backup)
-				k := fakeKubeClient(snapshot, backup)
-				router, path, verb := mountResourcesRouter(k), "/servers/", method
-				var body any = snapshotSourceServer("alpha")
+				k := snapshotServerClient(snapshot, backup)
+				path, verb := "/servers/", method
+				desired := snapshotSourceServer("alpha")
+				var body any = desired
 				switch method {
 				case http.MethodPut:
-					k = fakeKubeClient(snapshot, backup, newServerObj("gameplane-games", "alpha"))
-					router, path = mountResourcesRouter(k), "/servers/alpha"
+					k = snapshotServerClient(snapshot, backup, newServerObj(scope.DefaultNamespace, "alpha"))
+					desired.SetResourceVersion("1")
+					path = "/servers/alpha"
 				case "clone":
-					k = fakeKubeClient(snapshot, backup, templateObj("minecraft", nil), snapshotSourceServer("alpha"))
-					router, path, verb = cloneTestRouter(t, k), "/servers/alpha:clone", http.MethodPost
+					k = snapshotServerClient(snapshot, backup, desired)
+					path, verb = "/servers/alpha:clone", http.MethodPost
 					body = map[string]any{"newName": "beta"}
 				}
-				rr := doWithUser(t, router, verb, path, body, testAdminUser())
+				rr := do(t, adminWorkloadRoutes(t, k), verb, path, body)
 				if rr.Code != http.StatusForbidden {
 					t.Fatalf("got %d %s, want 403", rr.Code, rr.Body)
 				}
@@ -217,7 +254,7 @@ func TestResources_SnapshotSourceDefaultsKind(t *testing.T) {
 	snapshot, backup := snapshotSourceObjects()
 	desired := snapshotSourceServer("alpha")
 	unstructured.RemoveNestedField(desired.Object, "spec", "storage", "dataSource", "kind")
-	rr := doWithUser(t, mountResourcesRouter(fakeKubeClient(snapshot, backup)), http.MethodPost, "/servers/", desired, testAdminUser())
+	rr := do(t, adminWorkloadRoutes(t, snapshotServerClient(snapshot, backup)), http.MethodPost, "/servers/", desired)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("got %d %s, want 201", rr.Code, rr.Body)
 	}
@@ -226,15 +263,17 @@ func TestResources_SnapshotSourceDefaultsKind(t *testing.T) {
 func TestResources_SnapshotSourceRemovalRequiresRestore(t *testing.T) {
 	for _, allowed := range []bool{false, true} {
 		live := snapshotSourceServer("alpha")
+		testObjectIdentity(live)
 		desired := live.DeepCopy()
 		unstructured.RemoveNestedField(desired.Object, "spec", "storage", "dataSource")
-		user := testOperatorUser()
+		user := snapshotSourceUser("local", "gameplane-games", "servers:write")
 		want := http.StatusForbidden
 		if allowed {
 			user = snapshotSourceUser("local", "gameplane-games", "servers:write", "backups:restore")
 			want = http.StatusOK
 		}
-		rr := doWithUser(t, mountResourcesRouter(fakeKubeClient(live)), http.MethodPut, "/servers/alpha", desired, user)
+		router, _ := snapshotRoutes(t, fakeKubeClient(live, redactTemplate()), scope.DefaultCluster, user)
+		rr := do(t, router, http.MethodPut, "/servers/alpha", desired)
 		if rr.Code != want {
 			t.Fatalf("allowed=%t: got %d %s, want %d", allowed, rr.Code, rr.Body, want)
 		}
@@ -243,13 +282,9 @@ func TestResources_SnapshotSourceRemovalRequiresRestore(t *testing.T) {
 
 func TestResources_SnapshotSourceUsesSelectedCluster(t *testing.T) {
 	snapshot, backup := snapshotSourceObjects()
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set("local", fakeKubeClient())
-	reg.Set("remote", fakeKubeClient(snapshot, backup))
-	router := chi.NewRouter()
-	MountResources(router, reg, nil)
 	user := snapshotSourceUser("remote", "gameplane-games", "servers:write", "backups:restore")
-	rr := doWithUser(t, router, http.MethodPost, "/servers/?cluster=remote", snapshotSourceServer("alpha"), user)
+	router, reg := snapshotRoutes(t, snapshotServerClient(snapshot, backup), "remote", user)
+	rr := do(t, router, http.MethodPost, "/servers/?cluster=remote", snapshotSourceServer("alpha"))
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("remote source: got %d %s, want 201", rr.Code, rr.Body)
 	}
@@ -263,11 +298,11 @@ func TestResources_SnapshotSourceReadFailureFailsClosed(t *testing.T) {
 	for _, resource := range []string{"volumesnapshots", "backups"} {
 		t.Run(resource, func(t *testing.T) {
 			snapshot, backup := snapshotSourceObjects()
-			k := fakeKubeClient(snapshot, backup)
+			k := snapshotServerClient(snapshot, backup)
 			k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", resource, func(ktesting.Action) (bool, runtime.Object, error) {
 				return true, nil, errors.New("private-cluster-address: connection failed")
 			})
-			rr := doWithUser(t, mountResourcesRouter(k), http.MethodPost, "/servers/", snapshotSourceServer("alpha"), testAdminUser())
+			rr := do(t, adminWorkloadRoutes(t, k), http.MethodPost, "/servers/", snapshotSourceServer("alpha"))
 			if rr.Code != http.StatusServiceUnavailable || strings.Contains(rr.Body.String(), "private-cluster-address") {
 				t.Fatalf("got %d %s, want generic 503", rr.Code, rr.Body)
 			}
@@ -282,11 +317,11 @@ func TestLifecycle_CloneSnapshotReadFailureIsGeneric(t *testing.T) {
 	for _, resource := range []string{"volumesnapshots", "backups"} {
 		t.Run(resource, func(t *testing.T) {
 			snapshot, backup := snapshotSourceObjects()
-			k := fakeKubeClient(snapshot, backup, templateObj("minecraft", nil), snapshotSourceServer("alpha"))
+			k := snapshotServerClient(snapshot, backup, snapshotSourceServer("alpha"))
 			k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("get", resource, func(ktesting.Action) (bool, runtime.Object, error) {
 				return true, nil, errors.New("private-cluster-address: connection failed")
 			})
-			rr := doWithUser(t, cloneTestRouter(t, k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"}, testAdminUser())
+			rr := do(t, adminWorkloadRoutes(t, k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"})
 			if rr.Code != http.StatusServiceUnavailable || strings.Contains(rr.Body.String(), "private-cluster-address") {
 				t.Fatalf("got %d %s, want generic 503", rr.Code, rr.Body)
 			}
@@ -302,28 +337,24 @@ func TestResources_SnapshotSourceNormalizesClusterSelector(t *testing.T) {
 		for _, method := range []string{http.MethodPost, http.MethodPut, "clone"} {
 			t.Run(method+"/"+selector, func(t *testing.T) {
 				snapshot, backup := snapshotSourceObjects()
-				k := fakeKubeClient(snapshot, backup)
-				router := mountResourcesRouter(k)
+				k := snapshotServerClient(snapshot, backup)
 				path, want := "/servers/", http.StatusCreated
-				var body any = snapshotSourceServer("alpha")
+				desired := snapshotSourceServer("alpha")
+				var body any = desired
 				verb := method
 				switch method {
 				case http.MethodPut:
-					k = fakeKubeClient(snapshot, backup, newServerObj("gameplane-games", "alpha"))
-					router = mountResourcesRouter(k)
+					k = snapshotServerClient(snapshot, backup, newServerObj(scope.DefaultNamespace, "alpha"))
+					desired.SetResourceVersion("1")
 					path, want = "/servers/alpha", http.StatusOK
 				case "clone":
-					backup.SetAnnotations(map[string]string{kube.RecoveryServerUID: "uid-alpha"})
-					_ = unstructured.SetNestedField(backup.Object, "alpha", "spec", "serverRef", "name")
-					k = fakeKubeClient(snapshot, backup, templateObj("minecraft", nil), snapshotSourceServer("alpha"))
-					rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
-					seedRole(t, rt.Store, "snapshot-clone", "templates:read", "servers:read", "servers:write", "backups:read", "backups:restore")
-					router = authenticatedWorkloadRoutes(rt, workloadTestActor(t, rt.Store, "restorer", "snapshot-clone"))
+					k = snapshotServerClient(snapshot, backup, desired)
 					path, want, verb = "/servers/alpha:clone", http.StatusOK, http.MethodPost
 					body = map[string]any{"newName": "beta"}
 				}
 				user := snapshotSourceUser("local", "gameplane-games", "servers:write", "backups:restore")
-				rr := doWithUser(t, router, verb, path+"?cluster="+selector, body, user)
+				router, _ := snapshotRoutes(t, k, scope.DefaultCluster, user)
+				rr := do(t, router, verb, path+"?cluster="+selector, body)
 				if rr.Code != want {
 					t.Fatalf("got %d %s, want %d", rr.Code, rr.Body, want)
 				}

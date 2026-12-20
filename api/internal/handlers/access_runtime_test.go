@@ -58,8 +58,10 @@ func TestWorkloadRoutesRejectIncompleteAuthorizationBeforeLookup(t *testing.T) {
 	MountPodEvents(r, reg)
 	MountBackupArchives(r, reg, audit.New(store), BackupArchiveConfig{})
 	named := []string{"POST /servers/alpha:clone", "GET /servers/alpha/pods",
+		"GET /servers/alpha", "GET /servers/alpha/template", "PUT /servers/alpha", "DELETE /servers/alpha",
 		"GET /servers/alpha/logs/pod/tail?pod=alpha-0", "GET /servers/alpha/events"}
 	paths := append([]string{"GET /pods", "GET /pods/alpha-0", "GET /kube-events",
+		"GET /servers", "POST /servers",
 		"GET /pods?namespace=" + podsControlPlaneNS, "GET /backups/b:download",
 		"POST /restores:upload?" + validUploadQuery, "POST /restores/staged:confirm"}, named...)
 	for _, resource := range []string{"backups", "schedules", "restores"} {
@@ -116,7 +118,7 @@ func TestMissingRuntimeRejectsRecoveryAndCloneChecks(t *testing.T) {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/alpha:clone", nil)
 	src, dst := newUploadServerFixture(nil), newServerObj(scope.DefaultNamespace, "copy")
 	k := fakeKubeClient(src)
-	if copy, rejection := prepareClone(req, clusterTestRegistry(k), k, src, "copy", newConfigRuleCache(k), nil); copy != nil || rejection == nil ||
+	if cloned, rejection := prepareClone(req, clusterTestRegistry(k), k, src, "copy", newConfigRuleCache(k), nil); cloned != nil || rejection == nil ||
 		cloneStillAuthorized(req, k, src, dst, nil) {
 		t.Fatal("unbound clone passed an authorization check")
 	}

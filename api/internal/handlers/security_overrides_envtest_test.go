@@ -11,68 +11,21 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
-
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // T014: envtest for the spec.security permission behavior on create,
 // update and clone (contracts/api-server-security.md cases 1 to 3).
-//
-// Like capture_rbac_envtest_test.go, this file builds its own router with
-// rbac.Middleware in front of the handlers. It never uses the shared
-// mountedR, which has no RBAC middleware. It reuses the envtest apiserver
-// (kubeC) that suite_envtest_test.go starts.
 
-// secOvRouter builds a dedicated router with rbac.Middleware wired in front
-// of the resources and lifecycle handlers, backed by kubeC.
-func secOvRouter(t *testing.T) *chi.Mux {
+// The shape tests use the administrator seeded first by workloadEnvRoutes.
+func secOvRouter(t *testing.T) http.Handler {
 	t.Helper()
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, kubeC)
-
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
-	MountResources(r, reg, nil)
-	MountLifecycle(r, reg)
-	return r
-}
-
-// secOvWriter holds servers:write and deliberately not servers:security.
-func secOvWriter() *auth.User {
-	return &auth.User{
-		ID:       301,
-		Username: "sec-op",
-		Role:     rbac.RoleOperator,
-		Perms: map[string]map[string]map[string]struct{}{
-			"*": {"*": {
-				"servers:read":  {},
-				"servers:write": {},
-			}},
-		},
-	}
-}
-
-// secOvHolder holds servers:write and servers:security.
-func secOvHolder() *auth.User {
-	return &auth.User{
-		ID:       302,
-		Username: "sec-holder",
-		Role:     rbac.RoleOperator,
-		Perms: map[string]map[string]map[string]struct{}{
-			"*": {"*": {
-				"servers:read":     {},
-				"servers:write":    {},
-				"servers:security": {},
-			}},
-		},
-	}
+	server, _, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
+	return server
 }
 
 // secOvDo sends one request as u through h. It asks for an RFC 9457 problem
@@ -188,8 +141,7 @@ func secOvStored() map[string]any {
 // TestSecurityOverride_Update_PermissionMatrix covers update behavior for a
 // caller with servers:write only, and for an admin.
 func TestSecurityOverride_Update_PermissionMatrix(t *testing.T) {
-	r := secOvRouter(t)
-	writer := secOvWriter()
+	r, admin, writer, holder := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
 
 	t.Run("changed block without servers:security is 403", func(t *testing.T) {
 		name := uniqueResourceName("sec-ov-chg")
@@ -244,7 +196,7 @@ func TestSecurityOverride_Update_PermissionMatrix(t *testing.T) {
 		name := uniqueResourceName("sec-ov-admin")
 		secOvFixture(t, name, secOvStored())
 
-		rr := secOvDo(t, r, adminUser(), http.MethodPut, "/servers/"+name,
+		rr := secOvDo(t, r, admin, http.MethodPut, "/servers/"+name,
 			secOvPutBody(name, secOvChanged(), nil))
 		if rr.Code != http.StatusOK {
 			t.Fatalf("admin PUT changed block = %d, want 200; body=%s", rr.Code, rr.Body.String())
@@ -258,7 +210,7 @@ func TestSecurityOverride_Update_PermissionMatrix(t *testing.T) {
 		name := uniqueResourceName("sec-ov-holder")
 		secOvFixture(t, name, secOvStored())
 
-		rr := secOvDo(t, r, secOvHolder(), http.MethodPut, "/servers/"+name,
+		rr := secOvDo(t, r, holder, http.MethodPut, "/servers/"+name,
 			secOvPutBody(name, secOvChanged(), nil))
 		if rr.Code != http.StatusOK {
 			t.Fatalf("holder PUT changed block = %d, want 200; body=%s", rr.Code, rr.Body.String())
@@ -269,7 +221,7 @@ func TestSecurityOverride_Update_PermissionMatrix(t *testing.T) {
 // TestSecurityOverride_Create_ForbiddenWithoutPermission covers create: a
 // caller with servers:write only cannot create a server with an override.
 func TestSecurityOverride_Create_ForbiddenWithoutPermission(t *testing.T) {
-	r := secOvRouter(t)
+	r, _, writer, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("sec-ov-create")
 	t.Cleanup(func() {
 		_ = kubeC.Dynamic.Resource(gvrServers()).
@@ -277,7 +229,7 @@ func TestSecurityOverride_Create_ForbiddenWithoutPermission(t *testing.T) {
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 
-	rr := secOvDo(t, r, secOvWriter(), http.MethodPost, "/servers",
+	rr := secOvDo(t, r, writer, http.MethodPost, "/servers",
 		secOvPutBody(name, secOvStored(), nil))
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("POST with override = %d, want 403; body=%s", rr.Code, rr.Body.String())

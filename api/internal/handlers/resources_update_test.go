@@ -30,6 +30,7 @@ func templateObj(name string, labels map[string]string) *unstructured.Unstructur
 func gameServerWithTunnel(ns, name, uid, provider string) *unstructured.Unstructured {
 	o := newServerObj(ns, name)
 	o.SetUID(types.UID(uid))
+	o.SetResourceVersion("1")
 	o.Object["spec"].(map[string]any)["networking"] = map[string]any{
 		"expose": "ClusterIP",
 		"tunnel": map[string]any{"enabled": true, "provider": provider},
@@ -64,11 +65,11 @@ func ownedTunnelAuthSecret(ns, serverName, uid string, data map[string]string) *
 
 func TestResources_Update_NamespacedSuccess(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": "alpha", "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec":       map[string]any{"templateRef": map[string]any{"name": "minecraft"}, "suspended": true},
 	}
 	rr := do(t, r, "PUT", "/servers/alpha", body)
@@ -94,7 +95,7 @@ func TestResources_Update_ClusterUnmanagedSuccess(t *testing.T) {
 
 func TestResources_Update_BadJSON(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	rr := doRaw(t, r, "PUT", "/servers/alpha", "not json")
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("put bad json: got %d, want 400", rr.Code)
@@ -130,16 +131,16 @@ func TestResources_Update_TunnelProviderSwitch_PrunesStaleCredential(t *testing.
 	const ns, name, uid = "gameplane-games", "alpha", "test-uid-1"
 	gs := gameServerWithTunnel(ns, name, uid, "frp")
 	secret := ownedTunnelAuthSecret(ns, name, uid, map[string]string{"token": "frp-token", "authKey": "ts-key"})
-	k := fakeKubeClient(gs)
+	k := fakeKubeClient(gs, redactTemplate())
 	if _, err := k.Typed.CoreV1().Secrets(ns).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("seed secret: %v", err)
 	}
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid},
+		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid, "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"networking": map[string]any{
@@ -171,16 +172,16 @@ func TestResources_Update_TunnelProviderUnchanged_LeavesSecretAlone(t *testing.T
 	const ns, name, uid = "gameplane-games", "beta", "test-uid-2"
 	gs := gameServerWithTunnel(ns, name, uid, "frp")
 	secret := ownedTunnelAuthSecret(ns, name, uid, map[string]string{"token": "frp-token"})
-	k := fakeKubeClient(gs)
+	k := fakeKubeClient(gs, redactTemplate())
 	if _, err := k.Typed.CoreV1().Secrets(ns).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("seed secret: %v", err)
 	}
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid},
+		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid, "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"suspended":   true,
@@ -210,16 +211,16 @@ func TestResources_Update_TunnelRemoved_KeepsStoredCredential(t *testing.T) {
 	const ns, name, uid = "gameplane-games", "delta", "test-uid-4"
 	gs := gameServerWithTunnel(ns, name, uid, "frp")
 	secret := ownedTunnelAuthSecret(ns, name, uid, map[string]string{"token": "frp-token"})
-	k := fakeKubeClient(gs)
+	k := fakeKubeClient(gs, redactTemplate())
 	if _, err := k.Typed.CoreV1().Secrets(ns).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("seed secret: %v", err)
 	}
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid},
+		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid, "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"networking":  map[string]any{"expose": "ClusterIP"},
@@ -244,13 +245,13 @@ func TestResources_Update_TunnelRemoved_KeepsStoredCredential(t *testing.T) {
 func TestResources_Update_TunnelProviderSwitch_MissingSecretNotAnError(t *testing.T) {
 	const ns, name, uid = "gameplane-games", "gamma", "test-uid-3"
 	gs := gameServerWithTunnel(ns, name, uid, "frp")
-	k := fakeKubeClient(gs) // no tunnel-auth secret seeded
-	r := mountResourcesRouter(k)
+	k := fakeKubeClient(gs, redactTemplate()) // no tunnel-auth secret seeded
+	r := adminWorkloadRoutes(t, k)
 
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid},
+		"metadata":   map[string]any{"name": name, "namespace": ns, "uid": uid, "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"networking": map[string]any{
