@@ -210,11 +210,12 @@ where Kubernetes applies `fsGroup` (not `hostPath` volumes).
 
 `chown` and `chgrp` work when the game pod is not under Restricted admission
 (`podSecurity.enforceRestricted=false`) and the template sets the game's
-`runAsUser`. They need `servers:write`, change one entry at a time (use
-`chown` per file or folder; OpenSSH has no recursive `chown`), and accept only
-the game's uid and gid, the `fsGroup` and the agent's own ids. Any other owner,
-root included, is refused with "Permission denied". Under Restricted admission
-they fail with "Bad message".
+`runAsUser`. Both require `files.read` and `files.write` across the volume.
+Changing an inode can affect hard links outside the selected folder. Use
+`chown` per file or folder. OpenSSH has no recursive `chown`. The agent
+accepts only the game's UID and GID, the `fsGroup` and the agent's own
+IDs. Any other owner, including root, is refused with "Permission denied".
+Under Restricted admission these commands fail with "Bad message".
 
 A login that is refused for any reason (wrong password, revoked key, no access
 to the server in the username, a disabled account) gets the same generic
@@ -289,11 +290,18 @@ When a client runs `rm *`, each file then needs one typed delete. The agent
 checks the current grant and file type. If a folder replaced the file, the
 delete fails. Likewise, `rmdir` only removes an empty folder.
 
+An open directory handle refreshes the original path and UID before
+returning more names after five seconds. The same rule covers virtual
+server and namespace folders. If access changes, a name moves to a
+different position or a server gets a new UID, reopen the directory.
+A targeted session must reconnect to select a replacement server.
+
 An active transfer stops within five seconds of access being withdrawn.
-When you resume after a pause of at least one second, the daemon rechecks
-access before returning buffered bytes. A new download or range request
-checks access itself. A denial discards the open response and any skipped
-bytes. A reader keeps at most 128 skipped ranges and 4 MiB of data for
+After two seconds idle, the daemon rechecks access before returning
+buffered bytes. A read that takes more than five seconds also requires a
+current check before delivery. A new download or range request checks
+access itself. A denial discards the open response and all held bytes.
+A reader keeps at most 128 skipped ranges and 4 MiB of data for
 out-of-order requests.
 
 ## Remote clusters
