@@ -106,7 +106,7 @@ func TestNodeCaptureRejectsMissingOrUnboundedNamespaceScope(t *testing.T) {
 func TestNodeCaptureNamespaceScopeChangeDrainsWorkers(t *testing.T) {
 	nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", Namespace: "games", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}, Status: gameplanev1alpha1.NetworkCaptureStatus{Phase: gameplanev1alpha1.CapturePhaseRunning}}
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "diagnostics", Labels: map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}}}
-	worker := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: ns.Name, Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}}}
+	worker := diagnosticTestPod(t, nc)
 	r := nodeReconcilerFixture(t, nc, ns, worker)
 	if failure, err := r.validateNodeCaptureNamespace(t.Context(), nc); err != nil || failure != "" {
 		t.Fatalf("separate diagnostics namespace rejected: %q %v", failure, err)
@@ -163,7 +163,7 @@ func TestNodeCaptureValidatesNamespaceOnEveryReconcile(t *testing.T) {
 func TestNodeCaptureNamespaceRevocationDrainsBeforeFailure(t *testing.T) {
 	nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", Namespace: "games", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}, Status: gameplanev1alpha1.NetworkCaptureStatus{Phase: gameplanev1alpha1.CapturePhaseRunning}}
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "diagnostics", Labels: map[string]string{"pod-security.kubernetes.io/enforce": "restricted"}}}
-	worker := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: ns.Name, Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}}}
+	worker := diagnosticTestPod(t, nc)
 	r := nodeReconcilerFixture(t, nc, ns, worker)
 	if result, err := r.reconcileNodeCapture(t.Context(), nc); err != nil || result.RequeueAfter == 0 {
 		t.Fatalf("revocation did not wait for worker drain: %+v %v", result, err)
@@ -415,11 +415,75 @@ func TestNodeCaptureRefusesWithoutServerOptIn(t *testing.T) {
 	}
 }
 
+func diagnosticTestPod(t *testing.T, nc *gameplanev1alpha1.NetworkCapture) *corev1.Pod {
+	t.Helper()
+	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{UID: "server"}}
+	game := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{UID: "game-pod"}, Spec: corev1.PodSpec{NodeName: "node"}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "game", ContainerID: "containerd://" + strings.Repeat("a", 64), State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+	spec, err := nodeWorkerPodSpec(nc, gs, game, "image", "", nodeCaptureName(nc), "tcp", 10, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", UID: "worker", Namespace: nc.Annotations[nodeCaptureNamespaceAnnotation], Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}}, Spec: spec}
+}
+
+func TestDiagnosticArtifactsRequireTheLiveAnchor(t *testing.T) {
+	ctx := t.Context()
+	for _, state := range []string{"owned", "orphan", "shared", "old-anchor", "unlabelled"} {
+		t.Run(state, func(t *testing.T) {
+			nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}}
+			anchor := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: nodeCaptureName(nc), Namespace: "diagnostics", UID: "anchor", Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID)}}}
+			svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: anchor.Name + "-agent", Namespace: anchor.Namespace, UID: "service", Labels: anchor.Labels, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(anchor, corev1.SchemeGroupVersion.WithKind("ConfigMap"))}}}
+			switch state {
+			case "orphan":
+				svc.OwnerReferences = nil
+			case "shared":
+				svc.OwnerReferences = append(svc.OwnerReferences, metav1.OwnerReference{UID: "other"})
+			case "old-anchor":
+				svc.OwnerReferences[0].UID = "old-anchor"
+			case "unlabelled":
+				svc.Labels = nil
+			}
+			r := nodeReconcilerFixture(t, anchor, svc)
+			if err := r.Get(ctx, client.ObjectKeyFromObject(anchor), anchor); err != nil {
+				t.Fatal(err)
+			}
+			requested := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: svc.Name}}
+			if err := r.createNodeObject(ctx, requested, anchor, nc); (err == nil) != (state == "owned") {
+				t.Fatalf("diagnostic reuse: %v", err)
+			}
+		})
+	}
+}
+
+func TestNodeCaptureLabelsDoNotAuthorizeOrphanDeletion(t *testing.T) {
+	for _, state := range []string{"label-only", "other-capture", "shared"} {
+		t.Run(state, func(t *testing.T) {
+			nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}}
+			pod := diagnosticTestPod(t, nc)
+			switch state {
+			case "label-only":
+				pod.Spec = corev1.PodSpec{}
+			case "other-capture":
+				pod.Spec.Containers[0].Env[0].Value = strings.ReplaceAll(pod.Spec.Containers[0].Env[0].Value, "capture-uid", "other-uid")
+			case "shared":
+				pod.OwnerReferences = []metav1.OwnerReference{{UID: "other"}}
+			}
+			r := nodeReconcilerFixture(t, nc, pod)
+			if clean, err := r.deleteNodeWorkers(t.Context(), nc); clean || err == nil {
+				t.Fatalf("trusted an unrelated worker: %v", err)
+			}
+			if err := r.Get(t.Context(), client.ObjectKeyFromObject(pod), &corev1.Pod{}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestNodeCaptureDrainsOrphanWorkersBeforeCleanup(t *testing.T) {
 	nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", Namespace: "games", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}}
 	labels := map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}
 	anchor := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: nodeCaptureName(nc), Namespace: "diagnostics", UID: "anchor", Labels: labels}}
-	worker := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "orphan-worker", Namespace: "diagnostics", UID: "worker", Labels: labels}}
+	worker := diagnosticTestPod(t, nc)
 	other := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "other-worker", Namespace: "diagnostics", UID: "other", Labels: map[string]string{nodeCaptureUIDLabel: "other", nodeCaptureComponentLabel: "worker"}}}
 	r := nodeReconcilerFixture(t, nc, anchor, worker, other)
 	ctx := context.Background()

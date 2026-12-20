@@ -176,6 +176,46 @@ func getLocalesCM(t *testing.T, r *ModuleReconciler) (*corev1.ConfigMap, error) 
 	return cm, err
 }
 
+func TestLocalePublicationRefusesForeignConfigAndStaleTemplate(t *testing.T) {
+	ctx := t.Context()
+	r, tmpl := newLocalesFixture(t, nil)
+	key := types.NamespacedName{Namespace: "gp-system", Name: "demo-locales"}
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name, UID: "config"}, Data: map[string]string{"preserve": "value"}}
+	if err := r.Create(ctx, cm); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"orphan", "shared"} {
+		if state == "shared" {
+			cm.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(tmpl, gameplanev1alpha1.GroupVersion.WithKind("GameTemplate")), {UID: "other"}}
+			if err := r.Update(ctx, cm); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.writeLocalesConfigMap(ctx, tmpl, key, map[string]string{"replace": "value"}); err == nil {
+			t.Fatalf("wrote %s ConfigMap", state)
+		}
+		if err := r.deleteLocalesConfigMap(ctx, tmpl, key); err != nil {
+			t.Fatal(err)
+		}
+		current, err := getLocalesCM(t, r)
+		if err != nil || current.ResourceVersion != cm.ResourceVersion || current.Data["preserve"] != "value" {
+			t.Fatalf("changed %s ConfigMap: %v", state, err)
+		}
+	}
+	current := tmpl.DeepCopy()
+	current.Annotations = map[string]string{localesProblemsAnnotation: "new"}
+	if err := r.Update(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := r.setLocalesFingerprint(ctx, tmpl, "stale"); changed || !apierrors.IsConflict(err) || tmpl.Annotations[localesProblemsAnnotation] != "" {
+		t.Fatalf("stale fingerprint accepted: %v", err)
+	}
+	condition := localesCondition(localeOutcome{})
+	if err := r.setLocalesCondition(ctx, tmpl, &condition); !apierrors.IsConflict(err) || len(tmpl.Status.Conditions) != 0 {
+		t.Fatalf("stale condition accepted: %v", err)
+	}
+}
+
 func TestApplyLocales_WritesOwnedConfigMapAndWarns(t *testing.T) {
 	rec := events.NewFakeRecorder(8)
 	r, tmpl := newLocalesFixture(t, rec)

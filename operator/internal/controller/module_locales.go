@@ -362,7 +362,7 @@ func (r *ModuleReconciler) applyLocales(ctx context.Context, tmpl *gameplanev1al
 	key := types.NamespacedName{Namespace: r.moduleConfigMapNamespace(), Name: tmpl.Name + localesConfigMapSuffix}
 
 	if len(b.Locales) == 0 && len(b.OversizedLocales) == 0 {
-		if err := r.deleteLocalesConfigMap(ctx, key); err != nil {
+		if err := r.deleteLocalesConfigMap(ctx, tmpl, key); err != nil {
 			// Stale translations are still served: report WriteFailed
 			// instead of clearing the condition.
 			logger.Error(err, "unable to remove stale module translations")
@@ -385,7 +385,7 @@ func (r *ModuleReconciler) applyLocales(ctx context.Context, tmpl *gameplanev1al
 	out := buildLocalesWithOversized(ref, b.Locales, b.OversizedLocales)
 
 	if len(out.Data) == 0 {
-		err = r.deleteLocalesConfigMap(ctx, key)
+		err = r.deleteLocalesConfigMap(ctx, tmpl, key)
 	} else {
 		err = r.writeLocalesConfigMap(ctx, tmpl, key, out.Data)
 	}
@@ -436,24 +436,28 @@ func (r *ModuleReconciler) setLocalesFingerprint(ctx context.Context, tmpl *game
 	if prev == fp {
 		return false, nil
 	}
-	base := tmpl.DeepCopy()
+	patched := tmpl.DeepCopy()
 	if fp == "" {
-		delete(tmpl.Annotations, localesProblemsAnnotation)
+		delete(patched.Annotations, localesProblemsAnnotation)
 	} else {
-		if tmpl.Annotations == nil {
-			tmpl.Annotations = map[string]string{}
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
 		}
-		tmpl.Annotations[localesProblemsAnnotation] = fp
+		patched.Annotations[localesProblemsAnnotation] = fp
 	}
-	if err := r.Patch(ctx, tmpl, client.MergeFrom(base)); err != nil {
+	if err := r.Patch(ctx, patched, client.MergeFromWithOptions(tmpl, client.MergeFromWithOptimisticLock{})); err != nil {
 		return false, fmt.Errorf("patch GameTemplate %s annotations: %w", tmpl.Name, err)
 	}
+	tmpl.Annotations, tmpl.ResourceVersion = patched.Annotations, patched.ResourceVersion
 	return fp != "", nil
 }
 
 func (r *ModuleReconciler) writeLocalesConfigMap(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate, key types.NamespacedName, data map[string]string) error {
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
+		if tmpl.DeletionTimestamp != nil || !newOrControlledBy(cm, tmpl, "GameTemplate") {
+			return fmt.Errorf("translation ConfigMap is not exclusively controlled by a live GameTemplate %q", tmpl.Name)
+		}
 		cm.Data = data
 		return controllerutil.SetControllerReference(tmpl, cm, r.Scheme)
 	})
@@ -463,9 +467,15 @@ func (r *ModuleReconciler) writeLocalesConfigMap(ctx context.Context, tmpl *game
 	return nil
 }
 
-func (r *ModuleReconciler) deleteLocalesConfigMap(ctx context.Context, key types.NamespacedName) error {
+func (r *ModuleReconciler) deleteLocalesConfigMap(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate, key types.NamespacedName) error {
 	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
-	if err := r.Delete(ctx, cm); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.apiReader().Get(ctx, key, cm); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if !hasSoleController(cm, tmpl, "GameTemplate") || cm.DeletionTimestamp != nil {
+		return nil
+	}
+	if err := r.Delete(ctx, cm, client.Preconditions{UID: &cm.UID, ResourceVersion: &cm.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete ConfigMap %s: %w", key, err)
 	}
 	return nil
@@ -474,21 +484,22 @@ func (r *ModuleReconciler) deleteLocalesConfigMap(ctx context.Context, key types
 // setLocalesCondition records cond on the template's status, or removes the
 // condition when cond is nil. It patches only when something changes.
 func (r *ModuleReconciler) setLocalesCondition(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate, cond *metav1.Condition) error {
-	base := tmpl.DeepCopy()
+	patched := tmpl.DeepCopy()
 	if cond == nil {
-		if meta.FindStatusCondition(tmpl.Status.Conditions, gameplanev1alpha1.GameTemplateConditionLocalesValid) == nil {
+		if meta.FindStatusCondition(patched.Status.Conditions, gameplanev1alpha1.GameTemplateConditionLocalesValid) == nil {
 			return nil
 		}
-		meta.RemoveStatusCondition(&tmpl.Status.Conditions, gameplanev1alpha1.GameTemplateConditionLocalesValid)
+		meta.RemoveStatusCondition(&patched.Status.Conditions, gameplanev1alpha1.GameTemplateConditionLocalesValid)
 	} else {
-		tmpl.Status.Conditions = upsertCondition(tmpl.Status.Conditions, *cond)
-		if sameConditions(base.Status.Conditions, tmpl.Status.Conditions) {
+		patched.Status.Conditions = upsertCondition(patched.Status.Conditions, *cond)
+		if sameConditions(tmpl.Status.Conditions, patched.Status.Conditions) {
 			return nil
 		}
 	}
-	if err := r.Status().Patch(ctx, tmpl, client.MergeFrom(base)); err != nil {
+	if err := r.Status().Patch(ctx, patched, client.MergeFromWithOptions(tmpl, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("patch GameTemplate %s status: %w", tmpl.Name, err)
 	}
+	tmpl.Status, tmpl.ResourceVersion = patched.Status, patched.ResourceVersion
 	return nil
 }
 
