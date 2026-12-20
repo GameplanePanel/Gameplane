@@ -134,6 +134,12 @@ automatically include the decryption key. Restore generated volumes with
 ownership `65532:65532`. Normal `docker compose down` retains both volumes;
 `down --volumes` deletes them.
 
+After the per-server access cutover, [refresh the recovery checkpoint](upgrades/per-server-access.md#refresh-the-recovery-checkpoint)
+from the trusted panel whenever you change the management key, a stored Secret
+or a cluster registration. Keep the matching SQL backup, key and checkpoint
+in separate protected storage. Routine cluster health updates do not require
+a new checkpoint.
+
 With the supplied Compose project name, Docker names these volumes
 `gameplane-panel_panel-data` and `gameplane-panel_panel-keys`. Inspect both before
 backing them up, especially if you changed the Compose project name.

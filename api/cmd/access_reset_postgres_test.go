@@ -75,6 +75,8 @@ func TestPostgresResetVerifiesCustomDump(t *testing.T) {
 	}
 	for _, statement := range []string{
 		"UPDATE access_reset_state SET active=0 WHERE id=1",
+		"INSERT INTO management_objects VALUES ('secrets','panel','remote','uid',2,'private-sealed')",
+		"INSERT INTO management_key_state VALUES (1,'current','previous')",
 		"INSERT INTO users(id,username,role) VALUES (1,'admin','admin')",
 		"INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind) VALUES (1,'admin','local','*','primary')",
 		"INSERT INTO share_links(id,namespace,server_name,created_by,token_hash,created_at) VALUES ('old','games','survival',1,'private-old','2026-07-01T00:00:00Z')",
@@ -145,6 +147,8 @@ func TestPostgresResetVerifiesCustomDump(t *testing.T) {
 		t.Fatal("a dump with the wrong audit head passed")
 	}
 	for _, tc := range []struct{ change, undo string }{
+		{"UPDATE management_key_state SET key_id='other'", "UPDATE management_key_state SET key_id='current'"},
+		{"UPDATE management_objects SET payload='rotated' WHERE name='remote'", "UPDATE management_objects SET payload='private-sealed' WHERE name='remote'"},
 		{"UPDATE users SET display_name='private-alias' WHERE id=1", "UPDATE users SET display_name=NULL WHERE id=1"},
 		{"UPDATE sftp_service_tokens SET seeded=0 WHERE id=7", "UPDATE sftp_service_tokens SET seeded=1 WHERE id=7"},
 		{"UPDATE share_links SET created_at='2026-07-01T00:00:01Z' WHERE id='old'", "UPDATE share_links SET created_at='2026-07-01T00:00:00Z' WHERE id='old'"},

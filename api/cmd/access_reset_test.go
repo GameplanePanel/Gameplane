@@ -172,6 +172,10 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 		CREATE TABLE config(key TEXT,value TEXT);
 		INSERT INTO config VALUES ('auth','provider'),('authCredentialBindings','recipients'),('modRegistryCredentialBindings','registries');
 		CREATE TABLE api_tokens(token TEXT,user_id INTEGER);
+		CREATE TABLE management_objects(kind TEXT,namespace TEXT,name TEXT,uid TEXT,version INTEGER,payload TEXT);
+		INSERT INTO management_objects VALUES ('secrets','panel','remote','uid',2,'sealed');
+		CREATE TABLE management_key_state(singleton INTEGER,key_id TEXT,previous_key_id TEXT);
+		INSERT INTO management_key_state VALUES (1,'active','retired');
 		CREATE TABLE share_links(id TEXT,namespace TEXT,server_name TEXT,created_by INTEGER,can_start INTEGER,token_hash TEXT,created_at TEXT,expires_at TEXT,revoked_at TEXT,cluster TEXT,server_uid TEXT);
 		CREATE TABLE roles(name TEXT,builtin INTEGER);
 		INSERT INTO roles VALUES ('admin',1),('custom',0);
@@ -189,6 +193,8 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 		"COPY panel.audit_events (id, hash) FROM stdin;\n42\tlatest\n\\.\n" + links +
 		"COPY panel.config (key, value) FROM stdin;\nauth\tprovider\nauthCredentialBindings\trecipients\nmodRegistryCredentialBindings\tregistries\ntelemetry\tignored\n\\.\n" +
 		"COPY panel.api_tokens (token, user_id) FROM stdin;\n\\.\n" +
+		"COPY panel.management_objects (kind, namespace, name, uid, version, payload) FROM stdin;\nsecrets\tpanel\tremote\tuid\t2\tsealed\n\\.\n" +
+		"COPY panel.management_key_state (singleton, key_id, previous_key_id) FROM stdin;\n1\tactive\tretired\n\\.\n" +
 		"COPY panel.share_links (id, namespace, server_name, created_by, can_start, token_hash, created_at, expires_at, revoked_at, cluster, server_uid) FROM stdin;\n\\.\n" +
 		"COPY panel.users (username, id, \"role\", role_source, session_epoch, pw_hash, display_name, extra) FROM stdin;\n" +
 		"alex\t2\tcustom\tsso\t0\t\\N\tguest\tignored\nadmin\t1\tadmin\tmanual\t1\thash\t\\N\tignored\n\\.\n" +
@@ -216,6 +222,9 @@ func TestPostgresBackupRequiresFencedPolicy(t *testing.T) {
 		"registry history":        strings.Replace(data, "modRegistryCredentialBindings\tregistries\n", "", 1),
 		"literal null marker":     strings.Replace(data, "\t\\N\t", "\t\\\\N\t", 1),
 		"missing OIDC links":      strings.Replace(data, links, "", 1),
+		"stale ciphertext":        strings.Replace(data, "\tsealed\n", "\tprevious\n", 1),
+		"stale credential owner":  strings.Replace(data, "\tuid\t", "\tother\t", 1),
+		"stale rotation state":    strings.Replace(data, "\tretired\n", "\tdifferent\n", 1),
 		"changed source":          strings.Replace(data, "\tsso\t", "\tmanual\t", 1),
 		"different role":          strings.Replace(data, "custom\t0\n", "custom\t1\n", 1),
 		"changed permission":      strings.Replace(data, "servers:read", "servers:write", 1),
@@ -253,19 +262,26 @@ func TestPostgresRestoreUsesOnlyLiteralSelectors(t *testing.T) {
 		version: "--create",
 		policy: map[string]postgresPolicyTable{
 			"users": {}, "config": {}, "mcp_tokens": {}, "sftp_service_tokens": {}, "--use-list=untrusted": {},
+			"management_objects": {}, "management_key_state": {},
 		},
 	}
 	args := p.restoreCommand(t.Context()).Args
 	if !slices.Equal(args[:5], []string{"pg_restore", "--format=custom", "--file=-", "--data-only", "--table=schema_migrations"}) {
 		t.Fatalf("unexpected restore mode: %v", args)
 	}
-	for _, arg := range []string{"--strict-names", "--table=users", "--table=config", "--table=mcp_tokens", "--table=sftp_service_tokens"} {
+	for _, arg := range []string{"--strict-names", "--table=users", "--table=config", "--table=mcp_tokens",
+		"--table=sftp_service_tokens", "--table=management_objects", "--table=management_key_state"} {
 		if !slices.Contains(args, arg) {
 			t.Errorf("missing %s in %v", arg, args)
 		}
 	}
 	if strings.Contains(strings.Join(args, " "), "untrusted") || slices.Contains(args, p.schema) || slices.Contains(args, p.version) {
 		t.Fatal("restore command contains untrusted arguments")
+	}
+	delete(p.policy, "management_objects")
+	delete(p.policy, "management_key_state")
+	if strings.Contains(strings.Join(p.restoreCommand(t.Context()).Args, " "), "--table=management_") {
+		t.Fatal("restore requested standalone tables from a predecessor without them")
 	}
 }
 

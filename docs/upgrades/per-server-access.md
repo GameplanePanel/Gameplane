@@ -100,7 +100,7 @@ For Helm, scale the published API Deployment to zero while ingress and external 
 /api access-reset checkpoint < /run/secrets/panel-session > activated.json
 ```
 
-The command checks the SHA-256 of a private backup copy before opening the database for writes. SQLite checks the copy read-only for integrity. PostgreSQL reads the custom archive without executing its SQL. Both compare the audit anchors, accounts, authentication settings, durable credentials, OIDC identities, roles, permissions and bindings against the fenced installation. A matching audit head alone is insufficient. The latest migration must match the pre-cutover schema, and the highest audit ID and its hash must match the fence.
+The command checks the SHA-256 of a private backup copy before opening the database for writes. SQLite checks the copy read-only for integrity. PostgreSQL reads the custom archive without executing its SQL. Both compare the audit anchors, accounts, authentication settings, durable credentials, OIDC identities, roles, permissions and bindings against the fenced installation. For standalone installations the encrypted Secrets, registration records and key identities must match the stopped database exactly. Take the dump after stopping health probes. A matching audit head alone is insufficient. The latest migration must match the pre-cutover schema, and the highest audit ID and its hash must match the fence.
 
 A share issued before servers had UIDs depends on the link creation time. A chart-managed SFTP token can re-enroll only if its original seed flag survives. A display name can also be the default SFTP login. The backup and fence cover all three. When switching binaries before activation, rerun the dry run and rebuild the fence from the trusted installation and matching backup. Keep the original fence for retries of an activation that already committed.
 
@@ -144,7 +144,7 @@ The API accepts `POST /access/review/{inventoryItemId}/returning/preview` with `
 
 ## Refresh the recovery checkpoint
 
-Recovery requires a **version 2 checkpoint** made with the current binary. Earlier beta builds can omit credential and revocation data even if they write version 2. Refresh the checkpoint after upgrading. Before relying on a backup, run the current binary against the trusted, activated installation with writers fenced, take a matching SQL and workload backup, and verify the checkpoint while the installation is still trusted.
+Recovery requires a **version 2 checkpoint** made with the current binary. The current binary rejects earlier fingerprints that omit standalone credentials, including older files marked version 2. Checking the version alone cannot establish a match. Before relying on a backup, run the current binary against the trusted, activated installation with writers fenced, take a matching SQL and workload backup, and verify the checkpoint while the installation is still trusted.
 
 ```sh
 umask 077
@@ -158,6 +158,8 @@ If retention removed every audit event, the latest ID and hash must still agree 
 Activation and recovery verify the retained audit chain within the same transaction as the policy check. Recovery also compares the event IDs and scope assignments used by server activity and scoped audit views. If retention removes scoped events, take a new matching backup and checkpoint from the trusted installation. An unexpected change to a retained event, its assigned scope or the pruning boundary warrants investigation before reopening.
 
 Retain that file and the audit head independently of the backup. Refresh both after issuing or revoking credentials, renewing invitations, resetting passwords, changing sign-in providers or modifying access. Also refresh them after a display name or SFTP login change. The fingerprint covers password hashes, session epochs, OIDC links, sign-in settings, provider and mod registry credential histories, MCP and SFTP credentials, endpoint identities and share links with their creation times. It includes both the pending account and invitation email addresses, token digest, expiry, issuer, role and reviewed server identities. The checkpoint omits the credential values, short-lived sessions and usage timestamps. Expired browser sessions do not invalidate the checkpoint.
+
+On a standalone panel, take a new checkpoint and matching backup after [rotating the management key](../standalone-panel.md#rotate-the-master-encryption-key), changing a stored Secret, replacing a kubeconfig or updating a gateway. Retain the corresponding key separately. Verification covers the encrypted Secret records, current and previous key IDs, registration identities, kubeconfig references, gateway URLs and TLS Secret references. Health probes that update only registration status and resource version do not change this fingerprint. For a Kubernetes-hosted panel, back up the external Secrets and registrations separately and verify their identities and revocations before opening ingress.
 
 If the trusted installation is unavailable and you have only an older checkpoint, keep traffic fenced. Recover a matching independently verified backup or reconcile the missing decisions and credential revocations against trusted external evidence before establishing a new recovery point. Generating a checkpoint from an unverified restore cannot prove that revocations survived.
 

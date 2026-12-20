@@ -24,6 +24,7 @@ func TestSQLiteCutoverNormalizesCredentialDefaults(t *testing.T) {
 	}
 	for _, tc := range []struct{ next, insert, change string }{
 		{"013", "INSERT INTO share_links(id,namespace,server_name,created_by,token_hash,created_at) VALUES ('legacy','games','survival',1,'hash','2026-01-01T00:00:00Z')", "UPDATE share_links SET server_uid='replacement'"},
+		{"017", "INSERT INTO management_objects VALUES ('secrets','panel','remote','uid',1,'sealed')", "UPDATE management_objects SET version=2 WHERE name='remote'"},
 		{"026", "INSERT INTO sftp_service_tokens(id,cluster,digest,prefix,created_at) VALUES (7,'local','hash','test','now')", "UPDATE sftp_service_tokens SET seeded=1"},
 	} {
 		t.Run("before-"+tc.next, func(t *testing.T) {
@@ -87,6 +88,8 @@ func TestSQLiteCutoverBackupMatchesUnreportedPolicy(t *testing.T) {
 	}
 	exec("INSERT INTO users(id,username,role) VALUES (2,'alex','custom')")
 	exec("INSERT INTO roles(name) VALUES ('custom')")
+	exec("INSERT INTO management_objects VALUES ('secrets','panel','remote','uid',2,'private-sealed')")
+	exec("INSERT INTO management_key_state VALUES (1,'current','previous')")
 	exec("INSERT INTO role_permissions(role_name,permission) VALUES ('custom','*'),('custom','servers:write')")
 	exec("INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace) VALUES (2,'custom','local','*'),(2,'viewer','offline','games')")
 	scopes := []reset.Scope{{Cluster: "offline", Registration: "remote-uid", Namespace: "*", Unknown: true}}
@@ -125,6 +128,8 @@ func TestSQLiteCutoverBackupMatchesUnreportedPolicy(t *testing.T) {
 			t.Fatalf("%s matching backup: %v", phase, err)
 		}
 		for _, tc := range []struct{ name, change, undo string }{
+			{"standalone Secret", "UPDATE management_objects SET payload='rotated' WHERE name='remote'", "UPDATE management_objects SET payload='private-sealed' WHERE name='remote'"},
+			{"standalone key state", "UPDATE management_key_state SET previous_key_id='other'", "UPDATE management_key_state SET previous_key_id='previous'"},
 			{"password", "UPDATE users SET pw_hash='private-other' WHERE id=1", "UPDATE users SET pw_hash='private-hash' WHERE id=1"},
 			{"default SFTP login", "UPDATE users SET display_name='private-alias' WHERE id=1", "UPDATE users SET display_name=NULL WHERE id=1"},
 			{"service seed", "UPDATE sftp_service_tokens SET seeded=0 WHERE id=7", "UPDATE sftp_service_tokens SET seeded=1 WHERE id=7"},
@@ -162,6 +167,7 @@ func checkRecoveryCredentials(t *testing.T, s *db.Store, cookie reset.Credential
 		t.Fatal("an unversioned checkpoint cannot verify credential state")
 	}
 	for _, tc := range []struct{ name, create, revoke, cleanup string }{
+		{"management key", "INSERT INTO management_key_state VALUES (1,'current','previous')", "UPDATE management_key_state SET previous_key_id='older'", "DELETE FROM management_key_state WHERE singleton=1"},
 		{"password", "UPDATE users SET pw_hash='private-hash' WHERE id=2", "UPDATE users SET pw_hash='private-new' WHERE id=2", "UPDATE users SET pw_hash=NULL WHERE id=2"},
 		{"session epoch", "UPDATE users SET session_epoch=1 WHERE id=2", "UPDATE users SET session_epoch=2 WHERE id=2", "UPDATE users SET session_epoch=0 WHERE id=2"},
 		{"login", "UPDATE users SET sftp_username='private-login' WHERE id=2", "UPDATE users SET sftp_username='private-other' WHERE id=2", "UPDATE users SET sftp_username=NULL WHERE id=2"},

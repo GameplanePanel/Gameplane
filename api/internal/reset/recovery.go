@@ -115,6 +115,9 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 	}
 	// Use named columns. Only authorization fields belong in a checkpoint.
 	maps.Copy(queries, serverPolicyQueries())
+	// Keep Secret ciphertext and its authenticated row version intact.
+	// Registration health updates require a separate stable projection.
+	queries["management_objects"] = managementObjects + " WHERE kind <> 'clusters'"
 	queries["users"] = "SELECT id,username,display_name,role,role_source,suspended,pw_hash,session_epoch,sftp_username FROM users"
 	queries["access_owner_transfer_journal"] = "SELECT operation_id,receipt,audit_event FROM access_owner_transfer_journal"
 	queries["access_reset_review"] = "SELECT id,source,subject_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,prior_role,disposition,decided_by,decided_at,evidence,observed_at FROM access_reset_review"
@@ -128,6 +131,9 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 		FROM member_account_invitations i LEFT JOIN users u ON u.id=i.user_id`
 	if err := encodePolicies(ctx, tx, encoder, queries); err != nil {
 		return result, fmt.Errorf("hash recovery policy: %w", err)
+	}
+	if err := encodeRegistrations(ctx, tx, encoder); err != nil {
+		return result, fmt.Errorf("hash standalone registrations: %w", err)
 	}
 	if err := encodeAuditScopes(ctx, tx, encoder); err != nil {
 		return result, fmt.Errorf("hash recovery audit scopes: %w", err)

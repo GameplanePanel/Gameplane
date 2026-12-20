@@ -61,6 +61,12 @@ func (p postgresBackup) restoreCommand(ctx context.Context) *exec.Cmd {
 		cmd.Args = append(cmd.Args, "--table=users", "--table=oidc_links", "--table=roles",
 			"--table=role_permissions", "--table=user_role_bindings", "--table=config",
 			"--table=api_tokens", "--table=share_links")
+		if _, ok := p.policy["management_objects"]; ok {
+			cmd.Args = append(cmd.Args, "--table=management_objects")
+		}
+		if _, ok := p.policy["management_key_state"]; ok {
+			cmd.Args = append(cmd.Args, "--table=management_key_state")
+		}
 		if _, ok := p.policy["mcp_tokens"]; ok {
 			cmd.Args = append(cmd.Args, "--table=mcp_tokens")
 		}

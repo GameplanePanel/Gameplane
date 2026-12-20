@@ -11,6 +11,8 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
+const managementObjects = "SELECT kind,namespace,name,uid,version,payload FROM management_objects"
+
 // legacyCredentialQueries lists the durable credential fields present in
 // the predecessor schema. Both backup formats compare the same projections.
 // Omit usage timestamps and transient sessions, which legitimately expire.
@@ -34,6 +36,14 @@ func legacyCredentialQueries(ctx context.Context, q db.Reader, normalize bool) (
 		share += ",''"
 	}
 	queries["share_links"] = share + " FROM share_links"
+	// Standalone credentials live in the panel database. The fenced dump
+	// must match the encrypted records and their exact registration targets.
+	if version >= "016" {
+		queries["management_objects"] = managementObjects
+	}
+	if version >= "017" {
+		queries["management_key_state"] = "SELECT singleton,key_id,previous_key_id FROM management_key_state"
+	}
 	if version >= "023" {
 		queries["mcp_tokens"] = "SELECT id,user_id,digest,session_epoch,expires_at,revoked_at FROM mcp_tokens"
 	}

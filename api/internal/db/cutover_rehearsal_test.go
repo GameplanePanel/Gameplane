@@ -353,6 +353,9 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if reflect.DeepEqual(stable, restored) || restored.Verify(stable) == nil {
 		t.Fatal("unreconciled restoration passed")
 	}
+	t.Run("standalone credentials", func(t *testing.T) {
+		checkStandaloneRecovery(t, s, cookie, input)
+	})
 	s = restoreReconciled()
 	exec("DELETE FROM sessions WHERE user_id=1")
 	if _, err := reset.Checkpoint(ctx, s, cookie, input); err == nil {

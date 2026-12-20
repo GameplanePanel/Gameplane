@@ -33,7 +33,8 @@ func (s *Store) BeginAccessReset(ctx context.Context) (*sql.Tx, error) {
 	if s.Driver == "postgres" {
 		// Older predecessors do not have these tables until migration.
 		// Hold the initial access state stable from inspection through commit.
-		if _, err := tx.ExecContext(ctx, `LOCK TABLE mcp_tokens,sftp_passwords,sftp_ssh_keys,sftp_service_tokens,sftp_cluster_endpoints,sftp_sessions,
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE management_objects,management_key_state,
+			mcp_tokens,sftp_passwords,sftp_ssh_keys,sftp_service_tokens,sftp_cluster_endpoints,sftp_sessions,
 			access_reset_state,access_reset_review,server_access_roles,deleted_server_role_ids,
 			workload_role_scopes,workload_role_inheritance,workload_permission_targets,workload_preview_receipts,
 			server_access_memberships,server_access_member_roles,access_blocks,access_owner_transfer_journal,
