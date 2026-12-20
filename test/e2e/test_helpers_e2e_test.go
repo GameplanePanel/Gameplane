@@ -137,7 +137,12 @@ func waitPVCBound(t *testing.T, ns, pvcName string, timeout time.Duration) {
 // the e2e-restic-creds Secret installed by fixtures/backup-restic-secret.yaml.
 func createBackup(t *testing.T, ns, name, gsName, repoSecretName, repoKey string) *unstructured.Unstructured {
 	t.Helper()
-	ctx := context.Background()
+	return createBackupAt(t, envInstance, ns, name, gsName, repoSecretName, repoKey)
+}
+
+func createBackupAt(t *testing.T, env *Env, ns, name, gsName, repoSecretName, repoKey string) *unstructured.Unstructured {
+	t.Helper()
+	ctx := t.Context()
 	bk := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Backup",
@@ -149,14 +154,22 @@ func createBackup(t *testing.T, ns, name, gsName, repoSecretName, repoKey string
 			"quiesce":   false,
 		},
 	}}
-	created, err := envInstance.Dyn.Resource(backupGVR).Namespace(ns).
-		Create(ctx, bk, metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
+	backups := env.Dyn.Resource(backupGVR).Namespace(ns)
+	created, err := backups.Create(ctx, bk, metav1.CreateOptions{})
+	if err != nil {
 		t.Fatalf("create backup %s/%s: %v", ns, name, err)
 	}
+	uid := created.GetUID()
+	if uid == "" {
+		t.Fatalf("created backup %s/%s without a UID", ns, name)
+	}
 	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(backupGVR).Namespace(ns).
-			Delete(context.Background(), name, metav1.DeleteOptions{})
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
+		if err := backups.Delete(cleanupCtx, name, opts); err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("delete backup %s/%s: %v", ns, name, err)
+		}
 	})
 	return created
 }
@@ -202,9 +215,14 @@ func waitBackupSucceeded(t *testing.T, ns, name string, timeout time.Duration) s
 
 func waitBackupSucceededContext(ctx context.Context, t *testing.T, ns, name string, timeout time.Duration) string {
 	t.Helper()
+	return waitBackupSucceededAt(ctx, t, envInstance, ns, name, timeout)
+}
+
+func waitBackupSucceededAt(ctx context.Context, t *testing.T, env *Env, ns, name string, timeout time.Duration) string {
+	t.Helper()
 	var snapshotID string
-	envInstance.Eventually(t, timeout, func() (bool, string) {
-		got, err := envInstance.Dyn.Resource(backupGVR).Namespace(ns).
+	env.Eventually(t, timeout, func() (bool, string) {
+		got, err := env.Dyn.Resource(backupGVR).Namespace(ns).
 			Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return false, "get backup: " + err.Error()
@@ -471,7 +489,7 @@ var (
 // the rest block until it's done.
 func ensureResticRepo(t *testing.T) {
 	t.Helper()
-	resticWarmupOnce.Do(func() { resticWarmupErr = resticWarmup() })
+	resticWarmupOnce.Do(func() { resticWarmupErr = resticWarmup(envInstance) })
 	if resticWarmupErr != nil {
 		t.Fatalf("restic warm-up: %v", resticWarmupErr)
 	}
@@ -481,8 +499,7 @@ func ensureResticRepo(t *testing.T) {
 // touch testing.T — it runs inside a sync.Once on behalf of whichever
 // parallel test got there first, and a t.Fatalf on another test's
 // goroutine is undefined behavior.
-func resticWarmup() error {
-	e := envInstance
+func resticWarmup(e *Env) error {
 	ctx := context.Background()
 	for _, fixture := range []string{"restic-server.yaml", "backup-restic-secret.yaml"} {
 		abs, err := filepath.Abs(filepath.Join("fixtures", fixture))

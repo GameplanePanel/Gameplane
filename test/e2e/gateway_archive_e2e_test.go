@@ -19,17 +19,89 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// Give the uploader and confirmer only their direct grants. The paired
-// servers have the same name and independent volumes and identities.
-func (p *gatewayParity) archiveConfirmation(t *testing.T) {
-	const ns = "gameplane-games"
-	server, template := p.name+"-ar", p.template+"-ar"
-	type site struct {
-		env                  *Env
-		cluster, uid, marker string
+const archivePairNamespace = "gameplane-games"
+
+type archiveSite struct {
+	pair                         *gatewayParity
+	env                          *Env
+	server, cluster, uid, marker string
+	backupUID                    string
+}
+
+func (s *archiveSite) query() string {
+	return "?namespace=" + archivePairNamespace + "&cluster=" + url.QueryEscape(s.cluster)
+}
+
+func (s *archiveSite) member(t *testing.T, actions ...string) *APIClient {
+	t.Helper()
+	_, client, subject := s.pair.newGatewayMember(t, "e2e-archive")
+	grants := []any{map[string]string{"action": "server.view"}}
+	for _, action := range actions {
+		grants = append(grants, map[string]string{"action": action})
 	}
-	sites := []*site{{env: envInstance, cluster: "local"}, {env: p.remote, cluster: p.cluster}}
-	checkData := func(t *testing.T, s *site) {
+	changeDirectMemberAt(t, s.pair.admin, "/servers/"+s.server+"/access/members", s.query(), subject, "invite", nil, grants...)
+	client.serverUID = s.uid
+	return client
+}
+
+func (s *archiveSite) preview(t *testing.T, c *APIClient, action string, ref map[string]any, want string) {
+	t.Helper()
+	operation := map[string]string{
+		"backups.view":           "GET /backups/{name}",
+		"backups.download":       "GET /backups/{name}:download",
+		"restores.upload":        "POST /restores:upload",
+		"restores.applyExisting": "POST /restores/{name}:confirm",
+	}[action]
+	item := map[string]any{"action": action, "operation": map[string]string{"transport": "HTTP", "name": operation}}
+	if ref != nil {
+		item["resource"] = ref
+	}
+	path := "/servers/" + s.server + "/access/preview" + s.query()
+	data := s.pair.expect(t, c, http.MethodPost, path, map[string]any{"expectedUid": s.uid, "requests": []any{item}}, http.StatusOK)
+	var got []struct{ Status string }
+	if json.Unmarshal(data, &got) != nil || len(got) != 1 || got[0].Status != want {
+		t.Fatalf("preview %s: %s, want %s", action, data, want)
+	}
+}
+
+// Both backups stay live while each site is checked. Selecting the other
+// site's UID must not serve either archive, even to a permitted downloader.
+func (s *archiveSite) download(t *testing.T, backup, otherUID string) {
+	t.Helper()
+	history := s.member(t, "backups.view")
+	downloader := s.member(t, "backups.view", "backups.download")
+	ref := map[string]any{"name": backup, "uid": s.backupUID}
+	path := "/backups/" + backup
+	s.preview(t, history, "backups.view", ref, "permitted")
+	data := s.pair.expect(t, history, http.MethodGet, path+s.query(), nil, http.StatusOK)
+	var record struct{ Metadata struct{ Name, UID string } }
+	if json.Unmarshal(data, &record) != nil || record.Metadata.Name != backup || record.Metadata.UID != s.backupUID {
+		t.Fatalf("%s history returned wrong backup %q, UID %q", s.cluster, record.Metadata.Name, record.Metadata.UID)
+	}
+	get := func(client *APIClient, uid, decision string, code int) []byte {
+		t.Helper()
+		s.preview(t, client, "backups.download", map[string]any{"name": backup, "uid": uid}, decision)
+		urlPath := path + ":download" + s.query() + "&format=zip&expectedUID=" + url.QueryEscape(uid)
+		return s.pair.expect(t, client, http.MethodGet, urlPath, nil, code)
+	}
+	get(history, s.backupUID, "denied", http.StatusForbidden)
+	get(downloader, otherUID, "unavailable", http.StatusNotFound)
+	body := get(downloader, s.backupUID, "permitted", http.StatusOK)
+	if marker, ok := readZip(t, body).find("site.txt"); !ok || strings.TrimSpace(string(marker)) != s.marker {
+		t.Fatalf("%s archive marker = %q, want %q", s.cluster, marker, s.marker)
+	}
+}
+
+// Four independent accounts on each site exercise the archive duties with
+// the same server name and distinct identities, data volumes and repositories.
+func (p *gatewayParity) archiveConfirmation(t *testing.T) {
+	const ns = archivePairNamespace
+	server, template := p.name+"-ar", p.template+"-ar"
+	sites := []*archiveSite{
+		{pair: p, env: envInstance, cluster: "local", server: server},
+		{pair: p, env: p.remote, cluster: p.cluster, server: server},
+	}
+	checkData := func(t *testing.T, s *archiveSite) {
 		t.Helper()
 		s.env.Eventually(t, 3*time.Minute, func() (bool, string) {
 			if ready, err := s.env.PodIsReady(t.Context(), ns, server+"-0"); err != nil || !ready {
@@ -56,32 +128,32 @@ func (p *gatewayParity) archiveConfirmation(t *testing.T) {
 		checkData(t, s)
 	}
 
+	t.Run("download", func(t *testing.T) {
+		ensureResticRepo(t)
+		if err := resticWarmup(p.remote); err != nil {
+			t.Fatalf("remote restic warm-up: %v", err)
+		}
+		backup := server + "-b"
+		for _, s := range sites {
+			bk := createBackupAt(t, s.env, ns, backup, server, "e2e-restic-creds", "repo")
+			s.backupUID = string(bk.GetUID())
+		}
+		if sites[0].backupUID == sites[1].backupUID {
+			t.Fatal("paired archives need distinct Backup UIDs")
+		}
+		for i, s := range sites {
+			t.Run(s.cluster, func(t *testing.T) {
+				waitBackupSucceededAt(t.Context(), t, s.env, ns, backup, 5*time.Minute)
+				s.download(t, backup, sites[1-i].backupUID)
+			})
+		}
+	})
+
 	for _, s := range sites {
 		t.Run(s.cluster, func(t *testing.T) {
-			q := "?namespace=" + ns + "&cluster=" + url.QueryEscape(s.cluster)
-			access := "/servers/" + server + "/access"
-			member := func(action string) *APIClient {
-				t.Helper()
-				_, client, subject := p.newGatewayMember(t, "e2e-archive")
-				changeDirectMemberAt(t, p.admin, access+"/members", q, subject, "invite", nil,
-					map[string]string{"action": "server.view"}, map[string]string{"action": "restores.view"}, map[string]string{"action": action})
-				client.serverUID = s.uid
-				return client
-			}
-			stager, confirmer := member("restores.upload"), member("restores.applyExisting")
-			preview := func(c *APIClient, ref map[string]any, want string) {
-				t.Helper()
-				item := map[string]any{"action": "restores.upload", "operation": map[string]string{"transport": "HTTP", "name": "POST /restores:upload"}}
-				if ref != nil {
-					item["action"], item["resource"] = "restores.applyExisting", ref
-					item["operation"] = map[string]string{"transport": "HTTP", "name": "POST /restores/{name}:confirm"}
-				}
-				data := p.expect(t, c, http.MethodPost, access+"/preview"+q, map[string]any{"expectedUid": s.uid, "requests": []any{item}}, http.StatusOK)
-				var got []struct{ Status string }
-				if json.Unmarshal(data, &got) != nil || len(got) != 1 || got[0].Status != want {
-					t.Fatalf("preview %s: %s, want %s", item["action"], data, want)
-				}
-			}
+			q := s.query()
+			stager := s.member(t, "restores.view", "restores.upload")
+			confirmer := s.member(t, "restores.view", "restores.applyExisting")
 			marker := "restored-" + s.cluster
 			data := buildZip(t, [][2]string{{"site.txt", marker}})
 			upload := func(c *APIClient, want int) []byte {
@@ -92,9 +164,9 @@ func (p *gatewayParity) archiveConfirmation(t *testing.T) {
 				}
 				return body
 			}
-			preview(confirmer, nil, "denied")
+			s.preview(t, confirmer, "restores.upload", nil, "denied")
 			upload(confirmer, http.StatusForbidden)
-			preview(stager, nil, "permitted")
+			s.preview(t, stager, "restores.upload", nil, "permitted")
 			var selection struct{ Restore, RestoreUID string }
 			if err := json.Unmarshal(upload(stager, http.StatusAccepted), &selection); err != nil || selection.Restore == "" || selection.RestoreUID == "" {
 				t.Fatalf("missing staged restore identity: %v", err)
@@ -116,7 +188,7 @@ func (p *gatewayParity) archiveConfirmation(t *testing.T) {
 			}
 			confirm := func(c *APIClient, generation int64, decision string, want int) {
 				t.Helper()
-				preview(c, map[string]any{"name": name, "uid": selection.RestoreUID, "generation": generation}, decision)
+				s.preview(t, c, "restores.applyExisting", map[string]any{"name": name, "uid": selection.RestoreUID, "generation": generation}, decision)
 				p.expect(t, c, http.MethodPost, "/restores/"+name+":confirm"+q, map[string]any{"uid": selection.RestoreUID, "generation": generation}, want)
 			}
 			generation := staged.GetGeneration()
