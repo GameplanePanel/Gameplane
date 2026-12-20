@@ -230,3 +230,57 @@ func checkShippedRoles(t *testing.T, source string) {
 	call("POST", "/servers", map[string]any{"metadata": map[string]string{"name": "sibling"}}, 403)
 	call("PUT", "/security-settings", map[string]bool{"allowRootOverrides": true}, 403)
 }
+
+func TestOperatorWithoutReviewedPathsThroughHTTP(t *testing.T) {
+	rt, user, k, gs := inlineTestPlacement(t)
+	const ns = scope.DefaultNamespace
+	const server = "/servers/arena"
+	ctx := t.Context()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := rt.Store.DB.ExecContext(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+		VALUES (?,'local',?,'arena','local-generation',?,'server-uid','[]')`, user.ID, ns, "uid-"+ns)
+	exec(`INSERT INTO server_access_member_roles(user_id,registration_uid,namespace_uid,server_uid,role_id)
+		VALUES (?,'local-generation',?,'server-uid',?)`, user.ID, "uid-"+ns, sa.Viewer)
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountServerSettings(r, rt.Registry, nil)
+	r.Post("/servers/{name}/files/write", func(http.ResponseWriter, *http.Request) {
+		t.Fatal("unreviewed file write reached the agent proxy")
+	})
+	check := func(value, decision string, status int, stored string) {
+		t.Helper()
+		req := []previewRequest{
+			{Action: "settings.general.edit", Selector: sa.Selector{Field: "description"}, Operation: sa.Operation{Transport: "HTTP", Name: "PUT /servers/{name}/settings/general"}, Value: value},
+			{Action: "files.write", Selector: sa.Selector{Path: "server.cfg", Mode: "exact"}, Operation: access.Projection("files.write"), Value: "file"},
+		}
+		body := map[string]any{"expectedUid": string(gs.GetUID()), "requests": req}
+		rr := doWithUser(t, r, http.MethodPost, server+"/access/preview", body, user)
+		var d []access.Decision
+		if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &d) != nil || len(d) != 2 || d[0].Status != decision || d[1].Status != access.Denied {
+			t.Fatalf("%s preview = %d %s", value, rr.Code, rr.Body)
+		}
+		if rr := doWithUser(t, r, http.MethodPost, server+"/files/write?path=server.cfg", "changed", user); rr.Code != 403 {
+			t.Fatalf("%s file write = %d %s", value, rr.Code, rr.Body)
+		}
+		data := sectionData{UID: string(gs.GetUID()), ResourceVersion: gs.GetResourceVersion(), Fields: map[string]any{"description": value}}
+		if rr := doWithUser(t, r, http.MethodPut, server+"/settings/general", data, user); rr.Code != status {
+			t.Fatalf("%s save = %d %s, want %d", value, rr.Code, rr.Body, status)
+		}
+		live, err := k.GetServer(ctx, ns, gs.GetName())
+		if err != nil || live.GetAnnotations()["gameplane.local/description"] != stored {
+			t.Fatalf("%s description: %v, %v", value, live, err)
+		}
+		gs = live
+	}
+	check("viewer", access.Denied, 403, "")
+	exec("UPDATE server_access_member_roles SET role_id=? WHERE user_id=?", sa.Operator, user.ID)
+	check("operator", access.Permitted, 200, "operator")
+	exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+		VALUES('description',?,'local','local-generation',?,?,'arena','server-uid','settings.general.edit','[{"field":"description"}]')`, user.ID, ns, "uid-"+ns)
+	check("blocked", access.Denied, 403, "operator")
+}

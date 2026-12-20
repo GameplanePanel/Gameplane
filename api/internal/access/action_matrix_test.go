@@ -35,7 +35,7 @@ func TestOrdinaryActionMatrix(t *testing.T) {
 		{"files.create files.mkdir", "files.list", "files.write"},
 		{"files.write", "files.read", "files.create"},
 		{"files.upload", "files.create files.list", "files.delete"},
-		{"files.rename", "files.read files.list", "files.delete"},
+		{"files.rename", "files.read files.list files.delete files.create", "files.write"},
 		{"files.delete", "files.read", "files.rename"},
 		{"files.archiveDownload", "files.list files.read files.download", "files.archiveCreate"},
 		{"files.archiveCreate", "files.list files.read files.create", "files.archiveDownload"},
@@ -82,6 +82,14 @@ func TestOrdinaryActionMatrix(t *testing.T) {
 	game.Template, sibling.Template = command.Template, command.Template
 	f.direct(game, "", sa.Grant{Action: "server.view"})
 	f.direct(sibling, "", sa.Grant{Action: "server.view"})
+	f.binding(game, "retained", game.Namespace, game.NamespaceUID)
+	independent := map[string]string{
+		"settings.general.edit": "servers:write",
+		"players.kick":          "servers:write",
+		"files.rename":          "servers:write",
+		"schedules.resume":      "schedules:write",
+		"restores.createNew":    "backups:restore",
+	}
 	selectGrant := func(id, subject string) sa.Grant {
 		a, ok := sa.Lookup(id)
 		if !ok {
@@ -199,6 +207,29 @@ func TestOrdinaryActionMatrix(t *testing.T) {
 							operation := request(chosen, op)
 							check(missing, operation, Denied)
 							check(blocked, operation, Denied)
+						}
+					}
+				}
+				if key := independent[id]; key != "" {
+					f.exec("INSERT INTO role_permissions(role_name,permission) VALUES ('retained',?)", key)
+					t.Cleanup(func() { f.exec("DELETE FROM role_permissions WHERE role_name='retained'") })
+					save(game, append(slices.Clone(deps), chosen))
+					both := f.snap(game)
+					save(game, deps)
+					remaining := f.snap(game)
+					f.exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+						VALUES('held',?,?,?,?,?,?,?,?,'[]')`, alex, game.Cluster, game.RegistrationUID, game.Namespace, game.NamespaceUID, game.Name, game.UID, id)
+					t.Cleanup(func() { f.exec("DELETE FROM access_blocks WHERE id='held'") })
+					held := f.snap(game)
+					for _, op := range action.Operations {
+						r := request(chosen, op)
+						check(both, r, Permitted)
+						check(remaining, r, Permitted)
+						check(held, r, Denied)
+						diff := Preview(both, remaining, []Request{r}, gates)[0]
+						if len(diff.Before.Grants) != 2 || len(diff.After.Grants) != 1 ||
+							diff.After.Grants[0].Kind != "scoped-fleet" || diff.After.Grants[0].ID != key {
+							t.Fatalf("%s %v lost the independent %s source: %+v", id, op, key, diff)
 						}
 					}
 				}

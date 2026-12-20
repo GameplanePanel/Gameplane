@@ -180,11 +180,48 @@ func TestSchedulePreviewAndWriteUseLiveInputs(t *testing.T) {
 	preview("schedules.edit", edit, 0, access.Unavailable)
 	call("PUT", path, edit.Object, 403)
 
+	var full string
+	if err := store.DB.QueryRowContext(ctx, "SELECT grants FROM server_access_memberships WHERE user_id=? AND server_uid=?", user, string(gs.GetUID())).Scan(&full); err != nil {
+		t.Fatal(err)
+	}
+	setGrants := func(grants string) {
+		t.Helper()
+		if _, err := store.DB.ExecContext(ctx, "UPDATE server_access_memberships SET grants=? WHERE user_id=? AND server_uid=?", grants, user, string(gs.GetUID())); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, paused := range []bool{true, false} {
 		job := read(path)
 		_ = unstructured.SetNestedField(job.Object, paused, "spec", "suspend")
+		if !paused {
+			// Preserve the independent assignment on the other server. It must
+			// not supply any missing duty on the original schedule.
+			const base = `[{"action":"server.view"},{"action":"schedules.view"},{"action":"backups.view"},{"action":"backups.create"}`
+			setGrants(base + "]")
+			reject := func(proposal *unstructured.Unstructured) {
+				t.Helper()
+				preview("schedules.resume", proposal, job.GetGeneration(), access.Denied)
+				call("PUT", path, proposal.Object, 403)
+				live := read(path)
+				suspended, _, _ := unstructured.NestedBool(live.Object, "spec", "suspend")
+				_, retained, _ := unstructured.NestedMap(live.Object, "spec", "retention")
+				if !suspended || retained || strAt(live, "spec", "serverRef", "name") != gs.GetName() {
+					t.Fatal("failed resume changed the live schedule")
+				}
+			}
+			reject(job)
+			setGrants(base + `,{"action":"schedules.resume"}]`)
+			prune := job.DeepCopy()
+			_ = unstructured.SetNestedMap(prune.Object, map[string]any{"keepLast": int64(2)}, "spec", "retention")
+			reject(prune)
+			move := job.DeepCopy()
+			_ = unstructured.SetNestedField(move.Object, "other", "spec", "serverRef", "name")
+			reject(move)
+			preview("schedules.resume", job, job.GetGeneration(), access.Permitted)
+		}
 		call("PUT", path, job.Object, 200)
 	}
+	setGrants(full)
 	schedules := k.Dynamic.Resource(kube.GVRs["schedules"]).Namespace(ns)
 	saved, err := schedules.Get(ctx, "midnight", metav1.GetOptions{})
 	if err != nil || saved.GetAnnotations()[access.RecoveryDestinationUID] != "repo-uid" || strAt(saved, "spec", "repoRef", "name") != "gitops" {
