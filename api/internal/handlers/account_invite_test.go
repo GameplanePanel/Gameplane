@@ -39,9 +39,31 @@ func TestExplicitManualAccess(t *testing.T) {
 			t.Fatalf("explicit null %s created a pending account: %d", field, code)
 		}
 	}
-	status, data := doReq(t, "GET", srv.URL+"/users/lookup?username=candidate2", nil)
+	seedUser(t, store, "active", assignedServersOnly, "local-active-password")
+	suspended := seedUser(t, store, "suspended", assignedServersOnly, "local-blocked-password")
+	noLogin := seedUser(t, store, "no-login", assignedServersOnly, "")
+	if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", suspended); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DB.ExecContext(t.Context(), "INSERT INTO oidc_links(user_id,issuer,subject,email) VALUES (?,'https://disabled.example','off','')", noLogin); err != nil {
+		t.Fatal(err)
+	}
+	lookup := srv.URL + "/users/lookup?username="
+	missing, neutral := doReq(t, "GET", lookup+"missing", nil)
+	if missing != 404 {
+		t.Fatalf("missing account returned %d", missing)
+	}
+	for _, hidden := range []string{"candidate2", "suspended", "no-login", "activ"} {
+		if status, data := doReq(t, "GET", lookup+hidden, nil); status != missing || string(data) != string(neutral) {
+			t.Fatalf("lookup disclosed %q: %d %s, want %d %s", hidden, status, data, missing, neutral)
+		}
+	}
+	if status, _ := doReq(t, "GET", lookup+"active&username=suspended", nil); status != 400 {
+		t.Fatalf("ambiguous account returned %d", status)
+	}
+	status, data := doReq(t, "GET", lookup+"active", nil)
 	var selected map[string]any
-	if status != 200 || json.Unmarshal(data, &selected) != nil || len(selected) != 2 || selected["username"] != "candidate2" {
+	if status != 200 || json.Unmarshal(data, &selected) != nil || len(selected) != 2 || selected["username"] != "active" {
 		t.Fatalf("exact lookup: %d %s", status, data)
 	}
 	if status, _ := doReq(t, "GET", srv.URL+"/users?usernamePrefix=candidate", nil); status != 403 {

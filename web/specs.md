@@ -131,6 +131,7 @@ The multi-slice rebuild is complete: the previous Radix-based primitives that us
 
 **New composition root:**
 - **`AppLayout.tsx` (T042)** — layout orchestrator: composes `AppShell` (layout), `Sidebar` (fixed or drawer variant), `TopBar` (breadcrumbs + search + notifications), and the authenticated page outlet. Owns identity loading, 401 redirects, permission-aware navigation and appearance integration. The ordinary shell has no global cluster selector; infrastructure navigation uses the registry's inventory capabilities.
+- While a background identity poll retries or the service is temporarily unavailable, retain the last confirmed identity and keep editors mounted. A 401 or 403 clears that identity. Never restore it on a later failed poll. With no confirmed identity, wait for a successful read before rendering privileged views.
 
 **New layout atoms (T045–T048, T050, T052):**
 - **`ui/AppShell.tsx` (T045)** — pure layout wrapper: renders sidebar fixed-width, topbar + main content in flex column. No mobile logic (owned by Sidebar's drawer variant).
@@ -339,7 +340,7 @@ Console and log WebSockets use `web/src/lib/ws.ts`. Bind each channel to the sel
 The action dialogs in `web/src/components/server/` use the current server target.
 
 - **Clone** previews the prospective name and the copy’s placement, policy and destination. Recheck the source UID and generation before submission. Capture starts off. Keep workload control pins and service credentials out of the copy.
-- **Transfer** requires owner or target administrator authority. With `users:list` or `users:read`, choose from the authorized directory. With only `users:lookup`, identify the recipient by exact username. Without either form of discovery, enter a known positive, safe integer user ID. A failed directory read cannot fall back to another mode. Show the exact recipient and recheck it at confirmation. Hide an undisclosed owner. An authority or target change withdraws the review. The server rejects an ineligible recipient. Other grants determine the previous owner’s remaining access.
+- **Transfer** requires owner or primary panel administrator authority and effective visibility. Read eligible recipients through the server’s `access/transfer-options` endpoint. With `users:list` or `users:read`, choose from the authorized directory. With only `users:lookup`, identify the recipient by exact username. Without either form of discovery, enter a known positive, safe integer user ID. A failed directory read cannot fall back to another mode. Show the exact recipient and recheck it at confirmation. Hide an undisclosed owner. An authority or target change withdraws the review. The server rejects an ineligible recipient. Other grants determine the previous owner’s remaining access.
 - **Wipe and delete** have separate confirmations. A wipe asks the operator to confirm the server name.
 - **ServerStatusCard** shows a dash when the agent reports no game version.
 - **ServerActionsCard** checks each named command’s declared transport, action and effects. A `currentFrom` parameter can use a live metric until the user edits it. A moderation command also requires its current capability.
@@ -753,7 +754,7 @@ package.json                # @gameplane/web v0.6.3; dev: vite, npm scripts for 
 
 `/users` shows the operations available to the signed-in person. An administrator can open Users, Panel Roles, Service Accounts, Identity Providers and Server Role Library. Identity providers are configured in Admin Settings → Authentication. At narrow widths, wrap whole tabs with single-line labels and counts. An unusually long translated label can scroll inside the tab list (OpenPencil `621384123-135`).
 
-`users:list` provides a limited directory. `users:read` provides full rows. `users:lookup` permits an exact lookup without directory browsing. Check profile, edit, token, SFTP and role assignment privileges independently. A change of account or authority removes obsolete editors, receipts and private data. A failed directory request cannot be treated as an empty result.
+`users:list` provides a limited directory. `users:read` provides full rows. `users:lookup` permits an exact lookup of a grant-eligible username without directory browsing. Check profile, edit, token, SFTP and role assignment privileges independently. A change of account or authority removes obsolete editors, receipts and private data. A failed directory request cannot be treated as an empty result.
 
 Server Detail → Access separates direct membership from inherited fleet or workload roles. Identify the contributing role, its source and scope. Distinguish duplicate names by ID. A user can hold several direct roles or individual actions. Inherited grants are managed at their source. A Block can still deny an action. Invite, edit and remove are independently gated. Current member decisions prevent self-edit, changes above the caller’s authority and changes that conflict with a pending review.
 

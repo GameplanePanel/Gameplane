@@ -40,12 +40,20 @@ vi.mock("@/lib/endpoints", async (importOriginal) => {
     Servers: { ...actual.createResourceClient(...args).Servers, get: mockGetServer, transfer: mockTransfer },
     withSignal: (signal: AbortSignal) => createResourceClient(args[0], signal),
   }));
-  return { ...actual, Servers, Users: { ...actual.Users, list: mockListUsers }, createResourceClient };
+  return { ...actual, Servers, createResourceClient };
 });
 
 const actor = (...permissions:string[]) => makeUser({id:77,permissions:{"*":permissions}});
 const submit = () => screen.getByRole("button",{name:"Transfer"});
 const openDialog = () => <TransferServerDialog name="test-server" open onOpenChange={vi.fn()} />;
+const optionsPath = "/servers/test-server/access/transfer-options";
+function transferParams(request: Request) {
+  const params = new URL(request.url).searchParams;
+  expect(params.getAll("cluster")).toEqual(["remote"]);
+  expect(params.getAll("namespace")).toEqual(["default"]);
+  expect(request.headers.get("X-Gameplane-Server-UID")).toBe("server-uid");
+  return params;
+}
 function renderWithQuery(component: ReactNode, permissions = ["users:read"], fullSettings=true) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -65,6 +73,14 @@ describe("TransferServerDialog", () => {
     mockTransfer.mockResolvedValue(undefined);
     mockGetServer.mockResolvedValue(mockServer);
     mockListUsers.mockResolvedValue(mockUsers);
+    server.use(http.get(optionsPath, async ({request}) => {
+      expect(transferParams(request).has("username")).toBe(false);
+      try {
+        return HttpResponse.json(await mockListUsers());
+      } catch {
+        return new HttpResponse(null, {status:403});
+      }
+    }));
   });
 
   it("uses only IDs and names for users:list without requesting exact lookup",async()=>{
@@ -75,7 +91,7 @@ describe("TransferServerDialog", () => {
     expect(screen.queryByRole("button",{name:"Look up"})).toBeNull();
   });
 
-  it("excludes a pending account identified by the full users:read projection",async()=>{
+  it("discards a pending account even if an older projection includes it",async()=>{
     mockListUsers.mockResolvedValue([...mockUsers,{id:10,username:"pending",provider:"pending"}]);
     renderWithQuery(openDialog(),["users:read"]);
     await userEvent.click(await screen.findByRole("button",{name:"Select a user…"}));
@@ -85,10 +101,10 @@ describe("TransferServerDialog", () => {
 
   it("looks up only the requested username, withdraws on edits, and confirms the same ID",async()=>{
     const names:string[]=[];
-    server.use(http.get("/users/lookup",({request})=>{
-      const username=new URL(request.url).searchParams.get("username")!;
+    server.use(http.get(optionsPath,({request})=>{
+      const username=transferParams(request).get("username")!;
       names.push(username);
-      return HttpResponse.json({username,id:42});
+      return HttpResponse.json([{username,id:42}]);
     }));
     renderWithQuery(openDialog(),["users:lookup"]);
     const name=await screen.findByRole("textbox",{name:"Exact username"});
@@ -110,7 +126,7 @@ describe("TransferServerDialog", () => {
 
   it("refuses a replacement account returned at confirmation",async()=>{
     let id=42;
-    server.use(http.get("/users/lookup",()=>HttpResponse.json({username:"river",id})));
+    server.use(http.get(optionsPath,()=>HttpResponse.json([{username:"river",id}])));
     renderWithQuery(openDialog(),["users:lookup"]);
     await userEvent.type(await screen.findByRole("textbox",{name:"Exact username"}),"river");
     await userEvent.click(screen.getByRole("button",{name:"Look up"}));
@@ -121,6 +137,32 @@ describe("TransferServerDialog", () => {
     expect(submit()).toBeDisabled();
     expect(mockTransfer).not.toHaveBeenCalled();
   });
+
+  it("withdraws a directory selection that becomes ineligible before confirmation", async () => {
+    renderWithQuery(openDialog(), ["users:list"]);
+    await userEvent.click(await screen.findByRole("button", {name:"Select a user…"}));
+    await userEvent.click(await screen.findByRole("option", {name:"bob (#2)"}));
+    await screen.findByText("Transfer this server to bob (#2)?");
+    mockListUsers.mockResolvedValue(mockUsers.filter(u => u.id !== 2));
+    await userEvent.click(submit());
+    await waitFor(() => expect(screen.queryByText(/Transfer this server to/)).toBeNull());
+    expect(mockTransfer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { reason: "missing", rows: [] },
+    { reason: "mismatched", rows: [{ username: "other", id: 44 }] },
+    { reason: "ambiguous", rows: [{ username: "river", id: 44 }, { username: "river", id: 45 }] },
+  ])(
+    "refuses a $reason exact response", async ({ rows }) => {
+      server.use(http.get(optionsPath, () => HttpResponse.json(rows)));
+      renderWithQuery(openDialog(), ["users:lookup"]);
+      await userEvent.type(await screen.findByRole("textbox", {name:"Exact username"}), "river");
+      await userEvent.click(screen.getByRole("button", {name:"Look up"}));
+      expect(await screen.findByRole("alert")).toHaveTextContent("could not be verified");
+      expect(submit()).toBeDisabled();
+    },
+  );
 
   it("accepts only a positive, safe account ID without directory permissions, and omits a redacted owner",async()=>{
     mockGetServer.mockResolvedValue({...mockServer,metadata:{...mockServer.metadata,annotations:undefined}});

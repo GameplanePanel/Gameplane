@@ -850,6 +850,10 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     // `confirm` must equal the server name.
     wipeData: (name: string, confirm: string, ns?: string) =>
       api<void>(withNS(`/servers/${name}:wipe-data`, ns), { method: "POST", body: { confirm } }),
+    transferOptions: (name: string, ns?: string, username?: string) => {
+      const search = username === undefined ? "" : "?username=" + encodeURIComponent(username);
+      return api<Pick<User, "id" | "username">[]>(withNS(`/servers/${encodeURIComponent(name)}/access/transfer-options` + search, ns));
+    },
     // Transfers ownership to an active account. Other access sources are independent.
     transfer: (name: string, userId: number, ns?: string) =>
       api<void>(withNS(`/servers/${name}:transfer`, ns), { method: "POST", body: { userId } }),

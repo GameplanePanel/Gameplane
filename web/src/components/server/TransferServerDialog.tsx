@@ -6,10 +6,9 @@ import {
   TextField, Label, Input, Description,
 } from "@heroui/react";
 import { ChevronDown } from "lucide-react";
-import { isValidAccount, lookupAccount } from "@/components/access/AccessAccountField";
+import { isValidAccount } from "@/components/access/AccessAccountField";
 import { useResourceAccess, useResourceClient, useResourceTarget, resourceKey, type ResourceTarget, type ServerAccess } from "@/lib/resourceTarget";
 import { can, useMe } from "@/lib/auth";
-import { Users } from "@/lib/endpoints";
 import { errorTextIntl } from "@/lib/errors";
 import { OWNER_ANNOTATION, OWNER_ID_ANNOTATION } from "@/lib/annotations";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -88,7 +87,8 @@ function TransferForm({
   target, onOpenChange, onTransferred, review, recheck, failed,
 }: TransferProps & {review:ReturnType<typeof reviewFor>;recheck:()=>Promise<boolean>;failed:boolean}) {
   const intl=useOptionalIntl();
-  const {Servers}=useResourceClient(target);
+  const client=useResourceClient(target);
+  const {Servers}=client;
   const qc=useQueryClient();
   const active=useRef(false);
   useEffect(()=>{
@@ -102,12 +102,19 @@ function TransferForm({
   const exact=!!review && !directory && review.lookup;
   const users=useQuery({
     queryKey:resourceKey(target,"transfer-candidates",review?.actor,review?.read,review?.list),
-    queryFn:()=>Users.list(),
+    queryFn:({signal})=>client.withSignal(signal).Servers.transferOptions(target.name,target.namespace),
     enabled:directory, retry:false, staleTime:0, gcTime:0, refetchInterval:5000,
   });
+  const candidates=(rows?:Pick<User,"id"|"username"|"provider"|"enrollment">[])=>rows?.filter(row=>
+    row.provider!=="pending" && !row.enrollment && row.username && Number.isSafeInteger(row.id) &&
+    row.id>0 && String(row.id)!==review?.ownerId && row.username!==review?.owner) ?? [];
+  const lookupAccount=async(input:string)=>{
+    const username=input.trim();
+    const rows=await Servers.transferOptions(target.name,target.namespace,username);
+    if (rows.length!==1 || rows[0].username!==username) return null;
+    return candidates(rows)[0] ?? null;
+  };
   const lookup=useMutation({mutationFn:lookupAccount});
-  const candidates=(rows?:User[])=>rows?.filter(row=>row.provider!=="pending" && !row.enrollment && row.username &&
-    Number.isSafeInteger(row.id) && row.id>0 && String(row.id)!==review?.ownerId && row.username!==review?.owner) ?? [];
   const available=directory && users.isSuccess ? candidates(users.data) : [];
   const matches=(row:Recipient,other:Recipient)=>row.id===other.id && row.username===other.username;
   if (choice && !available.some(row=>matches(row,choice))) setChoice(undefined);

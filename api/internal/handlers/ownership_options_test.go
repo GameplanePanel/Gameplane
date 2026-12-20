@@ -107,8 +107,11 @@ func TestTransferOptionsAreEligibleAndScopedToOwnerAndDirectory(t *testing.T) {
 	if err := blockContentAction(ctx, &access.Runtime{Store: store}, owner, "server.view"); err != nil {
 		t.Fatal(err)
 	}
-	call(owner, "local", "local-uid", "", 200) // the fixture's Block is pinned to a different UID
-	exec("UPDATE access_blocks SET server_uid='local-uid' WHERE subject_user=?", owner)
+	// A same-name replacement keeps a stale Block on hold until review.
+	call(owner, "local", "local-uid", "", 404)
+	exec("UPDATE access_blocks SET server_name='sibling' WHERE subject_user=?", owner)
+	call(owner, "local", "local-uid", "", 200)
+	exec("UPDATE access_blocks SET server_name='arena',server_uid='local-uid' WHERE subject_user=?", owner)
 	call(owner, "local", "local-uid", "", 404)
 	call(owner, "remote", "remote-uid", "", 200)
 }

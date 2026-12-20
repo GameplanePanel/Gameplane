@@ -2936,6 +2936,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/servers/{name}/access/transfer-options": {
+        parameters: {
+            query?: {
+                /** @description Workload cluster registration. The configured default applies when omitted. */
+                cluster?: components["parameters"]["Cluster"];
+                /** @description Workload namespace. Defaults to gameplane-games. */
+                namespace?: components["parameters"]["Namespace"];
+            };
+            header?: {
+                /** @description The GameServer UID selected in the indicated registration and namespace. */
+                "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * List eligible recipients of a server ownership transfer
+         * @description Requires effective server.view and owner or primary panel administrator authority. Supply one exact username with users:lookup, or omit it with users:list. Users with users:read can use either form. Excludes the current owner, suspended and pending accounts, and accounts without an enabled sign-in method.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Workload cluster registration. The configured default applies when omitted. */
+                    cluster?: components["parameters"]["Cluster"];
+                    /** @description Workload namespace. Defaults to gameplane-games. */
+                    namespace?: components["parameters"]["Namespace"];
+                    username?: string;
+                };
+                header?: {
+                    /** @description The GameServer UID selected in the indicated registration and namespace. */
+                    "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                };
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Account IDs and usernames. An exact lookup returns zero or one match. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: int64 */
+                            id: number;
+                            username: string;
+                        }[];
+                    };
+                };
+                /** @description Invalid or repeated username */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Insufficient authority */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Server unavailable or hidden */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Selected server UID changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/servers/{name}/access/members/options": {
         parameters: {
             query?: never;
@@ -4033,7 +4125,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Look up an exact account username */
+        /** Look up a grant-eligible account by exact username */
         get: {
             parameters: {
                 query: {
@@ -4045,7 +4137,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Account ID and username */
+                /** @description Eligible account ID and username */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -4065,7 +4157,7 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description No matching account */
+                /** @description No matching eligible account */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -9657,7 +9749,7 @@ export interface paths {
         put?: never;
         /**
          * Open an edit session
-         * @description The caller, file path and live server identity must match throughout the session. Upload permission and the underlying create or write permissions are required.
+         * @description The credential, server UID, path and effective file policy must match through commit. Requires files.upload and either files.create with files.list for a new file or files.write with files.read for an existing file. The parent directory must exist. Use existing after finding a file, or excl after observing its absence. These flags are mutually exclusive. With keep, copy existing content into the edit first.
          */
         post: {
             parameters: {
@@ -9669,6 +9761,8 @@ export interface paths {
                     path: string;
                     keep?: boolean;
                     excl?: boolean;
+                    /** @description Require an existing file */
+                    existing?: boolean;
                 };
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
@@ -9681,8 +9775,28 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Session id */
+                /** @description Session ID and the initial byte length of the staged copy */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            /** Format: int64 */
+                            size: number;
+                        };
+                    };
+                };
+                /** @description Insufficient path rights or credential scope */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Existing file or parent not found */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -13795,7 +13909,7 @@ export interface paths {
         put?: never;
         /**
          * Transfer ownership to an active account
-         * @description Supply a known user ID, or resolve it using authorized directory access. Requires effective server.view and owner or primary panel administrator authority. The former owner's share links are revoked. Their other permissions continue to apply.
+         * @description Supply a known user ID, or select a candidate from GET /servers/{name}/access/transfer-options. Requires effective server.view and owner or primary panel administrator authority. The former owner's share links are revoked. Their other permissions continue to apply.
          */
         post: {
             parameters: {

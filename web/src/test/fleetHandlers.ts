@@ -70,6 +70,14 @@ export const fleetHandlers = [
     const resource = await response.json() as GameServer;
     return fixture(request, "/templates/" + encodeURIComponent(resource.spec.templateRef.name));
   }),
+  http.get("/servers/:name/access/transfer-options", async ({request}) => {
+    const name = new URL(request.url).searchParams.get("username");
+    const response = await fixture(request, "/users");
+    if (!response.ok) return new HttpResponse(null, {status: response.status});
+    const rows = await response.json() as User[];
+    return HttpResponse.json(rows.filter(u => u.provider !== "pending" && !u.enrollment && (name === null || u.username === name))
+      .map(({id,username}) => ({id,username})));
+  }),
   http.get("/servers/:name/access/recovery-options", ({request}) => {
     const { name, uid } = makeDestination();
     return HttpResponse.json(new URL(request.url).searchParams.get("projection") === "references"

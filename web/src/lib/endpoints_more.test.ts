@@ -59,6 +59,11 @@ describe("Servers endpoints (uncovered)", () => {
     await expectCall(Servers.update("s1", {} as never), "/servers/s1", "PUT");
     await expectCall(Servers.remove("s1"), "/servers/s1", "DELETE");
   });
+  it("scopes transfer candidates and encodes exact account names", async () => {
+    await expectCall(Servers.transferOptions("s1", "games"), "/servers/s1/access/transfer-options?namespace=games");
+    await expectCall(Servers.transferOptions("s1", "games", "x&y"),
+      "/servers/s1/access/transfer-options?username=x%26y&namespace=games");
+  });
   it("wipeData / transfer carry confirm/userId bodies", async () => {
     await Servers.wipeData("s1", "s1");
     expect(last().url).toBe("/servers/s1:wipe-data");

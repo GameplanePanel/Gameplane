@@ -73,7 +73,8 @@ func eligibleRecipients(ctx context.Context, store *db.Store, q db.Reader, filte
 		if err := rows.Scan(&entry.ID, &entry.Username, &credential, &issuer); err != nil {
 			return nil, fmt.Errorf("read grant recipient: %w", err)
 		}
-		if !(local && credential || issuers[issuer]) || len(recipients) > 0 && recipients[len(recipients)-1].ID == entry.ID {
+		eligible := local && credential || issuer != "" && issuers[issuer]
+		if !eligible || len(recipients) > 0 && recipients[len(recipients)-1].ID == entry.ID {
 			continue
 		}
 		recipients = append(recipients, entry)
@@ -229,6 +230,7 @@ func decodeManualAccount(body io.Reader, account *createUserReq) bool {
 }
 
 func (h *userHandler) exactAccount(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if !panelCan(auth.UserFromContext(req.Context()), "users:lookup", "users:read") {
 		accountDenied(w, req)
 		return
@@ -238,15 +240,14 @@ func (h *userHandler) exactAccount(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteMessage(w, req, messages.New("server.users.invalid_username", nil))
 		return
 	}
-	var id int64
-	err := h.db.DB.QueryRowContext(req.Context(), "SELECT id FROM users WHERE username=?", names[0]).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
-		return
-	}
+	rows, err := eligibleRecipients(req.Context(), h.db, h.db.DB, recipientFilter{username: names[0]})
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
 	}
-	writeJSON(w, map[string]any{"id": id, "username": names[0]})
+	if len(rows) != 1 {
+		httperr.WriteMessage(w, req, messages.New("server.common.user_not_found", nil))
+		return
+	}
+	writeJSON(w, rows[0])
 }

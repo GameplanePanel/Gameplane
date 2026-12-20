@@ -95,12 +95,11 @@ describe("DangerSection", () => {
         }),
       ),
       http.get("/users/me",()=>HttpResponse.json({id:77,permissions:{"*":["users:read"]}})),
-      http.get("/users", () =>
-        HttpResponse.json([
-          { id: 1, username: "root", displayName: "Root", email: "", role: "admin", provider: "local" },
-          { id: 2, username: "bob", displayName: "Bob", email: "", role: "viewer", provider: "local" },
-        ]),
-      ),
+      http.get("/servers/alpha/access/transfer-options", ({request}) => {
+        expect(request.headers.get("X-Gameplane-Server-UID")).toBe("verified");
+        expect(new URL(request.url).searchParams.get("cluster")).toBe("remote");
+        return HttpResponse.json([{id:2, username:"bob"}]);
+      }),
       http.post("/servers/alpha:transfer", async ({ request }) => {
         expect(request.headers.get("X-Gameplane-Server-UID")).toBe("verified");
         expect(new URL(request.url).searchParams.get("cluster")).toBe("remote");

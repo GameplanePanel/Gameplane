@@ -2218,6 +2218,38 @@ paths:
         "403": { description: "Missing membership removal duty or delegation authority" }
         "404": { description: "Local role or server hidden or unavailable" }
         "409": { description: "Role is in use or the server identity changed" }
+  '/servers/{name}/access/transfer-options':
+    parameters:
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { "$ref": "#/components/parameters/Cluster" }
+      - { "$ref": "#/components/parameters/Namespace" }
+      - { "$ref": "#/components/parameters/ServerUID" }
+    get:
+      summary: List eligible recipients of a server ownership transfer
+      description: >-
+        Requires effective server.view and owner or primary panel administrator authority.
+        Supply one exact username with users:lookup, or omit it with users:list.
+        Users with users:read can use either form. Excludes the current owner, suspended
+        and pending accounts, and accounts without an enabled sign-in method.
+      parameters:
+        - { name: username, in: query, schema: { type: string, minLength: 1, maxLength: 64 } }
+      responses:
+        '200':
+          description: Account IDs and usernames. An exact lookup returns zero or one match.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [id, username]
+                  properties:
+                    id: { type: integer, format: int64, minimum: 1 }
+                    username: { type: string }
+        '400': { description: Invalid or repeated username }
+        '403': { description: Insufficient authority }
+        '404': { description: Server unavailable or hidden }
+        '409': { description: Selected server UID changed }
   '/servers/{name}/access/members/options':
     parameters:
       - { "$ref": "#/components/parameters/ServerUID" }
@@ -2635,7 +2667,7 @@ paths:
               schema: { "$ref": "#/components/schemas/PolicyImpact" }
   '/users/lookup':
     get:
-      summary: "Look up an exact account username"
+      summary: "Look up a grant-eligible account by exact username"
       parameters:
         -
           name: "username"
@@ -2644,7 +2676,7 @@ paths:
           schema: { type: "string" }
       responses:
         "200":
-          description: "Account ID and username"
+          description: "Eligible account ID and username"
           content:
             "application/json":
               schema:
@@ -2653,7 +2685,7 @@ paths:
                   id: { type: "integer", format: "int64" }
                   username: { type: "string" }
         "403": { description: "Exact lookup duty is missing" }
-        "404": { description: "No matching account" }
+        "404": { description: "No matching eligible account" }
   '/users/me/mcp-tokens':
     get:
       summary: "List personal MCP tokens"
@@ -4274,8 +4306,11 @@ paths:
     post:
       summary: Open an edit session
       description: >-
-        The caller, file path and live server identity must match throughout the session.
-        Upload permission and the underlying create or write permissions are required.
+        The credential, server UID, path and effective file policy must match through commit.
+        Requires files.upload and either files.create with files.list for a new file or
+        files.write with files.read for an existing file. The parent directory must exist.
+        Use existing after finding a file, or excl after observing its absence. These flags
+        are mutually exclusive. With keep, copy existing content into the edit first.
       parameters:
         - { in: path, name: name, required: true, schema: { type: string } }
         - { "$ref": "#/components/parameters/Cluster" }
@@ -4284,9 +4319,22 @@ paths:
         - { in: query, name: path, required: true, schema: { type: string } }
         - { in: query, name: keep, schema: { type: boolean } }
         - { in: query, name: excl, schema: { type: boolean } }
+        - { in: query, name: existing, description: Require an existing file, schema: { type: boolean } }
       responses:
         '200':
-          description: Session id
+          description: Session ID and the initial byte length of the staged copy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, size]
+                properties:
+                  id: { type: string }
+                  size: { type: integer, format: int64, minimum: 0 }
+        '403':
+          description: Insufficient path rights or credential scope
+        '404':
+          description: Existing file or parent not found
         '409':
           description: Exists and excl is set
         '503':
@@ -5461,7 +5509,7 @@ paths:
     post:
       summary: Transfer ownership to an active account
       description: >-
-        Supply a known user ID, or resolve it using authorized directory access. Requires effective
+        Supply a known user ID, or select a candidate from GET /servers/{name}/access/transfer-options. Requires effective
         server.view and owner or primary panel administrator authority. The former owner's share links
         are revoked. Their other permissions continue to apply.
       requestBody:
