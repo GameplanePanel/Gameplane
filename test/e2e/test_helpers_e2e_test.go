@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -163,6 +164,19 @@ func createBackupAt(t *testing.T, env *Env, ns, name, gsName, repoSecretName, re
 	}
 	cleanupCreatedCR(t, backups, name, created.GetUID())
 	return created
+}
+
+// Cleanup must come from a successful creation receipt, never a name lookup
+// that may already point to a successor.
+func trackCreatedResource(t *testing.T, resources dynamic.ResourceInterface, ns, name string, body []byte) types.UID {
+	t.Helper()
+	var obj metav1.PartialObjectMetadata
+	if err := json.Unmarshal(body, &obj); err != nil || obj.Name != name || obj.Namespace != ns ||
+		obj.UID == "" || obj.DeletionTimestamp != nil {
+		t.Fatalf("missing or mismatched creation receipt for %s/%s: %v", ns, name, err)
+	}
+	cleanupCreatedCR(t, resources, name, obj.UID)
+	return obj.UID
 }
 
 // cleanupCreatedCR cannot delete a same-name successor, including after

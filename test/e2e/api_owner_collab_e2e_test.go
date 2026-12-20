@@ -70,21 +70,10 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 		}
 	})
 
-	// Clean up the GameServer at the end.
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).
-			Delete(context.Background(), gsName, metav1.DeleteOptions{})
-	})
-
-	// Set up template and create GameServer as admin.
 	applyBusyboxTemplate(t, tmpl)
-	createGameServerViaAPI(t, admin, ns, gsName, tmpl)
-
+	createdUID := createGameServerViaAPI(t, admin, ns, gsName, tmpl)
+	waitForAccessTemplate(t, ns, gsName, tmpl, createdUID)
 	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
-	created, err := servers.Get(t.Context(), gsName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get created server: %v", err)
-	}
 	// The controller can update the server between authorization and a
 	// conditional write. Retry only conflicts on the original test server.
 	requireWrite := func(t *testing.T, cli *APIClient, method, action string, payload any) {
@@ -97,8 +86,8 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 			if err != nil {
 				t.Fatalf("get server before %s %s: %v", method, path, err)
 			}
-			if current.GetUID() != created.GetUID() {
-				t.Fatalf("server UID changed from %s to %s", created.GetUID(), current.GetUID())
+			if current.GetUID() != createdUID {
+				t.Fatalf("server UID changed from %s to %s", createdUID, current.GetUID())
 			}
 			resp, body, err := cli.DoContext(ctx, method, path, payload)
 			if err != nil {
@@ -182,7 +171,9 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 		}
 	})
 	if !t.Run("admin previews and assigns Power User to one UID", func(t *testing.T) {
-		changeDirectMember(t, admin, gsName, ns, collabIDInt, "invite", []string{"power-user"})
+		selected := *admin
+		selected.serverUID = string(createdUID)
+		changeDirectMember(t, &selected, gsName, ns, collabIDInt, "invite", []string{"power-user"})
 	}) {
 		return
 	}
@@ -294,7 +285,9 @@ func TestAPI_OwnerCollaboratorAccess(t *testing.T) {
 		}
 	})
 
-	t.Run("Alex on Survival Staging and Production", func(t *testing.T) { alexServerAccessJourney(t, admin, collab, collabIDInt, ns, gsName, tmpl) })
+	t.Run("Alex on Survival Staging and Production", func(t *testing.T) {
+		alexServerAccessJourney(t, admin, collab, collabIDInt, ns, gsName, tmpl, createdUID)
+	})
 
 	// Test: owner can DELETE the server (cleanup + permission check).
 	t.Run("owner can DELETE server", func(t *testing.T) {
@@ -328,6 +321,9 @@ func membershipClient(t *testing.T, caller *APIClient, path, query string) *APIC
 	var controls struct{ Target struct{ UID string } }
 	if err := json.Unmarshal(raw, &controls); err != nil || controls.Target.UID == "" {
 		t.Fatalf("missing membership target for %s: %s (%v)", path, raw, err)
+	}
+	if caller.serverUID != "" && caller.serverUID != controls.Target.UID {
+		t.Fatalf("membership target changed from %s to %s", caller.serverUID, controls.Target.UID)
 	}
 	selected.serverUID = controls.Target.UID
 	return &selected

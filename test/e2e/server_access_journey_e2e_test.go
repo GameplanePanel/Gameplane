@@ -17,22 +17,46 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
+// The first reconciliation switches from the installed template to an
+// immutable snapshot. An access read spanning that change can fail closed.
+// Wait on Kubernetes, then require the first panel read to succeed.
+func waitForAccessTemplate(t *testing.T, ns, name, tmpl string, uid types.UID) {
+	t.Helper()
+	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
+	envInstance.Eventually(t, time.Minute, func() (bool, string) {
+		obj, err := servers.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get new server %s: %v", name, err)
+		}
+		ref, _, _ := unstructured.NestedString(obj.Object, "spec", "templateRef", "name")
+		if obj.GetUID() != uid || obj.GetDeletionTimestamp() != nil || ref != tmpl {
+			t.Fatalf("unexpected server or template for %s at UID %s", name, uid)
+		}
+		pin := obj.GetAnnotations()["gameplane.local/effective-template-revision"]
+		effective, _, _ := unstructured.NestedString(obj.Object, "status", "templateRevision", "effective")
+		return pin != "" && pin == effective, "waiting for the admitted template on " + name
+	})
+}
+
 // Run against the deployed API using the browser session and a personal MCP
 // token. Kubernetes confirms which server was restarted and which fields changed.
-func alexServerAccessJourney(t *testing.T, admin, alex *APIClient, subject int64, ns, survival, tmpl string) {
+func alexServerAccessJourney(t *testing.T, admin, alex *APIClient, subject int64, ns, survival, tmpl string, survivalUID types.UID) {
 	ctx := t.Context()
 	servers := envInstance.Dyn.Resource(gameServerGVR).Namespace(ns)
 	suffix := strings.TrimPrefix(survival, "e2e-access-survival-")
 	staging := "e2e-access-staging-" + suffix
 	production := "e2e-access-production-" + suffix
-	for _, name := range []string{staging, production} {
-		createGameServerViaAPI(t, admin, ns, name, tmpl)
-	}
+	stagingUID := createGameServerViaAPI(t, admin, ns, staging, tmpl)
+	productionUID := createGameServerViaAPI(t, admin, ns, production, tmpl)
+	waitForAccessTemplate(t, ns, staging, tmpl, stagingUID)
+	waitForAccessTemplate(t, ns, production, tmpl, productionUID)
+	selected := *admin
+	selected.serverUID = string(stagingUID)
 	simple := func(action string) any { return map[string]any{"action": action} }
 	field := func(action string) any {
 		return map[string]any{"action": action, "selectors": []any{map[string]any{"field": "hostname"}}}
 	}
-	changeDirectMember(t, admin, staging, ns, subject, "invite", nil, simple("server.view"), field("settings.networking.view"), field("settings.networking.edit"))
+	changeDirectMember(t, &selected, staging, ns, subject, "invite", nil, simple("server.view"), field("settings.networking.view"), field("settings.networking.edit"))
 	q := "?namespace=" + ns
 	call := func(method, path string, payload any) (int, string) {
 		t.Helper()
@@ -124,6 +148,9 @@ func alexServerAccessJourney(t *testing.T, admin, alex *APIClient, subject int64
 	if err != nil {
 		t.Fatal(err)
 	}
+	if gs.GetUID() != stagingUID {
+		t.Fatal("Staging was replaced before verifying the edit")
+	}
 	got, _, _ := unstructured.NestedString(gs.Object, "spec", "networking", "hostname")
 	if got != hostname {
 		t.Fatalf("stored Staging hostname %q", got)
@@ -135,14 +162,14 @@ func alexServerAccessJourney(t *testing.T, admin, alex *APIClient, subject int64
 
 	// Change the assignment through its preview. Backups must record the
 	// selected immutable game UID and reject the same effect on Production.
-	changeDirectMember(t, admin, survival, ns, subject, "edit", nil, simple("server.view"), simple("backups.view"), simple("backups.create"))
+	selected.serverUID = string(survivalUID)
+	changeDirectMember(t, &selected, survival, ns, subject, "edit", nil, simple("server.view"), simple("backups.view"), simple("backups.create"))
 	backups := envInstance.Dyn.Resource(backupGVR).Namespace(ns)
 	for _, test := range []struct {
 		server string
 		code   int
 	}{{survival, 201}, {production, 403}} {
 		name := "e2e-backup-" + strings.TrimPrefix(test.server, "e2e-access-")
-		t.Cleanup(func() { _ = backups.Delete(context.Background(), name, metav1.DeleteOptions{}) })
 		code, body := call("POST", "/backups", map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": "Backup", "metadata": map[string]any{"name": name, "namespace": ns}, "spec": map[string]any{"serverRef": map[string]string{"name": test.server}, "strategy": "volume-snapshot"}})
 		if code != test.code {
 			t.Fatalf("backup %s: %d %s", test.server, code, body)
@@ -157,11 +184,8 @@ func alexServerAccessJourney(t *testing.T, admin, alex *APIClient, subject int64
 		if err != nil {
 			t.Fatal(err)
 		}
-		source, err := servers.Get(ctx, test.server, metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bk.GetAnnotations()["gameplane.local/access-server-uid"] != string(source.GetUID()) {
+		bkUID := trackCreatedResource(t, backups, ns, name, []byte(body))
+		if bk.GetUID() != bkUID || bk.GetAnnotations()["gameplane.local/access-server-uid"] != string(survivalUID) {
 			t.Fatal("Backup source UID did not match its game")
 		}
 		status, data := mcpTokenReadsCall(t, alex.BaseURL, token, "GET", "/backups/"+name+q)

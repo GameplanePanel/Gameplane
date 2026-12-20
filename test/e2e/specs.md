@@ -140,6 +140,21 @@ restarts the API pod and reads it again; then deletes the server and the
 registration. The panel has its own database, key and login limiter (2 logins),
 so it spends none of the shared panel's login budget.
 
+### Server access and membership (spec 039)
+
+The API roles journey checks Survival, Staging and Production in the same
+namespace. Track each creation receipt by UID. Before assigning access,
+wait for the operator’s effective template revision to match the immutable
+pin on that UID. A read during initial admission can cross different
+authorization inputs. The first access request after admission must
+succeed, and its preview and save must target the created server.
+Do not retry an unexpected denial. Production must remain absent from
+discovery, detail, streams and MCP results.
+
+Cleanup uses UID preconditions from successful creation receipts, including
+the clone and Survival backup. A refused backup request on Production
+must leave the name absent and must never schedule deletion by name.
+
 ### Panel recovery drill
 
 The amd64 `recovery` bucket runs `TestPanel_OfflineRecovery` in a unique namespace
