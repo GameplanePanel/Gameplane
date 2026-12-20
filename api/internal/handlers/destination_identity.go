@@ -21,8 +21,10 @@ func destinationIdentityMatches(r *http.Request, uid string) bool {
 // operation may identify one destination only if all selections agree.
 func serverDestinationsCurrent(r *http.Request, k *kube.Client, desired, live *unstructured.Unstructured) bool {
 	ctx := r.Context()
-	if access.RuntimeFrom(ctx) == nil {
-		return destinationIdentityMatches(r, "")
+	cl := scope.RequestedCluster(r)
+	pin, ok := pinPanelWorkload(ctx, k, cl)
+	if !ok || desired == nil {
+		return false
 	}
 	before, valid := inlinePolicy(live)
 	after, ok := inlinePolicy(desired)
@@ -40,14 +42,14 @@ func serverDestinationsCurrent(r *http.Request, k *kube.Client, desired, live *u
 			// A new permission or Secret cannot substitute for that decision.
 			selected = desired.GetAnnotations()[access.RecoveryDestinationUID]
 			checked := desired.DeepCopy()
-			if selected == "" || !admitInlinePolicy(ctx, k, scope.RequestedCluster(r), desired.GetNamespace(), desired.GetName(), checked, live) || checked.GetAnnotations()[access.RecoveryDestinationUID] != selected {
+			if selected == "" || !admitInlinePolicy(ctx, k, cl, desired.GetNamespace(), desired.GetName(), checked, live) || checked.GetAnnotations()[access.RecoveryDestinationUID] != selected {
 				return false
 			}
 		}
 	}
 	if live != nil && strAt(desired, "spec", "modpack", "requestId") != strAt(live, "spec", "modpack", "requestId") {
 		if backup, _, _ := unstructured.NestedBool(desired.Object, "spec", "modpack", "backupFirst"); backup {
-			b, bound := access.ServerFrom(ctx)
+			b, bound := referenceOwner(ctx, k, cl, desired.GetNamespace(), live)
 			if !bound {
 				return false
 			}
@@ -61,5 +63,5 @@ func serverDestinationsCurrent(r *http.Request, k *kube.Client, desired, live *u
 			}
 		}
 	}
-	return destinationIdentityMatches(r, selected)
+	return destinationIdentityMatches(r, selected) && pin.Current(access.RuntimeFrom(ctx).Registry, cl)
 }

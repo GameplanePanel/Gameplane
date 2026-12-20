@@ -29,7 +29,7 @@ func newGameServer(ns, name string) *unstructured.Unstructured {
 	return gs
 }
 
-func assignCreatedTunnelIdentity(k *kube.Client) {
+func assignCreatedSecretIdentity(k *kube.Client) {
 	k.Typed.(*kubefake.Clientset).PrependReactor("create", "secrets", func(a ktesting.Action) (bool, runtime.Object, error) {
 		secret := a.(ktesting.CreateAction).GetObject().(*corev1.Secret)
 		if secret.UID == "" {
@@ -45,7 +45,7 @@ func newTunnelCredsRouter(t *testing.T, k *kube.Client) *chi.Mux {
 	if _, err := k.Dynamic.Resource(kube.GVRs["templates"]).Create(t.Context(), redactTemplate(), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	assignCreatedTunnelIdentity(k)
+	assignCreatedSecretIdentity(k)
 	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
 	r := authenticatedWorkloadRoutes(rt, workloadTestActor(t, rt.Store, "tunnel-admin", "admin"))
 	MountTunnelCredentials(r, rt.Registry)

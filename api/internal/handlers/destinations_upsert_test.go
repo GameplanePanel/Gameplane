@@ -19,7 +19,7 @@ func TestDestinations_Upsert_RotatesPasswordOnExisting(t *testing.T) {
 		Dynamic: fakeKubeClient().Dynamic,
 		Typed:   kubefake.NewClientset(pre),
 	}
-	r := mountDestRouter(k)
+	r := mountDestRouter(t, k)
 	body := map[string]any{"name": "default", "url": "s3:rotated", "password": "newpw"}
 	rr := do(t, r, "POST", "/backup-destinations/", body)
 	if rr.Code != 200 {
@@ -40,7 +40,7 @@ func TestDestinations_Upsert_ConflictsWithNonGameplaneSecret(t *testing.T) {
 		Dynamic: fakeKubeClient().Dynamic,
 		Typed:   kubefake.NewClientset(stranger),
 	}
-	r := mountDestRouter(k)
+	r := mountDestRouter(t, k)
 	body := map[string]any{"name": "default", "url": "s3:x", "password": "p"}
 	rr := do(t, r, "POST", "/backup-destinations/", body)
 	if rr.Code == http.StatusOK {
@@ -55,7 +55,7 @@ func TestDestinations_Upsert_MissingPassword(t *testing.T) {
 		Dynamic: fakeKubeClient().Dynamic,
 		Typed:   kubefake.NewClientset(),
 	}
-	r := mountDestRouter(k)
+	r := mountDestRouter(t, k)
 	body := map[string]any{"name": "x", "url": "s3:x"}
 	rr := do(t, r, "POST", "/backup-destinations/", body)
 	if rr.Code == http.StatusOK {

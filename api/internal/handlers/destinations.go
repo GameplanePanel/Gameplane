@@ -15,6 +15,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // destinationLabel marks a Secret as a Gameplane backup destination. The
@@ -96,16 +98,16 @@ func (h destinationHandler) list(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	secrets, err := d.client.Typed.CoreV1().Secrets(d.id.Namespace).List(req.Context(), metav1.ListOptions{LabelSelector: destinationLabel + "=true"})
+	choices, ok := d.selection(w, req)
+	if !ok {
+		return
+	}
 	if err != nil {
 		writeDestinationError(w, req, err)
 		return
 	}
 	if secrets == nil || secrets.Continue != "" || secrets.RemainingItemCount != nil && *secrets.RemainingItemCount != 0 {
 		workloadError(w, req, errScopeChanged)
-		return
-	}
-	choices, ok := d.selection(w, req)
-	if !ok {
 		return
 	}
 	out := destinationListResp{Items: make([]destinationView, 0, len(secrets.Items))}
@@ -117,7 +119,7 @@ func (h destinationHandler) list(w http.ResponseWriter, req *http.Request) {
 		}
 		if choices == nil {
 			out.Items = append(out.Items, d.view(s))
-		} else if choices[string(s.UID)] {
+		} else if choices[string(s.UID)] && eligibleRepository(s, d.id.Namespace) {
 			minimal = append(minimal, map[string]string{"name": s.Name, "uid": string(s.UID)})
 		}
 	}
@@ -135,15 +137,15 @@ func (h destinationHandler) get(w http.ResponseWriter, req *http.Request) {
 	}
 	name := chi.URLParam(req, "name")
 	s, err := d.client.Typed.CoreV1().Secrets(d.id.Namespace).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		writeDestinationError(w, req, err)
-		return
-	}
 	choices, ok := d.selection(w, req)
 	if !ok {
 		return
 	}
-	if !d.active(s, name) || choices != nil && !choices[string(s.UID)] {
+	if err != nil {
+		writeDestinationError(w, req, err)
+		return
+	}
+	if !d.active(s, name) || choices != nil && (!choices[string(s.UID)] || !eligibleRepository(s, d.id.Namespace)) {
 		httperr.Write(w, req, apierrors.NewNotFound(corev1.Resource("secrets"), name))
 		return
 	}
@@ -170,6 +172,10 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("name must be a DNS label (lowercase, digits, hyphens)"))
 		return
 	}
+	if serviceCredential(in.Name, "", nil) {
+		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("reserved backup destination name"))
+		return
+	}
 	if strings.Contains(in.URL, ":***@") || strings.HasSuffix(in.URL, ":***") || in.URL != "" && strings.TrimSpace(in.URL) == "" {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("supply the complete repository URL"))
 		return
@@ -179,11 +185,12 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		writeCredentialError(w, req, err)
 		return
 	}
-	if (in.URL == "" || in.Password == "") && (d.runtime == nil || condition.createOnly) {
+	partial := in.URL == "" || in.Password == ""
+	if partial && condition.createOnly {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("url and password are required"))
 		return
 	}
-	if condition.version == "" && in.URL != "" && in.Password != "" {
+	if condition.version == "" && !partial {
 		actor, ok := d.actor(w, req)
 		if !ok {
 			return
@@ -198,15 +205,19 @@ func (h destinationHandler) create(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	existing, err := k.Typed.CoreV1().Secrets(ns).Get(req.Context(), in.Name, metav1.GetOptions{})
+	actor, ok := d.actor(w, req)
+	if !ok {
+		return
+	}
+	if partial && condition.version == "" && apierrors.IsNotFound(err) {
+		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("url and password are required"))
+		return
+	}
 	if !d.matches(w, req, condition, existing, err) {
 		return
 	}
 	if !d.active(existing, in.Name) {
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New("a different or inactive Secret with that name already exists"))
-		return
-	}
-	actor, ok := d.actor(w, req)
-	if !ok {
 		return
 	}
 	can := func(key string) bool { return d.can(actor, key) }
@@ -244,7 +255,10 @@ func (d destinationTarget) createNew(w http.ResponseWriter, req *http.Request, i
 		writeDestinationError(w, req, err)
 		return true
 	}
-	if !isDestination(created) || created.Name != in.Name || created.Namespace != ns {
+	if _, ok := d.actor(w, req); !ok {
+		return true
+	}
+	if !d.active(created, in.Name) {
 		workloadError(w, req, errScopeChanged)
 		return true
 	}
@@ -325,6 +339,9 @@ func (d destinationTarget) update(w http.ResponseWriter, req *http.Request, exis
 		writeDestinationError(w, req, err)
 		return
 	}
+	if _, ok := d.actor(w, req); !ok {
+		return
+	}
 	if !d.active(updated, in.Name) || updated.UID != existing.UID {
 		workloadError(w, req, errScopeChanged)
 		return
@@ -345,19 +362,19 @@ func (h destinationHandler) del(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
 	secrets := d.client.Typed.CoreV1().Secrets(d.id.Namespace)
 	existing, err := secrets.Get(req.Context(), name, metav1.GetOptions{})
-	if !d.matches(w, req, condition, existing, err) {
-		return
-	}
-	if !d.active(existing, name) {
-		httperr.Write(w, req, apierrors.NewNotFound(corev1.Resource("secrets"), name))
-		return
-	}
 	actor, ok := d.actor(w, req)
 	if !ok {
 		return
 	}
 	if !d.can(actor, "destinations:delete") {
 		workloadError(w, req, errScopeDenied)
+		return
+	}
+	if !d.matches(w, req, condition, existing, err) {
+		return
+	}
+	if !d.active(existing, name) {
+		httperr.Write(w, req, apierrors.NewNotFound(corev1.Resource("secrets"), name))
 		return
 	}
 	audit.Attribute(req.Context(), d.id, "destinations:delete", name)
@@ -396,13 +413,11 @@ func destinationRepo(s *corev1.Secret) string {
 
 func project(s *corev1.Secret) destinationView {
 	repo := destinationRepo(s)
-	_, hasPwData := s.Data["password"]
-	_, hasPwString := s.StringData["password"]
 	return destinationView{
 		Name:           s.Name,
 		URL:            redactRepoURL(repo),
 		URLRedacted:    strings.ContainsAny(repo, "?#"),
-		HasPassword:    hasPwData || hasPwString,
+		HasPassword:    hasSecretKey(s, "password"),
 		HasSSHKey:      hasSecretKey(s, destinationSSHKeyKey) && hasSecretKey(s, destinationKnownHostsKey),
 		HasCredentials: hasDestinationCredentials(s),
 		CreatedAt:      s.CreationTimestamp.Format("2006-01-02T15:04:05Z"),
@@ -443,6 +458,20 @@ func redactRepoURL(repo string) string {
 	return visible
 }
 
+// Do not let a second label repurpose a credential belonging to a server
+// or to panel infrastructure. External Secret controllers can still own
+// independent backup destinations.
 func isDestination(s *corev1.Secret) bool {
-	return s != nil && s.Labels[destinationLabel] == "true"
+	if s == nil || s.Labels[destinationLabel] != "true" || sa.HasRCONGrant(s.Annotations) {
+		return false
+	}
+	for _, owner := range s.OwnerReferences {
+		if owner.Kind == "GameServer" {
+			return false
+		}
+	}
+	labels := maps.Clone(s.Labels)
+	delete(labels, destinationLabel)
+	delete(labels, "gameplane.local/managed-by")
+	return !serviceCredential(s.Name, string(s.Type), labels)
 }

@@ -199,7 +199,7 @@ func TestTunnelWriteRechecksTheOriginalSession(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			rt, actor, k, gs := inlineTestPlacement(t, "servers:read", "servers:write")
 			savedFRP(t, k, gs)
-			assignCreatedTunnelIdentity(k)
+			assignCreatedSecretIdentity(k)
 			ctx := t.Context()
 			sessions := auth.NewSessionStore(rt.Store)
 			cookie, csrf, err := sessions.Create(ctx, actor.ID)

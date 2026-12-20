@@ -316,6 +316,7 @@ func TestDestinationCreateAndCredentialRotationAreIndependent(t *testing.T) {
 	}
 	store, reg := newTestStore(t), bindingTestRegistry()
 	k, _ := reg.Get(scope.DefaultCluster)
+	assignCreatedSecretIdentity(k)
 	for _, secret := range []*corev1.Secret{s, public, cloud, ssh} {
 		if secret.UID == "" {
 			secret.UID = types.UID("identity-" + secret.Name)
@@ -495,6 +496,21 @@ func TestDestinationUsePinsLiveSecretWithinNamespace(t *testing.T) {
 	}
 	if _, ok := repository("other-repo"); ok {
 		t.Fatal("unselected repository reached backup admission")
+	}
+	selected, err := choices.Get(ctx, "selected-repo", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(selected.StringData, "password")
+	if _, err := choices.Update(ctx, selected, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	get("/backup-destinations/selected-repo", 404)
+	if strings.Contains(get("/backup-destinations", 200), "selected-repo") {
+		t.Fatal("incomplete selected destination remained discoverable")
+	}
+	if _, ok := repository("selected-repo"); ok {
+		t.Fatal("incomplete selected destination remained authorized")
 	}
 	if err := choices.Delete(ctx, "selected-repo", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)

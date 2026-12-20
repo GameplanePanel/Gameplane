@@ -61,13 +61,14 @@ func TestFleetCompatibilityProtectedTargets(t *testing.T) {
 	store := newTestStore(t)
 	game := newShareTestServer("survival", 21)
 	game.SetUID("survival-uid")
+	game.SetResourceVersion("42")
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, fakeCaptureClient(game))
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
-	MountCapture(r, reg, audit.New(store), CaptureConfig{FeatureEnabled: true}, "", "", "")
 	owner := &auth.User{ID: 21}
 	manager := compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write", "captures:manage")
+	auditor := audit.New(store)
+	r := captureTestRouter(t, reg, auditor, owner, manager, testAdminUser())
+	MountCapture(r, reg, auditor, CaptureConfig{FeatureEnabled: true}, "", "", "")
 	for _, tc := range []struct {
 		name, method, path string
 		actor              *auth.User
@@ -99,27 +100,27 @@ func checkCompatFields(t *testing.T, row map[string]json.RawMessage, want ...str
 // Verify actual response contents, since dispatch permission alone cannot
 // establish what a preserved broad read discloses.
 func TestFleetCompatibilityAccountAndDestinationViews(t *testing.T) {
-	store := newTestStore(t)
-	seedUser(t, store, "operator-one", "operator", "credential")
 	secret := newDestSecret(scope.DefaultNamespace, "weekly")
 	secret.StringData = map[string]string{
 		"repo": "rest:https://operator:pw@repo.test/weekly", "password": "restic-secret", "extra": "private",
 	}
-	k := &kube.Client{Typed: kubefake.NewClientset(secret)}
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
-	MountUsers(r, store, auth.NewSessionStore(store), reg)
-	MountDestinations(r, reg)
-	accounts := compatPrincipal("*", "users:read")
+	k := &kube.Client{Typed: kubefake.NewClientset(secret), Dynamic: fakeKubeClient().Dynamic}
+	rt := fleetTestRuntime(t, clusterTestRegistry(k))
+	seedUser(t, rt.Store, "operator-one", "operator", "credential")
+	seedRole(t, rt.Store, "accounts-reader", "users:read")
+	accounts := workloadTestActor(t, rt.Store, "accounts-reader", "accounts-reader")
 	dests := compatPrincipal(scope.DefaultNamespace, "destinations:read")
+	seedFleetActor(t, rt, dests)
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountUsers(r, rt.Store, auth.NewSessionStore(rt.Store), rt.Registry)
+	MountDestinations(r, rt.Registry)
 	rr := doWithUser(t, r, http.MethodGet, "/users", nil, accounts)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("account directory HTTP %d: %s", rr.Code, rr.Body)
 	}
 	var users []map[string]json.RawMessage
-	if err := json.Unmarshal(rr.Body.Bytes(), &users); err != nil || len(users) != 1 {
+	if err := json.Unmarshal(rr.Body.Bytes(), &users); err != nil || len(users) != 3 {
 		t.Fatalf("account directory: rows=%d err=%v", len(users), err)
 	}
 	checkCompatFields(t, users[0], "id", "username", "displayName", "email", "role", "provider", "roleSource", "createdAt")
@@ -145,7 +146,7 @@ func TestFleetCompatibilityAccountAndDestinationViews(t *testing.T) {
 		} else if err := json.Unmarshal(rr.Body.Bytes(), &row); err != nil {
 			t.Fatal(err)
 		}
-		checkCompatFields(t, row, "name", "url", "hasPassword", "hasSSHKey", "hasCredentials", "createdAt")
+		checkCompatFields(t, row, "name", "uid", "version", "url", "hasPassword", "hasSSHKey", "hasCredentials", "createdAt")
 		if string(row["url"]) != `"rest:https://operator:***@repo.test/weekly"` || string(row["hasPassword"]) != "true" {
 			t.Error("destination did not return the redacted repository URL and credential presence")
 		}

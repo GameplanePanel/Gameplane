@@ -10,6 +10,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -20,10 +21,24 @@ type destinationTarget struct {
 	client  *kube.Client
 	id      scope.WorkloadIdentity
 	runtime *access.Runtime
+	pin     kube.WorkloadClientPin
+	caller  int64
 }
 
 func (h destinationHandler) target(w http.ResponseWriter, r *http.Request) (destinationTarget, bool) {
 	var target destinationTarget
+	ctx := r.Context()
+	rt, caller := access.RuntimeFrom(ctx), auth.UserFromContext(ctx)
+	_, sftp := auth.SFTPCallerFromContext(ctx)
+	if !accessRuntimeReady(rt) || rt.Registry != h.reg || ctx.Err() != nil ||
+		caller == nil || caller.ID <= 0 || sftp || r.Method != http.MethodGet && !isPanelSession(ctx) || !scope.ValidTargetQuery(r) {
+		accountDenied(w, r)
+		return target, false
+	}
+	if matched, allowed := rbac.InfrastructureRoute(caller, r); !matched || !allowed {
+		accountDenied(w, r)
+		return target, false
+	}
 	k, ok := resolveCluster(w, r, h.reg)
 	if !ok {
 		return target, false
@@ -32,67 +47,80 @@ func (h destinationHandler) target(w http.ResponseWriter, r *http.Request) (dest
 	if !ok {
 		return target, false
 	}
-	if k == nil || k.Typed == nil {
+	cl := scope.RequestedCluster(r)
+	pin := h.reg.PinWorkloadClient(cl)
+	if k == nil || k.Typed == nil || pin.Client() != k || !pin.Current(h.reg, cl) {
 		workloadError(w, r, errScopeChanged)
 		return target, false
 	}
-	cl := scope.RequestedCluster(r)
-	target = destinationTarget{client: k, id: scope.WorkloadIdentity{Cluster: cl, Namespace: ns}, runtime: access.RuntimeFrom(r.Context())}
-	if target.runtime != nil {
-		id, err := h.reg.ResolveWorkloadScope(r.Context(), cl, ns)
-		if err != nil || !id.Verified() || target.runtime.Registry != h.reg {
-			workloadError(w, r, errScopeChanged)
-			return destinationTarget{}, false
-		}
-		target.id = id
+	id, err := h.reg.ResolveWorkloadScope(ctx, cl, ns)
+	if err != nil || !id.Verified() || id.Cluster != cl || id.Namespace != ns {
+		workloadError(w, r, errScopeChanged)
+		return target, false
 	}
-	return target, true
+	target = destinationTarget{client: k, id: id, runtime: rt, pin: pin, caller: caller.ID}
+	_, ok = target.actor(w, r)
+	return target, ok
 }
 
-// Recheck the subject after the Secret lookup, before returning a
-// projection or authorizing a mutation of the concrete destination.
-func (d destinationTarget) actor(w http.ResponseWriter, r *http.Request) (*auth.User, bool) {
-	if d.runtime == nil {
-		return nil, true
-	}
+func (d destinationTarget) current() bool {
+	return accessRuntimeReady(d.runtime) && d.id.Verified() && d.client != nil && d.client.Typed != nil &&
+		d.pin.Client() == d.client && d.pin.Current(d.runtime.Registry, d.id.Cluster)
+}
+
+// Check before reading any Secrets and again after the lookup. Resolve
+// selected UIDs in the same snapshot as the credential and live role.
+func (d destinationTarget) authorize(w http.ResponseWriter, r *http.Request, choices *map[string]bool) (*auth.User, bool) {
 	ctx := r.Context()
+	caller := auth.UserFromContext(ctx)
+	if caller == nil || caller.ID != d.caller || access.RuntimeFrom(ctx) != d.runtime || !d.current() {
+		accountDenied(w, r)
+		return nil, false
+	}
 	cl, ns := d.id.Cluster, d.id.Namespace
-	user, err := currentWorkloadActor(ctx, d.runtime, d.client, cl, ns)
+	check := func(id scope.WorkloadIdentity, q db.Reader) error {
+		if id != d.id {
+			return errScopeChanged
+		}
+		if choices != nil && caller.Can("destinations:use", true, cl, ns) {
+			selected, err := auth.SelectedFleetTargets(ctx, q, d.caller, id, "destinations:use")
+			if err != nil {
+				return err
+			}
+			*choices = selected
+		}
+		return nil
+	}
+	user, err := currentWorkloadRead(ctx, d.runtime, d.client, cl, ns, workloadReadCheck{verify: check})
 	if err != nil {
 		workloadError(w, r, err)
 		return nil, false
 	}
-	id, err := d.runtime.Registry.ResolveWorkloadScope(ctx, cl, ns)
-	if err != nil || id != d.id {
-		workloadError(w, r, errScopeChanged)
+	if matched, allowed := rbac.InfrastructureRoute(user, r); !matched || !allowed || !d.current() {
+		workloadError(w, r, errScopeDenied)
 		return nil, false
 	}
 	return user, true
 }
 
+func (d destinationTarget) actor(w http.ResponseWriter, r *http.Request) (*auth.User, bool) {
+	return d.authorize(w, r, nil)
+}
+
 func (d destinationTarget) can(u *auth.User, action string) bool {
-	return d.runtime == nil || rbac.InfrastructureAllowed(u, d.id.Cluster, d.id.Namespace, action, "destinations:manage")
+	return u != nil && u.ID == d.caller && d.current() && rbac.InfrastructureAllowed(u, d.id.Cluster, d.id.Namespace, action, "destinations:manage")
 }
 
 // A nil selection means a full read. A user with only destinations:use
 // receives an explicit, possibly empty, exact-UID selection.
 func (d destinationTarget) selection(w http.ResponseWriter, r *http.Request) (map[string]bool, bool) {
-	user, ok := d.actor(w, r)
+	var choices map[string]bool
+	user, ok := d.authorize(w, r, &choices)
 	if !ok {
 		return nil, false
 	}
-	cl, ns := d.id.Cluster, d.id.Namespace
-	if d.runtime == nil || user.Can("destinations:read", true, cl, ns) {
+	if user.Can("destinations:read", true, d.id.Cluster, d.id.Namespace) {
 		return nil, true
-	}
-	if !user.Can("destinations:use", true, cl, ns) {
-		workloadError(w, r, errScopeDenied)
-		return nil, false
-	}
-	choices, err := auth.SelectedFleetTargets(r.Context(), d.runtime.Store.DB, user.ID, d.id, "destinations:use")
-	if err != nil {
-		workloadError(w, r, err)
-		return nil, false
 	}
 	if choices == nil {
 		choices = map[string]bool{}
@@ -101,14 +129,15 @@ func (d destinationTarget) selection(w http.ResponseWriter, r *http.Request) (ma
 }
 
 func (d destinationTarget) active(s *corev1.Secret, name string) bool {
-	return isDestination(s) && name != "" && s.Name == name && s.Namespace == d.id.Namespace && s.DeletionTimestamp == nil && (d.runtime == nil || s.UID != "" && s.ResourceVersion != "")
+	return d.id.Verified() && isDestination(s) && name != "" && s.Name == name && s.Namespace == d.id.Namespace &&
+		s.DeletionTimestamp == nil && s.UID != "" && s.ResourceVersion != ""
 }
 
 // Bind the review to named workload generations even if a restored cluster
 // carries the same Kubernetes Secret UID and version as the source.
 func (d destinationTarget) version(s *corev1.Secret) string {
 	v := credentialVersion(s)
-	if d.runtime == nil || v == "" {
+	if v == "" || !d.current() || !d.active(s, s.Name) {
 		return ""
 	}
 	hash, _ := policyDigest(struct {

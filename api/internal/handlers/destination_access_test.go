@@ -93,6 +93,7 @@ func TestDestinationConditionalMutationBindsWorkloadAndVersion(t *testing.T) {
 		call("POST", collection, body, match, 400)
 	}
 	k, _ := reg.Get("local")
+	assignCreatedSecretIdentity(k)
 	secrets := k.Typed.CoreV1().Secrets(scope.DefaultNamespace)
 	stored, err := secrets.Get(ctx, "repo", metav1.GetOptions{})
 	if err != nil || stored.StringData["password"] != "old-password" || !strings.Contains(stored.StringData["repo"], "omitted-token") {
@@ -181,7 +182,7 @@ func TestDestinationFiltersForeignRecordsAndRechecksAuthorization(t *testing.T) 
 
 func TestDestinationRejectsAmbiguousBodiesAndMaskedPasswords(t *testing.T) {
 	k := fakeKubeClient()
-	r := mountDestRouter(k)
+	r := mountDestRouter(t, k)
 	for _, body := range []string{
 		`{"name":"repo","url":"s3:safe","URL":"s3:other","password":"p"}`,
 		`{"name":"repo","url":"s3:safe","password":"p","unknown":true}`,
@@ -200,7 +201,9 @@ func TestDestinationRejectsAmbiguousBodiesAndMaskedPasswords(t *testing.T) {
 			t.Fatalf("ambiguous request: %d %s", w.Code, w.Body)
 		}
 	}
-	if got := k.Typed.(*kubefake.Clientset).Actions(); len(got) != 0 {
-		t.Fatal("invalid input reached the credential store")
+	for _, action := range k.Typed.(*kubefake.Clientset).Actions() {
+		if action.GetResource().Resource == "secrets" {
+			t.Fatal("invalid input reached the credential store")
+		}
 	}
 }
