@@ -8,6 +8,11 @@ import (
 )
 
 // Directory rows identify an account without disclosing its profile or sign-in details.
+type directoryEntry struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
 func (h *userHandler) directory(w http.ResponseWriter, req *http.Request) {
 	query := "SELECT id,username FROM users ORDER BY id"
 	var args []any
@@ -26,13 +31,9 @@ func (h *userHandler) directory(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer func() { _ = rows.Close() }()
-	type entry struct {
-		ID       int64  `json:"id"`
-		Username string `json:"username"`
-	}
-	entries := []entry{}
+	entries := []directoryEntry{}
 	for rows.Next() {
-		var item entry
+		var item directoryEntry
 		if err := rows.Scan(&item.ID, &item.Username); err != nil {
 			httperr.Write(w, req, err)
 			return

@@ -23,7 +23,7 @@ type Binding struct {
 	Snapshot   Snapshot
 	Revalidate func(context.Context, int64) bool
 	// ReadCurrent returns the exact server revision and policy rechecked for
-	// a detail response. Other routes require their own dispatch checks.
+	// detail and ownership candidate reads. Other routes check at dispatch.
 	ReadCurrent func(context.Context) (Binding, bool)
 }
 

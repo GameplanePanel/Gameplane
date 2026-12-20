@@ -233,7 +233,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				_, ok := reload(check)
 				return ok
 			}}
-			if r.Method == http.MethodGet && r.URL.Path == "/servers/"+name {
+			if r.Method == http.MethodGet && (r.URL.Path == "/servers/"+name || r.URL.Path == "/servers/"+name+"/access/transfer-options") {
 				binding.ReadCurrent = reload
 			}
 			ctx = access.WithBinding(ctx, binding)
@@ -338,7 +338,7 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 			return nil, "full-write"
 		}
 	}
-	if method == "POST" && (tail == ":wipe-data" || tail == ":transfer") {
+	if method == "POST" && (tail == ":wipe-data" || tail == ":transfer") || method == "GET" && tail == "/access/transfer-options" {
 		return nil, "owner"
 	}
 	if method == "PUT" && tail == ":collaborators" {

@@ -190,6 +190,7 @@ func patchServerAsOwner(w http.ResponseWriter, req *http.Request, reg *kube.Regi
 // MountOwnership wires the server ownership and collaborator endpoints.
 func MountOwnership(r chi.Router, reg *kube.Registry, store *db.Store, auditors ...*audit.Auditor) {
 	h := &ownershipHandler{reg: reg, db: store, auditor: firstAuditor(auditors)}
+	r.Get("/servers/{name}/access/transfer-options", h.transferOptions)
 	r.Post("/servers/{name}:transfer", h.transfer)
 	r.Put("/servers/{name}:collaborators", h.setCollaborators)
 	r.Get("/users/me/servers", h.getOwnedServers)
@@ -199,6 +200,51 @@ type ownershipHandler struct {
 	auditor *audit.Auditor
 	reg     *kube.Registry
 	db      *db.Store
+}
+
+// transferOptions does not grant a directory to a server owner. Check the
+// requested panel duty before reading any accounts and again at handoff.
+func (h *ownershipHandler) transferOptions(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+	b, bound := access.ServerFrom(ctx)
+	if !bound || b.ReadCurrent == nil || !b.Snapshot.OwnerAuthority(b.Server.Gates(ctx)) || !isPanelSession(ctx) {
+		accountDenied(w, req)
+		return
+	}
+	selection := recipientFilter{exclude: b.Server.Target.OwnerID}
+	duty := "users:list"
+	if names, exact := req.URL.Query()["username"]; exact {
+		if len(names) != 1 || !identifierRE.MatchString(names[0]) {
+			httperr.WriteMessage(w, req, messages.New("server.users.invalid_username", nil))
+			return
+		}
+		duty = "users:lookup"
+		selection.username = names[0]
+	}
+	if !panelCan(auth.UserFromContext(ctx), duty, "users:read") {
+		accountDenied(w, req)
+		return
+	}
+	out, err := eligibleRecipients(ctx, h.db, h.db.DB, selection)
+	if err != nil {
+		httperr.Write(w, req, err)
+		return
+	}
+	live, ok := b.ReadCurrent(ctx)
+	if !ok || live.Server.Target.OwnerID != b.Server.Target.OwnerID {
+		http.NotFound(w, req)
+		return
+	}
+	actor, ok := primaryActor(w, req, h.db.DB)
+	if !ok {
+		return
+	}
+	if !panelCan(actor, duty, "users:read") {
+		accountDenied(w, req)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, out)
 }
 
 type transferReq struct {

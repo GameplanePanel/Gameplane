@@ -22,32 +22,66 @@ const assignedServersOnly = "@assigned-servers-only"
 // Recheck in the management transaction and hide ineligible accounts just
 // like unknown ones. A new, pending account has a separate enrollment path.
 func activeGrantRecipient(ctx context.Context, store *db.Store, q db.Reader, id int64) (string, error) {
+	if id <= 0 {
+		return "", sql.ErrNoRows
+	}
+	recipients, err := eligibleRecipients(ctx, store, q, recipientFilter{id: id})
+	if err != nil {
+		return "", err
+	}
+	if len(recipients) != 1 {
+		return "", sql.ErrNoRows
+	}
+	return recipients[0].Username, nil
+}
+
+type recipientFilter struct {
+	id, exclude int64
+	username    string
+}
+
+// Use one eligibility check for exact mutations and the owner-only picker.
+// Multiple working sign-in methods still identify just one account.
+func eligibleRecipients(ctx context.Context, store *db.Store, q db.Reader, filter recipientFilter) ([]directoryEntry, error) {
 	local, issuers, err := store.EnabledSignIns(ctx, q)
 	if err != nil {
-		return "", fmt.Errorf("read sign-in methods for grant: %w", err)
+		return nil, fmt.Errorf("read sign-in methods for grant: %w", err)
 	}
-	rows, err := q.QueryContext(ctx, `SELECT u.username, COALESCE(u.pw_hash,'')<>'', COALESCE(l.issuer,'')
+	stmt := `SELECT u.id, u.username, COALESCE(u.pw_hash,'')<>'', COALESCE(l.issuer,'')
 		FROM users u LEFT JOIN oidc_links l ON l.user_id=u.id AND l.subject<>''
-		WHERE u.id=? AND u.suspended=0
-			AND NOT EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)`, id)
+		WHERE u.suspended=0 AND u.id<>?
+			AND NOT EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)`
+	args := []any{filter.exclude}
+	if filter.id != 0 {
+		stmt += " AND u.id=?"
+		args = append(args, filter.id)
+	}
+	if filter.username != "" {
+		stmt += " AND u.username=?"
+		args = append(args, filter.username)
+	}
+	rows, err := q.QueryContext(ctx, stmt+" ORDER BY u.id", args...)
 	if err != nil {
-		return "", fmt.Errorf("load grant recipient: %w", err)
+		return nil, fmt.Errorf("load grant recipients: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	recipients := []directoryEntry{}
 	for rows.Next() {
-		var name, issuer string
+		var entry directoryEntry
 		var credential bool
-		if err := rows.Scan(&name, &credential, &issuer); err != nil {
-			return "", fmt.Errorf("read grant recipient: %w", err)
+		var issuer string
+		if err := rows.Scan(&entry.ID, &entry.Username, &credential, &issuer); err != nil {
+			return nil, fmt.Errorf("read grant recipient: %w", err)
 		}
-		if local && credential || issuers[issuer] {
-			return name, nil
+		if !(local && credential || issuers[issuer]) || len(recipients) > 0 && recipients[len(recipients)-1].ID == entry.ID {
+			continue
 		}
+		recipients = append(recipients, entry)
 	}
 	if err := rows.Err(); err != nil {
-		return "", fmt.Errorf("iterate grant recipients: %w", err)
+		return nil, fmt.Errorf("iterate grant recipients: %w", err)
 	}
-	return "", sql.ErrNoRows
+	return recipients, nil
 }
 
 func panelCan(actor *auth.User, keys ...string) bool {
