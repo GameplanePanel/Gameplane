@@ -20,21 +20,31 @@ func TestPostgresResetRefusesLiveReader(t *testing.T) {
 	if err := verifyDatabaseDrained(ctx, stores[0]); err == nil {
 		t.Fatal("the active second replica was missed")
 	}
-	reader, err := stores[1].DB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Rollback()
-	var n int
-	if err := reader.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_role_bindings").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if tx, err := stores[0].BeginAccessReset(ctx); err == nil {
-		_ = tx.Rollback()
-		t.Fatal("migrated while another transaction still held the legacy bindings")
-	}
-	if err := reader.Rollback(); err != nil {
-		t.Fatal(err)
+	for _, query := range []string{
+		"SELECT COUNT(*) FROM user_role_bindings",
+		"SELECT COUNT(*) FROM sftp_service_tokens",
+		"SELECT COUNT(*) FROM server_access_memberships",
+		"SELECT COUNT(*) FROM access_template_permissions",
+	} {
+		reader, err := stores[1].DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := reader.QueryRowContext(ctx, query).Scan(&n); err != nil {
+			_ = reader.Rollback()
+			t.Fatal(err)
+		}
+		tx, lockErr := stores[0].BeginAccessReset(ctx)
+		if lockErr == nil {
+			_ = tx.Rollback()
+		}
+		if err := reader.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if lockErr == nil {
+			t.Fatalf("permitted activation with a live reader for %s", query)
+		}
 	}
 	tx, err := stores[0].BeginAccessReset(ctx)
 	if err != nil {

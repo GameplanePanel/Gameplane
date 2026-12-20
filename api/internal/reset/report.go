@@ -228,6 +228,23 @@ func Inspect(ctx context.Context, store *db.Store, credential Credential, scopes
 	if _, err = credential.Admin(ctx, tx, migrated); err != nil {
 		return Report{}, fmt.Errorf("verify inspection administrator: %w", err)
 	}
+	if migrated {
+		// A partial schema can lack some of these tables. Activation always
+		// repeats this check after completing the migrations under lock.
+		ready, err := db.HasMigration(ctx, tx, "039_member_account_invitations.sql")
+		if err != nil {
+			return Report{}, fmt.Errorf("inspect initial access schema: %w", err)
+		}
+		var active int
+		if err := tx.QueryRowContext(ctx, "SELECT active FROM access_reset_state WHERE id=1").Scan(&active); err != nil {
+			return Report{}, fmt.Errorf("inspect activation status: %w", err)
+		}
+		if ready && active == 0 {
+			if err := verifyInactivePolicy(ctx, tx); err != nil {
+				return Report{}, fmt.Errorf("verify access state during inspection: %w", err)
+			}
+		}
+	}
 	return build(ctx, tx, migrated, scopes)
 }
 

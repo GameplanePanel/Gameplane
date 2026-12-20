@@ -183,6 +183,7 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if err != nil || afterSchema.Digest != report.Digest {
 		t.Fatalf("migration changed the reviewed access fence: %v", err)
 	}
+	checkInactiveCutover(t, s, cookie, input, f)
 	apply := func(store *db.Store, want bool) {
 		t.Helper()
 		changed, err := reset.Activate(ctx, store, cookie, input, f, f.BackupSHA256)

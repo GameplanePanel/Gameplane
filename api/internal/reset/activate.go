@@ -127,6 +127,9 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 	} else if done {
 		return false, nil
 	}
+	if err := verifyInactivePolicy(ctx, tx); err != nil {
+		return false, fmt.Errorf("verify access state before activation: %w", err)
+	}
 	report, err := f.VerifySnapshot(ctx, tx, true, scopes)
 	if err != nil {
 		return false, fmt.Errorf("check activation fence: %w", err)

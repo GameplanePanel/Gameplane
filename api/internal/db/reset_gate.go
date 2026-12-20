@@ -32,9 +32,16 @@ func (s *Store) BeginAccessReset(ctx context.Context) (*sql.Tx, error) {
 	}
 	if s.Driver == "postgres" {
 		// Older predecessors do not have these tables until migration.
-		if _, err := tx.ExecContext(ctx, "LOCK TABLE mcp_tokens,sftp_passwords,sftp_ssh_keys,sftp_service_tokens,sftp_cluster_endpoints IN ACCESS EXCLUSIVE MODE NOWAIT"); err != nil {
+		// Hold the initial access state stable from inspection through commit.
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE mcp_tokens,sftp_passwords,sftp_ssh_keys,sftp_service_tokens,sftp_cluster_endpoints,sftp_sessions,
+			access_reset_state,access_reset_review,server_access_roles,deleted_server_role_ids,
+			workload_role_scopes,workload_role_inheritance,workload_permission_targets,workload_preview_receipts,
+			server_access_memberships,server_access_member_roles,access_blocks,access_owner_transfer_journal,
+			access_template_reviews,access_template_permissions,access_template_contributions,
+			access_template_role_permissions,access_template_suspensions,access_template_observations,
+			member_account_invitations,audit_scope_targets IN ACCESS EXCLUSIVE MODE NOWAIT`); err != nil {
 			_ = tx.Rollback()
-			return nil, fmt.Errorf("lock durable credential tables under maintenance: %w", err)
+			return nil, fmt.Errorf("lock credential and access tables under maintenance: %w", err)
 		}
 	}
 	return tx, nil
