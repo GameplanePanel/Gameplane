@@ -395,7 +395,11 @@ source, destination and file type at the descriptor that performs the I/O.
 Uploads validate all multipart destinations before writing the selected files.
 Each recursive deletion and archive checks the entries it visits. Directory
 moves also require subtree rights covering new children that a running game
-could create before the rename. Older agents return 404 on the scoped route.
+could create before the rename. Scoped paths have at most 128 components
+below the data root. The agent checks every existing source path and the
+resulting path of each moved descendant. If either exceeds the limit, the
+agent returns 413 before moving the directory. Older agents return 404 on
+the scoped route.
 
 For a stopped server, the API waits until the game pod is gone, then calls
 `GET /v1/targets/{uid}/scoped/files/ready` over mTLS. The probe takes no

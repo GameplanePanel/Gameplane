@@ -270,3 +270,42 @@ func TestScopedDirectoryWalkBatchesAndDepth(t *testing.T) {
 	v.Block = nil
 	v.call(t, "DELETE", "delete?path=world&recursive=true", "", 204)
 }
+
+func TestScopedRenameBoundsEveryDestinationChild(t *testing.T) {
+	v := newScopedVolume(t)
+	source := filepath.Join(v.root, "src", "leaf")
+	put(t, source, "original")
+	parent := strings.Repeat("p/", maxFileDepth-2)
+	if err := os.MkdirAll(filepath.Join(v.root, parent, "more"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	move := func(to string, want int) {
+		t.Helper()
+		v.call(t, http.MethodPost, "rename", fmt.Sprintf(`{"from":"src","to":%q}`, to), want)
+	}
+	// The top-level name fits but its child would be one level too deep.
+	tooDeep := parent + "more/dst"
+	move(tooDeep, http.StatusRequestEntityTooLarge)
+	if data, err := os.ReadFile(source); err != nil || string(data) != "original" {
+		t.Fatalf("denied move changed its source: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(v.root, tooDeep)); !os.IsNotExist(err) {
+		t.Fatalf("denied move created a destination: %v", err)
+	}
+	move(parent+"dst", http.StatusNoContent)
+	if data, err := os.ReadFile(filepath.Join(v.root, parent, "dst", "leaf")); err != nil || string(data) != "original" {
+		t.Fatalf("move at the depth boundary: %q, %v", data, err)
+	}
+	v.call(t, http.MethodDelete, "delete?path=p&recursive=true", "", http.StatusNoContent)
+}
+
+func TestScopedDeepSourceIsRejectedBeforeMutation(t *testing.T) {
+	v := newScopedVolume(t)
+	leaf := filepath.Join(v.root, strings.Repeat("p/", maxFileDepth), "leaf")
+	put(t, leaf, "original")
+	v.call(t, http.MethodDelete, "delete?path=p&recursive=true", "", http.StatusRequestEntityTooLarge)
+	v.call(t, http.MethodPost, "rename", `{"from":"p","to":"dst"}`, http.StatusRequestEntityTooLarge)
+	if data, err := os.ReadFile(leaf); err != nil || string(data) != "original" {
+		t.Fatalf("deep source changed: %q, %v", data, err)
+	}
+}

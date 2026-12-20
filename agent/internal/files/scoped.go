@@ -211,7 +211,8 @@ func relative(comps []string) string {
 // removalType returns the kind authorized by the view check. The removal
 // syscall must refuse the other kind even if an entry changes after this probe.
 func (h *handler) removalType(fd int, parents []string, name, dest string) (removeKind, error) {
-	if h.policy != nil && len(parents) >= maxFileDepth {
+	// A shallow source can become too deep when moved under a new parent.
+	if h.policy != nil && (len(parents) >= maxFileDepth || strings.Count(dest, "/") >= maxFileDepth) {
 		return removeAny, errArchiveLimit
 	}
 	if h.reviewRemaining != nil {

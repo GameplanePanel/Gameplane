@@ -179,6 +179,8 @@ panel username always keeps working too.
   For directories, the destination needs `files.mkdir` and `files.list`,
   plus `files.delete` to replace an existing empty directory. Moving a
   directory also requires coverage of its descendants at both paths.
+  A path can contain up to 128 components below the server root. A move
+  fails if any child would exceed that limit at its new location.
 - Surviving panel grants and server ownership retain their documented file
   operations, subject to each operation's view requirements and Blocks.
 - The root and the server folders are read-only over SFTP. You create, rename
