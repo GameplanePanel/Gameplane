@@ -26,7 +26,7 @@ func patchServerSuspend(ctx context.Context, k *kube.Client, original *unstructu
 	}
 	name := original.GetName()
 	resource := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(original.GetNamespace())
-	if original.GetDeletionTimestamp() != nil {
+	if original.GetDeletionTimestamp() != nil || original.GetUID() == "" || original.GetResourceVersion() == "" {
 		return apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 	}
 	var lastConflict error
@@ -41,7 +41,7 @@ func patchServerSuspend(ctx context.Context, k *kube.Client, original *unstructu
 			if err != nil {
 				return false, err
 			}
-			if original.GetUID() == "" || fresh.GetUID() != original.GetUID() || fresh.GetDeletionTimestamp() != nil {
+			if !sameServerResult(fresh, original.GetNamespace(), name, string(original.GetUID())) || fresh.GetResourceVersion() == "" {
 				return false, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 			}
 			if !reflect.DeepEqual(fresh.Object["spec"], original.Object["spec"]) ||

@@ -108,7 +108,7 @@ func wipeDataHandler(reg *kube.Registry) http.HandlerFunc {
 
 func patchSuspend(reg *kube.Registry, suspend bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveAccessCluster(w, req, reg)
 		if !ok {
 			return
 		}
@@ -133,7 +133,7 @@ func patchSuspend(reg *kube.Registry, suspend bool) http.HandlerFunc {
 // only clears the idle policy's sleep state and must not clear spec.suspend.
 func requestPowerTransition(reg *kube.Registry, annotation string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveAccessCluster(w, req, reg)
 		if !ok {
 			return
 		}

@@ -1,11 +1,10 @@
 package handlers
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/go-chi/chi/v5"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -14,14 +13,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
-
-func mountLifecycleRouter(k *kube.Client) *chi.Mux {
-	r := chi.NewRouter()
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	MountLifecycle(r, reg)
-	return r
-}
 
 func newServerObj(ns, name string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
@@ -34,7 +25,7 @@ func newServerObj(ns, name string) *unstructured.Unstructured {
 
 func TestLifecycle_StartStop(t *testing.T) {
 	k := fakeKubeClient(lifecycleSuspendServer())
-	r := mountLifecycleRouter(k)
+	r := adminWorkloadRoutes(t, k)
 
 	for _, verb := range []string{"start", "stop"} {
 		rr := do(t, r, "POST", "/servers/alpha:"+verb, nil)
@@ -46,7 +37,7 @@ func TestLifecycle_StartStop(t *testing.T) {
 
 func TestLifecycle_Restart(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountLifecycleRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	rr := do(t, r, "POST", "/servers/alpha:restart", nil)
 	if rr.Code != 202 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -67,8 +58,10 @@ func TestLifecycle_Restart(t *testing.T) {
 }
 
 func TestLifecycle_Wake(t *testing.T) {
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountLifecycleRouter(k)
+	server := newServerObj(scope.DefaultNamespace, "alpha")
+	_ = unstructured.SetNestedField(server.Object, true, "spec", "idle", "enabled")
+	k := fakeKubeClient(server)
+	r := adminWorkloadRoutes(t, k)
 	rr := do(t, r, "POST", "/servers/alpha:wake", nil)
 	if rr.Code != 202 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -90,9 +83,18 @@ func TestLifecycle_Wake(t *testing.T) {
 	}
 }
 
+func TestLifecycle_WakeRequiresIdlePolicy(t *testing.T) {
+	k := fakeKubeClient(newServerObj(scope.DefaultNamespace, "alpha"))
+	rr := do(t, adminWorkloadRoutes(t, k), http.MethodPost, "/servers/alpha:wake", nil)
+	obj, err := k.GetServer(t.Context(), scope.DefaultNamespace, "alpha")
+	if rr.Code != http.StatusForbidden || err != nil || obj.GetAnnotations()[idleWakeRequestedAnnotation] != "" {
+		t.Fatalf("wake without idle policy: status=%d err=%v", rr.Code, err)
+	}
+}
+
 func TestLifecycle_StartUnknown(t *testing.T) {
 	k := fakeKubeClient()
-	r := mountLifecycleRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	rr := do(t, r, "POST", "/servers/missing:start", nil)
 	if rr.Code == 202 {
 		t.Fatal("missing server should not patch successfully")
@@ -132,8 +134,8 @@ func TestLifecycle_WipeData(t *testing.T) {
 }
 
 func TestLifecycleRejectsAmbiguousConfirmationAndCloneTargets(t *testing.T) {
-	k := fakeKubeClient(lifecycleSuspendServer())
-	r := mountLifecycleRouter(k)
+	k := fakeKubeClient(lifecycleSuspendServer(), templateObj("minecraft", nil))
+	r := adminWorkloadRoutes(t, k)
 	ctx := auth.WithUser(t.Context(), testAdminUser())
 	for _, tc := range []struct{ action, body string }{
 		{"wipe-data", `{"confirm":"wrong","confirm":"alpha"}`},
