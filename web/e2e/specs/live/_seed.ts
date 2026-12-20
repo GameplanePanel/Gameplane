@@ -47,11 +47,10 @@ export async function writeWithBudget<T extends Pick<APIResponse, "status" | "he
   return send();
 }
 
-// expectSeedOk throws (failing the spec) unless the seed request succeeded.
-// 409 Conflict is tolerated: a previous run that died before cleanup may
-// have leaked the object, and an existing object is just as usable here.
-async function expectSeedOk(res: APIResponse, what: string): Promise<void> {
-  if (!res.ok() && res.status() !== 409) {
+// A name conflict is never proof that this test owns the fixture. Only
+// register cleanup for resources returned by a successful creation.
+async function expectSeedOk(res: Pick<APIResponse, "ok" | "text" | "status">, what: string): Promise<void> {
+  if (!res.ok()) {
     throw new Error(`${what} failed: ${res.status()} ${await res.text().catch(() => "")}`);
   }
 }
@@ -65,11 +64,14 @@ export interface Seeded {
   cleanup: (request: APIRequestContext) => Promise<void>;
 }
 
-// seedTemplate creates a minimal, schema-valid busybox GameTemplate
-// (mirrors test/e2e's applyBusyboxTemplate). `sleep` keeps the pod alive so
-// agent-backed screens have a live sidecar to read from. Cluster-scoped, so
-// no namespace is needed.
-export async function seedTemplate(request: APIRequestContext, name: string, serverAccess?:Record<string,unknown>): Promise<Seeded> {
+// Idle pods keep the agent running. The console test needs an interactive
+// shell, matching applyBusyboxPTYTemplate in the deployed Go suite.
+export async function seedTemplate(
+  request: APIRequestContext,
+  name: string,
+  serverAccess?: Record<string, unknown>,
+  mode: "idle" | "shell" = "idle",
+): Promise<Seeded> {
   const res = await apiSend(request, "POST", "/templates", {
     apiVersion: "gameplane.local/v1alpha1",
     kind: "GameTemplate",
@@ -80,12 +82,9 @@ export async function seedTemplate(request: APIRequestContext, name: string, ser
       game: "busybox",
       version: "1",
       image: "busybox:1.36",
-      command: ["sh", "-c", "sleep 100000"],
+      command: mode === "shell" ? ["sh"] : ["sh", "-c", "echo gameplane-ready && sleep 100000"],
       ports: [{ name: "noop", containerPort: 12345, advertise: true, protocol: "TCP" }],
-      // Without a declared console mode, resolveConsoleMode() (lib/
-      // capabilities.ts) defaults to "none" and ServerDetail hides the
-      // Console tab entirely — servers-core.spec.ts's "all six core tabs
-      // render" test clicks it, so the seed must opt in.
+      // The live console test opens the same PTY route as deployed clients.
       consoleMode: "pty",
     },
   });
@@ -104,12 +103,38 @@ export interface SeedServerOpts {
   description?: string;
 }
 
+export interface SeededServer extends Seeded {
+  uid: string;
+}
+
+// A later test may have recreated the server under the same name.
+export async function deleteSeededServer(request: APIRequestContext, server: Pick<SeededServer, "name" | "uid">) {
+  return writeWithBudget(async () => request.delete(`/servers/${server.name}?namespace=gameplane-games`, {
+    headers: { ...await seedHeaders(request), "X-Gameplane-Server-UID": server.uid },
+  }));
+}
+
+export async function seededServer(name: string, res: Pick<APIResponse, "ok" | "text" | "status" | "json">): Promise<SeededServer> {
+  await expectSeedOk(res, `seed server ${name}`);
+  const { metadata } = await res.json() as { metadata: { name: string; namespace: string; uid: string } };
+  if (metadata.name !== name || metadata.namespace !== "gameplane-games" || !metadata.uid) {
+    throw new Error(`unexpected server identity for ${name}`);
+  }
+  const { uid } = metadata;
+  return {
+    name, uid,
+    cleanup: async (request) => {
+      await deleteSeededServer(request, { name, uid }).catch(() => undefined);
+    },
+  };
+}
+
 // seedServer creates a namespaced GameServer referencing `template`. The
 // API defaults the namespace to scope.DefaultNamespace ("gameplane-games") —
 // the same default the dashboard reads — so seeded and rendered data line up
 // without passing ?namespace=. The description annotation mirrors what the
 // create-server wizard writes (gameplane.local/description).
-export async function seedServer(request: APIRequestContext, opts: SeedServerOpts): Promise<Seeded> {
+export async function seedServer(request: APIRequestContext, opts: SeedServerOpts): Promise<SeededServer> {
   const res = await apiSend(request, "POST", "/servers", {
     apiVersion: "gameplane.local/v1alpha1",
     kind: "GameServer",
@@ -121,13 +146,7 @@ export async function seedServer(request: APIRequestContext, opts: SeedServerOpt
     },
     spec: { templateRef: { name: opts.template } },
   });
-  await expectSeedOk(res, `seed server ${opts.name}`);
-  return {
-    name: opts.name,
-    cleanup: async (req: APIRequestContext) => {
-      await apiSend(req,"DELETE",`/servers/${opts.name}`).catch(() => undefined);
-    },
-  };
+  return seededServer(opts.name, res);
 }
 
 // Generic mutating call with the CSRF header. Path is relative to the request's baseURL.

@@ -7,12 +7,14 @@ import {
 import { LoginPage } from "../../pages/LoginPage";
 import {
   apiSend,
+  deleteSeededServer,
   seedHeaders,
   seedRole,
   seedServer,
   seedTemplate,
   seedUser,
   type Seeded,
+  type SeededServer,
 } from "./_seed";
 
 const namespace = "gameplane-games";
@@ -716,7 +718,7 @@ test.describe("per-server access on a live panel", () => {
         return item;
       };
       const existing = await createServer("match", cs2.name);
-      const outsider = await createServer("other", valheim.name);
+      let outsider = await createServer("other", valheim.name);
       const independent = await createServer("direct", valheim.name);
       const directPath = "/servers/" + independent.name + "/access/members";
       await change(
@@ -801,11 +803,12 @@ test.describe("per-server access on a live panel", () => {
         [outsider, elsewhere],
       );
       // templateRef is immutable. The supported change creates a new UID at the same name.
-      const replaceTemplate = async (server: Seeded, template: string) => {
+      const replaceTemplate = async (server: SeededServer, template: string) => {
         const target = location(server.name);
         const old = await read<{ metadata: { uid: string } }>(request, target);
-        const removed = await apiSend(request, "DELETE", target);
-        expect(removed.ok(), await removed.text()).toBe(true);
+        expect(old.metadata.uid).toBe(server.uid);
+        const removed = await deleteSeededServer(request, server);
+        expect(removed.status(), await removed.text()).toBe(204);
         await expect
           .poll(
             async () =>
@@ -817,19 +820,25 @@ test.describe("per-server access on a live panel", () => {
             { timeout: 60_000 },
           )
           .toBe(404);
-        await seedServer(request, { name: server.name, template });
+        const next = await seedServer(request, { name: server.name, template });
+        clean.push(next);
+        // Cleanup of the old fixture must never delete its replacement.
+        const stale = await deleteSeededServer(request, server);
+        expect([403, 404]).toContain(stale.status());
         const replacement = await read<{ metadata: { uid: string } }>(
           request,
           target,
         );
         expect(replacement.metadata.uid).not.toBe(old.metadata.uid);
+        expect(replacement.metadata.uid).toBe(next.uid);
+        return next;
       };
-      await replaceTemplate(outsider, cs2.name);
+      outsider = await replaceTemplate(outsider, cs2.name);
       await expectVisibility(
         [existing, match, outsider, independent],
         [elsewhere],
       );
-      await replaceTemplate(outsider, valheim.name);
+      outsider = await replaceTemplate(outsider, valheim.name);
       await expectVisibility(
         [existing, match, independent],
         [outsider, elsewhere],
