@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -66,19 +67,21 @@ func TestServerResourcesRequireCurrentCallerClientAndBinding(t *testing.T) {
 							return live, valid
 						}
 					case "revoked":
-						changeEpoch := func(epoch int) {
-							if _, err := rt.Store.DB.ExecContext(t.Context(), "UPDATE users SET session_epoch=? WHERE id=?", epoch, actor.ID); err != nil {
+						changeEpoch := func(check context.Context, epoch int) {
+							if _, err := rt.Store.DB.ExecContext(check, "UPDATE users SET session_epoch=? WHERE id=?", epoch, actor.ID); err != nil {
 								t.Fatal(err)
 							}
 						}
-						changeEpoch(1)
-						defer changeEpoch(0)
+						changeEpoch(ctx, 1)
+						defer changeEpoch(ctx, 0)
 					}
 					next.ServeHTTP(w, req.WithContext(access.WithBinding(ctx, b)))
 				})
 			})
 			MountResources(r, rt.Registry, rt.Store)
-			for _, route := range []string{"GET /servers/alpha", "GET /servers/alpha/template", "PUT /servers/alpha", "DELETE /servers/alpha"} {
+			MountTunnelCredentials(r, rt.Registry)
+			for _, route := range []string{"GET /servers/alpha", "GET /servers/alpha/template", "PUT /servers/alpha", "DELETE /servers/alpha",
+				"GET /servers/alpha:tunnel-credentials", "PUT /servers/alpha:tunnel-credentials", "DELETE /servers/alpha:tunnel-credentials"} {
 				method, path, _ := strings.Cut(route, " ")
 				before := calls
 				rec := do(t, r, method, path, gs)
@@ -89,6 +92,11 @@ func TestServerResourcesRequireCurrentCallerClientAndBinding(t *testing.T) {
 				assertNoSecretLeak(t, rec.Body.String())
 			}
 			for _, client := range []*kube.Client{k, foreign} {
+				for _, a := range client.Typed.(*kubefake.Clientset).Actions() {
+					if a.GetResource().Resource == "secrets" {
+						t.Fatalf("invalid binding accessed a Secret through %s", a.GetVerb())
+					}
+				}
 				for _, a := range client.Dynamic.(*dynamicfake.FakeDynamicClient).Actions() {
 					if a.GetVerb() != "get" {
 						t.Fatalf("invalid binding performed %s", a.GetVerb())

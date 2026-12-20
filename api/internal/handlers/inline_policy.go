@@ -105,22 +105,23 @@ func inlinePolicy(obj *unstructured.Unstructured) (map[string]any, bool) {
 // the server at this placement. On create, the source and the future owner
 // cannot contribute authority to the provisioner's placement grants.
 func admitInlinePolicy(ctx context.Context, k *kube.Client, cl, ns, name string, desired, live *unstructured.Unstructured) bool {
-	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return true
+	if desired == nil {
+		return false
 	}
 	old, readable := inlinePolicy(live)
 	next, ok := inlinePolicy(desired)
 	if !ok || !readable {
 		return false
 	}
-	if reflect.DeepEqual(old, next) {
+	if old == nil && next == nil {
 		return true
 	}
-	actor := auth.UserFromContext(ctx)
-	if actor == nil {
+	pinned, ok := pinPanelWorkload(ctx, k, cl)
+	if !ok || name == "" || desired.GetName() != name || desired.GetNamespace() != "" && desired.GetNamespace() != ns {
 		return false
 	}
+	rt := access.RuntimeFrom(ctx)
+	actor := auth.UserFromContext(ctx)
 	var b access.Binding
 	if live == nil {
 		var err error
@@ -129,13 +130,19 @@ func admitInlinePolicy(ctx context.Context, k *kube.Client, cl, ns, name string,
 			return false
 		}
 	} else {
-		b, ok = access.ServerFrom(ctx)
-		if !ok || b.Server.Target.UID != string(live.GetUID()) || !canEditInlinePolicy(b) {
+		b, ok = referenceOwner(ctx, k, cl, ns, live)
+		if !ok || b.Server.Target.Name != name {
+			return false
+		}
+		if reflect.DeepEqual(old, next) {
+			return pinned.Current(rt.Registry, cl)
+		}
+		if !canEditInlinePolicy(b) {
 			return false
 		}
 	}
 	d, pin := inlinePolicyDecision(ctx, k, b, old, next, access.Request{})
-	if d.Status != access.Permitted {
+	if !pinned.Current(rt.Registry, cl) || d.Status != access.Permitted {
 		return false
 	}
 	if old != nil && next != nil {
@@ -160,11 +167,11 @@ func previewInlinePolicy(ctx context.Context, b access.Binding, rq access.Reques
 	unavailable := access.Decision{Request: rq, Status: access.Unavailable}
 	rt := access.RuntimeFrom(ctx)
 	policy, present := value["backupPolicy"]
-	if rt == nil || !present || len(value) != 1 || child != nil || rq.Action == "" || !canEditInlinePolicy(b) {
+	if !accessRuntimeReady(rt) || !present || len(value) != 1 || child != nil || rq.Action == "" || !canEditInlinePolicy(b) {
 		return unavailable
 	}
 	k, ok := rt.Registry.Get(b.Server.Target.Cluster)
-	if !ok {
+	if !ok || !workloadClientReady(k) || b.Server.Object == nil || !isPanelSession(ctx) || b.Snapshot.UserID != auth.UserFromContext(ctx).ID {
 		return unavailable
 	}
 	old, ok := inlinePolicy(b.Server.Object)

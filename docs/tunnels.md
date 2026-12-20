@@ -94,6 +94,8 @@ Credential replacement and removal each require the corresponding server permiss
 
 **Changing provider or frp relay.** Disable the tunnel and save. Remove the credential with **Remove tunnel credentials** or `DELETE /servers/{name}:tunnel-credentials`. Save the new provider and relay settings before supplying a fresh credential. A disabled tunnel retains its credential until you remove it.
 
+**After an interrupted save or removal.** The panel writes the Secret and the GameServer separately. A conflict or a change in your access between writes can leave a Secret without a link to the server. Refresh **Settings → Networking** and check the saved provider and credential status before retrying. To reconnect, supply a fresh credential for that provider. If you intended to remove it, ask a cluster administrator to verify the Secret's owner UID and other consumers before cleaning up the unlinked Secret.
+
 **Repairing a refused credential.** Check the Secret's name, purpose and owner UID against the current GameServer. A reused server name does not establish ownership. The panel refuses foreign, shared or differently named references. Have a cluster administrator verify consumers and detach an incorrect reference while the tunnel is disabled. Preserve the original Secret until its ownership is known. If you administer a Secret directly, set a single `metadata.ownerReferences` entry with `apiVersion: gameplane.local/v1alpha1`, `kind: GameServer`, and the live server's name and UID. Keep the credential separate from environment, backup, registry and RCON inputs.
 
 ### frp

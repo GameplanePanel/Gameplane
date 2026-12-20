@@ -274,6 +274,7 @@ func TestScopedNetworkingEditBlocksOnlyMatchingEffects(t *testing.T) {
 		t.Run(blocked, func(t *testing.T) {
 			f := resourceDefaultsFixture(t)
 			MountTunnelCredentials(f.router, f.rt.Registry)
+			assignCreatedTunnelIdentity(f.k)
 			base := map[string]any{"name": "game", "remotePort": int64(8443)}
 			frp := map[string]any{"serverAddr": "relay.test", "remotePorts": []any{base}}
 			tunnel := map[string]any{"enabled": false, "provider": "frp", "frp": frp}

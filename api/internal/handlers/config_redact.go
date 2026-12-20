@@ -243,13 +243,6 @@ func restoreRedactedEnv(desired, live *unstructured.Unstructured) bool {
 	return true
 }
 
-// redactList redacts every item of list in place.
-func (c *configRuleCache) redactList(ctx context.Context, list *unstructured.UnstructuredList) {
-	for i := range list.Items {
-		c.redact(ctx, &list.Items[i])
-	}
-}
-
 // protectUnpinnedConfig retains password classification until the operator can
 // safely pin a template. PUT passes the exact rules already used by
 // restoreRedactedConfig, including a failed lookup. Failed schema reads protect

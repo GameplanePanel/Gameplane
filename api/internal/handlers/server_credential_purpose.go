@@ -20,7 +20,7 @@ type serverCredentialUse struct {
 	unchanged             bool
 }
 
-func serverCredentialUses(ctx context.Context, k *kube.Client, owner, desired *unstructured.Unstructured) (serverCredentialUse, bool) {
+func credentialUsesForTemplate(owner, desired, tmpl *unstructured.Unstructured) (serverCredentialUse, bool) {
 	out := serverCredentialUse{reserved: map[string]bool{}, environment: map[string]bool{}, tunnel: map[string]bool{}}
 	for _, gs := range []*unstructured.Unstructured{owner, desired} {
 		out.reserved[strAt(gs, "spec", "backupPolicy", "repoRef", "name")] = true
@@ -32,9 +32,9 @@ func serverCredentialUses(ctx context.Context, k *kube.Client, owner, desired *u
 		return out, false
 	}
 	for _, item := range env {
-		row, _ := item.(map[string]any)
+		row, valid := item.(map[string]any)
 		name, _, err := unstructured.NestedString(row, "valueFrom", "secretKeyRef", "name")
-		if err != nil {
+		if !valid || err != nil {
 			return out, false
 		}
 		if name != "" {
@@ -47,8 +47,7 @@ func serverCredentialUses(ctx context.Context, k *kube.Client, owner, desired *u
 		tunnel, _, errB := unstructured.NestedFieldNoCopy(desired.Object, "spec", "networking", "tunnel")
 		out.unchanged = err == nil && errA == nil && errB == nil && reflect.DeepEqual(before, env) && reflect.DeepEqual(oldTunnel, tunnel)
 	}
-	tmpl, err := k.EffectiveGameTemplate(ctx, owner)
-	if err != nil || tmpl == nil || tmpl.GetDeletionTimestamp() != nil {
+	if tmpl == nil || tmpl.GetDeletionTimestamp() != nil {
 		return out, false
 	}
 	inputs, valid := templateCredentialInputs(tmpl)
@@ -79,13 +78,26 @@ func (u serverCredentialUse) available(owner, name string, forTunnel bool) bool 
 		(forTunnel && !u.environment[name] || !forTunnel && !u.tunnel[name])
 }
 
+// Use only the template already verified by the server resolver. Earlier
+// immutable, server-owned snapshots include their revision digest but may
+// predate the catalog UID. Never borrow provenance from today's catalog.
+func credentialTemplate(server access.Server) *unstructured.Unstructured {
+	tmpl, err := server.ResolvedTemplate()
+	if err != nil || tmpl.GetDeletionTimestamp() != nil || server.Object == nil ||
+		tmpl.GetUID() == "" && server.Object.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation] == "" {
+		return nil
+	}
+	return tmpl
+}
+
 // A tunnel write cannot repurpose an active environment, repository,
 // registry or RCON Secret, even if the caller supplies no reference.
-func tunnelKeyAvailable(ctx context.Context, k *kube.Client, gs *unstructured.Unstructured) bool {
-	if access.RuntimeFrom(ctx) == nil {
-		return true
+func tunnelKeyAvailable(ctx context.Context, b access.Binding, name string) bool {
+	gs := b.Server.Object
+	t := b.Server.Target
+	if !accessRuntimeReady(access.RuntimeFrom(ctx)) || !sameServerResult(gs, t.Namespace, t.Name, t.UID) {
+		return false
 	}
-	name := gs.GetName() + "-tunnel-auth"
-	uses, ok := serverCredentialUses(ctx, k, gs, gs)
+	uses, ok := credentialUsesForTemplate(gs, gs, credentialTemplate(b.Server))
 	return ok && !serviceCredential(name, "", nil) && uses.available(gs.GetName(), name, true)
 }

@@ -48,14 +48,21 @@ func TestGameServerInputsRequireSoleLiveOwner(t *testing.T) {
 					input.SetDeletionTimestamp(&now)
 				}
 				input.SetOwnerReferences(owners)
-				k := fakeKubeClient(live, input)
+				k := fakeKubeClient(live, input, redactTemplate())
 				desired := live.DeepCopy()
 				desired.Object["spec"].(map[string]any)["env"] = []any{map[string]any{"name": "OPTION", "valueFrom": map[string]any{key: map[string]any{"name": "settings", "key": "setting"}}}}
 				previous := live
 				if tc == "creation" {
 					previous = nil
 				}
-				err := validateAndProtectGameServer(t.Context(), k, scope.DefaultCluster, live.GetNamespace(), live.GetName(), desired, previous)
+				rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+				actor := workloadTestActor(t, rt.Store, "input-admin", "admin")
+				ctx := auth.WithUser(access.WithRuntime(t.Context(), rt), actor)
+				b, err := rt.RecoveryBinding(ctx, actor.ID, scope.DefaultCluster, live.GetNamespace(), live.GetName(), string(live.GetUID()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = validateAndProtectGameServer(access.WithBinding(ctx, b), k, scope.DefaultCluster, live.GetNamespace(), live.GetName(), desired, previous)
 				if (err == nil) != (tc == "current") {
 					t.Fatalf("reference validation error = %v", err)
 				}
@@ -82,7 +89,7 @@ func TestTunnelCredentialsRefuseDifferentOwnedSecret(t *testing.T) {
 	if _, err := secrets.Create(t.Context(), sec, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 	path := "/servers/alpha:tunnel-credentials"
 	if status, raw := doTunnelReq(t, router, http.MethodGet, path, nil); status != 200 || bytes.Contains(raw, []byte(`"configured":true`)) || bytes.Contains(raw, []byte(`"token"`)) {
 		t.Fatalf("GET %d %s", status, raw)
@@ -158,7 +165,7 @@ func TestTunnelCredentialPinsAndBodyCannotBeAmbiguous(t *testing.T) {
 	const body = `{"provider":"frp","values":{"token":"fresh"}}`
 	gs := identityServer("authorized")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 	for _, query := range []string{"expectedUid=", "expectedUid=authorized&expectedUid=stale", "resourceVersion=", "resourceVersion=10&resourceVersion=9", "resourceVersion=%XX"} {
 		for _, method := range []string{"GET", "PUT", "DELETE"} {
 			status, _ := doTunnelReq(t, router, method, path+"?"+query, putReq{Provider: "frp", Values: map[string]string{"token": "fresh"}})
@@ -192,6 +199,7 @@ func TestTunnelWriteRechecksTheOriginalSession(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			rt, actor, k, gs := inlineTestPlacement(t, "servers:read", "servers:write")
 			savedFRP(t, k, gs)
+			assignCreatedTunnelIdentity(k)
 			ctx := t.Context()
 			sessions := auth.NewSessionStore(rt.Store)
 			cookie, csrf, err := sessions.Create(ctx, actor.ID)

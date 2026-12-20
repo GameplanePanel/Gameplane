@@ -155,7 +155,7 @@ func TestScheduleDeletePreconditions(t *testing.T) {
 
 // Both REST write endpoints must return the CRD's field-specific error.
 func TestResources_ProbeHosts(t *testing.T) {
-	request := gameServerEnv(t, secAuditSetup(t, kubeC))
+	serverRoutes, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
 	for _, tc := range []struct {
 		kind, path string
 		spec       map[string]any
@@ -175,7 +175,7 @@ func TestResources_ProbeHosts(t *testing.T) {
 					// Pass template authoring authorization to exercise CRD validation.
 					return doWithUser(t, mountedR, method, path, payload, testAdminUser()).Result()
 				}
-				return request(method, path, payload)
+				return doWithUser(t, serverRoutes, method, path, payload, admin).Result()
 			}
 			assertInvalid := func(method, path string, payload map[string]any, field string) {
 				t.Helper()

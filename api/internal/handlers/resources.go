@@ -948,7 +948,7 @@ func validateGameServer(ctx context.Context, k *kube.Client, cl, ns, name string
 		}
 	}
 
-	if err := validateServerReferences(ctx, k, ns, desired, inputOwner); err != nil {
+	if err := validateServerReferences(ctx, k, cl, ns, desired, inputOwner); err != nil {
 		return err
 	}
 

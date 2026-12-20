@@ -43,12 +43,37 @@ func onlyDisablingTunnel(live, next *unstructured.Unstructured) bool {
 	return reflect.DeepEqual(prior, desired)
 }
 
+// Verify access against the live owner, even when validating a copy whose
+// destination has no GameServer UID yet. The owner supplies the template.
+func referenceOwner(ctx context.Context, k *kube.Client, cl, ns string, owner *unstructured.Unstructured) (access.Binding, bool) {
+	rt := access.RuntimeFrom(ctx)
+	if !accessRuntimeReady(rt) || owner == nil || !isPanelSession(ctx) {
+		return access.Binding{}, false
+	}
+	b, ok := boundWorkloadAt(ctx, rt.Registry, k, cl, ns, owner.GetName())
+	if !ok || !sameModInputs(owner, b.Server.Object) || owner.GetDeletionTimestamp() != nil {
+		return access.Binding{}, false
+	}
+	live, err := access.ReloadForCaller(ctx, rt.Store, b.Snapshot.UserID, b.Server.Target)
+	return b, err == nil && b.Snapshot.SameAuthority(live)
+}
+
 // An ordinary creation or clone has no server UID yet. A CSI restore instead
 // has a verified source. The operator rechecks that owner before copying
 // inputs to new, independently owned Secrets and ConfigMaps on the target.
-func validateServerReferences(ctx context.Context, k *kube.Client, ns string, desired, owner *unstructured.Unstructured) error {
+func validateServerReferences(ctx context.Context, k *kube.Client, cl, ns string, desired, owner *unstructured.Unstructured) error {
 	destination := strAt(desired, "spec", "backupPolicy", "repoRef", "name")
-	strict := access.RuntimeFrom(ctx) != nil
+	var checkedOwner access.Binding
+	checkOwner := func() bool {
+		if checkedOwner.Server.Object != nil {
+			return true
+		}
+		b, ok := referenceOwner(ctx, k, cl, ns, owner)
+		if ok {
+			checkedOwner = b
+		}
+		return ok
+	}
 	var uses *serverCredentialUse
 	type reference struct {
 		resource, name string
@@ -59,8 +84,7 @@ func validateServerReferences(ctx context.Context, k *kube.Client, ns string, de
 		ref, ok := input.(map[string]any)
 		name, _ := ref["name"].(string)
 		if !ok || len(validation.IsDNS1123Subdomain(name)) != 0 ||
-			resource == "secrets" && name == destination || k == nil || k.Dynamic == nil ||
-			owner == nil || owner.GetNamespace() != ns || owner.GetUID() == "" || owner.GetDeletionTimestamp() != nil {
+			resource == "secrets" && name == destination || !checkOwner() {
 			return false
 		}
 		gvr := schema.GroupVersionResource{Version: "v1", Resource: resource}
@@ -73,9 +97,9 @@ func validateServerReferences(ctx context.Context, k *kube.Client, ns string, de
 			!soleServerOwner(obj, owner.GetName(), owner.GetUID()) || resource == "secrets" && obj.GetLabels()[destinationLabel] == "true" {
 			return false
 		}
-		if strict && resource == "secrets" {
+		if resource == "secrets" {
 			if uses == nil {
-				found, valid := serverCredentialUses(ctx, k, owner, desired)
+				found, valid := credentialUsesForTemplate(owner, desired, credentialTemplate(checkedOwner.Server))
 				if !valid && !found.unchanged {
 					return false
 				}
@@ -102,14 +126,14 @@ func validateServerReferences(ctx context.Context, k *kube.Client, ns string, de
 			continue
 		}
 		from, ok := item["valueFrom"].(map[string]any)
-		if !ok || strict && (len(from) != 1 || item["value"] != nil && item["value"] != "") ||
+		if !ok || len(from) != 1 || item["value"] != nil && item["value"] != "" ||
 			(from["secretKeyRef"] != nil && !owned("secrets", from["secretKeyRef"], false)) ||
 			(from["configMapKeyRef"] != nil && !owned("configmaps", from["configMapKeyRef"], false)) {
 			return errors.New("environment reference is not a permitted server-owned input")
 		}
 	}
 	ref, _, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "networking", "tunnel", "credentialsSecretRef")
-	if err != nil || ref != nil && !onlyDisablingTunnel(owner, desired) && !owned("secrets", ref, true) {
+	if err != nil || ref != nil && (!checkOwner() || !onlyDisablingTunnel(owner, desired) && !owned("secrets", ref, true)) {
 		return errors.New("tunnel credentials are not a permitted server-owned input")
 	}
 	return nil

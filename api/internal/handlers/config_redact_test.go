@@ -89,7 +89,12 @@ func sameConfig(a, b map[string]any) bool {
 }
 
 func TestRedact_GetAndListHidePasswordValues(t *testing.T) {
-	k := fakeKubeClient(redactTemplate(), serverWithConfig("alpha", plainConfig()))
+	other := serverWithConfig("beta", plainConfig())
+	testObjectIdentity(other)
+	if err := unstructured.SetNestedField(other.Object, "missing", "spec", "templateRef", "name"); err != nil {
+		t.Fatal(err)
+	}
+	k := fakeKubeClient(redactTemplate(), serverWithConfig("alpha", plainConfig()), other)
 	r := adminWorkloadRoutes(t, k)
 	want := map[string]any{"MOTD": "hello", "RCON_PASSWORD": configRedactedMarker, "ADMIN_PASSWORD": configRedactedMarker}
 
@@ -110,15 +115,26 @@ func TestRedact_GetAndListHidePasswordValues(t *testing.T) {
 	var list struct {
 		Items []map[string]any `json:"items"`
 	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil || len(list.Items) != 1 {
+	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil || len(list.Items) != 2 {
 		t.Fatalf("list decode: %v %s", err, rr.Body)
 	}
-	if got := specConfig(t, list.Items[0]); !reflect.DeepEqual(got, want) {
-		t.Fatalf("list config = %v, want %v", got, want)
-	}
-
-	if got := storedConfig(t, k, "alpha"); !reflect.DeepEqual(got, plainConfig()) {
-		t.Fatalf("stored config was modified: %v", got)
+	for _, item := range list.Items {
+		meta, _ := item["metadata"].(map[string]any)
+		name, _ := meta["name"].(string)
+		expected := want
+		switch name {
+		case "alpha":
+		case "beta":
+			expected = map[string]any{"MOTD": configRedactedMarker, "RCON_PASSWORD": configRedactedMarker, "ADMIN_PASSWORD": configRedactedMarker}
+		default:
+			t.Fatalf("unexpected list item %q", name)
+		}
+		if got := specConfig(t, item); !reflect.DeepEqual(got, expected) {
+			t.Fatalf("%s list config = %v, want %v", name, got, expected)
+		}
+		if got := storedConfig(t, k, name); !reflect.DeepEqual(got, plainConfig()) {
+			t.Fatalf("%s stored config was modified: %v", name, got)
+		}
 	}
 }
 

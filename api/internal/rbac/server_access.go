@@ -187,6 +187,10 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 					return false
 				}
 				switch dispatch {
+				case "personal-share":
+					if s.Target.OwnerID != s.UserID || !s.OwnerAuthority(g) {
+						return false
+					}
 				case "owner", "retired":
 					if !s.OwnerAuthority(g) {
 						return false
@@ -255,7 +259,8 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				_, ok := reload(check)
 				return ok
 			}}
-			if fileRoute || captureFile || dispatch == "owner" || r.URL.Path == "/servers/"+name || r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+"/template" {
+			if fileRoute || captureFile || dispatch == "owner" || dispatch == "personal-share" || r.URL.Path == "/servers/"+name ||
+				r.URL.Path == "/servers/"+name+":tunnel-credentials" || r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+"/template" {
 				binding.ReadCurrent = reload
 			}
 			ctx = access.WithBinding(auth.WithStreamPolicy(ctx, ""), binding)
@@ -453,7 +458,11 @@ func serverRoute(r *http.Request, name string) ([]access.Request, string) {
 		return []access.Request{{Action: "events.view", Operation: op}}, "dispatch"
 	case method == http.MethodPost && tail == ":clone":
 		return nil, "typed"
-	case strings.HasPrefix(tail, ":capture") || strings.HasPrefix(tail, ":shares") || strings.HasPrefix(tail, "/shares/"):
+	case (method == http.MethodGet || method == http.MethodPost) && (tail == ":shares" || tail == ":shares/"):
+		return nil, "personal-share"
+	case (method == http.MethodPatch || method == http.MethodDelete) && strings.HasPrefix(tail, "/shares/"):
+		return nil, "personal-share"
+	case strings.HasPrefix(tail, ":capture"):
 		return nil, "fleet"
 	case strings.HasPrefix(tail, "/files/"):
 		return nil, "fleet"

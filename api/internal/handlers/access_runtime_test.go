@@ -55,10 +55,13 @@ func TestWorkloadRoutesRejectIncompleteAuthorizationBeforeLookup(t *testing.T) {
 	MountResources(r, reg, store)
 	MountLifecycle(r, reg)
 	MountPods(r, reg, podsControlPlaneNS)
+	MountTunnelCredentials(r, reg)
 	MountPodEvents(r, reg)
 	MountBackupArchives(r, reg, audit.New(store), BackupArchiveConfig{})
 	named := []string{"POST /servers/alpha:clone", "GET /servers/alpha/pods",
 		"GET /servers/alpha", "GET /servers/alpha/template", "PUT /servers/alpha", "DELETE /servers/alpha",
+		"GET /servers/alpha:tunnel-credentials", "PUT /servers/alpha:tunnel-credentials", "DELETE /servers/alpha:tunnel-credentials",
+		"POST /servers/alpha:start", "POST /servers/alpha:stop", "POST /servers/alpha:wake", "POST /servers/alpha:restart",
 		"GET /servers/alpha/logs/pod/tail?pod=alpha-0", "GET /servers/alpha/events"}
 	paths := append([]string{"GET /pods", "GET /pods/alpha-0", "GET /kube-events",
 		"GET /servers", "POST /servers",

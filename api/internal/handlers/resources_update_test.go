@@ -49,8 +49,10 @@ func ownedTunnelAuthSecret(ns, serverName, uid string, data map[string]string) *
 	}
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      serverName + "-tunnel-auth",
-			Namespace: ns,
+			Name:            serverName + "-tunnel-auth",
+			Namespace:       ns,
+			UID:             types.UID("secret-" + serverName),
+			ResourceVersion: "4",
 			OwnerReferences: []metav1.OwnerReference{
 				{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: serverName, UID: types.UID(uid)},
 			},
@@ -122,11 +124,8 @@ func TestResources_ManagedTemplate_ModNameFallback(t *testing.T) {
 	}
 }
 
-// A GameServer PUT that switches spec.networking.tunnel.provider must prune
-// the superseded provider's key from <name>-tunnel-auth once the spec write
-// succeeds (pruneTunnelProviderOnSpecChange), closing the gap left by the
-// credential PUT, which deliberately keeps the still-active provider's key
-// alive during an in-flight switch.
+// A provider switch must prune the superseded key from a legacy
+// multi-provider Secret once the spec write succeeds.
 func TestResources_Update_TunnelProviderSwitch_PrunesStaleCredential(t *testing.T) {
 	const ns, name, uid = "gameplane-games", "alpha", "test-uid-1"
 	gs := gameServerWithTunnel(ns, name, uid, "frp")

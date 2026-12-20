@@ -24,7 +24,7 @@ func backupHints(ctx context.Context, k *kube.Client, b access.Binding, obj *uns
 		return ready && recoveryAllowed(ctx, b, "backups.download", recoveryOp("GET", "/backups/{name}:download"), nil), ready
 	}
 	src, ok := prepareCSISource(ctx, k, b, obj, "")
-	return false, ok && validateServerReferences(ctx, k, b.Server.Target.Namespace, src.clone, b.Server.Object) == nil
+	return false, ok && validateServerReferences(access.WithBinding(ctx, b), k, b.Server.Target.Cluster, b.Server.Target.Namespace, src.clone, b.Server.Object) == nil
 }
 
 type csiSource struct {

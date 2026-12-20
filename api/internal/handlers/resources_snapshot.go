@@ -60,6 +60,9 @@ func snapshotSelection(source any) (string, bool) {
 }
 
 func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, namespace string, desired, live *unstructured.Unstructured) error {
+	if desired == nil {
+		return errSnapshotNotAvailable
+	}
 	source, _, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "storage", "dataSource")
 	if err != nil {
 		return fmt.Errorf("invalid spec.storage.dataSource: %w", err)
@@ -78,14 +81,26 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 	if prev, valid := snapshotSelection(previous); valid && name == prev {
 		return nil
 	}
+	pin, ok := pinPanelWorkload(ctx, k, cluster)
+	if !ok || desired.GetNamespace() != "" && desired.GetNamespace() != namespace {
+		return errSnapshotNotAvailable
+	}
 	user := auth.UserFromContext(ctx)
 	if !user.Can("servers:write", true, cluster, namespace) || !user.Can("backups:restore", true, cluster, namespace) {
 		return errors.New("changing spec.storage.dataSource requires servers:write and backups:restore permissions")
 	}
 	rt := access.RuntimeFrom(ctx)
-	if rt != nil && live != nil {
+	// A caller with a stale browser role must still hold both provisioning
+	// permissions in the same snapshot used to authorize this selection.
+	current := func(b access.Binding) bool {
+		now, err := access.ReloadForCaller(ctx, rt.Store, user.ID, b.Server.Target)
+		return err == nil && b.Snapshot.SameAuthority(now) && now.HasFleet("servers:write") && now.HasFleet("backups:restore") &&
+			pin.Current(rt.Registry, cluster)
+	}
+	if live != nil {
 		dst, err := rt.RecoveryBinding(ctx, user.ID, cluster, namespace, live.GetName(), string(live.GetUID()))
-		if err != nil || live.GetUID() == "" || !recoveryAllowed(ctx, dst, "restores.applyExisting", recoveryOp("POST", "/restores"), nil) {
+		if err != nil || live.GetUID() == "" || desired.GetName() != live.GetName() || !sameModInputs(live, dst.Server.Object) ||
+			!current(dst) || !recoveryAllowed(ctx, dst, "restores.applyExisting", recoveryOp("POST", "/restores"), nil) {
 			return errors.New("snapshot recovery is not permitted on the destination server")
 		}
 	}
@@ -94,17 +109,18 @@ func validateSnapshotDataSource(ctx context.Context, k *kube.Client, cluster, na
 		unstructured.RemoveNestedField(desired.Object, "metadata", "annotations", snapshotUIDAnnotation)
 		return nil
 	}
+	if _, err := auth.WorkloadCredentialRole(ctx, rt.Store.DB); err != nil {
+		return errSnapshotNotAvailable
+	}
 	uid, backup, err := activeSnapshot(ctx, k, namespace, name, nil)
 	if err != nil {
 		return err
 	}
 	// A direct selection requires the same source views and permissions as a
 	// new-server Restore. A caller must not be able to probe another workload.
-	if rt != nil {
-		src, allowed := storedRestoreSource(ctx, rt, user.ID, cluster, namespace, backup)
-		if !allowed || !recoveryAllowed(ctx, src, "restores.createNew", recoveryOp("POST", "/restores"), nil) {
-			return errSnapshotNotAvailable
-		}
+	src, allowed := storedRestoreSource(ctx, rt, user.ID, cluster, namespace, backup)
+	if !allowed || !current(src) || !recoveryAllowed(ctx, src, "restores.createNew", recoveryOp("POST", "/restores"), nil) {
+		return errSnapshotNotAvailable
 	}
 	stampRecovery(desired, snapshotUIDAnnotation, uid)
 	stampRecovery(desired, access.RecoveryBackupUID, string(backup.GetUID()))

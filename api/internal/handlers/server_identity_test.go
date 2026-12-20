@@ -29,6 +29,7 @@ func identityServer(uid types.UID) *unstructured.Unstructured {
 	gs := newServerObj(scope.DefaultNamespace, "alpha")
 	gs.SetUID(uid)
 	gs.SetResourceVersion("10")
+	_ = unstructured.SetNestedField(gs.Object, true, "spec", "idle", "enabled")
 	gs.SetAnnotations(map[string]string{ownerIDAnnotation: "42"})
 	return gs
 }
@@ -301,6 +302,7 @@ func identitySecret() *corev1.Secret {
 func TestServerIdentity_TunnelRotationPinsBothObjects(t *testing.T) {
 	gs := identityServer("authorized")
 	k := fakeKubeClient(gs)
+	savedFRP(t, k, gs)
 	k.Typed = kubefake.NewClientset(identitySecret())
 	k.Typed.(*kubefake.Clientset).PrependReactor("patch", "secrets", func(a ktesting.Action) (bool, runtime.Object, error) {
 		assertIdentityPatch(t, a, "credential", "20")
@@ -323,6 +325,7 @@ func TestServerIdentity_TunnelRotationPinsBothObjects(t *testing.T) {
 func TestServerIdentity_TunnelSecretConflictStopsMutation(t *testing.T) {
 	gs := identityServer("authorized")
 	k := fakeKubeClient(gs)
+	savedFRP(t, k, gs)
 	k.Typed = kubefake.NewClientset(identitySecret())
 	k.Typed.(*kubefake.Clientset).PrependReactor("patch", "secrets", func(a ktesting.Action) (bool, runtime.Object, error) {
 		assertIdentityPatch(t, a, "credential", "20")

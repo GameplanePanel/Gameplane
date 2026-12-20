@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
@@ -36,7 +37,12 @@ func resolveAccessCluster(w http.ResponseWriter, r *http.Request, reg *kube.Regi
 }
 
 func boundWorkload(r *http.Request, reg *kube.Registry, k *kube.Client, ns, name string) (access.Binding, bool) {
-	ctx := r.Context()
+	return boundWorkloadAt(r.Context(), reg, k, scope.RequestedCluster(r), ns, name)
+}
+
+// Recovery validation also runs for source bindings that are not the
+// request's primary resource. Check their exact workload and caller.
+func boundWorkloadAt(ctx context.Context, reg *kube.Registry, k *kube.Client, cl, ns, name string) (access.Binding, bool) {
 	rt := access.RuntimeFrom(ctx)
 	caller := auth.UserFromContext(ctx)
 	b, ok := access.ServerFrom(ctx)
@@ -44,7 +50,7 @@ func boundWorkload(r *http.Request, reg *kube.Registry, k *kube.Client, ns, name
 	if !accessRuntimeReady(rt) || rt.Registry != reg || !workloadClientReady(k) || ctx.Err() != nil ||
 		caller == nil || caller.ID <= 0 || !ok || b.Snapshot.UserID != caller.ID ||
 		b.Server.Object == nil || b.Server.Object.GetNamespace() != ns || b.Server.Object.GetName() != name ||
-		t.Cluster != scope.RequestedCluster(r) || t.Namespace != ns || t.Name != name || t.UID == "" ||
+		t.Cluster != cl || t.Namespace != ns || t.Name != name || t.UID == "" ||
 		t.UID != string(b.Server.Object.GetUID()) || t.RegistrationUID == "" || t.NamespaceUID == "" ||
 		policy.Cluster != t.Cluster || policy.Namespace != ns || policy.Name != name || policy.UID != t.UID ||
 		policy.RegistrationUID != t.RegistrationUID || policy.NamespaceUID != t.NamespaceUID {
@@ -52,4 +58,16 @@ func boundWorkload(r *http.Request, reg *kube.Registry, k *kube.Client, ns, name
 	}
 	current, ok := reg.Get(t.Cluster)
 	return b, ok && current == k
+}
+
+// Inline schedules and CSI selections can be authorized before a target
+// GameServer UID exists. Pin the caller's selected client during validation.
+func pinPanelWorkload(ctx context.Context, k *kube.Client, cl string) (kube.WorkloadClientPin, bool) {
+	rt := access.RuntimeFrom(ctx)
+	caller := auth.UserFromContext(ctx)
+	if !accessRuntimeReady(rt) || !workloadClientReady(k) || caller == nil || !isPanelSession(ctx) || caller.ID <= 0 || ctx.Err() != nil {
+		return kube.WorkloadClientPin{}, false
+	}
+	pin := rt.Registry.PinWorkloadClient(cl)
+	return pin, pin.Client() == k && pin.Current(rt.Registry, cl)
 }

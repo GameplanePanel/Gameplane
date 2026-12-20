@@ -7,43 +7,81 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 func newGameServer(ns, name string) *unstructured.Unstructured {
-	return &unstructured.Unstructured{
-		Object: map[string]any{
-			"apiVersion": "gameplane.local/v1alpha1",
-			"kind":       "GameServer",
-			"metadata": map[string]any{
-				"name":      name,
-				"namespace": ns,
-				"uid":       "test-uid-12345",
-			},
-			"spec": map[string]any{
-				"template": "minecraft-java",
-				"networking": map[string]any{
-					"expose": "ClusterIP",
-				},
-			},
-		},
+	gs := gameServerWithTunnel(ns, name, "test-uid-12345", "frp")
+	gs.Object["spec"].(map[string]any)["networking"].(map[string]any)["tunnel"] = disabledFRP()
+	return gs
+}
+
+func assignCreatedTunnelIdentity(k *kube.Client) {
+	k.Typed.(*kubefake.Clientset).PrependReactor("create", "secrets", func(a ktesting.Action) (bool, runtime.Object, error) {
+		secret := a.(ktesting.CreateAction).GetObject().(*corev1.Secret)
+		if secret.UID == "" {
+			secret.UID = types.UID("uid-" + secret.Name)
+			secret.ResourceVersion = "1"
+		}
+		return false, nil, nil
+	})
+}
+
+func newTunnelCredsRouter(t *testing.T, k *kube.Client) *chi.Mux {
+	t.Helper()
+	if _, err := k.Dynamic.Resource(kube.GVRs["templates"]).Create(t.Context(), redactTemplate(), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	assignCreatedTunnelIdentity(k)
+	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+	r := authenticatedWorkloadRoutes(rt, workloadTestActor(t, rt.Store, "tunnel-admin", "admin"))
+	MountTunnelCredentials(r, rt.Registry)
+	return r
+}
+
+func checkTunnelStatus(t *testing.T, raw []byte, configured, replace, remove bool) {
+	t.Helper()
+	var got map[string]bool
+	want := map[string]bool{"configured": configured, "canReplace": replace, "canRemove": remove}
+	if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("credential status %s, want only %v", raw, want)
 	}
 }
 
-func newTunnelCredsRouter(k *kube.Client) *chi.Mux {
-	r := chi.NewRouter()
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	MountTunnelCredentials(r, reg)
-	return r
+func tunnelWithReference(t *testing.T, ref string, enabled bool) *unstructured.Unstructured {
+	t.Helper()
+	gs := newGameServer(scope.DefaultNamespace, "test-server")
+	tunnel := disabledFRP()
+	tunnel["enabled"] = enabled
+	tunnel["credentialsSecretRef"] = map[string]any{"name": ref}
+	if err := unstructured.SetNestedMap(gs.Object, tunnel, "spec", "networking", "tunnel"); err != nil {
+		t.Fatal(err)
+	}
+	return gs
+}
+
+func savedTunnelFixture(t *testing.T, enabled bool) *kube.Client {
+	t.Helper()
+	gs := tunnelWithReference(t, "test-server-tunnel-auth", enabled)
+	k := fakeKubeClient(gs)
+	secret := ownedTunnelAuthSecret(gs.GetNamespace(), gs.GetName(), string(gs.GetUID()), map[string]string{"token": "my-token"})
+	if _, err := k.Typed.CoreV1().Secrets(gs.GetNamespace()).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return k
 }
 
 func doTunnelReq(t *testing.T, h http.Handler, method, path string, body any) (int, []byte) {
@@ -94,7 +132,7 @@ func syncSecretData(t *testing.T, k *kube.Client, ns, secretName string) {
 func TestTunnelCreds_PutFrp(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	body := putReq{
 		Provider: "frp",
@@ -139,7 +177,7 @@ func TestTunnelCredentialChangesPinTheDisplayedServer(t *testing.T) {
 	gs := newGameServer(scope.DefaultNamespace, "test-server")
 	gs.SetResourceVersion("7")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 	path := "/servers/test-server:tunnel-credentials"
 	body := putReq{Provider: "frp", Values: map[string]string{"token": "reviewed"}}
 	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
@@ -161,8 +199,11 @@ func TestTunnelCredentialChangesPinTheDisplayedServer(t *testing.T) {
 
 func TestTunnelCreds_PutTailscale(t *testing.T) {
 	gs := newGameServer("gameplane-games", "ts-server")
+	if err := unstructured.SetNestedMap(gs.Object, map[string]any{"provider": "tailscale", "enabled": false}, "spec", "networking", "tunnel"); err != nil {
+		t.Fatal(err)
+	}
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	body := putReq{
 		Provider: "tailscale",
@@ -184,8 +225,11 @@ func TestTunnelCreds_PutTailscale(t *testing.T) {
 
 func TestTunnelCreds_PutPlayit(t *testing.T) {
 	gs := newGameServer("gameplane-games", "playit-server")
+	if err := unstructured.SetNestedMap(gs.Object, map[string]any{"provider": "playit", "enabled": false}, "spec", "networking", "tunnel"); err != nil {
+		t.Fatal(err)
+	}
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	body := putReq{
 		Provider: "playit",
@@ -208,7 +252,7 @@ func TestTunnelCreds_PutPlayit(t *testing.T) {
 func TestTunnelCreds_PutWrongKeys(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// frp expects "token", not "apiKey"
 	body := putReq{
@@ -216,7 +260,7 @@ func TestTunnelCreds_PutWrongKeys(t *testing.T) {
 		Values:   map[string]string{"apiKey": "wrong-key"},
 	}
 	status, respBody := doTunnelReq(t, router, "PUT", "/servers/test-server:tunnel-credentials", body)
-	if status == http.StatusNoContent {
+	if status != http.StatusBadRequest {
 		t.Fatalf("PUT with wrong keys should fail, got %d", status)
 	}
 	if !bytes.Contains(respBody, []byte("missing required key")) {
@@ -227,14 +271,14 @@ func TestTunnelCreds_PutWrongKeys(t *testing.T) {
 func TestTunnelCreds_PutEmptyValue(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	body := putReq{
 		Provider: "frp",
 		Values:   map[string]string{"token": ""},
 	}
 	status, respBody := doTunnelReq(t, router, "PUT", "/servers/test-server:tunnel-credentials", body)
-	if status == http.StatusNoContent {
+	if status != http.StatusBadRequest {
 		t.Fatalf("PUT with empty value should fail, got %d", status)
 	}
 	if !bytes.Contains(respBody, []byte("empty value")) {
@@ -245,14 +289,14 @@ func TestTunnelCreds_PutEmptyValue(t *testing.T) {
 func TestTunnelCreds_PutUnknownProvider(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	body := putReq{
 		Provider: "wireguard",
 		Values:   map[string]string{"key": "value"},
 	}
 	status, respBody := doTunnelReq(t, router, "PUT", "/servers/test-server:tunnel-credentials", body)
-	if status == http.StatusNoContent {
+	if status != http.StatusBadRequest {
 		t.Fatalf("PUT with unknown provider should fail, got %d", status)
 	}
 	if !bytes.Contains(respBody, []byte("unknown provider")) {
@@ -263,7 +307,7 @@ func TestTunnelCreds_PutUnknownProvider(t *testing.T) {
 func TestTunnelCreds_PutUpsert(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// First PUT
 	body := putReq{
@@ -302,7 +346,7 @@ func TestTunnelCreds_PutUpsert(t *testing.T) {
 func TestTunnelCreds_RotationPreservesExtraFields(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// First PUT creates the Secret with just the credential.
 	body := putReq{
@@ -342,29 +386,20 @@ func TestTunnelCreds_RotationPreservesExtraFields(t *testing.T) {
 func TestTunnelCreds_GetNotConfigured(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	status, respBody := doTunnelReq(t, router, "GET", "/servers/test-server:tunnel-credentials", nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET status = %d, want 200", status)
 	}
 
-	var resp getResp
-	if err := json.Unmarshal(respBody, &resp); err != nil {
-		t.Fatalf("unmarshal response: %v", err)
-	}
-	if resp.Configured {
-		t.Fatal("should report not configured")
-	}
-	if resp.SecretName != "" || len(resp.Keys) != 0 {
-		t.Fatalf("empty response should have no secret name or keys; got %+v", resp)
-	}
+	checkTunnelStatus(t, respBody, false, true, false)
 }
 
 func TestTunnelCreds_GetConfigured(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// First PUT to configure
 	body := putReq{
@@ -383,25 +418,13 @@ func TestTunnelCreds_GetConfigured(t *testing.T) {
 		t.Fatalf("GET status = %d, want 200", status)
 	}
 
-	var resp getResp
-	if err := json.Unmarshal(respBody, &resp); err != nil {
-		t.Fatalf("unmarshal response: %v", err)
-	}
-	if !resp.Configured {
-		t.Fatal("should report configured")
-	}
-	if resp.SecretName != "test-server-tunnel-auth" {
-		t.Fatalf("secret name = %q, want test-server-tunnel-auth", resp.SecretName)
-	}
-	if len(resp.Keys) != 1 || resp.Keys[0] != "token" {
-		t.Fatalf("keys = %v, want [token]", resp.Keys)
-	}
+	checkTunnelStatus(t, respBody, true, true, true)
 }
 
 func TestTunnelCreds_GetNeverLeaksValue(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// PUT a credential
 	body := putReq{
@@ -424,7 +447,7 @@ func TestTunnelCreds_GetNeverLeaksValue(t *testing.T) {
 func TestTunnelCreds_Delete(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// PUT to configure
 	body := putReq{
@@ -470,7 +493,7 @@ func TestTunnelCreds_Delete(t *testing.T) {
 func TestTunnelCreds_DeleteNotConfigured(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// DELETE on an unconfigured server should not error
 	status, _ := doTunnelReq(t, router, "DELETE", "/servers/test-server:tunnel-credentials", nil)
@@ -482,51 +505,9 @@ func TestTunnelCreds_DeleteNotConfigured(t *testing.T) {
 // TestTunnelCreds_DeleteRefusedWhenTunnelEnabled verifies that DELETE is
 // rejected if the tunnel is currently enabled, and that the Secret still exists.
 func TestTunnelCreds_DeleteRefusedWhenTunnelEnabled(t *testing.T) {
-	// Create a GameServer with tunnel enabled and credentials configured.
-	gs := &unstructured.Unstructured{
-		Object: map[string]any{
-			"apiVersion": "gameplane.local/v1alpha1",
-			"kind":       "GameServer",
-			"metadata": map[string]any{
-				"name":      "test-server",
-				"namespace": "gameplane-games",
-				"uid":       "test-uid-12345",
-			},
-			"spec": map[string]any{
-				"template": "minecraft-java",
-				"networking": map[string]any{
-					"expose": "ClusterIP",
-					"tunnel": map[string]any{
-						"enabled":  true,
-						"provider": "frp",
-						"credentialsSecretRef": map[string]any{
-							"name": "test-server-tunnel-auth",
-						},
-					},
-				},
-			},
-		},
-	}
-	k := fakeKubeClient(gs)
-	// Manually create the Secret since the fake client won't auto-create it.
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-server-tunnel-auth",
-			Namespace: "gameplane-games",
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: "gameplane.local/v1alpha1",
-					Kind:       "GameServer",
-					Name:       "test-server",
-					UID:        "test-uid-12345",
-				},
-			},
-		},
-		StringData: map[string]string{"token": "my-token"},
-	}
-	k.Typed.CoreV1().Secrets("gameplane-games").Create(context.Background(), secret, metav1.CreateOptions{})
+	k := savedTunnelFixture(t, true)
 
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// Attempt DELETE
 	status, respBody := doTunnelReq(t, router, "DELETE", "/servers/test-server:tunnel-credentials", nil)
@@ -561,51 +542,9 @@ func TestTunnelCreds_DeleteRefusedWhenTunnelEnabled(t *testing.T) {
 // when the tunnel is disabled: the Secret is deleted and the credentialsSecretRef
 // is cleared from the GameServer.
 func TestTunnelCreds_DeleteSucceedsWhenTunnelDisabled(t *testing.T) {
-	// Create a GameServer with tunnel disabled but credentials configured.
-	gs := &unstructured.Unstructured{
-		Object: map[string]any{
-			"apiVersion": "gameplane.local/v1alpha1",
-			"kind":       "GameServer",
-			"metadata": map[string]any{
-				"name":      "test-server",
-				"namespace": "gameplane-games",
-				"uid":       "test-uid-12345",
-			},
-			"spec": map[string]any{
-				"template": "minecraft-java",
-				"networking": map[string]any{
-					"expose": "ClusterIP",
-					"tunnel": map[string]any{
-						"enabled":  false,
-						"provider": "frp",
-						"credentialsSecretRef": map[string]any{
-							"name": "test-server-tunnel-auth",
-						},
-					},
-				},
-			},
-		},
-	}
-	k := fakeKubeClient(gs)
-	// Manually create the Secret.
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "test-server-tunnel-auth",
-			Namespace: "gameplane-games",
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: "gameplane.local/v1alpha1",
-					Kind:       "GameServer",
-					Name:       "test-server",
-					UID:        "test-uid-12345",
-				},
-			},
-		},
-		StringData: map[string]string{"token": "my-token"},
-	}
-	k.Typed.CoreV1().Secrets("gameplane-games").Create(context.Background(), secret, metav1.CreateOptions{})
+	k := savedTunnelFixture(t, false)
 
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// DELETE should succeed (204).
 	status, _ := doTunnelReq(t, router, "DELETE", "/servers/test-server:tunnel-credentials", nil)
@@ -632,64 +571,34 @@ func TestTunnelCreds_DeleteSucceedsWhenTunnelDisabled(t *testing.T) {
 func TestTunnelCreds_BadJSON(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	req := httptest.NewRequestWithContext(context.Background(), "PUT", "/servers/test-server:tunnel-credentials", bytes.NewReader([]byte("{not json")))
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, req)
 
-	if rr.Code == http.StatusNoContent {
+	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("bad JSON should be rejected, got %d", rr.Code)
 	}
 }
 
 func TestTunnelCreds_GetMissingSecret(t *testing.T) {
-	// Create a GameServer with credentialsSecretRef set but Secret deleted
-	gs := &unstructured.Unstructured{
-		Object: map[string]any{
-			"apiVersion": "gameplane.local/v1alpha1",
-			"kind":       "GameServer",
-			"metadata": map[string]any{
-				"name":      "test-server",
-				"namespace": "gameplane-games",
-				"uid":       "test-uid-12345",
-			},
-			"spec": map[string]any{
-				"template": "minecraft-java",
-				"networking": map[string]any{
-					"expose": "ClusterIP",
-					"tunnel": map[string]any{
-						"credentialsSecretRef": map[string]any{
-							"name": "missing-secret",
-						},
-					},
-				},
-			},
-		},
-	}
+	gs := tunnelWithReference(t, "missing-secret", false)
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	status, respBody := doTunnelReq(t, router, "GET", "/servers/test-server:tunnel-credentials", nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET status = %d, want 200", status)
 	}
 
-	var resp getResp
-	json.Unmarshal(respBody, &resp)
-	// Should report as not configured since the Secret doesn't exist
-	if resp.Configured {
-		t.Fatal("should report not configured when Secret is missing")
-	}
-	if resp.SecretName != "missing-secret" {
-		t.Fatalf("should still return the referenced secret name; got %q", resp.SecretName)
-	}
+	checkTunnelStatus(t, respBody, false, false, false)
 }
 
 func TestTunnelCreds_Put_ExistingUnownedSecretConflict(t *testing.T) {
 	gs := newGameServer("gameplane-games", "test-server")
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// Create an unowned secret with the canonical name
 	unownedSecret := &corev1.Secret{
@@ -715,31 +624,9 @@ func TestTunnelCreds_Put_ExistingUnownedSecretConflict(t *testing.T) {
 }
 
 func TestTunnelCreds_Delete_UnownedSecretForbidden(t *testing.T) {
-	gs := &unstructured.Unstructured{
-		Object: map[string]any{
-			"apiVersion": "gameplane.local/v1alpha1",
-			"kind":       "GameServer",
-			"metadata": map[string]any{
-				"name":      "test-server",
-				"namespace": "gameplane-games",
-				"uid":       "test-uid-12345",
-			},
-			"spec": map[string]any{
-				"template": "minecraft-java",
-				"networking": map[string]any{
-					"expose": "ClusterIP",
-					"tunnel": map[string]any{
-						"enabled": false,
-						"credentialsSecretRef": map[string]any{
-							"name": "foreign-secret",
-						},
-					},
-				},
-			},
-		},
-	}
+	gs := tunnelWithReference(t, "foreign-secret", false)
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 
 	// Create a secret NOT owned by test-server (e.g. backup or another server)
 	foreignSecret := &corev1.Secret{
@@ -766,37 +653,23 @@ func TestTunnelCreds_Delete_UnownedSecretForbidden(t *testing.T) {
 	}
 }
 
-// TestTunnelCreds_ProviderSwitchLeavesOnlyNewProviderKey checks that after
-// the provider changes the credential Secret holds exactly the new
-// provider's key, keeps keys that no provider uses, and reads back the
-// same keys every time.
+// A rotation after an authorized provider switch removes only stale
+// credentials. A legacy multi-provider Secret may also contain unrelated data.
 func TestTunnelCreds_ProviderSwitchLeavesOnlyNewProviderKey(t *testing.T) {
 	const ns, name, secretName = "gameplane-games", "test-server", "test-server-tunnel-auth"
 	gs := newGameServer(ns, name)
+	if err := unstructured.SetNestedMap(gs.Object, map[string]any{"provider": "tailscale", "enabled": false}, "spec", "networking", "tunnel"); err != nil {
+		t.Fatal(err)
+	}
 	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	router := newTunnelCredsRouter(t, k)
 	path := "/servers/" + name + ":tunnel-credentials"
-
+	old := ownedTunnelAuthSecret(ns, name, string(gs.GetUID()), map[string]string{"token": "frp-token", "admin-note": "keep-me"})
+	old.StringData = map[string]string{"token": "frp-token"}
+	if _, err := k.Typed.CoreV1().Secrets(ns).Create(t.Context(), old, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	status, respBody := doTunnelReq(t, router, "PUT", path, putReq{
-		Provider: "frp",
-		Values:   map[string]string{"token": "frp-token"},
-	})
-	if status != http.StatusNoContent {
-		t.Fatalf("frp PUT status = %d, want 204; body=%s", status, respBody)
-	}
-	syncSecretData(t, k, ns, secretName)
-
-	// A key set outside the API must survive the switch.
-	secret, err := k.Typed.CoreV1().Secrets(ns).Get(context.Background(), secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get secret: %v", err)
-	}
-	secret.Data["admin-note"] = []byte("keep-me")
-	if _, err := k.Typed.CoreV1().Secrets(ns).Update(context.Background(), secret, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("update secret: %v", err)
-	}
-
-	status, respBody = doTunnelReq(t, router, "PUT", path, putReq{
 		Provider: "tailscale",
 		Values:   map[string]string{"authKey": "ts-key"},
 	})
@@ -805,7 +678,7 @@ func TestTunnelCreds_ProviderSwitchLeavesOnlyNewProviderKey(t *testing.T) {
 	}
 	syncSecretData(t, k, ns, secretName)
 
-	secret, err = k.Typed.CoreV1().Secrets(ns).Get(context.Background(), secretName, metav1.GetOptions{})
+	secret, err := k.Typed.CoreV1().Secrets(ns).Get(context.Background(), secretName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get secret after switch: %v", err)
 	}
@@ -822,202 +695,56 @@ func TestTunnelCreds_ProviderSwitchLeavesOnlyNewProviderKey(t *testing.T) {
 		t.Fatalf("admin-note = %q, want keep-me (non-provider keys must be kept)", got)
 	}
 
-	for i := range 20 {
-		status, respBody := doTunnelReq(t, router, "GET", path, nil)
-		if status != http.StatusOK {
-			t.Fatalf("GET #%d status = %d, want 200; body=%s", i, status, respBody)
-		}
-		var resp getResp
-		if err := json.Unmarshal(respBody, &resp); err != nil {
-			t.Fatalf("GET #%d unmarshal: %v", i, err)
-		}
-		if !resp.Configured || len(resp.Keys) != 1 || resp.Keys[0] != "authKey" {
-			t.Fatalf("GET #%d = %+v, want configured with keys [authKey]", i, resp)
-		}
+	status, respBody = doTunnelReq(t, router, "GET", path, nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d; body=%s", status, respBody)
 	}
+	checkTunnelStatus(t, respBody, true, true, true)
 }
 
-// TestTunnelCreds_Put_KeepsActiveProviderKeyDuringSwitch checks that saving
-// a new provider's credentials does not delete the key of the provider the
-// GameServer spec still names as active. The dashboard saves credentials and
-// switches spec.networking.tunnel.provider in separate requests, so a pod
-// still running the active provider must keep being able to read its
-// credential until the spec provider field actually changes.
-func TestTunnelCreds_Put_KeepsActiveProviderKeyDuringSwitch(t *testing.T) {
+func TestTunnelCreds_RefusesDifferentProviderWhileEnabled(t *testing.T) {
 	const ns, name, secretName = "gameplane-games", "test-server", "test-server-tunnel-auth"
-	gs := &unstructured.Unstructured{
-		Object: map[string]any{
-			"apiVersion": "gameplane.local/v1alpha1",
-			"kind":       "GameServer",
-			"metadata": map[string]any{
-				"name":      name,
-				"namespace": ns,
-				"uid":       "test-uid-12345",
-			},
-			"spec": map[string]any{
-				"template": "minecraft-java",
-				"networking": map[string]any{
-					"expose": "ClusterIP",
-					"tunnel": map[string]any{
-						"enabled":  true,
-						"provider": "frp",
-					},
-				},
-			},
-		},
-	}
-	k := fakeKubeClient(gs)
-	router := newTunnelCredsRouter(k)
+	k := savedTunnelFixture(t, true)
+	router := newTunnelCredsRouter(t, k)
 	path := "/servers/" + name + ":tunnel-credentials"
-
-	// The frp tunnel is already running with a saved token.
 	status, respBody := doTunnelReq(t, router, "PUT", path, putReq{
-		Provider: "frp",
-		Values:   map[string]string{"token": "frp-token"},
-	})
-	if status != http.StatusNoContent {
-		t.Fatalf("frp PUT status = %d, want 204; body=%s", status, respBody)
-	}
-	syncSecretData(t, k, ns, secretName)
-
-	// The dashboard saves tailscale credentials before the GameServer spec's
-	// provider field is switched away from frp: the fake object above still
-	// names "frp" as spec.networking.tunnel.provider.
-	status, respBody = doTunnelReq(t, router, "PUT", path, putReq{
 		Provider: "tailscale",
 		Values:   map[string]string{"authKey": "ts-key"},
 	})
-	if status != http.StatusNoContent {
-		t.Fatalf("tailscale PUT status = %d, want 204; body=%s", status, respBody)
+	if status != http.StatusForbidden {
+		t.Fatalf("tailscale PUT status = %d, want 403; body=%s", status, respBody)
 	}
-	syncSecretData(t, k, ns, secretName)
-
-	secret, err := k.Typed.CoreV1().Secrets(ns).Get(context.Background(), secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get secret: %v", err)
-	}
-	if got := string(secret.Data["token"]); got != "frp-token" {
-		t.Fatalf("token = %q, want frp-token (active provider key must survive an in-flight switch)", got)
-	}
-	if got := string(secret.Data["authKey"]); got != "ts-key" {
-		t.Fatalf("authKey = %q, want ts-key", got)
-	}
-
-	// Once the spec provider field actually switches to tailscale, saving
-	// credentials again must clean up the now-inactive frp key.
-	gs.Object["spec"].(map[string]any)["networking"].(map[string]any)["tunnel"].(map[string]any)["provider"] = "tailscale"
-	if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Update(
-		context.Background(), gs, metav1.UpdateOptions{},
-	); err != nil {
-		t.Fatalf("update gameserver spec provider: %v", err)
-	}
-
-	status, respBody = doTunnelReq(t, router, "PUT", path, putReq{
-		Provider: "tailscale",
-		Values:   map[string]string{"authKey": "ts-key-2"},
-	})
-	if status != http.StatusNoContent {
-		t.Fatalf("tailscale re-save PUT status = %d, want 204; body=%s", status, respBody)
-	}
-	syncSecretData(t, k, ns, secretName)
-
-	secret, err = k.Typed.CoreV1().Secrets(ns).Get(context.Background(), secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get secret after spec switch: %v", err)
-	}
-	if _, ok := secret.Data["token"]; ok {
-		t.Fatal("frp key still present after the spec provider switched away from frp")
-	}
-	if got := string(secret.Data["authKey"]); got != "ts-key-2" {
-		t.Fatalf("authKey = %q, want ts-key-2", got)
+	secret, err := k.Typed.CoreV1().Secrets(ns).Get(t.Context(), secretName, metav1.GetOptions{})
+	if err != nil || string(secret.Data["token"]) != "my-token" || len(secret.Data) != 1 || len(secret.StringData) != 0 {
+		t.Fatalf("credential for the active provider changed: %v", err)
 	}
 }
 
-// TestTunnelCreds_GetReportsKeysDeterministically checks that GET reports the
-// GameServer's own provider when a Secret holds keys for several providers,
-// and falls back to a fixed provider order when the spec names none.
-func TestTunnelCreds_GetReportsKeysDeterministically(t *testing.T) {
-	cases := []struct {
-		name     string
-		provider string
-		want     string
-	}{
-		{"spec provider wins", "tailscale", "authKey"},
-		{"fixed order without a spec provider", "", "token"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			tunnel := map[string]any{
-				"enabled": false,
-				"credentialsSecretRef": map[string]any{
-					"name": "test-server-tunnel-auth",
-				},
-			}
-			if tc.provider != "" {
-				tunnel["provider"] = tc.provider
-			}
-			gs := &unstructured.Unstructured{
-				Object: map[string]any{
-					"apiVersion": "gameplane.local/v1alpha1",
-					"kind":       "GameServer",
-					"metadata": map[string]any{
-						"name":      "test-server",
-						"namespace": "gameplane-games",
-						"uid":       "test-uid-12345",
-					},
-					"spec": map[string]any{
-						"template": "minecraft-java",
-						"networking": map[string]any{
-							"expose": "ClusterIP",
-							"tunnel": tunnel,
-						},
-					},
-				},
+func TestTunnelCreds_GetUsesSavedProviderOnly(t *testing.T) {
+	for _, provider := range []string{"tailscale", "", "unknown"} {
+		t.Run(provider, func(t *testing.T) {
+			gs := tunnelWithReference(t, "test-server-tunnel-auth", false)
+			if err := unstructured.SetNestedField(gs.Object, provider, "spec", "networking", "tunnel", "provider"); err != nil {
+				t.Fatal(err)
 			}
 			k := fakeKubeClient(gs)
-			secret := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-server-tunnel-auth",
-					Namespace: "gameplane-games",
-					OwnerReferences: []metav1.OwnerReference{
-						{
-							APIVersion: "gameplane.local/v1alpha1",
-							Kind:       "GameServer",
-							Name:       "test-server",
-							UID:        "test-uid-12345",
-						},
-					},
-				},
-				Data: map[string][]byte{
-					"token":     []byte("a"),
-					"authKey":   []byte("b"),
-					"secretKey": []byte("c"),
-				},
+			secret := ownedTunnelAuthSecret(gs.GetNamespace(), gs.GetName(), string(gs.GetUID()), map[string]string{
+				"token": "a", "authKey": "b", "secretKey": "c",
+			})
+			if _, err := k.Typed.CoreV1().Secrets(gs.GetNamespace()).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
 			}
-			if _, err := k.Typed.CoreV1().Secrets("gameplane-games").Create(context.Background(), secret, metav1.CreateOptions{}); err != nil {
-				t.Fatalf("create secret: %v", err)
+			router := newTunnelCredsRouter(t, k)
+			status, raw := doTunnelReq(t, router, http.MethodGet, "/servers/test-server:tunnel-credentials", nil)
+			if status != http.StatusOK {
+				t.Fatalf("GET status %d %s", status, raw)
 			}
-			router := newTunnelCredsRouter(k)
-
-			for i := range 20 {
-				status, respBody := doTunnelReq(t, router, "GET", "/servers/test-server:tunnel-credentials", nil)
-				if status != http.StatusOK {
-					t.Fatalf("GET #%d status = %d, want 200; body=%s", i, status, respBody)
-				}
-				var resp getResp
-				if err := json.Unmarshal(respBody, &resp); err != nil {
-					t.Fatalf("GET #%d unmarshal: %v", i, err)
-				}
-				if len(resp.Keys) != 1 || resp.Keys[0] != tc.want {
-					t.Fatalf("GET #%d keys = %v, want [%s]", i, resp.Keys, tc.want)
-				}
-			}
+			checkTunnelStatus(t, raw, provider == "tailscale", provider == "tailscale", true)
 		})
 	}
 }
 
-// TestTunnelProviderOrder_CoversEveryProvider checks that reads match every
-// provider that has credential keys.
+// Cleanup must cover every provider in the credential catalog.
 func TestTunnelProviderOrder_CoversEveryProvider(t *testing.T) {
 	if len(tunnelProviderOrder) != len(tunnelProviderKeys) {
 		t.Fatalf("tunnelProviderOrder has %d providers, tunnelProviderKeys has %d", len(tunnelProviderOrder), len(tunnelProviderKeys))

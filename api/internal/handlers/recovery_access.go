@@ -368,7 +368,7 @@ func admitStoredRestore(r *http.Request, read *collectionRead, actor int64, targ
 		if err != nil || !found {
 			return false
 		}
-		if err := validateGameServer(ctx, k, cl, ns, target, clone, nil, src.Server.Object); err != nil {
+		if err := validateGameServer(access.WithBinding(ctx, src), k, cl, ns, target, clone, nil, src.Server.Object); err != nil {
 			return false
 		}
 		if err := validateSecurityRootRule(ctx, rt.Registry, cl, clone, nil); err != nil {
