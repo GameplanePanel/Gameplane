@@ -1242,7 +1242,7 @@ func revalidateStreams(sessions *auth.SessionStore, fetch rbac.ServerFetcher, in
 // log backend waits for data.
 func requiresRevalidation(req *http.Request) bool {
 	path := req.URL.Path
-	if strings.HasPrefix(path, "/ws/servers/") || isStreamingRequest(req) {
+	if strings.HasPrefix(path, "/ws/servers/") || rbac.IsSystemLogRequest(req) || isStreamingRequest(req) {
 		return true
 	}
 	if !strings.HasPrefix(path, "/servers/") {

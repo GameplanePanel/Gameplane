@@ -235,7 +235,7 @@ Gameplane separates panel administration, workload scope and server access. The 
 
 - **Panel roles** define panel duties and can retain historical fleet grants. The role editor uses the caller's current primary authority to decide which keys they may grant. The wildcard cannot be placed in a custom role. A change to credential issuance or its required view needs a current impact preview. Review node join commands, kubeconfigs and SFTP service tokens separately. Removing issuance rights does not cancel existing credentials.
 - **Workload roles** grant infrastructure duties and optional server roles on an exact registration or namespace. Manage them through `/scope-roles` and `/scope-bindings`. The API verifies registration and namespace UIDs. Replacing an object under the same name requires a new preview and explicit rebind. A primary administrator can revoke an assignment while its cluster is offline.
-- **Enforcement** combines the caller's live permissions with the credential's limits. Mutations require the applicable view and write permissions on the same target. Unknown routes fail closed. The `/events` stream filters each object and rechecks access while idle, including registration and namespace identity.
+- **Enforcement** combines the caller's live permissions with the credential's limits. Mutations require the applicable view and write permissions on the same target. Unknown routes fail closed. The `/events` stream filters each object and rechecks access while idle, including registration and namespace identity. Control-plane logs require primary panel administration. The API checks the opening credential before returning even the pod name and while streaming. A remote cluster selector cannot open the home panel's logs.
 - **Account changes** protect the last usable primary administrator and user manager from manual removal or demotion. See [SSO role decisions](oidc.md#audit-log-reasons) for verified identity-provider changes. Only a primary administrator can grant protected authority or manage sign-in providers.
 - **Password reset** replaces an existing password and advances the session epoch. Pending accounts need invitation setup to establish their first password. Deleting the inviter leaves the pending account in place. A primary administrator can review its access and renew the invitation.
 - **Account removal** deletes the account's sign-in links, sessions, tokens, preferences and assignments, and revokes its share links. A later OIDC sign-in with that identity goes through new-user provisioning. Pending reset reviews close as `account-deleted`. Existing decisions and the original evidence remain available for audit.
@@ -247,6 +247,13 @@ The primary panel role controls panel administration. A cluster or namespace rol
 The API evaluates the selected registration, namespace and server identities. It combines the primary role, verified scope grants, direct membership and ownership, then applies Blocks on that target. An operation requires `server.view` and its applicable view and selector. For example, someone who can restart Survival sees Survival in the server list. That membership reveals no sibling. A namespace inventory duty can expose its permitted inventory projection without granting server operation rights.
 
 A server owner or primary panel administrator needs effective visibility to delete, wipe or transfer the server. A Block on `server.view` closes all three paths. The protected primary administrator can inspect and remove a Block in the panel access editor. Files and SFTP additionally check the paths reached. Long-running streams revalidate access within five seconds.
+
+When several server streams reach a periodic check together, the API
+groups registration and namespace reads for the same pinned clients and
+namespace for up to 25 ms inside the check deadline. The group closes
+before the Kubernetes read starts. Each stream compares its own expected
+UIDs and checks its own credential, server and grants. Later checks and
+new requests always get a fresh lookup.
 
 The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
 

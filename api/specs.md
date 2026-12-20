@@ -246,7 +246,7 @@ Both stats and fleet inventory emit `storageCapacitySource` (`node-ephemeral` or
 - notification config via `PUT /admin/config/notifications`; test-send via `POST /admin/notifications/sinks/{name}/test`; sink secrets via `PUT`/`DELETE /admin/notifications/sinks/{name}/secret`; per-sink `language` (BCP 47, optional), rendered from the `notify.*` entries of the language packs; webhook payloads add `language`, `title`, `text`
 - `/admin/auth/providers/{name}/secret` — PUT, DELETE: identity-provider secrets (auth config itself is `PUT /admin/config/auth`)
 - `PUT` and `DELETE /admin/registries/{provider}/secret` require the Mod registries view and replacement or removal duty. Check the exact Secret, UID, resource version, deletion state and purpose before rotating or removing a key. A conflicting credential cannot supply a cleanup receipt. Deletion also requires `gameplane.local/managed-by=gameplane-api`.
-- `/admin/system-logs/{component}` — GET: control-plane pod logs
+- `GET /admin/system-logs/{component}` streams `api` or `operator` logs from the home control plane for primary panel administrators. Remote selectors return 501. Both tails and follow requests check the opening credential and authority after pod selection, before releasing headers and throughout the stream. The 50-second follow limit and the normal request deadline still apply.
 - `/ws/servers/{name}/console` — WebSocket: RCON command execution (write-capable)
 - `/ws/servers/{name}/console-pty` — WebSocket: PTY command execution (write-capable)
 - `/ws/servers/{name}/logs` — WebSocket: game/agent log file stream (read-only)
@@ -424,7 +424,7 @@ On a targeted login the daemon keeps the returned namespace, name and UID as the
 
 For UID-pinned `stat` and `lstat`, `listed=1` rechecks the exact path's `files.stat` permission. A non-cacheable 204 authorizes reuse of fresh listing metadata without another agent read. Operation probes never grant stat access. A fresh download or range request authorizes itself. Before reusing held bytes, the SFTP daemon rechecks after two seconds idle or five seconds from the start of the last download or probe. Directory pages older than five seconds require a fresh listing of the same path. A changed order or UID terminates the handle. Denial discards the stream and held bytes.
 
-On SQLite and PostgreSQL the API checks the original credential and the bound grants every 2.5 seconds with a 2.5-second deadline. This keeps ongoing file transfers within the five-second revocation window. A successful check slides the session at most once a minute.
+On SQLite and PostgreSQL the API checks the original credential and the bound grants every 2.5 seconds with a 2.5-second deadline. This keeps ongoing file transfers within the five-second revocation window. A successful check slides the session at most once a minute. Server streams can share one fresh registration and namespace read per pinned client pair and namespace. Only checks waiting before that lookup starts can share it. The 25 ms collection window runs inside the deadline. Admission, transaction reads, credential checks and per-server decisions remain independent.
 
 ### OIDC role mapping and Helm-seeded provider (install-time configuration)
 

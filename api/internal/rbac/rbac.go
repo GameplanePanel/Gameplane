@@ -160,7 +160,7 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 				return
 			}
-			if req.URL.Path == "/admin/audit/export" && req.Method == http.MethodGet {
+			if IsSystemLogRequest(req) || (req.URL.Path == "/admin/audit/export" && req.Method == http.MethodGet) {
 				req = req.WithContext(auth.WithStreamPolicy(req.Context(), r.perm))
 			}
 			// Owner-only server operations need the server's owner or an
@@ -181,6 +181,12 @@ func MiddlewareWithFiles(fetch ServerFetcher, files *FileChecker) func(http.Hand
 			next.ServeHTTP(w, req)
 		})
 	}
+}
+
+// IsSystemLogRequest includes both a bounded tail and the follow stream.
+// A slow tail can also outlive the session that opened it.
+func IsSystemLogRequest(req *http.Request) bool {
+	return req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/admin/system-logs/")
 }
 
 // serveFileRoute authorizes one /servers/{name}/files route through files. The refusal answers

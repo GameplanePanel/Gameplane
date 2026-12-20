@@ -68,7 +68,7 @@ func TestIsStreamingRequest(t *testing.T) {
 }
 
 func TestBoundedStreamsStillRecheckSession(t *testing.T) {
-	for _, path := range []string{"/servers/alpha/files/read", "/servers/alpha/logs/history", "/servers/alpha/logs/pod/history", "/servers/alpha/logs/pod/tail"} {
+	for _, path := range []string{"/servers/alpha/files/read", "/servers/alpha/logs/history", "/servers/alpha/logs/pod/history", "/servers/alpha/logs/pod/tail", "/admin/system-logs/api", "/admin/system-logs/operator?follow=true"} {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		if !requiresRevalidation(r) {
 			t.Errorf("no credential recheck on %s", path)
