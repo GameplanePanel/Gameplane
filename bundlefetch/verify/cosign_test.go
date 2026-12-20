@@ -8,6 +8,8 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -102,6 +104,46 @@ func TestNewKeyed_TransparencyLogPolicy(t *testing.T) {
 			t.Error("Offline = false, want true: the bundled inclusion proof is checked without a live log query")
 		}
 	})
+}
+
+// Exercise cosign's real key loader without relying on a public TUF service.
+// A bad log configuration must never downgrade a source to key-only checks.
+func TestKeyedSourceRequiresConfiguredLog(t *testing.T) {
+	ctx := t.Context()
+	publisher := testPubPEM(t)
+	path := filepath.Join(t.TempDir(), "rekor.pem")
+	t.Setenv("SIGSTORE_REKOR_PUBLIC_KEY", path)
+	load := func(required bool) (Verifier, error) {
+		return NewKeyed(ctx, publisher, authn.Anonymous, false, required)
+	}
+
+	if got, err := load(true); !errors.Is(err, os.ErrNotExist) || got != nil {
+		t.Fatalf("missing log key returned %T, %v", got, err)
+	}
+	offline, err := load(false)
+	if err != nil || !offline.(*cosignVerifier).mkOpts(ctx).IgnoreTlog {
+		t.Fatalf("explicit offline policy required a log key: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("invalid key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := load(true); err == nil || got != nil {
+		t.Fatalf("malformed log key returned %T, %v", got, err)
+	}
+	if err := os.WriteFile(path, testPubPEM(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	verified, err := load(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := verified.(*cosignVerifier).mkOpts(ctx)
+	if opts.IgnoreTlog || !opts.Offline || opts.RekorPubKeys == nil || len(opts.RekorPubKeys.Keys) != 1 {
+		t.Fatal("required inclusion proofs must use the supplied Rekor key")
+	}
+	if Publisher(verified) == "" || Publisher(verified) != Publisher(offline) {
+		t.Fatal("the transparency log key changed the identity of the signing key")
+	}
 }
 
 func TestCosignVerifier_Verify(t *testing.T) {
