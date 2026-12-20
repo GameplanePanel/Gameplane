@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
+import { createDashboardQueryClient } from "@/lib/queryClient";
 import { AuditLogPage, auditAction } from "./AuditLog";
 import type { AuditEvent, AuditVerifyResult } from "@/types";
 
@@ -55,6 +56,38 @@ describe("AuditLogPage", () => {
     expect(await screen.findByText("Started server")).toBeInTheDocument();
     expect(screen.getByText("Deleted server")).toBeInTheDocument();
     expect(screen.getByText("Error")).toBeInTheDocument(); // status 500
+  });
+
+  it.each([
+    ["Refresh", "page"],
+    ["Re-check", "verify"],
+    ["Export CSV", "export"],
+  ])("withdraws all audit data and actions when %s is denied", async (button, operation) => {
+    let denied = false;
+    let refusals = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      const call = url.includes("/verify") ? "verify" : url.includes("/export") ? "export" : "page";
+      if (denied && call === operation) {
+        refusals++;
+        return new Response("access withdrawn", { status: 403 });
+      }
+      return jsonRes(call === "verify" ? { ok: true, checked: 1 } : [event(1, { actor: "former-actor" })]);
+    });
+    renderWithQuery(<AuditLogPage />, { client: createDashboardQueryClient() });
+    await screen.findByText("former-actor");
+    await screen.findByText("Re-check");
+    expect(screen.getByText(/1 of 1 loaded/)).toBeVisible();
+    denied = true;
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(await screen.findByText(/Audit events are unavailable/)).toBeVisible();
+    expect(refusals).toBe(1);
+    expect(screen.queryByText("former-actor")).toBeNull();
+    expect(screen.queryByText(/1 of 1 loaded/)).toBeNull();
+    expect(screen.queryByText("Export CSV")).toBeNull();
+    expect(screen.queryByText("Re-check")).toBeNull();
+    denied = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("former-actor")).toBeVisible();
   });
 
   it("shows the reason under the action and an SFTP chip for SFTP rows", async () => {

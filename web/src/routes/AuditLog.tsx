@@ -10,27 +10,44 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { cn, formatRelative } from "@/lib/utils";
 import { englishIntl, useOptionalIntl } from "@/lib/i18n/format";
 import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
+import { identityDenied } from "@/lib/auth";
+import { accessReadRetry } from "@/lib/queryClient";
+import { ErrorCard } from "@/components/ui/ErrorCard";
+import { auditMessages } from "./auditLogMessages";
 
 const PAGE_SIZE = 100;
 
 type StatusClass = "all" | "2xx" | "4xx" | "5xx";
 type MethodFilter = "all" | "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-export function AuditLogPage() {
+function downloadAudit(blob: Blob) {
+  const filename = "gameplane-audit-" + new Date().toISOString().replace(/[:.]/g, "-") + ".csv";
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function AuditLogPage({ authority, scopePicker }: { authority?: string; scopePicker?: ReactNode } = {}) {
   const intl = useOptionalIntl();
   const [statusClass, setStatusClass] = useState<StatusClass>("all");
   const [methodFilter, setMethodFilter] = useState<MethodFilter>("all");
   const [actorQ, setActorQ] = useState("");
 
   const verifyQuery = useQuery({
-    queryKey: ["audit-verify"],
-    queryFn: () => Audit.verify(),
+    queryKey: ["audit-verify", authority],
+    queryFn: ({ signal }) => Audit.verify(signal),
+    ...accessReadRetry,
+    gcTime: 0,
   });
 
   const query = useInfiniteQuery({
-    queryKey: ["audit"],
-    queryFn: ({ pageParam }: { pageParam: number }) =>
-      Audit.page(PAGE_SIZE, pageParam),
+    queryKey: ["audit", "panel", authority],
+    queryFn: ({ pageParam, signal }) => Audit.page(PAGE_SIZE, pageParam, signal),
+    ...accessReadRetry,
+    gcTime: 0,
     initialPageParam: 0,
     getNextPageParam: (last) =>
       last.length === PAGE_SIZE ? last[last.length - 1].id : undefined,
@@ -38,15 +55,6 @@ export function AuditLogPage() {
 
   const exportMutation = useMutation({
     mutationFn: (filter: AuditExportFilter) => Audit.exportCsv(filter),
-    onSuccess: (blob) => {
-      const filename = "gameplane-audit-" + new Date().toISOString().replace(/[:.]/g, "-") + ".csv";
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-    },
   });
 
   const all: AuditEvent[] = useMemo(
@@ -73,10 +81,25 @@ export function AuditLogPage() {
     return r;
   }, [all]);
 
+  // All three endpoints require audit:read. Never keep previous rows, counts
+  // or export controls after one of them refuses the current reader.
+  const title = intl.formatMessage(auditMessages.audit_log);
+  if (query.isError || identityDenied(verifyQuery.error) || identityDenied(exportMutation.error)) {
+    const retry = async () => {
+      const [page, check] = await Promise.all([query.refetch(), verifyQuery.refetch()]);
+      if (page.isSuccess && !identityDenied(check.error)) exportMutation.reset();
+    };
+    return <div className="space-y-5 p-6">
+      <PageHeader title={title} />
+      {scopePicker}
+      <ErrorCard message={intl.formatMessage(auditMessages.unavailable)} onRetry={() => void retry()} />
+    </div>;
+  }
+
   return (
     <div className="space-y-5 p-6">
       <PageHeader
-        title={intl.formatMessage({ id: "web.routes.audit_log.audit_log", defaultMessage: "Audit log", description: "Audit log: page title at the top of the audit log screen; keep it short" })}
+        title={title}
         description={intl.formatMessage({ id: "web.routes.audit_log.mutating_control_plane_requests_newest", defaultMessage: "Mutating control-plane requests, newest first.", description: "Audit log: description under the title saying the list holds mutating control-plane requests, newest first" })}
         actions={
           <>
@@ -87,9 +110,10 @@ export function AuditLogPage() {
                 if (actorQ.trim()) filter.actor = actorQ.trim();
                 if (methodFilter !== "all") filter.method = methodFilter;
                 if (statusClass !== "all") filter.status = statusClass;
-                exportMutation.mutate(filter);
+                // Per-call callbacks do not download a late response after switching scopes.
+                exportMutation.mutate(filter, { onSuccess: downloadAudit });
               }}
-              isDisabled={exportMutation.isPending}
+              isDisabled={!query.isSuccess || exportMutation.isPending}
             >
               <Download className="h-4 w-4" /> {intl.formatMessage({ id: "web.routes.audit_log.export_csv", defaultMessage: "Export CSV", description: "Audit log: button that downloads the currently filtered audit events as a CSV file; keep it short" })}</Button>
             <Button
@@ -101,11 +125,12 @@ export function AuditLogPage() {
                   "h-4 w-4",
                   query.isFetching && !query.isFetchingNextPage && "animate-spin",
                 )}
-              />{intl.formatMessage({ id: "web.routes.audit_log.refresh", defaultMessage: "Refresh", description: "Audit log: button that reloads the audit events; keep it short" })}</Button>
+              />{intl.formatMessage(auditMessages.refresh)}</Button>
           </>
         }
       />
 
+      {scopePicker}
       {renderIntegrityBanner(verifyQuery, intl)}
 
       {exportMutation.error && (
@@ -151,18 +176,18 @@ export function AuditLogPage() {
           <Table.ScrollContainer className="max-h-[70vh]">
             <Table.Content aria-label={intl.formatMessage({ id: "web.routes.audit_log.audit_log", defaultMessage: "Audit log", description: "Audit log: page title at the top of the audit log screen; keep it short" })} keyboardNavigationBehavior="arrow">
               <Table.Header>
-                <Table.Column id="time" isRowHeader className="w-40">{intl.formatMessage({ id: "web.routes.audit_log.time", defaultMessage: "Time", description: "Audit log: column heading for when each event happened; keep it short" })}</Table.Column>
+                <Table.Column id="time" isRowHeader className="w-40">{intl.formatMessage(auditMessages.time)}</Table.Column>
                 <Table.Column id="actor" className="w-36">{intl.formatMessage({ id: "web.routes.audit_log.actor", defaultMessage: "Actor", description: "Audit log: column heading for the user who made each request; keep it short" })}</Table.Column>
-                <Table.Column id="action">{intl.formatMessage({ id: "web.routes.audit_log.action", defaultMessage: "Action", description: "Audit log: column heading for the action performed in each event; keep it short" })}</Table.Column>
-                <Table.Column id="method" className="w-20">{intl.formatMessage({ id: "web.routes.audit_log.method", defaultMessage: "Method", description: "Audit log: column heading for the HTTP method of each request; keep it short" })}</Table.Column>
-                <Table.Column id="access" className="w-24">{intl.formatMessage({ id: "web.routes.audit_log.access", defaultMessage: "Access", description: "Audit log: column heading for the access column of each event; keep it short" })}</Table.Column>
+                <Table.Column id="action">{intl.formatMessage(auditMessages.action)}</Table.Column>
+                <Table.Column id="method" className="w-20">{intl.formatMessage(auditMessages.method)}</Table.Column>
+                <Table.Column id="access" className="w-24">{intl.formatMessage(auditMessages.access)}</Table.Column>
                 <Table.Column id="ip" className="w-32">{intl.formatMessage({ id: "web.routes.audit_log.ip", defaultMessage: "IP", description: "Audit log: column heading for the IP address of each request; keep it short" })}</Table.Column>
               </Table.Header>
               <Table.Body
                 renderEmptyState={() =>
                   <span>
                     {all.length === 0
-                      ? intl.formatMessage({ id: "web.routes.audit_log.no_audit_events_yet", defaultMessage: "No audit events yet.", description: "Audit log: empty state when no events have been recorded" })
+                      ? intl.formatMessage(auditMessages.no_audit_events_yet)
                       : intl.formatMessage({ id: "web.routes.audit_log.no_events_match_the_active_filters", defaultMessage: "No events match the active filters.", description: "Audit log: empty state when the active filters hide every event" })}
                   </span>
                 }
@@ -230,7 +255,7 @@ export function AuditLogPage() {
   );
 }
 
-function renderIntegrityBanner(query: UseQueryResult<AuditVerifyResult>, intl: IntlShape): ReactNode {
+function renderIntegrityBanner(query: UseQueryResult<AuditVerifyResult, unknown>, intl: IntlShape): ReactNode {
   const data = query.data;
   if (query.isLoading) {
     return null;
@@ -357,7 +382,7 @@ export function auditAction(
 
 // accessOutcome maps an HTTP status to the allow/deny framing the audit log
 // presents (403 = explicitly denied; other 4xx/5xx = failed; 2xx/3xx = ok).
-function accessOutcome(status: number, intl: IntlShape): { label: string; tone: string } {
+export function accessOutcome(status: number, intl: IntlShape): { label: string; tone: string } {
   if (status === 403) return { label: intl.formatMessage(ACCESS_MSG.denied), tone: "text-danger" };
   if (status >= 500) return { label: intl.formatMessage(ACCESS_MSG.error), tone: "text-danger" };
   if (status >= 400) return { label: intl.formatMessage(ACCESS_MSG.failed), tone: "text-warning" };
@@ -371,7 +396,7 @@ const ACCESS_MSG = defineMessages({
   allowed: { id: "audit.access.allowed", defaultMessage: "Allowed", description: "Audit log: access column for a 2xx or 3xx response" },
 });
 
-function MethodPill({ method }: { method: string }) {
+export function MethodPill({ method }: { method: string }) {
   const variant = methodVariant(method);
   return (
     <Chip

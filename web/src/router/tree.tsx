@@ -3,7 +3,7 @@ import {
 } from "@tanstack/react-router";
 import { AppLayout } from "@/components/AppLayout";
 import { RequirePermission } from "@/components/RequireRole";
-import { canOpenAdminSettings, canOpenUsers } from "@/lib/auth";
+import { canOpenAdminSettings, canOpenAudit, canOpenUsers } from "@/lib/auth";
 import { LoginPage } from "@/routes/Login";
 import { SharePage } from "@/routes/Share";
 import { DashboardPage } from "@/routes/Dashboard";
@@ -25,7 +25,7 @@ import { ProfileSftpPage } from "@/routes/ProfileSftp";
 import { McpTokensPage } from "@/routes/McpTokens";
 import { CreateServerWizard } from "@/routes/CreateServer";
 import { BackupsPage } from "@/routes/Backups";
-import { AuditLogPage } from "@/routes/AuditLog";
+import { AuditLogRoute } from "@/routes/ScopedAudit";
 import { AdminLogsPage } from "@/routes/AdminLogs";
 import { DnsZoneDetailPage } from "@/routes/DnsZoneDetail";
 import { NotFoundPage } from "@/routes/NotFound";
@@ -228,8 +228,8 @@ const auditLogRoute = new Route({
   getParentRoute: () => appLayoutRoute,
   path: "/admin/audit",
   component: () => (
-    <RequirePermission perm="audit:read">
-      <AuditLogPage />
+    <RequirePermission perm={canOpenAudit}>
+      <AuditLogRoute />
     </RequirePermission>
   ),
 });

@@ -11751,6 +11751,38 @@
     "defaultMessage": "Refresh",
     "description": "Audit log: button that reloads the audit events; keep it short"
   },
+  "web.routes.audit_log.scope.description": {
+    "defaultMessage": "Events in the selected cluster or namespace, newest first.",
+    "description": "Summary of the redacted audit log for a workload scope"
+  },
+  "web.routes.audit_log.scope.newer": {
+    "defaultMessage": "Newer",
+    "description": "Button to see the previous page of more recent audit events"
+  },
+  "web.routes.audit_log.scope.older": {
+    "defaultMessage": "Older",
+    "description": "Button to see the next page of older audit events"
+  },
+  "web.routes.audit_log.scope.panel": {
+    "defaultMessage": "Entire panel",
+    "description": "Panel-wide audit trail in the audit scope picker"
+  },
+  "web.routes.audit_log.scope.scope": {
+    "defaultMessage": "Audit scope",
+    "description": "Picker for the audit duties granted to this account"
+  },
+  "web.routes.audit_log.scope.subject": {
+    "defaultMessage": "Subject",
+    "description": "Server or other resource affected by the operation in a scoped audit event"
+  },
+  "web.routes.audit_log.scope.total": {
+    "defaultMessage": "{count, plural, one {# event in this scope} other {# events in this scope}}",
+    "description": "Total number of events attributed to the selected scope across all pages"
+  },
+  "web.routes.audit_log.scope.unavailable": {
+    "defaultMessage": "Audit events are unavailable for this scope.",
+    "description": "The selected audit scope was removed or its events could not be read"
+  },
   "web.routes.audit_log.source_sftp": {
     "defaultMessage": "SFTP",
     "description": "Audit log: chip next to an action that was made through the SFTP endpoint; keep it short"

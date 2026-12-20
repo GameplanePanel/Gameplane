@@ -14,7 +14,7 @@ import {
 import { APIError } from "@/lib/api";
 import { Clusters, Auth } from "@/lib/endpoints";
 import { canRegisterCluster, registrationUIDFor } from "@/lib/registration";
-import { useMe, can, canOpenAdminSettings, canOpenModules, canOpenUsers, canUseConfigSection } from "@/lib/auth";
+import { useMe, auditScopes, can, canOpenAdminSettings, canOpenAudit, canOpenModules, canOpenUsers, canUseConfigSection } from "@/lib/auth";
 import { useInstallation } from "@/lib/useInstallation";
 import type { User } from "@/types";
 import { useEffect, useState } from "react";
@@ -239,7 +239,7 @@ export function AppLayout() {
         ...(canOpenUsers(me)
           ? [{ to: "/users", label: intl.formatMessage({ id: "web.components.app_layout.users_rbac", defaultMessage: "Users & RBAC", description: "Sidebar: navigation link to users and roles" }), icon: Users }]
           : []),
-        ...(can(me, "audit:read")
+        ...(canOpenAudit(me)
           ? [{ to: "/admin/audit", label: intl.formatMessage({ id: "web.components.app_layout.audit_log", defaultMessage: "Audit log", description: "Sidebar: navigation link to the audit log" }), icon: ScrollText }]
           : []),
         // System logs match the API's /admin/system-logs guard: the admin
@@ -313,7 +313,7 @@ export function AppLayout() {
         {canUseConfigSection(me, "telemetry", "manage") &&
           <TelemetryNotice key={me.id} accountId={me.id} onOpenSettings={openTelemetrySettings} />}
         {me.accessResetNotice && <AccessResetNotice key={me.id} account={me.id} />}
-        {centralManagement && (
+        {centralManagement && !(pathname === "/admin/audit" && auditScopes(me).length > 0) && (
           <div role="note" className="border-b border-border bg-surface px-4 py-3 text-sm text-muted sm:px-6">
             <strong className="font-medium text-foreground">{intl.formatMessage({ id: "web.components.app_layout.central_management_lead", defaultMessage: "Central management.", description: "Bold lead-in of the central-management note shown above page content" })}</strong> {intl.formatMessage({ id: "web.components.app_layout.this_catalog_account_or_installation", defaultMessage: "This catalog, account or installation setting belongs to the central Gameplane installation. Server actions use each server’s cluster.", description: "App layout: note shown when central management applies; catalog, account or installation settings belong to the central installation, while server actions use each server's cluster" })}</div>
         )}

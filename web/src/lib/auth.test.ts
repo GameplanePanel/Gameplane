@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { can, canOpenUsers } from "./auth";
+import { auditScopes, can, canOpenAudit, canOpenUsers } from "./auth";
 import type { User } from "@/types";
 
 const u = (role: User["role"]): User => ({
@@ -20,6 +20,30 @@ const withPermsByCluster = (
 ): User => ({
   ...u("custom"),
   permissionsByCluster: perms,
+});
+
+describe("audit scopes", () => {
+  it("keeps exact namespace and whole-cluster duties apart from unrelated permissions", () => {
+    const subject = withPermsByCluster({
+      east: {staging: ["audit:scope:read"], production: ["activity.view"]},
+      west: {"*": ["audit:scope:read"]},
+    });
+    expect(auditScopes(subject)).toEqual([
+      {cluster: "east", namespace: "staging"}, {cluster: "west", namespace: "*"},
+    ]);
+    expect(canOpenAudit(subject)).toBe(true);
+    expect(can(subject, "audit:read")).toBe(false);
+    expect(canOpenAudit(withPermsByCluster({east: {staging: ["audit:read"]}}))).toBe(false);
+    expect(canOpenAudit(withPerms({"*": ["audit:scope:read"]}))).toBe(false);
+    expect(canOpenAudit(undefined)).toBe(false);
+  });
+
+  it("keeps the panel-wide shortcut without synthesizing targets from a wildcard", () => {
+    const primary = withPermsByCluster({"*": {"*": ["*"]}});
+    expect(auditScopes(primary)).toEqual([]);
+    expect(canOpenAudit(primary)).toBe(true);
+    expect(canOpenAudit(withPerms({"*": ["audit:read"]}))).toBe(true);
+  });
 });
 
 describe("can", () => {

@@ -175,6 +175,12 @@ const option = defineMessages({
   "captures:manage": { id: "web.access.duty.option.captures.manage", defaultMessage: "Enable, start, stop, download, and delete packet captures", description: "Permission in the panel and workload role editors" },
 });
 
+// Audit records carry the operation ID, without a role catalog label.
+export function auditDutyLabel(intl: IntlShape, id: string) {
+  const labels: Record<string, MessageDescriptor> = option;
+  return Object.hasOwn(labels, id) ? intl.formatMessage(labels[id]) : id;
+}
+
 const catalog = {group, section, option};
 
 export function dutyLabel(intl:IntlShape, part:keyof typeof catalog, key:string, fallback:string) {

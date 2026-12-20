@@ -151,6 +151,21 @@ export function canManageAccounts(me: User | undefined) {
     "users:lookup", "userTokens:read", "userSftp:read"].some((key) => can(me, key));
 }
 
+// A scope-only reader cannot enumerate registrations. The account already
+// identifies the exact cluster and namespace of each approved audit duty.
+// A virtual all-cluster administrator uses the panel trail.
+export function auditScopes(me: User | undefined) {
+  return Object.entries(me?.permissionsByCluster ?? {}).flatMap(([cluster, byNamespace]) => {
+    if (!cluster || cluster === "*") return [];
+    return Object.entries(byNamespace).flatMap(([namespace, keys]) =>
+      namespace && keys.includes("audit:scope:read") ? [{ cluster, namespace }] : []);
+  });
+}
+
+export function canOpenAudit(me: User | undefined) {
+  return can(me, "audit:read") || auditScopes(me).length > 0;
+}
+
 export function canOpenUsers(me: User | undefined) {
   return canManageAccounts(me) || (can(me, "roles:read") &&
     ["roles:manage", "roles:create", "roles:edit", "roles:delete"].some((key) => can(me, key)));

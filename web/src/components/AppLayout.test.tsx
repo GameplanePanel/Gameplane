@@ -318,6 +318,24 @@ describe("AppLayout", () => {
     expect(screen.queryByRole("button", { name: "Select cluster" })).not.toBeInTheDocument();
   });
 
+  it("offers the audit log with only a remote namespace duty and withdraws it on refresh", async () => {
+    const auditor = makeUser({role: "assigned", permissionsByCluster: {west: {staging: ["audit:scope:read"]}}});
+    server.use(http.get("/users/me", () => HttpResponse.json(auditor)));
+    const previous = routerMocks.useLocation;
+    routerMocks.useLocation = () => ({pathname: "/admin/audit"} as ReturnType<typeof import("@tanstack/react-router").useLocation>);
+    const view = renderWithQuery(<AppLayout />);
+    try {
+      expect(await screen.findByRole("link", {name: "Audit log"})).toHaveAttribute("href", "/admin/audit");
+      expect(screen.queryByRole("link", {name: /Users & RBAC/})).toBeNull();
+      expect(screen.queryByText("Central management.")).toBeNull();
+      act(() => { view.client.setQueryData(["me"], {...auditor, permissionsByCluster: {}}); });
+      await waitFor(() => expect(screen.queryByRole("link", {name: "Audit log"})).toBeNull());
+    } finally {
+      view.unmount();
+      routerMocks.useLocation = previous;
+    }
+  });
+
   it("admin role unlocks Users / Audit / Settings nav", async () => {
     server.use(
       http.get("/users/me", () => HttpResponse.json(makeUser({ role: "admin" }))),

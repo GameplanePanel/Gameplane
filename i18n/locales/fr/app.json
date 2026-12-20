@@ -8547,6 +8547,38 @@
     "defaultMessage": "Actualiser",
     "description": "Audit log: button that reloads the audit events; keep it short"
   },
+  "web.routes.audit_log.scope.description": {
+    "defaultMessage": "Événements du cluster ou de l’espace de noms sélectionné, du plus récent au plus ancien.",
+    "description": "Summary of the redacted audit log for a workload scope"
+  },
+  "web.routes.audit_log.scope.newer": {
+    "defaultMessage": "Plus récents",
+    "description": "Button to see the previous page of more recent audit events"
+  },
+  "web.routes.audit_log.scope.older": {
+    "defaultMessage": "Plus anciens",
+    "description": "Button to see the next page of older audit events"
+  },
+  "web.routes.audit_log.scope.panel": {
+    "defaultMessage": "Tout le panneau",
+    "description": "Panel-wide audit trail in the audit scope picker"
+  },
+  "web.routes.audit_log.scope.scope": {
+    "defaultMessage": "Périmètre d’audit",
+    "description": "Picker for the audit duties granted to this account"
+  },
+  "web.routes.audit_log.scope.subject": {
+    "defaultMessage": "Cible",
+    "description": "Server or other resource affected by the operation in a scoped audit event"
+  },
+  "web.routes.audit_log.scope.total": {
+    "defaultMessage": "{count, plural, one {# événement dans ce périmètre} other {# événements dans ce périmètre}}",
+    "description": "Total number of events attributed to the selected scope across all pages"
+  },
+  "web.routes.audit_log.scope.unavailable": {
+    "defaultMessage": "Les événements d’audit ne sont pas disponibles pour ce périmètre.",
+    "description": "The selected audit scope was removed or its events could not be read"
+  },
   "web.routes.audit_log.source_sftp": {
     "defaultMessage": "SFTP",
     "description": "Audit log: chip next to an action that was made through the SFTP endpoint; keep it short"
