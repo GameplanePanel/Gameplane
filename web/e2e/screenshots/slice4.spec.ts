@@ -276,7 +276,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
     await setAdminConfigVariant(context, "registries-curseforge");
     await page.goto("/admin");
     await clickSection(page, "Mod registries");
-    await expect(page.getByText("CurseForge")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("CurseForge", { exact: true })).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(200);
     await capture(page, "Wj0V4");
   });
