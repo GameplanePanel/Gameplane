@@ -87,6 +87,7 @@ func TestCredentialAliasesAreWriteOnlyInSettingsAndEffectiveTemplate(t *testing.
 	mods := map[string]any{"registry": map[string]any{"providers": []any{map[string]any{"provider": "ftb", "modpacks": pack}}}}
 	spec := map[string]any{"configSchema": []any{row}, "capabilities": map[string]any{"mods": mods},
 		"env": env, "versions": []any{map[string]any{"id": "current", "env": env}}}
+	spec["customVersion"] = map[string]any{"loaders": []any{map[string]any{"loader": "forge", "env": env}}}
 	s := Server{Target: Target{Template: "game"}, templateSpec: spec}
 	b := Binding{Server: s}
 	tmpl := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
@@ -99,7 +100,7 @@ func TestCredentialAliasesAreWriteOnlyInSettingsAndEffectiveTemplate(t *testing.
 	}
 	view := b.WithControlHints(t.Context(), tmpl)
 	encoded, err := json.Marshal(view.Object)
-	if err != nil || strings.Contains(string(encoded), private) || strings.Count(string(encoded), "preserve") != 3 {
+	if err != nil || strings.Contains(string(encoded), private) || strings.Count(string(encoded), "preserve") != 4 {
 		t.Fatalf("incorrect template projection: %s %v", encoded, err)
 	}
 	if row["type"] != "enum" || row["default"] != private || env[0].(map[string]any)["value"] != private {

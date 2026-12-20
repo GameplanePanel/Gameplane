@@ -171,10 +171,13 @@ func redactEffectiveCredentials(out *unstructured.Unstructured) {
 		}
 	}
 	redact(spec)
-	versions, _ := spec["versions"].([]any)
-	for _, raw := range versions {
-		v, _ := raw.(map[string]any)
-		redact(v)
+	for _, fields := range [][]string{{"versions"}, {"customVersion", "loaders"}} {
+		entries, _, _ := unstructured.NestedFieldNoCopy(spec, fields...)
+		rows, _ := entries.([]any)
+		for _, raw := range rows {
+			v, _ := raw.(map[string]any)
+			redact(v)
+		}
 	}
 	providers, _, _ := unstructured.NestedFieldNoCopy(spec, "capabilities", "mods", "registry", "providers")
 	rows, _ := providers.([]any)

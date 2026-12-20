@@ -101,14 +101,22 @@ func templateCredentialInputs(tmpl *unstructured.Unstructured) (templateInputs, 
 	if in.rules.failClosed || !in.readEnv(data, "base") {
 		return in, false
 	}
-	versions, ok := templateRows(data, "versions")
-	if !ok {
-		return in, false
-	}
-	for i, raw := range versions {
-		v, valid := raw.(map[string]any)
-		if !valid || !in.readEnv(v, fmt.Sprintf("version/%d", i)) {
+	for _, group := range []struct {
+		id     string
+		fields []string
+	}{
+		{"version", []string{"versions"}},
+		{"custom", []string{"customVersion", "loaders"}},
+	} {
+		rows, ok := templateRows(data, group.fields...)
+		if !ok {
 			return in, false
+		}
+		for i, raw := range rows {
+			v, valid := raw.(map[string]any)
+			if !valid || !in.readEnv(v, fmt.Sprintf("%s/%d", group.id, i)) {
+				return in, false
+			}
 		}
 	}
 	if !in.readProviderInputs(data) {

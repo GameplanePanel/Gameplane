@@ -41,6 +41,9 @@ func protectedTemplateFixture(t *testing.T) *initialContentFixture {
 	versions, _, _ := unstructured.NestedSlice(f.tmpl.Object, "spec", "versions")
 	versions[0].(map[string]any)["env"] = credential("private-version")
 	_ = unstructured.SetNestedSlice(f.tmpl.Object, versions, "spec", "versions")
+	custom := customRule()
+	custom["loaders"].([]any)[0].(map[string]any)["env"] = credential("private-loader")
+	_ = unstructured.SetNestedMap(f.tmpl.Object, custom, "spec", "customVersion")
 	providers, _, _ := unstructured.NestedSlice(f.tmpl.Object, "spec", "capabilities", "mods", "registry", "providers")
 	providers[1].(map[string]any)["modpacks"].(map[string]any)["env"] = credential("private-pack")
 	_ = unstructured.SetNestedSlice(f.tmpl.Object, providers, "spec", "capabilities", "mods", "registry", "providers")
@@ -77,7 +80,7 @@ func TestTemplateCatalogProtectsLiteralCredentialsAndRoundTripsDisplayEdits(t *t
 	if err != nil || strAt(saved, "spec", "displayName") != "Renamed" || strings.Contains(string(raw), configRedactedMarker) || strings.Contains(string(raw), "spoofed") {
 		t.Fatalf("saved template %s %v", raw, err)
 	}
-	for _, key := range []string{"private-template", "private-pack", "private-version", "private-default", "private-extra", "private-placeholder"} {
+	for _, key := range []string{"private-template", "private-pack", "private-version", "private-loader", "private-default", "private-extra", "private-placeholder"} {
 		if !strings.Contains(string(raw), key) {
 			t.Fatalf("lost %s", key)
 		}
@@ -210,6 +213,7 @@ func TestTemplateKeyChangesRequireExactAuthorityAndRecipient(t *testing.T) {
 					unstructured.RemoveNestedField(next.Object, "spec", "env")
 					unstructured.RemoveNestedField(next.Object, "spec", "configSchema")
 					unstructured.RemoveNestedField(next.Object, "spec", "versions")
+					unstructured.RemoveNestedField(next.Object, "spec", "customVersion")
 					unstructured.RemoveNestedField(next.Object, "spec", "capabilities", "mods", "registry")
 				}
 			}
