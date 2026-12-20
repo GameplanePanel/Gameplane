@@ -16,6 +16,9 @@ render "$scratch/nodeport.yaml" --set sftp.enabled=true --set sftp.serviceType=N
 render "$scratch/lb.yaml" --set sftp.enabled=true --set sftp.serviceType=LoadBalancer --set sftp.loadBalancerIP=203.0.113.10
 render "$scratch/remote.yaml" --set api.enabled=false --set sftp.enabled=true \
   --set sftp.apiURL=https://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token
+render "$scratch/remote-ca.yaml" --set api.enabled=false --set sftp.enabled=true \
+  --set sftp.apiURL=https://panel.example.com --set sftp.serviceTokenSecret=panel-sftp-token \
+  --set-string sftp.apiCASecret=true
 render "$scratch/hostkey.yaml" --set sftp.enabled=true --set sftp.hostKeySecret=panel-host-key
 render "$scratch/metrics.yaml" --set sftp.enabled=true --set serviceMonitors.enabled=true \
   --set serviceMonitors.scrapeNamespaceSelector.matchLabels.name=monitoring
@@ -79,7 +82,7 @@ assert env['GAMEPLANE_SFTP_SERVICE_TOKEN_FILE']=='/etc/gameplane/sftp-token/toke
 existing=docs('local-existing.yaml')
 assert find(existing,'Secret','gameplane-sftp-service-token') is None
 assert find(existing,'Secret','gameplane-sftp-host-key') is None
-for rendered in (local,existing):
+for rendered, host_key in [(local,'gameplane-sftp-host-key'), (existing,'panel-host-key')]:
     api=find(rendered,'Deployment','gameplane-api')['spec']['template']['spec']
     refs=[e['valueFrom']['secretKeyRef'] for c in api['containers'] for e in c.get('env') or []
           if e['name']=='GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN']
@@ -87,6 +90,8 @@ for rendered in (local,existing):
     daemon=find(rendered,'Deployment','gameplane-sftp')['spec']['template']['spec']
     mounts=[v['secret'] for v in daemon['volumes'] if v['name']=='service-token']
     assert mounts==[{'secretName':'gameplane-sftp-service-token','items':[{'key':'token','path':'token'}]}], mounts
+    host_mounts=[v['secret'] for v in daemon['volumes'] if v['name']=='host-key']
+    assert host_mounts==[{'secretName':host_key,'items':[{'key':'host_key','path':'host_key'}]}], host_mounts
 np=find(local,'NetworkPolicy','gameplane-sftp')
 assert np is not None, 'missing NetworkPolicy gameplane-sftp'
 assert np['spec']['ingress'][0]['ports']==[{'protocol':'TCP','port':2222}], np['spec']['ingress']
@@ -116,6 +121,12 @@ assert find(remote,'Secret','gameplane-sftp-service-token') is None, 'remote mod
 dep=find(remote,'Deployment','gameplane-sftp')
 vols={v['name']:v for v in dep['spec']['template']['spec']['volumes']}
 assert vols['service-token']['secret']['secretName']=='panel-sftp-token', vols['service-token']
+assert 'api-ca' not in vols and 'GAMEPLANE_SFTP_CA_FILE' not in env
+remote_ca=docs('remote-ca.yaml')
+assert env_of(remote_ca)['GAMEPLANE_SFTP_CA_FILE']=='/etc/gameplane/sftp-ca/ca.crt'
+ca_pod=find(remote_ca,'Deployment','gameplane-sftp')['spec']['template']['spec']
+ca_secrets=[v['secret'] for v in ca_pod['volumes'] if v['name']=='api-ca']
+assert ca_secrets==[{'secretName':'true','items':[{'key':'ca.crt','path':'ca.crt'}]}], ca_secrets
 np=find(remote,'NetworkPolicy','gameplane-sftp')
 egress_ports=[p['port'] for rule in np['spec']['egress'] for p in rule.get('ports') or []]
 assert 443 in egress_ports, egress_ports

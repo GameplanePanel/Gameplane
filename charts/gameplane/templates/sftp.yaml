@@ -150,18 +150,18 @@ spec:
       volumes:
         - name: host-key
           secret:
-              secretName: {{ $hostKeySecret | quote }}
+            secretName: {{ $hostKeySecret | quote }}
             items:
               - { key: host_key, path: host_key }
         - name: service-token
           secret:
-              secretName: {{ $tokenSecret | quote }}
+            secretName: {{ $tokenSecret | quote }}
             items:
               - { key: token, path: token }
         {{- if $sftp.apiCASecret }}
         - name: api-ca
           secret:
-              secretName: {{ $sftp.apiCASecret | quote }}
+            secretName: {{ $sftp.apiCASecret | quote }}
             items:
               - { key: ca.crt, path: ca.crt }
         {{- end }}
