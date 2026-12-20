@@ -323,8 +323,8 @@ instead of showing loss. A peer that has just used its share for UDP is also
 refused TCP until those UDP sessions go idle.
 
 **Four peers.** Here the load is split so that no peer exceeds its share. Each
-row is the worst of four trials across two series that reversed the route
-order. Relay CPU is CPU-seconds per 11-second trial, with a 1-CPU limit.
+row is the worse of two trials, one in each of two series that reversed the
+route order, and each trial combines the four peers. Relay CPU is CPU-seconds per 11-second trial, with a 1-CPU limit.
 
 | Offered packets/s | Protocol | Route | Loss % | RTT p95/p99 ms | Jitter p95/p99 ms | Relay CPU s |
 |---:|---|---|---:|---:|---:|---:|
@@ -360,9 +360,14 @@ overload showed first as delay. On DERP, loss appeared before it did on the
 direct path. The DERP server was 1 ms away, so these rows show forwarding
 cost, not WAN latency. Up to 14 containers shared the 4-vCPU host (the same VM
 as the FRP comparison above), so rows above 4,096 packets/s include host
-contention. Give the relay more CPU or raise `operator.tailscaleMaxSessions`
-before a single address (for example a shared NAT) needs more than a quarter
-of the sessions.
+contention. More relay CPU raises throughput, but it does not change the
+per-address share, which is a quarter of the sessions (at least two). The
+share is keyed by tailnet source address, so players behind an ordinary NAT
+still count separately. When one tailnet address, such as a subnet router
+that forwards for many clients, needs more flows, raise
+`operator.tailscaleMaxSessions` and lower `operator.tailscaleUDPQueue` so that
+sessions × (queue + 1) stays at most 640. With the default queue of 4, at most
+128 sessions are accepted.
 
 ### Routes not yet measured
 
