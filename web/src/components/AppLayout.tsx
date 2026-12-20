@@ -260,10 +260,12 @@ export function AppLayout() {
   const crumbLabels = dnsZoneName && dnsZone ? { [`/admin/dns-zones/${dnsZoneName}`]: dnsZone.zone } : undefined;
   const crumbs = onNotFound
     ? [{ label: "gameplane", to: "/" }, { label: intl.formatMessage({ id: "web.components.app_layout.page_not_found", defaultMessage: "Page not found", description: "Breadcrumb for the 404 page" }) }]
-    : buildCrumbs(pathname, intl, search?.tab, crumbLabels);
+    : buildCrumbs(pathname, intl, search?.tab, crumbLabels).filter((item, i, path) =>
+        i === path.length - 1 || item.to !== "/admin" || canOpenAdminSettings(me));
   // Extract the last breadcrumb label as the mobile title
   const mobileTitle = crumbs.length > 0 ? crumbs[crumbs.length - 1].label : "";
-  const centralManagement = ["/users", "/admin", "/settings", ...(installation.data?.standalone === false ? ["/modules"] : [])].some(
+  const scopedAudit = /^\/admin\/audit\/?$/.test(pathname) && auditScopes(me).length > 0;
+  const centralManagement = !scopedAudit && ["/users", "/admin", "/settings", ...(installation.data?.standalone === false ? ["/modules"] : [])].some(
     (prefix) => pathname === prefix || pathname.startsWith(prefix + "/"),
   );
 
@@ -313,7 +315,7 @@ export function AppLayout() {
         {canUseConfigSection(me, "telemetry", "manage") &&
           <TelemetryNotice key={me.id} accountId={me.id} onOpenSettings={openTelemetrySettings} />}
         {me.accessResetNotice && <AccessResetNotice key={me.id} account={me.id} />}
-        {centralManagement && !(pathname === "/admin/audit" && auditScopes(me).length > 0) && (
+        {centralManagement && (
           <div role="note" className="border-b border-border bg-surface px-4 py-3 text-sm text-muted sm:px-6">
             <strong className="font-medium text-foreground">{intl.formatMessage({ id: "web.components.app_layout.central_management_lead", defaultMessage: "Central management.", description: "Bold lead-in of the central-management note shown above page content" })}</strong> {intl.formatMessage({ id: "web.components.app_layout.this_catalog_account_or_installation", defaultMessage: "This catalog, account or installation setting belongs to the central Gameplane installation. Server actions use each server’s cluster.", description: "App layout: note shown when central management applies; catalog, account or installation settings belong to the central installation, while server actions use each server's cluster" })}</div>
         )}

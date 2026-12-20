@@ -6,6 +6,7 @@ import {
 } from "@playwright/test";
 import { LoginPage } from "../../pages/LoginPage";
 import { refereeControls, seedRefereeTemplate, type RefereePolicy } from "./_referee";
+import { checkScopedAudit } from "./_scopeAudit";
 import {
   apiSend,
   deleteSeededServer,
@@ -912,7 +913,7 @@ test.describe("per-server access on a live panel", () => {
           })
         ).status(),
       ).toBe(200);
-      await checkScopedAudit(reviewer, roleName);
+      await checkScopedAudit(reviewer, namespace, roleName);
     } finally {
       await ctx.close();
       if (policyPath)
@@ -937,49 +938,6 @@ test.describe("per-server access on a live panel", () => {
     }
   });
 });
-
-async function checkScopedAudit(page: Page, roleName: string) {
-  const panelReads: string[] = [];
-  page.on("request", request => {
-    const path = new URL(request.url()).pathname;
-    if (request.resourceType() === "fetch" && path.startsWith("/admin/audit")) panelReads.push(path);
-  });
-  const listing = page.waitForResponse(response => new URL(response.url()).pathname === "/scope-audit");
-  await page.getByRole("link", { name: "Audit log", exact: true }).click();
-  const response = await listing;
-  expect(response.status()).toBe(200);
-  const query = new URL(response.url()).searchParams;
-  expect(query.get("cluster")).toBe("local");
-  expect(query.get("namespace")).toBe(namespace);
-  const result = await response.json() as { total: number; items: {subject: string; operation: string}[] };
-  const edit = result.items.find(entry => entry.subject === roleName && entry.operation === "scopeRoles:edit");
-  expect(edit).toMatchObject({ method: "PUT", status: 200 });
-  for (const entry of result.items) {
-    expect(Object.keys(entry).sort()).toEqual(["id", "method", "operation", "status", "subject", "ts"]);
-  }
-  const row = page.getByRole("listitem").filter({hasText: roleName}).filter({hasText: "scopeRoles:edit"});
-  await expect(row).toHaveCount(1);
-  await expect(row.getByText("Edit a scoped role", {exact: true})).toBeVisible();
-  const total = result.total.toLocaleString("en-US") + (result.total === 1 ? " event" : " events");
-  await expect(page.getByText(total + " in this scope", {exact: true})).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  const subject = row.getByText(roleName, {exact: true});
-  await expect(subject).toBeVisible();
-  const layout = await subject.evaluate(label => ({
-    lines: label.getClientRects().length,
-    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  }));
-  expect(layout.lines).toBeGreaterThan(0);
-  expect(layout.lines).toBeLessThanOrEqual(3);
-  expect(layout.overflow).toBeLessThanOrEqual(0);
-  await expect(page.getByRole("button", {name: "Export CSV"})).toHaveCount(0);
-  await expect(page.getByText("Re-check", {exact: true})).toHaveCount(0);
-  expect(panelReads).toEqual([]);
-  for (const path of ["/scope-audit?cluster=local&namespace=*", "/admin/audit", "/admin/audit/verify", "/admin/audit/export?format=csv"]) {
-    const denied = await page.request.get(path, { headers: { Accept: "application/json" } });
-    expect(denied.status(), path).toBe(403);
-  }
-}
 
 async function waitForVisibleServer(
   request: APIRequestContext,

@@ -319,17 +319,30 @@ describe("AppLayout", () => {
   });
 
   it("offers the audit log with only a remote namespace duty and withdraws it on refresh", async () => {
-    const auditor = makeUser({role: "assigned", permissionsByCluster: {west: {staging: ["audit:scope:read"]}}});
+    let auditor = makeUser({role: "assigned", permissionsByCluster: {west: {staging: ["audit:scope:read"]}}});
     server.use(http.get("/users/me", () => HttpResponse.json(auditor)));
     const previous = routerMocks.useLocation;
     routerMocks.useLocation = () => ({pathname: "/admin/audit"} as ReturnType<typeof import("@tanstack/react-router").useLocation>);
     const view = renderWithQuery(<AppLayout />);
     try {
-      expect(await screen.findByRole("link", {name: "Audit log"})).toHaveAttribute("href", "/admin/audit");
-      expect(screen.queryByRole("link", {name: /Users & RBAC/})).toBeNull();
+      const nav = await sidebarNav();
+      const crumbs = within(screen.getByRole("navigation", {name: "Breadcrumb"}));
+      expect(await nav.findByRole("link", {name: "Audit log"})).toHaveAttribute("href", "/admin/audit");
+      expect(nav.queryByRole("link", {name: /Users & RBAC/})).toBeNull();
+      expect(crumbs.getByText("Audit log")).toBeVisible();
+      expect(crumbs.queryByRole("link", {name: "Settings"})).toBeNull();
       expect(screen.queryByText("Central management.")).toBeNull();
-      act(() => { view.client.setQueryData(["me"], {...auditor, permissionsByCluster: {}}); });
-      await waitFor(() => expect(screen.queryByRole("link", {name: "Audit log"})).toBeNull());
+      expect((await sidebarRoot()).queryByText("Central management")).toBeNull();
+      const refresh = () => act(() => view.client.refetchQueries({queryKey: ["me"], exact: true}));
+      auditor = {...auditor, permissionsByCluster: {}};
+      await refresh();
+      await waitFor(() => expect(nav.queryByRole("link", {name: "Audit log"})).toBeNull());
+      expect(crumbs.getByText("Audit log")).toBeVisible();
+      auditor = makeUser({role: "admin"});
+      await refresh();
+      expect(await crumbs.findByRole("link", {name: "Settings"})).toHaveAttribute("href", "/admin");
+      expect(await nav.findByRole("link", {name: "Audit log"})).toHaveAttribute("href", "/admin/audit");
+      expect(screen.getByText("Central management.")).toBeVisible();
     } finally {
       view.unmount();
       routerMocks.useLocation = previous;
