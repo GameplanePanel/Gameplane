@@ -110,7 +110,7 @@ In the Gameplane web dashboard:
 3. Follow the 3-step modal wizard:
    - **Step 1 (Preset & Metadata)**: Choose an archetype card (`SteamCMD Dedicated Server`, `Java Application Server`, or `Generic Container Server`), enter the module name (validated live against DNS-1123 standards), and select category chips.
    - **Step 2 (Container & Ports)**: Configure container image (with digest pinning verification), dynamic port mappings (TCP/UDP, advertise flag), and storage volume size and mount path.
-   - **Step 3 (Review & Export)**: View generated files across tabs (`module.yaml`, `template.yaml`, `README.md`) with live syntax editing, monitor instant offline validation results, simulate memory limit scaling, and either download the `.tar.gz` archive or install directly into your cluster's upload source.
+   - **Step 3 (Review & Export)** lets you edit the generated files, validate the draft, simulate memory scaling and download a `.tar.gz` archive. **Install to Cluster** publishes to the selected [upload source](#uploaded-bundles). Use **Install** in the catalog for a new installation.
 
 ---
 
@@ -382,6 +382,29 @@ request carries the Secret's Authorization header. For authenticated Git,
 configure the final repository URL directly.
 
 ### Uploaded bundles
+
+Publishing a new package takes `moduleSources:read` and
+`moduleSources:upload` in the selected cluster. The builder also requires
+draft authoring access. Downloading the archive leaves the cluster unchanged.
+
+**Treat a replacement as an upgrade.** The operator can apply a new image or
+command when the bundle digest changes, even under the same version. All
+upload sources on a cluster share the same bundles. For example, if you
+installed `mygame` from source A as `prod`, publishing `mygame` to source B
+can change the template for `prod`. Both the preview and the write require
+`modules:upgrade`, `modules:catalog:read` and `modules:installed:read`
+in that cluster as well. This applies even to a first panel upload over a
+hand-applied package, a pending installation or a pinned version or digest.
+A digest pin still prevents the operator from applying different bytes.
+Uninstall all references before removing an uploaded package.
+
+Keep source editors and upstream publishers within the same trust boundary.
+Changing a referenced source's location, signing policy or selection of an
+installed package also requires upgrade access. Editors can still adjust
+the refresh interval or select unrelated packages. To retain keyed OCI
+verification, include the `verify` object on updates. Omitting its
+`requireTransparencyLog` field preserves an existing requirement.
+Only set it to `false` when you intend to disable that check.
 
 `type: upload` sources index ConfigMaps labeled `gameplane.local/module-upload: "true"`.
 Each ConfigMap holds one bundle's files under their canonical names. On combined

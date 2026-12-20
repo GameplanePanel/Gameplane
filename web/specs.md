@@ -865,11 +865,11 @@ An affected account sees a generic, locally dismissible notice. Dismissing the n
    - Configure tunnel credentials from Networking settings after creation, once the Secret can be bound to the new server’s UID. New, cloned and CSI-restored servers start with capture off.
 
 6. **Modules** (`/modules`) → `ModulesPage`
-   - Show authorized installed modules, catalog packages and sources independently. Installation, deployment, upgrade, upload and removal actions follow the chosen source and cluster.
+   - Show authorized installed modules, catalog packages and sources independently. Installation, deployment, upgrade, upload and removal actions follow the chosen source and cluster. A source editor retains the keyed OCI transparency log setting when saving other fields.
    - **Module Builder** (`BuildModuleDialog.tsx`): 3-step modal wizard for creating, validating, simulating, and packaging custom game modules directly from the dashboard:
      - **Step 1 (Preset & Metadata)**: Choose an archetype preset (`steamcmd`, `java`, `generic`), enter DNS-1123 module name with live validation, display title, summary, and canonical category chips.
      - **Step 2 (Container & Ports)**: Configure container image ref (with digest pinning verification badge), custom TCP/UDP ports with advertise flags, and persistent volume size and mount path.
-     - **Step 3 (Review & Export)**: Dual-pane view with syntax-editable YAML manifests (`module.yaml`, `template.yaml`, `README.md`), live offline validation diagnostics, memory scaling simulation (`autoFromMemoryLimit`), and action buttons to download a `.tar.gz` archive or install directly into a cluster upload `ModuleSource`.
+     - **Step 3 (Review & Export)**: Dual-pane view with syntax-editable YAML manifests (`module.yaml`, `template.yaml`, `README.md`), live offline validation diagnostics, memory scaling simulation (`autoFromMemoryLimit`), and action buttons to download a `.tar.gz` archive or publish to a cluster upload `ModuleSource`. For authors without upgrade rights, preview the archive against that source before enabling publication. Invalidate the result when the draft, cluster or source changes. A refused publication leaves draft download available.
 
 7. **Clusters** (`/clusters`) → `ClustersPage`; **Nodes** (`/nodes`) → `NodesPage`
    - Each cluster card offers **View Details**, **View Nodes** (with inventory permission), then **View Servers**. View Details opens `/clusters/$clusterId` with Overview, Nodes and Configuration tabs.

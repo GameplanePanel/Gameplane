@@ -719,7 +719,7 @@ setting itself. Restrict it with Kubernetes RBAC.
 
 A `GameTemplate` materialized from a module chooses the container image,
 command, and config a game pod runs — so a module source is a trust
-boundary. Three controls protect it:
+boundary. Apply these controls.
 
 - **Fetch SSRF guard.** The operator's `git`/`http` source fetchers
   (`netguard.IsAllowed`) refuse link-local, cloud-metadata
@@ -727,18 +727,24 @@ boundary. Three controls protect it:
   (so a DNS name rebinding to one is caught). This blocks a source from being
   aimed at the instance-metadata endpoint to steal the operator's IAM
   credentials. Private/loopback addresses stay reachable for self-hosted
-  registries. `ModuleSource` mutation is admin-only, so this is
-  defense-in-depth.
+  registries. Restrict source creation and editing to trusted operators.
+- **Publication authority.** The panel checks upgrade rights when an
+  [uploaded bundle](module-authoring.md#uploaded-bundles) can replace an
+  installed module, even through another upload source. It also checks
+  changes to that installation's source location, package selection or
+  verification policy. Restrict direct Kubernetes writes to Modules,
+  ModuleSources and bundle ConfigMaps, and protect the upstream registry
+  and repository. Those writers operate outside the panel checks.
 - **Signature verification.** `ModuleSource.spec.verify` (OCI sources) makes
   the operator refuse any bundle without a valid cosign signature — keyed (a
   public key) or keyless (a pinned Fulcio issuer + identity). Use it for any
   source you don't fully control. The official `modules/*` bundles are
-  keyed-signed by the release pipeline (and now also recorded in the public
-  Sigstore Rekor log), and verify **offline** (no Rekor/Fulcio reachability
-  needed). The operator's verification is intentionally offline/keyed, keeping
-  air-gapped and self-hosted clusters functional. Opt-in enforcement of
-  transparency log inclusion is future work. Signing is an OCI concept, so
-  it applies to the default `type: oci` source, where
+  signed by the release pipeline and recorded in the public Sigstore Rekor
+  log. Keyed verification works offline by default. Set
+  `spec.verify.requireTransparencyLog: true` to require inclusion evidence
+  as well. This requires access to the Sigstore trust root. Keyless
+  verification always enforces inclusion. The chart configures verification
+  for the default `type: oci` source, where
   `defaultModuleSource.oci.verify.enabled` is on by default: the operator
   refuses an official bundle that is not signed by the shipped key. The
   official theme source (`themes.officialSource.verify.enabled`) is verified
@@ -1001,7 +1007,7 @@ mods/plugins at runtime if its template declares
 the server's data volume (see
 [`module-authoring.md`](module-authoring.md#mods)). This is a distinct trust
 boundary: the target is whatever host the logged-in user types, not an
-admin-configured `ModuleSource`, so it is guarded more strictly
+source configured by a trusted operator, so it is guarded more strictly
 (`netguard.IsPublic`): only globally routable addresses are allowed —
 loopback, private/ULA, link-local, and CGNAT/reserved ranges are all
 refused, not just the cloud-metadata range. An `allowedHosts` allow-list is
