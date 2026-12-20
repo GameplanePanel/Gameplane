@@ -142,7 +142,10 @@ func accountWithoutWorkloadAccess(ctx context.Context, q db.Reader, id int64, ex
 
 func accountWithoutOwnership(ctx context.Context, q db.Reader, id int64) (bool, error) {
 	rt := access.RuntimeFrom(ctx)
-	if !accessRuntimeReady(rt) || rt.Registry.Management() == nil || q == nil || id <= 0 || ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !accessRuntimeReady(rt) || rt.Registry.Management() == nil || q == nil || id <= 0 {
 		return false, nil
 	}
 	owners, ok := ctx.Value(accountOwnersKey{}).(accountOwners)

@@ -133,18 +133,19 @@ func TestServerDetailRechecksAuthorityAfterLookup(t *testing.T) {
 	rt, user, _, client := countedServer(t)
 	r := chi.NewRouter()
 	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
-	switched := false
+	armed, switched := false, false
+	client.PrependReactor("get", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
+		if armed && !switched {
+			switched = true
+			if err := blockContentAction(t.Context(), rt, user.ID, "server.view"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return false, nil, nil
+	})
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			client.PrependReactor("get", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
-				if !switched {
-					switched = true
-					if err := blockContentAction(req.Context(), rt, user.ID, "server.view"); err != nil {
-						t.Fatal(err)
-					}
-				}
-				return false, nil, nil
-			})
+			armed = true
 			next.ServeHTTP(w, req)
 		})
 	})
