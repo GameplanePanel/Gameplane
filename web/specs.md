@@ -412,6 +412,7 @@ Slice 2b of the HeroUI rebuild covers the Mods, Modpacks, Backups and Settings t
 - An environment provider selects a pack for the game launcher. Show a version picker, the change summary and any game version switch. The active card tracks application and removal, including backup failure. The missing-files notice offers authorized manual recovery guidance.
 - A dependency provider must explicitly declare `mode: "deps"`. Resolving a pack into installed files requires `content.installUrl`. An absent mode cannot enable installation. A pack-only provider stays out of the ordinary Mods catalog.
 - “Back up first” requires an authorized destination name and UID. Include it on the dependent write. A different destination, server identity, active version, provider or grant invalidates pending confirmation.
+- Mods and Modpacks can keep the previous search visible while the next one loads. Keep actions tied to the original provider. Clear its results if it becomes unavailable or the cluster, namespace, server UID or content type changes. When pages overlap, show one card per provider and project ID. Use the original page sizes for the next offset.
 
 ### Settings Sub-Sections (T101–T111)
 

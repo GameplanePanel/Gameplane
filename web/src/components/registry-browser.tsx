@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   Button,
   Input,
@@ -140,15 +140,11 @@ export function RegistryBrowser({
     type === "modpack" && !!provider && !!onAllLoadersChange && !!hasAllLoaders?.(provider);
   const allLoadersOn = showAllLoaders && allLoaders === true;
 
+  const scope = resourceKey(target, "registry", type ?? "mod");
   const q = useInfiniteQuery({
-    queryKey: resourceKey(target, "registry", type ?? "mod", provider, debounced, sort, category, allLoadersOn),
+    queryKey: [...scope, provider, debounced, sort, category, allLoadersOn],
     initialPageParam: 0,
     enabled: !!provider,
-    // Keep the previous results on screen while a new search/sort/category
-    // refetches. Without this, every debounced keystroke flips the query to
-    // a pending state that blanks the grid — which unmounts result cards and
-    // collapses any the user had expanded mid-browse.
-    placeholderData: keepPreviousData,
     queryFn: ({ pageParam, signal }) =>
       client.withSignal(signal).Servers.searchRegistry(
         name,
@@ -166,9 +162,24 @@ export function RegistryBrowser({
         ns,
       ),
     getNextPageParam: (last, pages) => (last.length === PAGE ? pages.length * PAGE : undefined),
+    // A search can retain expanded cards only on this server and for an
+    // available provider. A fallback after withdrawal must drop its actions.
+    placeholderData: (pages, previous) => {
+      const key = previous?.queryKey;
+      if (!key || !scope.every((part, i) => part === key[i])) return undefined;
+      return available.some((p) => p.provider === key[scope.length]) ? pages : undefined;
+    },
   });
 
-  const items = q.data?.pages.flat() ?? [];
+  // Rankings can shift between offsets. Keep the first card for each
+  // project without changing the page lengths used to request the next one.
+  const items = new Map<string, RegistryProject>();
+  for (const page of q.data?.pages ?? []) {
+    for (const project of page) {
+      const key = JSON.stringify([scope, project.provider, project.id]);
+      if (!items.has(key)) items.set(key, project);
+    }
+  }
   const showChips = !!categories && categories.length > 0;
   const chipsInteractive = !!provider && CATEGORY_FILTERABLE_PROVIDERS.has(provider);
 
@@ -305,13 +316,13 @@ export function RegistryBrowser({
           <p className="text-xs text-muted">{intl.formatMessage({ id: "web.components.registry_browser.loading", defaultMessage: "Loading…", description: "Registry browser: loading text shown while registry results are being fetched" })}</p>
         ) : q.isError ? (
           <p className="text-xs text-danger">{errText(q.error, intl)}</p>
-        ) : items.length === 0 ? (
+        ) : items.size === 0 ? (
           <p className="text-xs text-muted">{intl.formatMessage({ id: "web.components.registry_browser.no_results", defaultMessage: "No results.", description: "Registry browser: empty-state text shown when the registry search returns nothing" })}</p>
         ) : (
           <>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {items.map((p) => (
-                <div key={`${p.provider}:${p.id}`}>{renderItem(p, p.provider)}</div>
+              {Array.from(items, ([key, p]) => (
+                <div key={key}>{renderItem(p, p.provider)}</div>
               ))}
             </div>
             <div className="flex justify-center pt-3">

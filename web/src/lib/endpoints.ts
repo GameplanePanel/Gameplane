@@ -944,7 +944,9 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
       if (opts.allLoaders) p.set("allLoaders", "true");
       p.set("limit", String(opts.limit ?? 24));
       if (opts.offset) p.set("offset", String(opts.offset));
-      return api<RegistryProject[]>(withNS(`/servers/${name}/mods/registry/search?${p.toString()}`, ns));
+      // A provider with no projects of this type can return a nil Go slice.
+      return api<RegistryProject[] | null>(withNS(`/servers/${name}/mods/registry/search?${p.toString()}`, ns))
+        .then((projects) => projects ?? []);
     },
     modVersions: (name: string, project: string, provider?: string, ns?: string) =>
       api<RegistryVersion[]>(
