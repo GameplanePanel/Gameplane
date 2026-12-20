@@ -168,6 +168,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				install = &contentIntent{}
 				ctx = context.WithValue(ctx, contentIntentKey{}, install)
 			}
+			var replay bool
 			setupLogs := r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+"/logs/pod/history" && snap.FullBaselineRead()
 			if len(ops) == 1 && ops[0].Action == "logs.live" {
 				// Replay is optional, even when the client asks for it. Bind any
@@ -177,7 +178,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 					setupLogs = strings.HasSuffix(ops[0].Operation.Name, "/logs/pod") &&
 						r.URL.Query().Get("from") != "end" && snap.FullBaselineRead()
 					ops = append(ops, history)
-					ctx = context.WithValue(ctx, logReplayKey{}, true)
+					replay = true
 				}
 			}
 			permitted := func(s access.Snapshot, srv access.Server, check context.Context) bool {
@@ -217,6 +218,11 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				RetiredCollaborators(w, cl, ns, name)
 				return
 			}
+			if r.Method == http.MethodGet && len(ops) > 0 && (ops[0].Action == "console.send" || strings.HasPrefix(ops[0].Action, "logs.")) {
+				ctx = context.WithValue(ctx, logDispatchKey{}, logDispatch{
+					path: r.URL.Path, query: r.URL.RawQuery, pin: pin, replay: replay, setup: setupLogs,
+				})
+			}
 			fileRoute := dispatch == "fleet" && strings.HasPrefix(r.URL.Path, "/servers/"+name+"/files/")
 			load := access.ReloadForCaller
 			if caller, sftp := auth.SFTPCallerFromContext(ctx); fileRoute && sftp && caller.SessionID > 0 {
@@ -249,7 +255,7 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				_, ok := reload(check)
 				return ok
 			}}
-			if fileRoute || captureFile || r.Method == http.MethodGet && (r.URL.Path == "/servers/"+name || r.URL.Path == "/servers/"+name+"/access/transfer-options") {
+			if fileRoute || captureFile || dispatch == "owner" || r.URL.Path == "/servers/"+name || r.Method == http.MethodGet && r.URL.Path == "/servers/"+name+"/template" {
 				binding.ReadCurrent = reload
 			}
 			ctx = access.WithBinding(auth.WithStreamPolicy(ctx, ""), binding)
@@ -292,15 +298,41 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 	}
 }
 
-type logReplayKey struct{}
+type logDispatchKey struct{}
+
+type logDispatch struct {
+	path, query   string
+	pin           kube.WorkloadClientPin
+	replay, setup bool
+}
+
+func admittedLog(ctx context.Context) logDispatch {
+	d, ok := ctx.Value(logDispatchKey{}).(logDispatch)
+	b, bound := access.ServerFrom(ctx)
+	u := auth.UserFromContext(ctx)
+	rt := access.RuntimeFrom(ctx)
+	if !ok || !bound || b.Revalidate == nil || u == nil || u.ID != b.Snapshot.UserID ||
+		rt == nil || !d.pin.Current(rt.Registry, b.Server.Target.Cluster) || ctx.Err() != nil {
+		return logDispatch{}
+	}
+	return d
+}
+
+// LogClient returns the workload client pinned for this exact log or console
+// request. A different operation's binding cannot authorize a stream.
+func LogClient(r *http.Request) *kube.Client {
+	d := admittedLog(r.Context())
+	if r.Method != http.MethodGet || r.URL.Path != d.path || r.URL.RawQuery != d.query {
+		return nil
+	}
+	return d.pin.Client()
+}
 
 // LogReplayAllowed reports whether a live stream also admitted log history.
-// Unbound legacy mounts retain their existing server-wide read behavior.
-func LogReplayAllowed(ctx context.Context) bool {
-	_, bound := access.ServerFrom(ctx)
-	replay, _ := ctx.Value(logReplayKey{}).(bool)
-	return replay || !bound && access.RuntimeFrom(ctx) == nil
-}
+func LogReplayAllowed(ctx context.Context) bool { return admittedLog(ctx).replay }
+
+// SetupLogsAllowed requires a baseline read grant bound to the same rechecks.
+func SetupLogsAllowed(ctx context.Context) bool { return admittedLog(ctx).setup }
 
 // Body-dependent child mutations are checked after decoding. Limit this
 // path to the exact resource handlers that perform UID authorization.

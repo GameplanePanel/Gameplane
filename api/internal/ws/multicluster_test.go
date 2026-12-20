@@ -16,9 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
 // mockStreamCluster speaks the Kubernetes API on a distinct HTTP endpoint.
@@ -26,11 +24,17 @@ import (
 // differ, proving transport dispatch rather than merely selector parsing.
 func mockStreamCluster(t *testing.T, id string) (*kube.Client, *atomic.Int64, *atomic.Int64) {
 	t.Helper()
+	return mockStreamWorkload(t, id, "pty", false)
+}
+
+func mockStreamWorkload(t *testing.T, id, mode string, replacePod bool) (*kube.Client, *atomic.Int64, *atomic.Int64) {
+	t.Helper()
 	hits, attaches := &atomic.Int64{}, &atomic.Int64{}
+	var podReads atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// RBAC may read a server to check ownership even when access is denied.
-		// Count workload/stream access separately from that authorization lookup.
-		if !strings.Contains(r.URL.Path, "/gameservers/") {
+		// Admission reads cluster and namespace identities plus the GameServer.
+		// Count attempts to reach its workload independently of those lookups.
+		if strings.Contains(r.URL.Path, "/pods/") || strings.Contains(r.URL.Path, "/statefulsets/") {
 			hits.Add(1)
 		}
 		if r.Header.Get("Authorization") != "Bearer "+id {
@@ -39,6 +43,15 @@ func mockStreamCluster(t *testing.T, id string) (*kube.Client, *atomic.Int64, *a
 			return
 		}
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/clusters/remote"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"apiVersion":"gameplane.local/v1alpha1","kind":"Cluster","metadata":{"name":"remote","uid":"remote-registration"}}`))
+		case strings.HasSuffix(r.URL.Path, "/namespaces/gameplane-games"), strings.HasSuffix(r.URL.Path, "/namespaces/kube-system"):
+			w.Header().Set("Content-Type", "application/json")
+			name := strings.TrimPrefix(r.URL.Path, "/api/v1/namespaces/")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": name, "uid": "uid-" + name},
+			})
 		case strings.HasSuffix(r.URL.Path, "/log"):
 			if r.URL.Query().Get("timestamps") == "true" {
 				_, _ = w.Write([]byte("2026-01-01T00:00:00Z " + id + " logs\n"))
@@ -56,10 +69,12 @@ func mockStreamCluster(t *testing.T, id string) (*kube.Client, *atomic.Int64, *a
 			http.Error(w, "private upstream diagnostic", http.StatusForbidden)
 		case strings.Contains(r.URL.Path, "/gameservers/"):
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"apiVersion": "gameplane.local/v1alpha1", "kind": "GameServer",
-				"metadata": map[string]any{"name": "alpha", "namespace": "gameplane-games", "uid": "gs-uid"},
-			})
+			_ = json.NewEncoder(w).Encode(streamTestServer())
+		case strings.HasSuffix(r.URL.Path, "/gametemplates/stream-game"):
+			w.Header().Set("Content-Type", "application/json")
+			tmpl := streamTestTemplate()
+			tmpl.Object["spec"] = map[string]any{"consoleMode": mode}
+			_ = json.NewEncoder(w).Encode(tmpl)
 		case strings.Contains(r.URL.Path, "/statefulsets/"):
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(&appsv1.StatefulSet{
@@ -70,6 +85,9 @@ func mockStreamCluster(t *testing.T, id string) (*kube.Client, *atomic.Int64, *a
 		case strings.HasSuffix(r.URL.Path, "/pods/alpha-0"):
 			w.Header().Set("Content-Type", "application/json")
 			pod := newPod("alpha-0", nil, false)
+			if replacePod && podReads.Add(1) > 1 {
+				pod.UID = "replacement"
+			}
 			pod.TypeMeta = metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"}
 			_ = json.NewEncoder(w).Encode(pod)
 		default:
@@ -77,29 +95,19 @@ func mockStreamCluster(t *testing.T, id string) (*kube.Client, *atomic.Int64, *a
 		}
 	}))
 	t.Cleanup(srv.Close)
-	client, err := kube.New(&rest.Config{Host: srv.URL, BearerToken: id})
+	client, err := kube.New(&rest.Config{Host: srv.URL, BearerToken: id, QPS: -1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return client, hits, attaches
 }
 
-func streamRouter(reg *kube.Registry, user *auth.User) http.Handler {
+func streamRouter(t *testing.T, reg *kube.Registry) http.Handler {
+	t.Helper()
+	_, authorize := logSession(t, reg, "remote", `[{"action":"server.view"},{"action":"logs.live"},{"action":"logs.history"},{"action":"logs.download"},{"action":"console.send"}]`)
 	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), user)))
-		})
-	})
-	r.Use(rbac.Middleware(reg))
 	Mount(r, reg, "", "", "")
-	return r
-}
-
-func remoteStreamUser() *auth.User {
-	return &auth.User{ID: 42, Perms: map[string]map[string]map[string]struct{}{
-		"remote": {"gameplane-games": {"servers:read": {}, "servers:console": {}}},
-	}}
+	return authorize(r)
 }
 
 func TestMultiClusterStreams_SelectRemoteClientAndCredentials(t *testing.T) {
@@ -110,8 +118,8 @@ func TestMultiClusterStreams_SelectRemoteClientAndCredentials(t *testing.T) {
 			remote, _, remoteAttaches := mockStreamCluster(t, "remote")
 			reg := kube.NewRegistry("local")
 			reg.Set("local", local)
-			reg.Set("remote", remote)
-			srv := httptest.NewServer(streamRouter(reg, remoteStreamUser()))
+			reg.SetWithUID("remote", "remote-registration", remote)
+			srv := httptest.NewServer(streamRouter(t, reg))
 			defer srv.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -152,21 +160,53 @@ func TestMultiClusterStreams_SelectRemoteClientAndCredentials(t *testing.T) {
 	}
 }
 
+func TestRemoteAgentRoutesRequireConfiguredGateway(t *testing.T) {
+	local, localHits, _ := mockStreamCluster(t, "local")
+	remote, remoteHits, _ := mockStreamWorkload(t, "remote", "rcon", false)
+	reg := kube.NewRegistry("local")
+	reg.Set("local", local)
+	reg.SetWithUID("remote", "remote-registration", remote)
+	router := streamRouter(t, reg)
+	for _, path := range []string{"/ws/servers/alpha/console", "/ws/servers/alpha/logs", "/servers/alpha/logs/download", "/servers/alpha/logs/history"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path+"?cluster=remote", nil))
+		if rec.Code != http.StatusNotImplemented || localHits.Load() != 0 || remoteHits.Load() != 0 {
+			t.Errorf("%s returned %d, local workload reads=%d remote workload reads=%d", path, rec.Code, localHits.Load(), remoteHits.Load())
+		}
+	}
+}
+
+func TestAttachDoesNotFollowReplacementAfterBrowserUpgrade(t *testing.T) {
+	k, _, attaches := mockStreamWorkload(t, "local", "pty", true)
+	reg := kube.NewRegistry("local")
+	reg.Set("local", k)
+	_, authorize := logSession(t, reg, "local", `[{"action":"server.view"},{"action":"logs.live"},{"action":"console.send"}]`)
+	r := chi.NewRouter()
+	mountAttach(r, reg)
+	panel := httptest.NewServer(authorize(r))
+	defer panel.Close()
+	ctx, conn := openPanelSocket(t, panel.URL, "/ws/servers/alpha/console-pty")
+	_, data, err := conn.Read(ctx)
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation || len(data) != 0 || attaches.Load() != 0 {
+		t.Fatalf("attached to replacement %d times, frame %q, error %v", attaches.Load(), data, err)
+	}
+}
+
 func TestMultiClusterStreams_FailClosed(t *testing.T) {
 	t.Parallel()
 	local, localHits, _ := mockStreamCluster(t, "local")
 	remote, _, _ := mockStreamCluster(t, "remote")
 	reg := kube.NewRegistry("local")
 	reg.Set("local", local)
-	reg.Set("remote", remote)
-	router := streamRouter(reg, remoteStreamUser())
+	reg.SetWithUID("remote", "remote-registration", remote)
+	router := streamRouter(t, reg)
 	for _, route := range []string{"logs/pod", "console-pty"} {
 		for _, tc := range []struct {
 			query  string
 			status int
 		}{
-			{"", http.StatusForbidden}, {"?cluster=local", http.StatusForbidden},
-			{"?cluster=unknown", http.StatusBadRequest}, {"?cluster=remote&namespace=not-allowed", http.StatusBadRequest},
+			{"", http.StatusNotFound}, {"?cluster=local", http.StatusNotFound},
+			{"?cluster=unknown", http.StatusNotFound}, {"?cluster=remote&namespace=not-allowed", http.StatusBadRequest},
 		} {
 			rr := httptest.NewRecorder()
 			router.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/"+route+tc.query, nil))
@@ -182,7 +222,7 @@ func TestMultiClusterStreams_FailClosed(t *testing.T) {
 	for _, route := range []string{"logs/pod", "console-pty"} {
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/"+route+"?cluster=remote", nil))
-		if rr.Code != http.StatusServiceUnavailable {
+		if rr.Code != http.StatusNotFound {
 			t.Errorf("unavailable remote: got %d", rr.Code)
 		}
 	}
@@ -190,7 +230,7 @@ func TestMultiClusterStreams_FailClosed(t *testing.T) {
 	reg.Remove("remote")
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/console-pty?cluster=remote", nil))
-	if rr.Code != http.StatusBadRequest {
+	if rr.Code != http.StatusNotFound {
 		t.Errorf("removed cluster: got %d", rr.Code)
 	}
 	if localHits.Load() != 0 {
@@ -205,7 +245,7 @@ func TestServerPod_RejectsStaleOrUnrelatedWorkloads(t *testing.T) {
 			k := &kube.Client{}
 			_ = streamTestRegistry(k)
 			ctx := t.Context()
-			if _, err := serverPod(ctx, k, "gameplane-games", "alpha"); err != nil {
+			if _, err := serverPodForUID(ctx, k, "gameplane-games", "alpha", "gs-uid"); err != nil {
 				t.Fatal(err)
 			}
 			switch change {
@@ -226,7 +266,7 @@ func TestServerPod_RejectsStaleOrUnrelatedWorkloads(t *testing.T) {
 				}
 				_, _ = k.Typed.CoreV1().Pods("gameplane-games").Update(ctx, pod, metav1.UpdateOptions{})
 			}
-			if _, err := serverPod(ctx, k, "gameplane-games", "alpha"); err == nil {
+			if _, err := serverPodForUID(ctx, k, "gameplane-games", "alpha", "gs-uid"); err == nil {
 				t.Fatal("unrelated/stale workload accepted")
 			}
 		})
@@ -235,10 +275,22 @@ func TestServerPod_RejectsStaleOrUnrelatedWorkloads(t *testing.T) {
 
 func TestPodLogs_StopsWhenPodIsReplaced(t *testing.T) {
 	k := &kube.Client{}
-	_ = streamTestRegistry(k)
-	proxy := &podLogProxy{k: k, podUID: "old-pod-uid"}
-	if _, err := proxy.readPod(t.Context(), "gameplane-games", "alpha-0"); err == nil {
-		t.Fatal("replacement pod accepted by old stream")
+	reg := streamTestRegistry(k)
+	_, authorize := logSession(t, reg, "local", liveLogGrants)
+	proxy := &podLogProxy{k: k, podUID: "pod-uid"}
+	rec := httptest.NewRecorder()
+	authorize(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if _, err := proxy.readPod(req.Context(), "gameplane-games", "alpha-0"); err != nil {
+			t.Fatal(err)
+		}
+		proxy.podUID = "old-pod-uid"
+		if _, err := proxy.readPod(req.Context(), "gameplane-games", "alpha-0"); err == nil {
+			t.Fatal("replacement pod accepted by old stream")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/logs/pod", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("stream admission failed: %d", rec.Code)
 	}
 }
 
@@ -247,15 +299,15 @@ func TestPodHistoryRemoteScope(t *testing.T) {
 	remote, _, _ := mockStreamCluster(t, "remote")
 	reg := kube.NewRegistry("local")
 	reg.Set("local", local)
-	reg.Set("remote", remote)
-	router := streamRouter(reg, remoteStreamUser())
+	reg.SetWithUID("remote", "remote-registration", remote)
+	router := streamRouter(t, reg)
 	for _, tc := range []struct {
 		selector string
 		status   int
 	}{
 		{"cluster=remote", http.StatusOK},
-		{"cluster=local", http.StatusForbidden},
-		{"cluster=unknown", http.StatusBadRequest},
+		{"cluster=local", http.StatusNotFound},
+		{"cluster=unknown", http.StatusNotFound},
 		{"cluster=remote&namespace=not-allowed", http.StatusBadRequest},
 	} {
 		rr := httptest.NewRecorder()

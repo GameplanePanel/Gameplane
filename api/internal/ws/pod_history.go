@@ -128,7 +128,7 @@ func historyContainers(ctx context.Context, pod *corev1.Pod) []corev1.ContainerS
 			ordered = append(ordered, s)
 		}
 	}
-	if canReadSetupLogs(ctx) {
+	if rbac.SetupLogsAllowed(ctx) {
 		for _, c := range pod.Spec.InitContainers {
 			appendStarted(c.Name)
 		}

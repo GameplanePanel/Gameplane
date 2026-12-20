@@ -1,10 +1,10 @@
 package ws
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -42,20 +42,33 @@ func TestFileTransferRequiresScopedPolicy(t *testing.T) {
 }
 
 func TestLogsDownloadRechecksAtOpen(t *testing.T) {
-	p := &proxy{transport: &downloadHeaderTransport{}, remoteUID: filesTestUID}
-	r := chi.NewRouter()
-	r.Get("/servers/{name}/logs/download", p.httpProxy("/logs/download"))
-	checks := 0
-	ctx := auth.WithUser(t.Context(), &auth.User{ID: 42})
-	ctx = access.WithBinding(ctx, access.Binding{Revalidate: func(_ context.Context, id int64) bool {
-		checks++
-		return checks == 1 && id == 42
-	}})
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/servers/alpha/logs/download", nil)
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if checks < 2 || rec.Code != http.StatusForbidden || rec.Body.String() == "archive-bytes" {
-		t.Fatalf("revoked stream, checks %d, status %d, body %q", checks, rec.Code, rec.Body)
+	for _, path := range []string{"/logs/download", "/logs/history"} {
+		t.Run(path, func(t *testing.T) {
+			k := &kube.Client{}
+			reg := streamTestRegistry(k)
+			store, authorize := logSession(t, reg, "local", "")
+			var calls atomic.Int32
+			agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.URL.Path != "/v1/targets/gs-uid"+path {
+					t.Errorf("unexpected log endpoint %s", r.URL)
+				}
+				if err := auth.NewSessionStore(store).DeleteForUser(r.Context(), 42); err != nil {
+					t.Error(err)
+				}
+				_, _ = w.Write([]byte("archive-bytes"))
+			}))
+			defer agent.Close()
+			p := &proxy{k: k, transport: testDirectTransport(agent)}
+			r := chi.NewRouter()
+			r.Get("/servers/{name}"+path, p.agentHTTP(path))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha"+path, nil)
+			rec := httptest.NewRecorder()
+			authorize(r).ServeHTTP(rec, req)
+			if calls.Load() != 1 || rec.Code != http.StatusForbidden || rec.Body.String() == "archive-bytes" {
+				t.Fatalf("revoked stream, calls %d, status %d, body %q", calls.Load(), rec.Code, rec.Body)
+			}
+		})
 	}
 }
 

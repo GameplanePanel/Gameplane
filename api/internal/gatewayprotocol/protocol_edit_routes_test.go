@@ -46,9 +46,11 @@ func TestOperationAllowlistSetattrAndEditSessions(t *testing.T) {
 		{http.MethodPost, "/files/editread", 0, false},
 		{http.MethodPost, "/files/editwrite/../editabort", 0, false},
 	} {
-		limit, ok := Allowed(tc.method, tc.path)
-		if limit != tc.limit || ok != tc.allowed {
-			t.Errorf("%s %s = %d %v, want %d %v", tc.method, tc.path, limit, ok, tc.limit, tc.allowed)
+		for _, path := range []string{tc.path, "/scoped" + tc.path} {
+			limit, ok := Allowed(tc.method, path)
+			if limit != tc.limit || ok != tc.allowed || Streaming(path) {
+				t.Errorf("%s %s = %d %v, want ordinary HTTP %d %v", tc.method, path, limit, ok, tc.limit, tc.allowed)
+			}
 		}
 	}
 }

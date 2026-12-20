@@ -44,7 +44,7 @@ func gatewayFixture(t *testing.T, endpoint string) (*agentGatewayResolver, *kube
 	}
 	registration := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1", "kind": "Cluster",
-		"metadata": map[string]any{"name": "remote"},
+		"metadata": map[string]any{"name": "remote", "uid": "remote-registration"},
 		"spec":     map[string]any{"agentGateway": map[string]any{"url": endpoint, "tlsSecretRef": map[string]any{"name": "gateway-client"}}},
 	}}
 	newDynamic := func(objects ...runtime.Object) *dynamicfake.FakeDynamicClient {
@@ -59,10 +59,12 @@ func gatewayFixture(t *testing.T, endpoint string) (*agentGatewayResolver, *kube
 		}}
 	}
 	home := &kube.Client{Dynamic: newDynamic(registration, gs("local-uid")), Typed: kubefake.NewSimpleClientset(secret)}
-	remote := &kube.Client{Dynamic: newDynamic(gs("remote-uid"))}
+	remote := &kube.Client{Dynamic: newDynamic(gs("remote-uid")), Typed: kubefake.NewSimpleClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: scope.DefaultNamespace, UID: "ns"}},
+	)}
 	registry := kube.NewRegistry(scope.DefaultCluster)
 	registry.Set(scope.DefaultCluster, home)
-	registry.Set("remote", remote)
+	registry.SetWithUID("remote", "remote-registration", remote)
 	return &agentGatewayResolver{registry: registry, namespace: "gameplane-system"}, home, remote
 }
 
@@ -270,7 +272,7 @@ func TestGatewayEndpointCannotChangeClusterWithQuery(t *testing.T) {
 func TestGatewayStdinRejectsRecreatedServerWithValidOwnership(t *testing.T) {
 	k := &kube.Client{}
 	_ = streamTestRegistry(k)
-	if _, err := serverPod(t.Context(), k, "gameplane-games", "alpha"); err != nil {
+	if _, err := serverPodForUID(t.Context(), k, "gameplane-games", "alpha", "gs-uid"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := serverPodForUID(t.Context(), k, "gameplane-games", "alpha", "previous-server-uid"); err == nil {

@@ -12,7 +12,6 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
-	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -36,29 +35,15 @@ func StreamAuthorized(ctx context.Context) bool {
 	return binding.Revalidate(check, user.ID) && auth.RevalidateStreamSession(check) && check.Err() == nil
 }
 
-// streamClient resolves the same selector RBAC authorizes, then pins a client
-// to this connection. Removed, unknown, or unavailable clusters never fall
-// back to the home cluster. No shared handler state changes per request.
+// Use the workload client captured at admission. A removed registration,
+// different registry or replaced client cannot switch an open stream.
 func streamClient(w http.ResponseWriter, req *http.Request, reg *kube.Registry) (*kube.Client, bool) {
-	if reg == nil {
-		http.Error(w, "cluster unavailable", http.StatusServiceUnavailable)
+	k := rbac.LogClient(req)
+	if k == nil || access.RuntimeFrom(req.Context()).Registry != reg || !StreamAuthorized(req.Context()) {
+		http.Error(w, "stream access changed", http.StatusForbidden)
 		return nil, false
 	}
-	id, err := scope.ResolveCluster(req, reg)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return nil, false
-	}
-	if bound, ok := rbac.BoundServerIdentity(req.Context()); ok && bound.Cluster != id {
-		http.NotFound(w, req)
-		return nil, false
-	}
-	k, ok := reg.Get(id)
-	if !ok {
-		httperr.Write(w, req, scope.ErrForbiddenCluster)
-		return nil, false
-	}
-	if k == nil || k.Typed == nil || k.Dynamic == nil {
+	if k.Typed == nil || k.Dynamic == nil {
 		http.Error(w, "cluster unavailable", http.StatusServiceUnavailable)
 		return nil, false
 	}
@@ -69,7 +54,11 @@ func streamClient(w http.ResponseWriter, req *http.Request, reg *kube.Registry) 
 // pod name. A stale StatefulSet or unrelated same-named pod cannot satisfy
 // authorization for a newly created GameServer.
 func serverPod(ctx context.Context, k *kube.Client, ns, name string) (*corev1.Pod, error) {
-	return serverPodForUID(ctx, k, ns, name, "")
+	b, ok := access.ServerFrom(ctx)
+	if !ok || b.Server.Target.UID == "" {
+		return nil, rbac.ErrServerIdentityChanged
+	}
+	return serverPodForUID(ctx, k, ns, name, b.Server.Target.UID)
 }
 
 // localAgentTarget binds a new local operation before opening its transport.

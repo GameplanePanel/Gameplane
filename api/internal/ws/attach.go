@@ -121,7 +121,10 @@ func (a *attachProxy) handle(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if !StreamAuthorized(ctx) {
+	// The browser upgrade and executor setup can outlive this pod.
+	// Kubernetes addresses attach by name, so check its UID again here.
+	live, err := serverPod(ctx, a.k, ns, name)
+	if err != nil || live.UID != pod.UID || !StreamAuthorized(ctx) {
 		_ = wsConn.Close(websocket.StatusPolicyViolation, "stream access changed")
 		return
 	}

@@ -127,6 +127,9 @@ func (t *directAgentTransport) endpoint(target agentTarget, scheme, path, rawQue
 }
 
 func (t *directAgentTransport) Do(ctx context.Context, operation agentRequest) (*http.Response, error) {
+	if gatewayprotocol.Streaming(operation.path) {
+		return nil, errors.New("WebSocket upgrade required")
+	}
 	endpoint, err := t.endpoint(operation.target, "https", operation.path, operation.rawQuery)
 	if err != nil {
 		return nil, err
@@ -142,10 +145,19 @@ func (t *directAgentTransport) Do(ctx context.Context, operation agentRequest) (
 	return t.http.Do(req)
 }
 
+// Replay options only apply to the history-capable log endpoint.
+func streamQuery(path, raw string) string {
+	if path != "/logs/tail" {
+		return ""
+	}
+	return filterAllowedQueryParams(raw, []string{"from", "tail"})
+}
+
 func (t *directAgentTransport) Dial(ctx context.Context, target agentTarget, path string, rawQuery string) (*websocket.Conn, *http.Response, error) {
-	// Filter query parameters: only allow "from" and "tail" keys for agent operations.
-	filteredQuery := filterAllowedQueryParams(rawQuery, []string{"from", "tail"})
-	endpoint, err := t.endpoint(target, "wss", path, filteredQuery)
+	if !gatewayprotocol.Streaming(path) {
+		return nil, nil, errors.New("unsupported agent stream")
+	}
+	endpoint, err := t.endpoint(target, "wss", path, streamQuery(path, rawQuery))
 	if err != nil {
 		return nil, nil, err
 	}

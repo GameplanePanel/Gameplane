@@ -56,6 +56,15 @@ const DefaultStreamBodyLimit int64 = 20 << 30
 // selected data volume and verifies the installed artifact on replacement.
 const ScopedMods = "/scoped/content/v1/mods"
 
+// scopedOperation maps only the aliases that share body and deadline
+// policies with their unscoped operations. The forwarded path stays intact.
+func scopedOperation(path string) string {
+	if strings.HasPrefix(path, "/scoped/files/") || path == "/scoped/mods/upload" || path == "/scoped/mods/install" || path == "/scoped/actions/run" {
+		return strings.TrimPrefix(path, "/scoped")
+	}
+	return path
+}
+
 // Allowed returns the request body cap for the exact supported operation.
 func Allowed(method, path string) (int64, bool) {
 	if path == ScopedMods {
@@ -64,13 +73,14 @@ func Allowed(method, path string) (int64, bool) {
 	if path == "/scoped/files/review" || path == "/scoped/players" {
 		return 0, method == http.MethodGet
 	}
-	if strings.HasPrefix(path, "/scoped/files/") || path == "/scoped/mods/upload" || path == "/scoped/mods/install" || path == "/scoped/actions/run" {
-		path = strings.TrimPrefix(path, "/scoped")
-	}
+	path = scopedOperation(path)
 	switch method {
 	case http.MethodGet:
+		if Streaming(path) {
+			return 0, true
+		}
 		switch path {
-		case "/console", "/logs/tail", "/logs/live", "/logs/download", "/logs/history", "/files/list", "/files/stat", "/files/read", "/files/download", "/files/archive", "/files/statfs", "/files/readlink", "/files/editread", "/files/editstat", "/players", "/players/banned", "/players/whitelist", "/players/operators", "/status", "/mods":
+		case "/logs/download", "/logs/history", "/files/list", "/files/stat", "/files/read", "/files/download", "/files/archive", "/files/statfs", "/files/readlink", "/files/editread", "/files/editstat", "/players", "/players/banned", "/players/whitelist", "/players/operators", "/status", "/mods":
 			return 0, true
 		}
 	case http.MethodPost:

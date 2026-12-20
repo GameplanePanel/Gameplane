@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -14,7 +13,6 @@ import (
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
@@ -22,7 +20,6 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
-	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -54,32 +51,75 @@ func TestPodLogStreamRejectsReplacementDuringOpen(t *testing.T) {
 	}
 }
 
-// Exercise the real UID middleware and both upstreams. Return the exact
-// parameters each upstream receives instead of relying on timing of appends.
-func TestLogReplayRequiresHistory(t *testing.T) {
-	ctx := auth.WithUser(t.Context(), &auth.User{ID: 42})
+// Bind a real browser session to a registered placement. Empty grants
+// select the panel Viewer, whose baseline includes setup containers.
+func logSession(t *testing.T, reg *kube.Registry, cluster, grants string) (*db.Store, func(http.Handler) http.Handler) {
+	t.Helper()
+	ctx := t.Context()
 	store, err := db.Open(ctx, "sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	t.Cleanup(func() { _ = store.Close() })
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
+	rt := &access.Runtime{Registry: reg, Store: store}
+	srv, err := rt.Resolve(ctx, cluster, scope.DefaultNamespace, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := "@assigned-servers-only"
+	if grants == "" {
+		role = "viewer"
+	}
+	if _, err := store.DB.ExecContext(ctx, "INSERT INTO users(id,username,role) VALUES (42,'log-reader',?)", role); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClusterRoleBinding(ctx, nil, 42, scope.DefaultCluster, role); err != nil {
+		t.Fatal(err)
+	}
+	if grants != "" {
+		s := srv.Target
+		if _, err := store.DB.ExecContext(ctx, `INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
+VALUES(42,?,?,?,?,?,?,?)`, s.Cluster, s.Namespace, s.Name, s.RegistrationUID, s.NamespaceUID, s.UID, grants); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+	token, _, err := sessions.Create(ctx, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recheck := sessions.RevalidateStreams(func(*http.Request) bool { return true }, 2500*time.Millisecond, rbac.StreamGrantValidator(reg))
+	authorize := rbac.MiddlewareWithServerAccess(rt, nil)
+	return store, func(next http.Handler) http.Handler {
+		h := sessions.Authenticate(authorize(recheck(next)))
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+			h.ServeHTTP(w, r)
+		})
+	}
+}
+
+const liveLogGrants = `[{"action":"server.view"},{"action":"logs.live"}]`
+
+// Return the exact parameters each upstream receives instead of relying
+// on the timing of new appends.
+func TestLogReplayRequiresHistory(t *testing.T) {
+	ctx := t.Context()
+	pod := newPod("alpha-0", []string{"setup"}, false)
+	client := fake.NewSimpleClientset(pod)
+	k := &kube.Client{Typed: client}
+	reg := streamTestRegistry(k)
+	store, authorize := logSession(t, reg, "local", liveLogGrants)
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := store.DB.ExecContext(ctx, q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	exec("INSERT INTO users(id,username,role) VALUES (42,'log-reader','viewer')")
-	exec(`INSERT INTO server_access_memberships(user_id,cluster,namespace,server_name,registration_uid,namespace_uid,server_uid,grants)
-		VALUES(42,'local',?,'alpha','registration','ns','gs-uid','[{"action":"server.view"},{"action":"logs.live"}]')`, scope.DefaultNamespace)
-
-	pod := newPod("alpha-0", []string{"setup"}, false)
-	client := fake.NewSimpleClientset(pod,
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: metav1.NamespaceSystem, UID: "registration"}},
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: scope.DefaultNamespace, UID: "ns"}})
 	var revokeAtOpen, blockHistory, blockSetup atomic.Bool
 	revoke := func() {
 		if revokeAtOpen.Swap(false) {
@@ -113,8 +153,6 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 		}
 		return true, &runtime.Unknown{Raw: []byte(opts.Container + ":" + tail + "\n")}, nil
 	})
-	k := &kube.Client{Typed: client}
-	reg := streamTestRegistry(k)
 	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		revoke()
 		conn, err := websocket.Accept(w, r, nil)
@@ -132,11 +170,8 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	r := chi.NewRouter()
 	r.Get("/ws/servers/{name}/logs", p.agentWS("/logs/tail"))
 	mountPodLogs(r, reg)
-	authorize := rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: store}, nil)
 	handler := authorize(r)
-	panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		handler.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), &auth.User{ID: 42})))
-	}))
+	panel := httptest.NewServer(handler)
 	defer panel.Close()
 	get := func(path string, status int) string {
 		t.Helper()
@@ -149,15 +184,7 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	}
 	check := func(path, want string) {
 		t.Helper()
-		dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		conn, resp, err := websocket.Dial(dialCtx, "ws"+strings.TrimPrefix(panel.URL, "http")+"/ws/servers/alpha/logs"+path, nil)
-		if resp != nil && resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		dialCtx, conn := openPanelSocket(t, panel.URL, "/ws/servers/alpha/logs"+path)
 		defer conn.CloseNow()
 		_, frame, err := conn.Read(dialCtx)
 		if want == "" {
@@ -195,6 +222,7 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 	check("?from=start&tail=12", "/v1/targets/gs-uid/logs/tail?from=start&tail=12")
 	check("/pod", "game:all\n")
 	check("/pod?from=end", "game:200\n")
+	exec("UPDATE users SET role='viewer' WHERE id=42")
 	if err := store.SetClusterRoleBinding(ctx, nil, 42, "local", "viewer"); err != nil {
 		t.Fatal(err)
 	}
@@ -211,21 +239,30 @@ func TestLogReplayRequiresHistory(t *testing.T) {
 		t.Fatalf("scoped history after losing setup access: %s", page)
 	}
 	exec("DELETE FROM access_blocks WHERE id='page'")
-	var stream context.Context
-	authorize(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
-		stream = req.Context()
-	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/ws/servers/alpha/logs?tail=12", nil))
 	valid := rbac.StreamGrantValidator(reg)
-	if stream == nil || !valid(stream, 42) {
-		t.Fatal("initial replay authorization failed")
+	var streams []context.Context
+	for _, path := range []string{"?tail=12", "?from=end", "/pod?from=end", "/pod?from=start"} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/ws/servers/alpha/logs"+path, nil)
+		var stream context.Context
+		authorize(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			stream = context.WithoutCancel(r.Context())
+		})).ServeHTTP(httptest.NewRecorder(), req)
+		if stream == nil || !rbac.LogReplayAllowed(stream) || !valid(stream, 42) {
+			t.Fatalf("initial replay authorization failed for %s", path)
+		}
+		streams = append(streams, stream)
 	}
 	exec(`INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,action,selectors)
 		VALUES('blocked',42,'local','registration',?,'ns','logs.history','[]')`, scope.DefaultNamespace)
-	if valid(stream, 42) {
-		t.Fatal("replay authorization survived a history Block")
+	for _, stream := range streams {
+		if valid(stream, 42) {
+			t.Fatal("replay authorization survived a history Block")
+		}
 	}
 	check("?from=start&tail=100", "/v1/targets/gs-uid/logs/live")
+	check("?from=end&tail=100", "/v1/targets/gs-uid/logs/live")
 	check("/pod?from=start", "game:0\n")
+	check("/pod?from=end&tail=100", "game:0\n")
 	for _, path := range []string{"?from=start&tail=100", "/pod?from=start&tail=100"} {
 		revokeAtOpen.Store(true)
 		check(path, "")
@@ -237,45 +274,35 @@ func TestLiveOnlyLogsNeverRetryLegacyUpstreams(t *testing.T) {
 	for _, route := range []string{"agent", "gateway"} {
 		t.Run(route, func(t *testing.T) {
 			var calls atomic.Int32
-			want := "/v1/targets/uid/logs/live"
+			cluster, want := "local", "/v1/targets/gs-uid/logs/live"
 			if route == "gateway" {
-				want = "/v1/clusters/remote/namespaces/gameplane-games/servers/alpha/uids/uid/logs/live"
+				cluster = "remote"
+				want = "/v1/clusters/remote/namespaces/gameplane-games/servers/alpha/uids/remote-uid/logs/live"
 			}
-			old := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			old := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				if r.URL.RequestURI() != want {
 					t.Errorf("legacy fallback or replay query: %s", r.URL.RequestURI())
 				}
 				http.NotFound(w, r)
-			}))
-			defer old.Close()
-			p := &proxy{transport: testDirectTransport(old), remoteUID: "uid"}
+			})
+			p := &proxy{k: &kube.Client{}}
+			reg := streamTestRegistry(p.k)
 			if route == "gateway" {
-				base, err := url.Parse(old.URL)
-				if err != nil {
-					t.Fatal(err)
-				}
-				p.transport = &gatewayAgentTransport{base: base, http: old.Client(), target: gatewayprotocol.Target{
-					Cluster: "remote", Namespace: scope.DefaultNamespace, Name: "alpha", UID: "uid",
-				}}
+				p.gateway = durationGatewayResolver(t, old)
+				reg = p.gateway.registry
+				p.k = reg.Default()
+			} else {
+				agent := httptest.NewTLSServer(old)
+				defer agent.Close()
+				p.transport = testDirectTransport(agent)
 			}
+			_, authorize := logSession(t, reg, cluster, liveLogGrants)
 			r := chi.NewRouter()
-			r.Get("/ws/servers/{name}/logs", p.wsProxy("/logs/tail"))
-			panel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				ctx := access.WithBinding(req.Context(), access.Binding{})
-				r.ServeHTTP(w, req.WithContext(ctx))
-			}))
+			r.Get("/ws/servers/{name}/logs", p.agentWS("/logs/tail"))
+			panel := httptest.NewServer(authorize(r))
 			defer panel.Close()
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(panel.URL, "http")+"/ws/servers/alpha/logs?from=start&tail=20", nil)
-			if resp != nil && resp.Body != nil {
-				defer resp.Body.Close()
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conn.CloseNow()
+			ctx, conn := openPanelSocket(t, panel.URL, "/ws/servers/alpha/logs?from=start&tail=20&cluster="+cluster)
 			_, frame, err := conn.Read(ctx)
 			if err != nil || string(frame) != `{"kind":"err","body":"agent unreachable"}` || calls.Load() != 1 {
 				t.Fatalf("frame=%q calls=%d err=%v", frame, calls.Load(), err)

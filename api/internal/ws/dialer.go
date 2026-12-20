@@ -275,6 +275,13 @@ func (p *proxy) filesRename() http.HandlerFunc {
 	})
 }
 
+// A log request must use the same registered workload client and UID as
+// dispatch, even if resolving the gateway or the agent took a long time.
+func (p *proxy) logTarget(req *http.Request, target agentTarget) bool {
+	return p.k != nil && p.k == rbac.LogClient(req) && target.uid != "" && p.matchesSelection(req) &&
+		rbac.ValidateServerIdentity(req.Context(), scope.RequestedCluster(req), target.namespace, target.name, target.uid) == nil
+}
+
 func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if p.transport == nil {
@@ -293,22 +300,33 @@ func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 			httperr.WriteCode(w, req, http.StatusBadRequest, err)
 			return
 		}
+		if !p.logTarget(req, target) || !StreamAuthorized(req.Context()) {
+			http.Error(w, "stream access changed", http.StatusForbidden)
+			return
+		}
 		downConn, err := websocket.Accept(w, req, nil)
 		if err != nil {
 			return
 		}
 		defer func() { _ = downConn.Close(websocket.StatusNormalClosure, "") }()
 
-		// Filter query parameters: only allow "from" and "tail" keys for agent operations.
-		// This prevents callers from injecting unauthorized parameters (e.g., cluster, ns).
-		filteredQuery := filterAllowedQueryParams(req.URL.RawQuery, []string{"from", "tail"})
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
 		upstreamPath := agentPath
-		if agentPath == "/logs/tail" && !rbac.LogReplayAllowed(req.Context()) {
-			// A distinct endpoint fails closed on older agents and
-			// gateways. Their tail route can replay a rotated file.
-			upstreamPath, filteredQuery = "/logs/live", ""
+		logs := agentPath == "/logs/tail"
+		if logs {
+			// Log sockets are output-only. Observe disconnects while the
+			// gateway is still opening the stream and never relay input.
+			ctx = downConn.CloseRead(ctx)
+			go keepWebSocketAlive(ctx, downConn, webSocketPingInterval)
+			if !rbac.LogReplayAllowed(ctx) {
+				// Older agents and gateways must reject the distinct live
+				// endpoint. Their tail route can replay a rotated file.
+				upstreamPath = "/logs/live"
+			}
 		}
-		upConn, upResp, err := p.transport.Dial(req.Context(), target, upstreamPath, filteredQuery)
+		req = req.WithContext(ctx)
+		upConn, upResp, err := p.transport.Dial(ctx, target, upstreamPath, streamQuery(upstreamPath, req.URL.RawQuery))
 		if upResp != nil && upResp.Body != nil {
 			_ = upResp.Body.Close()
 		}
@@ -328,15 +346,13 @@ func (p *proxy) wsProxy(agentPath string) http.HandlerFunc {
 			return
 		}
 
-		ctx, cancel := context.WithCancel(req.Context())
-		defer cancel()
-		req = req.WithContext(ctx)
-		// Control frames are handled by each socket, so each hop needs its
-		// own keepalive even though user messages are forwarded between them.
-		go keepWebSocketAlive(ctx, downConn, webSocketPingInterval)
+		// Each socket handles its own control frames.
 		go keepWebSocketAlive(ctx, upConn, webSocketPingInterval)
-
-		// Bidirectional copy.
+		if logs {
+			_ = copyWS(req, upConn, downConn)
+			return
+		}
+		go keepWebSocketAlive(ctx, downConn, webSocketPingInterval)
 		errCh := make(chan error, 2)
 		go func() { errCh <- copyWS(req, downConn, upConn) }()
 		go func() { errCh <- copyWS(req, upConn, downConn) }()
@@ -444,7 +460,12 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		}
 		// Provisioning the file-only pod can take up to a minute. Recheck
 		// the bound permissions before sending a mutation or opening a read.
-		transfer := files || strings.HasPrefix(agentPath, "/logs/") ||
+		logs := strings.HasPrefix(agentPath, "/logs/")
+		if logs && !p.logTarget(req, target) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		transfer := files || logs ||
 			agentPath == gatewayprotocol.ScopedMods || agentPath == gatewayprotocol.ScopedMods+"/install" ||
 			agentPath == gatewayprotocol.ScopedMods+"/upload"
 		if transfer && !StreamAuthorized(req.Context()) {

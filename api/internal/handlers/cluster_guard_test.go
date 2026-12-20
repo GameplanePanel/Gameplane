@@ -288,10 +288,10 @@ func mountHomeClientRoutes(t *testing.T, r chi.Router, home *kube.Client, reg *k
 // handlers that hold the home-cluster client, through the RBAC middleware,
 // as a user whose only grant is on a registered non-local cluster, with
 // ?cluster= naming that cluster. Server-scoped routes pass the namespaced
-// permission check for that cluster and must answer 501 from the handler;
-// the other routes need a cluster-wide grant and answer 403. Registry-backed
-// Pod streams are mounted alongside them and must query only the remote
-// client. Discovery may list central registration metadata; every other request
+// permission check for that cluster and must answer 501 from the handler.
+// Log and console routes refuse legacy dispatch before contacting any
+// backend. The other routes need a cluster-wide grant and answer 403.
+// Discovery may list central registration metadata. Every other request
 // leaves the home-cluster client untouched.
 func TestHomeClientMounts_ServeHomeClusterOnly(t *testing.T) {
 	const remote = "remote-1"
@@ -331,19 +331,17 @@ func TestHomeClientMounts_ServeHomeClusterOnly(t *testing.T) {
 		if strings.HasPrefix(path, "/servers/") || strings.HasPrefix(path, "/ws/servers/") {
 			want = http.StatusNotImplemented
 		}
-		selectedPodRoute := path == "/ws/servers/alpha/console-pty" || path == "/servers/alpha/logs/pod/history"
+		streamRoute := strings.HasPrefix(path, "/ws/servers/") || strings.HasPrefix(path, "/servers/alpha/logs/")
 		// Only the registry and ID-list handlers above use the selected client.
 		// ws.Mount has no gateway options here, so install/upload keep their
 		// legacy 501 guard rather than performing a remote target lookup.
 		selectedModRoute := strings.HasPrefix(path, "/servers/alpha/mods/registry/") ||
 			path == "/servers/alpha/mods/ids" || path == "/servers/alpha/modpack"
-		if selectedPodRoute || selectedModRoute {
+		if selectedModRoute {
 			// The registered remote cluster has no alpha GameServer.
 			want = http.StatusNotFound
-		} else if path == "/ws/servers/alpha/logs/pod" {
-			// Pod logs preserve their upgrade-before-lookup retry protocol.
-			// Full remote streaming is covered in ws/multicluster_test.go.
-			want = http.StatusUpgradeRequired
+		} else if streamRoute {
+			want = http.StatusForbidden
 		}
 		before := kubeClientCalls(t, home)
 		remoteBefore := kubeClientCalls(t, remoteClient)
@@ -372,7 +370,10 @@ func TestHomeClientMounts_ServeHomeClusterOnly(t *testing.T) {
 		if n := kubeClientCalls(t, home) - before; n != wantHomeCalls {
 			t.Errorf("%s %s?cluster=%s: home client saw %d API calls, want %d", method, path, remote, n, wantHomeCalls)
 		}
-		if (selectedPodRoute || selectedModRoute) && kubeClientCalls(t, remoteClient) == remoteBefore {
+		if streamRoute && kubeClientCalls(t, remoteClient) != remoteBefore {
+			t.Errorf("%s %s reached a remote workload without server dispatch", method, path)
+		}
+		if selectedModRoute && kubeClientCalls(t, remoteClient) == remoteBefore {
 			t.Errorf("%s %s?cluster=%s: remote client saw no lookup", method, path, remote)
 		}
 		return nil

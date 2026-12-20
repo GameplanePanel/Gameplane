@@ -11,7 +11,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -122,15 +121,6 @@ func (h *podLogProxy) handle(w http.ResponseWriter, req *http.Request) {
 	h.streamTimeline(ctx, conn, ns, podName)
 }
 
-// Match the pod tail endpoint's container restriction for both live and paged logs.
-func canReadSetupLogs(ctx context.Context) bool {
-	b, bound := access.ServerFrom(ctx)
-	if !bound {
-		return access.RuntimeFrom(ctx) == nil
-	}
-	return b.Snapshot.FullBaselineRead()
-}
-
 // streamTimeline streams permitted init/setup containers' logs in pod order,
 // then the game container, over the one connection.
 func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, ns, podName string) {
@@ -147,7 +137,7 @@ func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, 
 		isInit bool
 	}
 	steps := make([]step, 0, len(pod.Spec.InitContainers)+1)
-	if canReadSetupLogs(ctx) {
+	if rbac.SetupLogsAllowed(ctx) {
 		for i := range pod.Spec.InitContainers {
 			steps = append(steps, step{name: pod.Spec.InitContainers[i].Name, isInit: true})
 		}
@@ -179,6 +169,12 @@ func (h *podLogProxy) streamTimeline(ctx context.Context, conn *websocket.Conn, 
 func (h *podLogProxy) streamContainer(ctx context.Context, conn *websocket.Conn, ns, podName, container string, tail *int64, marker bool) error {
 	if _, err := h.readPod(ctx, ns, podName); err != nil {
 		return err
+	}
+	// An init container may have taken minutes to start. Recheck before
+	// opening its logs and again after the Kubernetes handoff.
+	if !StreamAuthorized(ctx) {
+		_ = conn.Close(websocket.StatusPolicyViolation, "stream access changed")
+		return rbac.ErrServerIdentityChanged
 	}
 	opts := &corev1.PodLogOptions{Container: container, Follow: true, TailLines: tail}
 	stream, err := h.k.Typed.CoreV1().Pods(ns).GetLogs(podName, opts).Stream(ctx)
@@ -255,17 +251,12 @@ func (h *podLogProxy) containerFailed(ctx context.Context, ns, podName, containe
 // readPod stops a timeline when the pod is replaced or no longer belongs
 // to the selected GameServer. Log subrequests are addressed only by name.
 func (h *podLogProxy) readPod(ctx context.Context, ns, name string) (*corev1.Pod, error) {
-	var pod *corev1.Pod
-	var err error
-	if b, bound := access.ServerFrom(ctx); bound {
-		t := b.Server.Target
-		if t.Namespace != ns || t.Name+"-0" != name {
-			return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name)
-		}
-		pod, err = h.k.ServerPod(ctx, ns, t.Name, types.UID(t.UID))
-	} else {
-		pod, err = h.k.Typed.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
+	b, bound := access.ServerFrom(ctx)
+	t := b.Server.Target
+	if !bound || t.UID == "" || t.Namespace != ns || t.Name+"-0" != name {
+		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name)
 	}
+	pod, err := h.k.ServerPod(ctx, ns, t.Name, types.UID(t.UID))
 	if err != nil {
 		return nil, err
 	}

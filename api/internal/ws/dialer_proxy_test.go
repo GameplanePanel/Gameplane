@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
 // TestWSProxy_NoTLSConfigReturns503 covers the early-return when mTLS
@@ -68,8 +70,11 @@ func TestWSProxy_ScopeError(t *testing.T) {
 // proxy route: with no mTLS material the handler answers 503 (the
 // dev-mode fallback), whereas an unregistered path would 404.
 func TestMount_LogsDownloadRouted(t *testing.T) {
+	reg := streamTestRegistry(&kube.Client{})
+	_, authorize := logSession(t, reg, "local", "")
 	r := chi.NewRouter()
-	Mount(r, nil, "", "", "")
+	r.Use(authorize)
+	Mount(r, reg, "", "", "")
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/servers/alpha/logs/download", nil)
 	r.ServeHTTP(rr, req)
