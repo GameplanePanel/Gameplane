@@ -330,7 +330,7 @@ func TestInstallModpack_ServerVersionSwitchChecksTargetImageKey(t *testing.T) {
 	rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 		"provider": "curseforge", "project": "pack", "version": "pack-forge", "serverVersion": "1.12.2-forge",
 	})
-	if rr.Code != http.StatusConflict {
+	if rr.Code != http.StatusConflict || fp.calls != 0 || problemID(t, rr) != "server.modpack.key_required" {
 		t.Fatalf("got %d %s, want 409 key_required from the 1.12.2 image", rr.Code, rr.Body)
 	}
 	if version, hasModpack := serverSpecVersion(t, k); version != "1.21.1-neoforge" || hasModpack {
@@ -361,13 +361,21 @@ func TestInstallModpack_ServerVersionRejectsUnfittingVersion(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			k, fp := installSwitchFixture([]registry.Version{tc.version})
-			mount := mountRegistryRouter(t, k, fakeSet{p: fp})
+			// Admit the target image first so this test reaches the provider's version check.
+			mount, rt := localContentRouter(t, k)
+			key := managedKeySecret()
+			key.UID, key.ResourceVersion = "registry-key", "1"
+			key.Annotations = map[string]string{curseforgeShareAnnotation: "true"}
+			if _, err := k.Typed.CoreV1().Secrets(key.Namespace).Create(t.Context(), key, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			MountRegistryWithOptions(mount, rt.Registry, fakeSet{p: fp}, RegistryOptions{Home: k, ControlNS: key.Namespace})
 			rr := modpackReq(t, mount, http.MethodPost, "/servers/alpha/modpack", map[string]any{
 				"provider": "curseforge", "project": "pack", "version": "pack-forge",
 				"serverVersion": "1.12.2-forge",
 			})
-			if rr.Code != http.StatusBadRequest {
-				t.Fatalf("got %d %s, want 400", rr.Code, rr.Body)
+			if rr.Code != http.StatusBadRequest || fp.calls == 0 {
+				t.Fatalf("got %d %s with %d provider calls, want 400 after version lookup", rr.Code, rr.Body, fp.calls)
 			}
 			if !strings.Contains(rr.Body.String(), "server.modpack.server_version_mismatch") {
 				t.Errorf("body %s does not carry server.modpack.server_version_mismatch", rr.Body)

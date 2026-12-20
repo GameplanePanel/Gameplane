@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -337,7 +338,7 @@ func TestClusterModRoutesNeverFallBackWhenTargetUnavailable(t *testing.T) {
 			outage      bool
 		}{
 			{"unknown cluster", "?cluster=unknown", http.StatusNotFound, false, false},
-			{"disallowed namespace", "?cluster=remote&namespace=forbidden", http.StatusBadRequest, false, false},
+			{"disallowed namespace", "?cluster=remote&namespace=forbidden", http.StatusForbidden, false, false},
 			{"missing remote server", "?cluster=remote", http.StatusNotFound, true, false},
 			{"remote outage", "?cluster=remote", http.StatusNotFound, false, true},
 		} {
@@ -354,6 +355,10 @@ func TestClusterModRoutesNeverFallBackWhenTargetUnavailable(t *testing.T) {
 				set := &recordingRegistrySet{provider: remoteVersionProvider()}
 				router := mountClusterModRouter(t, modClusterClients(home, remote), set, modRouteUser("remote", "servers:read", "servers:write"), nil)
 				response := do(t, router, route.method, route.path+test.query, route.body)
+				if test.want == http.StatusForbidden && (modWorkloadCalls(t, remote) != 0 ||
+					!strings.Contains(response.Body.String(), "namespace not permitted")) {
+					t.Fatalf("disallowed namespace was resolved or not rejected at the scope boundary: %s", response.Body)
+				}
 				if response.Code != test.want || modWorkloadCalls(t, home) != 0 || set.calls != 0 {
 					t.Fatalf("status=%d want=%d home calls=%d provider calls=%d", response.Code, test.want, modWorkloadCalls(t, home), set.calls)
 				}
