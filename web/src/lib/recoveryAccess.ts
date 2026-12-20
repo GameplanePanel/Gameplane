@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createRequestClient } from "./api";
+import { accessReadRetry } from "./useServerActionDecisions";
 import { resourceKey, useResourceAccess, useResourceTarget, type ResourceTarget, type ServerAccessResponse } from "./resourceTarget";
 
 // The Fleet page has no server context. Only fetch detailed authority for a
@@ -14,12 +15,14 @@ export function useRecoveryAccess(target:ResourceTarget, enabled = true) {
     queryFn:({signal}) => createRequestClient(target,signal).api<ServerAccessResponse>(
       "/servers/"+encodeURIComponent(target.name)+"/access"),
     enabled:valid && !local,
-    retry:false,
+    ...accessReadRetry,
+    refetchOnMount:"always",
+    staleTime:0,
     refetchInterval:5000,
   });
   if (!valid) return undefined;
   if (local) return context;
   const resolved = query.data?.target;
-  return query.isSuccess && resolved?.cluster === target.cluster && resolved.namespace === target.namespace &&
+  return query.isSuccess && query.isFetchedAfterMount && resolved?.cluster === target.cluster && resolved.namespace === target.namespace &&
     resolved.name === target.name && resolved.uid === target.uid ? query.data : undefined;
 }

@@ -1008,6 +1008,8 @@ On narrow screens, server actions wrap and the detail tab strip scrolls inside i
 
 `ServerDetail` verifies the selected cluster, namespace, name and UID before passing access to `ResourceTargetProvider`. Use the target’s `availableActions` and, for actions with a concrete value or resource, a matching preview. A missing or denied decision cannot enable a mutation. Ownership, deletion, member visibility and capture can also have independent explicit projections. Withdrawing a view or changing the target hides its protected data and invalidates dependent confirmations.
 
+When opening server details or a standalone schedule editor, wait for fresh access to that server UID before showing controls or loading destinations. Server, access and preview reads retry a network error, HTTP 429, 500, 502, 503 or 504 once. A denial, missing target or UID conflict hides the controls on the first response.
+
 - Console input requires `console.send` and a supported mode. Live logs, history and downloads each have a separate decision. A read-only viewer can follow permitted output.
 - Files requires `files.list` or a permitted direct read. Check paths, operations and both ends of a move. An access refresh must preserve an authorized in-progress file save.
 - Mods and Modpacks distinguish `content.view` from `content.browse`. Check each install, replace, remove, upload and restart effect independently. Compatible loaders and declared providers determine which features can run.

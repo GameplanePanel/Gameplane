@@ -3,10 +3,10 @@ import { http, HttpResponse } from "msw";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
-import { renderWithQuery as renderForm } from "@/test/render";
+import { makeClient, renderWithQuery as renderForm } from "@/test/render";
 import { makeSchedule } from "@/test/factories";
 import { type ReactElement } from "react";
-import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { resourceKey, ResourceTargetProvider } from "@/lib/resourceTarget";
 import type { ActionRequest } from "@/lib/useServerActionDecisions";
 import type { BackupSchedule } from "@/types";
 import { ScheduleForm } from "./ScheduleForm";
@@ -231,6 +231,35 @@ describe("ScheduleForm", () => {
     expect(screen.queryByRole("button",{name:/Create schedule/i})).toBeNull();
     await act(() => client.invalidateQueries());
     expect(requests).toBe(0);
+  });
+
+  it("waits for fresh fleet schedule access before displaying a cached grant or querying destinations", async () => {
+    const client = makeClient();
+    client.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
+    const key = resourceKey(target, "access");
+    client.setQueryData(key, { ...access, target, availableActions: actions });
+    const destinations = vi.fn(() => HttpResponse.json([]));
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const reads: (string | null)[] = [];
+    server.use(
+      http.get("/servers/alpha/access/recovery-options", destinations),
+      http.get("/servers/alpha/access", async ({ request }) => {
+        reads.push(request.headers.get("X-Gameplane-Server-UID"));
+        await pending;
+        return HttpResponse.json({ ...access, target, availableActions: ["server.view"] });
+      }),
+    );
+    renderForm(<ScheduleForm target={target} serverName="alpha" onClose={() => {}} />, { client });
+    try {
+      await waitFor(() => expect(reads).toEqual([target.uid]));
+      expect(screen.queryByRole("button", { name: /Create schedule/i })).toBeNull();
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(client.getQueryData(key)).toMatchObject({ availableActions: ["server.view"] }));
+    expect(screen.queryByRole("button", { name: /Create schedule/i })).toBeNull();
+    expect(destinations).not.toHaveBeenCalled();
   });
 
   it("uses the selected server projection outside a resource provider", async () => {

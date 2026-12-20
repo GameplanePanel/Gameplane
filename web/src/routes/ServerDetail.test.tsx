@@ -1,8 +1,8 @@
-import { resourceKey } from "@/lib/resourceTarget";
+import { resourceKey, type ServerAccessResponse } from "@/lib/resourceTarget";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { makeClient, renderWithQuery } from "@/test/render";
@@ -95,6 +95,45 @@ describe("server-managed schedule links",()=>{
 });
 
 describe("ServerDetailPage lifecycle buttons", () => {
+  it.each([
+    ["access", 401], ["access", 403], ["server", 404], ["server", 409],
+  ] as const)("removes stale controls on the first %s denial (%i)", async (kind, status) => {
+    const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" };
+    searchParams = { ns: target.namespace, uid: target.uid };
+    const client = makeClient();
+    // Preserve the application retry behavior that test clients normally turn off.
+    client.setDefaultOptions({ queries: { retry: 3, retryDelay: 1, staleTime: Infinity } });
+    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer())));
+    renderWithQuery(<ServerDetailPage />, { client });
+    expect(await screen.findByRole("button", { name: /^Stop$/i })).toBeVisible();
+
+    const denied = vi.fn(() => new HttpResponse(null, { status }));
+    server.use(http.get(kind === "server" ? "/servers/alpha" : "/servers/alpha/access", denied));
+    await act(async () => { await client.invalidateQueries({ queryKey: resourceKey(target, kind) }); });
+    expect(await screen.findByText(/This server could not be loaded/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Stop$/i })).toBeNull();
+    expect(denied).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the active settings editor through one transient access failure", async () => {
+    const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" };
+    searchParams = { ns: target.namespace, uid: target.uid };
+    server.use(http.get("/servers/alpha", () => HttpResponse.json(makeServer())));
+    const { client } = renderWithQuery(<ServerDetailPage />);
+    await userEvent.click(await screen.findByRole("tab", { name: "Settings" }));
+    const editor = await screen.findByText("settings-tab");
+    const key = resourceKey(target, "access");
+    const previous = client.getQueryData<ServerAccessResponse>(key);
+    let calls = 0;
+    server.use(http.get("/servers/alpha/access", () => {
+      if (++calls === 1) return new HttpResponse(null, { status: 503 });
+      return HttpResponse.json(previous);
+    }));
+    await act(async () => { await client.invalidateQueries({ queryKey: key }); });
+    expect(calls).toBe(2);
+    expect(screen.getByText("settings-tab")).toBe(editor);
+  });
+
   it("waits for fresh controls on a cached server before rendering the detail page", async () => {
     const target = { name: "alpha", cluster: "local", namespace: "gameplane-games", uid: "alpha-uid" };
     searchParams = { ns: target.namespace, uid: target.uid };

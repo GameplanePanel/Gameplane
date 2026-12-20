@@ -4,6 +4,14 @@ import {api, APIError} from "./api";
 import {resourceKey,useResourceAccess,type ResourceTarget} from "./resourceTarget";
 import type {Selector} from "./serverAccess";
 
+// A rejected identity or grant invalidates the displayed controls immediately.
+// Only a transient failure gets one retry on the same target.
+export const accessReadRetry = {
+  retry: (count: number, error: unknown) => count === 0 && (error instanceof TypeError ||
+    (error instanceof APIError && [429, 500, 502, 503, 504].includes(error.status))),
+  retryDelay: 300,
+};
+
 export interface ActionRequest {
   action:string;
   operation:{transport:"HTTP"|"WebSocket";name:string};
@@ -166,11 +174,7 @@ export function useServerActionDecisions(target: ResourceTarget, requests: Reque
   const queries = useQueries({queries: groups.map(group => ({
     queryKey: [...resourceKey(target, "decisions"), group, navigationActions(group, access?.availableActions)],
     gcTime: 0,
-    // Keep the current result during one bounded retry of the same scoped
-    // request. Denials, identity conflicts, and exhausted retries fail closed.
-    retry: (count: number, error: unknown) => count === 0 && (error instanceof TypeError ||
-      (error instanceof APIError && [429, 500, 502, 503, 504].includes(error.status))),
-    retryDelay: 300,
+    ...accessReadRetry,
     staleTime: 5_000,
     refetchOnWindowFocus: true,
     queryFn: ({ signal }: { signal: AbortSignal }) => enqueue(client, target, group, signal),

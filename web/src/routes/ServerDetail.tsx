@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { createResourceClient, type LifecycleVerb } from "@/lib/endpoints";
 import { useGameCodes } from "@/lib/useGameCodes";
-import { useServerActionDecisions } from "@/lib/useServerActionDecisions";
+import { accessReadRetry, useServerActionDecisions } from "@/lib/useServerActionDecisions";
 import { useServerCapabilities } from "@/lib/useServerCapabilities";
 import { fileRequest } from "./tabs/fileActionPreview";
 import { serverHasMods, serverHasModpacks } from "@/lib/capabilities";
@@ -91,6 +91,7 @@ function ResolveServerDetail({ target, file, openMembers, openEvents, openPolicy
   const navigate = useNavigate();
   const server = useQuery({
     queryKey: resourceKey(target, "server"),
+    ...accessReadRetry,
     queryFn: ({ signal }) => createResourceClient({ ...target, uid: expectedUid }, signal).Servers.get(target.name, target.namespace),
     refetchOnMount: "always",
   });
@@ -104,6 +105,7 @@ function ResolveServerDetail({ target, file, openMembers, openEvents, openPolicy
   const selected = identified && (!expectedUid || expectedUid === meta.uid);
   const access = useQuery({
     queryKey: resourceKey(resolved, "access"),
+    ...accessReadRetry,
     queryFn: ({ signal }) => createRequestClient(resolved, signal).api<ServerAccessResponse>(
       `/servers/${encodeURIComponent(target.name)}/access`,
     ),
@@ -174,6 +176,7 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents, openPol
 
   const { data: gs } = useQuery({
     queryKey: resourceKey(lookupTarget, "server"),
+    ...accessReadRetry,
     queryFn: ({ signal }) => client.withSignal(signal).Servers.get(name, ns),
     refetchInterval: settingsDirty ? false : 5_000,
   });
