@@ -190,6 +190,8 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	upgrade.Env = append(os.Environ(), "KUBECONFIG="+os.Getenv("KUBECONFIG"))
 	if out, err := upgrade.CombinedOutput(); err != nil {
 		t.Fatalf("helm upgrade to the working-tree chart failed: %v\n%s", err, out)
+	} else if bytes.Contains(out, []byte("require a fenced upgrade")) || bytes.Contains(out, []byte("The API is held at zero replicas")) {
+		t.Fatal("activated release still warns that the API needs a fenced upgrade")
 	}
 	operator, err := envInstance.K8s.AppsV1().Deployments("gameplane-system").Get(ctx, "gameplane-operator", metav1.GetOptions{})
 	if err != nil {

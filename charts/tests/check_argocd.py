@@ -12,7 +12,7 @@ POLICY = ADMISSION + "ValidatingAdmissionPolicy"
 BINDING = ADMISSION + "ValidatingAdmissionPolicyBinding"
 
 
-def render(*flags, capabilities=(POLICY, BINDING), failure=None, checkpoint="fresh"):
+def render(*flags, capabilities=(POLICY, BINDING), failure=None, checkpoint=None):
     cmd = ["helm", "template", "gameplane", str(CHART), "--namespace", "gameplane-system",
            "--kube-version", "1.34.0", "--set-string", "image.tag=dev", "--values", str(PROFILE)]
     for capability in capabilities:
@@ -45,14 +45,17 @@ def check_trust(resources, ca, client):
 
 def main():
     for flags in ((), ("--is-upgrade",)):
-        render(*flags, checkpoint=None, failure="api.accessResetCheckpoint")
+        render(*flags, checkpoint="", failure="api.accessResetCheckpoint")
         render(*flags, checkpoint="invalid", failure="api.accessResetCheckpoint")
-    held = objects(render("--set", "api.accessMaintenance=true", checkpoint=None))
+    held = objects(render("--set", "api.accessMaintenance=true", checkpoint=""))
     deployment = one(held, "Deployment", "gameplane-api")
     assert deployment["spec"]["replicas"] == 0
     assert deployment["metadata"]["annotations"]["gameplane.local/access-reset-protocol"] == "pending"
     render("--set", "api.accessMaintenance=true", failure="Clear api.accessResetCheckpoint")
-    render("--set", "api.enabled=false", checkpoint=None)
+    render("--set", "api.enabled=false", checkpoint="")
+    # Render the example as shipped. Injecting a checkpoint here can hide a
+    # broken fresh-install profile.
+    assert yaml.safe_load(PROFILE.read_text(encoding="utf-8"))["api"]["accessResetCheckpoint"] == "fresh"
     output = render()
     assert output == render() == render("--is-upgrade"), "render depends on time, randomness or release state"
     resources = objects(output)

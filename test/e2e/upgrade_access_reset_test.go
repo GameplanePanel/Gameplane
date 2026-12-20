@@ -29,6 +29,8 @@ func rehearseUpgradeAccessReset(t *testing.T, upgradeArgs []string, apiImage, ad
 	args = append(args, "--set", "api.accessMaintenance=true")
 	if out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput(); err != nil {
 		t.Fatalf("fence the API for cutover: %v %s", err, out)
+	} else if !bytes.Contains(out, []byte("The API is held at zero replicas")) {
+		t.Fatal("maintenance release did not print instructions for reopening the API")
 	}
 	dep, err := envInstance.K8s.AppsV1().Deployments(ns).Get(ctx, "gameplane-api", metav1.GetOptions{})
 	if err != nil || dep.Spec.Replicas == nil || *dep.Spec.Replicas != 0 {
