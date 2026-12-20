@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"net/http"
@@ -52,7 +53,7 @@ var clusterFixtureSequence atomic.Int64
 // Each request describes a distinct test principal. Translate old synthetic
 // wildcard fixtures into explicit grants on the registered workloads. Keep
 // panel duties in the primary binding and authenticate the resulting cookie.
-func fixturePrincipal(t *testing.T, rt *access.Runtime, source *auth.User) (*auth.User, func(http.Handler) http.Handler) {
+func fixturePrincipal(ctx context.Context, t *testing.T, rt *access.Runtime, source *auth.User) (*auth.User, func(http.Handler) http.Handler) {
 	t.Helper()
 	actor := &auth.User{ID: 10000 + clusterFixtureSequence.Add(1), Role: source.Role, Perms: map[string]map[string]map[string]struct{}{}}
 	var primary []string
@@ -75,11 +76,11 @@ func fixturePrincipal(t *testing.T, rt *access.Runtime, source *auth.User) (*aut
 			}
 		}
 	}
-	session := fleetSession(t, rt, actor)
+	session := fleetSessionContext(ctx, t, rt, actor)
 	if len(primary) > 0 && actor.Role != "admin" {
 		role := fmt.Sprintf("panel-%d", actor.ID)
-		seedRole(t, rt.Store, role, primary...)
-		pgBind(t, rt.Store, actor.ID, role)
+		seedRoleContext(ctx, t, rt.Store, role, primary...)
+		pgBindContext(ctx, t, rt.Store, actor.ID, role)
 	}
 	return actor, session
 }
@@ -100,7 +101,7 @@ func liveClusterTestRouter(t *testing.T, reg *kube.Registry, store *db.Store) *c
 				anonymous.ServeHTTP(w, req)
 				return
 			}
-			actor, session := fixturePrincipal(t, rt, source)
+			actor, session := fixturePrincipal(req.Context(), t, rt, source)
 			session(next).ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), actor)))
 		})
 	}, rbac.MiddlewareWithServerAccess(rt, nil))

@@ -219,7 +219,7 @@ func admittedCaptureRequest(t *testing.T, path string) (*http.Request, gatewaypr
 	r := chi.NewRouter()
 	r.Use(rbac.MiddlewareWithServerAccess(rt, nil, audit.New(rt.Store)))
 	var admitted *http.Request
-	r.Get("/servers/{name}"+path, func(w http.ResponseWriter, req *http.Request) {
+	r.Get("/servers/{name}"+path, func(_ http.ResponseWriter, req *http.Request) {
 		admitted = req.Clone(context.WithoutCancel(req.Context()))
 	})
 	rr := doWithUser(t, r, http.MethodGet, "/servers/arena"+path+"?id=cap-visible", nil, actor)

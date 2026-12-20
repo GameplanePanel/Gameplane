@@ -98,7 +98,7 @@ func TestLegacyModpackAdoptionBindsExactSourceAndTemplate(t *testing.T) {
 				}
 				return []byte(`{"versionId":"v1"}`), nil
 			})
-			_, changed, err := adoptLegacyModpack(t.Context(), source, files, gs, tmpl)
+			changed, err := adoptLegacyModpack(t.Context(), source, files, gs, tmpl)
 			if reads != 1 || changed != (change == "current") || changed && err != nil {
 				t.Fatalf("reads %d changed %v err %v", reads, changed, err)
 			}

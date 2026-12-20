@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -53,12 +54,17 @@ func testRoleAuthor(t *testing.T, keys ...string) (*httptest.Server, *db.Store, 
 // seedRole inserts a custom role holding perms.
 func seedRole(t *testing.T, store *db.Store, name string, perms ...string) {
 	t.Helper()
-	if _, err := store.DB.ExecContext(t.Context(),
+	seedRoleContext(t.Context(), t, store, name, perms...)
+}
+
+func seedRoleContext(ctx context.Context, t *testing.T, store *db.Store, name string, perms ...string) {
+	t.Helper()
+	if _, err := store.DB.ExecContext(ctx,
 		`INSERT INTO roles(name, builtin, description) VALUES (?, 0, '')`, name); err != nil {
 		t.Fatalf("seed role %s: %v", name, err)
 	}
 	for _, p := range perms {
-		if _, err := store.DB.ExecContext(t.Context(),
+		if _, err := store.DB.ExecContext(ctx,
 			`INSERT INTO role_permissions(role_name, permission) VALUES (?, ?)`, name, p); err != nil {
 			t.Fatalf("seed permission %s on %s: %v", p, name, err)
 		}

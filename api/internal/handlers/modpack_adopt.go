@@ -96,23 +96,21 @@ func readAdoptedVersion(ctx context.Context, files AdoptionManifestReader, sourc
 	return v
 }
 
-// adoptLegacyModpack adopts gs when it is a legacy candidate and returns the
-// server as stored afterwards (the input unchanged and adopted=false when it
-// is not a candidate or someone else adopted it first). The write re-reads the
-// server and retries on conflict, so concurrent API replicas are safe.
+// adoptLegacyModpack reports whether this sweep adopted the legacy pack.
+// A concurrent write must preserve the reviewed server and template.
 func adoptLegacyModpack(ctx context.Context, source ws.AdoptionSource, files AdoptionManifestReader,
-	gs, tmpl *unstructured.Unstructured) (*unstructured.Unstructured, bool, error) {
+	gs, tmpl *unstructured.Unstructured) (bool, error) {
 	plan, ok := legacyModpackPlan(gs, tmpl)
 	if !ok {
-		return gs, false, nil
+		return false, nil
 	}
 	if gs.GetNamespace() != source.Workload.Namespace || !source.Current(ctx) {
-		return gs, false, scope.ErrForbiddenCluster
+		return false, scope.ErrForbiddenCluster
 	}
 	k := source.Pin.Client()
 	version := readAdoptedVersion(ctx, files, source, gs, plan.versionFile)
 	res := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace())
-	out, adopted := gs, false
+	adopted := false
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		cur, err := res.Get(ctx, gs.GetName(), metav1.GetOptions{})
 		if err != nil {
@@ -121,7 +119,6 @@ func adoptLegacyModpack(ctx context.Context, source ws.AdoptionSource, files Ado
 		if cur.GetUID() != gs.GetUID() || cur.GetDeletionTimestamp() != nil {
 			return apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), gs.GetName())
 		}
-		out = cur
 		if !sameModState(gs, cur) || gs.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation] != cur.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation] {
 			return nil
 		}
@@ -149,17 +146,16 @@ func adoptLegacyModpack(ctx context.Context, source ws.AdoptionSource, files Ado
 		if !source.Current(ctx) {
 			return scope.ErrForbiddenCluster
 		}
-		updated, err := res.Update(ctx, cur, metav1.UpdateOptions{})
-		if err != nil {
+		if _, err := res.Update(ctx, cur, metav1.UpdateOptions{}); err != nil {
 			return err
 		}
-		out, adopted = updated, true
+		adopted = true
 		return nil
 	})
 	if err != nil {
-		return gs, false, fmt.Errorf("adopt modpack of %s/%s: %w", gs.GetNamespace(), gs.GetName(), err)
+		return false, fmt.Errorf("adopt modpack of %s/%s: %w", gs.GetNamespace(), gs.GetName(), err)
 	}
-	return out, adopted, nil
+	return adopted, nil
 }
 
 // RunModpackAdoptSweep migrates legacy servers once at startup on the leader.
@@ -215,7 +211,7 @@ func sweepModpackAdoption(ctx context.Context, source ws.AdoptionSource, files A
 			}
 			continue
 		}
-		_, did, err := adoptLegacyModpack(ctx, source, files, gs, tmpl)
+		did, err := adoptLegacyModpack(ctx, source, files, gs, tmpl)
 		switch {
 		case err != nil:
 			failed++

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
@@ -80,15 +81,20 @@ func fleetTestRuntime(t *testing.T, reg *kube.Registry) *access.Runtime {
 // loaded from its session and the current database and workload identities.
 func seedFleetActor(t *testing.T, rt *access.Runtime, user *auth.User) {
 	t.Helper()
+	seedFleetActorContext(t.Context(), t, rt, user)
+}
+
+func seedFleetActorContext(ctx context.Context, t *testing.T, rt *access.Runtime, user *auth.User) {
+	t.Helper()
 	name := fmt.Sprintf("reader-%d", user.ID)
 	role := assignedServersOnly
 	if user.Role == "admin" {
 		role = "admin"
 	}
-	if _, err := rt.Store.DB.ExecContext(t.Context(), "INSERT INTO users (id,username,role) VALUES(?,?,?)", user.ID, name, role); err != nil {
+	if _, err := rt.Store.DB.ExecContext(ctx, "INSERT INTO users (id,username,role) VALUES(?,?,?)", user.ID, name, role); err != nil {
 		t.Fatal(err)
 	}
-	pgBind(t, rt.Store, user.ID, role)
+	pgBindContext(ctx, t, rt.Store, user.ID, role)
 	if role == "admin" {
 		return
 	}
@@ -101,12 +107,12 @@ func seedFleetActor(t *testing.T, rt *access.Runtime, user *auth.User) {
 			for key := range perms {
 				keys = append(keys, key)
 			}
-			seedRole(t, rt.Store, role, keys...)
+			seedRoleContext(ctx, t, rt.Store, role, keys...)
 			nsUID := ""
 			if ns != "*" {
 				nsUID = "uid-" + ns
 			}
-			if _, err := rt.Store.DB.ExecContext(t.Context(), `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid)
+			if _, err := rt.Store.DB.ExecContext(ctx, `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid)
 				VALUES(?,?,?,?,'workload',?,?)`, user.ID, role, cl, ns, cl+"-generation", nsUID); err != nil {
 				t.Fatal(err)
 			}
@@ -135,13 +141,18 @@ func fleetTestRoutes(t *testing.T, rt *access.Runtime, actors ...*auth.User) htt
 // session, including current bindings and workload permission restrictions.
 func fleetSession(t *testing.T, rt *access.Runtime, actors ...*auth.User) func(http.Handler) http.Handler {
 	t.Helper()
+	return fleetSessionContext(t.Context(), t, rt, actors...)
+}
+
+func fleetSessionContext(ctx context.Context, t *testing.T, rt *access.Runtime, actors ...*auth.User) func(http.Handler) http.Handler {
+	t.Helper()
 	sessions := auth.NewSessionStore(rt.Store)
 	sessions.SetWorkloadPolicy(rt.Registry, rbac.WorkloadPermissionAllowed)
 	type credential struct{ token, csrf string }
 	cookies := map[int64]credential{}
 	for _, actor := range actors {
-		seedFleetActor(t, rt, actor)
-		token, csrf, err := sessions.Create(t.Context(), actor.ID)
+		seedFleetActorContext(ctx, t, rt, actor)
+		token, csrf, err := sessions.Create(ctx, actor.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

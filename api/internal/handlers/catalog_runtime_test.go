@@ -131,9 +131,10 @@ func TestModuleUpgradePinsTheStoredInstallation(t *testing.T) {
 	for _, scenario := range []string{"missing-uid", "missing-version", "live"} {
 		t.Run(scenario, func(t *testing.T) {
 			mod := newModule("game", map[string]any{"name": "game", "version": "1"})
-			if scenario == "missing-uid" {
+			switch scenario {
+			case "missing-uid":
 				mod.SetUID("")
-			} else if scenario == "missing-version" {
+			case "missing-version":
 				mod.SetResourceVersion("")
 			}
 			k := fakeKubeClient(mod)
