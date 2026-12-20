@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"math"
 	"time"
-
-	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
 type retentionPrefix struct {
@@ -22,20 +20,11 @@ type retentionPrefix struct {
 // retained row. Verify each expiring hash before allowing it to be forgotten.
 func expiredPrefix(ctx context.Context, tx *sql.Tx, cutoff time.Time, delivered int64, keep bool) (retentionPrefix, error) {
 	var prefix retentionPrefix
-	var prior chainCheckpoint
-	raw, ok, err := db.ConfigValueTx(ctx, tx, chainConfigKey)
+	prior, err := loadChainCheckpoint(ctx, tx)
 	if err != nil {
 		return prefix, fmt.Errorf("read retention checkpoint: %w", err)
 	}
-	if ok {
-		if err := json.Unmarshal([]byte(raw), &prior); err != nil {
-			return prefix, fmt.Errorf("decode retention checkpoint: %w", err)
-		}
-		if prior.ID <= 0 || prior.Hash == "" {
-			return prefix, errors.New("invalid audit retention checkpoint")
-		}
-	}
-	checkpoint := prior.ID
+	checkpoint := prior
 	for {
 		more, err := prefix.scanBatch(ctx, tx, cutoff, delivered, keep, &prior)
 		if err != nil {

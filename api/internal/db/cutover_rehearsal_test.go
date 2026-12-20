@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/reset"
@@ -93,6 +94,9 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	}
 	exec("UPDATE users SET pw_hash=? WHERE id=1", password)
 	exec("INSERT INTO sessions(token,user_id,csrf_token,expires_at) VALUES (?,1,'csrf',?)", hex.EncodeToString(sum[:]), time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	if err := audit.New(s).WriteSyncAs(ctx, "root", "POST", "/auth/login", "", "", 200); err != nil {
+		t.Fatal(err)
+	}
 	input := []reset.Scope{{Cluster: "local", Registration: "cluster1", Namespace: "games", NamespaceUID: "ns1", Servers: []reset.Server{{Name: "survival", UID: "server1", Owner: "4", Collaborators: []string{"2", "4", "missing"}}}}, {Cluster: "remote", Registration: "reg2", Namespace: "*", Unknown: true}}
 	input[0].Unknown = true // the fenced partial list still identified survival by UID
 	report, err := reset.Inspect(ctx, s, cookie, input)
@@ -184,6 +188,13 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 		t.Fatalf("migration changed the reviewed access fence: %v", err)
 	}
 	checkInactiveCutover(t, s, cookie, input, f)
+	// The recorded head and latest hash still match. The event itself must
+	// also be intact before committing any replacement policy.
+	exec("UPDATE audit_events SET actor='changed' WHERE id=?", f.AuditID)
+	if changed, err := reset.Activate(ctx, s, cookie, input, f, f.BackupSHA256); changed || err == nil || !strings.Contains(err.Error(), "audit history") {
+		t.Fatalf("accepted damaged activation history: %v", err)
+	}
+	exec("UPDATE audit_events SET actor='root' WHERE id=?", f.AuditID)
 	apply := func(store *db.Store, want bool) {
 		t.Helper()
 		changed, err := reset.Activate(ctx, store, cookie, input, f, f.BackupSHA256)
@@ -284,6 +295,11 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 		t.Fatal(err)
 	}
 	checkRecoveryCredentials(t, s, cookie, input, stable)
+	exec("UPDATE audit_events SET actor='changed' WHERE id=?", f.AuditID)
+	if _, err := reset.Checkpoint(ctx, s, cookie, input); err == nil || !strings.Contains(err.Error(), "audit history") {
+		t.Fatalf("checkpoint accepted an altered event before the current head: %v", err)
+	}
+	exec("UPDATE audit_events SET actor='root' WHERE id=?", f.AuditID)
 	exec("INSERT INTO member_account_invitations(user_id,issuer_id,registration_uid,namespace_uid,server_uid,email,session_epoch) VALUES (1,2,'r','n','s','',0)")
 	for _, stale := range []reset.Credential{cookie, reset.LocalPassword("root", "rehearsal-existing-admin-password")} {
 		if _, err := reset.Checkpoint(ctx, s, stale, input); err == nil {

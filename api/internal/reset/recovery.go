@@ -104,6 +104,9 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 	if err != nil {
 		return result, fmt.Errorf("read recovery audit position: %w", err)
 	}
+	if err := verifyRetainedAudit(ctx, tx); err != nil {
+		return result, fmt.Errorf("check recovery audit evidence: %w", err)
+	}
 	h := sha256.New()
 	encoder := json.NewEncoder(h)
 	queries, err := legacyCredentialQueries(ctx, tx, false)
@@ -125,6 +128,9 @@ func Checkpoint(ctx context.Context, store *db.Store, credential Credential, sco
 		FROM member_account_invitations i LEFT JOIN users u ON u.id=i.user_id`
 	if err := encodePolicies(ctx, tx, encoder, queries); err != nil {
 		return result, fmt.Errorf("hash recovery policy: %w", err)
+	}
+	if err := encodeAuditScopes(ctx, tx, encoder); err != nil {
+		return result, fmt.Errorf("hash recovery audit scopes: %w", err)
 	}
 	for _, s := range scopes {
 		if err := encoder.Encode([]any{s.Cluster, s.Registration, s.Namespace, s.NamespaceUID, s.Unknown}); err != nil {

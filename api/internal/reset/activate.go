@@ -134,6 +134,9 @@ func Activate(ctx context.Context, store *db.Store, credential Credential, scope
 	if err != nil {
 		return false, fmt.Errorf("check activation fence: %w", err)
 	}
+	if err := verifyRetainedAudit(ctx, tx); err != nil {
+		return false, fmt.Errorf("check activation audit evidence: %w", err)
+	}
 	for _, p := range report.People {
 		if p.Bound {
 			continue

@@ -31,6 +31,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/netguard"
 )
 
@@ -584,18 +585,31 @@ func (a *Auditor) previousHash(ctx context.Context, tx *sql.Tx) (string, error) 
 		return "", nil
 	}
 
-	raw, ok, err := db.ConfigValueTx(ctx, tx, chainConfigKey)
+	cp, err := loadChainCheckpoint(ctx, tx)
 	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", nil
-	}
-	var cp chainCheckpoint
-	if err := json.Unmarshal([]byte(raw), &cp); err != nil {
-		return "", fmt.Errorf("decode audit checkpoint: %w", err)
+		return "", fmt.Errorf("read previous audit position: %w", err)
 	}
 	return cp.Hash, nil
+}
+
+func loadChainCheckpoint(ctx context.Context, tx *sql.Tx) (chainCheckpoint, error) {
+	var cp chainCheckpoint
+	raw, ok, err := db.ConfigValueTx(ctx, tx, chainConfigKey)
+	if err != nil {
+		return cp, fmt.Errorf("load audit checkpoint: %w", err)
+	}
+	if ok && (!strictjson.Decode([]byte(raw), &cp) || cp.ID <= 0 || !validChainHash(cp.Hash)) {
+		return chainCheckpoint{}, errors.New("invalid audit retention checkpoint")
+	}
+	return cp, nil
+}
+
+func validChainHash(hash string) bool {
+	if len(hash) != 2*sha256.Size {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil
 }
 
 // VerifyResult is the outcome of walking the audit_events hash chain.
@@ -630,25 +644,21 @@ func (a *Auditor) Verify(ctx context.Context) (VerifyResult, error) {
 		return VerifyResult{}, fmt.Errorf("begin audit verification: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	expectedPrev := ""
-	var afterID int64
+	return VerifySnapshot(ctx, tx)
+}
 
-	if raw, ok, err := db.ConfigValueTx(ctx, tx, chainConfigKey); err != nil {
-		return VerifyResult{}, fmt.Errorf("load audit checkpoint: %w", err)
-	} else if ok {
-		var cp chainCheckpoint
-		if err := json.Unmarshal([]byte(raw), &cp); err != nil {
-			return VerifyResult{}, fmt.Errorf("decode audit checkpoint: %w", err)
-		}
-		expectedPrev = cp.Hash
-		afterID = cp.ID
+// VerifySnapshot checks the retained audit chain inside the caller's stable
+// transaction so recovery and the policy digest see exactly the same events.
+func VerifySnapshot(ctx context.Context, tx *sql.Tx) (VerifyResult, error) {
+	cp, err := loadChainCheckpoint(ctx, tx)
+	if err != nil {
+		return VerifyResult{}, fmt.Errorf("read verification boundary: %w", err)
 	}
+	expectedPrev := cp.Hash
 
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, ts, actor, method, path, COALESCE(target,''), status, COALESCE(ip,''), COALESCE(reason,''), COALESCE(source,''), COALESCE(prev_hash,''), COALESCE(hash,'')
-		 FROM audit_events
-		 WHERE id > ? AND hash IS NOT NULL AND hash <> ''
-		 ORDER BY id ASC`, afterID,
+		 FROM audit_events ORDER BY id ASC`,
 	)
 	if err != nil {
 		return VerifyResult{}, fmt.Errorf("query audit chain: %w", err)
@@ -661,6 +671,12 @@ func (a *Auditor) Verify(ctx context.Context) (VerifyResult, error) {
 		var prevHash, hash string
 		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Method, &e.Path, &e.Target, &e.Status, &e.IP, &e.Reason, &e.Source, &prevHash, &hash); err != nil {
 			return VerifyResult{}, fmt.Errorf("scan audit row: %w", err)
+		}
+		if e.ID <= cp.ID {
+			return VerifyResult{FirstBadID: e.ID, Checked: checked, Message: "retained event overlaps the audit checkpoint"}, nil
+		}
+		if hash == "" && prevHash == "" && expectedPrev == "" {
+			continue // Only a leading pre-chain prefix may lack hashes.
 		}
 		checked++
 		if prevHash != expectedPrev {
@@ -685,7 +701,7 @@ func (a *Auditor) Verify(ctx context.Context) (VerifyResult, error) {
 		return VerifyResult{}, fmt.Errorf("close audit chain rows: %w", err)
 	}
 
-	if brk, err := verifyHead(ctx, tx, afterID, checked); err != nil {
+	if brk, err := verifyHead(ctx, tx, cp, checked); err != nil {
 		return VerifyResult{}, err
 	} else if brk != nil {
 		return *brk, nil
@@ -702,44 +718,47 @@ func (a *Auditor) Verify(ctx context.Context) (VerifyResult, error) {
 // or its content no longer matches, the tail was truncated (or otherwise
 // altered) after the fact.
 //
-// checkpointID is the current audit.checkpoint boundary (0 if none). A head
-// at or before that boundary refers to a row a legitimate Prune has since
-// checkpointed and removed — the checkpoint itself already vouches for that
-// row, so it is not treated as a break (this is what makes a full-table
-// prune, which deletes even the row the head points at, a non-event rather
-// than a false positive).
-func verifyHead(ctx context.Context, tx *sql.Tx, checkpointID, checked int64) (*VerifyResult, error) {
+// After a full prune the exact checkpoint must agree with the head.
+func verifyHead(ctx context.Context, tx *sql.Tx, cp chainCheckpoint, checked int64) (*VerifyResult, error) {
 	raw, ok, err := db.ConfigValueTx(ctx, tx, headConfigKey)
 	if err != nil {
 		return nil, fmt.Errorf("load audit head: %w", err)
 	}
 	if !ok {
-		// Fresh install, or a legacy DB with no post-migration insert yet:
-		// nothing to anchor against.
-		return nil, nil
+		var hashed bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM audit_events WHERE hash IS NOT NULL AND hash<>'')").Scan(&hashed); err != nil {
+			return nil, fmt.Errorf("inspect unanchored history: %w", err)
+		}
+		if hashed || cp.ID > 0 {
+			return &VerifyResult{Checked: checked, Message: "missing audit head"}, nil
+		}
+		return nil, nil // Fresh or entirely pre-chain.
 	}
 	var head chainHead
-	if err := json.Unmarshal([]byte(raw), &head); err != nil {
-		return nil, fmt.Errorf("decode audit head: %w", err)
-	}
-	if head.LastID <= checkpointID {
-		return nil, nil
+	if !strictjson.Decode([]byte(raw), &head) || head.LastID <= 0 || !validChainHash(head.Hash) {
+		return nil, errors.New("invalid audit head")
 	}
 
+	var id int64
 	var hash string
 	err = tx.QueryRowContext(ctx,
-		`SELECT COALESCE(hash,'') FROM audit_events WHERE id = ?`, head.LastID,
-	).Scan(&hash)
+		"SELECT id,COALESCE(hash,'') FROM audit_events ORDER BY id DESC LIMIT 1",
+	).Scan(&id, &hash)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
+		if cp.ID == head.LastID && cp.Hash == head.Hash {
+			return nil, nil
+		}
+	case err != nil:
+		return nil, fmt.Errorf("read audit head row: %w", err)
+	}
+	if id < head.LastID {
 		return &VerifyResult{
 			OK: false, FirstBadID: head.LastID, Checked: checked,
 			Message: fmt.Sprintf("row %d: recorded as the chain's newest row but is now missing (the tail was truncated)", head.LastID),
 		}, nil
-	case err != nil:
-		return nil, fmt.Errorf("read audit head row: %w", err)
 	}
-	if hash != head.Hash {
+	if id != head.LastID || hash != head.Hash {
 		return &VerifyResult{
 			OK: false, FirstBadID: head.LastID, Checked: checked,
 			Message: fmt.Sprintf("row %d: recorded as the chain's newest row but its hash no longer matches (the row was modified)", head.LastID),

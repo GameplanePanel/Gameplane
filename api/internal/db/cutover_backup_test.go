@@ -183,6 +183,7 @@ func checkRecoveryCredentials(t *testing.T, s *db.Store, cookie reset.Credential
 		{"setup expiry", pending, "UPDATE member_account_invitations SET expires_at=123", "DELETE FROM member_account_invitations"},
 		{"share link", "INSERT INTO share_links(id,namespace,server_name,created_by,token_hash,created_at,server_uid) VALUES ('share','games','survival',2,'private-share','now','server1')", "UPDATE share_links SET revoked_at='now'", "DELETE FROM share_links"},
 		{"legacy link cutoff", "INSERT INTO share_links(id,namespace,server_name,created_by,token_hash,created_at) VALUES ('old','games','survival',1,'private-old','2026-07-01T00:00:00Z')", "UPDATE share_links SET created_at='2026-07-01T00:00:01Z' WHERE id='old'", "DELETE FROM share_links WHERE id='old'"},
+		{"audit visibility", "INSERT INTO audit_scope_targets(event_id,registration_uid,namespace_uid,server_uid,operation,subject) SELECT MIN(id),'reg','ns','uid','private-event','private-target' FROM audit_events", "UPDATE audit_scope_targets SET registration_uid='other' WHERE operation='private-event'", "DELETE FROM audit_scope_targets WHERE operation='private-event'"},
 		{"setup email match", pending, "UPDATE users SET email='' WHERE id=2", "DELETE FROM member_account_invitations WHERE user_id=2"},
 	} {
 		change := func(query string) reset.RecoveryCheckpoint {

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,6 +166,72 @@ func retentionPrefixes(t *testing.T, create func(*testing.T) *db.Store) {
 		assertRows(t, remove, half, old)
 		if got := counterValue(t, "dropped") - dropped; got != 1 {
 			t.Fatalf("dropped %v, want 1", got)
+		}
+	})
+	t.Run("head cannot be missing or stale", func(t *testing.T) {
+		store := create(t)
+		ctx := t.Context()
+		a := New(store)
+		record(t, a, old)
+		saved, ok, err := store.ConfigValue(ctx, headConfigKey)
+		if err != nil || !ok {
+			t.Fatal("first audit head missing", err)
+		}
+		record(t, a, old)
+		for _, raw := range []string{saved, ""} {
+			if raw == "" {
+				_, err = store.DB.ExecContext(ctx, "DELETE FROM config WHERE key=?", headConfigKey)
+			} else {
+				_, err = store.DB.ExecContext(ctx, "UPDATE config SET value=? WHERE key=?", raw, headConfigKey)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := a.Verify(ctx); err != nil || got.OK {
+				t.Fatalf("accepted stale or missing head: %+v %v", got, err)
+			}
+			if n, err := a.Prune(ctx, base); err == nil || n != 0 {
+				t.Fatalf("pruned with unverified head: %d %v", n, err)
+			}
+			var left int
+			if err := store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_events").Scan(&left); err != nil || left != 2 {
+				t.Fatalf("refusal lost history: %d %v", left, err)
+			}
+		}
+	})
+	t.Run("full prune requires exact anchors", func(t *testing.T) {
+		store := create(t)
+		ctx := t.Context()
+		a := New(store)
+		record(t, a, old, old)
+		prune(t, a, base, 2)
+		assertRows(t, a)
+		raw, ok, err := store.ConfigValue(ctx, chainConfigKey)
+		if err != nil || !ok {
+			t.Fatal("retention checkpoint missing", err)
+		}
+		for _, changed := range []string{
+			`{"id":1,"hash":"` + strings.Repeat("0", 64) + `"}`,
+			strings.Replace(raw, `{"id":`, `{"ID":1,"id":`, 1),
+		} {
+			if _, err := store.DB.ExecContext(ctx, "UPDATE config SET value=? WHERE key=?", changed, chainConfigKey); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := a.Verify(ctx); err == nil && got.OK {
+				t.Fatal("accepted a changed or ambiguous retention checkpoint")
+			}
+		}
+	})
+	t.Run("legacy records may only precede the chain", func(t *testing.T) {
+		store := create(t)
+		ctx := t.Context()
+		a := New(store)
+		record(t, a, old)
+		if _, err := store.DB.ExecContext(ctx, "INSERT INTO audit_events(ts,actor,method,path,status) VALUES(?,'legacy','POST','/x',200)", old); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := a.Verify(ctx); err != nil || got.OK || got.Checked != 2 {
+			t.Fatalf("hashless event after a verified row: %+v %v", got, err)
 		}
 	})
 	t.Run("pre-scope database", func(t *testing.T) {

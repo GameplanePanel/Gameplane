@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 )
@@ -95,4 +97,44 @@ func recoveryAuditPosition(ctx context.Context, q db.Reader) (int64, string, err
 		return 0, "", fmt.Errorf("verify recovery audit head: %w", err)
 	}
 	return id, hash, nil
+}
+
+func verifyRetainedAudit(ctx context.Context, tx *sql.Tx) error {
+	result, err := audit.VerifySnapshot(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("verify retained audit history: %w", err)
+	}
+	if !result.OK {
+		return fmt.Errorf("retained audit history failed verification at event %d", result.FirstBadID)
+	}
+	return nil
+}
+
+// The audit chain covers the event fields. A separate index determines
+// which scope can read an event. Stream the index in primary key order,
+// binding each assignment to the verified event without buffering history.
+func encodeAuditScopes(ctx context.Context, tx *sql.Tx, enc *json.Encoder) error {
+	rows, err := tx.QueryContext(ctx, `SELECT s.event_id,e.hash,s.registration_uid,s.namespace_uid,s.server_uid,s.operation,s.subject
+		FROM audit_scope_targets s LEFT JOIN audit_events e ON e.id=s.event_id ORDER BY s.event_id`)
+	if err != nil {
+		return fmt.Errorf("read recovery audit scopes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var eventID int64
+		var hash, registration, namespace, server, operation, subject string
+		if err := rows.Scan(&eventID, &hash, &registration, &namespace, &server, &operation, &subject); err != nil {
+			return fmt.Errorf("read scoped audit event: %w", err)
+		}
+		if !validAuditHash(hash) {
+			return fmt.Errorf("missing verified event for audit scope %d", eventID)
+		}
+		if err := enc.Encode([]any{"audit_scope_targets", eventID, hash, registration, namespace, server, operation, subject}); err != nil {
+			return fmt.Errorf("encode recovery audit scope: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate recovery audit scopes: %w", err)
+	}
+	return nil
 }
