@@ -12,6 +12,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -33,12 +34,49 @@ func TestMiddleware_Unauthenticated(t *testing.T) {
 	}
 }
 
+func TestServerMiddlewareRefusesMissingDependencies(t *testing.T) {
+	reg, store := compatRegistry(t), migratedStore(t)
+	for name, rt := range map[string]*access.Runtime{
+		"absent":            nil,
+		"missing-registry":  {Store: store},
+		"missing-store":     {Registry: reg},
+		"missing-database":  {Registry: reg, Store: &db.Store{}},
+		"replaced-registry": {Registry: reg, Store: store},
+		"replaced-store":    {Registry: reg, Store: store},
+		"missing-id":        {Registry: reg, Store: store},
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("dispatched with incomplete runtime") })
+			handler := MiddlewareWithServerAccess(rt, nil)(next)
+			switch name {
+			case "replaced-registry":
+				rt.Registry = compatRegistry(t)
+			case "replaced-store":
+				rt.Store = migratedStore(t)
+			}
+			actor := clusterWide(RoleAdmin, "*")
+			if name == "missing-id" {
+				actor.ID = 0
+			}
+			ctx := auth.WithUser(t.Context(), actor)
+			for _, path := range []string{"/servers", "/servers/srv", "/admin/config", "/events", "/backups/archive:download"} {
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, req)
+				if w.Code != http.StatusForbidden {
+					t.Fatalf("%s returned %d %s", path, w.Code, w.Body)
+				}
+			}
+		})
+	}
+}
+
 func TestMiddlewareRejectsAmbiguousTargetsBeforeDispatch(t *testing.T) {
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, &kube.Client{})
 	actor := clusterWide("reader", "servers:read", "servers:write", "users:read")
 	for _, mw := range []func(http.Handler) http.Handler{
-		Middleware(reg), MiddlewareWithServerAccess(&access.Runtime{Registry: reg}, nil),
+		Middleware(reg), MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: migratedStore(t)}, nil),
 	} {
 		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNoContent)

@@ -48,12 +48,13 @@ func archiveBinding(r *http.Request, rt *access.Runtime, actor int64) (access.Bi
 			}
 		}
 	}
-	if rt.Registry == nil || rt.Store == nil {
+	if !serverRuntimeReady(rt) {
 		return access.Binding{}, errors.New("unavailable archive policy")
 	}
+	sameCaller := pinServerCaller(r.Context(), rt, actor)
 	k, _ := rt.Registry.Get(cl)
 	load := func(ctx context.Context, id int64) (access.Binding, string, error) {
-		if !currentTransferClient(rt, cl, k) {
+		if !sameCaller(ctx) || !currentTransferClient(rt, cl, k) {
 			return access.Binding{}, "", errors.New("unavailable registration")
 		}
 		if backupName == "" {

@@ -27,23 +27,56 @@ func RetiredCollaborators(w http.ResponseWriter, cluster, namespace, name string
 	http.Error(w, "Collaborator assignments have been retired. Use this server's access members endpoint.", http.StatusGone)
 }
 
+func serverRuntimeReady(rt *access.Runtime) bool {
+	return rt != nil && rt.Registry != nil && rt.Store != nil && rt.Store.DB != nil
+}
+
+// A stream may outlive the initial middleware call. Only the original
+// request's runtime, principal and credential may recheck its decision.
+// Derived timeout and stream contexts keep these values.
+func pinServerCaller(ctx context.Context, rt *access.Runtime, id int64) func(context.Context) bool {
+	store, reg := rt.Store, rt.Registry
+	user := auth.UserFromContext(ctx)
+	mcp, isMCP := auth.MCPTokenFromContext(ctx)
+	sftp, isSFTP := auth.SFTPCallerFromContext(ctx)
+	return func(check context.Context) bool {
+		activeMCP, hasMCP := auth.MCPTokenFromContext(check)
+		activeSFTP, hasSFTP := auth.SFTPCallerFromContext(check)
+		return check.Err() == nil && access.RuntimeFrom(check) == rt && serverRuntimeReady(rt) && rt.Store == store && rt.Registry == reg &&
+			user != nil && user.ID == id && id > 0 && auth.UserFromContext(check) == user &&
+			hasMCP == isMCP && activeMCP == mcp && hasSFTP == isSFTP && activeSFTP == sftp
+	}
+}
+
 // MiddlewareWithServerAccess uses the live UID policy for server dispatch.
 // Handlers for projected collections authorize each returned UID.
 func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors ...*audit.Auditor) func(http.Handler) http.Handler {
+	if !serverRuntimeReady(rt) {
+		return func(http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
+			})
+		}
+	}
+	store, reg := rt.Store, rt.Registry
 	var auditor *audit.Auditor
 	if len(auditors) > 0 {
 		auditor = auditors[0]
-	} else if rt != nil && rt.Store != nil {
-		auditor = audit.New(rt.Store)
+	} else {
+		auditor = audit.New(store)
 	}
 	return func(next http.Handler) http.Handler {
-		fleet := MiddlewareWithFiles(rt.Registry, files)(next)
+		fleet := MiddlewareWithFiles(reg, files)(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := access.WithRuntime(r.Context(), rt)
 			r = r.WithContext(ctx)
 			u := auth.UserFromContext(ctx)
 			if u == nil {
 				httperr.WriteMessage(w, r, messages.New("server.common.unauthenticated", nil))
+				return
+			}
+			if u.ID <= 0 || !serverRuntimeReady(rt) || rt.Store != store || rt.Registry != reg {
+				httperr.WriteMessage(w, r, messages.New("server.forbidden", nil))
 				return
 			}
 			if !scope.ValidTargetQuery(r) {
@@ -222,9 +255,10 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				RetiredCollaborators(w, cl, ns, name)
 				return
 			}
+			sameCaller := pinServerCaller(ctx, rt, snap.UserID)
 			if r.Method == http.MethodGet && len(ops) > 0 && (ops[0].Action == "console.send" || strings.HasPrefix(ops[0].Action, "logs.")) {
 				ctx = context.WithValue(ctx, logDispatchKey{}, logDispatch{
-					path: r.URL.Path, query: r.URL.RawQuery, pin: pin, replay: replay, setup: setupLogs,
+					path: r.URL.Path, query: r.URL.RawQuery, pin: pin, sameCaller: sameCaller, replay: replay, setup: setupLogs,
 				})
 			}
 			fileRoute := dispatch == "fleet" && strings.HasPrefix(r.URL.Path, "/servers/"+name+"/files/")
@@ -235,6 +269,9 @@ func MiddlewareWithServerAccess(rt *access.Runtime, files *FileChecker, auditors
 				load = access.Load
 			}
 			reload := func(check context.Context) (access.Binding, bool) {
+				if !sameCaller(check) || !pin.Current(reg, cl) {
+					return access.Binding{}, false
+				}
 				var live access.Server
 				var err error
 				if auth.StreamTick(check) {
@@ -309,6 +346,7 @@ type logDispatch struct {
 	path, query   string
 	pin           kube.WorkloadClientPin
 	replay, setup bool
+	sameCaller    func(context.Context) bool
 }
 
 func admittedLog(ctx context.Context) logDispatch {
@@ -317,7 +355,7 @@ func admittedLog(ctx context.Context) logDispatch {
 	u := auth.UserFromContext(ctx)
 	rt := access.RuntimeFrom(ctx)
 	if !ok || !bound || b.Revalidate == nil || u == nil || u.ID != b.Snapshot.UserID ||
-		rt == nil || !d.pin.Current(rt.Registry, b.Server.Target.Cluster) || ctx.Err() != nil {
+		rt == nil || d.sameCaller == nil || !d.sameCaller(ctx) || !d.pin.Current(rt.Registry, b.Server.Target.Cluster) {
 		return logDispatch{}
 	}
 	return d
@@ -369,6 +407,9 @@ func writeHidden(w http.ResponseWriter, r *http.Request, name string) {
 // The server and its child must be read through the same live client. A
 // registration refresh must not splice two lookups into a single transfer.
 func currentTransferClient(rt *access.Runtime, cluster string, pinned *kube.Client) bool {
+	if !serverRuntimeReady(rt) {
+		return false
+	}
 	current, ok := rt.Registry.Get(cluster)
 	return ok && current == pinned && pinned != nil && pinned.Dynamic != nil
 }

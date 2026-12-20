@@ -66,7 +66,7 @@ func TestFleetRejectsUnverifiedRuntimeBeforeDiscovery(t *testing.T) {
 func TestFleetAccessRequiresBindingForExactCallerAndTarget(t *testing.T) {
 	rt, user, k, gs := inlineTestPlacement(t, "servers:read", "servers:write")
 	other := workloadTestActor(t, rt.Store, "other-fleet-user", "admin")
-	ctx := auth.WithUser(t.Context(), user)
+	ctx := auth.WithUser(access.WithRuntime(t.Context(), rt), user)
 	var b access.Binding
 	check := rbac.MiddlewareWithServerAccess(rt, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		b, _ = access.ServerFrom(r.Context())

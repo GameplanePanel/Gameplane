@@ -1,6 +1,7 @@
 package rbac
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	corev1 "k8s.io/api/core/v1"
@@ -83,20 +85,64 @@ func compatRegistry(t *testing.T) *kube.Registry {
 	return reg
 }
 
+// Revalidate through a derived request context as the stream/session
+// watchers do. An identical user ID in another installation is unrelated.
+func checkCompatHandoff(t *testing.T, r *http.Request, b access.Binding, other *access.Runtime) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	id := b.Snapshot.UserID
+	if b.Revalidate == nil || !b.Revalidate(ctx, id) {
+		t.Fatalf("live %s handoff rejected", r.URL.Path)
+	}
+	logRoute := strings.HasPrefix(r.URL.Path, "/ws/servers/")
+	if logRoute && LogClient(r) == nil {
+		t.Fatal("live log route lost its workload client")
+	}
+	invalid := []context.Context{
+		access.WithRuntime(ctx, nil),
+		access.WithRuntime(ctx, other),
+		auth.WithUser(ctx, &auth.User{ID: id}),
+	}
+	if caller, ok := auth.SFTPCallerFromContext(ctx); ok {
+		caller.SessionID++
+		invalid = append(invalid, auth.WithSFTPCaller(ctx, caller))
+	}
+	if token, ok := auth.MCPTokenFromContext(ctx); ok {
+		invalid = append(invalid, auth.WithMCPToken(ctx, token+1))
+	}
+	for i, check := range invalid {
+		if logRoute && (LogClient(r.WithContext(check)) != nil || LogReplayAllowed(check) || SetupLogsAllowed(check)) {
+			t.Fatalf("%s retained log permission in substituted context %d", r.URL.Path, i)
+		}
+		if b.Revalidate(check, id) {
+			t.Fatalf("%s accepted substituted context %d", r.URL.Path, i)
+		}
+		if b.ReadCurrent != nil {
+			if _, ok := b.ReadCurrent(check); ok {
+				t.Fatalf("%s refreshed with substituted context %d", r.URL.Path, i)
+			}
+		}
+	}
+}
+
 // Authenticate real SQL-backed credentials and dispatch every named target
 // through the live UID middleware. The sentinel checks what a handler receives.
 // The legacy collaborator annotation remains present throughout the run.
 func TestFleetCompatibilityLiveServers(t *testing.T) {
 	ctx, store, reg := t.Context(), migratedStore(t), compatRegistry(t)
+	other := &access.Runtime{Registry: reg, Store: migratedStore(t)}
 	sessions := auth.NewSessionStore(store)
 	sessions.SetWorkloadPolicy(reg, WorkloadPermissionAllowed)
 	browser := func(id int64, name, role string) compatCredential {
 		t.Helper()
-		if _, err := store.DB.ExecContext(ctx, "INSERT INTO users(id,username,role) VALUES(?,?,?)", id, name, role); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.SetClusterRoleBinding(ctx, nil, id, scope.DefaultCluster, role); err != nil {
-			t.Fatal(err)
+		for _, dbStore := range []*db.Store{store, other.Store} {
+			if _, err := dbStore.DB.ExecContext(ctx, "INSERT INTO users(id,username,role) VALUES(?,?,?)", id, name, role); err != nil {
+				t.Fatal(err)
+			}
+			if err := dbStore.SetClusterRoleBinding(ctx, nil, id, scope.DefaultCluster, role); err != nil {
+				t.Fatal(err)
+			}
 		}
 		cookie, csrf, err := sessions.Create(ctx, id)
 		if err != nil {
@@ -145,6 +191,12 @@ func TestFleetCompatibilityLiveServers(t *testing.T) {
 		if !ok || b.Server.Target.UID != "srv-uid" || b.Server.Target.NamespaceUID != "namespace" ||
 			b.Server.Target.RegistrationUID != "registration" || b.Snapshot.UserID != auth.UserFromContext(r.Context()).ID {
 			t.Errorf("%s dispatched without a matching actor and target", r.URL.Path)
+		}
+		if r.Method == http.MethodGet {
+			switch r.URL.Path {
+			case "/servers/srv", "/ws/servers/srv/logs", "/ws/servers/srv/logs/pod", "/servers/srv/files/list":
+				checkCompatHandoff(t, r, b, other)
+			}
 		}
 		if strings.Contains(r.URL.Path, "/files/") {
 			if policy, bound := BoundFilePolicy(r.Context()); !bound || policy.UID != "srv-uid" {

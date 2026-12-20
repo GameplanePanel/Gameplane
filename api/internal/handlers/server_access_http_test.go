@@ -157,6 +157,10 @@ func TestBoundDownloadRechecksActorAndCaptureIdentity(t *testing.T) {
 		if !auth.RevalidateStreamSession(ctx) || !valid(ctx, user) || valid(ctx, other) {
 			t.Fatal("download was not pinned to the authenticated user")
 		}
+		replaced := access.WithRuntime(ctx, &access.Runtime{Store: store, Registry: reg})
+		if valid(access.WithRuntime(ctx, nil), user) || valid(replaced, user) || valid(auth.WithUser(ctx, &auth.User{ID: user}), user) {
+			t.Fatal("download retained a substituted runtime or principal")
+		}
 		reg.Set(scope.DefaultCluster, replacementClient)
 		if valid(ctx, user) {
 			t.Fatal("transfer retained another client's authorization")
