@@ -362,13 +362,20 @@ export interface AuditExportFilter {
   status?: string;
 }
 
+export type ScopedAuditPage = paths["/scope-audit"]["get"]["responses"][200]["content"]["application/json"];
+
 export const Audit = {
-  page: (limit: number, before: number) => {
+  scoped: (scope: { cluster: string; namespace: string }, limit: number, before: number, signal: AbortSignal) => {
+    const params = new URLSearchParams({ cluster: scope.cluster, namespace: scope.namespace, limit: String(limit) });
+    if (before > 0) params.set("before", String(before));
+    return api<ScopedAuditPage>(`/scope-audit?${params}`, { signal });
+  },
+  page: (limit: number, before: number, signal?: AbortSignal) => {
     const qs = new URLSearchParams({ limit: String(limit) });
     if (before > 0) qs.set("before", String(before));
-    return api<AuditEvent[]>(`/admin/audit?${qs.toString()}`);
+    return api<AuditEvent[]>(`/admin/audit?${qs.toString()}`, { signal });
   },
-  verify: () => api<AuditVerifyResult>("/admin/audit/verify"),
+  verify: (signal?: AbortSignal) => api<AuditVerifyResult>("/admin/audit/verify", { signal }),
   exportCsv: async (filter: AuditExportFilter = {}): Promise<Blob> => {
     const params = new URLSearchParams({ format: "csv" });
     if (filter.actor) params.set("actor", filter.actor);

@@ -36,6 +36,7 @@ import {
   type StorageReading,
 } from "@/lib/utils";
 import { useMe, can, accountAuthority } from "@/lib/auth";
+import { accessReadRetry } from "@/lib/queryClient";
 import { isSnapshotBackup } from "@/lib/backupArchives";
 import { Audit } from "@/lib/endpoints";
 import { useFleetLocation, Fleet, inventoryTotals, playerCoverage, templateKey, useFleetGameCodes, located, resourceTarget, sumNodeUsage, targetKey, targetLabel, targetSearch, useFleetPlacements, useFleetServers } from "@/lib/fleet";
@@ -83,7 +84,8 @@ export function DashboardPage() {
   const clusterView = inventoryTotals((inventory?.items ?? []).filter((item) => !location || item.cluster === location));
   const { data: audit, isLoading: auditLoading, error: auditError } = useQuery({
     queryKey: ["audit", "dashboard", accountAuthority(me)],
-    queryFn: () => Audit.page(8, 0),
+    queryFn: ({ signal }) => Audit.page(8, 0, signal),
+    ...accessReadRetry,
     enabled: canAudit,
     gcTime: 0,
     refetchInterval: 30_000,

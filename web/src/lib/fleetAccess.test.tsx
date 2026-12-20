@@ -1,10 +1,11 @@
 import { expect, it } from "vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { makeServer, makeTemplate, makeUser } from "@/test/factories";
 import { renderWithQuery } from "@/test/render";
 import { server } from "@/test/server";
 import { Fleet, useFleetGameCodes, useFleetPlacements, useFleetServerSelection, useFleetServers } from "./fleet";
+import { createDashboardQueryClient } from "./queryClient";
 
 const selection = new Set(["games","other"]);
 
@@ -85,4 +86,25 @@ it("withdraws denied inventory, placements and per-namespace rows without losing
   expect(await screen.findByText("other")).toBeVisible();
   expect(screen.queryByText("alpha,beta")).toBeNull();
   expect(screen.queryByText("eligible")).toBeNull();
+});
+
+it("withdraws a denied template label immediately while keeping the visible server", async () => {
+  let reads = 0;
+  server.use(
+    http.get("/users/me", () => HttpResponse.json(makeUser({permissionsByCluster:{local:{"*":["templates:read"]}}}))),
+    http.get("/templates", () => ++reads === 1
+      ? HttpResponse.json({items: [makeTemplate()]}) : new HttpResponse(null, {status: 403})),
+  );
+  function Labels() {
+    const resource = makeServer({metadata:{name:"survival"}});
+    const codes = useFleetGameCodes([{
+      target:{cluster:"local", namespace:"games", name:"survival", uid:"selected"}, resource, permissions:[],
+    }]);
+    return <p>{resource.metadata.name} {Array.from(codes.byName.values()).map(item => item.spec.displayName)}</p>;
+  }
+  const {client} = renderWithQuery(<Labels />, {client: createDashboardQueryClient()});
+  expect(await screen.findByText(/Minecraft \(Vanilla\)/)).toBeVisible();
+  await act(async () => { await client.refetchQueries({queryKey:["templates"]}); });
+  expect(reads).toBe(2);
+  await waitFor(() => expect(screen.getByText("survival")).toBeVisible());
 });

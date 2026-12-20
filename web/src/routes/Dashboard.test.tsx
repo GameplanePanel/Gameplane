@@ -5,6 +5,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
+import { createDashboardQueryClient } from "@/lib/queryClient";
 import {
   makeServer,
   makeBackup,
@@ -54,7 +55,12 @@ describe("DashboardPage", () => {
 
   it("withdraws inventory, audit and backup data when a refresh is denied", async () => {
     let denied = false;
-    const respond = (data: object) => denied ? new HttpResponse(null, {status: 403}) : HttpResponse.json(data);
+    let refusals = 0;
+    const respond = (data: object) => {
+      if (!denied) return HttpResponse.json(data);
+      refusals++;
+      return new HttpResponse(null, {status: 403});
+    };
     const inventory = {
       cluster: "local", name: "Central", view: makeClusterView({nodes: [{name: "private-node", status: "Ready"}]}),
       stats: makeClusterStats({usedStorageBytes: 37 * 1024 ** 3, totalStorageBytes: 321 * 1024 ** 3}),
@@ -66,7 +72,7 @@ describe("DashboardPage", () => {
       http.get("/fleet/backups", () => respond({items:[{target,resource,permissions:[]}], issues:[], partial:false, totalReturned:1})),
       http.get("/admin/audit", () => respond([makeAudit({actor:"hidden-actor", method:"POST", path:"/api/v1/servers/mc:start", target:"mc"})])),
     );
-    const {client} = renderWithQuery(<DashboardPage />);
+    const {client} = renderWithQuery(<DashboardPage />, { client: createDashboardQueryClient() });
     await screen.findByText("hidden-actor started mc");
     for (const label of ["local / private-node","37 GiB","protected-server","View nodes"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
@@ -75,6 +81,7 @@ describe("DashboardPage", () => {
     await act(async () => {
       await Promise.all([["fleet","inventory"], ["fleet","backups"], ["audit"]].map(queryKey => client.refetchQueries({queryKey})));
     });
+    expect(refusals).toBe(3);
     await waitFor(() => {
       for (const label of ["local / private-node","37 GiB","protected-server","View nodes","Recent activity","hidden-actor started mc"]) {
         expect(screen.queryByText(label)).not.toBeInTheDocument();

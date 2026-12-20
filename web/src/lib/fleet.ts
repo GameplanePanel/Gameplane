@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { defineMessages } from "react-intl";
 import { api } from "@/lib/api";
 import { can, useMe } from "@/lib/auth";
-import { transientReadFailure } from "@/lib/queryClient";
+import { accessReadRetry, transientReadFailure } from "@/lib/queryClient";
 import { Templates } from "@/lib/endpoints";
 import { assignGameCodesForTemplates } from "@/lib/gameIcon";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -236,7 +236,7 @@ export function useFleetGameCodes(items: FleetItem<GameServer>[] = []) {
     .filter(cluster => me.isSuccess && can(me.data, "templates:read", "*", cluster)).sort();
   const queries = useQueries({ queries: clusters.map((cluster) => ({
     queryKey: ["templates", cluster], queryFn: ({ signal }: { signal: AbortSignal }) => Templates.list(cluster, signal),
-    staleTime: 30_000, refetchInterval: 30_000,
+    ...accessReadRetry, staleTime: 30_000, refetchInterval: 30_000,
   })) });
   const gameCodes = new Map<string, string>();
   const byName = new Map<string, GameTemplate>();
