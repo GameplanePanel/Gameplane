@@ -139,7 +139,7 @@ func TestServerDetailRechecksAuthorityAfterLookup(t *testing.T) {
 			client.PrependReactor("get", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
 				if !switched {
 					switched = true
-					if err := blockContentAction(t.Context(), rt, user.ID, "server.view"); err != nil {
+					if err := blockContentAction(req.Context(), rt, user.ID, "server.view"); err != nil {
 						t.Fatal(err)
 					}
 				}
