@@ -70,6 +70,18 @@ func PasswordAliases(spec map[string]any) (env, keys map[string]bool, valid bool
 	return env, keys, true
 }
 
+// VersionEnvironmentAllowed keeps the user-supplied version out of
+// credential, registry and mod-ID variables. Trusted loader defaults
+// such as TYPE can still be replaced by the selected pack.
+func VersionEnvironmentAllowed(spec map[string]any, name string) bool {
+	if name == "" {
+		return false
+	}
+	protected, _, valid := TemplatePasswords(spec)
+	aliases, ok := ModEnvironmentAliases(spec)
+	return valid && ok && !protected[name] && aliases[name] == 0
+}
+
 // TemplatePasswords returns the combined environment and schema aliases for
 // typed passwords, console passwords and modpack provider credentials.
 func TemplatePasswords(spec map[string]any) (env, keys map[string]bool, valid bool) {

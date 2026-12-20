@@ -737,9 +737,15 @@ customVersion:
     - { image: itzg/minecraft-server:java21 }
 ```
 
-Rules (checked by `gp-module validate`, the operator and the API, all
-through the shared `gameversion` module):
+The API, operator and `gp-module validate` share the version resolver and
+the checks on environment variables.
 
+- The typed version must fit in 32 characters. Use a loader ID of at most
+  40 lowercase letters, digits and internal hyphens. Use a shell variable
+  name of at most 128 characters for `versionEnv`. Reserve it for the
+  version. The validator rejects a name used for a password, an RCON or
+  registry credential, a mod ID list or a modpack variable. A loader can
+  still supply a fixed default such as `TYPE` that a pack overrides.
 - `pattern` is anchored (`^…$`) and uses only syntax Go and JavaScript
   read the same way: no inline flags (`(?i)`), named groups, `\A`, `\z`,
   `\Q…\E`, `\p{…}` or `[[:class:]]`. The dashboard checks the typed

@@ -7,6 +7,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/gameversion"
 	"github.com/GameplanePanel/gameplane/gp-module/internal/common"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // customVersionYAML is GameTemplate.spec.customVersion (spec 050).
@@ -65,6 +66,14 @@ func validateCustomVersion(node *yaml.Node) []Finding {
 	if err := gameversion.CheckRule(rule); err != nil {
 		findings = append(findings, finding(SeverityError, RuleCustomVersionInvalid, "spec.customVersion", err.Error(),
 			"Fix the rule: an anchored pattern (^...$) without inline flags, named groups or escapes other than \\d \\w \\s \\b and escaped punctuation; unique loaders; increasing image bounds with an open last entry.", cvNode))
+	}
+	var template struct {
+		Spec map[string]any `yaml:"spec"`
+	}
+	if cv.VersionEnv != "" && (node.Decode(&template) != nil || !sa.VersionEnvironmentAllowed(template.Spec, cv.VersionEnv)) {
+		findings = append(findings, finding(SeverityError, RuleCustomVersionInvalid, "spec.customVersion.versionEnv",
+			"The version variable conflicts with a protected or unavailable template input.",
+			"Choose a separate variable for the version, outside password, console and mod settings.", cvNode))
 	}
 	images := append(append([]customVersionImageYAML{}, cv.Images...), cv.SnapshotImages...)
 	for _, im := range images {

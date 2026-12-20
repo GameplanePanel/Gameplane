@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/gameversion"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
@@ -30,6 +31,9 @@ var modVolumeDefaultSize = resource.MustParse("5Gi")
 // template's customVersion rule into an entry with Custom set (spec 050).
 func resolveVersion(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (*gameplanev1alpha1.GameVersion, error) {
 	if gs.Spec.CustomVersion != nil {
+		if gs.Spec.Version != "" {
+			return nil, fmt.Errorf("%w: custom version %q conflicts with a catalog version", gameversion.ErrInvalidRule, gs.Spec.CustomVersion.Version)
+		}
 		return resolveCustomVersion(gs.Spec.CustomVersion, tmpl)
 	}
 	vers := tmpl.Spec.Versions
@@ -80,6 +84,10 @@ func resolveCustomVersion(sel *gameplanev1alpha1.CustomVersionSelection, tmpl *g
 	entry, err := gameversion.Resolve(customVersionRule(tmpl), gameversion.Selection{Version: sel.Version, Loader: sel.Loader})
 	if err != nil {
 		return nil, fmt.Errorf("custom version %q with loader %q: %w", sel.Version, sel.Loader, err)
+	}
+	spec, err := templateAccessSpec(tmpl)
+	if err != nil || !sa.VersionEnvironmentAllowed(spec, entry.VersionEnv) {
+		return nil, fmt.Errorf("custom version %q: %w: unavailable version environment variable", sel.Version, gameversion.ErrInvalidRule)
 	}
 	loader := tmpl.Spec.CustomVersion.Loaders[entry.LoaderIndex]
 	env := make([]corev1.EnvVar, 0, len(loader.Env)+1)
