@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button, Card, Input } from "@heroui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { defineMessages } from "react-intl";
-import { canUseConfigSection, useMe } from "@/lib/auth";
+import { canUseConfigSection, identityDenied, useMe } from "@/lib/auth";
 import {
   ModRegistries,
   Notifications,
@@ -145,7 +145,7 @@ export function SectionCredentialActions({
 
 function TargetActions({ target, managed, testInSection }: { target: Target; managed: boolean; testInSection?: boolean }) {
   const { data: me, error } = useMe();
-  if (!me || error) return null;
+  if (!me || identityDenied(error)) return null;
   const section = "sink" in target ? "notifications" : "modRegistries";
   const replace = managed && canUseConfigSection(me, section, "replaceCredential");
   const remove = managed && canUseConfigSection(me, section, "removeCredential");

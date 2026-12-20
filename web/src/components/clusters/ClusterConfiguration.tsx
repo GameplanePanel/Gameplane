@@ -6,7 +6,7 @@ import { Download } from "lucide-react";
 import { api, APIError } from "@/lib/api";
 import { Cluster, Clusters } from "@/lib/endpoints";
 import { registrationUIDFor, useClusterOperations } from "@/lib/registration";
-import { can, useMe } from "@/lib/auth";
+import { can, identityDenied, useMe } from "@/lib/auth";
 import { getCurrentCluster, setCurrentCluster } from "@/lib/cluster";
 import { useInstallation } from "@/lib/useInstallation";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -91,7 +91,7 @@ function ConfigurationTarget({ cluster, destinationNamespace }: ConfigurationPro
   if (installation.isPending || identity.isPending) return <LoadingCard message={intl.formatMessage({ id: "web.cluster_configuration.loading", defaultMessage: "Loading cluster configuration…", description: "Cluster configuration loading state" })} />;
   const installationFailure = <ErrorCard message={intl.formatMessage({ id: "web.routes.cluster.couldn_t_load_installation_capabilities", defaultMessage: "Couldn't load installation capabilities.", description: "Cluster: error message shown when the installation capabilities cannot be fetched; a retry button appears below it" })} onRetry={() => void installation.refetch()} />;
   if (installation.isError && (!installation.data || (installation.error instanceof APIError && installation.error.status === 401))) return installationFailure;
-  if (identity.isError) return <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster configuration: identity loading failure" })} onRetry={() => void identity.refetch()} />;
+  if (!identity.data || identityDenied(identity.error)) return <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster configuration: identity loading failure" })} onRetry={() => void identity.refetch()} />;
 
   const rootPolicy = canReadClusterSecurity(me, cluster.name);
   const seesDestinations=can(identity.data,"destinations:read",destinationNamespace,cluster.name);

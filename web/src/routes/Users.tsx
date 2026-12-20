@@ -66,7 +66,7 @@ import { EditUserDialog } from "@/components/ui/admin/EditUserDialog";
 import { ResetPasswordDialog } from "@/components/ui/admin/ResetPasswordDialog";
 import { SftpAccessDrawer } from "@/components/ui/admin/SftpAccessDrawer";
 import { APIError, listUserMcpTokens, revokeUserMcpToken, type McpToken } from "@/lib/api";
-import { useMe, can, accountAuthority, canManageAccounts, canOpenUsers, canTransferPanelRole, readableAccessScopes } from "@/lib/auth";
+import { identityDenied, useMe, can, accountAuthority, canManageAccounts, canOpenUsers, canTransferPanelRole, readableAccessScopes } from "@/lib/auth";
 import {
   Users as UsersAPI,
   Roles as RolesAPI,
@@ -136,7 +136,7 @@ function RoleSourceBadge({ user }: { user: ExtendedUser }) {
 type UsersPageProps = {location?: UsersLocation; onNavigate?: (next: UsersLocation) => void};
 export function UsersPage(props: UsersPageProps = {}) {
   const {data: me, error} = useMe();
-  if (!me || error) return null;
+  if (!me || identityDenied(error)) return null;
   // Drop open drafts and private receipts if the operator or their grants change.
   return <UsersContent {...props} key={accountAuthority(me)} me={me} />;
 }

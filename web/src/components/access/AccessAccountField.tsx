@@ -1,7 +1,7 @@
 import { Input } from "@heroui/react";
 import { ClusterField } from "@/components/clusters/ClusterSection";
 import { api } from "@/lib/api";
-import { can, useMe } from "@/lib/auth";
+import { can, identityDenied, useMe } from "@/lib/auth";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { User } from "@/types";
 import { AccountUsernameField } from "./MemberInviteAccount";
@@ -31,7 +31,7 @@ export function AccessAccountField({byName, value, onChange, selectedId}: {
     ? intl.formatMessage({id: "web.access.current_account", defaultMessage: "Current account: #{id}", description: "Identifies the current account on an existing Block when editing by exact username"}, {id: selectedId})
     : undefined;
   if (byName) return <AccountUsernameField value={value} onChange={onChange} hint={selectedAccount}
-    list={!principal.isError && (can(principal.data,"users:list") || can(principal.data,"users:read"))} />;
+    list={!identityDenied(principal.error) && (can(principal.data,"users:list") || can(principal.data,"users:read"))} />;
   return (
     <ClusterField label={intl.formatMessage({
       id: "web.access.account_id", defaultMessage: "Account ID", description: "Exact account number for the selected person",

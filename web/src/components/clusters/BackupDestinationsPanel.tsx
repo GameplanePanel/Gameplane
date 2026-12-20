@@ -9,7 +9,7 @@ import { ErrorBanner } from "@/components/backups/ErrorBanner";
 import { createResourceClient } from "@/lib/endpoints";
 import { APIError } from "@/lib/api";
 import { backupReadOptions, isAuthorizationError } from "@/lib/backupReadOptions";
-import { useMe } from "@/lib/auth";
+import { identityDenied, useMe } from "@/lib/auth";
 import { destinationPermissions, invalidateBackupDestinations, DESTINATION_NAMESPACE } from "@/lib/destinations";
 import type { BackupDestination } from "@/types";
 import { formatRelative } from "@/lib/utils";
@@ -22,7 +22,7 @@ export function BackupDestinationsPanel({ clusterId, namespace = DESTINATION_NAM
   const intl = useOptionalIntl();
   const identity = useMe(10_000);
   if (identity.isPending) return <LoadingCard message={intl.formatMessage({ id: "web.cluster_configuration.loading_permissions", defaultMessage: "Loading permissions…", description: "Cluster configuration: identity loading state" })} />;
-  if (identity.isError) return <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster configuration: identity loading failure" })} onRetry={() => void identity.refetch()} />;
+  if (!identity.data || identityDenied(identity.error)) return <ErrorCard message={intl.formatMessage({ id: "web.cluster_configuration.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster configuration: identity loading failure" })} onRetry={() => void identity.refetch()} />;
   const access = destinationPermissions(identity.data, clusterId, namespace);
   if (!access.read) return <ClusterSection title={title ?? intl.formatMessage({ id: "web.routes.admin_settings.backup_destinations", defaultMessage: "Backup destinations", description: "Admin settings: title of the backup destinations section card for one cluster; keep it short" })}><p className="text-sm text-muted">{intl.formatMessage({ id: "web.cluster_configuration.destinations_denied", defaultMessage: "You don't have permission to view backup destinations on this cluster.", description: "Cluster configuration: backup destination access denied" })}</p></ClusterSection>;
   return <ClusterBackupDestSection key={JSON.stringify([clusterId, namespace, identity.data?.id, access])} cluster={clusterId} namespace={namespace} title={title} userId={identity.data?.id} access={access} />;

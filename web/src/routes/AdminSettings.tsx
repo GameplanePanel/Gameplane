@@ -71,7 +71,7 @@ import { APIError, Telemetry, type TelemetryInfo } from "@/lib/api";
 import { TELEMETRY_STATEMENT_URL } from "@/lib/links";
 import { Auth, AuthProviders, Cluster, ModRegistries, Notifications, type SinkSecretBody } from "@/lib/endpoints";
 import { LegacyBackupSettings } from "@/components/clusters/LegacyBackupSettings";
-import { adminSettingsNav, can, canOpenAdminSettings, canUseConfigSection, hasWorkloadView, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, canOpenAdminSettings, canUseConfigSection, hasWorkloadView, identityDenied, useMe } from "@/lib/auth";
 import { DESTINATION_NAMESPACE } from "@/lib/destinations";
 import type { ClusterInfo, User } from "@/types";
 import {
@@ -126,7 +126,7 @@ function initialSection(): Section {
 export function AdminSettingsPage() {
   const { data: me, error, isLoading, refetch } = useMe();
   if (isLoading) return <LoadingSettings />;
-  if (!me || error) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
+  if (!me || identityDenied(error)) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
   if (!canOpenAdminSettings(me)) return null; // The route guard renders the denial.
   // Never carry a credential draft across identity or configuration grant changes.
   const grants = me.permissionsByCluster ? me.permissionsByCluster.local?.["*"] : me.permissions?.["*"];

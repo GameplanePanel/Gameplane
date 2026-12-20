@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { ShieldAlert, PlugZap } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { APIError } from "@/lib/api";
-import { useMe, can } from "@/lib/auth";
+import { useMe, can, identityDenied } from "@/lib/auth";
 import type { User } from "@/types";
 import { Button, Card } from "@heroui/react";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -34,7 +34,7 @@ export function RequirePermission({ perm, cluster, children }: PermProps) {
 
   if (isLoading) return <RoleSkeleton />;
   if (isUnauthorized(error)) return <RoleSkeleton />;
-  if (!me || error) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
+  if (!me || identityDenied(error)) return <IdentityUnavailable error={error} onRetry={() => void refetch()} />;
   const allowed = typeof perm === "function" ? perm(me) :
     (typeof perm === "string" ? [perm] : perm).some((key) => can(me, key, undefined, cluster));
   if (!allowed) return <Forbidden />;

@@ -17,7 +17,7 @@ import { useServerActionDecisions } from "@/lib/useServerActionDecisions";
 import { useServerCapabilities } from "@/lib/useServerCapabilities";
 import { fileRequest } from "./tabs/fileActionPreview";
 import { serverHasMods, serverHasModpacks } from "@/lib/capabilities";
-import { can as hasPanelPermission, useMe } from "@/lib/auth";
+import { can as hasPanelPermission, identityDenied, useMe } from "@/lib/auth";
 import { PhaseChip } from "@/components/ui/PhaseChip";
 import { GameIcon } from "@/components/ui/GameIcon";
 import { capitalize, formatUptime, ignoreRejection } from "@/lib/utils";
@@ -62,7 +62,7 @@ const TAB_LABELS = defineMessages({
   players: { id: "web.routes.server_detail.tab_players", defaultMessage: "Players", description: "Server detail: label of the Players tab" },
   backups: { id: "web.routes.server_detail.tab_backups", defaultMessage: "Backups", description: "Server detail: label of the Backups tab" },
   capture: { id: "web.routes.server_detail.tab_capture", defaultMessage: "Capture", description: "Server detail: label of the Capture tab" },
-  access: {id:"web.access.person",defaultMessage:"Access",description:"View a person\u0027s three layers of access"},
+  access: { id: "web.routes.server_detail.tab_access", defaultMessage: "Access", description: "Server detail: label of the Access tab" },
   settings: { id: "web.routes.server_detail.tab_settings", defaultMessage: "Settings", description: "Server detail: label of the Settings tab" },
 });
 
@@ -156,7 +156,7 @@ function ServerDetailView({ lookupTarget, file, openMembers, openEvents, openPol
     else if (next !== "files" && file !== undefined) navigateFile();
   }
   const identity = useMe();
-  const me = identity.isError ? undefined : identity.data;
+  const me = identityDenied(identity.error) ? undefined : identity.data;
 
   const { data: gs } = useQuery({
     queryKey: resourceKey(lookupTarget, "server"),

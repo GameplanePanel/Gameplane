@@ -6,7 +6,7 @@ import { Namespaces } from "@/lib/endpoints";
 import { KnownResourceField } from "./KnownResourceField";
 import { AccessRow, SourceBadge } from "./AccessRow";
 import { api } from "@/lib/api";
-import { can, readableAccessScopes, useMe } from "@/lib/auth";
+import { can, readableAccessScopes, identityDenied, useMe } from "@/lib/auth";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { accessMessages as m } from "./accessMessages";
 import { ASSIGNED_SERVERS_ONLY, panelRoleLabel } from "@/lib/panelRole";
@@ -55,7 +55,7 @@ export function ScopeAccess({
   // checking the caller, and discover other managed namespaces when allowed.
   const legacy = linkedScopes === undefined && declared.includes("*");
   const inventory = useQuery({queryKey:["namespaces",cluster,principal.data?.id],queryFn:({signal})=>Namespaces.list(cluster,signal),
-    enabled:legacy && !principal.isError && can(principal.data,"servers:read","*",cluster),retry:false});
+    enabled:legacy && !identityDenied(principal.error) && can(principal.data,"servers:read","*",cluster),retry:false});
   const scopes = legacy ? readableAccessScopes(principal.data, cluster, [...new Set([
     ...declared, ...(initialNamespace ? [initialNamespace] : []), ...(!inventory.isError && can(principal.data,"servers:read","*",cluster) ? inventory.data?.namespaces ?? [] : []),
   ])]) : declared;
@@ -63,7 +63,7 @@ export function ScopeAccess({
   const namespace = reviewId ? initialNamespace : chosen ?? scopes[0];
   const canOpen = namespace && scopes.includes(namespace);
   if (principal.isPending) return <LoadingCard message={intl.formatMessage(m.loading)} />;
-  if (principal.isError) return <ErrorCard message={intl.formatMessage(m.denied)} onRetry={() => void principal.refetch()} />;
+  if (!principal.data || identityDenied(principal.error)) return <ErrorCard message={intl.formatMessage(m.denied)} onRetry={() => void principal.refetch()} />;
   if (reviewId && (!initialUser || !reviewScope?.registrationUid || principal.data?.role !== "admin" || !can(principal.data,"*")))
     return <ErrorCard message={intl.formatMessage(m.denied)} />;
   return (
@@ -112,7 +112,7 @@ function ScopePanel({
   const intl = useOptionalIntl(), qc = useQueryClient();
   const { cluster, namespace } = scope;
   const query = "?namespace=" + encodeURIComponent(namespace);
-  const allowed = (key: string) => !principal.isError && can(principal.data, key, namespace, cluster);
+  const allowed = (key: string) => !identityDenied(principal.error) && can(principal.data, key, namespace, cluster);
   const scopeKey = ["access", "scope", cluster, namespace, principal.data?.id];
   const [edit, setEdit] = useState<{ role?: ScopeRole; operation: Operation }>();
   const [roleSearch, setRoleSearch] = useState("");

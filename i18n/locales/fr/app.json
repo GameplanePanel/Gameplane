@@ -795,6 +795,26 @@
     "defaultMessage": "Utilisez les commandes de Mods ou de Modpacks. Avant de copier ou de modifier cette sélection, demandez à un administrateur Kubernetes de migrer les anciennes personnalisations du contenu.",
     "description": "A legacy setting would install or remove content outside the protected Mods or Modpacks workflow."
   },
+  "server.custom_version.both_set": {
+    "defaultMessage": "choisissez une seule version, dans le catalogue ou personnalisée",
+    "description": "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when the body sets both spec.version and spec.customVersion (spec 050)."
+  },
+  "server.custom_version.invalid": {
+    "defaultMessage": "ce jeu n’accepte pas la version {version}",
+    "description": "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when spec.customVersion.version does not match the template's customVersion pattern (spec 050). {version} is the typed version."
+  },
+  "server.custom_version.no_image": {
+    "defaultMessage": "aucune image de ce jeu ne peut exécuter la version {version}",
+    "description": "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when no image range of the template's customVersion rule covers the typed version, for example a weekly snapshot on a template without snapshot images (spec 050). {version} is the typed version."
+  },
+  "server.custom_version.not_supported": {
+    "defaultMessage": "ce jeu n’accepte pas de version personnalisée",
+    "description": "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when spec.customVersion is set but the server's template has no customVersion rule, or its rule is invalid (spec 050)."
+  },
+  "server.custom_version.unknown_loader": {
+    "defaultMessage": "ce jeu ne propose pas le loader {loader} pour les versions personnalisées",
+    "description": "API error from the GameServer create and update routes (resources.go:validateCustomVersion) when spec.customVersion.loader is not one of the template's customVersion loaders (spec 050). {loader} is the requested loader."
+  },
   "server.empty_body": {
     "defaultMessage": "corps vide",
     "description": "API error when a route that expects a JSON body receives none."
@@ -886,6 +906,10 @@
   "server.lifecycle.new_name_required": {
     "defaultMessage": "newName requis",
     "description": "API error from the server lifecycle API (lifecycle.go:cloneHandler)."
+  },
+  "server.modpack.server_version_both_set": {
+    "defaultMessage": "choisissez une seule version du serveur, dans le catalogue ou personnalisée",
+    "description": "API error from the modpack API (registry.go:installModpack) when the install body sets both serverVersion and customVersion (spec 050)."
   },
   "server.namespace_forbidden": {
     "defaultMessage": "namespace non autorisé",
@@ -4495,6 +4519,10 @@
     "defaultMessage": "Indisponible.",
     "description": "Fleet scope: warning shown when a cluster cannot be queried"
   },
+  "web.components.modpack_version_picker.custom_target": {
+    "defaultMessage": "{name} (personnalisée)",
+    "description": "Modpack version picker: server version name of a custom version target (spec 050), e.g. 1.7.10 · Forge (custom); {name} is the version and loader"
+  },
   "web.components.module_target.couldn_t_load_installation_capabilities": {
     "defaultMessage": "Impossible de charger les capacités de l'installation.",
     "description": "Module target: error card message shown when the installation's capabilities cannot be loaded; the card has a retry button"
@@ -5642,6 +5670,58 @@
   "web.components.server.config_fields.written_to_file": {
     "defaultMessage": "Écrit dans un fichier",
     "description": "Config fields: small note under a setting saying its value is written to a file rather than set directly"
+  },
+  "web.components.server.custom_version_fields.helper": {
+    "defaultMessage": "Une version stable comme {example}",
+    "description": "Custom version: hint under the version field; {example} is an example release such as 1.7.10"
+  },
+  "web.components.server.custom_version_fields.helper_plain": {
+    "defaultMessage": "La version du jeu à exécuter",
+    "description": "Custom version: hint under the version field when the template gives no example"
+  },
+  "web.components.server.custom_version_fields.helper_snapshots": {
+    "defaultMessage": "Une version stable comme {example} ou un snapshot comme 24w14a",
+    "description": "Custom version: hint under the version field when the template also runs weekly snapshots; {example} is an example release such as 1.7.10"
+  },
+  "web.components.server.custom_version_fields.invalid": {
+    "defaultMessage": "Ce modèle n’accepte pas cette version.",
+    "description": "Custom version: error under the version field when the typed text does not match the template's version pattern"
+  },
+  "web.components.server.custom_version_fields.invalid_example": {
+    "defaultMessage": "Ce modèle n’accepte pas cette version. Utilisez une version stable comme {example}.",
+    "description": "Custom version: error under the version field when the typed text does not match the template's version pattern; {example} is an example version such as 1.7.10"
+  },
+  "web.components.server.custom_version_fields.label": {
+    "defaultMessage": "{version} · {loader} (personnalisée)",
+    "description": "Label of a custom game version, e.g. in the wizard Review step and modpack dialogs; {version} is the typed version and {loader} the loader display name"
+  },
+  "web.components.server.custom_version_fields.loader": {
+    "defaultMessage": "Loader",
+    "description": "Custom version: label of the loader select"
+  },
+  "web.components.server.custom_version_fields.loader_helper": {
+    "defaultMessage": "Loaders proposés par ce modèle",
+    "description": "Custom version: hint under the loader select"
+  },
+  "web.components.server.custom_version_fields.no_image": {
+    "defaultMessage": "Aucune image de ce modèle ne permet d’exécuter la version {version}.",
+    "description": "Custom version: error under the version field when no image range of the template covers the typed version; {version} is the typed version"
+  },
+  "web.components.server.custom_version_fields.not_supported": {
+    "defaultMessage": "Ce modèle n’accepte pas les versions personnalisées.",
+    "description": "Custom version: error shown when the template has no custom version rule"
+  },
+  "web.components.server.custom_version_fields.runs_on": {
+    "defaultMessage": "Le serveur démarrera sur l’image {tag} comme si la combinaison {version} · {loader} figurait dans la liste. Gameplane ne vérifie pas que cette version existe.",
+    "description": "Custom version: note under the fields once the typed version is accepted; {version} is the version, {loader} the loader name and {tag} the image tag it runs on"
+  },
+  "web.components.server.custom_version_fields.unknown_loader": {
+    "defaultMessage": "Choisissez un loader dans la liste.",
+    "description": "Custom version: error shown when the chosen loader is not one the template offers"
+  },
+  "web.components.server.custom_version_fields.version": {
+    "defaultMessage": "Version",
+    "description": "Custom version: label of the typed game version field"
   },
   "web.components.server.delete_server_dialog.delete_failed": {
     "defaultMessage": "échec de la suppression",
@@ -8927,6 +9007,14 @@
     "defaultMessage": "Création…",
     "description": "Create server: label of the final footer button while the server is being created, shown with a spinner; keep it short"
   },
+  "web.routes.create_server.custom_version": {
+    "defaultMessage": "Version personnalisée",
+    "description": "Create server: title of the version card that lets the user type any version the template accepts"
+  },
+  "web.routes.create_server.custom_version_hint": {
+    "defaultMessage": "Saisissez une version et choisissez un loader",
+    "description": "Create server: line under the Custom version card title"
+  },
   "web.routes.create_server.default": {
     "defaultMessage": "Par défaut",
     "description": "Create server: small badge on a version card marking the default version; keep it short"
@@ -9278,6 +9366,10 @@
   "web.routes.create_server.validation_cpu_over_node": {
     "defaultMessage": "Le CPU ne peut pas dépasser {cores} cœurs : aucun nœud n'en a davantage",
     "description": "Create server: validation message shown when the CPU limit is above the largest node; {cores} is the core count of the largest node"
+  },
+  "web.routes.create_server.validation_custom_version": {
+    "defaultMessage": "Saisissez une version acceptée par ce modèle pour continuer",
+    "description": "Create server: validation message shown when the Custom version card is chosen but the typed version is empty or refused"
   },
   "web.routes.create_server.validation_memory_over_node": {
     "defaultMessage": "La mémoire ne peut pas dépasser {gib} GiB : aucun nœud n'en a davantage",
@@ -10170,6 +10262,10 @@
   "web.routes.server_detail.stop": {
     "defaultMessage": "Arrêter",
     "description": "Server detail: header button that stops the running server, or puts a sleeping server to sleep fully; keep it short"
+  },
+  "web.routes.server_detail.tab_access": {
+    "defaultMessage": "Accès",
+    "description": "Server detail: label of the Access tab"
   },
   "web.routes.server_detail.tab_backups": {
     "defaultMessage": "Sauvegardes",
@@ -11190,6 +11286,10 @@
   "web.routes.tabs.modpacks.change_unavailable": {
     "defaultMessage": "Cette modification du modpack est indisponible. Vérifiez vos droits d’accès et la version sélectionnée.",
     "description": "Modpack change or removal did not pass the exact authorization preview"
+  },
+  "web.routes.tabs.modpacks.custom_version_name": {
+    "defaultMessage": "{name} (personnalisée)",
+    "description": "Modpacks: server version name of a custom version (spec 050) in the confirm dialog, e.g. 1.7.10 · Forge (custom); {name} is the version and loader"
   },
   "web.routes.tabs.modpacks.dismiss": {
     "defaultMessage": "fermer",
@@ -13226,6 +13326,14 @@
   "web.routes.tabs.settings.version.clear_override": {
     "defaultMessage": "Effacer la substitution",
     "description": "Button that removes the custom image override so the version image is used"
+  },
+  "web.routes.tabs.settings.version.custom_version": {
+    "defaultMessage": "Version personnalisée",
+    "description": "Version: title of the choice that lets the user type any version the template accepts"
+  },
+  "web.routes.tabs.settings.version.custom_version_hint": {
+    "defaultMessage": "Toute version acceptée par le modèle, avec un loader",
+    "description": "Version: line under the Custom version choice"
   },
   "web.routes.tabs.settings.version.default": {
     "defaultMessage": "Par défaut",

@@ -18,16 +18,32 @@ export function accountAuthority(me: User | undefined) {
 // retry card. Three covers a rolling API restart without stalling the UI.
 const ME_ATTEMPTS = 3;
 
+export function identityDenied(error: unknown) {
+  return error instanceof APIError && (error.status === 401 || error.status === 403);
+}
+
 export function useMe(refetchInterval?: number) {
   return useQuery({
     queryKey: ["me"],
-    queryFn: () => api<User>("/users/me"),
+    queryFn: async ({ client, signal }) => {
+      try {
+        return await api<User>("/users/me", { signal });
+      } catch (error) {
+        // A later network failure must never revive privileges that the
+        // server already rejected. Leave other cached identities alone.
+        if (!signal.aborted && identityDenied(error) && client.getQueryData(["me"])) {
+          client.setQueryData(["me"], null);
+        }
+        throw error;
+      }
+    },
+    select: (user: User | null) => user ?? undefined,
     refetchInterval,
     // A 401 or 403 is a definitive denial. Do not retain a stale identity.
     // Anything else (API rollout, proxy hiccup, a stalled DB connection) is
     // transient, and must not be mistaken for "you are not allowed here".
     retry: (failureCount, err) =>
-      !(err instanceof APIError && [401,403].includes(err.status)) && failureCount + 1 < ME_ATTEMPTS,
+      !identityDenied(err) && failureCount + 1 < ME_ATTEMPTS,
   });
 }
 

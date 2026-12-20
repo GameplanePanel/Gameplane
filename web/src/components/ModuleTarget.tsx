@@ -45,7 +45,7 @@ export function ModuleTarget({ children, sourcesOnly, loadingMessage: loadingMes
   const fallback = (state: ReactNode) => renderFallback(state, selector);
   const renderTarget = (cluster: string, clusterDisplayName = cluster) => {
     if (identity.isPending) return fallback(<LoadingCard message={intl.formatMessage({ id: "web.components.module_target.loading_permissions", defaultMessage: "Loading permissions\u2026", description: "Module target: loading message while permissions load" })} />);
-    if (identity.isError && (!identity.data || unauthorized(identity.error))) return fallback(<ErrorCard message={intl.formatMessage({ id: "web.components.module_target.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Module target: error message when permissions fail to load" })} onRetry={() => void identity.refetch()} />);
+    if (!identity.data || unauthorized(identity.error)) return fallback(<ErrorCard message={intl.formatMessage({ id: "web.components.module_target.permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Module target: error message when permissions fail to load" })} onRetry={() => void identity.refetch()} />);
     const access = modulePermissions(identity.data, cluster);
     const available = access.sources || (!sourcesOnly && (access.catalog || access.installed));
     const unavailable = identity.isError || installation.isError || (installation.data.standalone && registry.isError);

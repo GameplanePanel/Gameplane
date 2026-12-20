@@ -8,6 +8,7 @@ import { server } from "@/test/server";
 import { makeClient, renderWithQuery } from "@/test/render";
 import { makeServer, makeUser } from "@/test/factories";
 import { setCurrentCluster } from "@/lib/cluster";
+import { RequirePermission } from "./RequireRole";
 import {
   SAFE_MODE_SESSION_KEY,
   THEME_PREFS_STORAGE_KEY,
@@ -66,6 +67,45 @@ async function sidebarRoot() {
 }
 
 describe("AppLayout", () => {
+  it("keeps a draft across failed background polls and clears cached privileges on denial", async () => {
+    const client = makeClient();
+    client.setQueryDefaults(["me"], { retryDelay: 0, networkMode: "always" });
+    focusManager.setFocused(true);
+    let status = 200;
+    server.use(http.get("/users/me", () => status === 200
+      ? HttpResponse.json(makeUser({permissions: {"*": ["users:manage"]}}))
+      : new HttpResponse(null, { status })));
+    const view = renderWithQuery(
+      <RequirePermission perm="users:manage"><input aria-label="Draft" /></RequirePermission>, { client },
+    );
+    const refresh = async (next: number) => {
+      status = next;
+      await act(() => client.refetchQueries({queryKey:["me"]}));
+      await waitFor(() => expect(client.getQueryState(["me"])?.status).toBe(next === 200 ? "success" : "error"));
+    };
+    try {
+      const input = await screen.findByRole("textbox", {name:"Draft"});
+      fireEvent.change(input, {target:{value:"unsaved changes"}});
+      await refresh(503);
+      expect(client.getQueryState(["me"])?.fetchFailureCount).toBe(3);
+      expect(screen.getByRole("textbox")).toBe(input);
+      await refresh(200);
+      expect(input).toHaveValue("unsaved changes");
+      await refresh(403);
+      expect(await screen.findByText(/HTTP 403/)).toBeInTheDocument();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      await refresh(503);
+      expect(await screen.findByText(/HTTP 503/)).toBeInTheDocument();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      await refresh(200);
+      expect(await screen.findByRole("textbox")).toHaveValue("");
+    } finally {
+      view.unmount();
+      client.clear();
+      focusManager.setFocused(undefined);
+    }
+  });
+
   it.each([
     [403, 1],
     [503, 3],

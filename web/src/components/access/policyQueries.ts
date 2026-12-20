@@ -5,7 +5,7 @@ import { roleLibraryKey, serverRoles } from "@/lib/serverAccess";
 
 export function usePolicyAdmin() {
   const me = useMe(10_000);
-  return !me.isError && can(me.data, "*") ? me.data : undefined;
+  return !refusedPolicyRead(me.error) && can(me.data, "*") ? me.data : undefined;
 }
 
 export function refusedPolicyRead(error:unknown) {

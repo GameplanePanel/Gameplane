@@ -13535,6 +13535,10 @@
     "defaultMessage": "Stop",
     "description": "Server detail: header button that stops the running server, or puts a sleeping server to sleep fully; keep it short"
   },
+  "web.routes.server_detail.tab_access": {
+    "defaultMessage": "Access",
+    "description": "Server detail: label of the Access tab"
+  },
   "web.routes.server_detail.tab_backups": {
     "defaultMessage": "Backups",
     "description": "Server detail: label of the Backups tab"

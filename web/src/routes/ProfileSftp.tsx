@@ -14,7 +14,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { SettingsNav } from "@/components/ui/SettingsNav";
 import { AddKeyDialog, ChangeLoginNameDialog, GeneratePasswordDialog, PasswordShownOnceDialog } from "@/components/sftp/SftpDialogs";
-import { adminSettingsNav, can, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, identityDenied, useMe } from "@/lib/auth";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { errorTextIntl } from "@/lib/errors";
 import { formatRelative } from "@/lib/utils";
@@ -33,7 +33,7 @@ function copyText(text: string) {
 
 export function ProfileSftpPage() {
   const identity = useMe();
-  const me = identity.error ? undefined : identity.data;
+  const me = identityDenied(identity.error) ? undefined : identity.data;
   const {data, error} = useQuery({
     queryKey: [...SFTP_QUERY_KEY, me?.id, me?.username],
     queryFn: getSftpSelf,

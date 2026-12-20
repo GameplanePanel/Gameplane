@@ -14,7 +14,7 @@ import { accessMessages as m } from "./accessMessages";
 import { RolePermissionDetails } from "./ProjectedGrantPicker";
 import { serverRoleLabels } from "./ServerRoleChoices";
 import { PersonProfile, type PersonProfileData } from "./PersonProfile";
-import { can, useMe } from "@/lib/auth";
+import { can, identityDenied, useMe } from "@/lib/auth";
 import { useBindingEditor } from "./useBindingEditor";
 import { scopePolling } from "./scopeQueries";
 import { scopeRefreshInterval, type Binding } from "./scopeTypes";
@@ -47,7 +47,7 @@ export function PersonAccess({
 }) {
   const intl = useOptionalIntl();
   const principal = useMe(scopeRefreshInterval);
-  const actor = !principal.isError && principal.data?.role === "admin" && can(principal.data, "*") ? principal.data : undefined;
+  const actor = !identityDenied(principal.error) && principal.data?.role === "admin" && can(principal.data, "*") ? principal.data : undefined;
   const query = useQuery({
     queryKey: ["access", "people", id, actor?.id],
     queryFn: ({signal}) => api<Person>(`/access/people/${id}`, { cluster: "local", signal }),

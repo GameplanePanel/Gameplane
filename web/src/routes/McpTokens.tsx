@@ -41,7 +41,7 @@ import {
   type McpToken,
   type McpTokenLifetimeDays,
 } from "@/lib/api";
-import { adminSettingsNav, can, useMe } from "@/lib/auth";
+import { adminSettingsNav, can, identityDenied, useMe } from "@/lib/auth";
 import { THEMES_MANAGE_PERM } from "@/lib/themePermissions";
 import { errorTextIntl } from "@/lib/errors";
 import { useFormat, useOptionalIntl } from "@/lib/i18n/format";
@@ -153,7 +153,7 @@ function StateBadge({ label }: { label: string }) {
 
 export function McpTokensPage() {
   const identity = useMe();
-  const me = identity.error ? undefined : identity.data;
+  const me = identityDenied(identity.error) ? undefined : identity.data;
   const list = useQuery({
     queryKey: ["mcp-tokens", me?.id, me?.username],
     queryFn: listMcpTokens,

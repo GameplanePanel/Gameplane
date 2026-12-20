@@ -6,7 +6,7 @@ import { LoadingCard } from "@/components/ui/LoadingCard";
 import { SecuritySettings } from "@/lib/endpoints";
 import { APIError } from "@/lib/api";
 import { validClusterVersion } from "@/lib/registration";
-import { accountAuthority, useMe, can } from "@/lib/auth";
+import { accountAuthority, identityDenied, useMe, can } from "@/lib/auth";
 import type { User, SecuritySettingsResponse } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { ClusterSection } from "./ClusterSection";
@@ -28,7 +28,7 @@ export function SecuritySettingsPanel({ clusterId }: { clusterId: string }) {
   const intl = useOptionalIntl();
   const identity = useMe();
   if (identity.isPending) return <LoadingCard message={intl.formatMessage({ id: "web.clusters.security_loading_permissions", defaultMessage: "Loading permissions…", description: "Cluster security settings: identity loading state" })} />;
-  if (identity.isError) return <ErrorCard message={intl.formatMessage({ id: "web.clusters.security_permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster security settings: identity loading failure" })} onRetry={() => void identity.refetch()} />;
+  if (!identity.data || identityDenied(identity.error)) return <ErrorCard message={intl.formatMessage({ id: "web.clusters.security_permissions_error", defaultMessage: "Couldn't load your permissions.", description: "Cluster security settings: identity loading failure" })} onRetry={() => void identity.refetch()} />;
   const title = intl.formatMessage({ id: "web.clusters.security_title", defaultMessage: "Security", description: "Cluster security settings: title of the section card for one cluster" });
   if (!canReadClusterSecurity(identity.data, clusterId)) return <ClusterSection title={title} subtitle={intl.formatMessage({ id: "web.clusters.security_subtitle", defaultMessage: "How game servers on this cluster may run.", description: "Cluster security settings: subtitle under the Security section title" })}><p className="text-sm text-muted">{intl.formatMessage({ id: "web.clusters.security_denied", defaultMessage: "You don't have permission to view this cluster's security settings.", description: "Cluster security settings: access denied when the user cannot read configuration" })}</p></ClusterSection>;
   return <ClusterSecuritySection key={JSON.stringify([clusterId,accountAuthority(identity.data)])} cluster={clusterId} user={identity.data} />;
