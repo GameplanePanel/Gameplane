@@ -616,9 +616,22 @@ delivery health is visible at `/metrics` as
 
 ### Audit log
 
-Use `audit:read` to inspect the panel trail at `GET /admin/audit` and download
-CSV or JSON at `GET /admin/audit/export`. A scoped reviewer uses `GET /scope-audit`
-with `audit:scope:read` for the selected cluster or namespace.
+Open **Audit log** in the dashboard. With `audit:read`, you can inspect the panel
+trail at `GET /admin/audit`, verify its chain and download CSV or JSON at
+`GET /admin/audit/export`.
+
+To review one workload, assign `audit:scope:read` in **Cluster → Roles & permissions**.
+Choose the cluster or namespace under **Audit scope**. The event list and total
+come from `GET /scope-audit`. For example,
+`GET /scope-audit?cluster=eu&namespace=staging` shows only events attributed to
+that registration and the current Staging namespace. For the whole cluster, use
+`namespace=*` with a cluster-wide grant.
+
+A scoped reviewer can see the operation, affected resource, method, result and time.
+The view leaves out actors, IP addresses and raw request paths. Use **Older** and
+**Newer** to turn pages or **Refresh** to return to the newest events. A reviewer
+with both grants can switch to **Entire panel**. If access changes, select an
+available scope to resume the review.
 
 - `api.audit.retentionDays` — `0` keeps all events. A positive value enables a daily
   sweep in event ID order. It stops at the first timestamp at or after the cutoff
