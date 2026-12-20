@@ -67,6 +67,7 @@ func projectServer(ctx context.Context, b access.Binding, original *unstructured
 	showCount := b.Snapshot.Decide(count, b.Server.Gates(ctx)).Status == access.Permitted
 	if b.Snapshot.FullBaselineRead() {
 		obj := original.DeepCopy()
+		restrictAddressStatus(obj)
 		annotations := obj.GetAnnotations()
 		delete(annotations, collaboratorsAnnotation)
 		delete(annotations, collaboratorNamesAnnotation)

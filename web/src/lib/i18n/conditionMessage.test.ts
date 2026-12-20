@@ -8,6 +8,16 @@ function intlFor(locale: string, messages: Record<string, string> = {}) {
 }
 
 describe("conditionMessageText", () => {
+  it.each([
+    ["AddressInUse", "Conflict with production", "address_hidden"],
+    ["AllocationFailed", "The address manager could not allocate an address.", "allocation_failed"],
+    ["AllocationFailed", "The requested pool has no available addresses.", "pool_exhausted"],
+    ["PoolNotFound", "The requested address pool was not found.", "pool_missing"],
+  ])("localizes a redacted %s status without raw provider arguments", (reason, message, id) => {
+    const intl = intlFor("fr", { ["web.routes.tabs.settings.networking." + id]: "Message traduit" });
+    expect(conditionMessageText(intl, {type: "AddressAssignment", reason, message}, { AddressAssignment: { cause: id } })).toBe("Message traduit");
+  });
+
   it("builds the lower-cased catalog id", () => {
     expect(conditionMessageId("AddressAssignment", "PoolNotFound")).toBe("condition.addressassignment.poolnotfound");
   });

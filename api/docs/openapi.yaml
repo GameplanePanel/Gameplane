@@ -4048,7 +4048,7 @@ paths:
     get:
       responses:
         '200':
-          description: OK
+          description: "Current server projection. An AddressInUse condition names the holder only after independent view authorization. Use status.conditionArgs.AddressAssignment.serverUID for the link. Other responses omit the holder."
     put:
       summary: Update the current server with its resource version
       description: >-

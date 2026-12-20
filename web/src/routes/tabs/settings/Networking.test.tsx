@@ -590,6 +590,7 @@ describe("NetworkingSection", () => {
           networking: { address: "203.0.113.50" },
         },
         status: {
+          conditionArgs: { AddressAssignment: { address: "203.0.113.50", server: "competing-server", serverUID: "other-uid" } },
           conditions: [
             {
               type: "AddressAssignment",
@@ -608,6 +609,7 @@ describe("NetworkingSection", () => {
       const link = screen.getByRole("link", { name: 'GameServer "competing-server"' });
       expect(link).toBeInTheDocument();
       expect(link).toHaveAttribute("href", expect.stringContaining("/servers/competing-server"));
+      expect(link).toHaveAttribute("href", expect.stringContaining("uid=other-uid"));
     });
 
     it("renders PoolNotFound condition message (T109)", () => {

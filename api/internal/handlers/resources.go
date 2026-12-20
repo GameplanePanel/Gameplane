@@ -276,12 +276,15 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 					accountDenied(w, req)
 					return
 				}
+				conflict := lookupAddressConflict(req.Context(), k, prior)
 				live, ok := currentResourceServer(req, reg, k, prior)
 				if !ok {
 					httperr.Write(w, req, apierrors.NewNotFound(gvr.GroupResource(), name))
 					return
 				}
-				writeJSON(w, projectCurrentServer(req.Context(), live))
+				projected := projectCurrentServer(req.Context(), live)
+				conflict.include(req.Context(), live, projected)
+				writeJSON(w, projected)
 				return
 			}
 			obj, err = k.Dynamic.Resource(gvr).Namespace(ns).Get(req.Context(), name, metav1.GetOptions{})

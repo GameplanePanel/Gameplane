@@ -8600,7 +8600,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
+                /** @description Current server projection. An AddressInUse condition names the holder only after independent view authorization. Use status.conditionArgs.AddressAssignment.serverUID for the link. Other responses omit the holder. */
                 200: {
                     headers: {
                         [name: string]: unknown;

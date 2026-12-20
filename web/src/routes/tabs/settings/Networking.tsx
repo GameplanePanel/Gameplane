@@ -22,7 +22,7 @@ import { assignmentAddress } from "@/lib/connectionAddress";
 import { Field } from "./Field";
 import type { SectionProps } from "./types";
 import { useOptionalIntl } from "@/lib/i18n/format";
-import { conditionMessageText } from "@/lib/i18n/conditionMessage";
+import { addressConflictTarget, conditionMessageText } from "@/lib/i18n/conditionMessage";
 
 const EXPOSE_LABELS = defineMessages({
   clusterIp: { id: "web.routes.tabs.settings.networking.expose_cluster_ip", defaultMessage: "ClusterIP (in-cluster only)", description: "Networking: Expose option label for ClusterIP, a service reachable only inside the cluster" },
@@ -327,6 +327,7 @@ function AddressAssignmentSection({
       <AddressStatusField
         condition={condition}
         messageText={conditionMessageText(intl, condition, status?.conditionArgs)}
+        conflict={addressConflictTarget(status?.conditionArgs)}
         serverNamespace={draft.metadata.namespace}
       />
 
@@ -358,10 +359,12 @@ function AddressAssignmentSection({
 function AddressStatusField({
   condition,
   messageText,
+  conflict,
   serverNamespace,
 }: {
   condition?: { reason?: string; message?: string; status?: string };
   messageText?: string;
+  conflict?: ReturnType<typeof addressConflictTarget>;
   serverNamespace?: string;
 }) {
   const intl = useOptionalIntl();
@@ -400,42 +403,8 @@ function AddressStatusField({
     };
   };
 
-  // Parse AddressInUse message to extract the conflicting server name.
-  // Message format: "Requested address "<address>" is already in use by GameServer "<name>"."
-  // The operator names conflicting servers as:
-  // - "namespace/name" if from a different namespace
-  // - bare "name" if from the same namespace
-  const parseConflictingServer = (
-    message?: string,
-  ): { name: string; namespace?: string } | null => {
-    if (!message || !message.includes('is already in use by GameServer')) {
-      return null;
-    }
-    // Extract the server identifier between the last pair of quotes.
-    // Pattern: GameServer "name" or GameServer "namespace/name"
-    const match = message.match(/GameServer "([^"]+)"/);
-    if (!match || !match[1]) {
-      return null;
-    }
-    const identifier = match[1];
-    // Check if the identifier contains a "/" separator (cross-namespace)
-    if (identifier.includes('/')) {
-      const parts = identifier.split('/');
-      // Guard against malformed input: must be exactly 2 parts, both non-empty
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        return { name: parts[1], namespace: parts[0] };
-      }
-      // Malformed cross-namespace identifier; return null to fall back to plain message
-      return null;
-    }
-    // Same namespace: use the viewed server's namespace
-    return { name: identifier, namespace: serverNamespace };
-  };
-
   const badge = getBadgeColor(condition.reason, condition.status);
-  const conflictingServer = condition.reason === "AddressInUse"
-    ? parseConflictingServer(condition.message)
-    : null;
+  const conflictingServer = condition.reason === "AddressInUse" ? conflict : undefined;
 
   return (
     <Field
@@ -454,11 +423,11 @@ function AddressStatusField({
               <>{intl.formatMessage(
                 { id: "web.routes.tabs.settings.networking.address_in_use", defaultMessage: "Requested address {address} is already in use by <link>GameServer \"{name}\"</link>.", description: "Networking: status text when the requested address is taken by another GameServer; {address} is the IP address and {name} is the other server's name; link wraps that server's name and links to it" },
                 {
-                  address: condition.message?.match(/"([^"]+)"/)?.[1] ?? "",
+                  address: conflictingServer.address,
                   name: conflictingServer.name,
                   link: (chunks) => (
                     <Link
-                      {...serverLink({ cluster: target.cluster, name: conflictingServer.name, namespace: conflictingServer.namespace ?? target.namespace })}
+                      {...serverLink({ cluster: target.cluster, name: conflictingServer.name, namespace: conflictingServer.namespace ?? target.namespace, uid: conflictingServer.uid })}
                       className="text-primary hover:underline"
                     >
                       {chunks}

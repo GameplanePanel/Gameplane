@@ -16003,6 +16003,10 @@
     "defaultMessage": "Address and pool currently bound to this server by the operator.",
     "description": "Networking: hint under the current assignment label saying the address and pool are bound to this server by the operator"
   },
+  "web.routes.tabs.settings.networking.address_hidden": {
+    "defaultMessage": "The requested address is already in use.",
+    "description": "Load balancer conflict when no other server can be linked"
+  },
   "web.routes.tabs.settings.networking.address_in_use": {
     "defaultMessage": "Requested address {address} is already in use by <link>GameServer \"{name}\"</link>.",
     "description": "Networking: status text when the requested address is taken by another GameServer; {address} is the IP address and {name} is the other server's name; link wraps that server's name and links to it"
@@ -16022,6 +16026,10 @@
   "web.routes.tabs.settings.networking.address_status": {
     "defaultMessage": "Address status",
     "description": "Networking: field label for the status of the address assignment, taken from the server's address condition"
+  },
+  "web.routes.tabs.settings.networking.allocation_failed": {
+    "defaultMessage": "The address manager could not allocate an address.",
+    "description": "Load balancer failure when the provider diagnostic is private"
   },
   "web.routes.tabs.settings.networking.allow_list_placeholder": {
     "defaultMessage": "203.0.113.0/24 10.0.0.0/8",
@@ -16178,6 +16186,14 @@
   "web.routes.tabs.settings.networking.pin_a_nodeport_or_override_the_service": {
     "defaultMessage": "Pin a NodePort or override the Service port for a named template port.",
     "description": "Networking: hint under the port overrides label explaining that overrides pin a NodePort or change the Service port for a template port"
+  },
+  "web.routes.tabs.settings.networking.pool_exhausted": {
+    "defaultMessage": "The requested pool has no available addresses.",
+    "description": "Load balancer allocation failed because no addresses remain in the pool"
+  },
+  "web.routes.tabs.settings.networking.pool_missing": {
+    "defaultMessage": "The requested address pool was not found.",
+    "description": "Load balancer failure without a verified pool name"
   },
   "web.routes.tabs.settings.networking.pool_name": {
     "defaultMessage": "pool-name",
