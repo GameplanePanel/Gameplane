@@ -7,6 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 )
 
@@ -42,6 +45,14 @@ func TestSFTPCredentialRevocationDuties(t *testing.T) {
 	}
 	if rec := sftpSelfDo(t, h, http.MethodDelete, fmt.Sprintf("/%d/sftp/keys/%d", admin, adminKey.ID), ""); rec.Code != 403 {
 		t.Fatal(rec.Code, rec.Body.String())
+	}
+	// Incomplete ownership inventory cannot authorize a key removal.
+	// The subsequent authorized request must still find the same key.
+	withoutInventory := chi.NewRouter()
+	withoutInventory.Use(testRuntimeSession(&access.Runtime{Store: e.store}, actor))
+	mountSFTPRoutes(withoutInventory, e.sessions, e.store)
+	if rec := sftpSelfDo(t, withoutInventory, http.MethodDelete, fmt.Sprintf("%s/keys/%d", base, key.ID), ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("missing ownership inventory: %d %s", rec.Code, rec.Body)
 	}
 	if rec := sftpSelfDo(t, h, http.MethodDelete, fmt.Sprintf("%s/keys/%d", base, key.ID), ""); rec.Code != 204 {
 		t.Fatal(rec.Code, rec.Body.String())

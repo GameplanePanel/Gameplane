@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -59,6 +60,7 @@ func sftpDutyActor(t *testing.T, store *db.Store, keys ...string) *auth.User {
 
 func sftpAdminRouter(actor *auth.User, sessions *auth.SessionStore, store *db.Store, sftpCaller bool) http.Handler {
 	r := chi.NewRouter()
+	r.Use(testRuntimeSession(&access.Runtime{Store: store, Registry: bindingTestRegistry()}, nil))
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			ctx := auth.WithUser(req.Context(), actor)

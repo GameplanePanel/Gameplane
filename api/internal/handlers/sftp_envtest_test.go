@@ -15,9 +15,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -28,13 +28,10 @@ func sftpEnvtestServer(t *testing.T, store *db.Store, sessions *auth.SessionStor
 	t.Helper()
 	caller := sftpDutyActor(t, store, perms...)
 	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), caller)))
-		})
-	})
-	r.Use(rbac.Middleware(nil))
-	MountUsers(r, store, sessions, kube.NewRegistry(scope.DefaultCluster))
+	rt := &access.Runtime{Store: store, Registry: bindingTestRegistry()}
+	r.Use(testRuntimeSession(rt, caller))
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountUsers(r, store, sessions, rt.Registry)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv
@@ -210,6 +207,7 @@ func sftpEnvtestSelfServer(t *testing.T, store *db.Store, sessions *auth.Session
 	t.Helper()
 	caller := &auth.User{ID: uid, Username: "self", Role: "viewer", Perms: map[string]map[string]map[string]struct{}{}}
 	r := chi.NewRouter()
+	rt := &access.Runtime{Store: store, Registry: bindingTestRegistry()}
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			ctx := auth.WithUser(req.Context(), caller)
@@ -219,8 +217,8 @@ func sftpEnvtestSelfServer(t *testing.T, store *db.Store, sessions *auth.Session
 			next.ServeHTTP(w, req.WithContext(ctx))
 		})
 	})
-	r.Use(rbac.Middleware(nil))
-	MountUsers(r, store, sessions, kube.NewRegistry(scope.DefaultCluster))
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountUsers(r, store, sessions, rt.Registry)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv

@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
@@ -52,6 +53,7 @@ func newMCPTokenEnv(t *testing.T) mcpTokenEnv {
 // request as authenticated by an MCP token, which the routes must refuse.
 func mcpTokenRouter(env mcpTokenEnv, uid int64, tokenAuthed bool) http.Handler {
 	r := chi.NewRouter()
+	r.Use(testRuntimeSession(&access.Runtime{Store: env.store, Registry: bindingTestRegistry()}, nil))
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			perms, err := auth.LoadPrimaryPerms(req.Context(), env.store.DB, uid)
