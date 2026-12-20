@@ -259,16 +259,16 @@ func TestOperatorWithoutReviewedPathsThroughHTTP(t *testing.T) {
 			{Action: "files.write", Selector: sa.Selector{Path: "server.cfg", Mode: "exact"}, Operation: access.Projection("files.write"), Value: "file"},
 		}
 		body := map[string]any{"expectedUid": string(gs.GetUID()), "requests": req}
-		rr := doWithUser(t, r, http.MethodPost, server+"/access/preview", body, user)
+		rr := doWithUserContext(ctx, t, r, http.MethodPost, server+"/access/preview", body, user)
 		var d []access.Decision
 		if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &d) != nil || len(d) != 2 || d[0].Status != decision || d[1].Status != access.Denied {
 			t.Fatalf("%s preview = %d %s", value, rr.Code, rr.Body)
 		}
-		if rr := doWithUser(t, r, http.MethodPost, server+"/files/write?path=server.cfg", "changed", user); rr.Code != 403 {
+		if rr := doWithUserContext(ctx, t, r, http.MethodPost, server+"/files/write?path=server.cfg", "changed", user); rr.Code != 403 {
 			t.Fatalf("%s file write = %d %s", value, rr.Code, rr.Body)
 		}
 		data := sectionData{UID: string(gs.GetUID()), ResourceVersion: gs.GetResourceVersion(), Fields: map[string]any{"description": value}}
-		if rr := doWithUser(t, r, http.MethodPut, server+"/settings/general", data, user); rr.Code != status {
+		if rr := doWithUserContext(ctx, t, r, http.MethodPut, server+"/settings/general", data, user); rr.Code != status {
 			t.Fatalf("%s save = %d %s, want %d", value, rr.Code, rr.Body, status)
 		}
 		live, err := k.GetServer(ctx, ns, gs.GetName())

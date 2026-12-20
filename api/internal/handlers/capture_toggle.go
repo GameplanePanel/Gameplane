@@ -29,11 +29,11 @@ func sameCaptureInputs(reviewed, current *unstructured.Unstructured) bool {
 		return false
 	}
 	inputs := func(obj *unstructured.Unstructured) map[string]any {
-		copy := obj.DeepCopy()
-		delete(copy.Object, "status")
-		copy.SetResourceVersion("")
-		copy.SetManagedFields(nil)
-		return copy.Object
+		stable := obj.DeepCopy()
+		delete(stable.Object, "status")
+		stable.SetResourceVersion("")
+		stable.SetManagedFields(nil)
+		return stable.Object
 	}
 	return reflect.DeepEqual(inputs(reviewed), inputs(current))
 }
