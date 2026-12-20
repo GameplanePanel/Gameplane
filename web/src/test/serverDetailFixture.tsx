@@ -32,7 +32,8 @@ vi.mock("@/routes/tabs/Backups", () => ({ BackupsTab: () => <div>backups-tab</di
 vi.mock("@/routes/tabs/Overview", () => ({ OverviewTab: ({revealEvents}: {revealEvents?: boolean}) => <div data-reveal-events={revealEvents}>overview-tab</div> }));
 vi.mock("@/routes/tabs/Settings", () => ({ SettingsTab: ({initialSection}:{initialSection?:string}) => <div data-section={initialSection}>settings-tab</div> }));
 
-export { ServerDetailPage } from "@/routes/ServerDetail";
+// A static re-export loads the route before Vitest installs the router and tab mocks.
+export const { ServerDetailPage } = await import("@/routes/ServerDetail");
 
 export function makeServer(overrides: Parameters<typeof serverFixture>[0] = {}) {
   return serverFixture({ ...overrides, metadata: { uid: "alpha-uid", ...overrides.metadata } });
