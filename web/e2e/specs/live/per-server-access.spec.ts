@@ -149,6 +149,31 @@ test.describe("per-server access on a live panel", () => {
       expect(response.status(), await response.text()).toBe(200);
       const current = await read<{spec: {networking: {hostname: string}}}>(request, location(staging.name));
       expect(current.spec.networking.hostname).toBe(value);
+
+      // A second tab replaces both browser cookies. The original tab must
+      // retire its editor and cached projections before showing that account.
+      const next = await seedUser(request, {
+        username: "unassigned-" + stamp,
+        role: "@assigned-servers-only",
+      });
+      resources.push(next);
+      await expect(input).toBeEditable();
+      await input.fill("unsaved-" + stamp + ".example.test");
+      await expect(page.getByRole("button", { name: "Save changes", exact: true })).toBeEnabled();
+      const otherTab = await context.newPage();
+      const login = new LoginPage(otherTab);
+      await login.goto();
+      await login.login(next.username, next.password);
+      await otherTab.waitForURL(url => url.pathname === "/");
+      await page.bringToFront();
+      await page.waitForURL(url => url.pathname === "/", { timeout: 30_000 });
+      await expect(page.getByText(next.username, { exact: true }).first()).toBeVisible();
+      await expect(input).toHaveCount(0);
+      await expect(page.getByText(staging.name, { exact: true })).toHaveCount(0);
+      const hidden = await context.request.get(location(staging.name), { headers: { Accept: "application/json" } });
+      expect(hidden.status()).toBe(404);
+      const after = await read<{spec: {networking: {hostname: string}}}>(request, location(staging.name));
+      expect(after.spec.networking.hostname).toBe(value);
     } finally {
       await context.close();
       for (const resource of resources.reverse()) await resource.cleanup(request);
@@ -824,7 +849,7 @@ test.describe("per-server access on a live panel", () => {
         clean.push(next);
         // Cleanup of the old fixture must never delete its replacement.
         const stale = await deleteSeededServer(request, server);
-        expect([403, 404]).toContain(stale.status());
+        expect(stale.status()).toBe(409);
         const replacement = await read<{ metadata: { uid: string } }>(
           request,
           target,
@@ -838,11 +863,20 @@ test.describe("per-server access on a live panel", () => {
         [existing, match, outsider, independent],
         [elsewhere],
       );
+      const previousUID = outsider.uid;
       outsider = await replaceTemplate(outsider, valheim.name);
       await expectVisibility(
         [existing, match, independent],
         [outsider, elsewhere],
       );
+      // A stale pin must not disclose that a now-hidden replacement exists.
+      const hidden = await ctx.request.get(location(outsider.name), {
+        headers: {
+          Accept: "application/json",
+          "X-Gameplane-Server-UID": previousUID,
+        },
+      });
+      expect(hidden.status()).toBe(404);
       const savedBindings = await read<{ roleName: string }[]>(
         request,
         bindings + "?cluster=local",
