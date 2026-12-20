@@ -15,6 +15,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func TestRegistrationCannotPopulateAnotherClustersMissingCredential(t *testing.T) {
@@ -86,36 +89,107 @@ func TestStandaloneRegistrationRecoversOwnedMatchingOrphanThroughRoute(t *testin
 	assertManagementCiphertext(t, store, secret.Name, standaloneTestKubeconfig)
 }
 
-type cancelledRegistrationStore struct {
-	kube.ClusterStore
-	cancel context.CancelFunc
+// Observe the real cleanup boundary without changing the kind of
+// registration store. Supplying a ClusterStore selects standalone mode.
+type credentialDeleteProbe struct {
+	kube.SecretStore
+	target        string
+	before        func(context.Context) error
+	calls         int
+	bounded       bool
+	preconditions *metav1.Preconditions
+	result        error
 }
 
-func (s cancelledRegistrationStore) Create(context.Context, *unstructured.Unstructured, metav1.CreateOptions, ...string) (*unstructured.Unstructured, error) {
-	s.cancel()
-	return nil, context.Canceled
+func (s *credentialDeleteProbe) Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error {
+	if name != s.target {
+		return s.SecretStore.Delete(ctx, name, opts)
+	}
+	s.calls++
+	_, deadline := ctx.Deadline()
+	s.bounded = deadline && ctx.Err() == nil
+	s.preconditions = opts.Preconditions
+	if s.before != nil {
+		if err := s.before(ctx); err != nil {
+			return err
+		}
+	}
+	s.result = s.SecretStore.Delete(ctx, name, opts)
+	return s.result
+}
+
+func observeCredentialDeletion(t *testing.T, home *kube.Client, name string) *credentialDeleteProbe {
+	t.Helper()
+	probe := &credentialDeleteProbe{SecretStore: home.Secrets(standaloneTestNamespace), target: name}
+	home.SecretStore = func(ns string) kube.SecretStore {
+		if ns != standaloneTestNamespace {
+			t.Fatalf("unexpected credential namespace %q", ns)
+		}
+		return probe
+	}
+	return probe
+}
+
+func (s *credentialDeleteProbe) assertPinned(t *testing.T, original *corev1.Secret) {
+	t.Helper()
+	p := s.preconditions
+	if s.calls != 1 || !s.bounded || !identifiedCredential(original, standaloneTestNamespace, s.target) ||
+		p == nil || p.UID == nil || *p.UID != original.UID || p.ResourceVersion == nil || *p.ResourceVersion != original.ResourceVersion {
+		t.Fatalf("unverified cleanup of %s: calls=%d bounded=%t conditions=%+v", s.target, s.calls, s.bounded, p)
+	}
 }
 
 func TestKubernetesRegistrationCancellationUsesIndependentCleanupContext(t *testing.T) {
-	home := fakeKubeClientWithClusters()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	home.ClusterStore = cancelledRegistrationStore{ClusterStore: home.Clusters(), cancel: cancel}
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "cluster-remote-kubeconfig", Labels: map[string]string{kube.ClusterKubeconfigLabel: "true"}}, Data: map[string][]byte{"kubeconfig": []byte(standaloneTestKubeconfig)}}
-	reg := clusterTestRegistry(home)
-	router := liveClusterTestRouter(t, reg, nil)
-	MountClusters(router, reg, home, standaloneTestNamespace)
-	body, err := json.Marshal(clusterCreateReq{Name: "remote", Kubeconfig: standaloneTestKubeconfig})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequestWithContext(auth.WithUser(ctx, testAdminUser()), http.MethodPost, "/clusters", bytes.NewReader(body))
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	if ctx.Err() == nil || rec.Code == http.StatusCreated {
-		t.Fatal("registration did not reach the cancellation boundary")
-	}
-	if _, err := home.Secrets(standaloneTestNamespace).Get(t.Context(), secret.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("cancelled Kubernetes registration stranded a credential: %v", err)
+	for _, stage := range []string{"before commit", "after commit"} {
+		t.Run(stage, func(t *testing.T) {
+			home := fakeKubeClientWithClusters()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			probe := observeCredentialDeletion(t, home, clusterKubeconfigSecretName("remote"))
+			dyn := home.Dynamic.(*dynamicfake.FakeDynamicClient)
+			var issued *corev1.Secret
+			dyn.PrependReactor("create", kube.GVRCluster.Resource, func(action ktesting.Action) (bool, runtime.Object, error) {
+				var err error
+				issued, err = probe.Get(ctx, probe.target, metav1.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// A timeout after the server committed the CR is ambiguous.
+				// Cleanup must detect the live reference and preserve its Secret.
+				if stage == "after commit" {
+					created := action.(ktesting.CreateAction).GetObject().(*unstructured.Unstructured).DeepCopy()
+					testObjectIdentity(created)
+					if err := dyn.Tracker().Create(kube.GVRCluster, created, ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+				cancel()
+				return true, nil, context.Canceled
+			})
+			reg := clusterTestRegistry(home)
+			router := liveClusterTestRouter(t, reg, nil)
+			MountClusters(router, reg, home, standaloneTestNamespace)
+			body, err := json.Marshal(clusterCreateReq{Name: "remote", Kubeconfig: standaloneTestKubeconfig})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequestWithContext(auth.WithUser(ctx, testAdminUser()), http.MethodPost, "/clusters", bytes.NewReader(body))
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if ctx.Err() == nil || issued == nil || rec.Code < 400 {
+				t.Fatalf("registration did not fail at cancellation: HTTP %d", rec.Code)
+			}
+			secret, err := probe.Get(t.Context(), probe.target, metav1.GetOptions{})
+			if stage == "after commit" {
+				if err != nil || probe.calls != 0 || secret.UID != issued.UID {
+					t.Fatalf("failed to preserve a live credential: calls=%d err=%v", probe.calls, err)
+				}
+				return
+			}
+			probe.assertPinned(t, issued)
+			if probe.result != nil || !apierrors.IsNotFound(err) {
+				t.Fatalf("cancelled registration stranded a credential: delete=%v read=%v", probe.result, err)
+			}
+		})
 	}
 }

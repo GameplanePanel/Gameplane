@@ -249,6 +249,7 @@ func TestNamespaceDiscoveryOnlyConfirmsVisibleServers(t *testing.T) {
 	listed.SetAnnotations(map[string]string{"gameplane.local/owner-id": strconv.FormatInt(owner.ID, 10)})
 	current := listed.DeepCopy()
 	var pages, gets []string
+	var duringConfirmation *unstructured.Unstructured
 	var repeatTail, cycle bool
 	dyn.PrependReactor("list", "gameservers", func(action ktesting.Action) (bool, runtime.Object, error) {
 		opts := action.(interface{ GetListOptions() metav1.ListOptions }).GetListOptions()
@@ -279,6 +280,9 @@ func TestNamespaceDiscoveryOnlyConfirmsVisibleServers(t *testing.T) {
 	})
 	dyn.PrependReactor("get", "gameservers", func(action ktesting.Action) (bool, runtime.Object, error) {
 		gets = append(gets, action.(ktesting.GetAction).GetName())
+		if len(gets) == 2 && duringConfirmation != nil {
+			return true, duringConfirmation, nil
+		}
 		return true, current, nil
 	})
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -295,7 +299,17 @@ func TestNamespaceDiscoveryOnlyConfirmsVisibleServers(t *testing.T) {
 			t.Fatalf("LIST pages %q, GET servers %q; want %q and %q", pages, gets, wantPages, wantGets)
 		}
 	}
-	check([]string{ns}, []string{"", "second"}, []string{"arena"})
+	// The first GET confirms a visible LIST candidate. The final GET
+	// detects ownership or identity changes before the policy snapshot.
+	// Neither reads the hidden server.
+	check([]string{ns}, []string{"", "second"}, []string{"arena", "arena"})
+	duringConfirmation = listed.DeepCopy()
+	duringConfirmation.SetAnnotations(nil)
+	check(nil, []string{"", "second"}, []string{"arena", "arena"})
+	duringConfirmation = listed.DeepCopy()
+	duringConfirmation.SetUID("replacement")
+	check(nil, []string{"", "second"}, []string{"arena", "arena"})
+	duringConfirmation = nil
 	current.SetAnnotations(nil)
 	check(nil, []string{"", "second", "tail"}, []string{"arena"})
 	current = listed.DeepCopy()

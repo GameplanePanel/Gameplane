@@ -50,12 +50,36 @@ func inventoryDataCalls(t *testing.T, k *kube.Client) int {
 
 var clusterFixtureSequence atomic.Int64
 
+func TestClusterFixtureGeneratedIDsSQLite(t *testing.T) {
+	checkClusterFixtureGeneratedIDs(t, newTestStore(t))
+}
+
+func checkClusterFixtureGeneratedIDs(t *testing.T, store *db.Store) {
+	t.Helper()
+	rt := &access.Runtime{Registry: bindingTestRegistry(), Store: store}
+	first, _ := fixturePrincipal(t.Context(), t, rt, testAdminUser())
+	reader := workloadTestActor(t, store, "rotation-reader", "viewer")
+	second, _ := fixturePrincipal(t.Context(), t, rt, testAdminUser())
+
+	seen := map[int64]bool{}
+	for _, actor := range []*auth.User{first, reader, second} {
+		if actor.ID <= 0 || seen[actor.ID] {
+			t.Fatalf("invalid or reused fixture ID %d for %s", actor.ID, actor.Username)
+		}
+		seen[actor.ID] = true
+		var username string
+		if err := store.DB.QueryRowContext(t.Context(), "SELECT username FROM users WHERE id=?", actor.ID).Scan(&username); err != nil || username != actor.Username {
+			t.Fatalf("fixture ID %d resolves to %q, want %q, err=%v", actor.ID, username, actor.Username, err)
+		}
+	}
+}
+
 // Each request describes a distinct test principal. Translate old synthetic
 // wildcard fixtures into explicit grants on the registered workloads. Keep
 // panel duties in the primary binding and authenticate the resulting cookie.
 func fixturePrincipal(ctx context.Context, t *testing.T, rt *access.Runtime, source *auth.User) (*auth.User, func(http.Handler) http.Handler) {
 	t.Helper()
-	actor := &auth.User{ID: 10000 + clusterFixtureSequence.Add(1), Role: source.Role, Perms: map[string]map[string]map[string]struct{}{}}
+	actor := &auth.User{Username: fmt.Sprintf("cluster-actor-%d", clusterFixtureSequence.Add(1)), Role: source.Role, Perms: map[string]map[string]map[string]struct{}{}}
 	var primary []string
 	for cluster, namespaces := range source.Perms {
 		if cluster == "*" {

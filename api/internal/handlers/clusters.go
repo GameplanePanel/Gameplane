@@ -66,21 +66,6 @@ func clusterKubeconfigSecretName(cluster string) string {
 	return "cluster-" + cluster + "-kubeconfig"
 }
 
-// deleteClusterKubeconfigSecret deletes only the API's fixed-name or rotated
-// kubeconfig credential. Legacy fixed names predate managed-by labelling;
-// rotated names require both ownership labels. Other references are preserved.
-func deleteClusterKubeconfigSecret(ctx context.Context, k *kube.Client, ns, cluster, secretName string) error {
-	secret, err := clusterKubeconfigSecret(ctx, k, ns, cluster, secretName)
-	if err != nil {
-		return err
-	}
-	h := clustersHandler{k: k, namespace: ns}
-	if !h.credentialDetached(ctx, cluster, secretName) {
-		return apierrors.NewConflict(corev1.Resource("secrets"), secretName, errors.New("credential may still be in use"))
-	}
-	return k.Secrets(ns).Delete(ctx, secretName, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(secret)})
-}
-
 func identifiedCredential(secret *corev1.Secret, ns, name string) bool {
 	return secret != nil && secret.Namespace == ns && secret.Name == name && secret.UID != "" &&
 		secret.ResourceVersion != "" && secret.DeletionTimestamp == nil

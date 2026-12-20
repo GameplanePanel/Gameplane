@@ -91,7 +91,18 @@ func seedFleetActorContext(ctx context.Context, t *testing.T, rt *access.Runtime
 	if user.Role == "admin" {
 		role = "admin"
 	}
-	if _, err := rt.Store.DB.ExecContext(ctx, "INSERT INTO users (id,username,role) VALUES(?,?,?)", user.ID, name, role); err != nil {
+	// A registration fixture can also insert unrelated users between
+	// requests. Let the database allocate those actors' IDs too.
+	if user.ID == 0 {
+		if user.Username == "" {
+			t.Fatal("an automatically numbered fixture user needs a username")
+		}
+		err := rt.Store.DB.QueryRowContext(ctx, "INSERT INTO users (username,role) VALUES(?,?) RETURNING id", user.Username, role).Scan(&user.ID)
+		if err != nil || user.ID <= 0 {
+			t.Fatalf("allocate user ID on %s: id=%d, err=%v", rt.Store.Driver, user.ID, err)
+		}
+		name = user.Username
+	} else if _, err := rt.Store.DB.ExecContext(ctx, "INSERT INTO users (id,username,role) VALUES(?,?,?)", user.ID, name, role); err != nil {
 		t.Fatal(err)
 	}
 	pgBindContext(ctx, t, rt.Store, user.ID, role)

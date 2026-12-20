@@ -71,7 +71,11 @@ func TestRegistrationDiscoveryAndCredentialCleanupRequireCompleteInventory(t *te
 			if allowed, err := h.checkRegistrationCredential(ctx, "candidate", secretName, true); allowed || (err == nil && scenario != "complete") {
 				t.Fatalf("registration allowed=%t error=%v", allowed, err)
 			}
-			if err := deleteClusterKubeconfigSecret(t.Context(), home, h.namespace, "candidate", secretName); err == nil {
+			secret, err := clusterKubeconfigSecret(ctx, home, h.namespace, "candidate", secretName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if h.cleanupKubeconfigCredential(ctx, "candidate", secret) {
 				t.Fatal("unguarded credential deletion")
 			}
 			if _, err := home.Secrets(h.namespace).Get(t.Context(), secretName, metav1.GetOptions{}); err != nil {
