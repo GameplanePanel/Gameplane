@@ -195,6 +195,10 @@ each site. The test compares the previews to the requests, refuses a
 mismatched generation, checks both the Restore and GameServer UIDs and
 reads both volumes after each copy. The remote upload and download run
 through the deployed gateway.
+The test stops the remote game, tries the other server's UID and checks a
+history reader without file permissions. Neither request can start the
+file-only pod. An authorized request then reads the restored marker.
+The game stays stopped and the local server keeps its own data.
 
 This scenario is non-parallel because it temporarily changes the shared remote
 Helm release and mounted trust. Its temporary resources and gateway installation

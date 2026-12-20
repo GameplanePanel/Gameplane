@@ -95,6 +95,23 @@ func (s *archiveSite) download(t *testing.T, backup, otherUID string) {
 // Four independent accounts on each site exercise the archive duties with
 // the same server name and distinct identities, data volumes and repositories.
 func (p *gatewayParity) archiveConfirmation(t *testing.T) {
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 15*time.Second)
+		defer cancel()
+		out, err := p.remote.Kubectl(ctx, "-n", "gameplane-system", "logs", "deployment/gameplane-gateway", "--tail=100")
+		if err != nil {
+			t.Log("gateway archive diagnostics unavailable")
+			return
+		}
+		for line := range strings.SplitSeq(out, "\n") {
+			if strings.Contains(line, "gateway archive worker request failed") {
+				t.Log(line)
+			}
+		}
+	})
 	const ns = archivePairNamespace
 	server, template := p.name+"-ar", p.template+"-ar"
 	sites := []*archiveSite{
@@ -212,5 +229,52 @@ func (p *gatewayParity) archiveConfirmation(t *testing.T) {
 				checkData(t, peer)
 			}
 		})
+	}
+	t.Run("stopped-files", func(t *testing.T) {
+		sites[1].stoppedFiles(t, sites[0].uid)
+		checkData(t, sites[0])
+	})
+}
+
+// A read on a stopped server uses a separate agent pod. A stale pin must
+// not provision that pod, and a good read must leave the game stopped.
+func (s *archiveSite) stoppedFiles(t *testing.T, otherUID string) {
+	t.Helper()
+	selected := *s.pair.client
+	selected.serverUID = s.uid
+	path := "/servers/" + s.server
+	s.pair.expect(t, &selected, http.MethodPost, path+":stop"+s.query(), nil, http.StatusAccepted)
+	pods := s.env.K8s.CoreV1().Pods(archivePairNamespace)
+	stopped := func() (bool, string) {
+		_, err := pods.Get(t.Context(), s.server+"-0", metav1.GetOptions{})
+		return apierrors.IsNotFound(err), fmt.Sprintf("game pod still present or unavailable: %v", err)
+	}
+	s.env.Eventually(t, 3*time.Minute, stopped)
+	read := path + "/files/read" + s.query() + "&path=/site.txt"
+	stale := selected
+	stale.serverUID = otherUID
+	s.pair.expect(t, &stale, http.MethodGet, read, nil, http.StatusConflict)
+	s.pair.expect(t, s.member(t, "backups.view"), http.MethodGet, read, nil, http.StatusForbidden)
+	gs, err := s.env.Dyn.Resource(gameServerGVR).Namespace(archivePairNamespace).Get(t.Context(), s.server, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gs.GetUID()) != s.uid || gs.GetAnnotations()["gameplane.local/files-requested-at"] != "" {
+		t.Fatal("denied read changed the stopped server or requested a file agent")
+	}
+	got := s.pair.expect(t, &selected, http.MethodGet, read, nil, http.StatusOK)
+	if strings.TrimSpace(string(got)) != s.marker {
+		t.Fatalf("stopped server marker = %q, want %q", got, s.marker)
+	}
+	pod, err := pods.Get(t.Context(), s.server+"-files", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := metav1.GetControllerOf(pod)
+	if owner == nil || string(owner.UID) != s.uid || pod.Labels["app.kubernetes.io/name"] != "gameplane-files" {
+		t.Fatal("stopped server read did not use its own file-only pod")
+	}
+	if ok, why := stopped(); !ok {
+		t.Fatal(why)
 	}
 }
