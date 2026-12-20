@@ -73,6 +73,15 @@ func TestExplicitManualAccess(t *testing.T) {
 	if err := store.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM users WHERE username LIKE 'candidate%'").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("persisted accounts=%d err=%v", count, err)
 	}
+	var pending string
+	if err := store.DB.QueryRowContext(t.Context(), `SELECT u.username FROM users u
+		JOIN user_role_bindings b ON b.user_id=u.id AND b.role_name=u.role
+		JOIN member_account_invitations i ON i.user_id=u.id AND i.primary_role=u.role
+		WHERE u.role=? AND b.binding_kind='primary' AND b.cluster='local' AND b.namespace='*'
+		AND i.issuer_id=? AND i.targets='[]' AND i.server_uid='' AND COALESCE(u.pw_hash,'')=''`,
+		assignedServersOnly, caller.ID).Scan(&pending); err != nil || pending != "candidate2" {
+		t.Fatalf("expected the one explicit account-only invitation, got %q: %v", pending, err)
+	}
 	for _, permission := range []string{"users:create", "users:assignRole", "roles:read"} {
 		if _, err := store.DB.ExecContext(t.Context(), "INSERT INTO role_permissions(role_name,permission) VALUES ('inviter',?)", permission); err != nil {
 			t.Fatal(err)

@@ -82,3 +82,30 @@ func TestRolesPriv_UpdateAddingPrivilegedPermissionGate(t *testing.T) {
 		t.Fatalf("full admin edit adding users:manage: want 200 got %d body=%s", status, body)
 	}
 }
+
+func TestRolesPriv_ExistingGrantRequiresPrimaryAuthority(t *testing.T) {
+	srv, store, caller := testRoleAuthor(t, "roles:manage", "config:manage", "servers:read")
+	const name = "protected-panel-settings"
+	seedRole(t, store, name, "config:manage")
+	for _, next := range [][]string{{"servers:read", "config:manage"}, {"servers:read"}} {
+		status, body := doReq(t, http.MethodPatch, srv.URL+"/roles/"+name, map[string]any{
+			"description": "Attempted edit", "permissions": next,
+		})
+		if status != http.StatusForbidden {
+			t.Fatalf("delegated edit %v: got %d %s", next, status, body)
+		}
+		var description string
+		if err := store.DB.QueryRowContext(t.Context(), "SELECT description FROM roles WHERE name=?", name).Scan(&description); err != nil {
+			t.Fatal(err)
+		}
+		if description != "" || !roleHasPermission(t, store, name, "config:manage") || roleHasPermission(t, store, name, "servers:read") {
+			t.Fatalf("refused edit %v changed the role", next)
+		}
+	}
+
+	closed := newTestStore(t)
+	_ = closed.Close()
+	if allowed, err := panelRoleConveyable(t.Context(), closed.DB, name, caller); err == nil || allowed {
+		t.Fatalf("unreadable role permissions: allowed=%v err=%v", allowed, err)
+	}
+}
