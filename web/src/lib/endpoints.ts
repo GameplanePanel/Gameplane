@@ -834,7 +834,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     list: (ns?: string, cluster?: string, signal?: AbortSignal) => api<List<GameServer>>(withNS("/servers", ns), { cluster, signal }),
     get: (name: string, ns?: string, cluster?: string, signal?: AbortSignal) => api<GameServer>(withNS(`/servers/${name}`, ns), { cluster, signal }),
     create: (body: ServerCreate, cluster?: string) =>
-      api<GameServer>("/servers", { method: "POST", body: gameServerEnvelope(body), cluster }),
+      api<GameServer | undefined>("/servers", { method: "POST", body: gameServerEnvelope(body), cluster }),
     update: (name: string, body: GameServer, ns?: string, destinationUid?: string) =>
       api<GameServer>(withNS(`/servers/${name}`, ns), { method: "PUT", body, headers: recoveryHeaders(serverUID(name), undefined, destinationUid) }),
     remove: (name: string, ns?: string) =>
@@ -844,7 +844,7 @@ function makeResourceEndpoints(request: RequestClient, target?: { name?: string;
     clonePreview: (name: string, newName: string, ns?: string) =>
       api<{permitted: boolean; sourceGeneration: number; destinationUid?:string}>(withNS(`/servers/${encodeURIComponent(name)}/access/clone?newName=${encodeURIComponent(newName)}`, ns)),
     clone: (name: string, newName: string, ns?: string, sourceGeneration?: number, destinationUid?:string) =>
-      api<GameServer>(withNS(`/servers/${name}:clone`, ns), { method: "POST", body: {newName, sourceGeneration},
+      api<GameServer | undefined>(withNS(`/servers/${name}:clone`, ns), { method: "POST", body: {newName, sourceGeneration},
         headers: recoveryHeaders(serverUID(name), undefined, destinationUid) }),
     // Suspends the server and asks the operator to wipe its data volume.
     // `confirm` must equal the server name.

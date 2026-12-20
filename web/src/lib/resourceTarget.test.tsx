@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { QueryClient } from "@tanstack/react-query";
-import { ResourceTargetProvider, resourceKey, serverLink, useResourceTarget, useResourceClient, useResourceAccess, useResourcePermissions, resourceCan } from "./resourceTarget";
+import { ResourceTargetProvider, resourceKey, createdServerLink, serverLink, useResourceTarget, useResourceClient, useResourceAccess, useResourcePermissions, resourceCan } from "./resourceTarget";
 import { setCurrentCluster } from "./cluster";
 
 const target = { cluster: "remote", namespace: "games", name: "same", uid: "uid-1" };
@@ -28,7 +28,21 @@ describe("resource identity", () => {
     expect(result.current.explicit.Logs.downloadURL("same")).toContain("expectedUID=replacement");
   });
   it("constructs a fully scoped deep link without a global selector", () => {
-    expect(serverLink(target)).toEqual({ to: "/servers/$name", params: { name: "same" }, search: { cluster: "remote", ns: "games" } });
+    expect(serverLink(target)).toEqual({ to: "/servers/$name", params: { name: "same" }, search: { cluster: "remote", ns: "games", uid: "uid-1" } });
+    expect(serverLink({ cluster: "remote", namespace: "games", name: "other" }).search).toEqual({ cluster: "remote", ns: "games" });
+  });
+  it("opens only a new UID at the requested placement and name", () => {
+    const metadata = { name: "copy", namespace: "games", uid: "new" };
+    expect(createdServerLink(target, "copy", { metadata })).toEqual({
+      to: "/servers/$name", params: { name: "copy" }, search: { cluster: "remote", ns: "games", uid: "new" },
+    });
+    const fleet = { to: "/servers" };
+    expect(createdServerLink(target, "copy")).toEqual(fleet);
+    expect(createdServerLink({cluster: "remote"}, "copy", { metadata })).toEqual(fleet);
+    for (const invalid of [{ name: "other" }, { namespace: "other" }, { namespace: undefined },
+      { uid: undefined }, { uid: target.uid }, { uid: "" }, { uid: " " }, { uid: " new" }]) {
+      expect(createdServerLink(target, "copy", { metadata: { ...metadata, ...invalid } })).toEqual(fleet);
+    }
   });
   it("separates instance data while sharing namespace collections and the live server query", () => {
     const replaced = { ...target, uid: "uid-2" };

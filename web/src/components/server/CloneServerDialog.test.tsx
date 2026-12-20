@@ -216,7 +216,7 @@ describe("CloneServerDialog", () => {
       inspected.push(name);
       return HttpResponse.json({ permitted: name === "reviewed", sourceGeneration: 8, destinationUid:"backup-uid" });
     }));
-    vi.mocked(Servers.clone).mockResolvedValue({metadata:{name:"reviewed",namespace:"team-a"}} as never);
+    vi.mocked(Servers.clone).mockResolvedValue({metadata:{name:"reviewed",namespace:"team-a",uid:"uid-reviewed"}} as never);
     render(<CloneServerDialog target={target} open sourceName="source" ns="team-a" onOpenChange={() => {}} />, {wrapper:Wrapper});
     const submit = screen.getByRole("button", {name:"Clone server"});
     await waitFor(() => expect(inspected).toContain("source-copy"));
@@ -225,6 +225,9 @@ describe("CloneServerDialog", () => {
     await waitFor(() => expect(submit).toBeEnabled());
     await userEvent.click(submit);
     await waitFor(()=>expect(Servers.clone).toHaveBeenCalledWith("source","reviewed","team-a",8,"backup-uid"));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/servers/$name", params: { name: "reviewed" }, search: { cluster: "remote", ns: "team-a", uid: "uid-reviewed" },
+    }));
   });
 
   it.each([
@@ -284,7 +287,7 @@ describe("CloneServerDialog", () => {
   it("navigates to the clone with the source's namespace after a successful clone", async () => {
     const { Servers } = await import("@/lib/endpoints");
     vi.mocked(Servers.clone).mockResolvedValue({
-      metadata: { name: "source-copy", namespace: "team-a" },
+      metadata: { name: "source-copy", namespace: "team-a", uid: "clone-uid" },
       spec: { templateRef: { name: "minecraft-vanilla" } },
       status: {},
     } as never);
@@ -304,8 +307,22 @@ describe("CloneServerDialog", () => {
     await waitFor(()=>expect(mockNavigate).toHaveBeenCalledWith({
       to: "/servers/$name",
       params: { name: "source-copy" },
-      search: { cluster: "local", ns: "team-a" },
+      search: { cluster: "local", ns: "team-a", uid: "clone-uid" },
     }));
+  });
+
+  it("closes and refreshes inventory once when the committed clone is no longer readable", async () => {
+    const { Servers } = await import("@/lib/endpoints");
+    vi.mocked(Servers.clone).mockResolvedValue(undefined);
+    const close = vi.fn();
+    const refresh = vi.fn();
+    render(<CloneServerDialog target={local} open sourceName="source" ns="team-a" onOpenChange={close} onCloned={refresh} />, { wrapper: Wrapper });
+    await submitPreview();
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith({ to: "/servers" }));
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(Servers.clone).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledWith(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the dialog open and shows the conflict message when the name already exists", async () => {

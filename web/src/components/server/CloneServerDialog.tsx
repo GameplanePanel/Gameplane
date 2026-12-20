@@ -1,4 +1,4 @@
-import { useResourceClient, useResourceTarget, type ResourceTarget, serverLink, resourceKey } from "@/lib/resourceTarget";
+import { useResourceClient, useResourceTarget, type ResourceTarget, createdServerLink, resourceKey } from "@/lib/resourceTarget";
 import { useState } from "react";
 import { suggestedCloneName, useClonePreview, sameCloneReview, type CloneReview } from "@/lib/useClonePreview";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -88,18 +88,19 @@ function CloneForm({
         setStale(true);
         throw new Error(changed);
       }
-      return Servers.clone(sourceName,newName,resourceTarget.namespace,original.sourceGeneration,original.destinationUid);
+      const created = await Servers.clone(sourceName,newName,resourceTarget.namespace,original.sourceGeneration,original.destinationUid);
+      return { source: resourceTarget, link: createdServerLink(resourceTarget, newName, created) };
     },
     onError: error => {
       if (error instanceof APIError && error.status === 409 && error.body.trim() === "source changed") setStale(true);
     },
-    onSuccess: async (created) => {
+    onSuccess: async ({ source, link }) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
-      await qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "servers") });
-      await qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "my-servers") });
+      await qc.invalidateQueries({ queryKey: resourceKey(source, "servers") });
+      await qc.invalidateQueries({ queryKey: resourceKey(source, "my-servers") });
       onOpenChange(false);
       onCloned?.();
-      await nav(serverLink({ ...resourceTarget, name: created.metadata.name, namespace: created.metadata.namespace ?? resourceTarget.namespace }));
+      await nav(link);
     },
   });
 

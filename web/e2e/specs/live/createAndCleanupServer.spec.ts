@@ -39,6 +39,7 @@ test.describe("live: create and cleanup a busybox server", () => {
       const detailURL = new URL(page.url());
       expect(detailURL.searchParams.get("cluster")).toBe("local");
       expect(detailURL.searchParams.get("ns")).toBe("gameplane-games");
+      expect(detailURL.searchParams.get("uid")).toBe(server.uid);
       await expect(page.getByRole("heading", { name })).toBeVisible({ timeout: 15_000 });
       const detail = new ServerDetailPage(page);
       await detail.waitForRunning();

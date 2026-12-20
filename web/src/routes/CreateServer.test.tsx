@@ -57,7 +57,8 @@ function routeFetch(opts: { templates?: GameTemplate[]; create?: Response } = {}
     if (url.includes("/users/me")) return Promise.resolve(jsonRes(200, makeUser()));
     if (url.includes("/cluster")) return Promise.resolve(jsonRes(200, { nodes: [] }));
     if ((init?.method ?? "GET") === "POST") {
-      return Promise.resolve(opts.create ?? jsonRes(201, { metadata: { name: "mc-test" } }));
+      const { metadata } = JSON.parse(init?.body ?? "{}") as { metadata: { name: string } };
+      return Promise.resolve(opts.create ?? jsonRes(201, { metadata: { name: metadata.name, namespace: "gameplane-games", uid: "new-uid" } }));
     }
     return Promise.resolve(jsonRes(200, { items: opts.templates ?? [template()] }));
   });
@@ -178,11 +179,26 @@ describe("CreateServerWizard", () => {
     fireEvent.click(screen.getByRole("button", { name: /Continue to Review/i }));
     fireEvent.click(screen.getByRole("button", { name: /Create server/i }));
 
-    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({
+      to: "/servers/$name", params: { name: "mc-test" }, search: { cluster: "local", ns: "gameplane-games", uid: "new-uid" },
+    }));
     const postCall = fetchMock.mock.calls.find((c) => (c[1] as FetchInit).method === "POST")!;
     const body = JSON.parse((postCall[1] as FetchInit).body as string);
     expect(body.kind).toBe("GameServer");
     expect(body.spec.nodeSelector).toEqual({ "gameplane.local/pinned": "true" });
+  });
+
+  it("returns to inventory after a 201 with no readable projection and never retries the write", async () => {
+    routeFetch({ create: new Response(null, { status: 201 }) });
+    renderWithQuery(<CreateServerWizard />);
+    await pickTemplate(template());
+    fireEvent.change(screen.getByPlaceholderText("mc-hardcore"), { target: { value: "mc-test" } });
+    fireEvent.click(screen.getByRole("button", { name: /Continue to Network/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Continue to Review/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Create server/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/servers" }));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 
   it("sends requests equal to limits (Guaranteed QoS)", async () => {

@@ -40,6 +40,18 @@ import {
   screenshotModrinthProjects,
 } from "./screenshotData";
 
+async function mockProvision({ request }: { request: Request }) {
+  const query = new URL(request.url).searchParams;
+  const cluster = query.get("cluster") || "local";
+  const namespace = query.get("namespace") || "gameplane-games";
+  const body = await request.json() as { metadata?: { name?: string }; newName?: string };
+  const clone = new URL(request.url).pathname.endsWith(":clone");
+  const name = clone ? body.newName : body.metadata?.name;
+  if (!name) return new HttpResponse(null, { status: 400 });
+  const uid = [cluster, namespace, name].join("/");
+  return HttpResponse.json(makeServer({ metadata: { name, namespace, uid } }), { status: clone ? 200 : 201 });
+}
+
 function mockCaptureToggle({request}: {request:Request}) {
   const name = new URL(request.url).pathname.split("/").at(-1)!.split(":")[0];
   return HttpResponse.json({name, status:{capture:{ready:false, activeCapture:null, lastCaptureTime:null, sidecarRestarts:0}}});
@@ -261,16 +273,7 @@ export const handlers = [
     ? [makeServer({ metadata: { name: "team-a-shared", namespace: "team-a" } })]
     : [] })),
   http.get(/\/servers\/[^/]+:shares$/, () => HttpResponse.json([])),
-  http.post("/servers", async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as {
-      metadata?: { name?: string };
-    } | null;
-    return HttpResponse.json(
-      makeServer({
-        metadata: { name: body?.metadata?.name ?? "new-server", namespace: "gameplane-games" },
-      }),
-    );
-  }),
+  http.post("/servers", mockProvision),
   // See the GET /servers/:name comment above — same colon-exclusion reasoning.
   http.put("/servers/:name", ({ params }) => isColonAction(params) ? undefined :
     HttpResponse.json(makeServer({ metadata: { name: String(params.name) } })),
@@ -283,16 +286,7 @@ export const handlers = [
   http.post(/\/servers\/[^/]+:stop(\?.*)?$/, () => new HttpResponse(null, { status: 202 })),
   http.post(/\/servers\/[^/]+:restart(\?.*)?$/, () => new HttpResponse(null, { status: 202 })),
   http.post(/\/servers\/[^/]+:wake(\?.*)?$/, () => new HttpResponse(null, { status: 202 })),
-  http.post(/\/servers\/[^/]+:clone(\?.*)?$/, async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as {
-      newName?: string;
-    } | null;
-    return HttpResponse.json(
-      makeServer({
-        metadata: { name: body?.newName ?? "cloned-server", namespace: "gameplane-games" },
-      }),
-    );
-  }),
+  http.post(/\/servers\/[^/]+:clone(\?.*)?$/, mockProvision),
   http.post(/\/servers\/[^/]+:wipe-data$/, () => new HttpResponse(null, { status: 202 })),
   http.post(/\/servers\/[^/]+:transfer$/, () => new HttpResponse(null, { status: 204 })),
   http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 410 })),
@@ -1215,16 +1209,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
       }
       return HttpResponse.json(server);
     }),
-    http.post("/servers", async ({ request }) => {
-      const body = (await request.json().catch(() => null)) as {
-        metadata?: { name?: string };
-      } | null;
-      return HttpResponse.json(
-        makeServer({
-          metadata: { name: body?.metadata?.name ?? "new-server", namespace: "default" },
-        }),
-      );
-    }),
+    http.post("/servers", mockProvision),
     http.put("/servers/:name", ({ params }) => isColonAction(params) ? undefined :
       HttpResponse.json(makeServer({ metadata: { name: String(params.name) } })),
     ),
@@ -1235,16 +1220,7 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     http.post(/\/servers\/[^/]+:stop$/, () => new HttpResponse(null, { status: 202 })),
     http.post(/\/servers\/[^/]+:restart$/, () => new HttpResponse(null, { status: 202 })),
     http.post(/\/servers\/[^/]+:wake$/, () => new HttpResponse(null, { status: 202 })),
-    http.post(/\/servers\/[^/]+:clone$/, async ({ request }) => {
-      const body = (await request.json().catch(() => null)) as {
-        newName?: string;
-      } | null;
-      return HttpResponse.json(
-        makeServer({
-          metadata: { name: body?.newName ?? "cloned-server", namespace: "default" },
-        }),
-      );
-    }),
+    http.post(/\/servers\/[^/]+:clone(\?.*)?$/, mockProvision),
     http.post(/\/servers\/[^/]+:wipe-data$/, () => new HttpResponse(null, { status: 202 })),
     http.post(/\/servers\/[^/]+:transfer$/, () => new HttpResponse(null, { status: 204 })),
     http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 410 })),

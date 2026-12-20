@@ -15,7 +15,7 @@ import { useMe, can } from "@/lib/auth";
 import { assignGameCodesForTemplates } from "@/lib/gameIcon";
 import { controlledTemplate } from "@/lib/contentConfig";
 import { useFleetPlacements, type FleetPlacement } from "@/lib/fleet";
-import { serverLink } from "@/lib/resourceTarget";
+import { createdServerLink } from "@/lib/resourceTarget";
 import { LoadingCard } from "@/components/ui/LoadingCard";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { APIError } from "@/lib/api";
@@ -345,10 +345,14 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
   }
 
   const create = useMutation({
-    mutationFn: () => Servers.create(buildCreateBody(state)),
-    onSuccess: async (server) => {
+    mutationFn: async () => {
+      const body = buildCreateBody(state);
+      const created = await Servers.create(body);
+      return createdServerLink({ cluster: clusterId, namespace }, body.name, created);
+    },
+    onSuccess: async (link) => {
       await qc.invalidateQueries({ queryKey: ["fleet"] });
-      await nav(serverLink({ cluster: placement.cluster, namespace: server.metadata.namespace ?? placement.namespace, name: server.metadata.name }));
+      await nav(link);
     },
   });
 

@@ -91,32 +91,46 @@ function ResolveServerDetail({ target, file, openMembers, openEvents, openPolicy
   const navigate = useNavigate();
   const server = useQuery({
     queryKey: resourceKey(target, "server"),
-    queryFn: ({ signal }) => createResourceClient(target, signal).Servers.get(target.name, target.namespace),
+    queryFn: ({ signal }) => createResourceClient({ ...target, uid: expectedUid }, signal).Servers.get(target.name, target.namespace),
+    refetchOnMount: "always",
   });
-  const resolved = { ...target, namespace: server.data?.metadata.namespace ?? target.namespace, uid: server.data?.metadata.uid };
+  // The live detail key follows a name across replacements. A cached row and
+  // its old controls cannot authorize a new visit, even within staleTime.
+  const current = server.isSuccess && server.isFetchedAfterMount;
+  const meta = current ? server.data?.metadata : undefined;
+  const resolved = { ...target, namespace: meta?.namespace, uid: meta?.uid };
+  const identified = !!meta?.uid && !!meta.namespace && meta.name === target.name &&
+    (!target.namespace || meta.namespace === target.namespace);
+  const selected = identified && (!expectedUid || expectedUid === meta.uid);
   const access = useQuery({
     queryKey: resourceKey(resolved, "access"),
     queryFn: ({ signal }) => createRequestClient(resolved, signal).api<ServerAccessResponse>(
       `/servers/${encodeURIComponent(target.name)}/access`,
     ),
-    enabled: !!server.data,
+    enabled: selected,
+    refetchOnMount: "always",
+    staleTime: 0,
     refetchInterval: 5_000,
   });
   useEffect(() => {
-    if (!target.namespace && server.data?.metadata.namespace) {
-      const link = serverLink({ cluster: target.cluster, name: target.name, namespace: server.data.metadata.namespace });
-      void navigate({ ...link, search: { ...link.search, file, access: openMembers ? "members" : undefined, uid: expectedUid, tab: openEvents ? "events" : openPolicy ? "scheduled-backups" : undefined }, replace: true });
+    if (!target.namespace && selected) {
+      const link = serverLink({ cluster: target.cluster, name: target.name, namespace: resolved.namespace, uid: resolved.uid });
+      void navigate({ ...link, search: { ...link.search, file, access: openMembers ? "members" : undefined, tab: openEvents ? "events" : openPolicy ? "scheduled-backups" : undefined }, replace: true });
     }
-  }, [target.cluster, target.namespace, target.name, server.data?.metadata.namespace, navigate, file, openMembers, openEvents, openPolicy, expectedUid]);
-  const retry = () => { void server.refetch(); void access.refetch(); };
-  if (server.error || access.error) return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_could_not_be_loaded_at_its", defaultMessage: "This server could not be loaded at its recorded cluster. Check your access and the site's connection.", description: "Server detail: error card shown when the server or the user's access to it cannot be loaded at its recorded cluster; a retry button is on the card" })} onRetry={retry} /></div>;
-  if (!server.data || !access.data) return <div className="p-6"><LoadingCard message={intl.formatMessage({ id: "web.routes.server_detail.loading_server", defaultMessage: "Loading server…", description: "Server detail: loading text shown while the server and the user's access to it are being fetched" })} /></div>;
-  const authorized = access.data.target;
-  if (!resolved.uid || !resolved.namespace || server.data.metadata.name !== target.name || (target.namespace && target.namespace !== resolved.namespace) ||
-      authorized?.cluster !== resolved.cluster || authorized.namespace !== resolved.namespace || authorized.name !== resolved.name || authorized.uid !== resolved.uid) {
+  }, [target.cluster, target.namespace, target.name, selected, resolved.namespace, resolved.uid, navigate, file, openMembers, openEvents, openPolicy]);
+  const retry = () => {
+    void server.refetch();
+    if (selected) void access.refetch();
+  };
+  if ((server.isFetchedAfterMount && server.error) || (selected && access.isFetchedAfterMount && access.error)) return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_could_not_be_loaded_at_its", defaultMessage: "This server could not be loaded at its recorded cluster. Check your access and the site's connection.", description: "Server detail: error card shown when the server or the user's access to it cannot be loaded at its recorded cluster; a retry button is on the card" })} onRetry={retry} /></div>;
+  if (identified && !selected) return <ErrorCard message={intl.formatMessage({id:"web.access.uid_changed",defaultMessage:"This server identity has changed. Refresh the assignment before continuing.",description:"A saved server access link references a different UID"})}/>;
+  const authorized = access.data?.target;
+  if ((current && !identified) || (selected && access.isFetchedAfterMount && (
+      authorized?.cluster !== resolved.cluster || authorized.namespace !== resolved.namespace ||
+      authorized.name !== resolved.name || authorized.uid !== resolved.uid))) {
     return <div className="p-6"><ErrorCard message={intl.formatMessage({ id: "web.routes.server_detail.this_server_changed_while_it_was_being", defaultMessage: "This server changed while it was being loaded. Reload its current identity before continuing.", description: "Server detail: error card shown when the server's identity no longer matches the one the link was for; asks the user to reload its current identity" })} onRetry={retry} /></div>;
   }
-  if(expectedUid && expectedUid!==resolved.uid) return <ErrorCard message={intl.formatMessage({id:"web.access.uid_changed",defaultMessage:"This server identity has changed. Refresh the assignment before continuing.",description:"A saved server access link references a different UID"})}/>;
+  if (!selected || !access.isFetchedAfterMount || !access.data) return <div className="p-6"><LoadingCard message={intl.formatMessage({ id: "web.routes.server_detail.loading_server", defaultMessage: "Loading server…", description: "Server detail: loading text shown while the server and the user's access to it are being fetched" })} /></div>;
   // Missing actions must not select a child component’s legacy permission
   // fallback. Preserve only separately verified membership and owner flags.
   const verified = Array.isArray(access.data.availableActions) ? access.data : {

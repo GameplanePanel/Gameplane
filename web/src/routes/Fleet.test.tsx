@@ -52,7 +52,9 @@ describe("unified fleet pages", () => {
     renderWithQuery(<ServersPage />);
     const links = await screen.findAllByRole("link", { name: "same" });
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/servers/same?cluster=local&ns=games", "/servers/same?cluster=remote&ns=games", "/servers/same?cluster=remote&ns=other",
+      "/servers/same?cluster=local&ns=games&uid=local-games",
+      "/servers/same?cluster=remote&ns=games&uid=remote-games",
+      "/servers/same?cluster=remote&ns=other&uid=remote-other",
     ]);
     const rows = screen.getAllByRole("row");
     const local = rows.find((row) => row.textContent?.includes("local / games"))!;
@@ -90,7 +92,7 @@ describe("unified fleet pages", () => {
     expect(requested).not.toContain("remote");
     await userEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(requested).toContain("remote"));
-    await waitFor(() => expect(screen.getByRole("link", { name: "same" })).toHaveAttribute("href", "/servers/same?cluster=remote&ns=games"));
+    await waitFor(() => expect(screen.getByRole("link", { name: "same" })).toHaveAttribute("href", "/servers/same?cluster=remote&ns=games&uid=remote-games"));
   });
 
   it("does not report an unavailable fleet as zero healthy servers", async () => {

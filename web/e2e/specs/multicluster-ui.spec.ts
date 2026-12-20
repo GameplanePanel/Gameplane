@@ -52,11 +52,11 @@ test.describe("multicluster administration", () => {
       await expect(links).toHaveCount(2);
       const targets = await links.evaluateAll((elements) => elements.map((element) => {
         const url = new URL((element as HTMLAnchorElement).href);
-        return [url.pathname, url.searchParams.get("cluster"), url.searchParams.get("ns")];
+        return [url.pathname, url.searchParams.get("cluster"), url.searchParams.get("ns"), url.searchParams.get("uid")];
       }));
       expect(targets).toEqual([
-        ["/servers/smoke-same", "local", "gameplane-games"],
-        ["/servers/smoke-same", "remote-demo", "gameplane-games"],
+        ["/servers/smoke-same", "local", "gameplane-games", "local-servers-uid"],
+        ["/servers/smoke-same", "remote-demo", "gameplane-games", "remote-demo-servers-uid"],
       ]);
       await expect(main.getByText("local / gameplane-games", { exact: true })).toBeVisible();
       await expect(main.getByText("remote-demo / gameplane-games", { exact: true })).toBeVisible();

@@ -6,7 +6,7 @@ describe("fleet identities and resource totals", () => {
   it("keeps cluster, namespace and replacement UID distinct", () => {
     const target = { cluster: "west", namespace: "games", name: "same", uid: "old" };
     expect(new Set([target, { ...target, cluster: "east" }, { ...target, namespace: "other" }, { ...target, uid: "new" }].map(targetKey)).size).toBe(4);
-    expect(targetSearch(target)).toEqual({ cluster: "west", ns: "games" });
+    expect(targetSearch(target)).toEqual({ cluster: "west", ns: "games", uid: "old" });
   });
 
   it("weights measured CPU usage by capacity rather than averaging percentages", () => {

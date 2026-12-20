@@ -148,8 +148,8 @@ export function targetKey(target: FleetTarget): string {
   return JSON.stringify([target.cluster, target.namespace, target.name, target.uid]);
 }
 
-export function targetSearch(target: FleetTarget): { cluster: string; ns: string } {
-  return { cluster: target.cluster, ns: target.namespace };
+export function targetSearch(target: FleetTarget): { cluster: string; ns: string; uid: string } {
+  return { cluster: target.cluster, ns: target.namespace, uid: target.uid };
 }
 
 export function targetLabel(target: Pick<FleetTarget, "cluster" | "namespace">): string {

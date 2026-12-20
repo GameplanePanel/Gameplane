@@ -80,14 +80,56 @@ describe("server-managed schedule links",()=>{
 
   it("will not open the policy of a replacement server with the same name",async()=>{
     searchParams={ns:"gameplane-games",uid:"removed",tab:"scheduled-backups"};
-    server.use(http.get("/servers/alpha",()=>HttpResponse.json(makeServer({metadata:{name:"alpha",namespace:"gameplane-games"}}))));
+    const access = vi.fn(() => new HttpResponse(null, { status: 403 }));
+    const requested: (string | null)[] = [];
+    server.use(http.get("/servers/alpha", ({ request }) => {
+      requested.push(request.headers.get("X-Gameplane-Server-UID"));
+      return HttpResponse.json(makeServer({metadata:{name:"alpha",namespace:"gameplane-games"}}));
+    }), http.get("/servers/alpha/access", access));
     renderWithQuery(<ServerDetailPage/>);
     expect(await screen.findByText(/server identity has changed/i)).toBeVisible();
     expect(screen.queryByText("settings-tab")).toBeNull();
+    expect(requested).toEqual(["removed"]);
+    expect(access).not.toHaveBeenCalled();
   });
 });
 
 describe("ServerDetailPage lifecycle buttons", () => {
+  it("waits for fresh controls on a cached server before rendering the detail page", async () => {
+    const target = { name: "alpha", cluster: "local", namespace: "gameplane-games", uid: "alpha-uid" };
+    searchParams = { ns: target.namespace, uid: target.uid };
+    const client = makeClient();
+    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, staleTime: Infinity } });
+    client.setQueryData(resourceKey(target, "server"), makeServer());
+    client.setQueryData(resourceKey(target, "access"), {
+      target, availableActions: ["server.view", "power.stop"], canControl: true,
+    });
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const seen: string[] = [];
+    server.use(
+      http.get("/servers/alpha", ({request}) => {
+        seen.push("server:" + request.headers.get("X-Gameplane-Server-UID"));
+        return HttpResponse.json(makeServer());
+      }),
+      http.get("/servers/alpha/access", async ({request}) => {
+        seen.push("access:" + request.headers.get("X-Gameplane-Server-UID"));
+        await pending;
+        return HttpResponse.json({target, availableActions: ["server.view"], canControl: false});
+      }),
+    );
+    renderWithQuery(<ServerDetailPage />, { client });
+    try {
+      await waitFor(() => expect(seen).toEqual(["server:alpha-uid", "access:alpha-uid"]));
+      expect(screen.queryByText("overview-tab")).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Stop$/i })).toBeNull();
+    } finally {
+      release();
+    }
+    expect(await screen.findByText("overview-tab")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Stop$/i })).toBeNull();
+  });
+
   it("uses remote target permissions even when the central profile is an administrator", async () => {
     searchParams = { cluster: "remote", ns: "team-b" };
     targetCanWrite = false;
@@ -447,7 +489,7 @@ describe("ServerDetailPage", () => {
     renderWithQuery(<ServerDetailPage />);
     await screen.findByRole("heading", { level: 1, name: "alpha" });
     expect(requestURLs[0]).not.toContain("namespace=");
-    expect(navigate).toHaveBeenCalledWith({ to: "/servers/$name", params: { name: "alpha" }, search: { cluster: "local", ns: "gameplane-games" }, replace: true });
+    expect(navigate).toHaveBeenCalledWith({ to: "/servers/$name", params: { name: "alpha" }, search: { cluster: "local", ns: "gameplane-games", uid: "alpha-uid" }, replace: true });
   });
 });
 

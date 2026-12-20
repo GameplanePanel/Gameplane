@@ -70,6 +70,7 @@ test.describe("create-server wizard", () => {
     const detailURL = new URL(page.url());
     expect(detailURL.searchParams.get("cluster")).toBe("local");
     expect(detailURL.searchParams.get("ns")).toBe("gameplane-games");
+    expect(detailURL.searchParams.get("uid")).toBe("local/gameplane-games/e2e-mock-srv");
   });
 
   test("rejects an invalid kubernetes name", async ({ page }) => {

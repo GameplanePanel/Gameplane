@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import * as endpoints from "./endpoints";
 import { type ResourceScope } from "./api";
 import type { ResourceClient } from "./endpoints";
+import type { ObjectMeta } from "@/types";
 
 export type { ResourceScope } from "./api";
 
@@ -37,8 +38,25 @@ export function serverLink(target: ResourceTarget) {
   return {
     to: "/servers/$name" as const,
     params: { name: target.name },
-    search: { cluster: target.cluster, ns: target.namespace },
+    search: { cluster: target.cluster, ns: target.namespace, ...(target.uid ? { uid: target.uid } : {}) },
   };
+}
+
+// A write may succeed after the caller loses permission to read the result.
+// Only open the returned UID at the submitted placement. A clone must have
+// an identity distinct from the source.
+export function createdServerLink(
+  scope: ResourceScope & { uid?: string },
+  name: string,
+  created?: { metadata: ObjectMeta },
+) {
+  const meta = created?.metadata;
+  const uid = meta?.uid;
+  if (!scope.cluster || !scope.namespace || meta?.namespace !== scope.namespace || meta.name !== name ||
+      typeof uid !== "string" || !uid || uid.trim() !== uid || uid === scope.uid) {
+    return { to: "/servers" as const };
+  }
+  return serverLink({ cluster: scope.cluster, namespace: scope.namespace, name, uid });
 }
 
 export function resourceKey(target: ResourceTarget, ...parts: readonly unknown[]) {

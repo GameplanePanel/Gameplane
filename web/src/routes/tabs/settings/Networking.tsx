@@ -458,7 +458,7 @@ function AddressStatusField({
                   name: conflictingServer.name,
                   link: (chunks) => (
                     <Link
-                      {...serverLink({ ...target, name: conflictingServer.name, namespace: conflictingServer.namespace ?? target.namespace })}
+                      {...serverLink({ cluster: target.cluster, name: conflictingServer.name, namespace: conflictingServer.namespace ?? target.namespace })}
                       className="text-primary hover:underline"
                     >
                       {chunks}
