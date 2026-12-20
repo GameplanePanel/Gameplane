@@ -190,15 +190,7 @@ func (p *gatewayParity) archiveConfirmation(t *testing.T) {
 			}
 			name := selection.Restore
 			restores := s.env.Dyn.Resource(restoreGVR).Namespace(ns)
-			uid := types.UID(selection.RestoreUID)
-			t.Cleanup(func() {
-				ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
-				defer cancel()
-				opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
-				if err := restores.Delete(ctx, name, opts); err != nil && !apierrors.IsNotFound(err) {
-					t.Errorf("delete staged restore %s: %v", name, err)
-				}
-			})
+			cleanupCreatedCR(t, restores, name, types.UID(selection.RestoreUID))
 			staged := archiveWaitRestorePhaseAt(t, s.env, ns, name, "AwaitingConfirmation", 5*time.Minute)
 			if string(staged.GetUID()) != selection.RestoreUID || staged.GetAnnotations()["gameplane.local/access-server-uid"] != s.uid || staged.GetGeneration() < 1 {
 				t.Fatal("staged archive lacks the selected Restore and GameServer identities")

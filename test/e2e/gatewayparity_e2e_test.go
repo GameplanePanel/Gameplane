@@ -399,12 +399,11 @@ func (p *gatewayParity) createFixture(t *testing.T, env *Env, name, template str
 	t.Helper()
 	tmpl := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": "GameTemplate",
 		"metadata": map[string]any{"name": template}, "spec": spec}}
-	if _, err := env.Dyn.Resource(gameTemplateGVR).Create(t.Context(), tmpl, metav1.CreateOptions{}); err != nil {
+	tmpl, err := env.Dyn.Resource(gameTemplateGVR).Create(t.Context(), tmpl, metav1.CreateOptions{})
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = env.Dyn.Resource(gameTemplateGVR).Delete(context.Background(), template, metav1.DeleteOptions{})
-	})
+	cleanupCreatedCR(t, env.Dyn.Resource(gameTemplateGVR), template, tmpl.GetUID())
 	gs, err := env.Dyn.Resource(gameServerGVR).Namespace("gameplane-games").Create(t.Context(), &unstructured.Unstructured{
 		Object: map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": "GameServer",
 			"metadata": map[string]any{"name": name, "namespace": "gameplane-games"},
@@ -412,9 +411,7 @@ func (p *gatewayParity) createFixture(t *testing.T, env *Env, name, template str
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = env.Dyn.Resource(gameServerGVR).Namespace("gameplane-games").Delete(context.Background(), name, metav1.DeleteOptions{})
-	})
+	cleanupCreatedCR(t, env.Dyn.Resource(gameServerGVR).Namespace("gameplane-games"), name, gs.GetUID())
 	return gs
 }
 
@@ -490,13 +487,16 @@ func (p *gatewayParity) raw(t *testing.T, method, path, contentType string, body
 	return raw
 }
 
-func (p *gatewayParity) pinnedRead(t *testing.T, client *APIClient, suffix, uid string, want int) []byte {
+func (p *gatewayParity) pinnedRead(t *testing.T, client *APIClient, suffix, uid string, want int, captureUIDs ...string) []byte {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, client.BaseURL+p.route(suffix), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("X-Gameplane-Server-UID", uid)
+	for _, captureUID := range captureUIDs {
+		req.Header.Add("X-Gameplane-Capture-UID", captureUID)
+	}
 	resp, err := client.HTTP.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -504,7 +504,7 @@ func (p *gatewayParity) pinnedRead(t *testing.T, client *APIClient, suffix, uid 
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil || resp.StatusCode != want {
-		t.Fatalf("remote GET %s: %d %s %v", suffix, resp.StatusCode, raw, err)
+		t.Fatalf("remote GET %s: %d (%d bytes) %v", suffix, resp.StatusCode, len(raw), err)
 	}
 	return raw
 }
@@ -695,18 +695,17 @@ func (p *gatewayParity) capture(t *testing.T) {
 		return ready, "remote capture sidecar is not ready"
 	})
 	var start struct {
-		CaptureID string `json:"captureId"`
+		CaptureID string    `json:"captureId"`
+		UID       types.UID `json:"uid"`
 	}
 	if err := json.Unmarshal(p.expect(t, p.client, http.MethodPost, p.route(":capture-start"), map[string]any{
 		"filter": "tcp port 8090", "maxDurationSeconds": 300, "maxSizeBytes": 1048576, "ttlSecondsAfterFinished": 3600}, http.StatusAccepted), &start); err != nil {
 		t.Fatal(err)
 	}
-	if start.CaptureID == "" {
-		t.Fatal("remote capture returned no ID")
+	if start.CaptureID == "" || start.UID == "" {
+		t.Fatal("remote capture returned no ID or UID")
 	}
-	t.Cleanup(func() {
-		_ = p.remote.Dyn.Resource(networkCaptureGVR).Namespace("gameplane-games").Delete(context.Background(), start.CaptureID, metav1.DeleteOptions{})
-	})
+	cleanupCreatedCR(t, p.remote.Dyn.Resource(networkCaptureGVR).Namespace("gameplane-games"), start.CaptureID, start.UID)
 	p.capturePhase(t, start.CaptureID, "Running")
 	// Generate actual target traffic before stopping, not just an empty file.
 	p.expect(t, p.client, http.MethodGet, p.route("/files/read?path=/site.txt"), nil, http.StatusOK)
@@ -735,13 +734,19 @@ func (p *gatewayParity) capture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if remoteCapture.GetUID() != start.UID {
+		t.Fatal("capture changed between start and completion")
+	}
 	packets, found, err := unstructured.NestedInt64(remoteCapture.Object, "status", "packetsWritten")
 	if err != nil || !found || packets <= 0 {
 		t.Fatalf("completed remote capture must contain target traffic: packets=%d found=%v err=%v", packets, found, err)
 	}
 	privatePath := fmt.Sprintf("/v1/clusters/%s/namespaces/gameplane-games/servers/%s/uids/%s/captures/%s/uids/%s/file",
 		p.cluster, p.name, p.remoteUID, start.CaptureID, remoteCapture.GetUID())
-	publicFile := p.expect(t, p.client, http.MethodGet, p.route(":capture-file?id="+start.CaptureID), nil, http.StatusOK)
+	file := ":capture-file?id=" + start.CaptureID
+	p.pinnedRead(t, p.client, file, p.remoteUID, http.StatusNotFound, "previous-capture-uid")
+	p.pinnedRead(t, p.client, file, p.remoteUID, http.StatusNotFound, string(start.UID), string(start.UID))
+	publicFile := p.pinnedRead(t, p.client, file, p.remoteUID, http.StatusOK, string(start.UID))
 	if len(publicFile) < 28 || !bytes.Equal(publicFile[:4], []byte{0x0a, 0x0d, 0x0d, 0x0a}) {
 		t.Fatal("capture download is not a PCAPNG section")
 	}
@@ -810,9 +815,7 @@ func (p *gatewayParity) captureAbsentCleanup(t *testing.T, previous *unstructure
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = p.remote.Dyn.Resource(networkCaptureGVR).Namespace(nc.GetNamespace()).Delete(context.Background(), nc.GetName(), metav1.DeleteOptions{})
-	})
+	cleanupCreatedCR(t, p.remote.Dyn.Resource(networkCaptureGVR).Namespace(nc.GetNamespace()), nc.GetName(), nc.GetUID())
 	p.capturePhase(t, nc.GetName(), "Completed")
 	boundFile := fmt.Sprintf("https://%s-agent.gameplane-games.svc.cluster.local/v1/targets/%s/captures/%s/uids/%s/file", p.name, p.remoteUID, nc.GetName(), nc.GetUID())
 	gatewayDirect(t, sidecar, http.MethodDelete, boundFile, http.StatusGone)

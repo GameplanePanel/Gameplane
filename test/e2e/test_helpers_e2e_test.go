@@ -19,6 +19,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 )
 
 // GVRs for the Gameplane CRDs the new tests touch. The existing
@@ -159,19 +161,25 @@ func createBackupAt(t *testing.T, env *Env, ns, name, gsName, repoSecretName, re
 	if err != nil {
 		t.Fatalf("create backup %s/%s: %v", ns, name, err)
 	}
-	uid := created.GetUID()
+	cleanupCreatedCR(t, backups, name, created.GetUID())
+	return created
+}
+
+// cleanupCreatedCR cannot delete a same-name successor, including after
+// a test has already deleted the original through the public API.
+func cleanupCreatedCR(t *testing.T, resources dynamic.ResourceInterface, name string, uid types.UID) {
+	t.Helper()
 	if uid == "" {
-		t.Fatalf("created backup %s/%s without a UID", ns, name)
+		t.Fatalf("created %s without a UID", name)
 	}
 	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 		defer cancel()
 		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
-		if err := backups.Delete(cleanupCtx, name, opts); err != nil && !apierrors.IsNotFound(err) {
-			t.Errorf("delete backup %s/%s: %v", ns, name, err)
+		if err := resources.Delete(ctx, name, opts); err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("delete %s (%s): %v", name, uid, err)
 		}
 	})
-	return created
 }
 
 // createRestore applies a Restore CR and registers cleanup on t.

@@ -184,6 +184,11 @@ missing/malformed credential Secrets. Registry provider metadata and env-mode
 modpack configuration are deterministic; external registry search behavior is
 covered by API provider tests rather than third-party availability in this test.
 
+Capture start returns the NetworkCapture UID. The public download must
+reject a stale or repeated `X-Gameplane-Capture-UID` and return exactly the
+gateway's PCAPNG bytes for the reviewed UID. Fixture cleanup also uses UID
+preconditions so a replacement remains untouched.
+
 The `archive-confirmation` case creates same-named servers and Restic
 backups with distinct contents and UIDs in both clusters. A history reader
 can see the correct record but cannot download it. A downloader cannot
