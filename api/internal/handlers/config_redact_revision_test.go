@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -22,6 +23,11 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+// Exercise the write-time cache independently of the read projection.
+func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructured) {
+	redactServerConfig(gs, func() configRules { return c.rulesFor(ctx, gs) })
+}
 
 // Mirror the operator's immutable snapshot wire format, without fetching the
 // current catalog template when preparing a pinned server fixture.

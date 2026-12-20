@@ -1,13 +1,18 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/messages"
 )
 
 // Resource handlers must consume the binding made by the authenticated
@@ -37,9 +42,43 @@ func sameServerResult(obj *unstructured.Unstructured, ns, name, uid string) bool
 		obj.GetNamespace() == ns && obj.GetDeletionTimestamp() == nil
 }
 
-// A create has no prior server binding. Resolve the assigned UID on the
-// original placement and reload the caller after the write. A committed
-// create keeps its receipt if the new server is no longer readable.
+// Both provisioning and cloning create a new owner and server identity.
+// Authorizing the proposal does not authorize reading the result.
+func (p *createScope) commitServer(w http.ResponseWriter, r *http.Request, auditor *audit.Auditor, obj *unstructured.Unstructured, status int) {
+	k := p.client.Client()
+	ctx := r.Context()
+	name := obj.GetName()
+	reason := securityChangeReason(ctx, k, obj, nil)
+	if !writeSecurityChange(w, r, auditor, k, obj, nil, reason, status) {
+		return
+	}
+	if obj.GetNamespace() != p.target.Namespace || !p.matches(ctx) {
+		if reason != "" {
+			writeSecuritySaveFailed(r, auditor, name, messages.New("server.security.forbidden", nil))
+		}
+		http.Error(w, "placement unavailable", http.StatusForbidden)
+		return
+	}
+	created, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(p.target.Namespace).Create(ctx, obj, metav1.CreateOptions{})
+	if err != nil {
+		if reason != "" {
+			writeSecuritySaveFailed(r, auditor, name, err)
+		}
+		httperr.Write(w, r, err)
+		return
+	}
+	projected := p.createdServer(r, name, created)
+	if projected != nil {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	w.WriteHeader(status)
+	if projected != nil {
+		_ = json.NewEncoder(w).Encode(projected)
+	}
+}
+
+// A committed write keeps its success status even when the new server is
+// no longer readable. Never return a replacement at the same name.
 func (p *createScope) createdServer(r *http.Request, name string, created *unstructured.Unstructured) *unstructured.Unstructured {
 	ctx := r.Context()
 	rt := access.RuntimeFrom(ctx)

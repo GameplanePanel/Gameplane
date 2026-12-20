@@ -282,6 +282,15 @@ func TestRedact_CloneResponseHidesPasswordsButCopiesStoredValues(t *testing.T) {
 		t.Fatalf("clone: %d %s", rr.Code, rr.Body)
 	}
 	assertNoSecretLeak(t, rr.Body.String())
+	var receipt metav1.PartialObjectMetadata
+	if err := json.Unmarshal(rr.Body.Bytes(), &receipt); err != nil || receipt.Name != "beta" ||
+		receipt.Namespace != redactNS || receipt.UID != "uid-beta" {
+		t.Fatalf("missing clone identity: %v %s", err, rr.Body)
+	}
+	cfg := configFromBody(t, rr.Body.Bytes())
+	if cfg["MOTD"] != "hello" || cfg["RCON_PASSWORD"] != configRedactedMarker || cfg["ADMIN_PASSWORD"] != configRedactedMarker {
+		t.Fatalf("unexpected clone projection: %v", cfg)
+	}
 	if got := storedConfig(t, k, "beta"); !reflect.DeepEqual(got, plainConfig()) {
 		t.Fatalf("clone stored config = %v, want the source's values", got)
 	}

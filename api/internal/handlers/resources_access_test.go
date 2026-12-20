@@ -108,15 +108,22 @@ func TestServerResourcesRequireCurrentCallerClientAndBinding(t *testing.T) {
 }
 
 func TestServerWriteRechecksCredentialBeforeProjection(t *testing.T) {
-	for _, method := range []string{http.MethodPost, http.MethodPut} {
-		t.Run(method, func(t *testing.T) {
+	for _, op := range []string{"create", "clone", "update"} {
+		t.Run(op, func(t *testing.T) {
 			server := serverWithConfig("alpha", plainConfig())
 			k := fakeKubeClient(redactTemplate())
-			verb, path, status := "create", "/servers", http.StatusCreated
-			if method == http.MethodPut {
+			method, verb, path, status := http.MethodPost, "create", "/servers", http.StatusCreated
+			var body any = server
+			name := server.GetName()
+			if op != "create" {
 				testObjectIdentity(server)
 				k = fakeKubeClient(redactTemplate(), server)
-				verb, path, status = "update", "/servers/alpha", http.StatusForbidden
+				if op == "clone" {
+					path, name, status = "/servers/alpha:clone", "beta", http.StatusOK
+					body = map[string]any{"newName": name}
+				} else {
+					method, verb, path, status = http.MethodPut, "update", "/servers/alpha", http.StatusForbidden
+				}
 			}
 			rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
 			actor := workloadTestActor(t, rt.Store, "server-admin", "admin")
@@ -126,12 +133,15 @@ func TestServerWriteRechecksCredentialBeforeProjection(t *testing.T) {
 				_, err := rt.Store.DB.ExecContext(t.Context(), "UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", actor.ID)
 				return err != nil, nil, err
 			})
-			rec := do(t, authenticatedWorkloadRoutes(rt, actor), method, path, server)
+			rec := do(t, authenticatedWorkloadRoutes(rt, actor), method, path, body)
 			if !called || rec.Code != status || strings.Contains(rec.Body.String(), "hello") || strings.Contains(rec.Body.String(), "config") {
 				t.Fatalf("returned server fields after session invalidation: %d %s", rec.Code, rec.Body)
 			}
 			assertNoSecretLeak(t, rec.Body.String())
-			if _, err := k.GetServer(t.Context(), scope.DefaultNamespace, "alpha"); err != nil {
+			if method == http.MethodPost && rec.Body.Len() != 0 {
+				t.Fatalf("expected empty success after session invalidation: %s", rec.Body)
+			}
+			if _, err := k.GetServer(t.Context(), scope.DefaultNamespace, name); err != nil {
 				t.Fatalf("expected a committed server: %v", err)
 			}
 		})

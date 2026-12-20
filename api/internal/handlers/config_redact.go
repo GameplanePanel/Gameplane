@@ -143,13 +143,8 @@ func effectiveConfigRules(gs, tmpl *unstructured.Unstructured) configRules {
 	return rules
 }
 
-// redact replaces password-type spec.config values of gs, in place, with
-// configRedactedMarker. Empty values are left empty. Callers that do not own gs
-// (watch events, objects returned by a client) must pass a copy.
-func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructured) {
-	redactServerConfig(gs, func() configRules { return c.rulesFor(ctx, gs) })
-}
-
+// redactServerConfig masks credentials in place using the caller's verified
+// template. Callers that do not own the object must pass a copy.
 func redactServerConfig(gs *unstructured.Unstructured, loadRules func() configRules) {
 	// Both config and env must use the same result even if the first lookup fails.
 	loadRules = sync.OnceValue(loadRules)

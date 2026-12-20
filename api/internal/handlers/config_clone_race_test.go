@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -221,6 +222,63 @@ func TestCloneRejectsSourceChangeBeforeAdmission(t *testing.T) {
 			}
 			if _, err := k.GetServer(t.Context(), gs.GetNamespace(), "copy"); err == nil {
 				t.Fatal("created rejected clone")
+			}
+		})
+	}
+}
+
+func TestCloneReceiptRequiresCurrentDestination(t *testing.T) {
+	for _, change := range []string{"unchanged", "block", "replacement", "namespace", "management"} {
+		t.Run(change, func(t *testing.T) {
+			const ns = scope.DefaultNamespace
+			ctx := t.Context()
+			k := fakeKubeClient(redactTemplate(), serverWithConfig("alpha", plainConfig()))
+			rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+			actor := workloadTestActor(t, rt.Store, "creator", "admin")
+			id, err := rt.Registry.ResolveWorkloadScope(ctx, scope.DefaultCluster, ns)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+			dyn.PrependReactor("create", "gameservers", func(a clienttesting.Action) (bool, runtime.Object, error) {
+				created := a.(clienttesting.CreateAction).GetObject().(*unstructured.Unstructured).DeepCopy()
+				testObjectIdentity(created)
+				stored := created.DeepCopy()
+				switch change {
+				case "block":
+					_, err := rt.Store.DB.ExecContext(ctx, `INSERT INTO access_blocks(id,subject_user,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,action,selectors)
+						VALUES('clone-view',?,?,?,?,?,?,?,'server.view','[]')`, actor.ID, id.Cluster, id.RegistrationUID, ns, id.NamespaceUID, created.GetName(), string(created.GetUID()))
+					if err != nil {
+						t.Fatal(err)
+					}
+				case "replacement":
+					stored.SetUID("replacement")
+				case "namespace":
+					namespaces := k.Typed.CoreV1().Namespaces()
+					row, err := namespaces.Get(ctx, ns, metav1.GetOptions{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					row.UID = "new-namespace"
+					if _, err = namespaces.Update(ctx, row, metav1.UpdateOptions{}); err != nil {
+						t.Fatal(err)
+					}
+				case "management":
+					rt.Registry.SetManagement(&kube.Client{Typed: k.Typed, Dynamic: k.Dynamic})
+				}
+				return true, created, dyn.Tracker().Create(kube.GVRs["servers"], stored, ns)
+			})
+			rec := do(t, authenticatedWorkloadRoutes(rt, actor), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"})
+			if rec.Code != http.StatusOK || !reflect.DeepEqual(storedConfig(t, k, "beta"), plainConfig()) {
+				t.Fatalf("clone did not commit: %d %s", rec.Code, rec.Body)
+			}
+			if change == "unchanged" {
+				var receipt metav1.PartialObjectMetadata
+				if err := json.Unmarshal(rec.Body.Bytes(), &receipt); err != nil || receipt.UID != "uid-beta" {
+					t.Fatalf("missing clone UID: %v %s", err, rec.Body)
+				}
+			} else if rec.Body.Len() != 0 {
+				t.Fatalf("disclosed a clone after %s: %s", change, rec.Body)
 			}
 		})
 	}

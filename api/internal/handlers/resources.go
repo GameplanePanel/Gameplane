@@ -384,7 +384,6 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 				http.Error(w, "recovery operation unavailable", http.StatusForbidden)
 				return
 			}
-			var changeReason string
 			if gvr.Resource == "gameservers" {
 				cl := scope.RequestedCluster(req)
 				if err := validateAndProtectGameServer(req.Context(), k, cl, ns, obj.GetName(), obj, nil); err != nil {
@@ -409,22 +408,14 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 					http.Error(w, "backup destination unavailable", http.StatusForbidden)
 					return
 				}
-				changeReason = securityChangeReason(req.Context(), k, obj, nil)
-			}
-			if !writeSecurityChange(w, req, auditor, k, obj, nil, changeReason, http.StatusCreated) {
+				placement.commitServer(w, req, auditor, obj, http.StatusCreated)
 				return
 			}
 			if !placement.matches(req.Context()) {
-				if changeReason != "" {
-					writeSecuritySaveFailed(req, auditor, obj.GetName(), messages.New("server.security.forbidden", nil))
-				}
 				http.Error(w, "placement unavailable", http.StatusForbidden)
 				return
 			}
 			created, err = k.Dynamic.Resource(gvr).Namespace(ns).Create(req.Context(), obj, metav1.CreateOptions{})
-			if err != nil && changeReason != "" {
-				writeSecuritySaveFailed(req, auditor, obj.GetName(), err)
-			}
 		}
 		if err != nil {
 			httperr.Write(w, req, err)
@@ -432,12 +423,6 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		if gvr.Resource == "gameservers" {
-			if projected := placement.createdServer(req, obj.GetName(), created); projected != nil {
-				_ = json.NewEncoder(w).Encode(projected)
-			}
-			return
-		}
 		if kind := access.RecoveryKind(gvr.Resource); kind != "" {
 			projected, visible := childProjection(req, k, kind, created)
 			if visible {

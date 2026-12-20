@@ -4034,7 +4034,7 @@ paths:
       parameters:
         - { "$ref": "#/components/parameters/DestinationUID" }
       responses:
-        '201': { description: Created server }
+        '201': { description: "Server created. Returns the current projection for its UID, or an empty body if read access or identity cannot be verified. Do not retry the write." }
         '403': { description: "Unavailable placement, configuration or policy" }
   '/servers/{name}':
     parameters:
@@ -5525,7 +5525,7 @@ paths:
                 newName: { type: string }
                 sourceGeneration: { type: integer, format: int64 }
       responses:
-        '200': { description: Created server with caller ownership and redacted configuration }
+        '200': { description: "Clone created with caller ownership. Returns the current projection for its new UID, or an empty body if read access or identity cannot be verified. Do not retry the write." }
         '403': { description: Insufficient source or destination authority }
         '404': { description: Hidden or unavailable source }
         '409': { description: Changed source or conflicting destination }

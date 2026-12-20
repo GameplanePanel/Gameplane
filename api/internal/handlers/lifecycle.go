@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -191,6 +190,11 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor, content *registryH
 			accountDenied(w, req)
 			return
 		}
+		placement, ok := pinCreateScope(req, reg, k, ns)
+		if !ok || placement.target.RegistrationUID != b.Server.Target.RegistrationUID || placement.target.NamespaceUID != b.Server.Target.NamespaceUID {
+			accountDenied(w, req)
+			return
+		}
 		src, ok := authorizedServer(w, req, k, ns, name)
 		if !ok {
 			return
@@ -207,8 +211,7 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor, content *registryH
 			http.Error(w, "source changed", http.StatusConflict)
 			return
 		}
-		configRules := newConfigRuleCache(k)
-		clone, refusal := prepareClone(req, reg, k, src, body.NewName, configRules, content)
+		clone, refusal := prepareClone(req, reg, k, src, body.NewName, newConfigRuleCache(k), content)
 		if refusal != nil {
 			refusal.write(w, req, auditor, body.NewName)
 			return
@@ -217,25 +220,6 @@ func cloneHandler(reg *kube.Registry, auditor *audit.Auditor, content *registryH
 			http.Error(w, "source or placement changed", http.StatusForbidden)
 			return
 		}
-		// A clone reads as a create: its security row has an empty before.
-		changeReason := securityChangeReason(req.Context(), k, clone, nil)
-		if !writeSecurityChange(w, req, auditor, k, clone, nil, changeReason, http.StatusOK) {
-			return
-		}
-
-		created, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace(ns).
-			Create(req.Context(), clone, metav1.CreateOptions{})
-		if err != nil {
-			if changeReason != "" {
-				writeSecuritySaveFailed(req, auditor, body.NewName, err)
-			}
-			httperr.Write(w, req, err)
-			return
-		}
-		// The clone stores the source's config verbatim; only the response is redacted.
-		created = created.DeepCopy()
-		configRules.redact(req.Context(), created)
-		writeOrErr(w, req, created, nil)
+		placement.commitServer(w, req, auditor, clone, http.StatusOK)
 	}
 }

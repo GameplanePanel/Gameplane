@@ -8542,7 +8542,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Created server */
+                /** @description Server created. Returns the current projection for its UID, or an empty body if read access or identity cannot be verified. Do not retry the write. */
                 201: {
                     headers: {
                         [name: string]: unknown;
@@ -13525,7 +13525,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Created server with caller ownership and redacted configuration */
+                /** @description Clone created with caller ownership. Returns the current projection for its new UID, or an empty body if read access or identity cannot be verified. Do not retry the write. */
                 200: {
                     headers: {
                         [name: string]: unknown;
