@@ -88,7 +88,7 @@ VALUES(42,?,?,?,?,?,?,?)`, s.Cluster, s.Namespace, s.Name, s.RegistrationUID, s.
 	}
 	sessions := auth.NewSessionStore(store)
 	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
-	token, _, err := sessions.Create(ctx, 42)
+	token, csrf, err := sessions.Create(ctx, 42)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +98,7 @@ VALUES(42,?,?,?,?,?,?,?)`, s.Cluster, s.Namespace, s.Name, s.RegistrationUID, s.
 		h := sessions.Authenticate(authorize(recheck(next)))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+			r.Header.Set("X-Gameplane-CSRF", csrf)
 			h.ServeHTTP(w, r)
 		})
 	}

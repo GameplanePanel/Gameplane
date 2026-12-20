@@ -137,9 +137,13 @@ func newFilesAgentServer(t *testing.T) (*filesAgentServer, string, string, strin
 	return agent, caFile, certFile, keyFile
 }
 
+type fileBrowserCredential struct {
+	session, csrf string
+}
+
 type fileTestRouter struct {
 	http.Handler
-	tokens map[int64]string
+	tokens map[int64]fileBrowserCredential
 }
 
 // Issue browser credentials for the two panel roles, an owner, a retired
@@ -165,7 +169,7 @@ func newFilesRouter(t *testing.T, agentAddr, caFile, certFile, keyFile string, m
 	rt := &access.Runtime{Registry: reg, Store: store}
 	sessions := auth.NewSessionStore(store)
 	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
-	tokens := map[int64]string{}
+	tokens := map[int64]fileBrowserCredential{}
 	for id, role := range map[int64]string{10: "viewer", 11: "operator", 42: "@assigned-servers-only", 43: "@assigned-servers-only", 99: "@assigned-servers-only"} {
 		if _, err := store.DB.ExecContext(ctx, "INSERT INTO users(id,username,role) VALUES(?,?,?)", id, fmt.Sprintf("file-user-%d", id), role); err != nil {
 			t.Fatal(err)
@@ -173,11 +177,11 @@ func newFilesRouter(t *testing.T, agentAddr, caFile, certFile, keyFile string, m
 		if err := store.SetClusterRoleBinding(ctx, nil, id, scope.DefaultCluster, role); err != nil {
 			t.Fatal(err)
 		}
-		token, _, err := sessions.Create(ctx, id)
+		token, csrf, err := sessions.Create(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		tokens[id] = token
+		tokens[id] = fileBrowserCredential{token, csrf}
 	}
 	files := rbac.NewFileAccess(reg, nil)
 	files.Runtime = rt
@@ -196,7 +200,8 @@ func newFilesRouter(t *testing.T, agentAddr, caFile, certFile, keyFile string, m
 func doFilesRequest(t *testing.T, h *fileTestRouter, user int64, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
-	req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: h.tokens[user]})
+	req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: h.tokens[user].session})
+	req.Header.Set("X-Gameplane-CSRF", h.tokens[user].csrf)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
