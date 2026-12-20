@@ -124,12 +124,12 @@ func (e *modpackEnv) addDestination(t *testing.T) {
 // the fake clientset does not convert StringData).
 func (e *modpackEnv) addKeySecret(t *testing.T, key string, shared bool) {
 	t.Helper()
-	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: registry.DefaultKeySecretName("curseforge"), UID: "uid-curseforge", Namespace: modpackControlNS,
-		Labels: map[string]string{registry.RegistryKeySecretLabel: "true"}}, Data: map[string][]byte{"apiKey": []byte(key)}}
+	sec := managedKeySecret()
+	sec.Data["apiKey"] = []byte(key)
 	if shared {
 		sec.Annotations = map[string]string{curseforgeShareAnnotation: "true"}
 	}
-	if _, err := e.home.Typed.CoreV1().Secrets(modpackControlNS).Create(context.Background(), sec, metav1.CreateOptions{}); err != nil {
+	if _, err := e.home.Typed.CoreV1().Secrets(modpackControlNS).Create(t.Context(), sec, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create key secret: %v", err)
 	}
 }
@@ -227,17 +227,41 @@ func TestModpackInstall_KeyRequiredWhileSharingOff(t *testing.T) {
 	path := "/servers/" + gs.GetName() + "/modpack"
 	body := map[string]any{"provider": "curseforge", "project": "sky-factory-4", "version": "2915237"}
 
-	rr := modpackReq(t, e.router, http.MethodPost, path, body)
-	if rr.Code != http.StatusConflict || problemID(t, rr) != "server.modpack.key_required" {
-		t.Fatalf("status %d id %q, want 409 server.modpack.key_required", rr.Code, problemID(t, rr))
+	reject := func() {
+		t.Helper()
+		rr := modpackReq(t, e.router, http.MethodPost, path, body)
+		if rr.Code != http.StatusConflict || problemID(t, rr) != "server.modpack.key_required" {
+			t.Fatalf("status %d id %q, want 409 server.modpack.key_required", rr.Code, problemID(t, rr))
+		}
+		if _, found, _ := unstructured.NestedMap(getServerObj(t, gs.GetName()).Object, "spec", "modpack"); found {
+			t.Fatal("spec.modpack written despite 409")
+		}
 	}
-	if _, found, _ := unstructured.NestedMap(getServerObj(t, gs.GetName()).Object, "spec", "modpack"); found {
-		t.Errorf("spec.modpack written despite 409")
+	reject()
+	// A matching key with no sharing decision still belongs only to the panel.
+	e.addKeySecret(t, "k", false)
+	reject()
+	secrets := e.home.Typed.CoreV1().Secrets(modpackControlNS)
+	sec, err := secrets.Get(t.Context(), registry.DefaultKeySecretName("curseforge"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Sharing on (managed key + annotation): the same request is accepted.
-	e.addKeySecret(t, "k", true)
+	// A label and sharing annotation cannot replace a verifiable revision.
+	sec.Annotations = map[string]string{curseforgeShareAnnotation: "true"}
+	sec.ResourceVersion = ""
+	if _, err := secrets.Update(t.Context(), sec, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	sec.ResourceVersion = "2"
+	if _, err := secrets.Update(t.Context(), sec, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	if rr := modpackReq(t, e.router, http.MethodPost, path, body); rr.Code != http.StatusAccepted {
 		t.Fatalf("after sharing on: status %d: %s", rr.Code, rr.Body)
+	}
+	if got := strAt(getServerObj(t, gs.GetName()), "spec", "modpack", "project"); got != "sky-factory-4" {
+		t.Fatalf("stored modpack = %q", got)
 	}
 }
 
