@@ -861,12 +861,13 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   logins (FR-007, SC-006). The SFTP pod fails closed: when it cannot confirm a
   session with the API for 2 minutes (for example, the API is down), it closes
   the connection, and a file request the API answers with 401 closes it at once.
-  The API also re-checks every running SFTP upload or download against its
-  session every 5 seconds, on SQLite as well as PostgreSQL, so a transfer stops
-  when its session is revoked or expires. Dashboard streams (console, logs, live
-  events, file transfers) are re-checked the same way: logout, session expiry, a
-  password reset, a changed role or a removed server grant closes them within
-  about 5 seconds.
+  Running SFTP uploads and downloads and dashboard streams recheck the
+  original credential and required grants every 2.5 seconds. A failed check
+  closes the stream within five seconds on SQLite and PostgreSQL. Revocation,
+  expiry, a Block on a required action, loss of primary admin status or a
+  changed server, owner, registration, namespace or effective template
+  identity ends the affected stream. An unrelated role edit or unavailable
+  registration can leave the current server’s stream open.
 - **API hop.** The SFTP pod refuses an `http` API URL unless it is started with
   `--allow-insecure-api`. The chart sets that only in local mode, where the pod
   talks to the API Service over the cluster's pod network and its
@@ -996,7 +997,9 @@ being collapsed into one.
 
 ## Sharing the CurseForge key with game servers
 
-CurseForge modpacks on Java 17+ images use a key built into the image, so by default no CurseForge key ever reaches a game server. Images without a built-in key (the `java8` tags, Minecraft 1.16.5 and older) need the admin's key. An admin can opt in through the API (`PUT /admin/registries/curseforge/share`, `config:manage`; the dashboard switch **Share the CurseForge key with game servers** is on the Mod registries card in Admin Settings), which sets annotation `gameplane.local/share-with-game-servers` on the managed Secret `gameplane-modreg-curseforge`. Only a key stored through admin config can be shared; a key supplied only by the `--curseforge-api-key` flag cannot, and the dashboard switch is disabled in that case. Server-scoped roles can neither read nor change the setting, and the key is never returned by the API or written to the audit log.
+CurseForge modpacks on Java 17+ images use a key built into the image. The `java8` tags for Minecraft 1.16.5 and older need the admin’s key. To share the managed key, use **Share the CurseForge key with game servers** in Admin Settings or `PUT /admin/registries/curseforge/share`. The account needs the Mod registries view and management duties. Server roles cannot grant this panel setting. A key supplied only by `--curseforge-api-key` cannot be shared.
+
+Use a dedicated `Opaque` Secret named `gameplane-modreg-curseforge` in the credentials namespace, labelled `gameplane.local/mod-registry=true`, with a non-empty `apiKey`. The API and operator check its live identity, resource version and purpose. A Secret with another controller or owner, an RCON grant, a conflicting credential label or a reserved name cannot supply the key. The operator only copies the key when `gameplane.local/share-with-game-servers=true` is present as an annotation. Resolve conflicting ownership at the source before changing the sharing policy. The key is never returned by the panel or recorded in the audit log.
 
 **Residual risk.** While sharing is on, anything that runs inside the game container can read the key: every mod and plugin on a CurseForge server, and any console user who can run commands there. This is the reason sharing is off by default. Treat the shared key as exposed to all server owners and mod authors on the cluster: use a key dedicated to Gameplane, scoped and rate-limited by CurseForge, and rotate it if a server runs an untrusted mod. Turning sharing off (or deleting the admin key) removes the per-server copies, but only once each server has 0 players online (or is stopped or asleep). Until then the copy Secret and the `CF_API_KEY` env stay on every server with players online, so the key remains readable there. To revoke it at once, stop the server.
 
