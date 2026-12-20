@@ -8,7 +8,9 @@ This breaking 0.x cutover retires GameServer collaborator annotations and supple
 
 Argo CD, `helm template` (with or without `--is-upgrade`) and client-side dry runs cannot inspect the installed Deployment. With the API enabled, they require an explicit choice. Set `api.accessMaintenance=true` for this cutover. For an already activated database, supply the `policy` digest from a successful `access-reset checkpoint` in `api.accessResetCheckpoint`. Use `api.accessResetCheckpoint=fresh` only for a verified empty database. Keep that option out of shared values files used for existing installations.
 
-Stage the reset-aware API and operator with the UID-aware SFTP daemon. Record each image digest with the upgrade checkpoint. This branch pins the daemon at `c87ea43e0fed60187776f43d3afa64b3e48374ea`. That revision checks each file operation but predates the [listing cache improvements](../sftp.md#listing-cache) in [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11). Use the merged daemon revision for release.
+Stage the reset-aware API and operator with the UID-aware SFTP daemon. Record each image digest with the upgrade checkpoint. Use a release that includes [SFTP #11](https://github.com/GameplanePanel/sftp/pull/11) for the [listing cache](../sftp.md#listing-cache), UID-pinned operations and authenticated file edits. Upgrade the file agents and remote gateways together with the daemon. A scoped edit requires the new routes even if older daemons can still list files.
+
+Before the dry run, verify each [remote workload identity](../gateway-install.md#remote-workload-identity). The registered credential needs named `get` access to every managed Namespace, including for primary administrators. Grant `get` on Services in each managed namespace to verify public LoadBalancer addresses. An unavailable namespace identity prevents safe assignment and can hide workloads from the panel.
 
 Update game agents, capture sidecars and remote gateways before reopening the panel. Roll out the new images to existing game pods as well. Verify the following capabilities on each connected cluster, and repeat the checks before bringing an offline registration back into use.
 
@@ -19,9 +21,10 @@ Update game agents, capture sidecars and remote gateways before reopening the pa
 
 New, cloned and CSI-restored servers start with capture off. Enable it on the target through its dedicated controls. Change a generated `<name>-auto` backup schedule in **Server Settings**. Direct edits and deletion through the schedules API are refused.
 
-The earlier `v0.7.0-beta.1` tag pins the daemon at `f16995e34` and the modules at `d33222bbe`, which contains CS2 1.1.0. Once the CS2 1.2.0 bundle is published, install it to review the proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
+The earlier `v0.7.0-beta.1` tag contains CS2 1.1.0. CS2 1.2.0 updates the game image. Once CS2 1.3.0 is published, review its proposed Match referee role and the match permissions for Administrator and Power User. [CS2 declarations in module #90](https://github.com/GameplanePanel/module/pull/90)
 Before upgrading clients, check these workflows.
 
+- Review public links with their creators. A suspended owner or a Block on `server.view` stops a link from working. Restoring access can make it usable again unless it expired or was revoked. Issue a fresh link if a legacy row cannot establish the original server.
 - Replace automation that sets collaborator annotations or calls the retired collaborator route. Use the membership preview and confirm the assignment against the current server UID.
 - For [account and server invitations](../standalone-panel.md#account-and-server-invitations), choose a panel role explicitly. The single-server form creates an account only when **Create account with Assigned servers only** is checked. Enable local sign-in and set `api.invitations.publicURL` for a setup link. Configure `api.invitations.smtpSecretName` for email delivery.
 - Check the [target repository](../disaster-recovery.md#restore-one-server) before using a panel Restic restore. A recovery point now requires a writable, approved destination on the target when `backups.preRestoreRecoveryPoint.enabled` is true. For installations using named Secret reads, include the destination in `nativeRBAC.backupDestinationNames` and select it in the target's backup policy.
@@ -29,6 +32,7 @@ Before upgrading clients, check these workflows.
 - Update [tunnel clients](../tunnels.md#save-the-provider-and-credentials) to save the provider before supplying its credential. Disable the tunnel and explicitly remove the credential before changing provider or frp relay. Check the current server UID, revision and action status after each save.
 - Update OIDC clients by adding a provider with a new name and a different Secret reference. Verify sign-in before retiring the old provider. Review module pull credentials as a primary administrator before linking them to a new source or recipient.
 - Review each [external RCON grant](../module-authoring.md#authorize-an-external-rcon-secret) against the live GameServer UID and exact key. Check for shared owners, service labels or reused credentials before rollout. A controller will refuse a conflicting generated Secret. Preserve the existing object while identifying its consumers and move each use to its own credential.
+- Check that each managed child has a single controller reference to its current parent UID. A same-named replacement cannot adopt old resources. Investigate conflicting owners before retrying. To [re-attach retained data](../operator-operations.md#re-attach-retained-data), verify the ownerless primary claim and use the documented annotation. Keep the original claim until you have verified the restored server.
 - For [template changes](../../operator/specs.md#template-revision-admission), clear protected inputs before changing their environment target or provider. Re-enter fresh credentials on the new revision. A module update cannot turn a stored password into an ordinary field.
 - Inventory outstanding CSI restores and live input references before the window. When a plan references a replaced Secret, ConfigMap or server, review the current sources and submit a fresh restore. Do not edit a controller's copy plan or identity annotations to force a retry.
 
@@ -141,6 +145,9 @@ Retain that file and the audit head independently of the backup. Refresh both af
 If the trusted installation is unavailable and you have only an older checkpoint, keep traffic fenced. Recover a matching independently verified backup or reconcile the missing decisions and credential revocations against trusted external evidence before establishing a new recovery point. Generating a checkpoint from an unverified restore cannot prove that revocations survived.
 
 ## Restore under a fence
+
+**Never start a pre-cutover binary on the upgraded database, even with `--allow-newer-schema`.** Older APIs ignore `binding_kind` and can authorize workload rows as supplemental grants. They also ignore `users.suspended`, which can let suspended accounts sign in. Keep ingress and writers fenced. Recover with a compatible binary and a verified checkpoint. If reverting the entire release is unavoidable, isolate a matched pre-cutover database and workload backup and reconcile access changes made since that backup before reopening.
+
 
 Restore the SQL backup and corresponding workload authorization metadata with all readers, sign-ins and writers fenced. For a pre-reset backup, repeat the fenced dry run and activation before starting an API. For a post-reset backup, verify the boundary, policy fingerprint, workload identities and audit position against independently retained evidence.
 

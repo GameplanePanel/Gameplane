@@ -1,6 +1,6 @@
-# Breaking: replace beta grants with per-server access
+# Breaking: replace beta grants with per-server roles and Blocks
 
-The upgrade removes collaborator and supplemental scope grants, including on offline clusters, and preserves ownership and primary panel roles.
-Follow the [fenced upgrade procedure](../../docs/upgrades/per-server-access.md) to back up the installation, activate the reset and save a version 2 checkpoint.
-Upgrade agents, gateways and capture sidecars, re-enroll remote SFTP endpoints and review each former assignment before reopening access.
-[Invitations](../../docs/standalone-panel.md#account-and-server-invitations) now require an explicit panel role and support expiring setup links. [PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)
+People can join individual servers through [expiring invitations](../../docs/standalone-panel.md#account-and-server-invitations), and public share links now follow their creator’s access, including Blocks.
+Follow the [retained volume procedure](../../docs/operator-operations.md#re-attach-retained-data) to reuse a primary data claim because the operator refuses to take over another server’s resources.
+Before upgrading, [back up and fence the installation](../../docs/upgrades/per-server-access.md), upgrade agents and gateways, and review the collaborator and supplemental grants the reset removes.
+[Argo CD and offline renders](../../docs/argocd.md#upgrades-and-rollback) require `api.accessMaintenance=true` with an empty checkpoint during cutover and the activated policy digest afterward in `api.accessResetCheckpoint` (use `fresh` only for an empty database). [PR #1237](https://github.com/GameplanePanel/Gameplane/pull/1237)
