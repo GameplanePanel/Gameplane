@@ -7,6 +7,7 @@ import {
 } from "@heroui/react";
 import { ShieldCheck, Copy, Check } from "lucide-react";
 import { APIError, Shares } from "@/lib/api";
+import { retryAfterMs } from "@/lib/retryAfter";
 import { connectionAddress } from "@/lib/connectionAddress";
 import { enforceUnauthenticatedTheme } from "@/lib/enforceUnauthenticatedTheme";
 import type { ShareLinkPublic } from "@/types";
@@ -73,15 +74,7 @@ function isTransient(err: unknown): boolean {
 
 function retryDelay(err: unknown, failures: number): number {
   const backoff = Math.min(MAX_BACKOFF_MS, POLL_INTERVAL_MS * 2 ** Math.min(failures, 4));
-  if (!(err instanceof APIError) || !err.retryAfter?.trim()) return backoff;
-  const header = err.retryAfter.trim();
-  const seconds = Number(header);
-  const retryAfter = Number.isFinite(seconds) && seconds >= 0
-    ? seconds * 1000 : Date.parse(header) - Date.now();
-  // Do not let an oversized Retry-After overflow the browser's timer and cause
-  // an immediate retry. HTTP-date and delta-seconds forms are both accepted.
-  return Number.isFinite(retryAfter)
-    ? Math.min(2147483647, Math.max(backoff, retryAfter)) : backoff;
+  return err instanceof APIError ? retryAfterMs(err.retryAfter, backoff) : backoff;
 }
 
 // LanguageCorner pins the browser-local language picker to a shared card's

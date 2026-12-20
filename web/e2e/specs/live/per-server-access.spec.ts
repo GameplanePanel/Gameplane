@@ -223,12 +223,7 @@ test.describe("per-server access on a live panel", () => {
       const a = await seedTemplate(request, "game-a-" + stamp),
         b = await seedTemplate(request, "game-b-" + stamp);
       clean.push(a, b);
-      const targets = [] as {
-        name: string;
-        uid: string;
-        cluster: string;
-        namespace: string;
-      }[];
+      const targets: FleetTarget[] = [];
       for (const [i, t] of [a, b, a].entries()) {
         const srv = await seedServer(request, {
           name: ["x-", "y-", "z-"][i] + stamp,
@@ -360,24 +355,7 @@ test.describe("per-server access on a live panel", () => {
       await new LoginPage(alex).login(who, pwd);
       await alex.waitForURL((url) => !url.pathname.startsWith("/login"));
       const expectFleet = async (...visible: typeof targets) => {
-        // A fleet read can outlast the UI assertion timeout. Observe the new
-        // document's response so a poll from the previous page cannot win.
-        const listing = alex
-          .waitForEvent("framenavigated", (frame) => frame === alex.mainFrame())
-          .then(() => alex.waitForResponse((response) => {
-            if (new URL(response.url()).pathname !== "/fleet/servers" ||
-                response.request().method() !== "GET") return false;
-            // Reloading after the dashboard can exhaust the shared fleet
-            // budget. Verify the backoff signal and wait for the browser's
-            // own retry. Any other response must satisfy the checks below.
-            if (response.status() !== 429) return true;
-            expect(response.headers()["retry-after"]).toBe("1");
-            return false;
-          }, { timeout: 15_000 }));
-        const [response] = await Promise.all([listing, alex.goto("/servers")]);
-        expect(response.status()).toBe(200);
-        const fleet: { items: { target: typeof x }[] } = await response.json();
-        const returned = fleet.items.map((item) => item.target);
+        const returned = await openServerList(alex);
         for (const server of visible) {
           expect(returned).toContainEqual(server);
           await expect(alex.getByText(server.name, { exact: true }).first()).toBeVisible();
@@ -800,12 +778,14 @@ test.describe("per-server access on a live panel", () => {
       await reviewer.waitForURL((url) => !url.pathname.startsWith("/login"));
       const expectVisibility = async (seen: SeededServer[], unseen: SeededServer[]) => {
         for (const server of seen) await waitForVisibleServer(ctx.request, server);
-        await reviewer.goto("/servers");
-        for (const s of seen)
-          await expect(
-            reviewer.getByText(s.name, { exact: true }).first(),
-          ).toBeVisible();
+        const returned = await openServerList(reviewer);
+        expect(returned).toHaveLength(seen.length);
+        for (const s of seen) {
+          expect(returned).toContainEqual({ name: s.name, uid: s.uid, cluster: "local", namespace });
+          await expect(reviewer.getByText(s.name, { exact: true }).first()).toBeVisible();
+        }
         for (const s of unseen) {
+          expect(returned.map((target) => target.name)).not.toContain(s.name);
           await expect(reviewer.getByText(s.name, { exact: true })).toHaveCount(
             0,
           );
@@ -984,4 +964,27 @@ async function waitForVisibleServer(
     const pin = current.metadata.annotations?.["gameplane.local/effective-template-revision"];
     return !!pin && current.status?.templateRevision?.effective === pin;
   }, { timeout: 45_000, message: "Waiting for " + server.name + " at UID " + server.uid }).toBe(true);
+}
+
+type FleetTarget = { name: string; uid: string; cluster: string; namespace: string };
+
+async function openServerList(page: Page): Promise<FleetTarget[]> {
+  // A fleet read can outlast the UI assertion timeout. Observe the new
+  // document's response so a poll from the previous page cannot win.
+  const listing = page
+    .waitForEvent("framenavigated", (frame) => frame === page.mainFrame())
+    .then(() => page.waitForResponse((response) => {
+      if (new URL(response.url()).pathname !== "/fleet/servers" ||
+          response.request().method() !== "GET") return false;
+      // Reloading after the dashboard can exhaust the shared fleet
+      // budget. Verify the backoff signal and wait for the browser's
+      // own retry. Any other response must satisfy the checks below.
+      if (response.status() !== 429) return true;
+      expect(response.headers()["retry-after"]).toBe("1");
+      return false;
+    }, { timeout: 15_000 }));
+  const [response] = await Promise.all([listing, page.goto("/servers")]);
+  expect(response.status()).toBe(200);
+  const fleet: { items: { target: FleetTarget }[] } = await response.json();
+  return fleet.items.map((item) => item.target);
 }
