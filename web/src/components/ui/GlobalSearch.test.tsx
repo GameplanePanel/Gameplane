@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { http, HttpResponse } from "msw";
 import { act, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -17,6 +17,7 @@ vi.mock("@tanstack/react-router", () => ({
 describe("GlobalSearch", () => {
   beforeEach(() => {
     navigateMock.mockReset();
+  afterEach(() => { vi.unstubAllEnvs(); });
   });
 
   it("renders a search input with placeholder", async () => {
@@ -296,7 +297,8 @@ describe("GlobalSearch", () => {
     });
   });
 
-  it("navigates on result click", async () => {
+  it.each(["/", "/demo/"])("links and navigates to the same UID under %s", async (base) => {
+    vi.stubEnv("BASE_URL", base);
     const servers: GameServer[] = [
       {
         metadata: { name: "mc-survival", namespace: "default" },
@@ -316,7 +318,11 @@ describe("GlobalSearch", () => {
 
     const result = await screen.findByTestId(searchId("mc-survival"));
     const link = result.querySelector("a")!;
-    expect(new URL(link.href).searchParams.get("uid")).toBe("local/default/mc-survival");
+    const url = new URL(link.href);
+    expect(url.pathname).toBe(base + "servers/mc-survival");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      cluster: "local", ns: "default", uid: "local/default/mc-survival",
+    });
     await userEvent.click(link);
 
     await waitFor(() => {
@@ -465,13 +471,19 @@ describe("GlobalSearch", () => {
     renderWithQuery(<GlobalSearch />);
     const input = screen.getByTestId("search-input");
 
-    // Type a query, blur, then focus
     await userEvent.type(input, "mc");
-    await userEvent.click(input); // This also focuses
-
-    await waitFor(() => {
-      expect(screen.getByTestId(searchId("mc-survival"))).toBeInTheDocument();
-    });
+    await screen.findByTestId(searchId("mc-survival"));
+    vi.useFakeTimers();
+    try {
+      act(() => { input.blur(); });
+      act(() => { input.focus(); });
+      act(() => { vi.advanceTimersByTime(150); });
+      expect(input).toHaveFocus();
+      expect(input).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByTestId(searchId("mc-survival"))).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

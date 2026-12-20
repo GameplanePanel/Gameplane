@@ -8,6 +8,7 @@ import {
   PopoverContent,
 } from "@heroui/react";
 import { cn } from "@/lib/utils";
+import { appURL } from "@/lib/appURL";
 import { targetKey, targetLabel, targetSearch, useFleetServers, type FleetTarget } from "@/lib/fleet";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
@@ -117,6 +118,7 @@ export function GlobalSearch(): JSX.Element {
               : ""
           }
           onFocus={() => {
+            if (timerRef.current) clearTimeout(timerRef.current);
             if (query.length > 0) setOpen(true);
           }}
           // Delay so a result click registers before the popover unmounts.
@@ -166,7 +168,7 @@ export function GlobalSearch(): JSX.Element {
               >
                 <Server className="h-3.5 w-3.5 shrink-0 text-muted" />
                 <a
-                  href={`/servers/${encodeURIComponent(server.target.name)}?${new URLSearchParams(targetSearch(server.target))}`}
+                  href={appURL(`/servers/${encodeURIComponent(server.target.name)}?${new URLSearchParams(targetSearch(server.target))}`)}
                   onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && event.button === 0) { event.preventDefault(); void navigateToServer(server.target); } }}
                   className="min-w-0 flex-1"
                 >
