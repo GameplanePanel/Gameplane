@@ -86,7 +86,7 @@ export function usePlayerData(target: ResourceTarget) {
 
   // Operators are configured separately from live RCON. Only legacy APIs
   // require a discovery probe when the initial snapshot cannot be read.
-  const legacyRead = resourceCan(access?.permissions ?? [], "servers:read") || !!(access?.isOwner || access?.isCollaborator);
+  const legacyRead = resourceCan(access?.permissions ?? [], "servers:read") || access?.isOwner === true;
   const readOperators = allowed("players.operators", legacyRead && !denied(snapshot.error) &&
     (supported?.operators === true || snapshot.isError));
   const unsupported = (err: unknown) => err instanceof APIError && [404,501].includes(err.status);

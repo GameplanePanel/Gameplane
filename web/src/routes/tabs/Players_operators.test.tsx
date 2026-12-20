@@ -378,24 +378,24 @@ describe("configured operators", () => {
     expect(screen.queryByText("Could not load operators. Refresh to try again.")).not.toBeInTheDocument();
   });
 
-  it("does not read operator identities without server read permission", async () => {
+  it.each([false, true])("does not probe operators without read access, including a retired collaborator flag (%s)", async isCollaborator => {
     let requests = 0;
     server.use(
       http.get("/servers/alpha/players", () => HttpResponse.json(supported)),
       http.get("/servers/alpha/players/operators", () => { requests++; return HttpResponse.json([]); }),
     );
-    renderPlayers([]);
+    renderPlayers([], { isOwner: false, isCollaborator });
     await screen.findByText("2 / 20 online");
     expect(requests).toBe(0);
     expect(screen.queryByText("Operators")).not.toBeInTheDocument();
   });
 
-  it.each(["owner", "collaborator"])("shows operators to a scoped %s without a server read role", async (role) => {
+  it("shows operators to an owner without a server read role on legacy responses", async () => {
     server.use(
       http.get("/servers/alpha/players", () => HttpResponse.json(supported)),
       http.get("/servers/alpha/players/operators", () => HttpResponse.json([{ name: "OfflineOperator" }])),
     );
-    renderPlayers([], { isOwner: role === "owner", isCollaborator: role === "collaborator" });
+    renderPlayers([], { isOwner: true, isCollaborator: false });
     expect(await screen.findByText("OfflineOperator")).toBeInTheDocument();
   });
 

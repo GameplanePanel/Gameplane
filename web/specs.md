@@ -328,7 +328,7 @@ The server detail view includes the following panels and tabs.
 
 6. **Players** (`web/src/routes/tabs/Players.tsx`)
    - Online player snapshot, ban list, whitelist management, and a read-only configured Operators list with its own count. Operators show names and optional UUIDs, including offline entries; loading, empty, and failed reads are distinct. Refresh reloads the snapshot and all supported lists. Failed operator reads hide previously loaded identities until a successful refresh.
-   - Operators require `players.operators` and agent support. A transient snapshot failure can still permit independent discovery. Authorization failures prevent discovery, and 404 or 501 hides unsupported operations.
+   - Operators require `players.operators` and agent support. The retired `isCollaborator` response flag never permits an operator lookup, including with a legacy snapshot. A transient snapshot failure can still permit independent discovery. Authorization failures prevent discovery, and 404 or 501 hides unsupported operations.
    - The player list separates display text from action targets. Overview can show an authorized count without revealing roster identities.
    - Kick, Ban and Unban require positive grants and a current `GET /servers/{name}/players?projection=capabilities` response. This applies to named commands and native buttons. Use each row’s opaque, action-specific target when addressing that person. An entered name is a separate input. Kick and Ban require fresh-roster support.
 
