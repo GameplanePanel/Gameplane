@@ -121,10 +121,31 @@ func TestDeleteUser_RemovesUserBlocksAndPreviewReceipts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace,disposition,decided_by,decided_at,evidence)
+		VALUES ('resolved','collaborator',?,'local','games','keep-removed',?,'previous','{"serverUid":"old"}')`, gone, kept); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.BeginUserManagement(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteUserAsTx(ctx, tx, gone, kept); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM access_reset_review WHERE subject_id=? AND disposition='pending'", gone).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("deletion rollback changed review: %d %v", n, err)
+	}
 	if err := s.DeleteUser(ctx, gone); err != nil {
 		t.Fatal(err)
 	}
-	for _, query := range []string{"SELECT COUNT(*) FROM access_reset_review WHERE subject_id=?", "SELECT COUNT(*) FROM access_blocks WHERE subject_user=?", "SELECT COUNT(*) FROM workload_preview_receipts WHERE actor_id=?"} {
+	for _, query := range []string{
+		`SELECT COUNT(*) FROM access_reset_review WHERE subject_id=? AND disposition='pending'`,
+		"SELECT COUNT(*) FROM access_blocks WHERE subject_user=?", "SELECT COUNT(*) FROM workload_preview_receipts WHERE actor_id=?"} {
 		for _, check := range []struct {
 			id   int64
 			want int
@@ -134,6 +155,11 @@ func TestDeleteUser_RemovesUserBlocksAndPreviewReceipts(t *testing.T) {
 				t.Fatalf("%s for %d returned %d, %v, want %d", query, check.id, count, err, check.want)
 			}
 		}
+	}
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE subject_id=? AND
+		((id='deleted' AND disposition='account-deleted' AND decided_by IS NULL AND decided_at<>'') OR
+		(id='resolved' AND disposition='keep-removed' AND decided_by=? AND decided_at='previous' AND evidence='{"serverUid":"old"}'))`, gone, kept).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("missing deletion closure or changed prior decision: %d %v", n, err)
 	}
 }
 

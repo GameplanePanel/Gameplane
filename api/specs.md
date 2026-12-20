@@ -598,6 +598,7 @@ The API resolves the actual server or node capture backend before authorizing th
 - Deleting, updating, resetting the password of, or changing the bindings of an account that holds a privileged permission is admin-only too. A caller changing their own account is exempt from this target check (the self-lockout guards still apply).
 - `/admin/config/auth` and `/admin/auth` (identity providers) require primary panel administrator authority and the protected auth section view.
 - A password reset bumps `users.session_epoch` and deletes the account's sessions in one transaction; a session is valid only while its `session_epoch` equals the account's (migration 019).
+- Account deletion closes outstanding access-reset reviews with disposition `account-deleted`. The transaction preserves original evidence, records the decision time and deleting actor, and leaves prior decisions unchanged. A system deletion records no actor. Only pending rows appear in `GET /access/review`.
 
 **Server ownership and membership**
 

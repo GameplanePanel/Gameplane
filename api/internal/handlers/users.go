@@ -740,9 +740,8 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	// One transaction removes the account and every row tied to it (SSO
-	// links, preferences, sessions, bindings) and revokes its share links:
-	// sqlite runs without FK cascade, so nothing else would.
+	// Revoke account access and close pending reset reviews in the same
+	// transaction as the deletion audit. Retain all prior review decisions.
 	before, err := h.db.ManagementState(ctx, tx)
 	if err != nil {
 		httperr.Write(w, req, err)
@@ -757,7 +756,7 @@ func (h *userHandler) del(w http.ResponseWriter, req *http.Request) {
 		httperr.Write(w, req, err)
 		return
 	}
-	if err := h.db.DeleteUserTx(ctx, tx, id); err != nil {
+	if err := h.db.DeleteUserAsTx(ctx, tx, id, actor.ID); err != nil {
 		httperr.Write(w, req, err)
 		return
 	}

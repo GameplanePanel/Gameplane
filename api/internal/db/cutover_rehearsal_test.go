@@ -76,10 +76,10 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	}
 	exec("INSERT INTO roles(name,description,builtin) VALUES ('assigned-servers-only','previous custom role',0),('write-only','manual override',0)")
 	exec("INSERT INTO role_permissions(role_name,permission) VALUES ('write-only','servers:write')")
-	for i, p := range []struct{ name, role, source string }{{"root", "admin", "manual"}, {"alex", "assigned-servers-only", "manual"}, {"lead", "write-only", "manual"}, {"owner", "assigned-servers-only", "sso"}, {"ambiguous", "viewer", "manual"}} {
+	for i, p := range []struct{ name, role, source string }{{"root", "admin", "manual"}, {"alex", "assigned-servers-only", "manual"}, {"lead", "write-only", "manual"}, {"owner", "assigned-servers-only", "sso"}, {"ambiguous", "viewer", "manual"}, {"unbound-admin", "admin", "manual"}} {
 		id := i + 1
 		exec("INSERT INTO users(id,username,role,role_source) VALUES (?,?,?,?)", id, p.name, p.role, p.source)
-		if p.name != "ambiguous" {
+		if p.name != "ambiguous" && p.name != "unbound-admin" {
 			exec("INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace) VALUES (?,?,'local','*')", id, p.role)
 		}
 	}
@@ -99,8 +99,12 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Items) != 7 || report.People[4].Bound || !report.People[0].Expands || len(report.People[2].MissingViews) == 0 || len(report.People[3].Owned) != 1 {
+	if len(report.People) != 6 || len(report.Items) != 7 || report.People[4].Bound || !report.People[0].Expands || len(report.People[2].MissingViews) == 0 || len(report.People[3].Owned) != 1 {
 		t.Fatalf("unexpected dry run %+v", report)
+	}
+	dormant := report.People[5]
+	if dormant.Name != "unbound-admin" || dormant.Bound || !dormant.Expands || report.People[4].Expands || !slices.Contains(dormant.Permissions, "*") {
+		t.Fatalf("ambiguous non-admin or dormant administrator impact: %+v", report.People[4:])
 	}
 	var reviewed int
 	for _, item := range report.Items {
@@ -139,6 +143,10 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 		t.Fatal("ambiguous primary was not resolved")
 	}
 	f.ConfirmPrimary = []int64{5}
+	if _, err := reset.Activate(ctx, s, cookie, input, f, f.BackupSHA256); err == nil || !strings.Contains(err.Error(), "account 6") {
+		t.Fatalf("missing individual confirmation of dormant administrator: %v", err)
+	}
+	f.ConfirmPrimary = append(f.ConfirmPrimary, 6)
 	unfenced := f
 	unfenced.OldReadersDrained = false
 	if _, err := reset.Activate(ctx, s, cookie, input, unfenced, f.BackupSHA256); err == nil {
@@ -203,7 +211,8 @@ func rehearseAccessCutover(t *testing.T, s *db.Store, backup func() func() *db.S
 			t.Fatalf("%s got %d want %d err=%v", query, n, want, err)
 		}
 	}
-	count("SELECT COUNT(*) FROM user_role_bindings WHERE binding_kind='primary'", 5)
+	count("SELECT COUNT(*) FROM user_role_bindings WHERE binding_kind='primary'", 6)
+	count("SELECT COUNT(*) FROM user_role_bindings WHERE user_id=6 AND binding_kind='primary' AND role_name='admin' AND cluster='local' AND namespace='*'", 1)
 	count("SELECT COUNT(*) FROM user_role_bindings WHERE binding_kind<>'primary'", 0)
 	count("SELECT COUNT(*) FROM server_access_memberships", 0)
 	count("SELECT COUNT(*) FROM access_reset_review WHERE disposition='pending'", 7)

@@ -213,6 +213,10 @@ func TestUsers_Delete_SuccessCleansBindings(t *testing.T) {
 		t.Fatalf("seed binding: %v", err)
 	}
 
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace,evidence)
+		VALUES ('former','supplemental',?,'local','*','{"priorRole":"viewer"}')`, victim); err != nil {
+		t.Fatal(err)
+	}
 	status, body := doReq(t, "DELETE", srv.URL+"/users/"+strconv.FormatInt(victim, 10), nil)
 	if status != http.StatusNoContent {
 		t.Fatalf("status=%d body=%s want 204", status, body)
@@ -223,6 +227,14 @@ func TestUsers_Delete_SuccessCleansBindings(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("bindings not cleaned up: %d", n)
+	}
+	if err := store.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM access_reset_review r JOIN users u ON u.id=r.decided_by
+		WHERE r.subject_id=? AND r.id='former' AND r.disposition='account-deleted' AND r.decided_at<>'' AND u.username='admin-fixture'
+		AND r.evidence='{"priorRole":"viewer"}'`, victim).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("missing deletion receipt: %d %v", n, err)
+	}
+	if rows, err := reviewItems(t.Context(), store.DB, victim); err != nil || len(rows) != 0 {
+		t.Fatalf("deleted person still pending: %v %v", rows, err)
 	}
 }
 

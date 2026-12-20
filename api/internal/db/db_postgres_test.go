@@ -612,6 +612,10 @@ func TestPostgres_ConcurrentMigrationAndManagement(t *testing.T) {
 	}
 	a := pgInsertUser(t, first, "manager-a", "admin")
 	b := pgInsertUser(t, second, "manager-b", "admin")
+	if _, err := first.DB.ExecContext(ctx, `INSERT INTO access_reset_review(id,source,subject_id,cluster,namespace)
+		VALUES ('deleting','collaborator',?,'local','games')`, a); err != nil {
+		t.Fatal(err)
+	}
 	tx, err := first.BeginUserManagement(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -637,6 +641,11 @@ func TestPostgres_ConcurrentMigrationAndManagement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = peerTx.Rollback() }()
+	var closed int
+	if err := peerTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_reset_review WHERE subject_id=? AND disposition='account-deleted'
+		AND decided_by IS NULL AND decided_at<>''`, a).Scan(&closed); err != nil || closed != 1 {
+		t.Fatalf("peer missing retained reset evidence: %d %v", closed, err)
+	}
 	roles := Roles{Reader: peerTx}
 	if managed, err := roles.UserManagesUsers(ctx, b); err != nil || !managed {
 		t.Fatalf("remaining manager=%t, err=%v", managed, err)

@@ -280,7 +280,9 @@ func build(ctx context.Context, q db.Reader, migrated bool, scopes []Scope) (Rep
 		if !exists {
 			return out, fmt.Errorf("account %d has no matching primary role definition", p.ID)
 		}
-		p.Expands = p.Role == "admin" && p.Bound && slices.Contains(p.Permissions, "*")
+		// Confirming an unbound administrator creates the missing primary
+		// binding. Its new reach must be visible before that confirmation.
+		p.Expands = p.Role == "admin" && slices.Contains(p.Permissions, "*")
 		p.MissingViews = missingViews(p.Permissions)
 	}
 	seen := map[string]bool{}
