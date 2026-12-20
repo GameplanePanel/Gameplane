@@ -149,6 +149,10 @@ function useDecisionRefresh(client: QueryClient, {cluster, namespace, name, uid}
 // pending autosave on exit. File policy is still rechecked on every refresh.
 function navigationActions(group: Requests, available?: string[]) {
   const actions = Object.values(group).map(request => request.action);
+  if (actions.every(action => action === "files.read" || action === "files.write")) {
+    // Overwriting an existing file requires read access to the same file.
+    return available?.filter(id => id === "files.read" || (id === "files.write" && actions.includes(id))).sort();
+  }
   if (actions.every(action => action === "actions.run")) {
     // Each command's current selector is independently reviewed. An
     // unrelated tab appearing or disappearing must not discard typed fields.

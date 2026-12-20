@@ -116,12 +116,17 @@ function FilesBrowser({ resourceTarget, path, onNavigate }: { resourceTarget: Re
     mkdir: fileRequest("mkdir", cwd, "browse-targets"),
     upload: fileRequest("upload", cwd, "browse-targets"),
   });
-  // Keep each open draft's permission query mounted when another file opens.
-  // A pending lookup for a new path must not cancel an existing autosave.
-  const openFiles = paths.map(path => Object.fromEntries(
-    ["read", "write", "download", "delete"].map(op => [op + path, fileRequest(op, path, "file")]),
-  ));
+  // Keep each draft's read and write checks mounted across selection changes.
+  // Download, deletion and other file operations have independent previews.
+  const openFiles = paths.map(path => ({
+    ["read" + path]: fileRequest("read", path, "file"),
+    ["write" + path]: fileRequest("write", path, "file"),
+  }));
   const requests: Record<string, ActionRequest> = {};
+  if (selectedPath) {
+    requests["download" + selectedPath] = fileRequest("download", selectedPath, "file");
+    requests["delete" + selectedPath] = fileRequest("delete", selectedPath, "file");
+  }
   for (const item of [...checked,...(confirmDelete ?? [])]) {
     for (const op of ["delete","archiveCreate","archiveDownload"]) requests[op+item.path]=fileRequest(op,item.path,item.dir?"directory":"file");
   }

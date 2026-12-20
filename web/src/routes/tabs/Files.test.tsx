@@ -79,7 +79,8 @@ interface FileIntent {
 }
 
 function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: string[],
-  review?: (url: URL, init?: FetchInit) => Response) {
+  review?: (url: URL, init?: FetchInit) => Response,
+  availableActions = ["files.list"]) {
   fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
     if (url.includes("/access/preview")) {
       const { requests } = JSON.parse(String(init?.body)) as { requests: FileIntent[] };
@@ -93,7 +94,7 @@ function renderProjectedFiles(allowed: (intent: FileIntent) => boolean, writes: 
   });
   return baseRenderWithQuery(
     <ResourceTargetProvider target={{ name: "alpha", uid: "alpha-uid", namespace: "games", cluster: "remote" }}
-      access={{ availableActions: ["files.list"], canControl: false, canWrite: false, canConsole: false,
+      access={{ availableActions, canControl: false, canWrite: false, canConsole: false,
         canDelete: false, isOwner: false, isCollaborator: false }}>
       <FilesTab name="alpha" />
     </ResourceTargetProvider>,
@@ -229,23 +230,44 @@ describe("FilesTab", () => {
     }
   });
 
-  it("preserves the active file and its unmount save through an unrelated permission change", async () => {
+  it.each([
+    { action: "events.view", change: "add", save: true },
+    { action: "files.upload", change: "add", save: true },
+    { action: "files.delete", change: "remove", save: true },
+    { action: "files.download", change: "remove", save: true },
+    { action: "files.write", change: "remove", save: false },
+    { action: "files.read", change: "remove", save: false },
+  ])("checks an unmount save after $change $action", async ({ action, change, save }) => {
     const writes: string[] = [];
-    const {client, rerender, unmount} = renderProjectedFiles(() => true, writes);
-    fireEvent.click(await screen.findByRole("button", {name:"server.properties"}));
+    const other = ["files.list", "files.read", "files.write"].filter(id => id !== action);
+    let grants = change === "add" ? other : [...other, action];
+    const {client, rerender, unmount} = renderProjectedFiles(
+      intent => grants.includes(intent.action) && (intent.action !== "files.write" || grants.includes("files.read")),
+      writes, undefined, grants,
+    );
+    const row = await screen.findByRole("button", { name: "server.properties" });
+    await waitFor(() => expect(row).toBeEnabled());
+    fireEvent.click(row);
     const editor = await screen.findByTestId("monaco");
     fireEvent.change(editor, {target: {value: "pending edit"}});
+    expect(screen.getByRole("button", {name:/Save/})).toBeEnabled();
+    grants = (change === "add" ? [...other, action] : [...other]).reverse();
     rerender(<QueryClientProvider client={client}>
       <ResourceTargetProvider target={{ name: "alpha", uid: "alpha-uid", namespace: "games", cluster: "remote" }}
-        access={{ availableActions: ["files.list", "events.view"], canControl: false, canWrite: false,
+        access={{ availableActions: grants, canControl: false, canWrite: false,
           canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
         <FilesTab name="alpha" />
       </ResourceTargetProvider>
     </QueryClientProvider>);
-    expect(screen.getByTestId("monaco")).toBe(editor);
-    expect(editor).toHaveValue("pending edit");
+    if (save) {
+      expect(screen.getByTestId("monaco")).toBe(editor);
+      expect(editor).toHaveValue("pending edit");
+    } else {
+      const button = screen.queryByRole("button", { name: /Save/ });
+      if (button) expect(button).toBeDisabled();
+    }
     unmount();
-    await waitFor(() => expect(writes).toEqual(["/servers/alpha/files/write"]));
+    await waitFor(() => expect(writes).toEqual(save ? ["/servers/alpha/files/write"] : []));
   });
 
   it("rechecks a failed upload at its original path before offering a retry", async () => {
