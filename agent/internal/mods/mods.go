@@ -84,7 +84,6 @@ func Routes(dataRoot string, spec *caps.Mods) func(chi.Router) {
 }
 
 func (h *handler) mount(r chi.Router) {
-	r = r.With(h.refuseLinkedDir)
 	r.Get("/mods", h.list)
 	r.Post("/mods/install", func(w http.ResponseWriter, req *http.Request) { h.install(w, req, false) })
 	r.Post("/mods/upload", h.upload)
@@ -129,18 +128,13 @@ func newHandler(dataRoot string, spec *caps.Mods) *handler {
 	return h
 }
 
-func (h *handler) list(w http.ResponseWriter, _ *http.Request) {
+func (h *handler) list(w http.ResponseWriter, req *http.Request) {
 	if h.dir == "" {
 		httpjson.Write(w, http.StatusOK, []Mod{})
 		return
 	}
-	root, err := h.openModsRoot()
-	if errors.Is(err, os.ErrNotExist) {
-		httpjson.Write(w, http.StatusOK, []Mod{})
-		return
-	}
-	if err != nil {
-		httpjson.Error(w, http.StatusBadRequest, "mod directory is unavailable")
+	root := h.contentRoot(w, req, false)
+	if root == nil {
 		return
 	}
 	defer func() { _ = root.Close() }()
@@ -381,18 +375,19 @@ func (h *handler) remove(w http.ResponseWriter, req *http.Request) {
 		httpjson.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	root, err := h.openModsRoot()
-	if err == nil {
-		defer func() { _ = root.Close() }()
-		if info, e := root.Lstat(name); e == nil && info.Mode().IsRegular() && !h.listed(name, info) {
-			httpjson.Error(w, http.StatusBadRequest, "not an installed mod")
-			return
-		}
-		if req.Context().Err() != nil {
-			return
-		}
-		err = removeModEntry(root, name, h.extract)
+	root := h.contentRoot(w, req, false)
+	if root == nil {
+		return
 	}
+	defer func() { _ = root.Close() }()
+	if info, e := root.Lstat(name); e == nil && info.Mode().IsRegular() && !h.listed(name, info) {
+		httpjson.Error(w, http.StatusBadRequest, "not an installed mod")
+		return
+	}
+	if req.Context().Err() != nil {
+		return
+	}
+	err = removeModEntry(root, name, h.extract)
 	if errors.Is(err, ErrEscapesRoot) {
 		httpjson.Error(w, http.StatusBadRequest, "path escape attempt")
 		return

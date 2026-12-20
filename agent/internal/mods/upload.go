@@ -99,9 +99,8 @@ func (h *handler) storeUpload(w http.ResponseWriter, req *http.Request, exclusiv
 		return
 	}
 
-	root, err := h.modsRoot(true)
-	if err != nil {
-		httpjson.Error(w, http.StatusBadRequest, "mod directory is unavailable")
+	root := h.contentRoot(w, req, true)
+	if root == nil {
 		return
 	}
 	defer func() { _ = root.Close() }()

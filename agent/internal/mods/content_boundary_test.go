@@ -35,6 +35,31 @@ func scopedModServer(t *testing.T, h *handler) *httptest.Server {
 	return srv
 }
 
+func TestRejectedScopedInstallsDoNotCreateDirectories(t *testing.T) {
+	data := t.TempDir()
+	h := newHandler(data, modsSpec("nested/mods", &caps.ModInstall{AllowedHosts: []string{"example.com"}}))
+	h.client = mockHTTPClient("unexpected download")
+	srv := scopedModServer(t, h)
+	const url = "https://example.com/alpha.jar"
+	meta := &ModMeta{Provider: "source", ProjectID: "p"}
+	for _, tc := range []struct {
+		request installReq
+		want    int
+	}{
+		{installReq{URL: url}, http.StatusBadRequest},
+		{installReq{Intent: "url", URL: url, Meta: meta}, http.StatusBadRequest},
+		{installReq{Intent: "install", URL: url}, http.StatusBadRequest},
+		{installReq{Intent: "update", URL: url, Replaces: "old.jar", Meta: meta}, http.StatusConflict},
+	} {
+		if got, body := do(t, srv, http.MethodPost, scopedModPath+"install", tc.request); got != tc.want {
+			t.Fatalf("%q returned %d, want %d: %s", tc.request.Intent, got, tc.want, body)
+		}
+		if entries, err := os.ReadDir(data); err != nil || len(entries) != 0 {
+			t.Fatalf("%q changed the data root: entries=%v err=%v", tc.request.Intent, entries, err)
+		}
+	}
+}
+
 func TestScopedContentRefusesDirectoryAndManifestAliases(t *testing.T) {
 	data, outside := t.TempDir(), t.TempDir()
 	h := newHandler(data, modsSpec("nested/mods", &caps.ModInstall{AllowedHosts: []string{"example.com"}}))
@@ -61,6 +86,10 @@ func TestScopedContentRefusesDirectoryAndManifestAliases(t *testing.T) {
 	if status, body := do(t, srv, "GET", "/v1/targets/live/scoped/content/v1/mods", nil); status < 400 || bytes.Contains(body, []byte("alpha.jar")) {
 		t.Fatalf("listed through alias: %d %s", status, body)
 	}
+	if status, _ := do(t, srv, http.MethodDelete, strings.TrimSuffix(scopedModPath, "/")+"?name=alpha.jar", nil); status != http.StatusBadRequest {
+		t.Fatalf("removal through alias: %d", status)
+	}
+	assertRemovalFile(t, filepath.Join(foreign, "alpha.jar"), "x")
 	if err := os.Remove(filepath.Join(data, "nested")); err != nil {
 		t.Fatal(err)
 	}

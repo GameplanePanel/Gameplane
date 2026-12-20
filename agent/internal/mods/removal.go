@@ -92,53 +92,27 @@ func removeModEntry(root *os.Root, name string, recursive bool) error {
 	return root.Remove(name)
 }
 
-// refuseLinkedDir refuses a mods request when the mods folder, or a folder
-// on the way to it below the data root, is a symbolic link. Listing, upload
-// and install work on plain paths, and users can make links in the data
-// volume (SFTP, the game itself): a link could otherwise send the agent's
-// temp files, manifest or listing outside the volume. A missing folder is
-// fine: upload and install create it. Removal walks the folder through
-// openModsRoot, which refuses links itself.
-func (h *handler) refuseLinkedDir(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if h.dir != "" {
-			if err := h.checkPlainDir(); err != nil {
-				httpjson.Error(w, http.StatusBadRequest, "the mods folder is a link or not a folder")
-				return
-			}
+// contentRoot checks each path component once, using the same directory
+// handle for the request and its manifest. Only a new install or an upload
+// may create the directory. An update must find an existing publication.
+func (h *handler) contentRoot(w http.ResponseWriter, req *http.Request, create bool) *os.Root {
+	root, err := h.modsRoot(create)
+	switch {
+	case err == nil:
+		return root
+	case errors.Is(err, ErrEscapesRoot):
+		httpjson.Error(w, http.StatusBadRequest, "the mods folder is a link or not a folder")
+	case !create && errors.Is(err, fs.ErrNotExist):
+		switch req.Method {
+		case http.MethodGet:
+			httpjson.Write(w, http.StatusOK, []Mod{})
+		case http.MethodDelete:
+			httpjson.Error(w, http.StatusNotFound, "no such mod")
+		default:
+			httpjson.Error(w, http.StatusConflict, "installed project changed")
 		}
-		next.ServeHTTP(w, req)
-	})
-}
-
-// checkPlainDir reports ErrEscapesRoot when an existing component of h.dir
-// below the data root is a symbolic link or not a folder.
-func (h *handler) checkPlainDir() error {
-	rel, err := filepath.Rel(h.dataRoot, h.dir)
-	if err != nil || !filepath.IsLocal(rel) {
-		return ErrEscapesRoot
-	}
-	if rel == "." {
-		return nil
-	}
-	root, err := os.OpenRoot(h.dataRoot)
-	if err != nil {
-		return fmt.Errorf("open mod data root: %w", err)
-	}
-	defer func() { _ = root.Close() }()
-	walked := ""
-	for _, component := range strings.Split(rel, string(os.PathSeparator)) {
-		walked = filepath.Join(walked, component)
-		info, err := root.Lstat(walked)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("inspect mod directory: %w", err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return ErrEscapesRoot
-		}
+	default:
+		httpjson.Error(w, http.StatusBadRequest, "mod directory is unavailable")
 	}
 	return nil
 }

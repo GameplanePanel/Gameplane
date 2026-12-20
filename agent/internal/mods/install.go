@@ -85,13 +85,7 @@ func (h *handler) install(w http.ResponseWriter, req *http.Request, scoped bool)
 		httpjson.Error(w, http.StatusBadRequest, "invalid mod name")
 		return
 	}
-	root, err := h.modsRoot(true)
-	if err != nil {
-		httpjson.Error(w, http.StatusBadRequest, "mod directory is unavailable")
-		return
-	}
-	defer func() { _ = root.Close() }()
-	publication := modPublication{root: root, name: installName, exclusive: scoped}
+	update := false
 	if scoped {
 		switch body.Intent {
 		case "url":
@@ -105,16 +99,25 @@ func (h *handler) install(w http.ResponseWriter, req *http.Request, scoped bool)
 				return
 			}
 		case "update":
-			publication.previous = h.replacement(root, replaces, body.Meta)
-			if publication.previous == nil {
-				httpjson.Error(w, http.StatusConflict, "installed project changed")
-				return
-			}
-			publication.exclusive = replaces != installName
+			update = true
 		default:
 			httpjson.Error(w, http.StatusBadRequest, "missing install intent")
 			return
 		}
+	}
+	root := h.contentRoot(w, req, !update)
+	if root == nil {
+		return
+	}
+	defer func() { _ = root.Close() }()
+	publication := modPublication{root: root, name: installName, exclusive: scoped}
+	if update {
+		publication.previous = h.replacement(root, replaces, body.Meta)
+		if publication.previous == nil {
+			httpjson.Error(w, http.StatusConflict, "installed project changed")
+			return
+		}
+		publication.exclusive = replaces != installName
 	}
 	// Inject registry credentials if available (e.g., Factorio mod-portal).
 	// The provider is determined from the install request's metadata.
