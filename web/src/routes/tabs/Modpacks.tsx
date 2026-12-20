@@ -276,16 +276,20 @@ export function ModpacksTab({
   const serverVersionChange =
     confirm && switchTo
       ? {
-          from: customSuffix(currentVersion?.displayName || currentVersion?.id || server?.spec.version || "", !!currentVersion?.custom),
+          from: customSuffix(currentVersion?.displayName || currentVersion?.id || server?.spec?.version || "", !!currentVersion?.custom),
           to: customSuffix(confirm.version.serverVersionName || switchTo, !!confirm.version.customVersion),
         }
       : undefined;
 
-  const packBody = confirm ? {
+  // The reviewed selection must be exactly the one submitted. The custom
+  // version ID is only a comparison key in the picker.
+  const packBody: ModpackInstallBody | null = confirm ? {
     provider: confirm.provider, project: confirm.project, version: confirm.version.id,
     title: confirm.title, versionName: versionNameOf(confirm.version),
-    ...(switchTo ? { serverVersion: switchTo } : {}),
-  } : {};
+    ...(switchTo && (confirm.version.customVersion
+      ? { customVersion: confirm.version.customVersion }
+      : { serverVersion: switchTo })),
+  } : null;
   const operation = confirmRemove ? "DELETE /servers/{name}/modpack" : "POST /servers/{name}/modpack";
   const packRequest = httpAction(confirmRemove ? "content.packRemove" : packAction, operation);
   const allowed = useServerActionDecisions(resourceTarget, (confirmRemove ? readyToRemove : confirm && readyToChange) ? {
@@ -409,7 +413,7 @@ export function ModpacksTab({
         />
       )}
 
-      {confirm && readyToChange && (
+      {confirm && packBody && readyToChange && (
         <ModpackConfirmDialog
           open
           onOpenChange={(o) => {
@@ -428,23 +432,7 @@ export function ModpacksTab({
           pending={installMut.isPending}
           error={installMut.error ? errMsg(installMut.error, intl) : denied}
           serverVersionChange={serverVersionChange}
-          onConfirm={({ backupFirst }) =>
-            installMut.mutate({
-              provider: confirm.provider,
-              project: confirm.project,
-              version: confirm.version.id,
-              title: confirm.title,
-              versionName: versionNameOf(confirm.version),
-              backupFirst,
-              // Sent only when the server must switch version; otherwise the body is unchanged.
-              // A custom target (spec 050) is sent as customVersion, never with serverVersion.
-              ...(switchTo
-                ? confirm.version.customVersion
-                  ? { customVersion: confirm.version.customVersion }
-                  : { serverVersion: switchTo }
-                : {}),
-            })
-          }
+          onConfirm={({ backupFirst }) => installMut.mutate({ ...packBody, backupFirst })}
         />
       )}
 
