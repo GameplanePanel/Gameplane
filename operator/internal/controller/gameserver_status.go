@@ -51,13 +51,8 @@ func (r *GameServerReconciler) reconcileStatus(
 	if len(extras) != 0 {
 		extra = extras[0]
 	}
-	// base captures the object as fetched so we can issue a JSON merge
-	// patch of only the fields this reconciler owns. The agent sidecar
-	// concurrently patches status.agent (its heartbeat); a full
-	// Status().Update would carry the stale agent value we read at the
-	// start of reconcile and revert a fresher heartbeat (and race it for
-	// the resourceVersion). MergeFrom touches only changed fields, so
-	// status.agent is left untouched and there is nothing to conflict on.
+	// Patch only this reconciler's fields. An intervening heartbeat, changed
+	// request or same-name replacement requires recomputing the observation.
 	base := gs.DeepCopy()
 	orig := gs.Status.DeepCopy()
 
@@ -66,7 +61,7 @@ func (r *GameServerReconciler) reconcileStatus(
 	if ssErr != nil && !apierrors.IsNotFound(ssErr) {
 		return 0, ssErr
 	}
-	ssExists := ssErr == nil
+	ssExists := ssErr == nil && currentServerWorkload(&ss, gs)
 	gs.Status.LastGameImage, _, ssErr = observedGameImage(ctx, r.Client, gs, &ss)
 	if ssErr != nil {
 		return 0, ssErr
@@ -77,7 +72,7 @@ func (r *GameServerReconciler) reconcileStatus(
 	if svcErr != nil && !apierrors.IsNotFound(svcErr) {
 		return 0, svcErr
 	}
-	svcExists := svcErr == nil
+	svcExists := svcErr == nil && svc.DeletionTimestamp == nil && hasSoleController(&svc, gs, "GameServer")
 	var svcPtr *corev1.Service
 	if svcExists {
 		svcPtr = &svc
@@ -99,7 +94,7 @@ func (r *GameServerReconciler) reconcileStatus(
 	var prov *provisioningInfo
 	if phase == gameplanev1alpha1.GameServerPhasePending || phase == gameplanev1alpha1.GameServerPhaseStarting {
 		pvcName := gs.Name + "-data"
-		if scName, pvcMsg, provisioning, err := checkPVCProvisioningFailure(ctx, r.Client, gs.Namespace, pvcName); err != nil {
+		if scName, pvcMsg, provisioning, err := checkPVCProvisioningFailure(ctx, r.Client, gs); err != nil {
 			// Non-NotFound error checking the PVC or StorageClass; surface it.
 			return 0, fmt.Errorf("check PVC provisioning: %w", err)
 		} else if provisioning {
@@ -120,25 +115,24 @@ func (r *GameServerReconciler) reconcileStatus(
 	// the dashboard's provisioning sub-status — or, if startup has
 	// terminally failed, escalate the phase to Failed.
 	if phase == gameplanev1alpha1.GameServerPhaseStarting && prov == nil {
-		var pod corev1.Pod
-		podErr := r.Get(ctx, types.NamespacedName{Name: gs.Name + "-0", Namespace: gs.Namespace}, &pod)
+		pod, podErr := ownedTemplatePod(ctx, r.Client, gs)
 		switch {
-		case apierrors.IsNotFound(podErr):
-			prov = &provisioningInfo{reason: "Pending", message: "scheduling the pod"}
 		case podErr != nil:
 			return 0, fmt.Errorf("get pod %s-0: %w", gs.Name, podErr)
+		case pod == nil:
+			prov = &provisioningInfo{reason: "Pending", message: "scheduling the pod"}
 		default:
-			if fr, fm, failed := startupFailure(&pod); failed {
+			if fr, fm, failed := startupFailure(pod); failed {
 				// A terminal startup failure (unpullable image, persistent
 				// crash-loop, non-zero exit) — escalate to Failed so the
 				// dashboard stops showing a perpetual "Starting". Not sticky:
 				// derivePhase re-evaluates every reconcile, so a later
 				// recovery returns the phase to Running.
 				phase = gameplanev1alpha1.GameServerPhaseFailed
-				prov = &provisioningInfo{reason: fr, message: fm, args: provisioningArgs(&pod, fr)}
+				prov = &provisioningInfo{reason: fr, message: fm, args: provisioningArgs(pod, fr)}
 			} else {
-				reason, message := provisioningReason(&pod, heartbeatFresh(gs))
-				prov = &provisioningInfo{reason: reason, message: message, args: provisioningArgs(&pod, reason)}
+				reason, message := provisioningReason(pod, heartbeatFresh(gs))
+				prov = &provisioningInfo{reason: reason, message: message, args: provisioningArgs(pod, reason)}
 			}
 		}
 	}
@@ -290,7 +284,7 @@ func (r *GameServerReconciler) reconcileStatus(
 		host := cmp.Or(gs.Spec.Networking.Hostname, r.TemplateHostnames[gs.Spec.TemplateRef.Name])
 		if svc.Spec.Type == corev1.ServiceTypeNodePort && host == "" {
 			var err error
-			host, err = r.nodePortExternalIP(ctx, &svc)
+			host, err = r.nodePortExternalIP(ctx, gs, &svc)
 			if err != nil {
 				// Publish the allocated ports and retry discovery on the normal
 				// status requeue, even when the node can't be read this pass.
@@ -370,13 +364,11 @@ func (r *GameServerReconciler) reconcileStatus(
 	}
 
 	if !reflect.DeepEqual(orig, &gs.Status) {
-		patch := client.MergeFrom(base)
-		if !reflect.DeepEqual(orig.LastGameImage, gs.Status.LastGameImage) {
-			// MergeFrom sends only changed fields within lastGameImage. Never
-			// combine an old Pod's writer with a concurrently updated data revision.
-			patch = client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
-		}
+		patch := client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
 		if err := r.Status().Patch(ctx, gs, patch); err != nil {
+			if apierrors.IsConflict(err) {
+				return reconcileRetryInterval, nil
+			}
 			return 0, err
 		}
 	}
@@ -943,8 +935,8 @@ func addressRequestSummary(plan addressPlan) string {
 // last entered Running, or nil when the pod or that state is unavailable.
 // Best-effort: a failed read just leaves status.startedAt as it was.
 func (r *GameServerReconciler) gameContainerStartedAt(ctx context.Context, gs *gameplanev1alpha1.GameServer) *metav1.Time {
-	var pod corev1.Pod
-	if err := r.Get(ctx, types.NamespacedName{Name: gs.Name + "-0", Namespace: gs.Namespace}, &pod); err != nil {
+	pod, err := ownedTemplatePod(ctx, r.Client, gs)
+	if err != nil || pod == nil {
 		return nil
 	}
 	for i := range pod.Status.ContainerStatuses {
@@ -1101,9 +1093,9 @@ func containerFailure(cs *corev1.ContainerStatus) (reason, message string, faile
 // a StorageClass that does not exist on the cluster, that is reported as a provisioning
 // failure. Errors (other than NotFound for StorageClass) are not silently swallowed but
 // are returned to the caller to surface.
-func checkPVCProvisioningFailure(ctx context.Context, r client.Client, ns, pvcName string) (storageClass, message string, provisioning bool, err error) {
+func checkPVCProvisioningFailure(ctx context.Context, r client.Client, gs *gameplanev1alpha1.GameServer) (storageClass, message string, provisioning bool, err error) {
 	var pvc corev1.PersistentVolumeClaim
-	if getErr := r.Get(ctx, types.NamespacedName{Name: pvcName, Namespace: ns}, &pvc); getErr != nil {
+	if getErr := r.Get(ctx, types.NamespacedName{Name: gs.Name + "-data", Namespace: gs.Namespace}, &pvc); getErr != nil {
 		if apierrors.IsNotFound(getErr) {
 			// PVC doesn't exist yet; no provisioning failure.
 			return "", "", false, nil
@@ -1112,8 +1104,7 @@ func checkPVCProvisioningFailure(ctx context.Context, r client.Client, ns, pvcNa
 		return "", "", false, fmt.Errorf("fetch PVC: %w", getErr)
 	}
 
-	// If the PVC is Bound, there is no failure.
-	if pvc.Status.Phase == corev1.ClaimBound {
+	if !hasSoleController(&pvc, gs, "GameServer") || pvc.DeletionTimestamp != nil || pvc.Status.Phase == corev1.ClaimBound {
 		return "", "", false, nil
 	}
 

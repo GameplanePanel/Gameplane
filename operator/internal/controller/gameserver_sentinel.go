@@ -10,7 +10,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -299,10 +298,7 @@ func (r *GameServerReconciler) reconcileSentinel(
 		},
 	}
 
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		if dep.ResourceVersion != "" && !metav1.IsControlledBy(dep, gs) {
-			return fmt.Errorf("sentinel Deployment %s is not owned by this GameServer", dep.Name)
-		}
+	err := r.reconcileServerChild(ctx, gs, dep, func() error {
 		replicas := int32(1)
 		if gs.Spec.Networking.Expose == "Hostport" {
 			var live gameplanev1alpha1.GameServer
@@ -435,7 +431,7 @@ func (r *GameServerReconciler) reconcileSentinel(
 			},
 		}}
 
-		return controllerutil.SetControllerReference(gs, dep, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -470,17 +466,10 @@ func (r *GameServerReconciler) reconcileGameDirectServiceFromTemplate(
 		// off the cache instead of an unconditional Delete (avoids a
 		// DELETE -> 404 on every reconcile of an ineligible server), and
 		// only ever delete an instance this GameServer actually owns.
-		var existing corev1.Service
-		if err := r.Get(ctx, client.ObjectKeyFromObject(svc), &existing); err != nil {
-			return client.IgnoreNotFound(err)
-		}
-		if !metav1.IsControlledBy(&existing, gs) {
-			return nil
-		}
-		return client.IgnoreNotFound(r.Delete(ctx, &existing))
+		return r.deleteIfControlledBy(ctx, gs, svc)
 	}
 
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
+	err := r.reconcileServerChild(ctx, gs, svc, func() error {
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
 		// Allow the sentinel to reach the game pod while the game pod is
 		// starting (before readiness). Match the agent Service's
@@ -509,7 +498,7 @@ func (r *GameServerReconciler) reconcileGameDirectServiceFromTemplate(
 			ports[i].Port = ports[i].TargetPort.IntVal
 		}
 		svc.Spec.Ports = ports
-		return controllerutil.SetControllerReference(gs, svc, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -519,7 +508,7 @@ func ownedSentinel(ctx context.Context, reader client.Reader, gs *gameplanev1alp
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-waker"}, &dep); err != nil {
 		return nil, client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&dep, gs) {
+	if !hasSoleController(&dep, gs, "GameServer") {
 		return nil, nil
 	}
 	return &dep, nil

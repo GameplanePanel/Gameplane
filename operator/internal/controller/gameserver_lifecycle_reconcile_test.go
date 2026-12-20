@@ -261,7 +261,7 @@ func TestWipeLaunchRevalidatesDurableOwnerAfterStopProof(t *testing.T) {
 			gs.Annotations[wipeGuardAnnotation] = "wipe"
 			gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(lifecycleOperation{lifecycleIdentity: wipeLifecycleIdentity(gs, "wipe")})
 			s := wipeScheme(t)
-			c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, wipeStoppedSet(gs)).Build()
+			c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, wipeStoppedSet(gs), testServerClaim(gs)).Build()
 			observedWorkload, changedOwner := false, false
 			reader := interceptor.NewClient(c, interceptor.Funcs{Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 				if err := cl.Get(ctx, key, obj, opts...); err != nil {

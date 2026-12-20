@@ -17,7 +17,7 @@ import (
 // filesStartTestServer returns a GameServer whose file request is fresh.
 func filesStartTestServer() *gameplanev1alpha1.GameServer {
 	return &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{
-		Name: "gs", Namespace: "ns",
+		Name: "gs", Namespace: "ns", UID: "files-server",
 		Annotations: map[string]string{
 			FilesRequestedAtAnnotation: time.Now().UTC().Format(time.RFC3339),
 		},

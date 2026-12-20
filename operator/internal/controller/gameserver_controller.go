@@ -915,7 +915,7 @@ func (r *GameServerReconciler) reconcilePVC(
 	// carries the explicit re-attach annotation for this GameServer.
 	reattached := false
 	mutate := func() error {
-		if pvc.CreationTimestamp.IsZero() {
+		if pvc.ResourceVersion == "" {
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 			pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: size}
 			if gs.Spec.Storage != nil && gs.Spec.Storage.StorageClassName != nil {
@@ -991,7 +991,7 @@ func (r *GameServerReconciler) reconcileService(
 	svc := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace},
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
+	err := r.reconcileServerChild(ctx, gs, svc, func() error {
 		wasLoadBalancer := svc.ResourceVersion != "" && svc.Spec.Type == corev1.ServiceTypeLoadBalancer
 		svc.Spec.Type = gameServiceType(gs)
 		// The class can only be set as the Service becomes a LoadBalancer
@@ -1044,7 +1044,7 @@ func (r *GameServerReconciler) reconcileService(
 			labels[PortPoolServiceLabel] = rec.pool
 		}
 		applyManagedServiceLabels(svc, labels)
-		return controllerutil.SetControllerReference(gs, svc, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -1086,13 +1086,13 @@ func (r *GameServerReconciler) replaceServiceForClassChange(
 		(svc.Spec.LoadBalancerClass != nil && *svc.Spec.LoadBalancerClass == *want) {
 		return nil
 	}
-	if !metav1.IsControlledBy(&svc, gs) {
+	if !hasSoleController(&svc, gs, "GameServer") {
 		return nil
 	}
 	// The UID precondition keeps the delete to the Service checked above, not
 	// a same-name one that replaced it in the meantime.
 	uid := svc.UID
-	if err := r.Delete(ctx, &svc, client.Preconditions{UID: &uid}); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.Delete(ctx, &svc, client.Preconditions{UID: &uid, ResourceVersion: &svc.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete Service for a loadBalancerClass change: %w", err)
 	}
 	return errServiceReplaced
@@ -1465,7 +1465,7 @@ func (r *GameServerReconciler) reconcileAgentService(
 	if serving {
 		selector = filesPodLabels(gs)
 	}
-	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, svc, func() error {
+	err = r.reconcileServerChild(ctx, gs, svc, func() error {
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
 		// The agent must be reachable while the game container is still
 		// starting (console/files/logs during long world generation), so
@@ -1493,7 +1493,7 @@ func (r *GameServerReconciler) reconcileAgentService(
 				Protocol:   corev1.ProtocolTCP,
 			},
 		}
-		return controllerutil.SetControllerReference(gs, svc, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -1549,14 +1549,7 @@ func (r *GameServerReconciler) reconcileNetworkPolicy(
 		// template advertises no ports. Only delete when the policy exists
 		// and we actually own it — never remove one a human or another
 		// controller created out-of-band.
-		var existing networkingv1.NetworkPolicy
-		if err := r.Get(ctx, client.ObjectKeyFromObject(np), &existing); err != nil {
-			return client.IgnoreNotFound(err)
-		}
-		if !metav1.IsControlledBy(&existing, gs) {
-			return nil
-		}
-		return client.IgnoreNotFound(r.Delete(ctx, &existing))
+		return r.deleteIfControlledBy(ctx, gs, np)
 	}
 
 	from := make([]networkingv1.NetworkPolicyPeer, 0, len(r.GameIngressFromCIDRs))
@@ -1566,7 +1559,7 @@ func (r *GameServerReconciler) reconcileNetworkPolicy(
 		})
 	}
 
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
+	err := r.reconcileServerChild(ctx, gs, np, func() error {
 		np.Spec.PodSelector = metav1.LabelSelector{
 			MatchLabels: map[string]string{
 				"app.kubernetes.io/name":     "gameplane-game",
@@ -1578,7 +1571,7 @@ func (r *GameServerReconciler) reconcileNetworkPolicy(
 			From:  from,
 			Ports: ports,
 		}}
-		return controllerutil.SetControllerReference(gs, np, r.Scheme)
+		return nil
 	})
 	return err
 }
@@ -1706,7 +1699,7 @@ func (r *GameServerReconciler) desiredReplicas(
 		if err != nil {
 			return 0, 0, err
 		}
-		if !metav1.IsControlledBy(&ss, gs) {
+		if !currentServerWorkload(&ss, gs) {
 			return 0, 0, fmt.Errorf("protected StatefulSet belongs to another GameServer")
 		}
 		if ss.Spec.Replicas == nil {
@@ -1879,6 +1872,9 @@ func (r *GameServerReconciler) softStop(
 	case err != nil:
 		return 0, 0, err
 	}
+	if !currentServerWorkload(&ss, gs) {
+		return 0, 0, fmt.Errorf("cannot stop an unrelated or terminating StatefulSet")
+	}
 	if ss.Status.ReadyReplicas == 0 {
 		return 0, 0, nil
 	}
@@ -1965,7 +1961,7 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 	ss := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace},
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, ss, func() error {
+	err := r.reconcileServerChild(ctx, gs, ss, func() error {
 		labels := map[string]string{
 			"app.kubernetes.io/name":     "gameplane-game",
 			"app.kubernetes.io/instance": gs.Name,
@@ -1988,19 +1984,19 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		if live.Annotations[effectiveTemplateAnnotation] != gs.Annotations[effectiveTemplateAnnotation] {
 			return fmt.Errorf("effective template changed before StatefulSet mutation")
 		}
-		if owner := metav1.GetControllerOf(ss); owner != nil && owner.UID != live.UID {
-			return fmt.Errorf("StatefulSet belongs to a different GameServer identity")
-		}
 		if gs.Annotations[wakeStartParkedAnnotation] != live.Annotations[wakeStartParkedAnnotation] || gs.Annotations[wakeStartEpisodeAnnotation] != live.Annotations[wakeStartEpisodeAnnotation] {
 			return fmt.Errorf("wake reservation changed before StatefulSet mutation")
 		}
 		var grantErr error
-		if live.Generation != gs.Generation || live.DeletionTimestamp != nil {
+		if live.Generation != gs.Generation || live.DeletionTimestamp != nil ||
+			!apiequality.Semantic.DeepEqual(live.Status.Modpack, gs.Status.Modpack) ||
+			live.Annotations[gameplanev1alpha1.ModpackRemoveAnnotation] != gs.Annotations[gameplanev1alpha1.ModpackRemoveAnnotation] ||
+			live.Annotations[gameplanev1alpha1.ModpackAdoptedAnnotation] != gs.Annotations[gameplanev1alpha1.ModpackAdoptedAnnotation] {
 			grantErr = fmt.Errorf("GameServer changed before credential projection: %w", errLifecycleGenerationChanged)
 		} else {
 			grantErr = r.workloadCredentials(ctx, gs, tmpl, ver)
 		}
-		if grantErr != nil && (ss.ResourceVersion == "" || !metav1.IsControlledBy(ss, &live)) {
+		if grantErr != nil && ss.ResourceVersion == "" {
 			return grantErr
 		}
 		if live.Annotations[wakeStartParkedAnnotation] != "" && live.Annotations[lifecycleOperationAnnotation] == "" {
@@ -2446,7 +2442,7 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		// /statm are world-readable, so no extra capabilities are needed.
 		shareProcess := true
 		ss.Spec.Template.Spec.ShareProcessNamespace = &shareProcess
-		return controllerutil.SetControllerReference(gs, ss, r.Scheme)
+		return nil
 	})
 	if err != nil {
 		return err
@@ -2826,7 +2822,11 @@ func (r *GameServerReconciler) patchCaptureStatus(ctx context.Context, gs, base 
 		patch := client.MergeFromWithOptions(from, client.MergeFromWithOptimisticLock{})
 		return r.Status().Patch(ctx, to, patch)
 	}
-	err := write(base, gs.DeepCopy())
+	patched := gs.DeepCopy()
+	err := write(base, patched)
+	if err == nil {
+		gs.ResourceVersion = patched.ResourceVersion
+	}
 	if apierrors.IsConflict(err) {
 		var current gameplanev1alpha1.GameServer
 		if readErr := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(base), &current); readErr != nil {
@@ -3105,8 +3105,8 @@ func (r *GameServerReconciler) validateEnvSources(ctx context.Context, gs *gamep
 }
 
 // validateTemplateEnvSources applies validateServerEnvSources' ownership rule
-// to the env entries the GameTemplate and the selected GameVersion add, so a
-// module can't read another server's or a backup destination's Secret.
+// to the GameTemplate, selected catalog or custom version, and applied pack.
+// A pack waiting on a backup may still be rendering the previous provider.
 func (r *GameServerReconciler) validateTemplateEnvSources(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer,
 	tmpl *gameplanev1alpha1.GameTemplate, ver *gameplanev1alpha1.GameVersion,
@@ -3115,6 +3115,7 @@ func (r *GameServerReconciler) validateTemplateEnvSources(
 	if ver != nil {
 		env = append(env, ver.Env...)
 	}
+	env = append(env, modpackPackEnv(gs, tmpl)...)
 	if err := r.validateEnvSources(ctx, gs, tmpl, env); err != nil {
 		return fmt.Errorf("template %s env: %w", tmpl.Name, err)
 	}
@@ -3321,11 +3322,11 @@ func (r *GameServerReconciler) reconcileBackupSchedule(
 		return r.deleteIfControlledBy(ctx, gs, bs)
 	}
 
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, bs, func() error {
+	err := r.reconcileServerChild(ctx, gs, bs, func() error {
 		if err := setInlineSchedule(bs, gs); err != nil {
 			return err
 		}
-		return controllerutil.SetControllerReference(gs, bs, r.Scheme)
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("reconcile inline backup schedule: %w", err)
@@ -3341,7 +3342,7 @@ func (r *GameServerReconciler) setPhase(
 	// written status.agent — see reconcileStatus for the full rationale.
 	base := gs.DeepCopy()
 	markFailed(gs, msg)
-	return r.Status().Patch(ctx, gs, client.MergeFrom(base))
+	return r.Status().Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
 
 // markFailed sets the Failed phase and the Ready=False condition with msg on
@@ -3422,14 +3423,16 @@ func (r *GameServerReconciler) listServiceEvents(
 		}
 	}
 
+	*events = nil
+	reader := r.wipeReader()
 	var svc corev1.Service
-	svcKnown := r.Get(ctx, types.NamespacedName{Name: gs.Name, Namespace: gs.Namespace}, &svc) == nil
-
-	var eventList corev1.EventList
-	reader := r.APIReader
-	if reader == nil {
-		reader = r.Client
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &svc); err != nil {
+		return client.IgnoreNotFound(err)
 	}
+	if svc.UID == "" || svc.DeletionTimestamp != nil || !hasSoleController(&svc, gs, "GameServer") {
+		return nil
+	}
+	var eventList corev1.EventList
 	if err := reader.List(ctx, &eventList, client.InNamespace(gs.Namespace)); err != nil {
 		return fmt.Errorf("list events in namespace %s: %w", gs.Namespace, err)
 	}
@@ -3437,14 +3440,8 @@ func (r *GameServerReconciler) listServiceEvents(
 	matched := make([]corev1.Event, 0, len(eventList.Items))
 	for i := range eventList.Items {
 		ev := eventList.Items[i]
-		if ev.InvolvedObject.Kind != "Service" || ev.InvolvedObject.Name != gs.Name {
-			continue
-		}
-		// When the live Service is readable, pin the match to its UID so
-		// events left over from a previous Service of the same name are not
-		// attributed to the current one. If it is not readable, fall back to
-		// the name match rather than dropping every event.
-		if svcKnown && ev.InvolvedObject.UID != "" && ev.InvolvedObject.UID != svc.UID {
+		if ev.InvolvedObject.Kind != "Service" || ev.InvolvedObject.Name != gs.Name ||
+			ev.InvolvedObject.UID != svc.UID || ev.InvolvedObject.Namespace != gs.Namespace {
 			continue
 		}
 		matched = append(matched, ev)

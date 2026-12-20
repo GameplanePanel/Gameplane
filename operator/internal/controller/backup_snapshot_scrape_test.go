@@ -86,6 +86,7 @@ func scrapeBackup() *gameplanev1alpha1.Backup {
 	b := &gameplanev1alpha1.Backup{}
 	b.Name = "b1"
 	b.Namespace = "ns"
+	b.UID = "b1-uid"
 	return b
 }
 
@@ -94,9 +95,13 @@ func scrapeBackup() *gameplanev1alpha1.Backup {
 func succeededJob(completedAgo time.Duration) *batchv1.Job {
 	ct := metav1.NewTime(time.Now().Add(-completedAgo))
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "b1", Namespace: "ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "b1", Namespace: "ns", UID: "job", OwnerReferences: scrapeJobOwner()},
 		Status:     batchv1.JobStatus{Succeeded: 1, CompletionTime: &ct},
 	}
+}
+
+func scrapeJobOwner() []metav1.OwnerReference {
+	return []metav1.OwnerReference{*metav1.NewControllerRef(scrapeBackup(), gameplanev1alpha1.GroupVersion.WithKind("Backup"))}
 }
 
 func newScrapeReconciler(

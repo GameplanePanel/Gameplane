@@ -485,11 +485,16 @@ func TestStoppedBackupFirstConsumerUsesGameArchitecture(t *testing.T) {
 	r, _ := stoppedBackupFixture(t, true)
 	tmpl := &gameplanev1alpha1.GameTemplate{ObjectMeta: metav1.ObjectMeta{Name: "template"},
 		Spec: gameplanev1alpha1.GameTemplateSpec{RequiredNodeArchitecture: "amd64"}}
-	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "server-data", Namespace: "ns"}}
-	for _, obj := range []client.Object{tmpl, pvc} {
-		if err := r.Create(t.Context(), obj); err != nil {
-			t.Fatal(err)
-		}
+	var pvc corev1.PersistentVolumeClaim
+	if err := r.Get(t.Context(), client.ObjectKey{Name: "server-data", Namespace: "ns"}, &pvc); err != nil {
+		t.Fatal(err)
+	}
+	pvc.Spec.VolumeName = ""
+	if err := r.Update(t.Context(), &pvc); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Create(t.Context(), tmpl); err != nil {
+		t.Fatal(err)
 	}
 	budgetPass(t, r, "first")
 	var job batchv1.Job

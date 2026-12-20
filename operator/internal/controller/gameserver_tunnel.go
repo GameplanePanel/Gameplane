@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
@@ -221,10 +220,7 @@ func (r *GameServerReconciler) reconcileTunnel(
 	// replicas) so an already-running tunnel stops using the refused Secret;
 	// the refusal is returned after CreateOrUpdate.
 	var refusedSecret string
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, dep, func() error {
-		if dep.ResourceVersion != "" && (!hasSoleController(dep, gs, "GameServer") || !dep.DeletionTimestamp.IsZero()) {
-			return fmt.Errorf("tunnel deployment %s/%s is not controlled by the current GameServer or is terminating", dep.Namespace, dep.Name)
-		}
+	err := r.reconcileServerChild(ctx, gs, dep, func() error {
 		refusedSecret = ""
 		replicas := int32(1)
 		dep.Spec.Replicas = &replicas
@@ -482,7 +478,7 @@ func (r *GameServerReconciler) reconcileTunnel(
 			}
 		}
 
-		return controllerutil.SetControllerReference(gs, dep, r.Scheme)
+		return nil
 	})
 	if refusedSecret == "" {
 		if err != nil {
@@ -611,12 +607,9 @@ func (r *GameServerReconciler) applyTunnelPolicy(ctx context.Context, gs *gamepl
 	if spec == nil {
 		return r.deleteIfControlledBy(ctx, gs, np)
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
-		if np.ResourceVersion != "" && (!hasSoleController(np, gs, "GameServer") || !np.DeletionTimestamp.IsZero()) {
-			return fmt.Errorf("tunnel policy %s/%s is not owned by this GameServer", np.Namespace, np.Name)
-		}
+	err := r.reconcileServerChild(ctx, gs, np, func() error {
 		np.Spec = *spec
-		return controllerutil.SetControllerReference(gs, np, r.Scheme)
+		return nil
 	})
 	return err
 }

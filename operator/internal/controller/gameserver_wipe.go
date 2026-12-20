@@ -76,7 +76,7 @@ func (r *GameServerReconciler) advanceWipe(ctx context.Context, gs *gameplanev1a
 	// Foreign Jobs can never prove completion or authorize cleanup.
 	job := state.job
 	exists := job != nil
-	if exists && !metav1.IsControlledBy(job, gs) {
+	if exists && !hasSoleController(job, gs, "GameServer") {
 		if pendingWipe(gs) {
 			return fmt.Errorf("wipe Job %s/%s is not controlled by this GameServer", gs.Namespace, jobName)
 		}
@@ -304,7 +304,7 @@ func (r *GameServerReconciler) ackWipe(ctx context.Context, gs *gameplanev1alpha
 	}
 	base := gs.DeepCopy()
 	gs.Status.Conditions = removeCondition(gs.Status.Conditions, gameplanev1alpha1.GameServerConditionDataWipe)
-	if err := r.Status().Patch(ctx, gs, client.MergeFrom(base)); err != nil {
+	if err := r.Status().Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("clear DataWipe condition: %w", err)
 	}
 	return nil
@@ -315,12 +315,12 @@ func (r *GameServerReconciler) deleteWipeJob(ctx context.Context, gs *gameplanev
 	if err := r.wipeReader().Get(ctx, types.NamespacedName{Name: name, Namespace: gs.Namespace}, &job); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&job, gs) {
+	if !hasSoleController(&job, gs, "GameServer") {
 		return nil
 	}
 	policy := metav1.DeletePropagationForeground
 	uid := job.UID
-	return client.IgnoreNotFound(r.Delete(ctx, &job, &client.DeleteOptions{PropagationPolicy: &policy, Preconditions: &metav1.Preconditions{UID: &uid}}))
+	return client.IgnoreNotFound(r.Delete(ctx, &job, &client.DeleteOptions{PropagationPolicy: &policy, Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &job.ResourceVersion}}))
 }
 
 // jobPermanentlyFailed reports whether job has given up (batch/v1 sets
@@ -346,5 +346,5 @@ func (r *GameServerReconciler) setWipeFailed(ctx context.Context, gs *gameplanev
 		Message:            "data wipe job did not complete; the volume may not be fully cleared",
 		ObservedGeneration: gs.Generation,
 	})
-	return r.Status().Patch(ctx, gs, client.MergeFrom(base))
+	return r.Status().Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }

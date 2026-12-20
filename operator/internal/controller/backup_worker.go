@@ -80,7 +80,7 @@ func backupWorkerSourceID(b *gameplanev1alpha1.Backup) string {
 // pod for placement and rejecting a replacement before authorization. The
 // stronger stopped/live proof remains #716's preparation for protected copies.
 // A nil source means the initial workload has not reached a stable node yet.
-func (r *BackupReconciler) prepareBackupWorkerSource(ctx context.Context, b *gameplanev1alpha1.Backup) (*backupWorkerSource, error) {
+func (r *BackupReconciler) prepareBackupWorkerSource(ctx context.Context, b *gameplanev1alpha1.Backup, gs *gameplanev1alpha1.GameServer) (*backupWorkerSource, error) {
 	var source backupWorkerSource
 	var pod corev1.Pod
 	err := r.backupAPIReader().Get(ctx, client.ObjectKey{Namespace: b.Namespace, Name: b.Spec.ServerRef.Name + "-0"}, &pod)
@@ -94,9 +94,12 @@ func (r *BackupReconciler) prepareBackupWorkerSource(ctx context.Context, b *gam
 		}
 		return nil, err
 	}
+	if gs == nil || !currentServerWorkload(&ss, gs) {
+		return nil, fmt.Errorf("%w: source workload has a different owner", errBackupSourceChanged)
+	}
 	source.Tolerations = ss.Spec.Template.Spec.Tolerations
 	if err == nil {
-		if !metav1.IsControlledBy(&pod, &ss) || !pod.DeletionTimestamp.IsZero() {
+		if !soleWorkloadController(&pod, &ss, "StatefulSet") || !pod.DeletionTimestamp.IsZero() {
 			return nil, fmt.Errorf("%w: source pod is not an active owned workload", errBackupSourceChanged)
 		}
 		source.PodUID, source.NodeName, source.Tolerations = pod.UID, pod.Spec.NodeName, pod.Spec.Tolerations
@@ -165,7 +168,7 @@ func (r *BackupReconciler) preparedBackupWorker(ctx context.Context, b *gameplan
 	live := 0
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if job.UID == "" || !metav1.IsControlledBy(pod, job) || !liveRestorePod(pod) {
+		if job.UID == "" || !soleJobController(pod, job) || !liveRestorePod(pod) {
 			continue
 		}
 		live++
@@ -202,7 +205,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	if err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, err
 	}
-	if err == nil && !metav1.IsControlledBy(&job, b) {
+	if err == nil && !hasSoleController(&job, b, "Backup") {
 		return r.waitForForeignBackupWorker(ctx, b)
 	}
 	if err == nil && job.Annotations[backupWorkerProtocolAnnotation] != "v1" {
@@ -269,7 +272,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 			return r.abortResticCopy(ctx, b, err.Error())
 		}
 	}
-	source, err := r.prepareBackupWorkerSource(ctx, b)
+	source, err := r.prepareBackupWorkerSource(ctx, b, bound)
 	if err != nil {
 		if errors.Is(err, errBackupSourceChanged) {
 			return r.abortResticCopy(ctx, b, err.Error())
@@ -284,7 +287,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	}
 	gate := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: backupStartConfigMapName(b), Namespace: b.Namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, gate, func() error {
-		if !gate.CreationTimestamp.IsZero() && !metav1.IsControlledBy(gate, b) {
+		if !newOrControlledBy(gate, b, "Backup") {
 			return fmt.Errorf("copy authorization ConfigMap is not owned by this Backup")
 		}
 		if gate.Data == nil {
@@ -320,15 +323,15 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 			return ctrl.Result{}, err
 		}
 		job.Spec.Template.Spec.RestartPolicy = corev1.RestartPolicyNever
-		if source.NodeName == "" {
-			// A scheduled game Pod has already bound its mounted claims.
-			if err := r.GameWorkloadPolicy.placeVolumeWorker(ctx, r.backupAPIReader(), bound, tmpl, &job.Spec.Template.Spec, nil); err != nil {
-				var rejected workloadPolicyRejection
-				if errors.As(err, &rejected) {
-					return r.abortResticCopy(ctx, b, rejected.Error())
-				}
-				return ctrl.Result{}, err
+		if err := r.GameWorkloadPolicy.placeVolumeWorker(ctx, r.backupAPIReader(), bound, tmpl, &job.Spec.Template.Spec, nil); err != nil {
+			if apierrors.IsNotFound(err) {
+				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 			}
+			var rejected workloadPolicyRejection
+			if errors.As(err, &rejected) {
+				return r.abortResticCopy(ctx, b, rejected.Error())
+			}
+			return ctrl.Result{}, err
 		}
 		if err := controllerutil.SetControllerReference(b, &job, r.Scheme); err != nil {
 			return ctrl.Result{}, err
@@ -374,7 +377,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	if res, err := r.prepareBackupQuiesce(ctx, b); err != nil || res.RequeueAfter > 0 {
 		return res, err
 	}
-	if _, err := r.prepareBackupWorkerSource(ctx, b); err != nil {
+	if _, err := r.prepareBackupWorkerSource(ctx, b, bound); err != nil {
 		if errors.Is(err, errBackupSourceChanged) {
 			return r.abortResticCopy(ctx, b, err.Error())
 		}
@@ -420,9 +423,11 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 		return r.abortResticCopy(ctx, b, err.Error())
 	}
 	if b.Spec.VolumePolicy == "all-data" {
-		if err := validateMountedRecoveryClaims(ctx, r.backupAPIReader(), b.Namespace, b.Status.CaptureManifest.Volumes); err != nil {
+		if err := validateMountedRecoveryClaims(ctx, r.backupAPIReader(), bound, b.Status.CaptureManifest.Volumes); err != nil {
 			return r.abortResticCopy(ctx, b, err.Error())
 		}
+	} else if err := verifyPrimaryCaptureClaim(ctx, r.backupAPIReader(), bound, b); err != nil {
+		return r.abortResticCopy(ctx, b, err.Error())
 	}
 	token := fmt.Sprintf("v1 %s %s %s %d\n", b.UID, worker.UID, backupWorkerSourceID(b), deadline.Unix())
 	if gate.Data[backupStartTokenKey] != token {

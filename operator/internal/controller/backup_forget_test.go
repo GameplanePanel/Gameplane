@@ -395,17 +395,17 @@ func TestFinalizeSnapshot_CreatesForgetJob(t *testing.T) {
 
 func TestFinalizeSnapshot_JobOutcomes(t *testing.T) {
 	failedJob := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "b1-forget", Namespace: "ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "b1-forget", Namespace: "ns", UID: "job", OwnerReferences: scrapeJobOwner()},
 		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{
 			Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Message: "BackoffLimitExceeded",
 		}}},
 	}
 	succeededJob := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "b1-forget", Namespace: "ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "b1-forget", Namespace: "ns", UID: "job", OwnerReferences: scrapeJobOwner()},
 		Status:     batchv1.JobStatus{Succeeded: 1},
 	}
 	runningJob := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "b1-forget", Namespace: "ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "b1-forget", Namespace: "ns", UID: "job", OwnerReferences: scrapeJobOwner()},
 		Status:     batchv1.JobStatus{Active: 1},
 	}
 
@@ -510,7 +510,7 @@ func TestFinalizeSnapshot_AbandonsAfterMaxWait(t *testing.T) {
 			b := forgetBackup()
 			b.Annotations = map[string]string{annoSnapshotForgetStartedAt: tc.start}
 			running := &batchv1.Job{
-				ObjectMeta: metav1.ObjectMeta{Name: "b1-forget", Namespace: "ns"},
+				ObjectMeta: metav1.ObjectMeta{Name: "b1-forget", Namespace: "ns", UID: "job", OwnerReferences: scrapeJobOwner()},
 				Status:     batchv1.JobStatus{Active: 1},
 			}
 			r, rec := newForgetReconciler(t, b, forgetRepoSecret(), running)
@@ -614,7 +614,7 @@ func TestFinalizeSnapshot_DeletesInFlightBackupJob(t *testing.T) {
 	b.Status.Phase = gameplanev1alpha1.BackupPhaseRunning
 	b.Status.SnapshotID = ""
 	backupJob := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "b1", Namespace: "ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "b1", Namespace: "ns", UID: "job", OwnerReferences: scrapeJobOwner()},
 		Status:     batchv1.JobStatus{Active: 1},
 	}
 	r, rec := newForgetReconciler(t, b, forgetRepoSecret(), backupJob)
@@ -655,7 +655,7 @@ func TestFinalizeSnapshot_LeavesFinishedBackupJob(t *testing.T) {
 	b.Status.Phase = gameplanev1alpha1.BackupPhaseRunning
 	b.Status.SnapshotID = ""
 	backupJob := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "b1", Namespace: "ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "b1", Namespace: "ns", UID: "job", OwnerReferences: scrapeJobOwner()},
 		Status:     batchv1.JobStatus{Succeeded: 1},
 	}
 	r, _ := newForgetReconciler(t, b, forgetRepoSecret(), backupJob)

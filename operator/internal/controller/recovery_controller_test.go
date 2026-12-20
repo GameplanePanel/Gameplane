@@ -36,7 +36,7 @@ func recoveryFixture(t *testing.T) (client.Client, *v1.GameServer, *v1.Backup, *
 		name := gs.Name + "-" + pair.name
 		ss.Spec.Template.Spec.Volumes = append(ss.Spec.Template.Spec.Volumes, corev1.Volume{Name: pair.name, VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: name}}})
 		ss.Spec.Template.Spec.Containers[0].VolumeMounts = append(ss.Spec.Template.Spec.Containers[0].VolumeMounts, corev1.VolumeMount{Name: pair.name, MountPath: pair.mount})
-		objects = append(objects, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gs.Namespace, UID: types.UID(name + "-uid"), Finalizers: []string{"kubernetes.io/pvc-protection"}}, Spec: corev1.PersistentVolumeClaimSpec{VolumeName: []string{"pv0", "pv1", "pv2", "pv3"}[i]}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}})
+		objects = append(objects, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gs.Namespace, UID: types.UID(name + "-uid"), OwnerReferences: serverTestOwner(gs), Finalizers: []string{"kubernetes.io/pvc-protection"}}, Spec: corev1.PersistentVolumeClaimSpec{VolumeName: []string{"pv0", "pv1", "pv2", "pv3"}[i]}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}})
 	}
 	b := &v1.Backup{ObjectMeta: metav1.ObjectMeta{Name: "backup", Namespace: gs.Namespace, UID: "backup-uid", Generation: 1, Annotations: map[string]string{captureFormatAnnotation: "all-data-v2"}}, Spec: v1.BackupSpec{ServerRef: v1.LocalObjectRef{Name: gs.Name}, RepoRef: &v1.SecretKeySelector{Name: "repo"}, VolumePolicy: "all-data", PowerPolicy: "stop-copy-restart"}, Status: v1.BackupStatus{Phase: v1.BackupPhaseSucceeded, SnapshotID: "snapshot"}}
 	rs := &v1.Restore{ObjectMeta: metav1.ObjectMeta{Name: "restore", Namespace: gs.Namespace, UID: "restore-uid", Annotations: map[string]string{restoreFormatAnnotation: "all-data-v2"}}, Spec: v1.RestoreSpec{ServerRef: v1.LocalObjectRef{Name: gs.Name}, BackupRef: &v1.LocalObjectRef{Name: b.Name}}, Status: v1.RestoreStatus{SnapshotID: "snapshot", Phase: v1.RestorePhaseSuspending}}
@@ -184,7 +184,7 @@ func TestRecoveryPlanPinsTargetAgainstReplacement(t *testing.T) {
 }
 func TestRecoveryMountedClaimsRequireProtection(t *testing.T) {
 	c, gs, b, _ := recoveryFixture(t)
-	if err := validateMountedRecoveryClaims(t.Context(), c, gs.Namespace, b.Status.CaptureManifest.Volumes); err != nil {
+	if err := validateMountedRecoveryClaims(t.Context(), c, gs, b.Status.CaptureManifest.Volumes); err != nil {
 		t.Fatal(err)
 	}
 	var pvc corev1.PersistentVolumeClaim
@@ -195,7 +195,7 @@ func TestRecoveryMountedClaimsRequireProtection(t *testing.T) {
 	if err := c.Update(t.Context(), &pvc); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateMountedRecoveryClaims(t.Context(), c, gs.Namespace, b.Status.CaptureManifest.Volumes); err == nil {
+	if err := validateMountedRecoveryClaims(t.Context(), c, gs, b.Status.CaptureManifest.Volumes); err == nil {
 		t.Fatal("unprotected mounted claim admitted")
 	}
 }

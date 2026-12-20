@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
@@ -75,8 +76,8 @@ func modpackKeyEnvName(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1
 
 // managedCurseForgeKey reads the managed key Secret from the control-plane
 // namespace. It returns shared=false (no error) when the Secret is absent or
-// sharing is off: label mod-registry=true, a non-empty apiKey and the share
-// annotation set to "true" must all hold.
+// sharing is off. A conflicting purpose, owner or incomplete identity also
+// disables sharing, even if someone copied the opt-in markers.
 func (r *GameServerReconciler) managedCurseForgeKey(ctx context.Context) ([]byte, bool, error) {
 	if r.ControlPlaneNamespace == "" {
 		return nil, false, nil
@@ -87,8 +88,9 @@ func (r *GameServerReconciler) managedCurseForgeKey(ctx context.Context) ([]byte
 	if reader == nil {
 		reader = r.Client
 	}
+	expected := client.ObjectKey{Namespace: r.ControlPlaneNamespace, Name: curseforgeManagedName}
 	var sec corev1.Secret
-	if err := reader.Get(ctx, client.ObjectKey{Namespace: r.ControlPlaneNamespace, Name: curseforgeManagedName}, &sec); err != nil {
+	if err := reader.Get(ctx, expected, &sec); err != nil {
 		if apierrors.IsNotFound(err) {
 			log.FromContext(ctx).V(1).Info("managed mod-registry key not shared",
 				"namespace", r.ControlPlaneNamespace, "name", curseforgeManagedName, "reason", string(apierrors.ReasonForError(err)))
@@ -104,7 +106,10 @@ func (r *GameServerReconciler) managedCurseForgeKey(ctx context.Context) ([]byte
 		return nil, false, fmt.Errorf("get managed key Secret %s/%s: %w", r.ControlPlaneNamespace, curseforgeManagedName, err)
 	}
 	key := sec.Data[curseforgeKeyDataKey]
-	if sec.Labels[modRegistryLabel] != "true" || len(key) == 0 || sec.Annotations[curseforgeShareAnnotation] != "true" {
+	if client.ObjectKeyFromObject(&sec) != expected || sec.UID == "" || sec.ResourceVersion == "" || sec.DeletionTimestamp != nil ||
+		sec.Namespace == r.AgentCASecretNamespace && sec.Name == r.AgentCASecretName ||
+		len(key) == 0 || sec.Annotations[curseforgeShareAnnotation] != "true" ||
+		!sa.ManagedRegistrySecretAllowed(sec.Name, string(sec.Type), sec.Labels, sec.Annotations, len(sec.OwnerReferences), hostKeySecret()) {
 		return nil, false, nil
 	}
 	return key, true, nil

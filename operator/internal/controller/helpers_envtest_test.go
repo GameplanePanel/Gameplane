@@ -869,8 +869,29 @@ func seedGameServer(t *testing.T, ns, name string) {
 	seedBackupWorkload(t, gs)
 }
 
+func seedOwnedDataClaim(t *testing.T, gs *gameplanev1alpha1.GameServer) {
+	t.Helper()
+	ctx := t.Context()
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-data", Namespace: gs.Namespace, OwnerReferences: serverTestOwner(gs)},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
+		},
+	}
+	if err := k8sClient.Create(ctx, pvc); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			t.Fatal(err)
+		}
+		if _, err := readWorkerClaim(ctx, k8sClient, gs, pvc.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func seedBackupWorkload(t *testing.T, gs *gameplanev1alpha1.GameServer) {
 	t.Helper()
+	seedOwnedDataClaim(t, gs)
 	name, ns := gs.Name, gs.Namespace
 	one := int32(1)
 	labels := map[string]string{"app": name}

@@ -9,7 +9,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
@@ -24,19 +23,14 @@ const nodeAnnotation = "gameplane.local/node"
 // reconcileNodePlacement keeps the gameplane.local/node annotation in sync with
 // the node the game pod (<name>-0) is scheduled on: set once the pod has a
 // node, cleared when no pod is running (stopped / suspended / not yet
-// scheduled). It patches metadata only — separate from the status subresource
-// and the agent's heartbeat patch, so there is nothing to race — and only when
-// the value actually changes, so it never loops on its own update event.
+// scheduled). Only an owned game Pod can supply that placement.
 func (r *GameServerReconciler) reconcileNodePlacement(ctx context.Context, gs *gameplanev1alpha1.GameServer) error {
 	node := ""
-	var pod corev1.Pod
-	err := r.Get(ctx, types.NamespacedName{Name: gs.Name + "-0", Namespace: gs.Namespace}, &pod)
-	switch {
-	case apierrors.IsNotFound(err):
-		// No pod (stopped/suspended, or not created yet) — placement unknown.
-	case err != nil:
+	pod, err := ownedTemplatePod(ctx, r.Client, gs)
+	if err != nil {
 		return fmt.Errorf("get pod %s-0: %w", gs.Name, err)
-	default:
+	}
+	if pod != nil {
 		node = pod.Spec.NodeName
 	}
 
@@ -55,14 +49,14 @@ func (r *GameServerReconciler) reconcileNodePlacement(ctx context.Context, gs *g
 		}
 		gs.Annotations[nodeAnnotation] = node
 	}
-	return r.Patch(ctx, gs, client.MergeFrom(base))
+	return r.Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
 
 // nodePortExternalIP follows the live Service selector through sleep and
 // wake, so the node it reports hosts the selected game or wake sentinel. It
 // returns the first external address of the Service's IP families.
-func (r *GameServerReconciler) nodePortExternalIP(ctx context.Context, svc *corev1.Service) (string, error) {
-	ips, err := r.nodePortExternalIPs(ctx, svc)
+func (r *GameServerReconciler) nodePortExternalIP(ctx context.Context, gs *gameplanev1alpha1.GameServer, svc *corev1.Service) (string, error) {
+	ips, err := r.nodePortExternalIPs(ctx, gs, svc)
 	if err != nil || len(ips) == 0 {
 		return "", err
 	}
@@ -72,13 +66,18 @@ func (r *GameServerReconciler) nodePortExternalIP(ctx context.Context, svc *core
 // nodePortExternalIPs is nodePortExternalIP with every family: the first
 // external IPv4 and the first external IPv6 address of the node, in the
 // node's order, limited to the Service's IP families.
-func (r *GameServerReconciler) nodePortExternalIPs(ctx context.Context, svc *corev1.Service) ([]string, error) {
-	if len(svc.Spec.Selector) == 0 {
+func (r *GameServerReconciler) nodePortExternalIPs(ctx context.Context, gs *gameplanev1alpha1.GameServer, svc *corev1.Service) ([]string, error) {
+	if svc.Name != gs.Name || svc.DeletionTimestamp != nil || !hasSoleController(svc, gs, "GameServer") || len(svc.Spec.Selector) == 0 {
 		return nil, nil
 	}
 	var pods corev1.PodList
-	if err := r.List(ctx, &pods, client.InNamespace(svc.Namespace), client.MatchingLabels(svc.Spec.Selector)); err != nil {
+	if err := r.hostportReader().List(ctx, &pods, client.InNamespace(svc.Namespace), client.MatchingLabels(svc.Spec.Selector)); err != nil {
 		return nil, fmt.Errorf("list pods for Service %s: %w", svc.Name, err)
+	}
+	var err error
+	pods.Items, err = serverListenerPods(ctx, r.hostportReader(), gs, svc.Spec.Selector["app.kubernetes.io/name"], pods.Items)
+	if err != nil {
+		return nil, err
 	}
 	// A rollout may briefly have two pods. Prefer a ready backend, with a
 	// stable tie-break so an informer list's order can't change the address.

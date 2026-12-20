@@ -195,7 +195,7 @@ func (r *BackupReconciler) retrySnapshotScrape(
 	ctx context.Context, b *gameplanev1alpha1.Backup,
 ) (ctrl.Result, error) {
 	var job batchv1.Job
-	if err := r.Get(ctx, backupJobKey(b), &job); err != nil {
+	if err := r.backupAPIReader().Get(ctx, backupJobKey(b), &job); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}
@@ -204,7 +204,7 @@ func (r *BackupReconciler) retrySnapshotScrape(
 	// A Job at this name that another object controls (a Backup literally
 	// named like this one's shortened Job name) is not ours: mirroring it
 	// would record the other Backup's status and snapshot id here.
-	if owner := metav1.GetControllerOf(&job); owner != nil && owner.UID != b.UID {
+	if job.DeletionTimestamp != nil || !hasSoleController(&job, b, "Backup") {
 		return r.failUnrestorable(ctx, b)
 	}
 	return r.mirrorJobStatus(ctx, b, &job)
@@ -335,7 +335,7 @@ func (r *BackupReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		if err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}
-		if err == nil && metav1.IsControlledBy(&existing, &b) {
+		if err == nil && existing.DeletionTimestamp == nil && hasSoleController(&existing, &b, "Backup") {
 			return r.mirrorJobStatus(ctx, &b, &existing)
 		}
 	}
@@ -598,7 +598,7 @@ func (r *BackupReconciler) mirrorJobStatus(
 	// Succeeded.
 	snapshotMissing := false
 	if phase == gameplanev1alpha1.BackupPhaseSucceeded && b.Status.SnapshotID == "" {
-		summary, err := r.readResticSummary(ctx, b)
+		summary, err := r.readResticSummary(ctx, b, job)
 		switch {
 		case err == nil && summary.SnapshotID != "":
 			b.Status.SnapshotID = summary.SnapshotID
@@ -703,11 +703,28 @@ func (r *BackupReconciler) recordServerBackupTime(ctx context.Context, b *gamepl
 	}
 	gs := &gameplanev1alpha1.GameServer{}
 	key := types.NamespacedName{Namespace: b.Namespace, Name: b.Spec.ServerRef.Name}
-	if err := r.Get(ctx, key, gs); err != nil {
+	if err := r.backupAPIReader().Get(ctx, key, gs); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
 		return fmt.Errorf("get gameserver %s for last-backup time: %w", key.Name, err)
+	}
+	// Legacy completions can predate identity records. If any source pin
+	// exists, every such record must still name the same live server.
+	if gs.DeletionTimestamp != nil || !matchesAccessPin(b.Annotations, accessServerUID, gs) {
+		return nil
+	}
+	if origin := b.Spec.Origin; origin != nil && origin.ServerUID != "" && origin.ServerUID != string(gs.UID) {
+		return nil
+	}
+	if manifest := b.Status.CaptureManifest; manifest != nil && manifest.ServerUID != "" && manifest.ServerUID != string(gs.UID) {
+		return nil
+	}
+	if raw, ok := b.Annotations[backupTargetAnnotation]; ok {
+		pin, err := parseBackupIdentity(raw)
+		if err != nil || pin.Name != gs.Name || pin.UID != gs.UID {
+			return nil
+		}
 	}
 	if gs.Status.LastBackupTime != nil &&
 		!b.Status.CompletionTime.After(gs.Status.LastBackupTime.Time) {
@@ -715,7 +732,7 @@ func (r *BackupReconciler) recordServerBackupTime(ctx context.Context, b *gamepl
 	}
 	base := gs.DeepCopy()
 	gs.Status.LastBackupTime = b.Status.CompletionTime.DeepCopy()
-	if err := r.Status().Patch(ctx, gs, client.MergeFrom(base)); err != nil {
+	if err := r.Status().Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("patch gameserver %s last-backup time: %w", key.Name, err)
 	}
 	return nil
@@ -1054,13 +1071,16 @@ func (r *BackupReconciler) recordBackupUnquiesced(ctx context.Context, b *gamepl
 // readResticSummary fetches the restic container's logs and parses the
 // trailing JSON summary line. Caller must be holding a Backup whose
 // matching Job is in Succeeded.
-func (r *BackupReconciler) readResticSummary(ctx context.Context, b *gameplanev1alpha1.Backup) (*ResticSummary, error) {
+func (r *BackupReconciler) readResticSummary(ctx context.Context, b *gameplanev1alpha1.Backup, job *batchv1.Job) (*ResticSummary, error) {
 	reader := r.LogReader
 	if reader == nil {
 		if r.Clientset == nil {
 			return nil, errors.New("no log reader configured")
 		}
-		reader = &clientsetLogReader{cs: r.Clientset}
+		if !hasSoleController(job, b, "Backup") || job.DeletionTimestamp != nil {
+			return nil, errForeignBackupWorker
+		}
+		reader = &clientsetLogReader{cs: r.Clientset, job: job, workerUID: types.UID(b.Annotations[backupAuthorizedWorkerAnnotation])}
 	}
 	rc, err := reader.BackupLogs(ctx, b.Namespace, backupJobName(b.Name))
 	if err != nil {
@@ -1276,10 +1296,12 @@ func buildBackupPodSecurityContext(tmpl *gameplanev1alpha1.GameTemplate, applied
 // --- production log reader -----------------------------------------------
 
 // clientsetLogReader fetches the logs of the most-recently-completed
-// pod for a Backup's Job. The Job controller stamps every pod with a
-// `job-name=<jobName>` label, which is what we filter on.
+// pod for a Backup's Job. The label narrows the list. Only its current
+// Job controller and, when issued, worker approval authorize a log read.
 type clientsetLogReader struct {
-	cs kubernetes.Interface
+	cs        kubernetes.Interface
+	job       *batchv1.Job
+	workerUID types.UID
 }
 
 func (l *clientsetLogReader) BackupLogs(ctx context.Context, namespace, backupName string) (io.ReadCloser, error) {
@@ -1292,7 +1314,8 @@ func (l *clientsetLogReader) BackupLogs(ctx context.Context, namespace, backupNa
 	var pick *corev1.Pod
 	for i := range pods.Items {
 		p := &pods.Items[i]
-		if p.Status.Phase != corev1.PodSucceeded {
+		if p.Status.Phase != corev1.PodSucceeded || p.DeletionTimestamp != nil || p.UID == "" ||
+			l.job == nil || !soleJobController(p, l.job) || l.workerUID != "" && p.UID != l.workerUID {
 			continue
 		}
 		if pick == nil || p.CreationTimestamp.After(pick.CreationTimestamp.Time) {

@@ -373,25 +373,24 @@ func statefulSetRolledOut(ss *appsv1.StatefulSet) bool {
 		ss.Status.UpdatedReplicas == ss.Status.Replicas
 }
 
-// patchModpackStatus stores next in gs.Status.Modpack, refreshes the
-// ModpackReady condition and issues a JSON merge patch of only status. The
-// patch target is a copy so the caller's gs keeps the in-memory values the
-// rest of this reconcile (env rendering, reconcileStatus' own base copy) reads,
-// the same pattern as patchCaptureStatus.
+// patchModpackStatus commits the phase and ModpackReady together. A changed
+// server or request must be evaluated again. Advance the local revision only
+// after success so a key toggle or annotation cleanup can follow in this pass.
 func (r *GameServerReconciler) patchModpackStatus(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, next *gameplanev1alpha1.GameServerModpackStatus,
 ) error {
-	base := gs.DeepCopy()
-	gs.Status.Modpack = next
-	if c := modpackReadyCondition(gs); c != nil {
-		gs.Status.Conditions = upsertCondition(gs.Status.Conditions, *c)
+	patched := gs.DeepCopy()
+	patched.Status.Modpack = next
+	if c := modpackReadyCondition(patched); c != nil {
+		patched.Status.Conditions = upsertCondition(patched.Status.Conditions, *c)
 	}
-	if reflect.DeepEqual(base.Status, gs.Status) {
+	if reflect.DeepEqual(gs.Status, patched.Status) {
 		return nil
 	}
-	if err := r.Status().Patch(ctx, gs.DeepCopy(), client.MergeFrom(base)); err != nil {
+	if err := r.Status().Patch(ctx, patched, client.MergeFromWithOptions(gs, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("patch modpack status for %s: %w", gs.Name, err)
 	}
+	gs.Status, gs.ResourceVersion = patched.Status, patched.ResourceVersion
 	return nil
 }
 
@@ -640,14 +639,17 @@ func (r *GameServerReconciler) modpackServerQuiet(ctx context.Context, gs *gamep
 	case err != nil:
 		return false, fmt.Errorf("get StatefulSet for modpack restart gate of %s: %w", gs.Name, err)
 	}
+	if !currentServerWorkload(&ss, gs) {
+		return false, nil
+	}
 	if ss.Spec.Replicas != nil && *ss.Spec.Replicas == 0 {
 		return true, nil
 	}
-	if needVersion && gs.Spec.Modpack.Version == "" {
+	if needVersion && (gs.Spec.Modpack == nil || gs.Spec.Modpack.Version == "") {
 		return false, nil
 	}
 	a := gs.Status.Agent
-	return a != nil && a.PlayersOnline != nil && *a.PlayersOnline == 0, nil
+	return heartbeatFresh(gs) && a.PlayersOnline != nil && *a.PlayersOnline == 0, nil
 }
 
 // reconcileModpackRollout finishes a change: Applying becomes Applied once the
@@ -666,7 +668,7 @@ func (r *GameServerReconciler) reconcileModpackRollout(ctx context.Context, gs *
 		}
 		return fmt.Errorf("get StatefulSet for modpack rollout of %s: %w", gs.Name, err)
 	}
-	if !statefulSetRolledOut(&ss) {
+	if !currentServerWorkload(&ss, gs) || !statefulSetRolledOut(&ss) {
 		return nil
 	}
 	next := st.DeepCopy()
@@ -695,17 +697,14 @@ func (r *GameServerReconciler) reconcileModpackAnnotations(ctx context.Context, 
 	if len(drop) == 0 {
 		return nil
 	}
-	base := gs.DeepCopy()
 	patched := gs.DeepCopy()
 	for _, k := range drop {
 		delete(patched.Annotations, k)
 	}
-	if err := r.Patch(ctx, patched, client.MergeFrom(base)); err != nil {
+	if err := r.Patch(ctx, patched, client.MergeFromWithOptions(gs, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("clear modpack annotations on %s: %w", gs.Name, err)
 	}
-	for _, k := range drop {
-		delete(gs.Annotations, k)
-	}
+	gs.Annotations, gs.ResourceVersion = patched.Annotations, patched.ResourceVersion
 	return nil
 }
 

@@ -75,7 +75,7 @@ func (r *GameServerReconciler) failedOrdinal(ctx context.Context, gs *gp.GameSer
 	if err := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if ss.UID == "" || !metav1.IsControlledBy(pod, &ss) || !metav1.IsControlledBy(&ss, gs) || !ss.DeletionTimestamp.IsZero() ||
+	if ss.UID == "" || !soleWorkloadController(pod, &ss, "StatefulSet") || !currentServerWorkload(&ss, gs) ||
 		ss.Spec.Replicas == nil || *ss.Spec.Replicas != 1 || ss.Generation < 1 || ss.Status.ObservedGeneration != ss.Generation ||
 		ss.Status.UpdateRevision == "" || ss.Status.UpdateRevision == rev {
 		return false, nil

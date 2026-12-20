@@ -180,7 +180,8 @@ func (r *GameServerReconciler) wakeStartInUse(ctx context.Context, uid, episode 
 		}
 		return false, err
 	}
-	if !metav1.IsControlledBy(&ss, &owner) {
+	// A deleting owner still occupies its slot until its workload drains.
+	if !hasSoleController(&ss, &owner, "GameServer") {
 		return false, fmt.Errorf("StatefulSet %s does not belong to wake reservation %s", key, uid)
 	}
 	if ss.Status.ObservedGeneration < ss.Generation {
@@ -236,7 +237,7 @@ func (r *GameServerReconciler) blockedWakeStart(ctx context.Context, gs *gamepla
 	if err != nil {
 		return "", err
 	}
-	if !metav1.IsControlledBy(&pod, ss) || !pod.DeletionTimestamp.IsZero() || pod.Spec.NodeName != "" || pod.Status.Phase != corev1.PodPending {
+	if !soleWorkloadController(&pod, ss, "StatefulSet") || !pod.DeletionTimestamp.IsZero() || pod.Spec.NodeName != "" || pod.Status.Phase != corev1.PodPending {
 		return "", nil
 	}
 	for _, c := range pod.Status.Conditions {
@@ -269,7 +270,7 @@ func (r *GameServerReconciler) parkedWakeDrained(ctx context.Context, gs *gamepl
 	if err := r.APIReader.Get(ctx, key, &ss); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&ss, gs) || !ss.DeletionTimestamp.IsZero() || ss.Annotations[wakeStartParkedAnnotation] != gs.Annotations[wakeStartEpisodeAnnotation] ||
+	if !currentServerWorkload(&ss, gs) || ss.Annotations[wakeStartParkedAnnotation] != gs.Annotations[wakeStartEpisodeAnnotation] ||
 		ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.ObservedGeneration < ss.Generation || ss.Status.Replicas != 0 {
 		return false, nil
 	}

@@ -448,11 +448,11 @@ func (r *BackupReconciler) releaseBackupTarget(ctx context.Context, b *gameplane
 // world while a deleting/failed Job still has a restic worker mounted. The
 // UID label keeps orphaned workers visible even after their Job disappears.
 func (r *BackupReconciler) backupWorkersLive(ctx context.Context, namespace string, id backupIdentity, cancel bool) (bool, error) {
+	parent := &gameplanev1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Name: id.Name, Namespace: namespace, UID: id.UID}}
 	if cancel {
 		// Recovery can run after the Backup disappeared. The immutable owner
 		// UID still identifies its gate, so revoke it before touching workers.
-		owner := &gameplanev1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Name: id.Name, Namespace: namespace, UID: id.UID}}
-		if err := r.revokeBackupStart(ctx, owner); err != nil {
+		if err := r.revokeBackupStart(ctx, parent); err != nil {
 			return true, err
 		}
 	}
@@ -473,10 +473,10 @@ func (r *BackupReconciler) backupWorkersLive(ctx context.Context, namespace stri
 		finished := job.Status.Succeeded > 0 || jobPermanentlyFailed(job)
 		if !finished || job.Status.Active > 0 || !job.DeletionTimestamp.IsZero() {
 			busy = true
-			if cancel && job.DeletionTimestamp.IsZero() {
+			if cancel && hasSoleController(job, parent, "Backup") && job.DeletionTimestamp.IsZero() {
 				policy := metav1.DeletePropagationForeground
 				uid := job.UID
-				if err := r.Delete(ctx, job, &client.DeleteOptions{PropagationPolicy: &policy, Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+				if err := r.Delete(ctx, job, &client.DeleteOptions{PropagationPolicy: &policy, Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &job.ResourceVersion}}); err != nil && !apierrors.IsNotFound(err) {
 					return true, err
 				}
 			}
@@ -532,6 +532,10 @@ func (r *BackupReconciler) backupSnapshotCopyLive(ctx context.Context, namespace
 	if owner == nil || owner.Kind != "Backup" || owner.UID != id.UID {
 		return false, nil
 	}
+	parent := &gameplanev1alpha1.Backup{ObjectMeta: metav1.ObjectMeta{Name: id.Name, Namespace: namespace, UID: id.UID}}
+	if !hasSoleController(&vs, parent, "Backup") {
+		return true, nil
+	}
 	if cancel {
 		if b.UID == id.UID && b.Status.Phase != gameplanev1alpha1.BackupPhaseSucceeded {
 			return false, r.recordSnapshotAbort(ctx, &b, "CSI capture cancelled during lifecycle recovery")
@@ -548,7 +552,7 @@ func (r *BackupReconciler) backupSnapshotCopyLive(ctx context.Context, namespace
 			}
 			uid := vs.UID
 			if uid != "" && vs.DeletionTimestamp.IsZero() {
-				if err := r.Delete(ctx, &vs, &client.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+				if err := r.Delete(ctx, &vs, &client.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &vs.ResourceVersion}}); err != nil && !apierrors.IsNotFound(err) {
 					ctrl.LoggerFrom(ctx).Error(err, "orphaned aborted snapshot requires reclamation", "snapshot", client.ObjectKeyFromObject(&vs), "uid", uid)
 				}
 			}

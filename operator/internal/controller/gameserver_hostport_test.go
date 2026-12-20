@@ -24,14 +24,35 @@ func hostportFixture(t *testing.T) (*GameServerReconciler, *gameplanev1alpha1.Ga
 	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "game", Namespace: "games", UID: "game-uid"}, Spec: gameplanev1alpha1.GameServerSpec{Networking: gameplanev1alpha1.GameServerNetworking{Expose: "Hostport"}, Idle: &gameplanev1alpha1.IdleSpec{Enabled: true, WakeOnConnect: true}}}
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-a", UID: "node-uid"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}}
 	zero := int32(0)
-	ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace}, Spec: appsv1.StatefulSetSpec{Replicas: &zero}}
+	ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace, UID: "workload", OwnerReferences: serverTestOwner(gs)}, Spec: appsv1.StatefulSetSpec{Replicas: &zero}}
 	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, node, ss).Build()
 	return &GameServerReconciler{Client: c, APIReader: c, Scheme: s}, gs, singlePortTemplate(true, "generic")
 }
 
+func testListenerOwner(gs *gameplanev1alpha1.GameServer, pod *corev1.Pod) (*appsv1.Deployment, *appsv1.ReplicaSet) {
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: gs.Namespace, Name: gs.Name + "-waker", UID: "sentinel", OwnerReferences: serverTestOwner(gs)}}
+	rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Namespace: gs.Namespace, Name: gs.Name + "-waker-rs", UID: "replicaset", OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(dep, appsv1.SchemeGroupVersion.WithKind("Deployment"))}}}
+	pod.UID = "sentinel-pod"
+	pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(rs, appsv1.SchemeGroupVersion.WithKind("ReplicaSet"))}
+	return dep, rs
+}
+
+func TestHostportNeverPinsANodeFromAForeignGamePod(t *testing.T) {
+	r, gs, tmpl := hostportFixture(t)
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: gs.Namespace, Name: gs.Name + "-0", UID: "previous", OwnerReferences: workloadTestOwner(gs), Labels: serviceRouteSelector(gs, "gameplane-game")}, Spec: corev1.PodSpec{NodeName: "node-a"}}
+	pod.OwnerReferences[0].UID = "old-workload"
+	if err := r.Create(t.Context(), pod); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := r.planSentinel(t.Context(), gs, tmpl, idleAsleep)
+	if err != nil || plan.wantSentinel || gs.Annotations[hostportNodeAnnotation] != "" || plan.hostportCondition == nil || plan.hostportCondition.Reason != "EndpointNodeUnknown" {
+		t.Fatalf("foreign endpoint was trusted: %+v, %v", plan, err)
+	}
+}
+
 func TestHostportSleepCapturesNodeAndWaitsForActualPodDeletion(t *testing.T) {
 	r, gs, tmpl := hostportFixture(t)
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "game-0", Namespace: gs.Namespace, Labels: map[string]string{"app.kubernetes.io/name": "gameplane-game", "app.kubernetes.io/instance": gs.Name}, Finalizers: []string{"test/drain"}}, Spec: corev1.PodSpec{NodeName: "node-a"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "game-0", Namespace: gs.Namespace, UID: "game-pod", OwnerReferences: workloadTestOwner(gs), Labels: map[string]string{"app.kubernetes.io/name": "gameplane-game", "app.kubernetes.io/instance": gs.Name}, Finalizers: []string{"test/drain"}}, Spec: corev1.PodSpec{NodeName: "node-a"}}
 	if err := r.Create(t.Context(), pod); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +121,13 @@ func TestHostportNodeLossAndUnschedulableListenerStayUnavailable(t *testing.T) {
 	r, gs, tmpl := hostportFixture(t)
 	gs.Annotations = map[string]string{hostportNodeAnnotation: "node-a", hostportNodeUIDAnnotation: "node-uid"}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "waker", Namespace: gs.Namespace, Labels: map[string]string{sentinelLabel: sentinelValue, "app.kubernetes.io/instance": gs.Name}}, Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "Insufficient memory"}}}}
+	dep, rs := testListenerOwner(gs, pod)
+	if err := r.Create(t.Context(), dep); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Create(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Create(t.Context(), pod); err != nil {
 		t.Fatal(err)
 	}

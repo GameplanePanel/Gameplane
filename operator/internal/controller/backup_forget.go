@@ -220,7 +220,10 @@ func (r *BackupReconciler) finalizeSnapshot(ctx context.Context, b *gameplanev1a
 func (r *BackupReconciler) runForgetJob(ctx context.Context, b *gameplanev1alpha1.Backup) (ctrl.Result, error) {
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: forgetJobName(b.Name), Namespace: b.Namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, job, func() error {
-		if job.CreationTimestamp.IsZero() {
+		if !newOrControlledBy(job, b, "Backup") {
+			return fmt.Errorf("forget Job is not exclusively controlled by this Backup or is being deleted")
+		}
+		if job.ResourceVersion == "" {
 			backoff := forgetJobBackoffLimit
 			deadline := forgetJobDeadlineSeconds
 			job.Spec.BackoffLimit = &backoff
@@ -301,7 +304,7 @@ func (r *BackupReconciler) clearBackupJob(ctx context.Context, b *gameplanev1alp
 	}
 	// A Backup literally named like another one's shortened Job name shares
 	// the key: never wait on or delete a Job another object controls.
-	if owner := metav1.GetControllerOf(&job); owner != nil && owner.UID != b.UID {
+	if !hasSoleController(&job, b, "Backup") {
 		return false, nil
 	}
 	if !job.DeletionTimestamp.IsZero() {
@@ -310,7 +313,7 @@ func (r *BackupReconciler) clearBackupJob(ctx context.Context, b *gameplanev1alp
 	if job.Status.Succeeded > 0 || jobPermanentlyFailed(&job) {
 		return false, nil
 	}
-	if err := r.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationForeground)); err != nil &&
+	if err := r.Delete(ctx, &job, client.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion}, client.PropagationPolicy(metav1.DeletePropagationForeground)); err != nil &&
 		!apierrors.IsNotFound(err) {
 		return false, fmt.Errorf("delete in-flight backup job %s: %w", b.Name, err)
 	}

@@ -81,7 +81,7 @@ func (r *GameServerReconciler) reconcileRejectedGameWorkload(ctx context.Context
 		if err != nil && !apierrors.IsNotFound(err) {
 			return result, err
 		}
-		if err == nil && metav1.IsControlledBy(&ss, &live) && (ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0) {
+		if err == nil && currentServerWorkload(&ss, &live) && (ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0) {
 			if live.Annotations[effectiveTemplateAnnotation] == "" {
 				// A legacy workload has no verified template pin. Use its own
 				// Kubernetes termination grace instead of sending commands from
@@ -228,6 +228,24 @@ func (p *GameWorkloadPolicy) placement(gs *gameplanev1alpha1.GameServer, tmpl *g
 	return workerPlacement(p.PoolLabel, p.PoolValue, selector)
 }
 
+// readWorkerClaim permits first-consumer provisioning, but only once the
+// PVC exists and belongs to the current server. Otherwise the scheduler
+// could bind the Job to a claim created later by another workload.
+func readWorkerClaim(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, name string) (*corev1.PersistentVolumeClaim, error) {
+	var claim corev1.PersistentVolumeClaim
+	key := client.ObjectKey{Namespace: gs.Namespace, Name: name}
+	if err := reader.Get(ctx, key, &claim); err != nil {
+		return nil, fmt.Errorf("read game volume %s before scheduling worker: %w", key, err)
+	}
+	if claim.DeletionTimestamp != nil {
+		return nil, fmt.Errorf("game volume %s is being deleted", key)
+	}
+	if claim.Name != name || claim.UID == "" || claim.Status.Phase == corev1.ClaimLost || !hasSoleController(&claim, gs, "GameServer") {
+		return nil, workloadPolicyRejection{fmt.Errorf("%w: game volume %s is unavailable or has a different owner", errDataClaimNotOwned, key)}
+	}
+	return &claim, nil
+}
+
 // A first consumer can bind local storage, so it needs the game's placement.
 // Once every claim is bound, PV topology governs placement. A recovery worker
 // can then use its authorized tolerations. A backup retains its source's.
@@ -242,34 +260,27 @@ func (p *GameWorkloadPolicy) placeVolumeWorker(ctx context.Context, reader clien
 	}
 	selector, tolerations := p.placement(gs, tmpl)
 	affinity := hostportAffinity(gs)
-	if len(selector) == 0 && len(tolerations) == 0 && affinity == nil {
-		return nil
-	}
-	hasBoundClaim := false
+	hasClaim, firstConsumer := false, false
 	for _, volume := range pod.Volumes {
 		if volume.PersistentVolumeClaim == nil {
 			continue
 		}
-		var pvc corev1.PersistentVolumeClaim
-		key := client.ObjectKey{Namespace: gs.Namespace, Name: volume.PersistentVolumeClaim.ClaimName}
-		// A claim can be created after the Job. Treat absence as unbound
-		// so the worker can wait for it within the ordinary Job deadline.
-		if err := reader.Get(ctx, key, &pvc); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("read game volume %s before scheduling worker: %w", key, err)
+		pvc, err := readWorkerClaim(ctx, reader, gs, volume.PersistentVolumeClaim.ClaimName)
+		if err != nil {
+			return err
 		}
-		if !pvc.DeletionTimestamp.IsZero() {
-			return fmt.Errorf("game volume %s is being deleted", key)
-		}
-		if pvc.Spec.VolumeName == "" {
-			if err := p.validatePlacement(gs, tmpl); err != nil {
-				return workloadPolicyRejection{err}
-			}
-			pod.NodeSelector, pod.Tolerations, pod.Affinity = selector, tolerations, affinity
-			return nil
-		}
-		hasBoundClaim = true
+		hasClaim = true
+		firstConsumer = firstConsumer || pvc.Spec.VolumeName == ""
 	}
-	if hasBoundClaim && boundTolerations != nil {
+	if !hasClaim || len(selector) == 0 && len(tolerations) == 0 && affinity == nil {
+		return nil
+	}
+	if firstConsumer {
+		if err := p.validatePlacement(gs, tmpl); err != nil {
+			return workloadPolicyRejection{err}
+		}
+		pod.NodeSelector, pod.Tolerations, pod.Affinity = selector, tolerations, affinity
+	} else if boundTolerations != nil {
 		pod.Tolerations = boundTolerations
 	}
 	return nil

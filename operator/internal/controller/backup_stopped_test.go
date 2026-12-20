@@ -67,13 +67,6 @@ func TestStoppedBackupOnBoundClaimKeepsRecordedSourceTolerations(t *testing.T) {
 	if err := r.Update(t.Context(), &ss); err != nil {
 		t.Fatal(err)
 	}
-	pvc := &corev1.PersistentVolumeClaim{
-		ObjectMeta: metav1.ObjectMeta{Name: "server-data", Namespace: key.Namespace},
-		Spec:       corev1.PersistentVolumeClaimSpec{VolumeName: "bound-game-pv"},
-	}
-	if err := r.Create(t.Context(), pvc); err != nil {
-		t.Fatal(err)
-	}
 	budgetPass(t, r, "first")
 	var job batchv1.Job
 	if err := r.Get(t.Context(), client.ObjectKey{Namespace: key.Namespace, Name: "first"}, &job); err != nil {

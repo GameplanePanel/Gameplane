@@ -234,6 +234,7 @@ func TestUploadWorkerPlacementOnBoundVolume(t *testing.T) {
 	policy, gs, tmpl := gamePolicyFixture(t)
 	policy.RecoveryPools = []string{"example.com/pool=retired"}
 	gs.Name, gs.Namespace = "game", "games"
+	gs.UID = "game-uid"
 	tmpl.Spec.RequiredNodeArchitecture = "amd64"
 	tmpl.Spec.Storage.Extra = []gameplanev1alpha1.ExtraVolumeSpec{{Name: "world"}}
 	gs.Spec.NodeSelector = map[string]string{policy.PoolLabel: policy.PoolValue}
@@ -242,15 +243,17 @@ func TestUploadWorkerPlacementOnBoundVolume(t *testing.T) {
 		{Key: corev1.LabelHostname, Operator: corev1.NodeSelectorOpIn, Values: []string{"legacy-worker"}},
 	}}}}
 	bound := func(name string) *corev1.PersistentVolumeClaim {
-		return &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gs.Namespace}, Spec: corev1.PersistentVolumeClaimSpec{VolumeName: name + "-pv"}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}}
+		return &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: gs.Namespace, UID: "claim", OwnerReferences: serverTestOwner(gs)}, Spec: corev1.PersistentVolumeClaimSpec{VolumeName: name + "-pv"}, Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound}}
 	}
-	for _, state := range []string{"bound", "mixed", "deleting", "staging first consumer", "no PV affinity", "disabled"} {
+	for _, state := range []string{"bound", "mixed", "deleting", "shared", "staging first consumer", "no PV affinity", "disabled"} {
 		t.Run(state, func(t *testing.T) {
 			primary, extra := bound(gs.Name+"-data"), bound(extraPVCName(gs, "world"))
 			activePolicy, sel := policy, selector
 			switch state {
 			case "mixed":
 				primary.Status.Phase = corev1.ClaimPending
+			case "shared":
+				extra.OwnerReferences = append(extra.OwnerReferences, metav1.OwnerReference{UID: "foreign"})
 			case "deleting":
 				now := metav1.Now()
 				primary.DeletionTimestamp, primary.Finalizers = &now, []string{"kubernetes.io/pvc-protection"}
@@ -265,6 +268,12 @@ func TestUploadWorkerPlacementOnBoundVolume(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(wipeScheme(t)).WithObjects(primary, extra).Build()
 			r := RestoreReconciler{Client: c, GameWorkloadPolicy: activePolicy}
 			volumes, err := r.uploadTargetVolumes(t.Context(), gs, tmpl)
+			if state == "deleting" || state == "shared" {
+				if !errors.Is(err, errDataClaimNotOwned) {
+					t.Fatalf("accepted unsafe target claim: %v", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

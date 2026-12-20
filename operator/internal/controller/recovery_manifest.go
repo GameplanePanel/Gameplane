@@ -80,7 +80,7 @@ func readRecoveryLayout(ctx context.Context, reader client.Reader, gs *v1.GameSe
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
 		return nil, err
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return nil, fmt.Errorf("recovery workload has foreign owner")
 	}
 	m := &v1.BackupCaptureManifest{State: "Recorded", FormatVersion: 2, VolumePolicy: "all-data", ServerUID: string(gs.UID), Strategy: "restic-snapshot", LayoutSource: "StatefulSet", TemplateName: tmpl.Name, TemplateRevision: revision, GameVersion: gs.Spec.Version}
@@ -130,7 +130,10 @@ func readRecoveryLayout(ctx context.Context, reader client.Reader, gs *v1.GameSe
 	}
 	uids := map[string]string{}
 	for _, claim := range claims.Items {
-		if claim.DeletionTimestamp.IsZero() {
+		if _, mounted := observed[claim.Name]; mounted && !hasSoleController(&claim, gs, "GameServer") {
+			return nil, fmt.Errorf("mounted claim %s belongs to another owner", claim.Name)
+		}
+		if claim.DeletionTimestamp.IsZero() && hasSoleController(&claim, gs, "GameServer") {
 			uids[claim.Name] = string(claim.UID)
 		}
 		if metav1.IsControlledBy(&claim, gs) {

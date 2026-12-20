@@ -486,7 +486,7 @@ func (r *GameServerReconciler) initializeTemplateBaseline(ctx context.Context, g
 		return err
 	}
 	if err == nil {
-		if !metav1.IsControlledBy(&ss, gs) {
+		if !currentServerWorkload(&ss, gs) {
 			return fmt.Errorf("baseline workload belongs to another server")
 		}
 		// A real spec edit after admission must render normally. Recording
@@ -614,14 +614,14 @@ func ownedTemplatePod(ctx context.Context, reader client.Reader, gs *gameplanev1
 	if err := reader.Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
 		return nil, client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return nil, nil
 	}
 	var pod corev1.Pod
 	if err := reader.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-0"}, &pod); err != nil {
 		return nil, client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&pod, &ss) || !pod.DeletionTimestamp.IsZero() {
+	if !soleWorkloadController(&pod, &ss, "StatefulSet") || !pod.DeletionTimestamp.IsZero() {
 		return nil, nil
 	}
 	return &pod, nil
@@ -660,7 +660,7 @@ func (r *GameServerReconciler) templateWorkloadDrained(ctx context.Context, gs *
 		}
 		return false, client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&ss, gs) {
+	if !currentServerWorkload(&ss, gs) {
 		return false, fmt.Errorf("template rollout workload belongs to another server")
 	}
 	if ss.Annotations[lifecycleOperationAnnotation] != gs.Annotations[lifecycleOperationAnnotation] || ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.Replicas != 0 || ss.Status.ObservedGeneration < ss.Generation {
@@ -689,7 +689,7 @@ func (r *GameServerReconciler) templateWorkloadAdopted(ctx context.Context, gs *
 	if err := r.wipeReader().Get(ctx, client.ObjectKeyFromObject(gs), &ss); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&ss, gs) || ss.Spec.Template.Annotations[templateRevisionAnnotation] != revision || ss.Status.ObservedGeneration < ss.Generation {
+	if !currentServerWorkload(&ss, gs) || ss.Spec.Template.Annotations[templateRevisionAnnotation] != revision || ss.Status.ObservedGeneration < ss.Generation {
 		return false, nil
 	}
 	if ss.Spec.Replicas != nil && *ss.Spec.Replicas == 0 {

@@ -60,7 +60,7 @@ func TestWipePlacementRejectionSettlesUnstartedRequest(t *testing.T) {
 			gs.Annotations[lifecycleOperationAnnotation] = lifecycleOperationJSON(lifecycleOperation{lifecycleIdentity: wipeLifecycleIdentity(gs, "current")})
 			tmpl := &gameplanev1alpha1.GameTemplate{ObjectMeta: metav1.ObjectMeta{Name: gs.Spec.TemplateRef.Name}}
 			tmpl.Spec.RequiredNodeArchitecture = "amd64"
-			objects := []client.Object{gs, tmpl, wipeStoppedSet(gs)}
+			objects := []client.Object{gs, tmpl, testServerClaim(gs), wipeStoppedSet(gs)}
 			s := wipeScheme(t)
 			switch scenario {
 			case "placement and resource rejection":
@@ -151,7 +151,7 @@ func TestRejectedWipeUsesBoundVolumeTopologyAfterDrain(t *testing.T) {
 					Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
 				}
 			}
-			pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: gs.Namespace, Name: gs.Name + "-data"},
+			pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: gs.Namespace, UID: "claim", OwnerReferences: serverTestOwner(gs), Name: gs.Name + "-data"},
 				Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "legacy-volume"}}
 			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: gs.Namespace, Name: gs.Name + "-0"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
 			c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, tmpl, wipeStoppedSet(gs), pvc, pod).WithStatusSubresource(gs).Build()
@@ -177,7 +177,7 @@ func TestRejectedWipeUsesBoundVolumeTopologyAfterDrain(t *testing.T) {
 				if err := c.Delete(t.Context(), pvc); err != nil {
 					t.Fatal(err)
 				}
-				if err := c.Create(t.Context(), &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Namespace: pvc.Namespace, Name: pvc.Name}}); err != nil {
+				if err := c.Create(t.Context(), testServerClaim(gs)); err != nil {
 					t.Fatal(err)
 				}
 			case "deleting claim":
@@ -260,7 +260,7 @@ func TestWipeFenceWaitsForGracefulScaleDown(t *testing.T) {
 func TestWipePendingStartAcquiresGuardBeforeLaunching(t *testing.T) {
 	s := wipeScheme(t)
 	gs := wipeGameServer(false, "current")
-	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, wipeStoppedSet(gs)).Build()
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, wipeStoppedSet(gs), testServerClaim(gs)).Build()
 	r := &GameServerReconciler{Client: c, APIReader: c, Scheme: s}
 	result, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(gs)})
 	if err != nil || result != (ctrl.Result{RequeueAfter: time.Second}) {

@@ -767,11 +767,11 @@ func (r *GameServerReconciler) deleteUnpublishedService(ctx context.Context, gs 
 	if err := r.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name}, &svc); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !metav1.IsControlledBy(&svc, gs) || !svc.DeletionTimestamp.IsZero() {
+	if !hasSoleController(&svc, gs, "GameServer") || !svc.DeletionTimestamp.IsZero() {
 		return nil
 	}
 	uid := svc.UID
-	return client.IgnoreNotFound(r.Delete(ctx, &svc, client.Preconditions{UID: &uid}))
+	return client.IgnoreNotFound(r.Delete(ctx, &svc, client.Preconditions{UID: &uid, ResourceVersion: &svc.ResourceVersion}))
 }
 
 // portAllocationCondition reports a pass's outcome on the PortAllocation

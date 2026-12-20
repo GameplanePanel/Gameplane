@@ -390,6 +390,9 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 		policy := r.GameWorkloadPolicy
 		if err := policy.placeVolumeWorker(ctx, r.apiReader(), &gs, tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
+			if apierrors.IsNotFound(err) {
+				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+			}
 			var rejected workloadPolicyRejection
 			if errors.As(err, &rejected) {
 				return r.fail(ctx, &rs, rejected.Error())
@@ -417,7 +420,7 @@ func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		}
 	} else if err != nil {
 		return ctrl.Result{}, err
-	} else if !metav1.IsControlledBy(job, &rs) || job.Annotations[restoreTargetAnnotation] != rs.Annotations[restoreTargetAnnotation] {
+	} else if !hasSoleController(job, &rs, "Restore") || job.Annotations[restoreTargetAnnotation] != rs.Annotations[restoreTargetAnnotation] {
 		// Legacy Jobs have no pinned target identity or durable workload
 		// fence. Cancel and drain owned workers rather than accept them.
 		return r.fail(ctx, &rs, "restore Job does not belong to this Restore and target")
@@ -495,7 +498,7 @@ func (r *RestoreReconciler) restoreJobFailure(ctx context.Context, job *batchv1.
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if !metav1.IsControlledBy(pod, job) {
+		if !soleJobController(pod, job) {
 			continue
 		}
 		statuses := append(append([]corev1.ContainerStatus{}, pod.Status.InitContainerStatuses...), pod.Status.ContainerStatuses...)

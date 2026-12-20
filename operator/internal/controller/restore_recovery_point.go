@@ -382,7 +382,7 @@ func (r *RestoreReconciler) reconcileRecoveryPoint(
 	if err != nil {
 		return false, ctrl.Result{}, err
 	}
-	if !metav1.IsControlledBy(job, rs) || job.Annotations[restoreTargetAnnotation] != rs.Annotations[restoreTargetAnnotation] {
+	if !hasSoleController(job, rs, "Restore") || job.Annotations[restoreTargetAnnotation] != rs.Annotations[restoreTargetAnnotation] {
 		return r.failRecoveryPoint(ctx, rs, "recovery point Job does not belong to this Restore and target; no data was changed")
 	}
 	if !matchingPointApproval(job, want.RepoSecretName, want.Approval) {
@@ -462,6 +462,9 @@ func (r *RestoreReconciler) createRecoveryPointJob(
 	}
 	policy := r.GameWorkloadPolicy
 	if err := policy.placeVolumeWorker(ctx, r.apiReader(), gs, tmpl, &podSpec, policy.boundRecoveryTolerations()); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+		}
 		var rejected workloadPolicyRejection
 		if errors.As(err, &rejected) {
 			return r.failRecoveryPoint(ctx, rs, rejected.Error())
@@ -549,9 +552,7 @@ func (r *RestoreReconciler) recoveryPointSnapshotID(ctx context.Context, job *ba
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		owner := metav1.GetControllerOf(pod)
-		if owner == nil || owner.APIVersion != batchv1.SchemeGroupVersion.String() || owner.Kind != "Job" || owner.Name != job.Name ||
-			job.UID == "" || owner.UID != job.UID || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodSucceeded {
+		if !soleJobController(pod, job) || pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodSucceeded {
 			continue
 		}
 		for _, status := range pod.Status.ContainerStatuses {
