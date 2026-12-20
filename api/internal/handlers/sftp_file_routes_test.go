@@ -60,6 +60,12 @@ func checkSFTPFileRoutes(t *testing.T, env sftpLoginEnv, cluster string, userID 
 		}
 	}
 	const pin = "&expectedUID=uid-sibling"
+	// Mixing direct selectors with a named role is invalid. The live policy
+	// must reject the inconsistent membership before dispatching any request.
+	call("GET", "list", pin, http.StatusServiceUnavailable)
+	exec(`UPDATE server_access_memberships SET grants='[]' WHERE user_id=? AND
+		registration_uid=? AND namespace_uid=? AND server_uid='uid-sibling'`, userID, cluster+"-generation", "uid-"+ns)
+
 	for _, tc := range []struct{ method, op, query, block string }{
 		{"GET", "list", "", "list"},
 		{"GET", "stat", "", "stat"},

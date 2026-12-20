@@ -17,9 +17,8 @@ import (
 )
 
 func TestSQLiteCutoverNormalizesCredentialDefaults(t *testing.T) {
-	ctx := t.Context()
 	const password = "existing-fenced-admin-password"
-	hash, err := auth.HashPassword(ctx, password)
+	hash, err := auth.HashPassword(t.Context(), password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,6 +27,7 @@ func TestSQLiteCutoverNormalizesCredentialDefaults(t *testing.T) {
 		{"026", "INSERT INTO sftp_service_tokens(id,cluster,digest,prefix,created_at) VALUES (7,'local','hash','test','now')", "UPDATE sftp_service_tokens SET seeded=1"},
 	} {
 		t.Run("before-"+tc.next, func(t *testing.T) {
+			ctx := t.Context()
 			s, err := db.Open(ctx, "sqlite", filepath.Join(t.TempDir(), "predecessor.db"))
 			if err != nil {
 				t.Fatal(err)
