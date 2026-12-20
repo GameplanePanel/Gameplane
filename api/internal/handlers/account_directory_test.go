@@ -3,11 +3,46 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
+
+func TestNullableAccountProfiles(t *testing.T) {
+	nullableAccountProfiles(t, newTestStore(t))
+}
+
+func nullableAccountProfiles(t *testing.T, store *db.Store) {
+	t.Helper()
+	seedRole(t, store, "account-reader", "users:read")
+	actor := workloadTestActor(t, store, "reader", "account-reader")
+	if _, err := store.DB.ExecContext(t.Context(), `INSERT INTO users(username,display_name,email) VALUES
+		('name-only','Visible',NULL),('email-only',NULL,'player@example.org')`); err != nil {
+		t.Fatal(err)
+	}
+	h := userHandler{db: store}
+	rr := httptest.NewRecorder()
+	h.list(rr, httptest.NewRequestWithContext(auth.WithUser(t.Context(), actor), http.MethodGet, "/users", nil))
+	var rows []userDTO
+	if rr.Code != http.StatusOK || json.Unmarshal(rr.Body.Bytes(), &rows) != nil || len(rows) != 3 {
+		t.Fatalf("account directory HTTP %d: %s", rr.Code, rr.Body)
+	}
+	for i, want := range []struct{ username, name, email string }{
+		{"reader", "", ""}, {"name-only", "Visible", ""}, {"email-only", "", "player@example.org"},
+	} {
+		u := rows[i]
+		if u.Username != want.username || u.DisplayName != want.name || u.Email != want.email || u.Provider != "pending" {
+			t.Fatalf("unexpected directory row %d: %+v", i, u)
+		}
+		got, err := h.fetchByID(t.Context(), u.ID)
+		if err != nil || got.Username != u.Username || got.DisplayName != u.DisplayName || got.Email != u.Email || got.Provider != u.Provider {
+			t.Fatalf("individual account disagrees with directory row %d: %+v err=%v", i, got, err)
+		}
+	}
+}
 
 func TestGranularDirectoryAndVisibleAccountChanges(t *testing.T) {
 	caller := &auth.User{}

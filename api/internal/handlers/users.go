@@ -118,6 +118,11 @@ const accountProviderSQL = `CASE
 	WHEN COALESCE(u.pw_hash,'')<>'' THEN 'local'
 	ELSE 'pending' END`
 
+// Profiles created without an optional name or email use SQL NULL. Keep the
+// same string representation for the directory and the response to an edit.
+const accountViewSQL = `SELECT u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''),
+	u.role, u.role_source, u.created_at, ` + accountProviderSQL + ` AS provider FROM users u`
+
 func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 	actor := auth.UserFromContext(req.Context())
 	if !panelCan(actor, "users:read") || req.URL.Query().Has("usernamePrefix") {
@@ -128,11 +133,7 @@ func (h *userHandler) list(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
-	rows, err := h.db.DB.QueryContext(req.Context(), `
-		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.created_at,
-		       `+accountProviderSQL+` AS provider
-		FROM users u
-		ORDER BY u.id`)
+	rows, err := h.db.DB.QueryContext(req.Context(), accountViewSQL+" ORDER BY u.id")
 	if err != nil {
 		httperr.Write(w, req, fmt.Errorf("read account list: %w", err))
 		return
@@ -1142,11 +1143,8 @@ func hasSSOLink(ctx context.Context, q db.Reader, id int64) (bool, error) {
 
 func (h *userHandler) fetchByID(ctx context.Context, id int64) (userDTO, error) {
 	var u userDTO
-	err := h.db.DB.QueryRowContext(ctx, `
-		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.created_at,
-		       `+accountProviderSQL+`
-		FROM users u WHERE u.id = ?`, id,
-	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider)
+	err := h.db.DB.QueryRowContext(ctx, accountViewSQL+" WHERE u.id = ?", id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &u.RoleSource, &u.CreatedAt, &u.Provider)
 	if err != nil {
 		return u, fmt.Errorf("read account by ID: %w", err)
 	}

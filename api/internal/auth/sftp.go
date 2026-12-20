@@ -200,7 +200,8 @@ func (s *SessionStore) SFTPUserByName(ctx context.Context, username string) (*Us
 		ep int64
 	)
 	err := s.db.DB.QueryRowContext(ctx,
-		`SELECT id, username, display_name, email, role, session_epoch FROM users u WHERE username = ? AND `+activeAccountSQL, username,
+		`SELECT id, username, COALESCE(display_name, ''), COALESCE(email, ''), role, session_epoch
+		 FROM users u WHERE username = ? AND `+activeAccountSQL, username,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &ep)
 	if err != nil {
 		return nil, 0, fmt.Errorf("load sftp user and session epoch: %w", err)

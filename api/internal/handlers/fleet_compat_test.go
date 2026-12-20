@@ -124,6 +124,10 @@ func TestFleetCompatibilityAccountAndDestinationViews(t *testing.T) {
 		t.Fatalf("account directory: rows=%d err=%v", len(users), err)
 	}
 	checkCompatFields(t, users[0], "id", "username", "displayName", "email", "role", "provider", "roleSource", "createdAt")
+	if string(users[1]["username"]) != `"accounts-reader"` || string(users[1]["displayName"]) != `""` ||
+		string(users[1]["email"]) != `""` || string(users[1]["provider"]) != `"pending"` {
+		t.Fatalf("incomplete profile in directory: %s", rr.Body)
+	}
 	if rr = doWithUser(t, r, http.MethodGet, "/users", nil, dests); rr.Code != http.StatusForbidden {
 		t.Errorf("destination reader saw account directory: HTTP %d", rr.Code)
 	}

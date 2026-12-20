@@ -878,7 +878,8 @@ func lookupLinkedUser(ctx context.Context, tx *sql.Tx, issuer, sub string) (*Use
 	var source string
 	var suspended int
 	err := tx.QueryRowContext(ctx, `
-		SELECT u.id, u.username, u.display_name, u.email, u.role, u.role_source, u.session_epoch, u.suspended,
+		SELECT u.id, u.username, COALESCE(u.display_name, ''), COALESCE(u.email, ''), u.role,
+			u.role_source, u.session_epoch, u.suspended,
 			EXISTS(SELECT 1 FROM member_account_invitations i WHERE i.user_id=u.id)
 		FROM users u JOIN oidc_links l ON l.user_id = u.id
 		WHERE l.issuer = ? AND l.subject = ?`, issuer, sub,

@@ -249,7 +249,7 @@ func (l *Local) fetchUser(ctx context.Context, username string) (*User, string, 
 		hash sql.NullString
 	)
 	err := l.db.DB.QueryRowContext(ctx,
-		`SELECT id, username, display_name, email, role, COALESCE(pw_hash, ''), session_epoch
+		`SELECT id, username, COALESCE(display_name, ''), COALESCE(email, ''), role, COALESCE(pw_hash, ''), session_epoch
 		 FROM users u WHERE username = ? AND `+activeAccountSQL,
 		username,
 	).Scan(&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &hash, &u.sessionEpoch)

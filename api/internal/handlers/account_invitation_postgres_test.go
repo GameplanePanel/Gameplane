@@ -14,6 +14,10 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
+func TestPostgresNullableAccountProfiles(t *testing.T) {
+	nullableAccountProfiles(t, newPostgresHandlerStore(t))
+}
+
 func TestPostgresAtomicInvitation(t *testing.T) {
 	atomicInvitationCases(t, newPostgresHandlerStore(t))
 }

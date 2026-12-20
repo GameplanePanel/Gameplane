@@ -44,6 +44,33 @@ func seedUser(t *testing.T, s *db.Store, username, pw, role string) {
 	}
 }
 
+func TestLocalAndSFTPReadNullableAccountProfile(t *testing.T) {
+	store := newAuthDB(t)
+	seedUser(t, store, "legacy", "hunter2", "viewer")
+	ctx := t.Context()
+	if _, err := store.DB.ExecContext(ctx, `UPDATE users SET display_name=NULL,email=NULL,session_epoch=7 WHERE username='legacy'`); err != nil {
+		t.Fatal(err)
+	}
+	local, sessions := NewLocal(store), NewSessionStore(store)
+	u, hash, err := local.fetchUser(ctx, "legacy")
+	if err != nil || hash == "" || u.Username != "legacy" || u.DisplayName != "" || u.Email != "" || u.sessionEpoch != 7 {
+		t.Fatalf("local account lookup: %v, %v", u, err)
+	}
+	sftp, epoch, err := sessions.SFTPUserByName(ctx, "legacy")
+	if err != nil || sftp.ID != u.ID || sftp.DisplayName != "" || sftp.Email != "" || epoch != u.sessionEpoch {
+		t.Fatalf("SFTP account lookup: %v, %v", sftp, err)
+	}
+	if _, err := store.DB.ExecContext(ctx, `UPDATE users SET suspended=1 WHERE id=?`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := local.fetchUser(ctx, "legacy"); err == nil {
+		t.Error("local sign-in exposed the suspended account")
+	}
+	if _, _, err := sessions.SFTPUserByName(ctx, "legacy"); err == nil {
+		t.Error("SFTP lookup exposed the suspended account")
+	}
+}
+
 func TestLogin_RejectsNonJSONContentType(t *testing.T) {
 	s := newAuthDB(t)
 	l := NewLocal(s)
