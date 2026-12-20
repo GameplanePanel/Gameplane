@@ -1898,7 +1898,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read redacted audit history in a verified scope */
+        /**
+         * Read redacted audit history in a verified scope
+         * @description Requires audit:scope:read for the selected workload. Counts and pages include only events attributed to that registration and, for an exact namespace, its current UID. The total does not depend on the cursor. This projection omits actor, IP, raw request path and panel details.
+         */
         get: {
             parameters: {
                 query?: {
@@ -1906,6 +1909,7 @@ export interface paths {
                     cluster?: components["parameters"]["Cluster"];
                     /** @description Use a verified workload namespace or * for the entire registration. */
                     namespace?: components["parameters"]["WorkloadNamespace"];
+                    /** @description Return only events older than this event ID, newest first. */
                     before?: number;
                     limit?: number;
                 };
@@ -1922,16 +1926,46 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            items?: {
-                                [key: string]: unknown;
+                            items: {
+                                /** Format: int64 */
+                                id: number;
+                                ts: string;
+                                method: string;
+                                /** @description Attributed operation ID */
+                                operation: string;
+                                /** @description Single attributable subject */
+                                subject: string;
+                                /** @description Recorded HTTP status */
+                                status: number;
                             }[];
                             /** Format: int64 */
-                            total?: number;
+                            total: number;
                         };
                     };
                 };
+                /** @description Scoped audit permission is required for this target */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
                 /** @description Target is unavailable or hidden */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The workload scope has changed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description A required workload scope is unreachable */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };

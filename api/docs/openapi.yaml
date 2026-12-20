@@ -1919,17 +1919,23 @@ paths:
   '/scope-audit':
     get:
       summary: "Read redacted audit history in a verified scope"
+      description: >
+        Requires audit:scope:read for the selected workload. Counts and pages
+        include only events attributed to that registration and, for an exact
+        namespace, its current UID. The total does not depend on the cursor.
+        This projection omits actor, IP, raw request path and panel details.
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
         - { "$ref": "#/components/parameters/WorkloadNamespace" }
         -
           name: "before"
           in: "query"
+          description: "Return only events older than this event ID, newest first."
           schema: { type: "integer", format: "int64" }
         -
           name: "limit"
           in: "query"
-          schema: { type: "integer", maximum: 200 }
+          schema: { type: "integer", minimum: 1, maximum: 200, default: 50 }
       responses:
         "200":
           description: "Visible count and newest entries"
@@ -1937,12 +1943,25 @@ paths:
             "application/json":
               schema:
                 type: "object"
+                required: [items, total]
                 properties:
                   items:
                     type: "array"
-                    items: { type: "object", additionalProperties: true }
+                    items:
+                      type: "object"
+                      required: [id, ts, method, operation, subject, status]
+                      properties:
+                        id: { type: "integer", format: "int64" }
+                        ts: { type: "string" }
+                        method: { type: "string" }
+                        operation: { type: "string", description: "Attributed operation ID" }
+                        subject: { type: "string", description: "Single attributable subject" }
+                        status: { type: "integer", description: "Recorded HTTP status" }
                   total: { type: "integer", format: "int64" }
+        "403": { description: "Scoped audit permission is required for this target" }
         "404": { description: "Target is unavailable or hidden" }
+        "409": { description: "The workload scope has changed" }
+        "503": { description: "A required workload scope is unreachable" }
   '/scope-bindings':
     get:
       summary: "List assignments in a verified workload scope"

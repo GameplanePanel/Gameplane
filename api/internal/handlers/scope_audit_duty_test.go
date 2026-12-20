@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -36,6 +39,8 @@ func TestAuditDutyIsBoundToTheVerifiedNamespace(t *testing.T) {
 		want int
 	}{
 		{"/scope-audit?cluster=remote&namespace=" + ns, 200},
+		{"/scope-audit?cluster=remote&namespace=*", 403},
+		{"/scope-audit?cluster=remote", 403},
 		{"/scope-audit?cluster=remote&namespace=sibling-games", 403},
 		{"/scope-audit?cluster=local&namespace=" + ns, 403},
 		{"/scope-bindings?cluster=remote&namespace=" + ns, 403},
@@ -45,6 +50,54 @@ func TestAuditDutyIsBoundToTheVerifiedNamespace(t *testing.T) {
 			t.Errorf("%s returned %d want %d: %s", tc.path, got.Code, tc.want, got.Body)
 		}
 	}
+
+	t.Run("redacted cursor pages", func(t *testing.T) {
+		read := func(cursor int64) (int, []scopedAuditEvent) {
+			t.Helper()
+			path := "/scope-audit?cluster=remote&namespace=" + ns + "&limit=1&before=" + strconv.FormatInt(cursor, 10)
+			res := rawBindingRequest(t, caller, http.MethodGet, path, nil)
+			var page struct {
+				Total int
+				Items []scopedAuditEvent
+			}
+			dec := json.NewDecoder(res.Body)
+			dec.DisallowUnknownFields() // actor, IP, raw path and global details must stay out
+			if err := dec.Decode(&page); err != nil || res.Code != http.StatusOK {
+				t.Fatalf("redacted audit page returned %d: %v", res.Code, err)
+			}
+			return page.Total, page.Items
+		}
+		initial, _ := read(0)
+		write := func(namespace, subject string) {
+			t.Helper()
+			target, err := reg.ResolveWorkloadScope(t.Context(), "remote", namespace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := audit.Middleware(audit.New(store))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				audit.Attribute(r.Context(), target, "power.restart", subject)
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/private/path", nil))
+		}
+		write(ns, "first")
+		write("sibling-games", "unrelated")
+		write(ns, "second")
+		write("sibling-games", "hidden")
+		var cursor int64
+		for _, subject := range []string{"second", "first"} {
+			total, items := read(cursor)
+			if total != initial+2 || len(items) != 1 {
+				t.Fatalf("before %d, total %d, want %d with one event, got %+v", cursor, total, initial+2, items)
+			}
+			got := items[0]
+			if got.Subject != subject || got.Operation != "power.restart" || got.TS == "" ||
+				got.ID <= 0 || (cursor > 0 && got.ID >= cursor) || got.Status != http.StatusAccepted || got.Method != http.MethodPost {
+				t.Fatalf("want only %s before %d, got %+v", subject, cursor, got)
+			}
+			cursor = got.ID
+		}
+	})
 }
 
 func TestAuditReadRechecksCallerAndNamespaceGeneration(t *testing.T) {
