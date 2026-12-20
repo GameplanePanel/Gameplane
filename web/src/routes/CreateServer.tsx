@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowLeft, ArrowRight, Check, ExternalLink, Loader2, Megaphone, X } from "lucide-react";
-import { Button, Input, Alert, Select, Label, ListBox, ListBoxItem, Switch } from "@heroui/react";
+import { Button, Input, Alert, Select, Label, ListBox, Switch } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { GameIcon } from "@/components/ui/GameIcon";
 import { ResourceInput } from "@/components/ui/ResourceInput";
 import { StorageInput } from "@/components/ui/StorageInput";
@@ -415,7 +416,7 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
         <div className="border-b border-border px-6 py-3">
           <Select aria-label={intl.formatMessage({ id: "web.routes.create_server.location", defaultMessage: "Cluster / namespace", description: "Create server: label of the cluster dropdown in the wizard header, which chooses the cluster and namespace the server is created in" })} value={JSON.stringify([placement.cluster, placement.namespace])} isDisabled={create.isPending || choices.length < 2} onChange={(value) => onPlacementChange(String(value))}>
             <Label>{intl.formatMessage({ id: "web.routes.create_server.location", defaultMessage: "Cluster / namespace", description: "Create server: label of the cluster dropdown in the wizard header, which chooses the cluster and namespace the server is created in" })}</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
-            <Select.Popover><ListBox>{choices.map((p) => <ListBoxItem key={JSON.stringify([p.cluster, p.namespace])} id={JSON.stringify([p.cluster, p.namespace])}>{intl.formatMessage({ id: "web.routes.create_server.cluster_namespace", defaultMessage: "{cluster} / {namespace}", description: "Create server: cluster choice label; {cluster} is the cluster name and {namespace} the namespace" }, { cluster: p.cluster, namespace: p.namespace })}</ListBoxItem>)}</ListBox></Select.Popover>
+            <Select.Popover><ListBox>{choices.map((p) => <TextOption key={JSON.stringify([p.cluster, p.namespace])} id={JSON.stringify([p.cluster, p.namespace])}>{intl.formatMessage({ id: "web.routes.create_server.cluster_namespace", defaultMessage: "{cluster} / {namespace}", description: "Create server: cluster choice label; {cluster} is the cluster name and {namespace} the namespace" }, { cluster: p.cluster, namespace: p.namespace })}</TextOption>)}</ListBox></Select.Popover>
           </Select>
           <p className="mt-1 text-xs text-muted">{intl.formatMessage({ id: "web.routes.create_server.changing_location_starts_a_fresh_draft", defaultMessage: "Changing cluster starts a fresh draft. The chosen cluster handles all creation steps.", description: "Create server: hint under the cluster dropdown warning that switching cluster starts a fresh draft and the chosen cluster handles all steps" })}</p>
           {partial && <p role="status" className="text-xs text-warning">{intl.formatMessage({ id: "web.routes.create_server.some_locations_are_unavailable", defaultMessage: "Some clusters are unavailable. Available clusters are shown.", description: "Create server: status note under the cluster dropdown shown when some clusters are unavailable and only the available ones are listed" })}</p>}

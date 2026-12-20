@@ -6,9 +6,9 @@ import {
   Button,
   PopoverContent,
   ListBox,
-  ListBoxItem,
   Switch,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { RetentionFields, buildRetention, validRetention, type RetentionForm } from "@/components/backups/RetentionFields";
 import { ErrorBanner } from "@/components/backups/ErrorBanner";
 import { ManageDestinationsLink } from "@/components/backups/ManageDestinationsLink";
@@ -132,9 +132,9 @@ export function BackupsSection({ draft, onChange, review }: SectionProps & {revi
                   }}
                 >
                   {destinations.map((d) => (
-                    <ListBoxItem key={d.name} id={d.name}>
+                    <TextOption key={d.name} id={d.name}>
                       {d.name}
-                    </ListBoxItem>
+                    </TextOption>
                   ))}
                 </ListBox>
               </PopoverContent>

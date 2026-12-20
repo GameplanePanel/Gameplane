@@ -7,7 +7,6 @@ import {
   Label,
   Select,
   ListBox,
-  ListBoxItem,
   Modal,
   ModalBackdrop,
   ModalContainer,
@@ -18,6 +17,7 @@ import {
   ModalFooter,
   Description,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import type { CaptureCapabilities } from "@/lib/useServerCapabilities";
 import { APIError, type CaptureStartBody } from "@/lib/api";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -149,18 +149,19 @@ export function StartCaptureModal({
                       required
                     />
                     <Select
+                      aria-label={intl.formatMessage({ id: "web.components.capture_widget.max_duration_unit", defaultMessage: "Max duration unit", description: "Capture widget: screen-reader label for the unit dropdown (seconds or minutes) next to the run-time number; not visible on screen" })}
                       value={durationUnit}
                       onChange={(v) => setDurationUnit(String(v) as "seconds" | "minutes")}
                       className="w-[140px]"
                     >
-                      <Select.Trigger className="rounded border border-default-200 bg-default-50 px-3 py-2 text-sm" aria-label={intl.formatMessage({ id: "web.components.capture_widget.max_duration_unit", defaultMessage: "Max duration unit", description: "Capture widget: screen-reader label for the unit dropdown (seconds or minutes) next to the run-time number; not visible on screen" })}>
+                      <Select.Trigger className="rounded border border-default-200 bg-default-50 px-3 py-2 text-sm">
                         <Select.Value />
                         <Select.Indicator className="ml-auto h-4 w-4" />
                       </Select.Trigger>
                       <Select.Popover className="rounded border border-default-200">
                         <ListBox>
-                          <ListBoxItem key="seconds" id="seconds">{intl.formatMessage({ id: "web.components.capture_widget.seconds", defaultMessage: "seconds", description: "Capture widget: option in the run-time unit dropdown meaning seconds; keep it short" })}</ListBoxItem>
-                          <ListBoxItem key="minutes" id="minutes">{intl.formatMessage({ id: "web.components.capture_widget.minutes", defaultMessage: "minutes", description: "Capture widget: option in the run-time unit dropdown meaning minutes; keep it short" })}</ListBoxItem>
+                          <TextOption key="seconds" id="seconds">{intl.formatMessage({ id: "web.components.capture_widget.seconds", defaultMessage: "seconds", description: "Capture widget: option in the run-time unit dropdown meaning seconds; keep it short" })}</TextOption>
+                          <TextOption key="minutes" id="minutes">{intl.formatMessage({ id: "web.components.capture_widget.minutes", defaultMessage: "minutes", description: "Capture widget: option in the run-time unit dropdown meaning minutes; keep it short" })}</TextOption>
                         </ListBox>
                       </Select.Popover>
                     </Select>
@@ -183,18 +184,19 @@ export function StartCaptureModal({
                       required
                     />
                     <Select
+                      aria-label={intl.formatMessage({ id: "web.components.capture_widget.max_size_unit", defaultMessage: "Max size unit", description: "Capture widget: screen-reader label for the size unit dropdown (MB or GB) next to the maximum size number; not visible on screen" })}
                       value={sizeUnit}
                       onChange={(v) => setSizeUnit(String(v) as "MB" | "GB")}
                       className="w-[140px]"
                     >
-                      <Select.Trigger className="rounded border border-default-200 bg-default-50 px-3 py-2 text-sm" aria-label={intl.formatMessage({ id: "web.components.capture_widget.max_size_unit", defaultMessage: "Max size unit", description: "Capture widget: screen-reader label for the size unit dropdown (MB or GB) next to the maximum size number; not visible on screen" })}>
+                      <Select.Trigger className="rounded border border-default-200 bg-default-50 px-3 py-2 text-sm">
                         <Select.Value />
                         <Select.Indicator className="ml-auto h-4 w-4" />
                       </Select.Trigger>
                       <Select.Popover className="rounded border border-default-200">
                         <ListBox>
-                          <ListBoxItem key="MB" id="MB">{intl.formatMessage({ id: "web.components.capture_widget.mb", defaultMessage: "MB", description: "Capture widget: option in the size unit dropdown meaning megabytes; keep it short" })}</ListBoxItem>
-                          <ListBoxItem key="GB" id="GB">{intl.formatMessage({ id: "web.components.capture_widget.gb", defaultMessage: "GB", description: "Capture widget: option in the size unit dropdown meaning gigabytes; keep it short" })}</ListBoxItem>
+                          <TextOption key="MB" id="MB">{intl.formatMessage({ id: "web.components.capture_widget.mb", defaultMessage: "MB", description: "Capture widget: option in the size unit dropdown meaning megabytes; keep it short" })}</TextOption>
+                          <TextOption key="GB" id="GB">{intl.formatMessage({ id: "web.components.capture_widget.gb", defaultMessage: "GB", description: "Capture widget: option in the size unit dropdown meaning gigabytes; keep it short" })}</TextOption>
                         </ListBox>
                       </Select.Popover>
                     </Select>
@@ -216,18 +218,19 @@ export function StartCaptureModal({
                       aria-label={intl.formatMessage({ id: "web.components.capture_widget.retention_value", defaultMessage: "Retention value", description: "Capture widget: screen-reader label for the number box that sets how long the capture is kept; not visible on screen" })}
                     />
                     <Select
+                      aria-label={intl.formatMessage({ id: "web.components.capture_widget.retention_unit", defaultMessage: "Retention unit", description: "Capture widget: screen-reader label for the retention unit dropdown (hours or days) next to the retention number; not visible on screen" })}
                       value={retentionUnit}
                       onChange={(v) => setRetentionUnit(String(v) as "hours" | "days")}
                       className="w-[140px]"
                     >
-                      <Select.Trigger className="rounded border border-default-200 bg-default-50 px-3 py-2 text-sm" aria-label={intl.formatMessage({ id: "web.components.capture_widget.retention_unit", defaultMessage: "Retention unit", description: "Capture widget: screen-reader label for the retention unit dropdown (hours or days) next to the retention number; not visible on screen" })}>
+                      <Select.Trigger className="rounded border border-default-200 bg-default-50 px-3 py-2 text-sm">
                         <Select.Value />
                         <Select.Indicator className="ml-auto h-4 w-4" />
                       </Select.Trigger>
                       <Select.Popover className="rounded border border-default-200">
                         <ListBox>
-                          <ListBoxItem key="hours" id="hours">{intl.formatMessage({ id: "web.components.capture_widget.hours", defaultMessage: "hours", description: "Capture widget: retention unit dropdown option meaning hours; keep it short" })}</ListBoxItem>
-                          <ListBoxItem key="days" id="days">{intl.formatMessage({ id: "web.components.capture_widget.days", defaultMessage: "days", description: "Capture widget: retention unit dropdown option meaning days; keep it short" })}</ListBoxItem>
+                          <TextOption key="hours" id="hours">{intl.formatMessage({ id: "web.components.capture_widget.hours", defaultMessage: "hours", description: "Capture widget: retention unit dropdown option meaning hours; keep it short" })}</TextOption>
+                          <TextOption key="days" id="days">{intl.formatMessage({ id: "web.components.capture_widget.days", defaultMessage: "days", description: "Capture widget: retention unit dropdown option meaning days; keep it short" })}</TextOption>
                         </ListBox>
                       </Select.Popover>
                     </Select>

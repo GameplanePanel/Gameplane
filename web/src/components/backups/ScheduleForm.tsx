@@ -11,8 +11,8 @@ import {
   Description,
   Select,
   ListBox,
-  ListBoxItem,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 
 import { APIError } from "@/lib/api";
 import type { BackupSchedule } from "@/types";
@@ -92,8 +92,8 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
               </Select.Trigger>
               <Select.Popover className="rounded border border-border">
                 <ListBox aria-label={intl.formatMessage({ id: "web.components.backups.schedule_form.backup_type", defaultMessage: "Backup type", description: "Schedule form: label above the backup type dropdown that chooses between a repository snapshot and a volume snapshot; also the screen-reader name of its option list" })}>
-                  <ListBoxItem id="restic-snapshot">{intl.formatMessage({ id: "web.components.backups.schedule_form.restic_snapshot_to_a_repository", defaultMessage: "Restic snapshot (to a repository)", description: "Schedule form: option in the backup type dropdown for backups stored in a configured restic repository; restic is a technical term, usually left untranslated; keep it short" })}</ListBoxItem>
-                  <ListBoxItem id="volume-snapshot">{intl.formatMessage({ id: "web.components.backups.schedule_form.volume_snapshot_csi", defaultMessage: "Volume snapshot (CSI)", description: "Schedule form: option in the backup type dropdown for a cluster volume snapshot that needs no repository; CSI is a technical term, usually left untranslated; keep it short" })}</ListBoxItem>
+                  <TextOption id="restic-snapshot">{intl.formatMessage({ id: "web.components.backups.schedule_form.restic_snapshot_to_a_repository", defaultMessage: "Restic snapshot (to a repository)", description: "Schedule form: option in the backup type dropdown for backups stored in a configured restic repository; restic is a technical term, usually left untranslated; keep it short" })}</TextOption>
+                  <TextOption id="volume-snapshot">{intl.formatMessage({ id: "web.components.backups.schedule_form.volume_snapshot_csi", defaultMessage: "Volume snapshot (CSI)", description: "Schedule form: option in the backup type dropdown for a cluster volume snapshot that needs no repository; CSI is a technical term, usually left untranslated; keep it short" })}</TextOption>
                 </ListBox>
               </Select.Popover>
               {requiresRestic(existing?.spec) && (
@@ -134,13 +134,13 @@ export function ScheduleForm({ existing, serverName, ns, onClose, target: explic
                     <Select.Popover className="rounded border border-border">
                       <ListBox aria-label={intl.formatMessage({ id: "web.components.backups.schedule_form.destination", defaultMessage: "Destination", description: "Schedule form: label above the dropdown that picks the backup destination" })}>
                         {existing?.spec.repoRef?.name && !destinations.some(d => d.name === existing.spec.repoRef?.name) && (
-                          <ListBoxItem isDisabled id={existing.spec.repoRef.name}>{existing.spec.repoRef.name}</ListBoxItem>
+                          <TextOption isDisabled id={existing.spec.repoRef.name}>{existing.spec.repoRef.name}</TextOption>
                         )}
                         {review.destinationsLoaded && destinations.length === 0 ? (
-                          <ListBoxItem id="" isDisabled>{intl.formatMessage({ id: "web.components.backups.schedule_form.no_destinations_configured", defaultMessage: "No destinations configured", description: "Schedule form: disabled option in the destination dropdown shown when no backup destinations have been set up" })}</ListBoxItem>
+                          <TextOption id="" isDisabled>{intl.formatMessage({ id: "web.components.backups.schedule_form.no_destinations_configured", defaultMessage: "No destinations configured", description: "Schedule form: disabled option in the destination dropdown shown when no backup destinations have been set up" })}</TextOption>
                         ) : (
                           destinations.map((d) => (
-                            <ListBoxItem key={d.name} id={d.name}>{d.name}</ListBoxItem>
+                            <TextOption key={d.name} id={d.name}>{d.name}</TextOption>
                           ))
                         )}
                       </ListBox>

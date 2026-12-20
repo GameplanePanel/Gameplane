@@ -105,9 +105,9 @@ export function EnvVarsSection({ draft, onChange, locked, aliases, restricted, c
                         </Chip>
                       </Table.Cell>
                       <Table.Cell>
-                        <TextField isInvalid={nameInvalid || dup || managed || credential} className="space-y-1">
+                        <TextField aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.variable_name", defaultMessage: "Variable name", description: "Env vars: accessible label of the variable name box in a row of the environment variables table; not shown as text" })}
+                          isInvalid={nameInvalid || dup || managed || credential} className="space-y-1">
                           <Input
-                            aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.variable_name", defaultMessage: "Variable name", description: "Env vars: accessible label of the variable name box in a row of the environment variables table; not shown as text" })}
                             value={v.name}
                             disabled={retained}
                             onChange={(e) => update(idx, { ...v, name: e.target.value })}

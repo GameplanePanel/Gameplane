@@ -16,9 +16,9 @@ import {
   Description,
   Select,
   ListBox,
-  ListBoxItem,
   Checkbox,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { ModuleSourceCredential, sourceTransport } from "./ModuleSourceCredential";
 import { validModuleName } from "@/lib/modulePermissions";
 import { APIError } from "@/lib/api";
@@ -290,9 +290,9 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy, disa
                 <Select.Popover className="rounded border border-border">
                   <ListBox aria-label={intl.formatMessage({ id: "web.components.modules.source_dialog.type_options", defaultMessage: "Type options", description: "Source dialog: screen-reader name of the list of source type choices; not visible on screen" })}>
                     {TYPE_OPTIONS.map((opt) => (
-                      <ListBoxItem key={opt.value} id={opt.value}>
+                      <TextOption key={opt.value} id={opt.value}>
                         {intl.formatMessage(opt.label)}
-                      </ListBoxItem>
+                      </TextOption>
                     ))}
                   </ListBox>
                 </Select.Popover>
@@ -355,9 +355,9 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy, disa
                     <Select.Popover className="rounded border border-border">
                       <ListBox aria-label={intl.formatMessage({ id: "web.components.modules.source_dialog.signature_verification_options", defaultMessage: "Signature verification options", description: "Source dialog: screen-reader name of the list of signature verification choices; not visible on screen" })}>
                         {VERIFY_OPTIONS.map((opt) => (
-                          <ListBoxItem key={opt.value} id={opt.value}>
+                          <TextOption key={opt.value} id={opt.value}>
                             {intl.formatMessage(opt.label)}
-                          </ListBoxItem>
+                          </TextOption>
                         ))}
                       </ListBox>
                     </Select.Popover>

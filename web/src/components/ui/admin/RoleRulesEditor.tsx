@@ -9,7 +9,8 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { Button, Input as HeroInput, ListBox, ListBoxItem, Select } from "@heroui/react";
+import { Button, Input as HeroInput, ListBox, Select } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { defineMessages, type IntlShape } from "react-intl";
 import { Roles } from "@/lib/endpoints";
 import type {
@@ -403,7 +404,7 @@ export function RoleRulesEditor({
                     <Select.Popover className="rounded border border-border">
                       <ListBox aria-label={intl.formatMessage({ id: "web.components.ui.admin.role_rules_editor.rule_role", defaultMessage: "Rule {index} role", description: "Role rules editor: accessible name of the role dropdown of one rule; {index} is the rule's position, starting at 1" }, { index: n })}>
                         {options.map((name) => (
-                          <ListBoxItem key={name} id={name}>{panelRoleLabel(intl, name)}</ListBoxItem>
+                          <TextOption key={name} id={name}>{panelRoleLabel(intl, name)}</TextOption>
                         ))}
                       </ListBox>
                     </Select.Popover>
@@ -457,9 +458,9 @@ export function RoleRulesEditor({
             <ListBox aria-label={intl.formatMessage(messages.fallback)}>
               {[
                 ...fallbackOptions.map((name) => (
-                  <ListBoxItem key={name} id={name}>{panelRoleLabel(intl, name)}</ListBoxItem>
+                  <TextOption key={name} id={name}>{panelRoleLabel(intl, name)}</TextOption>
                 )),
-                <ListBoxItem key={DENY_FALLBACK} id={DENY_FALLBACK}>{intl.formatMessage(messages.refuse)}</ListBoxItem>,
+                <TextOption key={DENY_FALLBACK} id={DENY_FALLBACK}>{intl.formatMessage(messages.refuse)}</TextOption>,
               ]}
             </ListBox>
           </Select.Popover>

@@ -13,8 +13,8 @@ import {
   Label,
   Description,
   ListBox,
-  ListBoxItem,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { Upload, Loader2 } from "lucide-react";
 import { APIError } from "@/lib/api";
 import { ModuleSources, type UploadedModule } from "@/lib/endpoints";
@@ -125,9 +125,9 @@ function BundleForm({ open, onOpenChange, sources, onUploaded, disabled, cluster
                   <Select.Popover className="rounded border border-border">
                     <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.components.modules.upload_module_dialog.upload_to", defaultMessage: "Upload to", description: "Upload module dialog: label above the dropdown that picks the cluster source the module is uploaded to" })} items={sources.map(src => ({ id: src, name: src }))}>
                       {sources.map((src) => (
-                        <ListBoxItem key={src} id={src}>
+                        <TextOption key={src} id={src}>
                           {src}
-                        </ListBoxItem>
+                        </TextOption>
                       ))}
                     </ListBox>
                   </Select.Popover>

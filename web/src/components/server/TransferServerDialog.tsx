@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Modal, ModalBackdrop, ModalContainer, ModalDialog, ModalHeader, ModalHeading, ModalBody,
-  ModalFooter, Button, ListBox, ListBoxItem, Popover, PopoverTrigger, PopoverContent,
+  ModalFooter, Button, ListBox, Popover, PopoverTrigger, PopoverContent,
   TextField, Label, Input, Description,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { ChevronDown } from "lucide-react";
 import { isValidAccount } from "@/components/access/AccessAccountField";
 import { useResourceAccess, useResourceClient, useResourceTarget, resourceKey, type ResourceTarget, type ServerAccess } from "@/lib/resourceTarget";
@@ -195,7 +196,7 @@ function TransferForm({
                           transfer.reset();
                           setPopover(false);
                         }}>
-                          {available.map(u=><ListBoxItem key={u.id} id={u.id}>{recipientLabel(u)}</ListBoxItem>)}
+                          {available.map(u=><TextOption key={u.id} id={u.id}>{recipientLabel(u)}</TextOption>)}
                         </ListBox>
                       </PopoverContent>
                     </Popover>

@@ -14,8 +14,8 @@ import {
   Description,
   Select,
   ListBox,
-  ListBoxItem,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { packageVersions, validModuleName } from "@/lib/modulePermissions";
 import { APIError } from "@/lib/api";
 import type { CatalogEntry } from "@/types";
@@ -114,9 +114,9 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy, disa
                     <Select.Popover className="rounded border border-border">
                       <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.components.modules.install_dialog.source", defaultMessage: "Source", description: "Install dialog: label above the source field, which is a dropdown or a fixed read-only box depending on the available sources" })}>
                         {entry.sources.map((s) => (
-                          <ListBoxItem key={s.name} id={s.name}>
+                          <TextOption key={s.name} id={s.name}>
                             {intl.formatMessage({ id: "web.components.modules.install_dialog.source_label", defaultMessage: "{name} ({type})", description: "Install dialog: module source name and type; {name} is the source name, {type} is the source type" }, { name: s.name, type: s.type })}
-                          </ListBoxItem>
+                          </TextOption>
                         ))}
                       </ListBox>
                     </Select.Popover>
@@ -149,9 +149,9 @@ export function InstallDialog({ open, onOpenChange, entry, onConfirm, busy, disa
                     <Select.Popover className="rounded border border-border">
                       <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.components.modules.install_dialog.version", defaultMessage: "Version", description: "Install dialog: label above the version field, a dropdown of module versions or a fixed read-only box depending on what is available" })}>
                         {versions.map((v) => (
-                          <ListBoxItem key={v} id={v}>
+                          <TextOption key={v} id={v}>
                             {v}
-                          </ListBoxItem>
+                          </TextOption>
                         ))}
                       </ListBox>
                     </Select.Popover>

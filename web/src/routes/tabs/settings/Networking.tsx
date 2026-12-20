@@ -3,9 +3,9 @@ import {
   Input,
   Select,
   ListBox,
-  ListBoxItem,
   Switch,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { AlertCircle, Megaphone } from "lucide-react";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
@@ -95,13 +95,13 @@ export function NetworkingSection({ draft, onChange, onValidityChange, tunnelCon
       },
     });
   };
-
+  const exposeLabel = intl.formatMessage({ id: "web.routes.tabs.settings.networking.expose", defaultMessage: "Expose", description: "Networking: field label for the service type that exposes the game pod; keeps applying when a tunnel is enabled" });
   return (
     <div className="space-y-6">
       <Field
-        label={intl.formatMessage({ id: "web.routes.tabs.settings.networking.expose", defaultMessage: "Expose", description: "Networking: field label for the service type that exposes the game pod; keeps applying when a tunnel is enabled" })}
+        label={exposeLabel}
         hint={intl.formatMessage({ id: "web.routes.tabs.settings.networking.service_type_fronting_the_game_pod", defaultMessage: "Service type fronting the game pod. Still applies when a tunnel is enabled.", description: "Networking: hint under the Expose field saying the service type fronts the game pod and still applies when a tunnel is enabled" })}>
-        <Select
+        <Select aria-label={exposeLabel}
           selectedKey={net.expose ?? "ClusterIP"}
           onSelectionChange={(v) => setNet({ ...net, expose: v as Expose })}
         >
@@ -112,9 +112,9 @@ export function NetworkingSection({ draft, onChange, onValidityChange, tunnelCon
           <Select.Popover>
             <ListBox className="p-0">
               {EXPOSE_OPTIONS.map((opt) => (
-                <ListBoxItem key={opt.value} id={opt.value}>
+                <TextOption key={opt.value} id={opt.value}>
                   {intl.formatMessage(opt.label)}
-                </ListBoxItem>
+                </TextOption>
               ))}
             </ListBox>
           </Select.Popover>

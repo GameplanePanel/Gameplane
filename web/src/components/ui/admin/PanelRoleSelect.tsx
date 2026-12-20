@@ -1,4 +1,5 @@
-import { Description, Label, ListBox, ListBoxItem, Select } from "@heroui/react";
+import { Description, Label, ListBox, Select } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { ASSIGNED_SERVERS_ONLY, assignedServersOnlyHint, panelRoleLabel } from "@/lib/panelRole";
 
@@ -34,7 +35,7 @@ export function PanelRoleSelect({
       <Select.Popover className="rounded border border-border">
         <ListBox className="p-0" aria-label={label}>
           {roles.map(role => (
-            <ListBoxItem key={role} id={role}>{panelRoleLabel(intl, role)}</ListBoxItem>
+            <TextOption key={role} id={role}>{panelRoleLabel(intl, role)}</TextOption>
           ))}
         </ListBox>
       </Select.Popover>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
-import { Select, Switch, ListBox, ListBoxItem, Tabs, Tab as TabComponent, Button, Card, CardContent } from "@heroui/react";
+import { Select, Switch, ListBox, Tabs, Tab as TabComponent, Button, Card, CardContent } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { APIError } from "@/lib/api";
 import { sessionChanged, sessionFetch } from "@/lib/browserSession";
 import { errorTextWithStatus } from "@/lib/errors";
@@ -246,7 +247,7 @@ function ClusterSystemLogs() {
             <Select.Popover>
               <ListBox aria-label={intl.formatMessage({ id: "web.routes.admin_logs.tail_lines", defaultMessage: "Tail lines", description: "Admin logs: accessible name of the dropdown that sets how many recent lines to load" })}>
                 {TAIL_OPTIONS.map((n) => (
-                  <ListBoxItem key={n} id={String(n)}>{intl.formatMessage({ id: "web.routes.admin_logs.n_lines", defaultMessage: "{n} lines", description: "Admin logs: sentence with n in ListBoxItem" }, { n: n })}</ListBoxItem>
+                  <TextOption key={n} id={String(n)}>{intl.formatMessage({ id: "web.routes.admin_logs.n_lines", defaultMessage: "{n} lines", description: "Admin logs: sentence with n in ListBoxItem" }, { n: n })}</TextOption>
                 ))}
               </ListBox>
             </Select.Popover>

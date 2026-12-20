@@ -244,6 +244,22 @@ describe("EditUserDialog", () => {
     expect(screen.getByRole("button", { name: /Save changes/i })).toBeDisabled();
   });
 
+  it("selects the reserved role by its displayed name using only the keyboard", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn();
+    render(
+      <EditUserDialog open onOpenChange={() => {}} onSave={save} contactFieldsOptional
+        role="operator" roles={["operator", "viewer", "@assigned-servers-only"]} />,
+    );
+    screen.getByRole("button", { name: /operator/ }).focus();
+    await user.keyboard("assign");
+    expect(await screen.findByText("Sign in and use explicitly assigned servers.")).toBeInTheDocument();
+    const accept = screen.getByRole("button", { name: "Save changes" });
+    accept.focus();
+    await user.keyboard("{Enter}");
+    expect(save).toHaveBeenCalledWith("", "", "@assigned-servers-only");
+  });
+
   it("keeps the reserved role distinct from a similarly named custom role", async () => {
     const user = userEvent.setup();
     const save = vi.fn();

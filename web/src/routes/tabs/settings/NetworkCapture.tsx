@@ -6,13 +6,13 @@ import {
   Input,
   Select,
   ListBox,
-  ListBoxItem,
   Label,
   Description,
   FieldError,
   TextField,
   Switch,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import type { CaptureConfiguration } from "@/types";
 import type { SectionProps } from "./types";
 import { useOptionalIntl } from "@/lib/i18n/format";
@@ -158,7 +158,8 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange, contr
           <Description className="text-sm">{intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.captures_are_automatically_deleted", defaultMessage: "Captures are automatically deleted after this window. Leave blank to use the cluster default.", description: "Network capture: description under the Retention Window heading saying captures are deleted after this window, and blank uses the cluster default" })}</Description>
         </div>
 
-        <TextField isInvalid={retentionError !== null} className="space-y-3">
+        <TextField aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.retention_window_value", defaultMessage: "Retention window value", description: "Network capture: accessible label of the box for the retention window amount; not shown as text; its placeholder is the default amount" })}
+          isInvalid={retentionError !== null} className="space-y-3">
           <div className="flex items-center gap-2">
             <Input
               type="text"
@@ -171,7 +172,6 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange, contr
                 setRawValue(e.target.value);
                 applyRetention(e.target.value, unit);
               }}
-              aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.retention_window_value", defaultMessage: "Retention window value", description: "Network capture: accessible label of the box for the retention window amount; not shown as text; its placeholder is the default amount" })}
               className="w-24"
             />
             <Select
@@ -195,9 +195,9 @@ export function NetworkCaptureSection({ draft, onChange, onValidityChange, contr
               <Select.Popover className="rounded border border-default-200">
                 <ListBox aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.network_capture.retention_window_unit", defaultMessage: "Retention window unit", description: "Label and accessible name for the retention window unit picker (seconds, minutes, hours, days)" })}>
                   {UNIT_OPTIONS.map((opt) => (
-                    <ListBoxItem key={opt.value} id={opt.value}>
+                    <TextOption key={opt.value} id={opt.value}>
                       {intl.formatMessage(opt.label)}
-                    </ListBoxItem>
+                    </TextOption>
                   ))}
                 </ListBox>
               </Select.Popover>

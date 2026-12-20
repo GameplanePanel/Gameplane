@@ -14,7 +14,6 @@ import {
   Input,
   Label,
   ListBox,
-  ListBoxItem,
   Modal,
   ModalBackdrop,
   ModalBody,
@@ -26,6 +25,7 @@ import {
   Select,
   Table,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { AlertTriangle, ExternalLink, Plus } from "lucide-react";
 import { defineMessages } from "react-intl";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -359,9 +359,9 @@ function PersonalTokens({me, tokens, loaded, error}: {
                   <Select.Popover className="rounded border border-border">
                     <ListBox className="p-0" aria-label={intl.formatMessage(messages.expiresIn)}>
                       {LIFETIME_OPTIONS.map((o) => (
-                        <ListBoxItem key={o} id={String(o)}>
+                        <TextOption key={o} id={String(o)}>
                           {intl.formatMessage({ id: "web.routes.mcp_tokens.lifetime_days", defaultMessage: "{count} days", description: "MCP tokens: a token lifetime option; {count} is the number of days" }, { count: o })}
-                        </ListBoxItem>
+                        </TextOption>
                       ))}
                     </ListBox>
                   </Select.Popover>

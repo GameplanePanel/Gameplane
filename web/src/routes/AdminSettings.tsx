@@ -33,13 +33,13 @@ import {
   Card,
   Select,
   ListBox,
-  ListBoxItem,
   Switch,
   Label,
   Description,
   TextField,
   Alert,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { ConfirmAdminMappingDialog } from "@/components/ui/ConfirmAdminMappingDialog";
@@ -410,13 +410,13 @@ function LanguageSection({ initial, writable }: { initial?: I18nCfg; writable: b
           <Select.Popover className="rounded border border-border">
             <ListBox aria-label={label}>
               {languages.map((lang) => (
-                <ListBoxItem key={lang.tag} id={lang.tag}>
+                <TextOption key={lang.tag} id={lang.tag}>
                   {lang.nativeName}
-                </ListBoxItem>
+                </TextOption>
               ))}
               {/* A saved tag that is not listed stays visible under its raw tag (display only). */}
               {f.draft.defaultLanguage && !languages.some((lang) => lang.tag === f.draft.defaultLanguage) && (
-                <ListBoxItem id={f.draft.defaultLanguage}>{f.draft.defaultLanguage}</ListBoxItem>
+                <TextOption id={f.draft.defaultLanguage}>{f.draft.defaultLanguage}</TextOption>
               )}
             </ListBox>
           </Select.Popover>
@@ -760,9 +760,9 @@ function AddProviderForm({
             </Select.Trigger>
             <Select.Popover className="rounded border border-border">
               <ListBox aria-label={intl.formatMessage({ id: "web.routes.admin_settings.provider_kind", defaultMessage: "Provider kind", description: "Admin settings: accessible name of the provider kind dropdown; its options are generic OIDC, Google and GitHub" })}>
-                <ListBoxItem id="oidc">{intl.formatMessage({ id: "web.routes.admin_settings.generic_oidc", defaultMessage: "Generic OIDC", description: "Admin settings: option in the provider kind dropdown for a generic OIDC provider; keep it short" })}</ListBoxItem>
-                <ListBoxItem id="google">{intl.formatMessage({ id: "web.routes.admin_settings.google", defaultMessage: "Google", description: "Admin settings: option in the provider kind dropdown for Google sign-in; keep it short" })}</ListBoxItem>
-                <ListBoxItem id="github">{intl.formatMessage({ id: "web.routes.admin_settings.github_via_oidc_bridge", defaultMessage: "GitHub (via OIDC bridge)", description: "Admin settings: option in the provider kind dropdown for GitHub, reached through an OIDC bridge; keep it short" })}</ListBoxItem>
+                <TextOption id="oidc">{intl.formatMessage({ id: "web.routes.admin_settings.generic_oidc", defaultMessage: "Generic OIDC", description: "Admin settings: option in the provider kind dropdown for a generic OIDC provider; keep it short" })}</TextOption>
+                <TextOption id="google">{intl.formatMessage({ id: "web.routes.admin_settings.google", defaultMessage: "Google", description: "Admin settings: option in the provider kind dropdown for Google sign-in; keep it short" })}</TextOption>
+                <TextOption id="github">{intl.formatMessage({ id: "web.routes.admin_settings.github_via_oidc_bridge", defaultMessage: "GitHub (via OIDC bridge)", description: "Admin settings: option in the provider kind dropdown for GitHub, reached through an OIDC bridge; keep it short" })}</TextOption>
               </ListBox>
             </Select.Popover>
           </Select>
@@ -1229,9 +1229,9 @@ function AddSinkForm({
             <Select.Popover className="rounded border border-border">
               <ListBox aria-label={intl.formatMessage({ id: "web.routes.admin_settings.sink_kind", defaultMessage: "Sink kind", description: "Admin settings: accessible name of the dropdown that picks the notification sink type, such as Discord, Slack, ntfy, email or webhook" })}>
                 {(["discord", "slack", "smtp", "webhook", "ntfy"] as const).map((k) => (
-                  <ListBoxItem key={k} id={k}>
+                  <TextOption key={k} id={k}>
                     {sinkKindLabel(intl, k)}
-                  </ListBoxItem>
+                  </TextOption>
                 ))}
               </ListBox>
             </Select.Popover>
@@ -1268,17 +1268,17 @@ function AddSinkForm({
                 defaultMessage: "Sink language",
                 description: "Accessible name of the language select in the Add sink form on the admin Notifications card",
               })}>
-                <ListBoxItem id={instanceDefaultKey}>
+                <TextOption id={instanceDefaultKey}>
                   {intl.formatMessage({
                     id: "web.admin_settings.language.instance_default",
                     defaultMessage: "Instance default",
                     description: "Option that makes a notification sink use the instance default language",
                   })}
-                </ListBoxItem>
+                </TextOption>
                 {languages.map((lang) => (
-                  <ListBoxItem key={lang.tag} id={lang.tag}>
+                  <TextOption key={lang.tag} id={lang.tag}>
                     {lang.nativeName}
-                  </ListBoxItem>
+                  </TextOption>
                 ))}
               </ListBox>
             </Select.Popover>
@@ -1317,9 +1317,9 @@ function AddSinkForm({
                 <Select.Popover className="rounded border border-border">
                   <ListBox aria-label={intl.formatMessage({ id: "web.routes.admin_settings.smtp_tls_mode", defaultMessage: "SMTP TLS mode", description: "Admin settings: accessible name of the SMTP TLS mode dropdown; its options are STARTTLS, implicit TLS and none" })}>
                     {(["starttls", "implicit", "none"] as const).map((m) => (
-                      <ListBoxItem key={m} id={m}>
+                      <TextOption key={m} id={m}>
                         {m}
-                      </ListBoxItem>
+                      </TextOption>
                     ))}
                   </ListBox>
                 </Select.Popover>
@@ -1541,17 +1541,17 @@ function NotificationsSection({ initial }: { initial?: NotificationsCfg }) {
                   </Select.Trigger>
                   <Select.Popover className="rounded border border-border">
                     <ListBox aria-label={sinkLanguageLabel}>
-                      <ListBoxItem id={instanceDefaultKey}>
+                      <TextOption id={instanceDefaultKey}>
                         {instanceDefaultLabel}
-                      </ListBoxItem>
+                      </TextOption>
                       {languages.map((lang) => (
-                        <ListBoxItem key={lang.tag} id={lang.tag}>
+                        <TextOption key={lang.tag} id={lang.tag}>
                           {lang.nativeName}
-                        </ListBoxItem>
+                        </TextOption>
                       ))}
                       {/* A saved tag that is not listed stays visible under its raw tag (display only). */}
                       {s.language && !languages.some((lang) => lang.tag === s.language) && (
-                        <ListBoxItem id={s.language}>{s.language}</ListBoxItem>
+                        <TextOption id={s.language}>{s.language}</TextOption>
                       )}
                     </ListBox>
                   </Select.Popover>

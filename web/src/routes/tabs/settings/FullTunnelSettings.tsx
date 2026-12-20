@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { Button, Input, ListBox, ListBoxItem, Select, Switch } from "@heroui/react";
+import { Button, Input, ListBox, Select, Switch } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { AlertCircle, X } from "lucide-react";
 import type { ResourceTarget } from "@/lib/resourceTarget";
 import type { GameServerNetworking, GameServerTunnel, RemotePortMapping } from "@/types";
@@ -124,9 +125,9 @@ export function FullTunnelSettings({ target, controls, stored, resourceVersion, 
               <Select.Popover>
                 <ListBox className="p-0">
                   {TUNNEL_PROVIDER_OPTIONS.map((opt) => (
-                    <ListBoxItem key={opt.value} id={opt.value}>
+                    <TextOption key={opt.value} id={opt.value}>
                       {opt.label}
-                    </ListBoxItem>
+                    </TextOption>
                   ))}
                 </ListBox>
               </Select.Popover>

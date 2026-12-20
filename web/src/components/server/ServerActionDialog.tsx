@@ -12,10 +12,10 @@ import {
   Label,
   Select,
   ListBox,
-  ListBoxItem,
   Checkbox,
   Description,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import type { ActionParamDecl, ServerActionDecl, StatusReading } from "@/types";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { IntlShape } from "react-intl";
@@ -130,7 +130,7 @@ function ParamField({
             <Select.Popover className="rounded border border-border">
               <ListBox className="p-0" aria-label={label}>
                 {(param.enum ?? []).map((opt) => (
-                  <ListBoxItem key={opt} id={opt}>{opt}</ListBoxItem>
+                  <TextOption key={opt} id={opt}>{opt}</TextOption>
                 ))}
               </ListBox>
             </Select.Popover>
