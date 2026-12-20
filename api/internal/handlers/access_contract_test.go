@@ -143,6 +143,23 @@ func TestServerAccessOpenAPI(t *testing.T) {
 			}
 		}
 	})
+	t.Run("capture selection", func(t *testing.T) {
+		for _, suffix := range []string{":capture", ":capture-file", ":capture-stop"} {
+			path := contractAt(t, paths, "/servers/{name}"+suffix)
+			params := contractParameters(t, doc, path)
+			if pin := params["header X-Gameplane-Capture-UID"]; pin == nil || pin["required"] == true {
+				t.Fatalf("%s must accept an optional capture UID", suffix)
+			}
+		}
+		capture := contractAt(t, doc, "components", "schemas", "NetworkCapture")
+		if !slices.Contains(contractList(t, capture, "required"), any("uid")) {
+			t.Fatal("capture response omitted its UID")
+		}
+		list := contractAt(t, paths, "/servers/{name}:captures", "get", "responses", "200", "content", "application/json", "schema", "properties", "captures", "items")
+		if list["$ref"] != "#/components/schemas/NetworkCapture" {
+			t.Fatal("history rows lack the reviewed identity contract")
+		}
+	})
 	t.Run("registration and policy versions", func(t *testing.T) {
 		for _, route := range []string{"/clusters/{name}", "/clusters/{name}/gateway", "/clusters/{name}/kubeconfig", "/cluster/kubeconfig", "/cluster/nodes:join", "/security-settings"} {
 			path := contractAt(t, paths, route)

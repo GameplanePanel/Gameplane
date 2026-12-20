@@ -30,6 +30,11 @@ components:
       in: header
       description: "The GameServer UID selected in the indicated registration and namespace."
       schema: { type: string, minLength: 1 }
+    CaptureUID:
+      name: X-Gameplane-Capture-UID
+      in: header
+      description: "Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation."
+      schema: { type: string, minLength: 1 }
     RegistrationUID:
       name: X-Gameplane-Registration-UID
       in: header
@@ -100,6 +105,32 @@ components:
       schema: { type: string }
       description: "Optional HTTP byte range for an authorized regular file."
   schemas:
+    NetworkCapture:
+      type: object
+      required: [captureId, uid, phase, serverName, createdAt]
+      properties:
+        captureId: { type: string }
+        uid: { type: string, minLength: 1, description: "Immutable NetworkCapture UID. Send this as X-Gameplane-Capture-UID for a reviewed selection." }
+        phase: { type: string, description: "An unreconciled capture is Pending." }
+        serverName: { type: string }
+        filter: { type: string, description: "Can be redacted." }
+        createdAt: { type: string }
+        startedAt: { type: string }
+        completedAt: { type: string }
+        expiresAt: { type: string }
+        stoppingReason: { type: string }
+        maxDurationSeconds: { type: integer }
+        maxSizeBytes: { type: integer, format: int64 }
+        ttlSecondsAfterFinished: { type: integer, format: int64 }
+        bytesWritten: { type: integer, format: int64 }
+        packetsWritten: { type: integer, format: int64 }
+        controls:
+          type: object
+          required: [stop, download, delete]
+          properties:
+            stop: { type: boolean }
+            download: { type: boolean }
+            delete: { type: boolean }
     RootPolicy:
       type: object
       required: [cluster, allowRootOverrides, present, canEnable, canDisable]
@@ -5261,6 +5292,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
       - { "$ref": "#/components/parameters/Namespace" }
       - { "$ref": "#/components/parameters/ServerUID" }
+      - { "$ref": "#/components/parameters/CaptureUID" }
       - { name: id, in: query, required: true, schema: { type: string }, description: "Capture ID on this server." }
     delete:
       responses:
@@ -5277,12 +5309,16 @@ paths:
                   captureId: { type: string }
                   deleted: { type: boolean }
                   fileCleanupUnconfirmed: { type: boolean }
+        '404': { description: "Hidden or replaced capture" }
         '409': { description: Capture still running }
         '503': { description: Remote file cleanup unavailable. Capture retained for retry. }
     get:
       responses:
         '200':
           description: "Selected capture in an authorized backend. The filter can be redacted."
+          content:
+            application/json:
+              schema: { "$ref": "#/components/schemas/NetworkCapture" }
         '404': { description: "Hidden, expired or replaced capture" }
   '/servers/{name}:capture-disable':
     parameters:
@@ -5339,6 +5375,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
       - { "$ref": "#/components/parameters/Namespace" }
       - { "$ref": "#/components/parameters/ServerUID" }
+      - { "$ref": "#/components/parameters/CaptureUID" }
     get:
       summary: Download a completed capture from a verified backend
       description: "File operations require a UID-aware sidecar. Local reads and deletions never fall back to an unqualified filename."
@@ -5379,7 +5416,11 @@ paths:
                   oneOf: [{ const: 0 }, { minimum: 60 }]
                   description: "Zero or omission selects the server or site retention."
       responses:
-        '202': { description: Capture accepted }
+        '202':
+          description: Capture accepted
+          content:
+            application/json:
+              schema: { "$ref": "#/components/schemas/NetworkCapture" }
         '400': { description: Invalid request or capture is disabled }
         '403': { description: Missing authority on the current backend }
         '409': { description: Capture already in progress }
@@ -5391,6 +5432,7 @@ paths:
       - { "$ref": "#/components/parameters/Cluster" }
       - { "$ref": "#/components/parameters/Namespace" }
       - { "$ref": "#/components/parameters/ServerUID" }
+      - { "$ref": "#/components/parameters/CaptureUID" }
     post:
       summary: Request a stop for a pending or running capture
       requestBody:
@@ -5404,7 +5446,11 @@ paths:
               properties:
                 captureId: { type: string, minLength: 1 }
       responses:
-        '200': { description: Stop requested }
+        '200':
+          description: Stop requested
+          content:
+            application/json:
+              schema: { "$ref": "#/components/schemas/NetworkCapture" }
         '400': { description: Invalid request }
         '404': { description: Capture is unavailable or hidden }
         '409': { description: Capture is no longer running }
@@ -5421,6 +5467,18 @@ paths:
           description: >-
             Each row can include stop, download and delete controls for the current account.
             The server rechecks the backend and capture identity on use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [captures, total, limit, offset]
+                properties:
+                  captures:
+                    type: array
+                    items: { "$ref": "#/components/schemas/NetworkCapture" }
+                  total: { type: integer }
+                  limit: { type: integer }
+                  offset: { type: integer }
         '404': { description: Target is unavailable or hidden }
   '/servers/{name}/access/clone':
     parameters:

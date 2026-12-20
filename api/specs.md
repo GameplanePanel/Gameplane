@@ -316,7 +316,15 @@ headers. Use the dedicated enable, disable and audited node actions to change
 capture state. Server Settings accepts retention edits only with the live
 workload capture-management permission and server write access.
 
-- **POST `/servers/{name}:capture-start`** — Create a NetworkCapture CR and transition to Pending; request body: `{filter?: string, maxDurationSeconds: int, maxSizeBytes: int64, ttlSecondsAfterFinished?: int64}`; response: `{captureId, phase, serverName, filter, maxDurationSeconds, maxSizeBytes, ttlSecondsAfterFinished, createdAt, startedAt?, completedAt?, bytesWritten, packetsWritten}` (HTTP 202 Accepted)
+Start, stop, list and detail responses include the immutable NetworkCapture
+`uid` alongside `captureId`. The API reports an empty operator phase as
+`Pending`. To act on a reviewed row, send its UID in `X-Gameplane-Capture-UID`
+on detail, download, stop and delete requests. This header is optional for
+existing clients. A stale, blank or repeated value returns 404 before the
+API sends a stop, serves a file or attempts cleanup. The server selection
+remains independent in `X-Gameplane-Server-UID`.
+
+- **POST `/servers/{name}:capture-start`** — Create a NetworkCapture CR and transition to Pending; request body: `{filter?: string, maxDurationSeconds: int, maxSizeBytes: int64, ttlSecondsAfterFinished?: int64}`; response: `{captureId, uid, phase, serverName, filter, maxDurationSeconds, maxSizeBytes, ttlSecondsAfterFinished, createdAt, startedAt?, completedAt?, bytesWritten, packetsWritten}` (HTTP 202 Accepted)
   - The selected Kubernetes identity needs `create` on `networkcaptures` and `update` on `networkcaptures/status` for the initial Pending phase. A status-write denial can follow a successful CR create; callers must inspect existing captures instead of blindly repeating start.
   - Verifies server exists and `spec.capture.enabled = true`; returns 400 if capture not enabled on server
   - Validates pcap-filter expression before CRD creation (FR-003; character whitelist + length check, no full BPF compile); returns 400 on invalid filter (e.g., control chars, >1024 chars)
@@ -326,7 +334,7 @@ workload capture-management permission and server write access.
   - Creates NetworkCapture CR with ownerReference to GameServer (cascade delete on server deletion)
   - Audit: `WriteSync()` before response body is sent (FR-006); reason field records "server_not_found", "capture_not_enabled", "invalid_filter", "invalid_duration", "invalid_size", "capture_in_progress", "ttl_exceeded", "create_failed", or "" on success
 
-- **POST `/servers/{name}:capture-stop`** — Request that a Pending/Running NetworkCapture be stopped; request body: `{captureId: string}`; response: `{captureId, phase, serverName, filter, createdAt, startedAt?, completedAt?, stoppingReason, bytesWritten, packetsWritten}` (HTTP 200 OK)
+- **POST `/servers/{name}:capture-stop`** — Request that a Pending/Running NetworkCapture be stopped; request body: `{captureId: string}`; response: `{captureId, uid, phase, serverName, filter, createdAt, startedAt?, completedAt?, stoppingReason, bytesWritten, packetsWritten}` (HTTP 200 OK)
   - Returns 400 if `captureId` is missing or empty in request body
   - Returns 404 if capture not found or doesn't belong to this server
   - Returns 409 if capture is not in Pending or Running phase (already Completed/Failed/Expired)

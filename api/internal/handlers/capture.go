@@ -107,8 +107,19 @@ type captureStartReq struct {
 	TTLSecondsAfterFinish int64  `json:"ttlSecondsAfterFinished,omitempty"`
 }
 
+// Until the operator first writes status, a packet capture
+// may already be starting. Keep the dashboard's actions consistent with
+// the stop, delete and concurrent-start checks.
+func captureWirePhase(phase kube.CapturePhase) string {
+	if phase == "" {
+		return string(kube.CapturePhasePending)
+	}
+	return string(phase)
+}
+
 type captureStartResp struct {
 	CaptureID             string `json:"captureId"`
+	UID                   string `json:"uid"`
 	Phase                 string `json:"phase"`
 	ServerName            string `json:"serverName"`
 	Filter                string `json:"filter"`
@@ -308,7 +319,8 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 
 	resp := captureStartResp{
 		CaptureID:             created.Name,
-		Phase:                 string(created.Status.Phase),
+		UID:                   string(created.UID),
+		Phase:                 captureWirePhase(created.Status.Phase),
 		ServerName:            name,
 		Filter:                body.Filter,
 		MaxDurationSeconds:    body.MaxDurationSeconds,
@@ -569,6 +581,7 @@ type captureStopReq struct {
 
 type captureStopResp struct {
 	CaptureID      string `json:"captureId"`
+	UID            string `json:"uid"`
 	Phase          string `json:"phase"`
 	ServerName     string `json:"serverName"`
 	Filter         string `json:"filter"`
@@ -612,7 +625,7 @@ func (h *captureHandler) captureStop(w http.ResponseWriter, req *http.Request) {
 	}
 	target := fmt.Sprintf("%s:%s", name, body.CaptureID)
 
-	nc, err := h.resolveCapture(req.Context(), k, ns, name, body.CaptureID)
+	nc, err := h.resolveCapture(req, k, ns, name, body.CaptureID)
 	if err != nil {
 		if errors.Is(err, errCaptureNotFound) {
 			if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, target, "not_found", http.StatusNotFound) {
@@ -656,7 +669,8 @@ func (h *captureHandler) captureStop(w http.ResponseWriter, req *http.Request) {
 
 	resp := captureStopResp{
 		CaptureID:      stopped.Name,
-		Phase:          string(stopped.Status.Phase),
+		UID:            string(stopped.UID),
+		Phase:          captureWirePhase(stopped.Status.Phase),
 		ServerName:     name,
 		Filter:         captureFilterView(req.Context(), stopped),
 		CreatedAt:      formatTime(stopped.CreationTimestamp.Time),
@@ -685,6 +699,7 @@ type captureListResp struct {
 type captureItem struct {
 	Controls       *captureItemControls `json:"controls,omitempty"`
 	CaptureID      string               `json:"captureId"`
+	UID            string               `json:"uid"`
 	Phase          string               `json:"phase"`
 	ServerName     string               `json:"serverName"`
 	Filter         string               `json:"filter"`
@@ -764,7 +779,8 @@ func (h *captureHandler) captureList(w http.ResponseWriter, req *http.Request) {
 		items = append(items, captureItem{
 			Controls:       captureRowControls(req.Context(), &c),
 			CaptureID:      c.Name,
-			Phase:          string(c.Status.Phase),
+			UID:            string(c.UID),
+			Phase:          captureWirePhase(c.Status.Phase),
 			ServerName:     name,
 			Filter:         captureFilterView(req.Context(), &c),
 			CreatedAt:      formatTime(c.CreationTimestamp.Time),
@@ -787,6 +803,7 @@ func (h *captureHandler) captureList(w http.ResponseWriter, req *http.Request) {
 
 type captureGetResp struct {
 	CaptureID          string `json:"captureId"`
+	UID                string `json:"uid"`
 	Phase              string `json:"phase"`
 	ServerName         string `json:"serverName"`
 	Filter             string `json:"filter"`
@@ -835,7 +852,7 @@ func (h *captureHandler) captureGet(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	nc, err := h.resolveCapture(req.Context(), k, ns, name, captureID)
+	nc, err := h.resolveCapture(req, k, ns, name, captureID)
 	if err != nil {
 		if errors.Is(err, errCaptureNotFound) {
 			httperr.WriteCode(w, req, http.StatusNotFound, fmt.Errorf("capture '%s' not found or has expired", captureID))
@@ -860,7 +877,8 @@ func (h *captureHandler) captureGet(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(captureGetResp{
 		CaptureID:          nc.Name,
-		Phase:              string(nc.Status.Phase),
+		UID:                string(nc.UID),
+		Phase:              captureWirePhase(nc.Status.Phase),
 		ServerName:         name,
 		Filter:             captureFilterView(req.Context(), nc),
 		MaxDurationSeconds: maxDurationSecondsOf(nc.Spec.MaxDuration),
@@ -922,7 +940,7 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	nc, err := h.resolveCapture(req.Context(), k, ns, name, captureID)
+	nc, err := h.resolveCapture(req, k, ns, name, captureID)
 	if err != nil {
 		if errors.Is(err, errCaptureNotFound) {
 			if !h.auditWriteOrFail(w, req, http.MethodDelete, auditPath, target, "not_found", http.StatusNotFound) {
@@ -1066,7 +1084,7 @@ func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
-	nc, err := h.resolveCapture(req.Context(), k, ns, name, captureID)
+	nc, err := h.resolveCapture(req, k, ns, name, captureID)
 	if err != nil {
 		if errors.Is(err, errCaptureNotFound) {
 			if !h.auditWriteOrFail(w, req, http.MethodGet, auditPath, target, "not_found", http.StatusNotFound) {
@@ -1380,16 +1398,17 @@ func (h *captureHandler) hasActiveCapture(ctx context.Context, k *kube.Client, g
 	return false, nil
 }
 
-// resolveCapture fetches a NetworkCapture by ID and verifies it belongs to
-// the named server, returning errCaptureNotFound (wrapped, via errors.Is)
-// for either "no such capture" or "belongs to a different server" — the
-// contract requires both to 404 identically.
-func (h *captureHandler) resolveCapture(ctx context.Context, k *kube.Client, ns, name, captureID string) (*kube.NetworkCapture, error) {
+// A reviewed UID is an additional precondition. Stale, empty or duplicate
+// selections use the same response as a hidden capture, before any worker
+// is contacted or stop request is made.
+func (h *captureHandler) resolveCapture(req *http.Request, k *kube.Client, ns, name, captureID string) (*kube.NetworkCapture, error) {
+	ctx := req.Context()
 	nc, err := k.GetNetworkCapture(ctx, ns, captureID)
 	if err != nil {
 		return nil, err
 	}
-	if nc == nil || nc.Name != captureID || nc.Namespace != ns || nc.Spec.ServerRef.Name != name || !permittedCapture(ctx, nc) {
+	if nc == nil || nc.Name != captureID || nc.Namespace != ns || nc.Spec.ServerRef.Name != name ||
+		!permittedCapture(ctx, nc) || !recoveryIdentityMatches(req, "X-Gameplane-Capture-UID", string(nc.UID)) {
 		return nil, errCaptureNotFound
 	}
 	return nc, nil

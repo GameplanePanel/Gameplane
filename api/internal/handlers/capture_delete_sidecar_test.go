@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -30,6 +31,95 @@ func localCaptureObjects(t *testing.T, server, capture string) (*unstructured.Un
 	nc.SetResourceVersion("22")
 	nc.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(srv, srv.GroupVersionKind())})
 	return srv, nc
+}
+
+func TestCaptureSelectionKeepsReviewedUID(t *testing.T) {
+	const base = "/servers/mc"
+	for _, tc := range []struct {
+		method, path string
+	}{
+		{http.MethodGet, ":capture?id=cap-one"},
+		{http.MethodGet, ":capture-file?id=cap-one"},
+		{http.MethodDelete, ":capture?id=cap-one"},
+		{http.MethodPost, ":capture-stop"},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			srv, nc := localCaptureObjects(t, "mc", "cap-one")
+			var body any
+			phase := "Completed"
+			if tc.method == http.MethodPost {
+				delete(nc.Object, "status") // created, first reconciliation still pending
+				phase = "Pending"
+				body = map[string]string{"captureId": nc.GetName()}
+			}
+			k := fakeCaptureClient(srv, nc)
+			h := &captureHandler{reg: clusterTestRegistry(k), cfg: captureTestCfg, auditor: newCaptureAuditor(t)}
+			calls := 0
+			h.tlsClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.URL.Path != "/v1/targets/server-uid/captures/cap-one/uids/capture-uid/file" {
+					t.Fatalf("unsafe worker target: %s", req.URL.Path)
+				}
+				resp := captureFileResponse("packet-data")
+				if req.Method == http.MethodDelete {
+					resp.StatusCode = http.StatusNoContent
+				}
+				return resp, nil
+			})}
+			r := captureTestRouter(t, h.reg, h.auditor)
+			r.Get("/servers/{name}:captures", h.captureList)
+			r.Get("/servers/{name}:capture", h.captureGet)
+			r.Get("/servers/{name}:capture-file", h.captureDownload)
+			r.Delete("/servers/{name}:capture", h.captureDelete)
+			r.Post("/servers/{name}:capture-stop", h.captureStop)
+			list := do(t, r, http.MethodGet, base+":captures", nil)
+			var rows captureListResp
+			if list.Code != 200 || json.Unmarshal(list.Body.Bytes(), &rows) != nil || len(rows.Captures) != 1 ||
+				rows.Captures[0].UID != string(nc.GetUID()) || rows.Captures[0].Phase != phase {
+				t.Fatalf("list = %d %s", list.Code, list.Body)
+			}
+			request := func(uids ...string) (int, string) {
+				pinned := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					for _, uid := range uids {
+						req.Header.Add("X-Gameplane-Capture-UID", uid)
+					}
+					r.ServeHTTP(w, req)
+				})
+				rr := do(t, pinned, tc.method, base+tc.path, body)
+				return rr.Code, rr.Body.String()
+			}
+			uid := rows.Captures[0].UID
+			for _, selection := range [][]string{{"replaced"}, {""}, {uid, uid}, {uid + ",replaced"}} {
+				code, data := request(selection...)
+				if code != http.StatusNotFound || calls != 0 || strings.Contains(data, uid) {
+					t.Fatalf("stale selection %q = %d %s, worker calls=%d", selection, code, data, calls)
+				}
+			}
+			kept, err := k.GetNetworkCapture(t.Context(), scope.DefaultNamespace, nc.GetName())
+			if err != nil || kept == nil || kept.UID != nc.GetUID() || kept.Annotations[kube.CaptureStopRequestedAnnotation] != "" {
+				t.Fatalf("rejected request changed the capture: %v %v", kept, err)
+			}
+			code, data := request(uid)
+			if code != http.StatusOK {
+				t.Fatalf("matching selection = %d %s", code, data)
+			}
+			switch {
+			case tc.method == http.MethodDelete:
+				if calls != 1 {
+					t.Fatalf("cleanup calls = %d", calls)
+				}
+			case strings.HasPrefix(tc.path, ":capture-file"):
+				if calls != 1 || data != "packet-data" {
+					t.Fatalf("download=%q calls=%d", data, calls)
+				}
+			default:
+				var got captureItem
+				if json.Unmarshal([]byte(data), &got) != nil || got.UID != uid || got.Phase != phase {
+					t.Fatalf("selected capture = %s", data)
+				}
+			}
+		})
+	}
 }
 
 // TestCaptureDelete_CallsSidecarToFreeVolumeBudget is the regression test for

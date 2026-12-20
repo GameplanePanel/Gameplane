@@ -12675,6 +12675,8 @@ export interface paths {
             header?: {
                 /** @description The GameServer UID selected in the indicated registration and namespace. */
                 "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
+                "X-Gameplane-Capture-UID"?: components["parameters"]["CaptureUID"];
             };
             path: {
                 name: string;
@@ -12694,6 +12696,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
+                    "X-Gameplane-Capture-UID"?: components["parameters"]["CaptureUID"];
                 };
                 path: {
                     name: string;
@@ -12707,7 +12711,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["NetworkCapture"];
+                    };
                 };
                 /** @description Hidden, expired or replaced capture */
                 404: {
@@ -12733,6 +12739,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
+                    "X-Gameplane-Capture-UID"?: components["parameters"]["CaptureUID"];
                 };
                 path: {
                     name: string;
@@ -12753,6 +12761,13 @@ export interface paths {
                             fileCleanupUnconfirmed?: boolean;
                         };
                     };
+                };
+                /** @description Hidden or replaced capture */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
                 /** @description Capture still running */
                 409: {
@@ -13061,6 +13076,8 @@ export interface paths {
             header?: {
                 /** @description The GameServer UID selected in the indicated registration and namespace. */
                 "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
+                "X-Gameplane-Capture-UID"?: components["parameters"]["CaptureUID"];
             };
             path: {
                 name: string;
@@ -13083,6 +13100,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
+                    "X-Gameplane-Capture-UID"?: components["parameters"]["CaptureUID"];
                 };
                 path: {
                     name: string;
@@ -13184,7 +13203,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["NetworkCapture"];
+                    };
                 };
                 /** @description Invalid request or capture is disabled */
                 400: {
@@ -13240,6 +13261,8 @@ export interface paths {
             header?: {
                 /** @description The GameServer UID selected in the indicated registration and namespace. */
                 "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
+                "X-Gameplane-Capture-UID"?: components["parameters"]["CaptureUID"];
             };
             path: {
                 name: string;
@@ -13260,6 +13283,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
+                    "X-Gameplane-Capture-UID"?: components["parameters"]["CaptureUID"];
                 };
                 path: {
                     name: string;
@@ -13279,7 +13304,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["NetworkCapture"];
+                    };
                 };
                 /** @description Invalid request */
                 400: {
@@ -13352,7 +13379,14 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            captures: components["schemas"]["NetworkCapture"][];
+                            total: number;
+                            limit: number;
+                            offset: number;
+                        };
+                    };
                 };
                 /** @description Target is unavailable or hidden */
                 404: {
@@ -15472,6 +15506,35 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        NetworkCapture: {
+            captureId: string;
+            /** @description Immutable NetworkCapture UID. Send this as X-Gameplane-Capture-UID for a reviewed selection. */
+            uid: string;
+            /** @description An unreconciled capture is Pending. */
+            phase: string;
+            serverName: string;
+            /** @description Can be redacted. */
+            filter?: string;
+            createdAt: string;
+            startedAt?: string;
+            completedAt?: string;
+            expiresAt?: string;
+            stoppingReason?: string;
+            maxDurationSeconds?: number;
+            /** Format: int64 */
+            maxSizeBytes?: number;
+            /** Format: int64 */
+            ttlSecondsAfterFinished?: number;
+            /** Format: int64 */
+            bytesWritten?: number;
+            /** Format: int64 */
+            packetsWritten?: number;
+            controls?: {
+                stop: boolean;
+                download: boolean;
+                delete: boolean;
+            };
+        };
         RootPolicy: {
             cluster: string;
             /** @description Opaque registration and ConfigMap revision when present. */
@@ -16266,6 +16329,8 @@ export interface components {
         ExpectedTemplateServerUID: string;
         /** @description The GameServer UID selected in the indicated registration and namespace. */
         ServerUID: string;
+        /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
+        CaptureUID: string;
         /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */
         RegistrationUID: string;
         /** @description Opaque policyVersion from the last read or save. Supply when refreshing a preview or changing the policy. */
