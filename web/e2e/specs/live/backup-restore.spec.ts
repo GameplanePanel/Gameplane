@@ -7,15 +7,15 @@ import {
   seedServer,
   seedBackupDestination,
   cleanupServerBackup,
-  apiSend,
+  deleteSeededServer,
   seedHeaders,
 } from "./_seed";
-import type { Seeded, SeedBackupReceipt } from "./_seed";
+import type { Seeded, SeededServer, SeedBackupReceipt } from "./_seed";
 import { ServerDetailPage } from "../../pages/ServerDetailPage";
 
 // Live: backup and restore a real GameServer through the dashboard against the
-// shared restic repository. The happy path backs up a running busybox server,
-// writes a marker file, restores the backup and asserts the marker is gone.
+// shared restic repository. A marker created before the backup must survive
+// restoration, while one created afterwards must disappear.
 // The second case deletes the selected destination during review and checks both
 // the dialog and the persisted Restore collection. The third deletes a target
 // after admission, while the restore is still pending.
@@ -28,12 +28,11 @@ import { ServerDetailPage } from "../../pages/ServerDetailPage";
 //
 // The shared restic repository and its warm-up Job are created by
 // TestE2E_ResticRepoReady, which the e2e-web-live CI job runs before Playwright.
-// When the warm-up Job has not succeeded, the whole spec is skipped.
+// Local runs may omit that fixture. CI requires it for all three cases.
 
 const LIVE = process.env.GAMEPLANE_E2E_TARGET === "live";
 
-// Reads the warm-up Job status from the cluster. Returns "" when kubectl or the
-// Job is unavailable, which makes the spec skip rather than fail.
+// Read the warm-up Job status, including when no Job is installed locally.
 function resticWarmupSucceeded(): string {
   const ctxName = `kind-${process.env.GAMEPLANE_E2E_CLUSTER ?? "gameplane-e2e"}`;
   try {
@@ -63,13 +62,15 @@ test.describe.configure({ mode: "serial" });
 
 test.describe("live: backup and restore a running server", () => {
   test.skip(!LIVE, "live-only — needs a real pod, agent sidecar and restic repository");
-  test.skip(LIVE && warm !== "1", "restic repo not warmed (run TestE2E_ResticRepoReady first)");
+  test.skip(!process.env.CI && LIVE && warm !== "1", "restic repo not warmed (run TestE2E_ResticRepoReady first)");
 
   const stamp = Date.now().toString(36);
   const tmplName = `e2e-pw-br-tmpl-${stamp}`;
   const serverName = `e2e-pw-br-${stamp}`;
   const destName = `e2e-pw-restic-${stamp}`;
   const markerName = `e2e-marker-${stamp}.txt`;
+  const savedName = `e2e-saved-${stamp}.txt`;
+  let server: SeededServer;
 
   let receipt: SeedBackupReceipt | undefined;
   let destinationUID: string;
@@ -77,9 +78,10 @@ test.describe("live: backup and restore a running server", () => {
   const cleanups: Array<(request: APIRequestContext) => Promise<void>> = [];
 
   test.beforeAll(async ({ request }) => {
+    expect(warm, "CI must run TestE2E_ResticRepoReady first").toBe("1");
     const tmpl: Seeded = await seedTemplate(request, tmplName);
     cleanups.push(tmpl.cleanup);
-    const server: Seeded = await seedServer(request, { name: serverName, template: tmplName });
+    server = await seedServer(request, { name: serverName, template: tmplName });
     cleanups.unshift(server.cleanup);
     const dest: Seeded = await seedBackupDestination(request, destName);
     cleanups.splice(1,0,dest.cleanup);
@@ -106,17 +108,15 @@ test.describe("live: backup and restore a running server", () => {
     await loginIfNeeded(page);
   });
 
-  // Waits for the server header to show a running phase. Returns false when the
-  // pod does not reach Running within budget on this runner.
-  async function waitForRunning(page: Page): Promise<boolean> {
-    try {
-      await expect(page.locator("header").getByText(/running/i).first()).toBeVisible({
-        timeout: 150_000,
-      });
-      return true;
-    } catch {
-      return false;
-    }
+  async function createMarker(detail: ServerDetailPage, filename: string) {
+    const { page } = detail;
+    await detail.clickTab("Files");
+    await page.getByRole("button", { name: "New file", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByPlaceholder("config.yaml").fill(filename);
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page.locator("aside li").filter({ hasText: filename })).toBeVisible({ timeout: 30_000 });
+    expect(await detail.refreshRootFiles(server)).toContain(filename);
   }
 
   // The Backups tab on the server page holds the backup and restore controls.
@@ -133,8 +133,8 @@ test.describe("live: backup and restore a running server", () => {
     await detail.goto(serverName);
     await expect(page.getByRole("heading", { name: serverName })).toBeVisible({ timeout: 30_000 });
 
-    const running = await waitForRunning(page);
-    test.skip(!running, "pod did not reach Running within budget on this runner");
+    await detail.waitForRunning();
+    await createMarker(detail, savedName);
 
     await detail.clickTab("Backups");
     if (multipleDestinations) await page.getByRole("combobox",{name:"Destination"}).selectOption(destName);
@@ -149,7 +149,7 @@ test.describe("live: backup and restore a running server", () => {
       accessTarget:{name:string;uid:string};
     };
     expect(accessTarget.name).toBe(serverName);
-    expect(accessTarget.uid).toBeTruthy();
+    expect(accessTarget.uid).toBe(server.uid);
     expect(metadata.uid).toBeTruthy();
     receipt={name:metadata.name,uid:metadata.uid,server:serverName,serverUid:accessTarget.uid};
     expect(response.request().headers()["x-gameplane-server-uid"]).toBe(receipt.serverUid);
@@ -160,15 +160,7 @@ test.describe("live: backup and restore a running server", () => {
       timeout: 240_000,
     });
 
-    // Positive control: create a marker file after the backup was taken.
-    await detail.clickTab("Files");
-    await page.getByRole("button", { name: "New file", exact: true }).click();
-    const newFileDialog = page.getByRole("dialog");
-    await newFileDialog.getByPlaceholder("config.yaml").fill(markerName);
-    await newFileDialog.getByRole("button", { name: "Create", exact: true }).click();
-    await expect(page.locator("aside li").filter({ hasText: markerName })).toBeVisible({
-      timeout: 30_000,
-    });
+    await createMarker(detail, markerName);
 
     // Restore the Succeeded backup onto this server. The operator suspends the
     // server, runs the restic restore Job and resumes it.
@@ -194,19 +186,16 @@ test.describe("live: backup and restore a running server", () => {
 
     // The restore suspends and resumes the pod, so reload and wait for it to run again.
     await page.reload();
-    const runningAgain = await waitForRunning(page);
-    // The pod was Running before the backup, so not coming back after a
-    // successful restore is a regression, not a slow runner: fail, don't skip.
-    expect(runningAgain, "pod did not return to Running after restore within budget").toBe(true);
+    await detail.waitForRunning();
 
-    // The marker file was created after the backup, so the restore must remove it.
-    // The file list can error while the agent restarts, so retry the refresh.
+    // Reject empty, failed or wrong-server listings during agent restart.
     await detail.clickTab("Files");
     await expect(async () => {
-      await page.getByRole("button", { name: "Refresh" }).click();
-      await expect(page.locator("aside li").filter({ hasText: markerName })).toHaveCount(0, {
-        timeout: 5_000,
-      });
+      const names = await detail.refreshRootFiles(server);
+      expect(names).toContain(savedName);
+      expect(names).not.toContain(markerName);
+      await expect(page.locator("aside li").filter({ hasText: savedName })).toBeVisible();
+      await expect(page.locator("aside li").filter({ hasText: markerName })).toHaveCount(0);
     }).toPass({ timeout: 60_000 });
   });
 
@@ -216,21 +205,20 @@ test.describe("live: backup and restore a running server", () => {
   }) => {
     test.setTimeout(360_000);
 
-    // This test needs the Succeeded backup from the happy path. Skip when that
-    // backup does not exist, which means the happy path was skipped.
+    // Recheck the exact backup produced by the previous step.
     const backupsRes = await request.get("/backups", { headers: { Accept: "application/json" } });
     expect(backupsRes.ok()).toBeTruthy();
     const backups = (await backupsRes.json()) as {
           items?: Array<{metadata: {name: string; uid: string}; spec: {serverRef: {name: string}}; status?: {phase?: string}}>;
         };
     const backup = backups.items?.find(b => b.metadata.uid === receipt?.uid && b.spec.serverRef.name === serverName && b.status?.phase === "Succeeded");
-    test.skip(!backup, "the happy path did not produce a Succeeded backup");
+    if (!backup) throw new Error("the reviewed backup must still exist and be Succeeded");
     const destination = await seedServer(request, {name: serverName + "-target", template: tmplName});
     cleanups.unshift(destination.cleanup);
     const response = await request.get("/servers/" + destination.name, {headers: {Accept: "application/json"}});
     expect(response.ok()).toBeTruthy();
     const target = (await response.json()) as {metadata: {uid: string}};
-    expect(target.metadata.uid).toBeTruthy();
+    expect(target.metadata.uid).toBe(destination.uid);
 
     // Open the Restore dialog from the global Backups page and pick the target
     // server explicitly, since the dialog has no default target outside a server tab.
@@ -254,8 +242,8 @@ test.describe("live: backup and restore a running server", () => {
     // Delete the target while the dialog is still open. Restoring onto a server
     // that is being deleted reports a different message, so wait until the server
     // is fully gone.
-    const del = await apiSend(request, "DELETE", `/servers/${destination.name}`);
-    expect(del.ok()).toBeTruthy();
+    const del = await deleteSeededServer(request, destination);
+    expect(del.status()).toBe(204);
     await expect
       .poll(
         async () =>
@@ -271,9 +259,9 @@ test.describe("live: backup and restore a running server", () => {
 
     const restoreName = "e2e-stale-" + stamp;
     const denied = await request.post("/restores", {
-      headers: {...await seedHeaders(request), "X-Gameplane-Server-UID": target.metadata.uid, "X-Gameplane-Backup-UID": backup!.metadata.uid},
+      headers: {...await seedHeaders(request), "X-Gameplane-Server-UID": target.metadata.uid, "X-Gameplane-Backup-UID": backup.metadata.uid},
       data: {apiVersion: "gameplane.local/v1alpha1", kind: "Restore", metadata: {name: restoreName},
-        spec: {backupRef: {name: backup!.metadata.name}, serverRef: {name: destination.name}}},
+        spec: {backupRef: {name: backup.metadata.name}, serverRef: {name: destination.name}}},
     });
     expect(denied.status()).toBe(403);
     const context = `kind-${process.env.GAMEPLANE_E2E_CLUSTER ?? "gameplane-e2e"}`;
@@ -289,21 +277,23 @@ test.describe("live: backup and restore a running server", () => {
       items: Array<{ metadata: { name: string; uid: string }; spec: { serverRef: { name: string } }; status?: { phase?: string } }>;
     };
     const backup = list.items.find(b => b.metadata.uid === receipt?.uid && b.spec.serverRef.name === serverName && b.status?.phase === "Succeeded");
-    test.skip(!backup, "the happy path did not produce a Succeeded backup");
+    if (!backup) throw new Error("the reviewed backup must still exist and be Succeeded");
 
     const destination = await seedServer(request, { name: serverName + "-lost", template: tmplName });
     cleanups.unshift(destination.cleanup);
-    await new ServerDetailPage(page).goto(destination.name);
-    expect(await waitForRunning(page)).toBe(true);
+    const destinationPage = new ServerDetailPage(page);
+    await destinationPage.goto(destination.name);
+    await destinationPage.waitForRunning();
     const detail = await request.get(`/servers/${destination.name}`, { headers: { Accept: "application/json" } });
     expect(detail.ok()).toBeTruthy();
     const { metadata } = await detail.json() as { metadata: { uid: string } };
+    expect(metadata.uid).toBe(destination.uid);
     const restoreName = "e2e-lost-" + stamp;
     const created = await request.post("/restores", {
-      headers: { ...await seedHeaders(request), "X-Gameplane-Server-UID": metadata.uid, "X-Gameplane-Backup-UID": backup!.metadata.uid },
+      headers: { ...await seedHeaders(request), "X-Gameplane-Server-UID": metadata.uid, "X-Gameplane-Backup-UID": backup.metadata.uid },
       data: {
         apiVersion: "gameplane.local/v1alpha1", kind: "Restore", metadata: { name: restoreName },
-        spec: { backupRef: { name: backup!.metadata.name }, serverRef: { name: destination.name } },
+        spec: { backupRef: { name: backup.metadata.name }, serverRef: { name: destination.name } },
       },
     });
     expect(created.status()).toBe(201);
