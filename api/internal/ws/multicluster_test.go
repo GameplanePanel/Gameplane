@@ -206,7 +206,7 @@ func TestMultiClusterStreams_FailClosed(t *testing.T) {
 			status int
 		}{
 			{"", http.StatusNotFound}, {"?cluster=local", http.StatusNotFound},
-			{"?cluster=unknown", http.StatusNotFound}, {"?cluster=remote&namespace=not-allowed", http.StatusBadRequest},
+			{"?cluster=unknown", http.StatusNotFound}, {"?cluster=remote&namespace=not-allowed", http.StatusForbidden},
 		} {
 			rr := httptest.NewRecorder()
 			router.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/"+route+tc.query, nil))
@@ -308,7 +308,7 @@ func TestPodHistoryRemoteScope(t *testing.T) {
 		{"cluster=remote", http.StatusOK},
 		{"cluster=local", http.StatusNotFound},
 		{"cluster=unknown", http.StatusNotFound},
-		{"cluster=remote&namespace=not-allowed", http.StatusBadRequest},
+		{"cluster=remote&namespace=not-allowed", http.StatusForbidden},
 	} {
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/logs/pod/history?"+tc.selector, nil))

@@ -94,12 +94,8 @@ func TestMount_ActionsAndStatusRouted(t *testing.T) {
 		method, path string
 	}{
 		{"POST", "/servers/alpha/actions/run"},
-		{"POST", "/servers/alpha/files/create"},
 		{"GET", "/servers/alpha/status"},
 		{"GET", "/servers/alpha/players/operators"},
-		{"GET", "/servers/alpha/mods"},
-		{"POST", "/servers/alpha/mods/install"},
-		{"DELETE", "/servers/alpha/mods"},
 	}
 	for _, tc := range cases {
 		rr := httptest.NewRecorder()

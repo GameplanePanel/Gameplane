@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -30,10 +31,13 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // filesAgentServer is a local mTLS stand-in for the agent. It records every operation it
@@ -45,6 +49,11 @@ type filesAgentServer struct {
 }
 
 func (s *filesAgentServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	policy, err := sa.DecodeFilePolicy(r.Header.Get(sa.FilePolicyHeader))
+	if err != nil || policy.UID != filesTestUID || !strings.HasPrefix(r.URL.Path, "/v1/targets/"+filesTestUID+"/scoped/files/") {
+		http.Error(w, "missing scoped file policy", http.StatusForbidden)
+		return
+	}
 	if _, err := io.ReadAll(r.Body); err != nil {
 		// A truncated body is never recorded as a completed operation.
 		w.WriteHeader(http.StatusBadRequest)
@@ -128,18 +137,14 @@ func newFilesAgentServer(t *testing.T) (*filesAgentServer, string, string, strin
 	return agent, caFile, certFile, keyFile
 }
 
-// filesPerms grants perms on the test namespace of the home cluster, as a role binding would.
-func filesPerms(perms ...string) map[string]map[string]map[string]struct{} {
-	set := map[string]struct{}{}
-	for _, p := range perms {
-		set[p] = struct{}{}
-	}
-	return map[string]map[string]map[string]struct{}{scope.DefaultCluster: {scope.DefaultNamespace: set}}
+type fileTestRouter struct {
+	http.Handler
+	tokens map[int64]string
 }
 
-// newFilesRouter mounts the file routes behind the real rbac middleware. The running GameServer
-// is owned by user 42 and shared with user 43.
-func newFilesRouter(t *testing.T, agentAddr, caFile, certFile, keyFile string, maxUpload int64) http.Handler {
+// Issue browser credentials for the two panel roles, an owner, a retired
+// collaborator and an unrelated user. The latter three have no fleet grants.
+func newFilesRouter(t *testing.T, agentAddr, caFile, certFile, keyFile string, maxUpload int64) *fileTestRouter {
 	t.Helper()
 	gs := filesTestServer(map[string]any{
 		"gameplane.local/owner-id":      "42",
@@ -147,24 +152,51 @@ func newFilesRouter(t *testing.T, agentAddr, caFile, certFile, keyFile string, m
 	}, false)
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{kube.GVRs["servers"]: "GameServerList"}, gs)
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, &kube.Client{Dynamic: dyn, Typed: k8sfake.NewSimpleClientset()})
+	reg := filesTestRegistry(t, &kube.Client{Dynamic: dyn, Typed: k8sfake.NewSimpleClientset()})
+	ctx := t.Context()
+	store, err := db.Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rt := &access.Runtime{Registry: reg, Store: store}
+	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+	tokens := map[int64]string{}
+	for id, role := range map[int64]string{10: "viewer", 11: "operator", 42: "@assigned-servers-only", 43: "@assigned-servers-only", 99: "@assigned-servers-only"} {
+		if _, err := store.DB.ExecContext(ctx, "INSERT INTO users(id,username,role) VALUES(?,?,?)", id, fmt.Sprintf("file-user-%d", id), role); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetClusterRoleBinding(ctx, nil, id, scope.DefaultCluster, role); err != nil {
+			t.Fatal(err)
+		}
+		token, _, err := sessions.Create(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens[id] = token
+	}
 	files := rbac.NewFileAccess(reg, nil)
-
+	files.Runtime = rt
 	r := chi.NewRouter()
-	r.Use(rbac.MiddlewareWithFiles(reg, files))
+	r.Use(sessions.Authenticate)
+	r.Use(rbac.MiddlewareWithServerAccess(rt, files))
+	r.Use(sessions.RevalidateStreams(func(*http.Request) bool { return true }, 2500*time.Millisecond, rbac.StreamGrantValidator(reg)))
 	Mount(r, reg, caFile, certFile, keyFile, AgentGatewayOptions{
 		Files:          files,
 		MaxUploadBytes: maxUpload,
 		AgentHost:      func(_, _ string) string { return agentAddr },
 	})
-	return r
+	return &fileTestRouter{Handler: r, tokens: tokens}
 }
 
-func doFilesRequest(t *testing.T, h http.Handler, user *auth.User, method, target, body string) *httptest.ResponseRecorder {
+func doFilesRequest(t *testing.T, h *fileTestRouter, user int64, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
-	req = req.WithContext(auth.WithUser(req.Context(), user))
+	req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: h.tokens[user]})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -174,24 +206,20 @@ func TestFileRoutesAuthorizeByRoleThroughAgentTransport(t *testing.T) {
 	agent, caFile, certFile, keyFile := newFilesAgentServer(t)
 	h := newFilesRouter(t, agent.addr, caFile, certFile, keyFile, 1<<20)
 
-	viewer := &auth.User{ID: 10, Perms: filesPerms("servers:read")}
-	operator := &auth.User{ID: 11, Perms: filesPerms("servers:read", "servers:write")}
-	owner := &auth.User{ID: 42}
-	collaborator := &auth.User{ID: 43}
-	stranger := &auth.User{ID: 99}
+	const viewer, operator, owner, collaborator, stranger = 10, 11, 42, 43, 99
 
 	const (
 		statURL   = "/servers/alpha/files/stat?path=/"
 		streamURL = "/servers/alpha/files/stream?path=/a.bin&offset=0"
 		renameURL = "/servers/alpha/files/rename"
 		renameBod = `{"from":"/a","to":"/b"}`
-		agentStat = "/v1/targets/" + filesTestUID + "/files/stat"
-		agentStrm = "/v1/targets/" + filesTestUID + "/files/stream"
-		agentRnm  = "/v1/targets/" + filesTestUID + "/files/rename"
+		agentStat = "/v1/targets/" + filesTestUID + "/scoped/files/stat"
+		agentStrm = "/v1/targets/" + filesTestUID + "/scoped/files/stream"
+		agentRnm  = "/v1/targets/" + filesTestUID + "/scoped/files/rename"
 	)
 	cases := []struct {
 		name, method, target, body string
-		user                       *auth.User
+		user                       int64
 		want                       int
 		agentOp                    string
 	}{
@@ -202,8 +230,8 @@ func TestFileRoutesAuthorizeByRoleThroughAgentTransport(t *testing.T) {
 		{"operator rename", http.MethodPost, renameURL, renameBod, operator, http.StatusOK, "POST " + agentRnm},
 		{"owner stat", http.MethodGet, statURL, "", owner, http.StatusOK, "GET " + agentStat},
 		{"owner stream", http.MethodPut, streamURL, "data", owner, http.StatusOK, "PUT " + agentStrm},
-		{"retired collaborator rename denied", http.MethodPost, renameURL, renameBod, collaborator, http.StatusForbidden, ""},
-		{"stranger stat denied", http.MethodGet, statURL, "", stranger, http.StatusForbidden, ""},
+		{"retired collaborator rename hidden", http.MethodPost, renameURL, renameBod, collaborator, http.StatusNotFound, ""},
+		{"stranger stat hidden", http.MethodGet, statURL, "", stranger, http.StatusNotFound, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -229,7 +257,7 @@ func TestFileStreamOverUploadLimitNeverReachesAgent(t *testing.T) {
 	agent, caFile, certFile, keyFile := newFilesAgentServer(t)
 	const limit = 16
 	h := newFilesRouter(t, agent.addr, caFile, certFile, keyFile, limit)
-	operator := &auth.User{ID: 11, Perms: filesPerms("servers:read", "servers:write")}
+	const operator = 11
 
 	before := agent.count()
 	rec := doFilesRequest(t, h, operator, http.MethodPut,

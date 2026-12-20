@@ -44,19 +44,11 @@ type installInput struct {
 const modUploadBodyLimit = 512 << 20
 
 func (p *proxy) contentHTTP(path string) http.HandlerFunc {
-	return p.agentRoute(func(selected *proxy) http.HandlerFunc {
+	return p.transferRoute(false, func(selected *proxy) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			b, bound := access.ServerFrom(r.Context())
 			if !bound {
-				if access.RuntimeFrom(r.Context()) != nil {
-					http.Error(w, "content unavailable", http.StatusForbidden)
-					return
-				}
-				if path == "/mods/upload" {
-					selected.httpProxyLimit(path, modUploadBodyLimit)(w, r)
-				} else {
-					selected.httpProxy(path)(w, r)
-				}
+				http.Error(w, "content unavailable", http.StatusForbidden)
 				return
 			}
 			if selected.remoteUID == "" || selected.remoteUID != b.Server.Target.UID || !selected.matchesSelection(r) {

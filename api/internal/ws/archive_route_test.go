@@ -19,7 +19,7 @@ func TestFileTransferChecksIdentityBeforeStartingPod(t *testing.T) {
 		f := newFilesFixture(t, filesTestServer(nil, true), &scriptedFilesTransport{})
 		r := chi.NewRouter()
 		r.Get("/servers/{name}/files/archive", f.proxy.filesRoute("/files/archive", defaultBodyLimit))
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/files/archive?path=/file&"+query, nil)
+		req := httptest.NewRequestWithContext(f.ctx, http.MethodGet, "/servers/alpha/files/archive?path=/file&"+query, nil)
 		rec := httptest.NewRecorder()
 		r.ServeHTTP(rec, req)
 		if rec.Code != http.StatusConflict || len(f.patches) != 0 || len(f.tr.paths) != 0 {
@@ -76,7 +76,7 @@ func TestArchiveProxyBindsTargetAndPreservesSelection(t *testing.T) {
 	calls := 0
 	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.URL.Path != "/v1/targets/gs-uid/files/archive" || !slices.Equal(r.URL.Query()["path"], []string{"/one/a", "/two/a"}) {
+		if r.URL.Path != "/v1/targets/gs-uid/scoped/files/archive" || !slices.Equal(r.URL.Query()["path"], []string{"/one/a", "/two/a"}) {
 			t.Errorf("archive request = %s", r.URL)
 		}
 		if r.Header.Get("X-Gameplane-Server-UID") != "" {
@@ -87,12 +87,13 @@ func TestArchiveProxyBindsTargetAndPreservesSelection(t *testing.T) {
 	}))
 	defer agent.Close()
 	k := &kube.Client{}
-	_ = streamTestRegistry(k)
+	reg := streamTestRegistry(k)
+	ctx := transferContext(t, fileSession(t, reg, "local"), "files/archive?path=%2Fone%2Fa&path=%2Ftwo%2Fa")
 	p := &proxy{k: k, transport: testDirectTransport(agent)}
 	router := chi.NewRouter()
-	router.Get("/servers/{name}/files/archive", p.agentHTTP("/files/archive"))
+	router.Get("/servers/{name}/files/archive", p.filesRoute("/files/archive", defaultBodyLimit))
 	for _, uid := range []string{"gs-uid", "previous"} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/files/archive?path=%2Fone%2Fa&path=%2Ftwo%2Fa", nil)
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/servers/alpha/files/archive?path=%2Fone%2Fa&path=%2Ftwo%2Fa", nil)
 		req.Header.Set("X-Gameplane-Server-UID", uid)
 		req.Header.Set("Accept", "application/problem+json")
 		res := httptest.NewRecorder()
@@ -114,21 +115,22 @@ func TestFileDownloadPinsBrowserSelection(t *testing.T) {
 	calls := 0
 	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if r.URL.Path != "/v1/targets/gs-uid/files/download" || r.URL.Query().Get("path") != "/file" || r.URL.Query().Has("expectedUID") {
+		if r.URL.Path != "/v1/targets/gs-uid/scoped/files/download" || r.URL.Query().Get("path") != "/file" || r.URL.Query().Has("expectedUID") {
 			t.Errorf("download request: %v", r.URL)
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer agent.Close()
 	k := &kube.Client{}
-	_ = streamTestRegistry(k)
+	reg := streamTestRegistry(k)
 	p := &proxy{k: k, transport: testDirectTransport(agent)}
 	router := chi.NewRouter()
-	router.Get("/servers/{name}/files/download", p.agentHTTP("/files/download"))
+	router.Use(fileSession(t, reg, "local"))
+	router.Get("/servers/{name}/files/download", p.filesRoute("/files/download", defaultBodyLimit))
 	for _, tc := range []struct {
 		uid    string
 		status int
-	}{{"old", 409}, {"gs-uid", 200}} {
+	}{{"old", http.StatusForbidden}, {"gs-uid", http.StatusOK}} {
 		res := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/files/download?path=%2Ffile&expectedUID="+tc.uid, nil)
 		router.ServeHTTP(res, req)

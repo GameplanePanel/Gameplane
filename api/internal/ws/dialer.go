@@ -30,6 +30,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
@@ -203,8 +204,7 @@ type proxy struct {
 	// playerNames, when non-nil, hydrates structured player lists with
 	// display names. It never reaches a moderation route (kick/ban/unban).
 	playerNames PlayerNameResolver
-	// files authorizes the rename body's two paths (nil disables the body check; the
-	// route-level check in rbac still applies). maxUploadBytes caps files/stream.
+	// files authorizes both rename paths. maxUploadBytes caps files/stream.
 	files          *rbac.FileChecker
 	maxUploadBytes int64
 }
@@ -216,17 +216,38 @@ const defaultMaxUploadBytes int64 = 20 << 30
 // authorize both paths before it is proxied.
 const renameBodyLimit int64 = 64 << 10
 
-// filesRename is the rename route. The route-level check (rbac.MiddlewareWithFiles) sees only the
-// URL, so this handler reads the {from, to} body and authorizes both paths before proxying.
+// transferRoute refuses unbound file and content operations before an agent
+// lookup can expose the existence of a local or paired workload.
+func (p *proxy) transferRoute(files bool, handler func(*proxy) http.HandlerFunc) http.HandlerFunc {
+	next := p.agentRoute(handler)
+	return func(w http.ResponseWriter, req *http.Request) {
+		b, rt, ok := streamBinding(req.Context())
+		t := b.Server.Target
+		ns, err := scope.Resolve(req)
+		if !ok || err != nil || ns != t.Namespace || scope.RequestedCluster(req) != t.Cluster || chi.URLParam(req, "name") != t.Name ||
+			t.Cluster == scope.DefaultCluster && p.k != rt.Registry.Default() ||
+			p.gateway != nil && p.gateway.registry != rt.Registry {
+			http.Error(w, "transfer unavailable", http.StatusForbidden)
+			return
+		}
+		if files {
+			if policy, found := rbac.BoundFilePolicy(req.Context()); !found || policy.UID != t.UID {
+				http.Error(w, "file policy unavailable", http.StatusForbidden)
+				return
+			}
+		}
+		next(w, req)
+	}
+}
+
+// The middleware sees only the URL. Read and authorize both body paths before
+// starting a stopped server's file agent or forwarding any rename.
 func (p *proxy) filesRename() http.HandlerFunc {
-	return p.agentRoute(func(selected *proxy) http.HandlerFunc {
+	return p.transferRoute(true, func(selected *proxy) http.HandlerFunc {
 		proxyRename := selected.httpProxyLimit("/files/rename", 1<<20)
 		return func(w http.ResponseWriter, req *http.Request) {
 			if selected.files == nil {
-				if !selected.ensureFiles(w, req) {
-					return
-				}
-				proxyRename(w, req)
+				httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 				return
 			}
 			raw, err := io.ReadAll(http.MaxBytesReader(w, req.Body, renameBodyLimit))
@@ -239,7 +260,7 @@ func (p *proxy) filesRename() http.HandlerFunc {
 				To        string `json:"to"`
 				Overwrite bool   `json:"overwrite"`
 			}
-			if err := json.Unmarshal(raw, &body); err != nil {
+			if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &body) != nil {
 				httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 				return
 			}
@@ -442,11 +463,11 @@ func (p *proxy) httpProxyLimit(agentPath string, maxBody int64) http.HandlerFunc
 		upstreamPath := agentPath
 		files := strings.HasPrefix(agentPath, "/files/")
 		policy, bound := rbac.BoundFilePolicy(req.Context())
-		if files && !bound && access.RuntimeFrom(req.Context()) != nil {
+		if files && !bound || agentPath == "/mods" || strings.HasPrefix(agentPath, "/mods/") {
 			http.Error(w, "file policy unavailable", http.StatusForbidden)
 			return
 		}
-		if files && bound {
+		if files {
 			if target.uid == "" || target.uid != policy.UID {
 				http.Error(w, "server identity changed", http.StatusConflict)
 				return

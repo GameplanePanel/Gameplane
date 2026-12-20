@@ -51,19 +51,14 @@ func TestRejectRemoteCluster_TableDriven(t *testing.T) {
 	}
 }
 
-// TestMount_RejectsNonLocalCluster proves the guard is actually wired onto
-// the real Mount() routes — not just unit-tested in isolation — across a
-// representative sample of the proxy, action, and mod routes.
+// Legacy status and action mounts without a configured gateway reject a
+// remote selection. File and content routes first require live admission.
 func TestMount_RejectsNonLocalCluster(t *testing.T) {
 	r := chi.NewRouter()
 	Mount(r, nil, "", "", "")
 	cases := []struct{ method, path string }{
-		{"GET", "/servers/alpha/files/list"},
 		{"POST", "/servers/alpha/actions/run"},
 		{"GET", "/servers/alpha/status"},
-		{"GET", "/servers/alpha/mods"},
-		{"POST", "/servers/alpha/mods/install"},
-		{"DELETE", "/servers/alpha/mods"},
 	}
 	for _, tc := range cases {
 		rr := httptest.NewRecorder()
@@ -91,6 +86,26 @@ func TestMount_LocalClusterStillReachesHandler(t *testing.T) {
 		r.ServeHTTP(rr, req)
 		if rr.Code != http.StatusServiceUnavailable {
 			t.Errorf("query=%q: got %d, want 503 (reached the proxy handler)", q, rr.Code)
+		}
+	}
+}
+
+func TestMountedTransfersRequireDispatchBeforeBackendLookup(t *testing.T) {
+	reg := streamTestRegistry(&kube.Client{})
+	r := chi.NewRouter()
+	Mount(r, reg, "", "", "", AgentGatewayOptions{Namespace: "control"})
+	for _, route := range []struct{ method, path string }{
+		{"GET", "files/list"}, {"GET", "files/download"}, {"GET", "files/archive"},
+		{"POST", "files/create"}, {"POST", "files/rename"}, {"PUT", "files/stream"},
+		{"GET", "mods"}, {"POST", "mods/install"}, {"POST", "mods/upload"}, {"DELETE", "mods"},
+	} {
+		for _, q := range []string{"", "?cluster=local", "?cluster=missing"} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), route.method, "/servers/alpha/"+route.path+q, nil)
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("unbound %s %s%s returned %d", route.method, route.path, q, rec.Code)
+			}
 		}
 	}
 }

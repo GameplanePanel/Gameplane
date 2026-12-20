@@ -22,17 +22,26 @@ import (
 // admitted the request. Recheck before forwarding either direction, in
 // addition to the session middleware's periodic checks on open streams.
 func StreamAuthorized(ctx context.Context) bool {
-	binding, bound := access.ServerFrom(ctx)
-	if !bound {
-		return access.RuntimeFrom(ctx) == nil && ctx.Err() == nil
-	}
-	user := auth.UserFromContext(ctx)
-	if user == nil || binding.Revalidate == nil {
+	binding, _, ok := streamBinding(ctx)
+	if !ok {
 		return false
 	}
 	check, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return binding.Revalidate(check, user.ID) && auth.RevalidateStreamSession(check) && check.Err() == nil
+	return binding.Revalidate(check, binding.Snapshot.UserID) && auth.RevalidateStreamSession(check) && check.Err() == nil
+}
+
+// streamBinding checks admission without reloading policy. Callers use it
+// before resolving any backend, then revalidate at handoff.
+func streamBinding(ctx context.Context) (access.Binding, *access.Runtime, bool) {
+	binding, bound := access.ServerFrom(ctx)
+	rt := access.RuntimeFrom(ctx)
+	user := auth.UserFromContext(ctx)
+	t := binding.Server.Target
+	ok := bound && ctx.Err() == nil && rt != nil && rt.Store != nil && rt.Registry != nil &&
+		user != nil && user.ID > 0 && user.ID == binding.Snapshot.UserID && binding.Revalidate != nil &&
+		t.Cluster != "" && t.RegistrationUID != "" && t.Namespace != "" && t.NamespaceUID != "" && t.Name != "" && t.UID != ""
+	return binding, rt, ok
 }
 
 // Use the workload client captured at admission. A removed registration,
