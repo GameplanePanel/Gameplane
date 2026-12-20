@@ -267,11 +267,9 @@ func (h modulesHandler) createSource(w http.ResponseWriter, req *http.Request) {
 		"spec":       spec,
 	}}
 	created, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Create(req.Context(), desired, metav1.CreateOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
+	if h.moduleActor(w, req, err) != nil {
+		writeJSONCreated(w, publicModuleSource(created))
 	}
-	writeJSONCreated(w, publicModuleSource(created))
 }
 
 func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
@@ -286,7 +284,11 @@ func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
 	}
 	existing, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Get(req.Context(), name, metav1.GetOptions{})
 	if err != nil {
-		httperr.Write(w, req, err)
+		h.moduleActor(w, req, err)
+		return
+	}
+	if !identifiedCatalogObject(existing, name) {
+		http.Error(w, "module source unavailable", http.StatusConflict)
 		return
 	}
 	spec := in.spec()
@@ -295,26 +297,27 @@ func (h modulesHandler) updateSource(w http.ResponseWriter, req *http.Request) {
 	}
 	existing.Object["spec"] = spec
 	updated, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Update(req.Context(), existing, metav1.UpdateOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
+	if h.moduleActor(w, req, err) != nil {
+		writeJSON(w, publicModuleSource(updated))
 	}
-	writeJSON(w, publicModuleSource(updated))
 }
 
 func (h modulesHandler) deleteSource(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
 	src, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	if h.moduleActor(w, req, err) == nil {
+		return
+	}
+	if !identifiedCatalogObject(src, name) {
+		http.Error(w, "module source unavailable", http.StatusConflict)
 		return
 	}
 	// Installed Modules resolve versions and pull bundles through their
 	// source; deleting it would strand them. Mirror the module-uninstall
 	// blocker UX with a 409.
 	mods, err := h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	actor := h.moduleActor(w, req, err)
+	if actor == nil {
 		return
 	}
 	var users []string
@@ -325,7 +328,7 @@ func (h modulesHandler) deleteSource(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if len(users) > 0 {
-		if !canReadInstallations(req) {
+		if !canReadInstallations(req, actor) {
 			httperr.WriteCode(w, req, http.StatusConflict, errors.New("source is still in use"))
 			return
 		}

@@ -26,7 +26,7 @@ func MountModulesWithRegistry(r chi.Router, reg *kube.Registry, namespace string
 					next.ServeHTTP(w, req)
 				})
 			})
-			MountModules(local, reg.Default(), namespace)
+			mountModules(local, reg, reg.Default(), namespace)
 		})
 		return
 	}
@@ -37,17 +37,17 @@ func MountModulesWithRegistry(r chi.Router, reg *kube.Registry, namespace string
 			return
 		}
 		u := auth.UserFromContext(req.Context())
-		if matched, allowed := rbac.InfrastructureRoute(u, req); !matched || !allowed {
+		if matched, allowed := rbac.InfrastructureRoute(u, req); u == nil || !matched || !allowed {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveAccessCluster(w, req, reg)
 		if !ok {
 			return
 		}
 		// A request owns its handler/client; never mutate shared selection.
 		selected := chi.NewRouter()
-		MountModules(selected, k, namespace)
+		mountModules(selected, reg, k, namespace)
 		ctx := context.WithValue(req.Context(), chi.RouteCtxKey, chi.NewRouteContext())
 		selected.ServeHTTP(w, req.WithContext(ctx))
 	}

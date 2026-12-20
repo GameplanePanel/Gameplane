@@ -8,10 +8,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -38,7 +36,7 @@ func moduleSourceSpec(backend, endpoint, secret string, insecure bool) map[strin
 }
 
 func TestModuleSourceTransportCredentialsRequirePrimaryAdmin(t *testing.T) {
-	admin := auth.UserFromContext(settingsAdminContext(t.Context()))
+	admin := testAdminUser()
 	editor := moduleSourceEditor()
 	for _, tc := range []struct{ backend, url, other string }{
 		{"http", "https://packages.example/b", "https://other.example/b"},
@@ -47,7 +45,7 @@ func TestModuleSourceTransportCredentialsRequirePrimaryAdmin(t *testing.T) {
 	} {
 		t.Run(tc.backend, func(t *testing.T) {
 			k := fakeKubeClient()
-			router := rbac.MiddlewareWithServerAccess(&access.Runtime{Registry: clusterTestRegistry(k)}, nil)(mountModulesRouter(k))
+			router := mountModulesRouter(t, k)
 			const path = "/modules/sources"
 			body := moduleSourceSpec(tc.backend, tc.url, "pull", false)
 			body["name"] = "first"
@@ -116,7 +114,7 @@ func TestModuleSourceEditPreservesOnlyMatchingPrivateURL(t *testing.T) {
 		"type": "Synced", "status": "False", "reason": "IndexFailed", "message": endpoint, "extra": endpoint,
 	}}
 	k := fakeKubeClient(src)
-	router := mountModulesRouter(k)
+	router := mountModulesRouter(t, k)
 	editor := moduleSourceEditor()
 	rr := doWithUser(t, router, http.MethodGet, "/modules/sources", nil, editor)
 	if rr.Code != 200 || strings.Contains(rr.Body.String(), "private-") || !strings.Contains(rr.Body.String(), visible) || !strings.Contains(rr.Body.String(), `"urlRedacted":true`) || !strings.Contains(rr.Body.String(), "IndexFailed") {
@@ -151,7 +149,7 @@ func TestModuleSourceEditPreservesOnlyMatchingPrivateURL(t *testing.T) {
 }
 
 func TestModuleSourceRejectsAmbiguousCredentialsAndOCITraversal(t *testing.T) {
-	router := mountModulesRouter(fakeKubeClient())
+	router := mountModulesRouter(t, fakeKubeClient())
 	for _, raw := range []string{
 		`{"name":"sample","type":"git","git":{"url":"https://a.example","URL":"https://b.example"}}`,
 		`{"name":"sample","type":"upload"}{}`,

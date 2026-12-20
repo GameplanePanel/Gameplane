@@ -12,8 +12,16 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
+
+func catalogEnvRequest(t *testing.T, method, path string, body any) *http.Response {
+	t.Helper()
+	reg := clusterTestRegistry(kubeC)
+	r := liveClusterTestRouter(t, reg, nil)
+	MountModulesWithRegistry(r, reg, "default")
+	MountResources(r, reg, nil)
+	return doWithUser(t, r, method, path, body, testAdminUser()).Result()
+}
 
 // seedModuleSource creates a ModuleSource and writes a status with the
 // given catalog entries. The handler reads status.modules directly, so
@@ -110,7 +118,7 @@ func TestModules_CatalogMergesSourcesAndInstalls(t *testing.T) {
 		t.Fatalf("seed module status: %v", err)
 	}
 
-	resp := doJSON(t, http.MethodGet, "/modules/catalog", nil)
+	resp := catalogEnvRequest(t, http.MethodGet, "/modules/catalog", nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d body=%s", resp.StatusCode, readBody(t, resp))
 	}
@@ -152,7 +160,7 @@ func TestModules_InstallCreatesCR(t *testing.T) {
 			context.Background(), want, metav1.DeleteOptions{})
 	})
 
-	resp := doJSON(t, http.MethodPost, "/modules", map[string]any{
+	resp := catalogEnvRequest(t, http.MethodPost, "/modules", map[string]any{
 		"source":  srcName,
 		"module":  "valheim",
 		"name":    want,
@@ -205,7 +213,7 @@ func TestModules_TemplateUpdate409sOnManagedTemplate(t *testing.T) {
 	})
 
 	// Direct DELETE on the managed template should be refused with 409.
-	resp := doJSON(t, http.MethodDelete, "/templates/"+tmplName, nil)
+	resp := catalogEnvRequest(t, http.MethodDelete, "/templates/"+tmplName, nil)
 	if resp.StatusCode != http.StatusConflict {
 		t.Fatalf("DELETE status = %d (want 409); body=%s",
 			resp.StatusCode, readBody(t, resp))
@@ -221,6 +229,3 @@ func findCatalogEntry(items []CatalogEntry, name string) *CatalogEntry {
 	}
 	return nil
 }
-
-// silence unused-import linter for scope when only one of the tests uses it.
-var _ = scope.DefaultNamespace

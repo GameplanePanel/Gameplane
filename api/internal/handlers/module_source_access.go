@@ -9,7 +9,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/bundlefetch/source"
@@ -97,8 +96,8 @@ func (t moduleTransport) valid() bool {
 }
 
 func (h modulesHandler) acceptSource(w http.ResponseWriter, r *http.Request, existing *unstructured.Unstructured, spec map[string]any) bool {
-	if existing != nil && existing.GetDeletionTimestamp() != nil {
-		httperr.WriteCode(w, r, http.StatusConflict, errors.New("module source is being deleted"))
+	u := h.moduleActor(w, r, nil)
+	if u == nil {
 		return false
 	}
 	next := readModuleTransport(spec)
@@ -132,7 +131,7 @@ func (h modulesHandler) acceptSource(w http.ResponseWriter, r *http.Request, exi
 	// An unchanged hidden URL can stay attached to this transport. A new
 	// recipient or a TLS change needs new credentials, even for an admin.
 	changed := old.kind != next.kind || old.raw != next.raw || old.insecure != next.insecure
-	admin := auth.UserFromContext(r.Context()).IsPrimaryAdmin()
+	admin := u.IsPrimaryAdmin()
 	if changed && visible.private() && (!admin || visible.reuses(prior)) ||
 		next.secret != "" && (!admin || old.secret == next.secret) {
 		http.Error(w, "module source credential link denied", http.StatusForbidden)
@@ -142,9 +141,12 @@ func (h modulesHandler) acceptSource(w http.ResponseWriter, r *http.Request, exi
 		return true
 	}
 	list, err := h.k.Dynamic.Resource(kube.GVRModuleSource).List(r.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, r, err)
+	u = h.moduleActor(w, r, err)
+	if u == nil {
 		return false
+	}
+	if !u.IsPrimaryAdmin() {
+		return accountDenied(w, r)
 	}
 	for i := range list.Items {
 		other, _, _ := unstructured.NestedMap(list.Items[i].Object, "spec")

@@ -12,6 +12,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/gameversion"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -38,13 +39,9 @@ func sameTemplateConfiguration(a, b *unstructured.Unstructured) bool {
 }
 
 func templateAuthority(req *http.Request, k *kube.Client, action string) (*auth.User, bool) {
-	ctx, cl := req.Context(), scope.RequestedCluster(req)
-	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return auth.UserFromContext(ctx), true
-	}
-	u, err := currentWorkloadActor(ctx, rt, k, cl, "*")
-	if err != nil || !u.Can("templates:read", true, cl, "") {
+	cl := scope.RequestedCluster(req)
+	u := currentCatalogUser(req, k)
+	if u == nil || !u.Can("templates:read", true, cl, "") {
 		return nil, false
 	}
 	return u, action == "" || rbac.InfrastructureAllowed(u, cl, "", action, "templates:write")
@@ -80,7 +77,7 @@ func templateChangePermitted(req *http.Request, k *kube.Client, desired, live *u
 	action, name := "templates:create", ""
 	if live != nil {
 		name, action = live.GetName(), "templates:edit"
-		if name == "" || live.GetDeletionTimestamp() != nil || live.GetNamespace() != "" || access.RuntimeFrom(req.Context()) != nil && (live.GetUID() == "" || live.GetResourceVersion() == "") {
+		if name == "" || live.GetDeletionTimestamp() != nil || live.GetNamespace() != "" || live.GetUID() == "" || live.GetResourceVersion() == "" {
 			return false
 		}
 		live = live.DeepCopy()
@@ -89,6 +86,8 @@ func templateChangePermitted(req *http.Request, k *kube.Client, desired, live *u
 			action = "templates:delete"
 		}
 	} else if desired == nil || req.Method != http.MethodPost {
+		return false
+	} else if desired.GetUID() != "" || desired.GetResourceVersion() != "" || desired.GetDeletionTimestamp() != nil {
 		return false
 	}
 	if desired != nil {
@@ -135,6 +134,15 @@ func templateChangePermitted(req *http.Request, k *kube.Client, desired, live *u
 		desired.SetResourceVersion(live.GetResourceVersion())
 	}
 	if !unchanged {
+		if desired != nil {
+			spec, _ := desired.Object["spec"].(map[string]any)
+			if spec["customVersion"] != nil {
+				rule, err := access.CustomVersionRule(spec)
+				if err != nil || rule == nil || gameversion.CheckRule(*rule) != nil {
+					return false
+				}
+			}
+		}
 		if !templateLinksSafe(req.Context(), k, name, before, after) || !templateCredentialChange(req, desired, before, after) {
 			return false
 		}
@@ -149,7 +157,7 @@ func templateChangePermitted(req *http.Request, k *kube.Client, desired, live *u
 	if u.Can("templates:admin", true, scope.RequestedCluster(req), "") {
 		return true
 	}
-	return u != nil && unchanged && sameStrings(live.GetAnnotations(), desired.GetAnnotations()) && sameStrings(live.GetLabels(), desired.GetLabels())
+	return unchanged && sameStrings(live.GetAnnotations(), desired.GetAnnotations()) && sameStrings(live.GetLabels(), desired.GetLabels())
 }
 
 // A recipient change always requires a distinct credential. A marker has no

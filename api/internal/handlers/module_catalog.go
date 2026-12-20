@@ -13,9 +13,8 @@ import (
 	"github.com/GameplanePanel/gameplane/bundlefetch/source"
 )
 
-func canReadInstallations(r *http.Request) bool {
-	u := auth.UserFromContext(r.Context())
-	return u == nil || rbac.InfrastructureAllowed(u, scope.RequestedCluster(r), "", "modules:installed:read", "modules:read")
+func canReadInstallations(r *http.Request, u *auth.User) bool {
+	return u != nil && rbac.InfrastructureAllowed(u, scope.RequestedCluster(r), "", "modules:installed:read", "modules:read")
 }
 
 func sourceAllowsPackage(src *unstructured.Unstructured, name string) bool {

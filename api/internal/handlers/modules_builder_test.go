@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -31,9 +30,7 @@ func setupTestBuilderRouter(t *testing.T, objects ...runtime.Object) (http.Handl
 		Dynamic: dyn,
 		Typed:   k8s,
 	}
-	r := chi.NewRouter()
-	MountModules(r, k, "gameplane-system")
-	return r, k8s
+	return mountModulesRouter(t, k), k8s
 }
 
 func TestBuilderScaffold(t *testing.T) {
@@ -583,6 +580,7 @@ func TestBuilderExport_InstallToCluster_UpdateAndConflicts(t *testing.T) {
 
 	// 2. Pre-create ConfigMap with labelModuleUpload="true" -> successfully updates
 	existingCM := &corev1.ConfigMap{
+		Data: map[string]string{"module.yaml": validModule},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "module-upload-cs2-match",
 			Namespace: "gameplane-system",
@@ -599,6 +597,8 @@ func TestBuilderExport_InstallToCluster_UpdateAndConflicts(t *testing.T) {
 
 	reqBody.TargetSource = "uploads"
 	author := moduleSourceEditor()
+	author.Perms["local"]["*"]["modules:author"] = struct{}{}
+	author.Perms["local"]["*"]["modules:catalog:read"] = struct{}{}
 	delete(author.Perms["local"]["*"], "moduleSources:read")
 	author.Perms["local"]["*"]["moduleSources:upload"] = struct{}{}
 	if rr := doWithUser(t, r, http.MethodPost, "/modules/builder/export", reqBody, author); rr.Code != http.StatusForbidden {

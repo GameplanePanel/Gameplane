@@ -21,7 +21,7 @@ func ociBody(name string) map[string]any {
 
 func TestSourceCreate(t *testing.T) {
 	t.Run("oci happy path", func(t *testing.T) {
-		r := mountModulesRouter(fakeKubeClient())
+		r := mountModulesRouter(t, fakeKubeClient())
 		rr := do(t, r, "POST", "/modules/sources", ociBody("upstream"))
 		if rr.Code != http.StatusCreated {
 			t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -38,7 +38,7 @@ func TestSourceCreate(t *testing.T) {
 	})
 
 	t.Run("oci with keyed verify", func(t *testing.T) {
-		r := mountModulesRouter(fakeKubeClient())
+		r := mountModulesRouter(t, fakeKubeClient())
 		body := ociBody("signed")
 		body["verify"] = map[string]any{"key": map[string]any{"name": "cosign-pub"}}
 		rr := do(t, r, "POST", "/modules/sources", body)
@@ -54,7 +54,7 @@ func TestSourceCreate(t *testing.T) {
 	})
 
 	t.Run("oci with keyless verify", func(t *testing.T) {
-		r := mountModulesRouter(fakeKubeClient())
+		r := mountModulesRouter(t, fakeKubeClient())
 		body := ociBody("keyless")
 		body["verify"] = map[string]any{"keyless": map[string]any{
 			"issuer":   "https://token.actions.githubusercontent.com",
@@ -75,7 +75,7 @@ func TestSourceCreate(t *testing.T) {
 	})
 
 	t.Run("git with options", func(t *testing.T) {
-		r := settingsAdminFixture(mountModulesRouter(fakeKubeClient()))
+		r := mountModulesRouter(t, fakeKubeClient())
 		rr := do(t, r, "POST", "/modules/sources", map[string]any{
 			"name": "community",
 			"type": "git",
@@ -102,7 +102,7 @@ func TestSourceCreate(t *testing.T) {
 	})
 
 	t.Run("upload needs no config", func(t *testing.T) {
-		r := mountModulesRouter(fakeKubeClient())
+		r := mountModulesRouter(t, fakeKubeClient())
 		rr := do(t, r, "POST", "/modules/sources", map[string]any{"name": "uploads", "type": "upload"})
 		if rr.Code != http.StatusCreated {
 			t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -110,7 +110,7 @@ func TestSourceCreate(t *testing.T) {
 	})
 
 	t.Run("validation failures", func(t *testing.T) {
-		r := mountModulesRouter(fakeKubeClient())
+		r := mountModulesRouter(t, fakeKubeClient())
 		validOCI := map[string]any{"url": "r", "modules": []any{map[string]any{"name": "m"}}}
 		cases := []map[string]any{
 			{"name": "x", "type": "oci"},                                          // missing oci config
@@ -144,7 +144,7 @@ func TestSourceCreate(t *testing.T) {
 
 func TestSourceUpdate(t *testing.T) {
 	k := fakeKubeClient(newSource("upstream", nil))
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 
 	rr := do(t, r, "PUT", "/modules/sources/upstream", map[string]any{
 		"type": "http",
@@ -174,7 +174,7 @@ func TestSourceUpdate(t *testing.T) {
 // clears it.
 func TestSourceUpdateVerifyRoundTrip(t *testing.T) {
 	k := fakeKubeClient(newSource("upstream", nil))
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 
 	withVerify := map[string]any{
 		"type":   "oci",
@@ -212,7 +212,7 @@ func TestSourceDelete(t *testing.T) {
 			newSource("upstream", nil),
 			newModule("mc", map[string]any{"source": map[string]any{"name": "upstream"}, "name": "minecraft"}),
 		)
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 		rr := do(t, r, "DELETE", "/modules/sources/upstream", nil)
 		if rr.Code != http.StatusConflict {
 			t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -221,7 +221,7 @@ func TestSourceDelete(t *testing.T) {
 
 	t.Run("deletes when unreferenced", func(t *testing.T) {
 		k := fakeKubeClient(newSource("upstream", nil))
-		r := mountModulesRouter(k)
+		r := mountModulesRouter(t, k)
 		rr := do(t, r, "DELETE", "/modules/sources/upstream", nil)
 		if rr.Code != http.StatusNoContent {
 			t.Fatalf("got %d %s", rr.Code, rr.Body)

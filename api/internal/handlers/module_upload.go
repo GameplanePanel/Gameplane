@@ -115,7 +115,9 @@ func (h modulesHandler) uploadBundle(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if req.URL.Query().Get("dryRun") == "true" {
-		writeJSON(w, uploadResponse{Module: *meta, DryRun: true})
+		if h.currentUploadSource(w, req, src, meta.Name) {
+			writeJSON(w, uploadResponse{Module: *meta, DryRun: true})
+		}
 		return
 	}
 
@@ -144,13 +146,12 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 	// Installed Modules pull their bundle through the source on every
 	// upgrade/re-apply; removing the bundle would strand them.
 	mods, err := h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	if h.moduleActor(w, req, err) == nil {
 		return
 	}
 	uploads, err := h.k.Dynamic.Resource(kube.GVRModuleSource).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	actor := h.moduleActor(w, req, err)
+	if actor == nil {
 		return
 	}
 	// Upload-type sources index the same labeled ConfigMaps. Removing
@@ -166,7 +167,7 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 		name, _, _ := unstructured.NestedString(mods.Items[i].Object, "spec", "name")
 		src, _, _ := unstructured.NestedString(mods.Items[i].Object, "spec", "source", "name")
 		if name == moduleName && shared[src] {
-			if !canReadInstallations(req) {
+			if !canReadInstallations(req, actor) {
 				httperr.WriteCode(w, req, http.StatusConflict, errors.New("module is still installed"))
 				return
 			}
@@ -181,8 +182,7 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 	list, err := cms.List(req.Context(), metav1.ListOptions{
 		LabelSelector: labelModuleUpload + "=true," + labelUploadModuleName + "=" + moduleName,
 	})
-	if err != nil {
-		httperr.Write(w, req, err)
+	if h.moduleActor(w, req, err) == nil {
 		return
 	}
 	if len(list.Items) == 0 {
@@ -191,15 +191,15 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	for i := range list.Items {
-		if !uploadMatches(&list.Items[i], moduleName) {
+		if list.Items[i].Namespace != h.namespace || !uploadMatches(&list.Items[i], moduleName) {
 			httperr.WriteCode(w, req, http.StatusConflict, errors.New("upload does not match the selected package"))
 			return
 		}
 	}
-	if !h.currentUploadSource(w, req, source, moduleName) {
-		return
-	}
 	for i := range list.Items {
+		if !h.currentUploadSource(w, req, source, moduleName) {
+			return
+		}
 		if err := cms.Delete(req.Context(), list.Items[i].Name, moduleDeleteOptions(&list.Items[i])); err != nil && !apierrors.IsNotFound(err) {
 			httperr.Write(w, req, err)
 			return
@@ -210,11 +210,10 @@ func (h modulesHandler) deleteUpload(w http.ResponseWriter, req *http.Request) {
 
 func (h modulesHandler) uploadSource(w http.ResponseWriter, req *http.Request, name string) (*unstructured.Unstructured, bool) {
 	src, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	if h.moduleActor(w, req, err) == nil {
 		return nil, false
 	}
-	if strAt(src, "spec", "type") != "upload" || src.GetDeletionTimestamp() != nil {
+	if strAt(src, "spec", "type") != "upload" || !identifiedCatalogObject(src, name) {
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New("uploads need an active upload-type source"))
 		return nil, false
 	}

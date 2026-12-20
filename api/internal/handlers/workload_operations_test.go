@@ -39,20 +39,26 @@ func TestApprovedModuleInstallAndIndependentSourceRights(t *testing.T) {
 	account := seedUser(t, store, "installer", "installer", "installer-fixture-password")
 	pgBind(t, store, account, "installer")
 	sessions := auth.NewSessionStore(store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
+	token, csrf, err := sessions.Create(t.Context(), account)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rt := &access.Runtime{Registry: reg, Store: store}
 	router := chi.NewRouter()
-	router.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	router.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(rt, nil))
 	MountModulesWithRegistry(router, reg, "gameplane-system")
 	call := func(method, path string, body any) *httptest.ResponseRecorder {
 		t.Helper()
-		u := loadedBindingUser(t, sessions, account)
 		raw, err := json.Marshal(body)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx := auth.WithUser(t.Context(), u)
+		req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(raw))
+		req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
+		req.Header.Set("X-Gameplane-CSRF", csrf)
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw)))
+		router.ServeHTTP(rec, req)
 		return rec
 	}
 	if rr := call(http.MethodPost, "/modules", installRequest{Source: "games", Module: "reviewed", Version: "2"}); rr.Code != 201 {

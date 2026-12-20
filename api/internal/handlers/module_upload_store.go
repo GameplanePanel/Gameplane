@@ -16,11 +16,9 @@ import (
 // The operator indexes the name inside module.yaml, with binaryData
 // taking precedence. Labels alone cannot establish which bundle is changed.
 func uploadMatches(cm *corev1.ConfigMap, name string) bool {
-	if cm.DeletionTimestamp != nil || cm.Labels[labelModuleUpload] != "true" || cm.Labels[labelUploadModuleName] != name {
+	if cm == nil || cm.UID == "" || cm.Name == "" || cm.ResourceVersion == "" || cm.DeletionTimestamp != nil ||
+		cm.Labels[labelModuleUpload] != "true" || cm.Labels[labelUploadModuleName] != name {
 		return false
-	}
-	if len(cm.Data) == 0 && len(cm.BinaryData) == 0 {
-		return true
 	}
 	raw, ok := cm.BinaryData["module.yaml"]
 	if !ok {
@@ -57,7 +55,7 @@ func (h modulesHandler) writeUploadedPackage(w http.ResponseWriter, r *http.Requ
 		httperr.WriteCode(w, r, http.StatusBadRequest, errors.New("invalid module name or bundle size"))
 		return false
 	}
-	if !h.currentUploadSource(w, r, src, name) {
+	if !h.currentUploadSource(w, r, src, name) || !h.canPublish(w, r) {
 		return false
 	}
 	cm := &corev1.ConfigMap{
@@ -76,8 +74,11 @@ func (h modulesHandler) writeUploadedPackage(w http.ResponseWriter, r *http.Requ
 		httperr.Write(w, r, err)
 		return false
 	}
-	if !uploadMatches(existing, name) {
+	if !uploadMatches(existing, name) || existing.Name != cm.Name || existing.Namespace != h.namespace {
 		httperr.WriteCode(w, r, http.StatusConflict, errors.New("existing ConfigMap is not an upload for this module"))
+		return false
+	}
+	if !h.currentUploadSource(w, r, src, name) || !h.canPublish(w, r) {
 		return false
 	}
 	existing.BinaryData = files

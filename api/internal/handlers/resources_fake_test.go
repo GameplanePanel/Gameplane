@@ -7,20 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
-
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
-
-func mountResourcesRouter(k *kube.Client) *chi.Mux {
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
-	MountResources(r, reg, nil)
-	return r
-}
 
 func TestResources_NamespacedCRUD(t *testing.T) {
 	k := fakeKubeClient(redactTemplate(), newServerObj("gameplane-games", "alpha"))
@@ -91,7 +79,7 @@ func TestResources_ClusterScoped(t *testing.T) {
 		"spec":       map[string]any{"image": "x", "game": "minecraft", "version": "1"},
 	}
 	k := fakeKubeClient()
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	rr := doWithUser(t, r, "POST", "/templates/", body, testAdminUser())
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s, want 201", rr.Code, rr.Body)
@@ -108,8 +96,14 @@ func TestTemplateAuthoringRequiresClusterAdminDuty(t *testing.T) {
 	editor.Perms["other"] = map[string]map[string]struct{}{"*": {"templates:admin": {}}}
 	live := templateObj("minecraft", nil)
 	live.Object["spec"] = map[string]any{"image": "trusted", "displayName": "old"}
-	r := mountResourcesRouter(fakeKubeClient(live))
-	if rr := doWithUser(t, r, "POST", "/templates/", live.Object, editor); rr.Code != http.StatusForbidden {
+	testObjectIdentity(live)
+	reg := clusterTestRegistry(fakeKubeClient(live))
+	r := liveClusterTestRouter(t, reg, nil)
+	MountResources(r, reg, nil)
+	create := live.DeepCopy()
+	create.SetUID("")
+	create.SetResourceVersion("")
+	if rr := doWithUser(t, r, "POST", "/templates/", create.Object, editor); rr.Code != http.StatusForbidden {
 		t.Fatalf("create without local authoring: %d %s", rr.Code, rr.Body)
 	}
 	for _, field := range []string{"image", "command", "args", "env", "versions", "agent", "modpack", "futureField", "omitted"} {
@@ -148,7 +142,7 @@ func TestResources_ManagedTemplateBlocked(t *testing.T) {
 	})
 
 	k := fakeKubeClient(tmpl)
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",

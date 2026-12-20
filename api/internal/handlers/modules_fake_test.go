@@ -10,14 +10,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
-
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -44,7 +46,7 @@ func newModule(name string, spec map[string]any) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Module",
-		"metadata":   map[string]any{"name": name},
+		"metadata":   map[string]any{"name": name, "uid": "uid-" + name, "resourceVersion": "1"},
 		"spec":       spec,
 	}}
 }
@@ -59,15 +61,35 @@ func newSource(name string, modules []any) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "ModuleSource",
-		"metadata":   map[string]any{"name": name},
+		"metadata":   map[string]any{"name": name, "uid": "uid-" + name, "resourceVersion": "1"},
 		"status":     map[string]any{"modules": modules},
 	}}
 }
 
-func mountModulesRouter(k *kube.Client) http.Handler {
-	r := chi.NewRouter()
-	MountModules(r, k, "gameplane-system")
-	return r
+func mountModulesRouter(t *testing.T, k *kube.Client) http.Handler {
+	t.Helper()
+	// Mirror API-assigned identities on writes so update and deletion
+	// preconditions exercise a specific object, including on re-upload.
+	k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("create", "*", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		testObjectIdentity(action.(clienttesting.CreateAction).GetObject().(*unstructured.Unstructured))
+		return false, nil, nil
+	})
+	k.Typed.(*kubefake.Clientset).PrependReactor("create", "configmaps", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		cm := action.(clienttesting.CreateAction).GetObject().(*corev1.ConfigMap)
+		cm.UID, cm.ResourceVersion = types.UID("uid-"+cm.Name), "1"
+		return false, nil, nil
+	})
+	reg := clusterTestRegistry(k)
+	r := liveClusterTestRouter(t, reg, nil)
+	MountModulesWithRegistry(r, reg, "gameplane-system")
+	// Existing positive route cases use an authenticated administrator.
+	// Scoped tests pass their own principal through doWithUser.
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if auth.UserFromContext(req.Context()) == nil {
+			req = req.WithContext(auth.WithUser(req.Context(), testAdminUser()))
+		}
+		r.ServeHTTP(w, req)
+	})
 }
 
 func do(t *testing.T, h http.Handler, method, path string, body any) *httptest.ResponseRecorder {
@@ -88,7 +110,7 @@ func TestMountModules_ListSourcesAndInstalled(t *testing.T) {
 		newSource("upstream", []any{map[string]any{"name": "minecraft"}}),
 		newModule("mc", map[string]any{"source": map[string]any{"name": "upstream"}, "name": "minecraft", "version": "1.21"}),
 	)
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 
 	rr := do(t, r, "GET", "/modules/sources", nil)
 	if rr.Code != 200 {
@@ -103,7 +125,7 @@ func TestMountModules_ListSourcesAndInstalled(t *testing.T) {
 
 func TestMountModules_GetInstalled(t *testing.T) {
 	k := fakeKubeClient(newModule("alpha", map[string]any{"source": map[string]any{"name": "u"}, "name": "x", "version": "1"}))
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 
 	rr := do(t, r, "GET", "/modules/alpha", nil)
 	if rr.Code != 200 {
@@ -118,7 +140,7 @@ func TestMountModules_GetInstalled(t *testing.T) {
 
 func TestMountModules_Install(t *testing.T) {
 	k := fakeKubeClient()
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 
 	t.Run("happy path", func(t *testing.T) {
 		body := map[string]any{"source": "upstream", "module": "minecraft", "version": "1.21"}
@@ -178,7 +200,7 @@ func TestMountModules_Install(t *testing.T) {
 
 func TestMountModules_Upgrade(t *testing.T) {
 	k := fakeKubeClient(newModule("alpha", map[string]any{"source": map[string]any{"name": "u"}, "name": "x", "version": "1.0"}))
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 	rr := do(t, r, "PATCH", "/modules/alpha", map[string]any{"version": "1.1"})
 	if rr.Code != 200 {
 		t.Fatalf("upgrade: %d %s", rr.Code, rr.Body)
@@ -187,7 +209,7 @@ func TestMountModules_Upgrade(t *testing.T) {
 
 func TestMountModules_Uninstall(t *testing.T) {
 	k := fakeKubeClient(newModule("alpha", map[string]any{"source": map[string]any{"name": "u"}, "name": "x", "version": "1.0"}))
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 	rr := do(t, r, "DELETE", "/modules/alpha", nil)
 	if rr.Code != http.StatusNoContent {
 		t.Fatalf("uninstall: %d %s", rr.Code, rr.Body)
@@ -218,7 +240,7 @@ func TestMountModules_Catalog(t *testing.T) {
 			"previousDigest":  "sha256:bbb",
 		}),
 	)
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 	rr := do(t, r, "GET", "/modules/catalog", nil)
 	if rr.Code != 200 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -264,7 +286,7 @@ func TestMountModules_Catalog_InstalledOnlyHasEmptySourcesNotNull(t *testing.T) 
 			"appliedVersion": "1.0",
 		}),
 	)
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 	rr := do(t, r, "GET", "/modules/catalog", nil)
 	if rr.Code != 200 {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)

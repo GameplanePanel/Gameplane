@@ -73,12 +73,8 @@ func publicModuleSource(src *unstructured.Unstructured) *unstructured.Unstructur
 	return obj
 }
 
-func publicInstallation(req *http.Request, mod *unstructured.Unstructured) *unstructured.Unstructured {
-	u := auth.UserFromContext(req.Context())
-	if u == nil {
-		return mod
-	}
-	if u.Can("modules:read", true, scope.RequestedCluster(req), "") {
+func publicInstallation(req *http.Request, u *auth.User, mod *unstructured.Unstructured) *unstructured.Unstructured {
+	if u != nil && u.Can("modules:read", true, scope.RequestedCluster(req), "") {
 		out := mod.DeepCopy()
 		out.SetAnnotations(nil)
 		out.SetManagedFields(nil)
@@ -97,9 +93,32 @@ func publicInstallation(req *http.Request, mod *unstructured.Unstructured) *unst
 	return out
 }
 
+func identifiedCatalogObject(obj *unstructured.Unstructured, name string) bool {
+	return obj != nil && name != "" && obj.GetName() == name && obj.GetNamespace() == "" && obj.GetUID() != "" &&
+		obj.GetResourceVersion() != "" && obj.GetDeletionTimestamp() == nil
+}
+
+// The historical manager may select an unindexed version. A narrower
+// installer or upgrader needs the exact source and its current offering.
+func (h modulesHandler) installationSource(w http.ResponseWriter, req *http.Request, source, name, version string) (string, bool) {
+	u := h.moduleActor(w, req, nil)
+	if u == nil {
+		return "", false
+	}
+	if u.Can("modules:manage", true, scope.RequestedCluster(req), "") {
+		return "", true
+	}
+	uid := h.catalogSourceUID(req, source, name, version)
+	if uid == "" {
+		http.Error(w, "package is unavailable", http.StatusForbidden)
+		return "", false
+	}
+	return uid, h.moduleActor(w, req, nil) != nil
+}
+
 func (h modulesHandler) catalogSourceUID(req *http.Request, source, name, version string) string {
 	src, err := h.k.Dynamic.Resource(kube.GVRModuleSource).Get(req.Context(), source, metav1.GetOptions{})
-	if err != nil || src.GetDeletionTimestamp() != nil {
+	if err != nil || src == nil || src.GetName() != source || src.GetNamespace() != "" || src.GetDeletionTimestamp() != nil {
 		return ""
 	}
 	for _, entry := range sourcePackages(src) {

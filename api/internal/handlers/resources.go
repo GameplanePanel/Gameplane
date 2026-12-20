@@ -72,6 +72,9 @@ func mountResources(r chi.Router, reg *kube.Registry, store *db.Store, a *audit.
 
 func mountOne(r chi.Router, reg *kube.Registry, store *db.Store, auditor *audit.Auditor, path string, gvr schema.GroupVersionResource, content *registryHandler) {
 	r.Route("/"+path, func(r chi.Router) {
+		if cluster(gvr) {
+			r.Use(catalogAccess(reg, store, nil))
+		}
 		r.Get("/", listHandler(reg, gvr))
 		r.Post("/", createHandler(reg, gvr, auditor, content))
 		r.Get("/{name}", getHandler(reg, gvr))
@@ -196,10 +199,10 @@ func listHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handl
 		)
 		if cluster(gvr) {
 			list, err = k.Dynamic.Resource(gvr).List(req.Context(), metav1.ListOptions{})
+			if !currentTemplateReader(w, req, k) {
+				return
+			}
 			if err == nil && list != nil {
-				if !currentTemplateReader(w, req, k) {
-					return
-				}
 				for i := range list.Items {
 					list.Items[i] = *catalogTemplate(&list.Items[i])
 				}
@@ -256,10 +259,10 @@ func getHandler(reg *kube.Registry, gvr schema.GroupVersionResource) http.Handle
 		)
 		if cluster(gvr) {
 			obj, err = k.Dynamic.Resource(gvr).Get(req.Context(), name, metav1.GetOptions{})
+			if !currentTemplateReader(w, req, k) {
+				return
+			}
 			if err == nil && obj != nil {
-				if !currentTemplateReader(w, req, k) {
-					return
-				}
 				obj = catalogTemplate(obj)
 			}
 		} else {
@@ -369,6 +372,9 @@ func createHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		var created *unstructured.Unstructured
 		if cluster(gvr) {
 			created, err = k.Dynamic.Resource(gvr).Create(req.Context(), obj, metav1.CreateOptions{})
+			if !currentTemplateReader(w, req, k) {
+				return
+			}
 			if err == nil && created != nil {
 				created = catalogTemplate(created)
 			}
@@ -556,6 +562,9 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 			var getErr error
 			if cluster(gvr) {
 				liveOther, getErr = k.Dynamic.Resource(gvr).Get(req.Context(), name, metav1.GetOptions{})
+				if !currentTemplateReader(w, req, k) {
+					return
+				}
 			} else {
 				ns, ok := resolveNS(w, req)
 				if !ok {
@@ -580,6 +589,9 @@ func updateHandler(reg *kube.Registry, gvr schema.GroupVersionResource, auditor 
 		var updated *unstructured.Unstructured
 		if cluster(gvr) {
 			updated, err = k.Dynamic.Resource(gvr).Update(req.Context(), obj, metav1.UpdateOptions{})
+			if !currentTemplateReader(w, req, k) {
+				return
+			}
 			if err == nil && updated != nil {
 				updated = catalogTemplate(updated)
 			}
@@ -659,6 +671,9 @@ func deleteHandler(reg *kube.Registry, store *db.Store, gvr schema.GroupVersionR
 		var deleted *unstructured.Unstructured
 		if cluster(gvr) {
 			live, getErr := k.Dynamic.Resource(gvr).Get(req.Context(), name, metav1.GetOptions{})
+			if !currentTemplateReader(w, req, k) {
+				return
+			}
 			if getErr != nil {
 				httperr.Write(w, req, getErr)
 				return

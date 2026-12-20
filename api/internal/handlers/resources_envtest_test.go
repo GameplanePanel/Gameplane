@@ -171,10 +171,6 @@ func TestResources_ProbeHosts(t *testing.T) {
 				"metadata": map[string]any{"name": name}, "spec": tc.spec}
 			write := func(method, path string, payload map[string]any) *http.Response {
 				t.Helper()
-				if tc.kind == "GameTemplate" {
-					// Pass template authoring authorization to exercise CRD validation.
-					return doWithUser(t, mountedR, method, path, payload, testAdminUser()).Result()
-				}
 				return doWithUser(t, serverRoutes, method, path, payload, admin).Result()
 			}
 			assertInvalid := func(method, path string, payload map[string]any, field string) {
@@ -276,12 +272,12 @@ func TestResources_TemplateIsClusterScoped(t *testing.T) {
 			Delete(context.Background(), name, metav1.DeleteOptions{})
 	})
 
-	resp := doWithUser(t, mountedR, http.MethodPost, "/templates", body, testAdminUser()).Result()
+	resp := catalogEnvRequest(t, http.MethodPost, "/templates", body)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /templates status = %d, want 201; body=%s", resp.StatusCode, raw)
 	}
 
-	resp = doJSON(t, http.MethodGet, "/templates/"+name, nil)
+	resp = catalogEnvRequest(t, http.MethodGet, "/templates/"+name, nil)
 	if raw := readBody(t, resp); resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /templates/%s status = %d: %s", name, resp.StatusCode, raw)
 	}

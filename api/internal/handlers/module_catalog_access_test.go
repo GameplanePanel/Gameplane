@@ -38,7 +38,7 @@ func TestModuleCatalogVersionsBelongToEachSource(t *testing.T) {
 	denied := sourceWithPackage("excluded", "3.0.0", "3.0.0")
 	denied.Object["spec"] = map[string]any{"type": "upload", "allow": []any{"other"}}
 	k := fakeKubeClient(a, b, stub, gone, denied)
-	router := mountModulesRouter(k)
+	router := mountModulesRouter(t, k)
 	user := &auth.User{ID: 54, Perms: map[string]map[string]map[string]struct{}{scope.DefaultCluster: {"*": {"modules:catalog:read": {}, "modules:installed:read": {}, "modules:install": {}}}}}
 	rr := doWithUser(t, router, http.MethodGet, "/modules/catalog", nil, user)
 	if rr.Code != 200 || strings.Contains(rr.Body.String(), "private") || strings.Contains(rr.Body.String(), "old-digest") || strings.Contains(rr.Body.String(), "secret-ref") {
@@ -90,16 +90,19 @@ func TestModuleOperationsConcealUnrelatedResources(t *testing.T) {
 	mod := newModuleWithStatus("secret-install", map[string]any{"name": "bundle", "source": map[string]any{"name": "uploads"}}, map[string]any{"appliedTemplate": "arena", "lastError": "in use by private-server", "conditions": []any{map[string]any{"type": "Ready", "reason": "InUse", "message": "private-server"}}})
 	gs := newServerObj(scope.DefaultNamespace, "private-server")
 	_ = unstructured.SetNestedField(gs.Object, "arena", "spec", "templateRef", "name")
-	k := fakeKubeClient(src, mod, gs)
-	router := mountModulesRouter(k)
+	testObjectIdentity(gs)
+	tmpl := templateObj("arena", nil)
+	testObjectIdentity(tmpl)
+	k := fakeKubeClient(src, mod, gs, tmpl)
+	router := mountModulesRouter(t, k)
 	editor := moduleSourceEditor()
 	for _, target := range []string{"/modules/sources/uploads", "/modules/sources/uploads/upload/bundle"} {
 		if rr := doWithUser(t, router, http.MethodDelete, target, nil, editor); rr.Code != 409 || strings.Contains(rr.Body.String(), "secret-install") {
 			t.Errorf("exposed installation via %s: %d %s", target, rr.Code, rr.Body)
 		}
 	}
-	viewer := testOperatorUser()
-	viewer.Perms[scope.DefaultCluster]["*"]["modules:read"] = struct{}{}
+	viewer := inventoryUser(scope.DefaultCluster, "*", "modules:read")
+	viewer.Perms[scope.DefaultCluster]["*"]["modules:uninstall"] = struct{}{}
 	for _, target := range []string{"/modules", "/modules/secret-install", "/modules/catalog"} {
 		if rr := doWithUser(t, router, http.MethodGet, target, nil, viewer); rr.Code != 200 || strings.Contains(rr.Body.String(), "private-server") {
 			t.Errorf("unverified server through %s: %d %s", target, rr.Code, rr.Body)

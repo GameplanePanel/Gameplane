@@ -82,7 +82,7 @@ func TestResources_Update_NamespacedSuccess(t *testing.T) {
 
 func TestResources_Update_ClusterUnmanagedSuccess(t *testing.T) {
 	k := fakeKubeClient(templateObj("minecraft", nil)) // no managed-by label
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameTemplate",
@@ -108,7 +108,7 @@ func TestResources_Update_BadJSON(t *testing.T) {
 // template name in the conflict message.
 func TestResources_ManagedTemplate_ModNameFallback(t *testing.T) {
 	k := fakeKubeClient(templateObj("minecraft", map[string]string{"gameplane.local/managed-by": "Module"}))
-	r := mountResourcesRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameTemplate",

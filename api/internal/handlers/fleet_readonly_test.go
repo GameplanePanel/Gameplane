@@ -103,6 +103,18 @@ func TestMCPPlacementReadUsesCurrentActorAndSelectedTemplate(t *testing.T) {
 			if visible && (rows.Items[0].TemplatesLimited == full || len(rows.Items[0].Templates) != 1 || len(rows.Items[0].SecurityFields) != 0) {
 				t.Fatal(rr.Body)
 			}
+			if visible {
+				for _, target := range []string{"/templates", "/templates/game"} {
+					catalog := tokenProjection(t.Context(), r, bearer, "GET", target)
+					want := http.StatusForbidden
+					if full {
+						want = http.StatusOK
+					}
+					if catalog.Code != want || strings.Contains(catalog.Body.String(), "private-image") != full || strings.Contains(catalog.Body.String(), "sensitive-key") {
+						t.Fatalf("%s: %d %s", target, catalog.Code, catalog.Body)
+					}
+				}
+			}
 		})
 	}
 }

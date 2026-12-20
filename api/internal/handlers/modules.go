@@ -38,8 +38,13 @@ import (
 // MountModules wires the /modules surface onto r. namespace holds the
 // uploaded bundle and translation ConfigMaps.
 func MountModules(r chi.Router, k *kube.Client, namespace string) {
+	mountModules(r, nil, k, namespace)
+}
+
+func mountModules(r chi.Router, reg *kube.Registry, k *kube.Client, namespace string) {
 	h := modulesHandler{k: k, namespace: namespace}
 	r.Route("/modules", func(r chi.Router) {
+		r.Use(catalogAccess(reg, nil, k))
 		r.Get("/", h.listInstalled)
 		r.Post("/", h.install)
 		r.Get("/sources", h.listSources)
@@ -151,13 +156,12 @@ type upgradeRequest struct {
 
 func (h modulesHandler) listSources(w http.ResponseWriter, req *http.Request) {
 	list, err := h.k.Dynamic.Resource(kube.GVRModuleSource).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	u := h.moduleActor(w, req, err)
+	if u == nil {
 		return
 	}
 	out := sourceListResponse{Items: make([]*unstructured.Unstructured, 0, len(list.Items))}
-	_, mcp := auth.MCPTokenFromContext(req.Context())
-	out.CanLinkCredential = !mcp && auth.UserFromContext(req.Context()).IsPrimaryAdmin()
+	out.CanLinkCredential = isPanelSession(req.Context()) && u.IsPrimaryAdmin()
 	for i := range list.Items {
 		out.Items = append(out.Items, publicModuleSource(&list.Items[i]))
 	}
@@ -166,12 +170,12 @@ func (h modulesHandler) listSources(w http.ResponseWriter, req *http.Request) {
 
 func (h modulesHandler) listInstalled(w http.ResponseWriter, req *http.Request) {
 	list, err := h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	u := h.moduleActor(w, req, err)
+	if u == nil {
 		return
 	}
 	for i := range list.Items {
-		list.Items[i] = *publicInstallation(req, &list.Items[i])
+		list.Items[i] = *publicInstallation(req, u, &list.Items[i])
 	}
 	writeJSON(w, list)
 }
@@ -179,11 +183,11 @@ func (h modulesHandler) listInstalled(w http.ResponseWriter, req *http.Request) 
 func (h modulesHandler) getInstalled(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
 	mod, err := h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	u := h.moduleActor(w, req, err)
+	if u == nil {
 		return
 	}
-	writeJSON(w, publicInstallation(req, mod))
+	writeJSON(w, publicInstallation(req, u, mod))
 }
 
 func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
@@ -203,13 +207,9 @@ func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("name must be a DNS label (lowercase, digits, hyphens)"))
 		return
 	}
-	sourceUID := ""
-	if u := auth.UserFromContext(req.Context()); u != nil && !u.Can("modules:manage", true, scope.RequestedCluster(req), "") {
-		sourceUID = h.catalogSourceUID(req, in.Source, in.Module, in.Version)
-		if sourceUID == "" {
-			http.Error(w, "package is unavailable", http.StatusForbidden)
-			return
-		}
+	sourceUID, ok := h.installationSource(w, req, in.Source, in.Module, in.Version)
+	if !ok {
+		return
 	}
 
 	desired := &unstructured.Unstructured{Object: map[string]any{
@@ -226,11 +226,9 @@ func (h modulesHandler) install(w http.ResponseWriter, req *http.Request) {
 		desired.SetAnnotations(map[string]string{"gameplane.local/approved-source-uid": sourceUID})
 	}
 	created, err := h.k.Dynamic.Resource(kube.GVRModule).Create(req.Context(), desired, metav1.CreateOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
+	if u := h.moduleActor(w, req, err); u != nil {
+		writeJSONCreated(w, publicInstallation(req, u, created))
 	}
-	writeJSONCreated(w, publicInstallation(req, created))
 }
 
 func (h modulesHandler) upgrade(w http.ResponseWriter, req *http.Request) {
@@ -239,46 +237,52 @@ func (h modulesHandler) upgrade(w http.ResponseWriter, req *http.Request) {
 	if !decodeAccessRequest(w, req, &in) {
 		return
 	}
-	patch := map[string]any{"spec": map[string]any{"version": in.Version}}
-	if u := auth.UserFromContext(req.Context()); u != nil && !u.Can("modules:manage", true, scope.RequestedCluster(req), "") {
-		current, err := h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(), name, metav1.GetOptions{})
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		uid := h.catalogSourceUID(req, strAt(current, "spec", "source", "name"), strAt(current, "spec", "name"), in.Version)
-		if uid == "" {
-			http.Error(w, "package is unavailable", http.StatusForbidden)
-			return
-		}
-		patch["metadata"] = map[string]any{"uid": current.GetUID(), "resourceVersion": current.GetResourceVersion(), "annotations": map[string]any{"gameplane.local/approved-source-uid": uid}}
+	current, err := h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		h.moduleActor(w, req, err)
+		return
 	}
+	if !identifiedCatalogObject(current, name) {
+		http.Error(w, "module unavailable", http.StatusConflict)
+		return
+	}
+	uid, ok := h.installationSource(w, req, strAt(current, "spec", "source", "name"), strAt(current, "spec", "name"), in.Version)
+	if !ok {
+		return
+	}
+	metadata := map[string]any{"uid": current.GetUID(), "resourceVersion": current.GetResourceVersion()}
+	if uid != "" {
+		metadata["annotations"] = map[string]any{"gameplane.local/approved-source-uid": uid}
+	}
+	patch := map[string]any{"metadata": metadata, "spec": map[string]any{"version": in.Version}}
 	body, _ := json.Marshal(patch)
 	updated, err := h.k.Dynamic.Resource(kube.GVRModule).Patch(
 		req.Context(), name, types.MergePatchType, body, metav1.PatchOptions{},
 	)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return
+	if u := h.moduleActor(w, req, err); u != nil {
+		writeJSON(w, publicInstallation(req, u, updated))
 	}
-	writeJSON(w, publicInstallation(req, updated))
 }
 
 func (h modulesHandler) uninstall(w http.ResponseWriter, req *http.Request) {
 	name := chi.URLParam(req, "name")
 	mod, err := h.k.Dynamic.Resource(kube.GVRModule).Get(req.Context(), name, metav1.GetOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	if h.moduleActor(w, req, err) == nil {
+		return
+	}
+	if !identifiedCatalogObject(mod, name) {
+		http.Error(w, "module unavailable", http.StatusConflict)
 		return
 	}
 	// Surface the in-use blocker (set by the operator's finalizer) as a
 	// 409 so the UI can render a useful error. Otherwise the Delete call
 	// would succeed (DeletionTimestamp set) and the user would never be
 	// told the resource is stuck on a finalizer.
-	if blocker, err := h.uninstallBlocker(req, mod); err != nil {
-		httperr.Write(w, req, err)
+	blocker, err := h.uninstallBlocker(req, mod)
+	if h.moduleActor(w, req, err) == nil {
 		return
-	} else if blocker != "" {
+	}
+	if blocker != "" {
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New(blocker))
 		return
 	}
@@ -306,25 +310,39 @@ func (h modulesHandler) uninstallBlocker(req *http.Request, mod *unstructured.Un
 	if err != nil {
 		return "", err
 	}
+	// A module grant says nothing about which servers this caller may
+	// discover. Check every name, including those shown to administrators.
+	const hidden = "the module is still in use"
+	ctx := req.Context()
+	rt, u, cl := access.RuntimeFrom(ctx), auth.UserFromContext(ctx), scope.RequestedCluster(req)
+	reads := map[string]*collectionRead{}
 	var users []string
 	for i := range servers.Items {
 		ref, _, _ := unstructured.NestedString(servers.Items[i].Object, "spec", "templateRef", "name")
 		if ref == tmpl {
 			ns := servers.Items[i].GetNamespace()
-			if u := auth.UserFromContext(req.Context()); u != nil && !u.IsPrimaryAdmin() {
-				rt := access.RuntimeFrom(req.Context())
-				if rt == nil {
-					return "the module is still in use", nil
+			read := reads[ns]
+			if read == nil {
+				read = beginCollection(ctx, rt, h.k, cl, ns)
+				if read == nil || u == nil {
+					return hidden, nil
 				}
-				if _, visible := evaluateServer(req.Context(), rt, u.ID, scope.RequestedCluster(req), ns, &servers.Items[i]); !visible {
-					return "the module is still in use", nil
-				}
+				reads[ns] = read
+			}
+			b, visible := evaluateServer(ctx, rt, u.ID, cl, ns, &servers.Items[i])
+			if !visible || !read.record(&servers.Items[i], b.Snapshot) {
+				return hidden, nil
 			}
 			users = append(users, ns+"/"+servers.Items[i].GetName())
 		}
 	}
 	if len(users) == 0 {
 		return "", nil
+	}
+	for _, read := range reads {
+		if _, ok := read.current(ctx); !ok || len(read.stale) > 0 {
+			return hidden, nil
+		}
 	}
 	return "GameTemplate \"" + tmpl + "\" is still in use by: " + joinNames(users), nil
 }
@@ -365,16 +383,18 @@ func readyConditionReason(obj map[string]any) string {
 // into a single per-name aggregate.
 func (h modulesHandler) catalog(w http.ResponseWriter, req *http.Request) {
 	sources, err := h.k.Dynamic.Resource(kube.GVRModuleSource).List(req.Context(), metav1.ListOptions{})
-	if err != nil {
-		httperr.Write(w, req, err)
+	u := h.moduleActor(w, req, err)
+	if u == nil {
 		return
 	}
 	mods := &unstructured.UnstructuredList{}
-	if canReadInstallations(req) {
+	if canReadInstallations(req, u) {
 		mods, err = h.k.Dynamic.Resource(kube.GVRModule).List(req.Context(), metav1.ListOptions{})
-		if err != nil {
-			httperr.Write(w, req, err)
+		if u = h.moduleActor(w, req, err); u == nil {
 			return
+		}
+		if !canReadInstallations(req, u) {
+			mods = &unstructured.UnstructuredList{}
 		}
 	}
 

@@ -10,10 +10,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/archetypes"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/packager"
 	"github.com/GameplanePanel/gameplane/gp-module/pkg/preview"
@@ -169,6 +166,9 @@ func (h modulesHandler) builderScaffold(w http.ResponseWriter, req *http.Request
 		ReadmeMd:     files.ReadmeMD,
 		IconBase64:   files.IconBase64,
 	}
+	if h.moduleActor(w, req, nil) == nil {
+		return
+	}
 	writeJSON(w, resp)
 }
 
@@ -225,6 +225,9 @@ func (h modulesHandler) builderValidate(w http.ResponseWriter, req *http.Request
 		ErrorCount:   errorCount,
 		WarningCount: warningCount,
 		Findings:     findings,
+	}
+	if h.moduleActor(w, req, nil) == nil {
+		return
 	}
 	writeJSON(w, resp)
 }
@@ -293,6 +296,9 @@ func (h modulesHandler) builderPreview(w http.ResponseWriter, req *http.Request)
 			Size:      res.Storage.Size,
 			MountPath: res.Storage.MountPath,
 		},
+	}
+	if h.moduleActor(w, req, nil) == nil {
+		return
 	}
 	writeJSON(w, resp)
 }
@@ -370,8 +376,7 @@ func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) 
 	// Publish a bundle in an upload source. Module installation is a
 	// separate action and requires independent authority.
 	if body.TargetSource != "" {
-		if u := auth.UserFromContext(req.Context()); u != nil && !rbac.InfrastructureAllowed(u, scope.RequestedCluster(req), "", "moduleSources:upload", "modules:manage") {
-			http.Error(w, "uploading to a module source requires upload permission", http.StatusForbidden)
+		if !h.canPublish(w, req) {
 			return
 		}
 		src, ok := h.uploadSource(w, req, body.TargetSource)
@@ -393,6 +398,9 @@ func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
+	if h.moduleActor(w, req, nil) == nil {
+		return
+	}
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", body.Name+".tar.gz"))
 	w.WriteHeader(http.StatusOK)
