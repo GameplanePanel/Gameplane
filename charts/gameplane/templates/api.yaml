@@ -97,6 +97,11 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [get]
+  # Verify a numeric native LoadBalancer endpoint before publishing it on
+  # a personal share. Pending ingress can still point at the ClusterIP.
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get]
   # Verify GameServer -> StatefulSet -> Pod controller ownership before
   # serving pod logs or accepting terminal input.
   - apiGroups: ["apps"]

@@ -68,8 +68,8 @@ describe("SharePage", () => {
       expect(oldSignal?.aborted).toBe(true);
       expect(screen.getByText("new-server")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
-      expect(Shares.resolve).toHaveBeenCalledTimes(2);
-      expect(vi.mocked(Shares.resolve).mock.calls[1][0]).toBe("new-token");
+      expect(vi.mocked(Shares.resolve).mock.calls.map(([token]) => token))
+        .toEqual(["old-token", "new-token", "new-token", "new-token"]);
     });
 
     it("T181: renders loading spinner initially", async () => {
@@ -79,6 +79,77 @@ describe("SharePage", () => {
 
       renderWithRouter("test-token");
       expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
+    });
+  });
+
+  describe("Live share authorization", () => {
+    it.each([
+      { status: "Running" },
+      { status: "Suspended", canStart: true },
+      { status: "Suspended", canStart: false },
+      { status: "Stopped", manuallyStopped: true },
+    ])("drops the entire %j card when the creator loses access", async (power) => {
+      vi.useFakeTimers();
+      vi.mocked(Shares.resolve)
+        .mockResolvedValueOnce({
+          serverName: "arena", instanceName: "Private brand", description: "Private world",
+          address: { host: "play.example", port: 1234 }, playersOnline: 3, ...power,
+        })
+        .mockResolvedValue({ serverName: "", status: "Unknown" });
+      renderWithRouter("test-token");
+      await act(async () => {});
+      expect(screen.getByText("arena")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(29999); });
+      expect(Shares.resolve).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByText("Link not available")).toBeInTheDocument();
+      expect(screen.queryByText(/arena|Private brand|Private world|play.example|3 players online/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /start server/i })).not.toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(Shares.resolve).toHaveBeenCalledTimes(2);
+    });
+
+    it("rechecks on focus without overlapping polls or ignoring Retry-After", async () => {
+      vi.useFakeTimers();
+      vi.mocked(Shares.resolve)
+        .mockResolvedValueOnce({ serverName: "arena", status: "Stopped", canStart: true })
+        .mockRejectedValueOnce(new APIError(429, "private", undefined, undefined, "60"))
+        .mockResolvedValue({ serverName: "arena", status: "Stopped", canStart: false });
+      renderWithRouter("test-token");
+      await act(async () => {});
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(Shares.resolve).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(59999);
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(Shares.resolve).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(Shares.resolve).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("Asleep")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /start server/i })).not.toBeInTheDocument();
+    });
+
+    it("does not let a late background response undo a denied wake", async () => {
+      vi.useFakeTimers();
+      const card = { serverName: "arena", status: "Suspended", canStart: true };
+      let finish!: (value: typeof card) => void;
+      vi.mocked(Shares.resolve)
+        .mockResolvedValueOnce(card)
+        .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+      vi.mocked(Shares.start).mockRejectedValue(new APIError(404, "not found"));
+      renderWithRouter("test-token");
+      await act(async () => {});
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+      const signal = vi.mocked(Shares.resolve).mock.calls[1][1];
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /start server/i })); });
+      expect(signal?.aborted).toBe(true);
+      await act(async () => finish(card));
+      expect(screen.getByText("Link not available")).toBeInTheDocument();
+      expect(screen.queryByText("arena")).not.toBeInTheDocument();
     });
   });
 
@@ -277,7 +348,7 @@ describe("SharePage", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
       expect(screen.getByText("Online")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(300000); });
-      expect(Shares.resolve).toHaveBeenCalledTimes(4);
+      expect(Shares.resolve).toHaveBeenCalledTimes(14); // Ten settled reviews, no more startup polls.
       expect(Shares.start).toHaveBeenCalledTimes(1);
       expect(screen.getByText("Online")).toBeInTheDocument();
     });
@@ -350,7 +421,9 @@ describe("SharePage", () => {
 
     it("shows the owner-must-start state if a manual stop races the wake request", async () => {
       vi.useFakeTimers();
-      vi.mocked(Shares.resolve).mockResolvedValue({ serverName: "survival", status: "Suspended", canStart: true });
+      vi.mocked(Shares.resolve)
+        .mockResolvedValueOnce({ serverName: "survival", status: "Suspended", canStart: true })
+        .mockResolvedValue({ serverName: "survival", status: "Stopped", manuallyStopped: true });
       vi.mocked(Shares.start).mockRejectedValue(new APIError(409, "private power details"));
       renderWithRouter("test-token");
       await act(async () => {});
@@ -360,10 +433,11 @@ describe("SharePage", () => {
       expect(screen.queryByText(/private power details|Link not available/)).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /start server/i })).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(300000); });
-      expect(Shares.resolve).toHaveBeenCalledTimes(1);
+      expect(Shares.resolve).toHaveBeenCalledTimes(11);
+      expect(screen.getByText("Stopped")).toBeInTheDocument();
     });
 
-    it("stops polling an accepted wake when the owner manually stops a still-Running server", async () => {
+    it("switches to settled refreshes when the owner manually stops a still-Running server", async () => {
       vi.useFakeTimers();
       vi.mocked(Shares.resolve)
         .mockResolvedValueOnce({ serverName: "survival", status: "Suspended", canStart: true })
@@ -375,7 +449,7 @@ describe("SharePage", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
       expect(screen.getByText("Stopped")).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(300000); });
-      expect(Shares.resolve).toHaveBeenCalledTimes(2);
+      expect(Shares.resolve).toHaveBeenCalledTimes(12);
       expect(screen.getByText("Stopped")).toBeInTheDocument();
     });
 
@@ -390,7 +464,7 @@ describe("SharePage", () => {
       expect(screen.getByText("Asleep")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /start server/i })).not.toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(300000); });
-      expect(Shares.resolve).toHaveBeenCalledTimes(2);
+      expect(Shares.resolve).toHaveBeenCalledTimes(12);
     });
 
     it("ends an accepted wake after five minutes even if successful polls still report sleep", async () => {
@@ -404,6 +478,7 @@ describe("SharePage", () => {
       expect(screen.getByText(/The server is starting up/)).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(screen.getByText("Still unavailable")).toBeInTheDocument();
+      expect(screen.queryByText("survival")).not.toBeInTheDocument();
       expect(screen.getByText(/taking longer than expected/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /start server/i })).not.toBeInTheDocument();
       const calls = vi.mocked(Shares.resolve).mock.calls.length;

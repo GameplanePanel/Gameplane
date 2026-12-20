@@ -137,6 +137,12 @@ func (s *Store) CreateShareLinkForServer(ctx context.Context, cluster, ns, serve
 // unknown, expired, or revoked token — the caller cannot distinguish these cases.
 // This is a pure read operation. Call TouchShareLink separately to update last_used.
 func (s *Store) LookupShareLink(ctx context.Context, rawToken string) (ShareLink, error) {
+	return LookupShareLinkIn(ctx, s.DB, rawToken)
+}
+
+// LookupShareLinkIn allows a public request to read the token and the
+// creator's effective access in the same database snapshot.
+func LookupShareLinkIn(ctx context.Context, q Reader, rawToken string) (ShareLink, error) {
 	// Hash the token.
 	tokenHash := hashShareLinkToken(rawToken)
 
@@ -148,7 +154,7 @@ func (s *Store) LookupShareLink(ctx context.Context, rawToken string) (ShareLink
 	var expiresAtStr sql.NullString
 	var createdAtStr string
 
-	err := s.DB.QueryRowContext(ctx,
+	err := q.QueryRowContext(ctx,
 		`SELECT id, cluster, namespace, server_name, server_uid, created_by, can_start, expires_at, revoked_at, created_at, last_used
 		 FROM share_links WHERE token_hash = ?`,
 		tokenHash).Scan(
@@ -215,7 +221,7 @@ func (s *Store) LookupShareLink(ctx context.Context, rawToken string) (ShareLink
 
 	// Check if the link is expired. A nil ExpiresAt means it never expires,
 	// so the expiry check is skipped entirely.
-	if link.ExpiresAt != nil && time.Now().After(*link.ExpiresAt) {
+	if link.ExpiresAt != nil && !time.Now().Before(*link.ExpiresAt) {
 		return ShareLink{}, ErrShareLinkInvalid
 	}
 

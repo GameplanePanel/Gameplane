@@ -447,7 +447,7 @@ func main() {
 	// middleware, the SFTP listing and the rename body check all share it. It is declared
 	// before the public routes so the SFTP login routes (spec 040) can use it too.
 	fileAccess := rbac.NewFileAccess(reg, reg)
-	handlers.MountPublicShares(r, reg, store, auth.ShareLimiter)
+	handlers.MountPublicShares(r, serverRuntime, auth.ShareLimiter)
 	// SFTP login (spec 040): service-token routes outside the protected group.
 	handlers.MountSFTPLogin(r, sessions, store, fileAccess, auditor)
 

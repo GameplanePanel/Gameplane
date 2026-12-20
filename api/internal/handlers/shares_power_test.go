@@ -27,13 +27,13 @@ func TestSharePowerPolicy(t *testing.T) {
 			store := newTestStore(t)
 			ownerID := insertShareTestUser(t, store, "owner-power-"+tc.name)
 			server := newShareTestServer("srv-power", ownerID)
-			server.Object["spec"] = map[string]any{"suspend": tc.suspended}
+			server.Object["spec"] = map[string]any{"suspend": tc.suspended, "idle": map[string]any{"enabled": true}}
 			server.Object["status"] = map[string]any{"phase": "Stopped"}
 			annotations := server.GetAnnotations()
 			// Include a stale idle marker for the manual stop, before reconciliation.
 			annotations["gameplane.local/idle-asleep-since"] = "2026-11-17T00:00:00Z"
 			server.SetAnnotations(annotations)
-			client := fakeKubeClient(server)
+			client := shareTestClient(server)
 			reg := kube.NewRegistry("local")
 			reg.Set("local", client)
 			token, _, err := store.CreateShareLink(t.Context(), "local", "gameplane-games", "srv-power", ownerID, tc.canStart, nil)

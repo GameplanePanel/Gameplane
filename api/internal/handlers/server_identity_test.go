@@ -133,7 +133,10 @@ func TestShareStart_ConditionsCheckedServerAndRejectsReplacement(t *testing.T) {
 			}
 			authorized := identityServer("authorized")
 			authorized.SetAnnotations(map[string]string{ownerIDAnnotation: strconv.FormatInt(ownerID, 10)})
-			k := fakeKubeClient(authorized)
+			if err := unstructured.SetNestedField(authorized.Object, true, "spec", "idle", "enabled"); err != nil {
+				t.Fatal(err)
+			}
+			k := shareTestClient(authorized)
 			dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
 			patches := 0
 			dyn.PrependReactor("patch", "gameservers", func(a ktesting.Action) (bool, runtime.Object, error) {

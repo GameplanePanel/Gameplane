@@ -172,7 +172,7 @@ func TestPublicSharesRecheckOwnerClientAndTokenAfterServerRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			reg := kube.NewRegistry("local")
-			k := fakeKubeClient(gs)
+			k := shareTestClient(gs)
 			reg.Set("local", k)
 			dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
 			dyn.PrependReactor("get", "gameservers", func(clienttesting.Action) (bool, runtime.Object, error) {
@@ -182,7 +182,7 @@ func TestPublicSharesRecheckOwnerClientAndTokenAfterServerRead(t *testing.T) {
 						t.Fatal(err)
 					}
 				case "changed-client":
-					reg.Set("local", fakeKubeClient(gs.DeepCopy()))
+					reg.Set("local", shareTestClient(gs.DeepCopy()))
 				case "lost-wake":
 					if err := store.SetShareLinkCanStart(t.Context(), "local", link.Namespace, link.ServerName, link.ID, link.ServerUID, time.Time{}, false); err != nil {
 						t.Fatal(err)

@@ -209,6 +209,10 @@ def check_native_permissions():
                        if "namespaces" in rule["resources"]]
     assert namespace_rules == [{"apiGroups": [""], "resources": ["namespaces"], "verbs": ["get"],
                                 "resourceNames": ["kube-system", "gameplane-games", "tenant-b"]}]
+    for role in games:
+        service_rules = [rule for rule in role["rules"] if "services" in rule["resources"]]
+        assert service_rules == [{"apiGroups": [""], "resources": ["services"], "verbs": ["get"]}]
+    assert all("services" not in rule["resources"] for rule in one(objects, "ClusterRole", "gameplane-api-read")["rules"])
     # The API acts only in its allow-list, so the granted namespace must reach it too.
     api = next(c for c in one(objects, "Deployment", "gameplane-api")["spec"]["template"]["spec"]["containers"]
                if c["name"] == "api")
