@@ -10,6 +10,7 @@ import (
 	"golang.org/x/mod/semver"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -162,6 +163,12 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 		err := r.apiReader().Get(ctx, types.NamespacedName{Name: mod.Status.AppliedTemplate}, &tmpl)
 		proof := tmpl.Annotations[provenance.ProofAnnotation]
 		if err == nil && ownedBy(&tmpl, &mod) && tmpl.DeletionTimestamp == nil && proof != provenance.PendingProof && (src.Spec.Verify == nil || proof != "") {
+			if tmpl.Annotations[localesPendingAnnotation] != "" {
+				if err := r.retryReadyLocales(ctx, &mod, &tmpl, src, entry.Reference); err != nil {
+					log.FromContext(ctx).Error(err, "unable to refresh module translations", "module", mod.Name)
+					return ctrl.Result{RequeueAfter: retryLocalesAfter}, nil
+				}
+			}
 			return ctrl.Result{}, nil
 		}
 		if err != nil && !apierrors.IsNotFound(err) {
@@ -275,6 +282,46 @@ func (r *ModuleReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctr
 	return ctrl.Result{RequeueAfter: localesRetry}, nil
 }
 
+// A locale retry cannot change the installed version, republish the
+// template or toggle Module readiness. Pull and verify the same digest,
+// then check the original Module and template again after the network call.
+func (r *ModuleReconciler) retryReadyLocales(ctx context.Context, mod *gameplanev1alpha1.Module, tmpl *gameplanev1alpha1.GameTemplate, src *gameplanev1alpha1.ModuleSource, reference string) error {
+	digest := mod.Status.AppliedDigest
+	if digest == "" || tmpl.Annotations[gameplanev1alpha1.LabelModuleDigest] != digest || tmpl.Annotations[localesPendingAnnotation] != digest {
+		return fmt.Errorf("locale retry does not match the installed digest")
+	}
+	fetcher, err := r.fetcherFor(ctx, src)
+	if err != nil {
+		return err
+	}
+	bundle, err := fetcher.Pull(ctx, mod.Spec.Name, mod.Status.AppliedVersion)
+	if err != nil {
+		return err
+	}
+	if bundle == nil || bundle.Digest != digest {
+		return fmt.Errorf("locale retry resolved different content")
+	}
+	verifier, err := r.verifierFor(ctx, src)
+	if err != nil {
+		return err
+	}
+	if err := verifier.Verify(ctx, reference, digest); err != nil {
+		return err
+	}
+	var live gameplanev1alpha1.Module
+	if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(mod), &live); err != nil {
+		return err
+	}
+	if live.UID != mod.UID || live.DeletionTimestamp != nil || live.Generation != mod.Generation ||
+		live.Status.AppliedDigest != digest || !ownedBy(tmpl, &live) {
+		return fmt.Errorf("installed Module changed during locale retry")
+	}
+	if err := r.refreshLocaleTemplate(ctx, tmpl); err != nil {
+		return err
+	}
+	return r.applyLocales(ctx, tmpl, bundle)
+}
+
 func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1alpha1.Module, bundle *modsrc.Bundle, version, sourceName string, verified bool) (*gameplanev1alpha1.GameTemplate, error) {
 	parsed := &gameplanev1alpha1.GameTemplate{}
 	if err := yaml.Unmarshal(bundle.TemplateYAML, parsed); err != nil {
@@ -312,6 +359,9 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 		desired.Annotations = map[string]string{}
 	}
 	desired.Annotations[gameplanev1alpha1.LabelModuleDigest] = bundle.Digest
+	if len(bundle.Locales) > 0 || len(bundle.OversizedLocales) > 0 {
+		desired.Annotations[localesPendingAnnotation] = bundle.Digest
+	}
 	if verified {
 		desired.Annotations[provenance.ProofAnnotation] = provenance.PendingProof
 	}
@@ -343,6 +393,11 @@ func (r *ModuleReconciler) applyTemplate(ctx context.Context, mod *gameplanev1al
 	}
 	if !ownedBy(&existing, mod) || existing.DeletionTimestamp != nil {
 		return nil, fmt.Errorf("template %q is owned by a different Module", desired.Name)
+	}
+	// Removing translations also has a ConfigMap and report to reconcile.
+	if existing.Annotations[localesPendingAnnotation] != "" || existing.Annotations[localesProblemsAnnotation] != "" ||
+		meta.FindStatusCondition(existing.Status.Conditions, gameplanev1alpha1.GameTemplateConditionLocalesValid) != nil {
+		desired.Annotations[localesPendingAnnotation] = bundle.Digest
 	}
 	existing.Spec = desired.Spec
 	existing.Labels = desired.Labels

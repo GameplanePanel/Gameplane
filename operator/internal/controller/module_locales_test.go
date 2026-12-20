@@ -207,12 +207,72 @@ func TestLocalePublicationRefusesForeignConfigAndStaleTemplate(t *testing.T) {
 	if err := r.Update(ctx, current); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := r.setLocalesFingerprint(ctx, tmpl, "stale"); changed || !apierrors.IsConflict(err) || tmpl.Annotations[localesProblemsAnnotation] != "" {
+	if changed, err := r.setLocalesFingerprint(ctx, tmpl, "stale", true); changed || !apierrors.IsConflict(err) || tmpl.Annotations[localesProblemsAnnotation] != "" {
 		t.Fatalf("stale fingerprint accepted: %v", err)
 	}
 	condition := localesCondition(localeOutcome{})
 	if err := r.setLocalesCondition(ctx, tmpl, &condition); !apierrors.IsConflict(err) || len(tmpl.Status.Conditions) != 0 {
 		t.Fatalf("stale condition accepted: %v", err)
+	}
+}
+
+func TestLocaleReportMergesOnlyUnrelatedStatusUpdates(t *testing.T) {
+	r, tmpl := newLocalesFixture(t, events.NewFakeRecorder(8))
+	ctx := t.Context()
+	newer := tmpl.DeepCopy()
+	newer.Status.InUseCount = 3
+	newer.Status.ObservedGeneration = tmpl.Generation
+	if err := r.Status().Update(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	out := localeOutcome{Problems: []string{"fr:unknown"}, PerLang: map[string]int{"fr": 1}}
+	if err := r.reportLocales(ctx, tmpl, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(tmpl), newer); err != nil {
+		t.Fatal(err)
+	}
+	cond := meta.FindStatusCondition(newer.Status.Conditions, gameplanev1alpha1.GameTemplateConditionLocalesValid)
+	if cond == nil || cond.Reason != "InvalidEntries" || newer.Status.InUseCount != 3 || newer.Annotations[localesProblemsAnnotation] != problemsFingerprint(out) {
+		t.Fatalf("lost concurrent status or locale report: %+v", newer)
+	}
+
+	newer.Annotations[localesProblemsAnnotation] = "another-report"
+	if err := r.Update(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reportLocales(ctx, tmpl, localeOutcome{}); err == nil {
+		t.Fatal("rebased a stale report across a new publication")
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(tmpl), newer); err != nil {
+		t.Fatal(err)
+	}
+	if newer.Annotations[localesProblemsAnnotation] != "another-report" {
+		t.Fatal("replaced the newer report")
+	}
+}
+
+func TestLocaleRetryRequiresOriginalTemplate(t *testing.T) {
+	for _, change := range []string{"uid", "generation", "spec", "controller", "condition"} {
+		t.Run(change, func(t *testing.T) {
+			r, tmpl := newLocalesFixture(t, nil)
+			stale := tmpl.DeepCopy()
+			switch change {
+			case "uid":
+				stale.UID = "other"
+			case "generation":
+				stale.Generation++
+			case "spec":
+				stale.Spec.Image = "another:latest"
+			case "controller":
+				stale.OwnerReferences = []metav1.OwnerReference{{Name: "other", UID: "other"}}
+			case "condition":
+				stale.Status.Conditions = []metav1.Condition{localesCondition(localeOutcome{})}
+			}
+			if err := r.refreshLocaleTemplate(t.Context(), stale); err == nil {
+				t.Fatalf("accepted a changed %s", change)
+			}
+		})
 	}
 }
 

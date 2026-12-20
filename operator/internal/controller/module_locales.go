@@ -5,17 +5,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -44,6 +48,8 @@ const (
 	// reported on a GameTemplate, so a re-pull of the same bundle does not
 	// repeat the Warning events. It is removed when the list is empty.
 	localesProblemsAnnotation = "gameplane.local/locales-problems"
+	// Keep a failed publication retryable after the Module reaches Ready.
+	localesPendingAnnotation = "gameplane.local/locales-pending"
 
 	eventReasonInvalidLocaleEntries = "InvalidLocaleEntries"
 	eventReasonLocalesTooLarge      = "LocalesTooLarge"
@@ -352,8 +358,7 @@ func (r *ModuleReconciler) moduleConfigMapNamespace() string {
 // GameTemplate, in the module ConfigMap namespace. It reports problems through the
 // template's LocalesValid condition and Warning events, which fire only when
 // the problem list changes. A translation problem never fails a module
-// install; the only error returned is a failed ConfigMap write or delete, so
-// the caller can retry later.
+// install. Return storage failures so a Ready module can retry publication.
 func (r *ModuleReconciler) applyLocales(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate, b *modsrc.Bundle) error {
 	if tmpl == nil || b == nil {
 		return nil
@@ -368,13 +373,8 @@ func (r *ModuleReconciler) applyLocales(ctx context.Context, tmpl *gameplanev1al
 			logger.Error(err, "unable to remove stale module translations")
 			return r.reportLocales(ctx, tmpl, localeOutcome{WriteErr: err})
 		}
-		if err := r.setLocalesCondition(ctx, tmpl, nil); err != nil {
-			logger.Error(err, "unable to clear the LocalesValid condition")
-		}
-		if _, err := r.setLocalesFingerprint(ctx, tmpl, ""); err != nil {
-			logger.Error(err, "unable to clear the locales problems fingerprint")
-		}
-		return nil
+		_, err := r.storeLocaleReport(ctx, tmpl, nil, "", true)
+		return err
 	}
 
 	ref, err := localesReference(b)
@@ -397,19 +397,13 @@ func (r *ModuleReconciler) applyLocales(ctx context.Context, tmpl *gameplanev1al
 }
 
 // reportLocales records out on the template's LocalesValid condition and, when
-// the problem list changed, emits the Warning events. It returns out.WriteErr.
+// the problem list changed, emits the Warning events.
 func (r *ModuleReconciler) reportLocales(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate, out localeOutcome) error {
-	logger := log.FromContext(ctx).WithValues("template", tmpl.Name)
 	cond := localesCondition(out)
 	cond.ObservedGeneration = tmpl.Generation
-	if err := r.setLocalesCondition(ctx, tmpl, &cond); err != nil {
-		logger.Error(err, "unable to record the LocalesValid condition")
-	}
-	changed, err := r.setLocalesFingerprint(ctx, tmpl, problemsFingerprint(out))
+	changed, err := r.storeLocaleReport(ctx, tmpl, &cond, problemsFingerprint(out), out.WriteErr == nil)
 	if err != nil {
-		// Without a stored fingerprint every re-pull would look new, so stay quiet.
-		logger.Error(err, "unable to record the locales problems fingerprint")
-		return out.WriteErr
+		return errors.Join(out.WriteErr, err)
 	}
 	if !changed {
 		return out.WriteErr
@@ -428,15 +422,59 @@ func (r *ModuleReconciler) reportLocales(ctx context.Context, tmpl *gameplanev1a
 	return out.WriteErr
 }
 
+// Store the condition and fingerprint against one template revision. The
+// use-count controller writes its own status on creation. Merge that status
+// after a conflict without adopting a different template or locale report.
+func (r *ModuleReconciler) storeLocaleReport(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate, cond *metav1.Condition, fp string, complete bool) (bool, error) {
+	var changed bool
+	var conflict error
+	err := retry.OnError(retry.DefaultRetry, apierrors.IsConflict, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if conflict != nil {
+			if err := r.refreshLocaleTemplate(ctx, tmpl); err != nil {
+				return err
+			}
+		}
+		conflict = r.setLocalesCondition(ctx, tmpl, cond)
+		if conflict == nil {
+			changed, conflict = r.setLocalesFingerprint(ctx, tmpl, fp, complete)
+		}
+		return conflict
+	})
+	return changed, err
+}
+
+func (r *ModuleReconciler) refreshLocaleTemplate(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate) error {
+	var current gameplanev1alpha1.GameTemplate
+	if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(tmpl), &current); err != nil {
+		return err
+	}
+	const kind = gameplanev1alpha1.GameTemplateConditionLocalesValid
+	if tmpl.UID == "" || current.UID != tmpl.UID || current.DeletionTimestamp != nil || current.Generation != tmpl.Generation ||
+		!equality.Semantic.DeepEqual(tmpl.Spec, current.Spec) ||
+		!equality.Semantic.DeepEqual(tmpl.OwnerReferences, current.OwnerReferences) ||
+		!maps.Equal(tmpl.Labels, current.Labels) || !maps.Equal(tmpl.Annotations, current.Annotations) ||
+		!equality.Semantic.DeepEqual(meta.FindStatusCondition(tmpl.Status.Conditions, kind), meta.FindStatusCondition(current.Status.Conditions, kind)) {
+		return fmt.Errorf("GameTemplate %q changed while publishing translations", tmpl.Name)
+	}
+	*tmpl = current
+	return nil
+}
+
 // setLocalesFingerprint stores fp in the template's problems annotation (or
 // removes the annotation when fp is empty). It reports whether the stored
 // value changed, which is when the problem list changed and events are due.
-func (r *ModuleReconciler) setLocalesFingerprint(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate, fp string) (bool, error) {
+func (r *ModuleReconciler) setLocalesFingerprint(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate, fp string, complete bool) (bool, error) {
 	prev := tmpl.Annotations[localesProblemsAnnotation]
-	if prev == fp {
+	if prev == fp && (!complete || tmpl.Annotations[localesPendingAnnotation] == "") {
 		return false, nil
 	}
 	patched := tmpl.DeepCopy()
+	if complete {
+		delete(patched.Annotations, localesPendingAnnotation)
+	}
 	if fp == "" {
 		delete(patched.Annotations, localesProblemsAnnotation)
 	} else {
@@ -449,7 +487,7 @@ func (r *ModuleReconciler) setLocalesFingerprint(ctx context.Context, tmpl *game
 		return false, fmt.Errorf("patch GameTemplate %s annotations: %w", tmpl.Name, err)
 	}
 	tmpl.Annotations, tmpl.ResourceVersion = patched.Annotations, patched.ResourceVersion
-	return fp != "", nil
+	return fp != "" && fp != prev, nil
 }
 
 func (r *ModuleReconciler) writeLocalesConfigMap(ctx context.Context, tmpl *gameplanev1alpha1.GameTemplate, key types.NamespacedName, data map[string]string) error {
