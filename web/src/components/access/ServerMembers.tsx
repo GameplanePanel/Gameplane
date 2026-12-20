@@ -12,7 +12,8 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 import { ASSIGNED_SERVERS_ONLY, panelRoleLabel } from "@/lib/panelRole";
 import { type ResourceTarget, resourceKey } from "@/lib/resourceTarget";
 import { assignmentVersion, expandGrantSelectors, type Grant, groupGrants } from "@/lib/serverAccess";
-import { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
+import type { Change, Decision } from "./DecisionChanges";
+import { MemberDecisionSummary } from "./MemberDecisionSummary";
 export { DecisionChanges, type Change, type Decision } from "./DecisionChanges";
 import { GrantList } from "./GrantEditor";
 import { EditorFooter } from "./EditorFooter";
@@ -44,12 +45,8 @@ const memberMessages = defineMessages({
   customHint: { id: "web.access.members.custom_hint", defaultMessage: "Choose individual actions for this member.", description: "Explains the custom permissions choice" },
   permissions: { id: "web.access.members.permissions", defaultMessage: "View permissions", description: "Expands the actual permissions in a role or assignment" },
   editSelections: { id: "web.access.members.edit_selections", defaultMessage: "Change selection", description: "Return to the server assignment form and discard the previous preview" },
-  noChanges: { id: "web.access.members.no_changes", defaultMessage: "No visible permissions change status.", description: "The decisions visible to this reviewer have the same before and after status" },
   previewContext: { id:"web.access.members.preview_context", defaultMessage:"{operation, select, invite {Invite {account} to {server}.} remove {Remove {account}’s direct access on {server}.} other {Change {account}’s direct access on {server}.}}", description:"Account, server and operation that the membership preview covers" },
   noDirectAssignment: { id:"web.access.members.no_direct_assignment", defaultMessage:"No direct assignment", description:"Empty direct assignment on one side of a membership comparison" },
-  permissionChanges: { id:"web.access.members.permission_changes", defaultMessage:"Permission changes", description:"Effective permissions whose status changes with the member assignment" },
-  effectCount: { id:"web.access.members.effect_count", defaultMessage:"{kind, select, gained {Newly allowed} other {No longer allowed}} ({count, number})", description:"Number of visible permission decisions that gain or lose allowed status" },
-  otherDecisions: { id: "web.access.members.other_decisions", defaultMessage: "Permissions with unchanged status ({count})", description: "Expands permission evidence for decisions with the same before and after outcome" },
 });
 const copy: Record<keyof typeof memberMessages, MessageDescriptor> = memberMessages;
 
@@ -495,26 +492,4 @@ function AssignmentSummary({assignment, options}: {assignment?: Assignment; opti
     </div>}
     {grants.length > 0 && <GrantList grants={grants} />}
   </div>;
-}
-
-function MemberDecisionSummary({changes}: {changes: Change[]}) {
-  const intl = useOptionalIntl();
-  const [showUnchanged, setShowUnchanged] = useState(false);
-  const changed = changes.filter(({before,after}) => before.status !== after.status);
-  const unchanged = changes.filter(({before,after}) => before.status === after.status);
-  const gained = changed.filter(({after}) => after.status === "permitted").length;
-  const lost = changed.filter(({before}) => before.status === "permitted").length;
-  return <section className="min-w-0 space-y-3">
-    <div className="flex flex-wrap items-center gap-2">
-      <h3 className="font-semibold">{intl.formatMessage(copy.permissionChanges)}</h3>
-      {gained > 0 && <Chip size="sm" variant="soft" color="success">{intl.formatMessage(copy.effectCount,{kind:"gained",count:gained})}</Chip>}
-      {lost > 0 && <Chip size="sm" variant="soft" color="danger">{intl.formatMessage(copy.effectCount,{kind:"lost",count:lost})}</Chip>}
-    </div>
-    {changed.length ? <DecisionChanges changes={changed} /> : <p className="text-sm text-muted">{intl.formatMessage(copy.noChanges)}</p>}
-    {unchanged.length > 0 && <details className="min-w-0 rounded-lg border border-border px-3 py-2 text-sm"
-      onToggle={event => setShowUnchanged(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{intl.formatMessage(copy.otherDecisions,{count:unchanged.length})}</summary>
-      {showUnchanged && <div className="mt-2"><DecisionChanges changes={unchanged} /></div>}
-    </details>}
-  </section>;
 }
