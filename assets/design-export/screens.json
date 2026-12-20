@@ -3310,5 +3310,29 @@
     "width": 936,
     "height": 188,
     "hash": "e5a0552425c7634911680ee0e6726c127420f10bda7155404e8a484a84372c7a"
+  },
+  {
+    "file": "531700724-1",
+    "figId": "531700724:1",
+    "name": "Gameplane/Cluster roles — Template matches and stale edits",
+    "width": 960,
+    "height": 654,
+    "hash": "5bc4b4e5425a0afa39fb02fb04aee5da270e600a8b65036328c9f47871ba49df"
+  },
+  {
+    "file": "531700724-41",
+    "figId": "531700724:41",
+    "name": "Gameplane/Notifications — Replace and remove SMTP credentials",
+    "width": 960,
+    "height": 766,
+    "hash": "94fc2d7da9b856140748d7f80586b998f34776d49313532ea765d2faa6c87f4f"
+  },
+  {
+    "file": "531700724-101",
+    "figId": "531700724:101",
+    "name": "Gameplane/Template permissions — Revision and partial review",
+    "width": 1128,
+    "height": 782,
+    "hash": "fc44c960de64c71a7224f24610f1722435a2dcf020c241cf5e022b4697463f2b"
   }
 ]
