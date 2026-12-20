@@ -85,6 +85,13 @@ function BundleForm({ open, onOpenChange, sources, onUploaded, disabled, cluster
       await onUploaded();
       onOpenChange(false);
     } catch (err) {
+      if (err instanceof APIError && [401, 403, 404, 409].includes(err.status)) {
+        // A new installation, changed source or revoked duty invalidates
+        // the preview. Let the same file be selected again for a fresh check.
+        setPreview(null);
+        setFile(null);
+        if (fileInput.current) fileInput.current.value = "";
+      }
       setError(err instanceof APIError ? err.body || err.message : (err as Error).message);
     } finally {
       setBusy(false);

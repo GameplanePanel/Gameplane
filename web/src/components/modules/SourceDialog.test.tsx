@@ -444,19 +444,22 @@ describe("SourceDialog", () => {
     });
   });
 
-  it("prefills keyed verify when editing a signed source", () => {
+  it("keeps the transparency log requirement when saving a signed source", async () => {
+    const onConfirm = vi.fn();
     const signed = makeModuleSource({
       metadata: { name: "upstream" },
       spec: {
         type: "oci",
         oci: { url: "ghcr.io/x", modules: [{ name: "mc" }] },
-        verify: { key: { name: "cosign-pub" } },
+        verify: { key: { name: "cosign-pub" }, requireTransparencyLog: true },
       },
     });
     renderWithQuery(
-      <SourceDialog open onOpenChange={() => undefined} source={signed} onConfirm={vi.fn()} />,
+      <SourceDialog open onOpenChange={() => undefined} source={signed} onConfirm={onConfirm} />,
     );
     expect(screen.getByDisplayValue("cosign-pub")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onConfirm).toHaveBeenCalledWith({ name: "upstream", spec: signed.spec });
   });
 
   it("validates git source requires URL", async () => {

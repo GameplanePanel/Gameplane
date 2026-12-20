@@ -83,6 +83,7 @@ interface form {
   verifyKeySecret: string;
   verifyIssuer: string;
   verifyIdentity: string;
+  requireTransparencyLog?: boolean;
 }
 
 const emptyForm: form = {
@@ -122,6 +123,7 @@ function formFrom(source: ModuleSource): form {
     verifyKeySecret: verify?.key?.name ?? "",
     verifyIssuer: verify?.keyless?.issuer ?? "",
     verifyIdentity: verify?.keyless?.identity ?? "",
+    requireTransparencyLog: verify?.requireTransparencyLog,
   };
 }
 
@@ -159,6 +161,7 @@ export function specFrom(f: form): ModuleSourceSpec {
           keyless: { issuer: f.verifyIssuer.trim(), identity: f.verifyIdentity.trim() },
         };
       }
+      if (spec.verify && f.requireTransparencyLog) spec.verify.requireTransparencyLog = true;
       break;
     case "git":
       spec.git = {

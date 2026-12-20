@@ -352,6 +352,7 @@ function ModulesCatalog({ cluster, clusterDisplayName, access, clusterSelector, 
         open={buildOpen}
         onOpenChange={setBuildOpen}
         sources={access.upload && !sourcesError ? uploadSources : []}
+        requireUploadPreview={!access.upgrade}
         sourceUIDs={sourceUIDs}
         onInstalled={async () => {
           setPageError(null);

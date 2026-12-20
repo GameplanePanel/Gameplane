@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { APIError } from "@/lib/api";
 import { validModuleName } from "@/lib/modulePermissions";
+import { useBuilderPublication } from "./useBuilderPublication";
 import {
   ModuleBuilder,
   type BuilderPortDef,
@@ -47,6 +48,7 @@ interface BuildModuleDialogProps {
   onOpenChange: (open: boolean) => void;
   sources: string[];
   sourceUIDs?: ReadonlyMap<string, string | undefined>;
+  requireUploadPreview?: boolean;
   disabled?: boolean;
   onInstalled?: () => Promise<void> | void;
 }
@@ -103,6 +105,7 @@ export function BuildModuleDialog({
   onOpenChange,
   sources,
   sourceUIDs,
+  requireUploadPreview = false,
   disabled,
   onInstalled,
   cluster = "local",
@@ -183,6 +186,11 @@ export function BuildModuleDialog({
     setTargetUID(undefined);
   }
   const blocked = disabled || !!archetypesError;
+  const publication = useBuilderPublication(
+    requireUploadPreview && open && step === 3 && !blocked && !!validationResult?.clean && sources.includes(targetSource),
+    cluster, targetSource, targetUID, { name, moduleYaml, templateYaml, readmeMd },
+  );
+  const canPublish = !blocked && !!validationResult?.clean && publication.allowed && sources.includes(targetSource);
 
   // Once archetypes are loaded and user hasn't selected one, auto-select the first
   if (archetypesData && !archetype && archetypesData.archetypes.length > 0) {
@@ -346,7 +354,7 @@ export function BuildModuleDialog({
   }
 
   async function handleInstallToCluster() {
-    if (blocked || busy) return;
+    if (busy || blocked || !validationResult?.clean || !publication.allowed) return;
     if (!sources.includes(targetSource)) {
       setError(intl.formatMessage({ id: "web.components.modules.build_module_dialog.upload_destination_required", defaultMessage: "Please select an upload source destination.", description: "Build module dialog: validation error when no upload source destination is chosen" }));
       return;
@@ -366,6 +374,7 @@ export function BuildModuleDialog({
       }
       onOpenChange(false);
     } catch (err) {
+      if (err instanceof APIError && [401, 403, 404, 409].includes(err.status)) publication.refuse();
       setError(err instanceof APIError ? err.body || err.message : (err as Error).message);
     } finally {
       setBusy(false);
@@ -437,10 +446,10 @@ export function BuildModuleDialog({
                 </div>
 
                 {/* Error Banner */}
-                {error && (
+                {(error || publication.error) && (
                   <div className="flex items-center gap-2 rounded-md bg-danger/10 p-3 text-xs text-danger">
                     <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>{error}</span>
+                    <span>{error || publication.error}</span>
                   </div>
                 )}
 
@@ -968,7 +977,7 @@ export function BuildModuleDialog({
                       <Button
                         size="sm"
                         onPress={() => void handleInstallToCluster()}
-                        isDisabled={busy || blocked || !sources.includes(targetSource)}
+                        isDisabled={busy || !canPublish}
                       >
                         {busy ? (
                           <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />

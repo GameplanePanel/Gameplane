@@ -155,6 +155,11 @@ describe("UploadModuleDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Upload" }));
     expect(await screen.findByText(/permission denied/)).toBeInTheDocument();
     expect(onUploaded).not.toHaveBeenCalled();
+    expect(screen.queryByText("Factorio")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
+    pickFile();
+    await screen.findByText("Factorio");
+    expect(screen.getByRole("button", { name: "Upload" })).toBeEnabled();
   });
 
   it("clears state when dialog closes and reopens", async () => {
