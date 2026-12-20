@@ -208,7 +208,7 @@ func ssoRulesProblem(t *testing.T, admin *APIClient, method, path string, body a
 		Args      map[string]any `json:"args"`
 	}
 	if err := json.Unmarshal(raw, &p); err != nil {
-		t.Fatalf("%s %s: response is not a problem document (status %d): %s", method, path, resp.StatusCode, string(raw))
+		t.Fatalf("%s %s: response is not a problem document (status %d)", method, path, resp.StatusCode)
 	}
 	return resp.StatusCode, p.MessageID, p.Args
 }

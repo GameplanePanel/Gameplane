@@ -190,6 +190,16 @@ are removed through test cleanup. CI sets `GAMEPLANE_E2E_REQUIRE_GATEWAY=1`, so 
 missing second cluster fails instead of skipping the scenario. The multicluster
 Go invocation has a 45-minute deadline within the existing 60-minute job budget.
 
+### Credential responses
+
+The MCP and SFTP tests check that a one-time token, password or session response
+disables caching. Never include credential response bodies in failure messages,
+including requests that should have been denied. Compare the IDs and revocation
+state returned to owners and administrators. A remote endpoint editor must be
+able to update the address and host key without seeing, issuing or revoking
+service tokens.
+
+
 ### SFTP authorization
 
 The SFTP lifecycle job uses fourteen login attempts. The test accounts for the

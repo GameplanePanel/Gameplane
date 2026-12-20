@@ -159,5 +159,8 @@ func sftpWire(t *testing.T, base, token, method, route string, body []byte, stat
 	if err != nil || resp.StatusCode != status {
 		t.Fatalf("%s %s = %d, want %d (%v)", method, req.URL.Path, resp.StatusCode, status, err)
 	}
+	if resp.StatusCode == http.StatusOK && req.URL.Path == "/sftp/v1/login" {
+		requireNoStore(t, resp)
+	}
 	return data
 }

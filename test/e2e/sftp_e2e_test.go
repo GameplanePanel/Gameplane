@@ -151,14 +151,7 @@ func sftpAddKey(t *testing.T, cli *APIClient, name, line string) int64 {
 // sftpGeneratePassword replaces the caller's SFTP password and returns it.
 func sftpGeneratePassword(t *testing.T, cli *APIClient, length int) string {
 	t.Helper()
-	resp, body, err := cli.Post("/users/me/sftp/password", map[string]int{"length": length})
-	if err != nil {
-		t.Fatalf("generate sftp password: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("generate sftp password: status=%d body=%s", resp.StatusCode, body)
-	}
+	body := credentialRequest(t, cli, http.MethodPost, "/users/me/sftp/password", map[string]int{"length": length}, http.StatusOK)
 	var out struct {
 		Password string `json:"password"`
 	}
@@ -565,22 +558,8 @@ func TestSFTP_Lifecycle(t *testing.T) {
 		})
 		help := envInstance.APIClient(t, helpName, helpPassword)
 		t.Cleanup(help.Close)
-		denied, raw, err := help.Delete("/users/" + aliceID + "/sftp/password")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = denied.Body.Close()
-		if denied.StatusCode != http.StatusForbidden {
-			t.Fatalf("key revoker changed password: %d %s", denied.StatusCode, raw)
-		}
-		resp, body, err := help.Delete(fmt.Sprintf("/users/%s/sftp/keys/%d", aliceID, keyID))
-		if err != nil {
-			t.Fatalf("revoke key: %v", err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusNoContent {
-			t.Fatalf("revoke key: status=%d body=%s", resp.StatusCode, body)
-		}
+		credentialRequest(t, help, http.MethodDelete, "/users/"+aliceID+"/sftp/password", nil, http.StatusForbidden)
+		credentialRequest(t, help, http.MethodDelete, fmt.Sprintf("/users/%s/sftp/keys/%d", aliceID, keyID), nil, http.StatusNoContent)
 		// SC-006 and FR-007 require disconnection, even if a subsequent
 		// file request already failed. An unrelated SSH session survives.
 		closed := make(chan struct{})

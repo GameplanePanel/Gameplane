@@ -185,20 +185,9 @@ func (p *gatewayParity) scopedMovePreview(t *testing.T) {
 func (p *gatewayParity) sftpServiceToken(t *testing.T, cluster string) string {
 	t.Helper()
 	endpoint := "/clusters/" + cluster + "/sftp-token"
-	resp, raw, err := p.admin.Post(endpoint, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	var minted struct {
-		ID    int64
-		Token string
-	}
-	if resp.StatusCode != http.StatusCreated || json.Unmarshal(raw, &minted) != nil || minted.ID == 0 || minted.Token == "" {
-		t.Fatalf("mint registration's service credential: status %d", resp.StatusCode)
-	}
+	id, token := issueTestToken(t, p.admin, endpoint, nil, "gpsftps_")
 	t.Cleanup(func() {
-		resp, _, err := p.admin.Delete(endpoint + "/" + strconv.FormatInt(minted.ID, 10))
+		resp, _, err := p.admin.Delete(endpoint + "/" + strconv.FormatInt(id, 10))
 		if err != nil {
 			t.Errorf("revoke SFTP service credential: %v", err)
 			return
@@ -208,7 +197,7 @@ func (p *gatewayParity) sftpServiceToken(t *testing.T, cluster string) string {
 			t.Errorf("revoke SFTP service credential: status %d", resp.StatusCode)
 		}
 	})
-	return minted.Token
+	return token
 }
 
 // startRemoteSFTP starts the CI-built daemon in B with no service account or

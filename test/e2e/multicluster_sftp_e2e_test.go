@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -39,96 +38,75 @@ func remoteSFTPEndpointChecks(t *testing.T, admin, endpointEditor *APIClient, cl
 	fingerprint := ssh.FingerprintSHA256(sshPub)
 	const address = "sftp.e2e-remote.example.test:2222"
 
-	resp, body, err := endpointEditor.Do(http.MethodPut, "/clusters/"+clusterID+"/sftp", map[string]string{
+	route := "/clusters/" + clusterID + "/sftp"
+	tokens := route + "-token"
+	credentialRequest(t, endpointEditor, http.MethodPut, route, map[string]string{
 		"address":            address,
 		"hostKeyFingerprint": fingerprint,
-	})
-	if err != nil {
-		t.Fatalf("PUT remote sftp endpoint: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("PUT remote sftp endpoint: status=%d body=%s", resp.StatusCode, body)
-	}
+	}, http.StatusOK)
 
-	checkedWorkloadRequest(t, endpointEditor, http.MethodPost, "/clusters/"+clusterID+"/sftp-token", nil, http.StatusForbidden)
-	mint := func() (int64, string) {
-		t.Helper()
-		resp, body, err := admin.Post("/clusters/"+clusterID+"/sftp-token", nil)
-		if err != nil {
-			t.Fatalf("POST sftp-token: %v", err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("POST sftp-token: status=%d body=%s", resp.StatusCode, body)
-		}
-		var out struct {
-			ID    int64  `json:"id"`
-			Token string `json:"token"`
-		}
-		if err := json.Unmarshal(body, &out); err != nil {
-			t.Fatalf("decode sftp-token: %v", err)
-		}
-		if !strings.HasPrefix(out.Token, "gpsftps_") || out.ID == 0 {
-			t.Fatalf("sftp-token: want gpsftps_ token and id, got id=%d token=%q", out.ID, out.Token)
-		}
-		return out.ID, out.Token
+	credentialRequest(t, endpointEditor, http.MethodPost, tokens, nil, http.StatusForbidden)
+	firstID, firstToken := issueTestToken(t, admin, tokens, nil, "gpsftps_")
+	secondID, secondToken := issueTestToken(t, admin, tokens, nil, "gpsftps_")
+	if firstID == secondID || firstToken == secondToken {
+		t.Fatal("token rotation reused a credential")
 	}
-
-	firstID, firstToken := mint()
-	_, _ = mint()
+	firstPath := fmt.Sprintf("%s/%d", tokens, firstID)
+	credentialRequest(t, endpointEditor, http.MethodDelete, firstPath, nil, http.StatusForbidden)
 
 	// Error ids travel in the problem+json body, so ask for it.
 	if status, id, _ := ssoRulesProblem(t, admin, http.MethodPost, "/clusters/"+clusterID+"/sftp-token", nil); status != http.StatusConflict || id != "server.sftp.token_limit_reached" {
 		t.Fatalf("third sftp token: want 409 server.sftp.token_limit_reached, got status=%d id=%s", status, id)
 	}
 
-	resp, body, err = admin.Get("/clusters/" + clusterID + "/sftp")
-	if err != nil {
-		t.Fatalf("GET cluster sftp: %v", err)
+	// A working address editor still has no access to either active token.
+	read := func(client *APIClient) []byte {
+		t.Helper()
+		body := credentialRequest(t, client, http.MethodGet, route, nil, http.StatusOK)
+		requireTokensHidden(t, body, firstToken, secondToken)
+		return body
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET cluster sftp: status=%d body=%s", resp.StatusCode, body)
+	var editor struct {
+		Address            string
+		HostKeyFingerprint string
+		Tokens             json.RawMessage
+		Capabilities       struct {
+			ViewEndpoint, EditEndpoint, ViewTokens, IssueToken, RevokeToken bool
+		}
 	}
-	var view struct {
-		Local              bool   `json:"local"`
-		Address            string `json:"address"`
-		HostKeyFingerprint string `json:"hostKeyFingerprint"`
-		Tokens             []struct {
-			ID int64 `json:"id"`
-		} `json:"tokens"`
+	if json.Unmarshal(read(endpointEditor), &editor) != nil || editor.Address != address || editor.HostKeyFingerprint != fingerprint ||
+		editor.Tokens != nil || !editor.Capabilities.ViewEndpoint || !editor.Capabilities.EditEndpoint ||
+		editor.Capabilities.ViewTokens || editor.Capabilities.IssueToken || editor.Capabilities.RevokeToken {
+		t.Fatal("endpoint-only editor did not receive exactly the allowed endpoint fields and duties")
 	}
-	if err := json.Unmarshal(body, &view); err != nil {
-		t.Fatalf("decode cluster sftp view: %v", err)
+	checkActive := func(ids ...int64) {
+		t.Helper()
+		var view struct {
+			Local                                bool
+			Cluster, Address, HostKeyFingerprint string
+			Tokens                               []struct {
+				ID            int64
+				Token, Digest json.RawMessage
+			}
+		}
+		if json.Unmarshal(read(admin), &view) != nil || view.Local || view.Cluster != clusterID ||
+			view.Address != address || view.HostKeyFingerprint != fingerprint || len(view.Tokens) != len(ids) {
+			t.Fatalf("expected the selected remote endpoint and %d active service tokens", len(ids))
+		}
+		active := make(map[int64]bool, len(ids))
+		for _, id := range ids {
+			active[id] = true
+		}
+		for _, item := range view.Tokens {
+			if !active[item.ID] || item.Token != nil || item.Digest != nil {
+				t.Fatalf("unexpected SFTP service token metadata for ID %d", item.ID)
+			}
+			delete(active, item.ID)
+		}
 	}
-	if view.Local || view.Address != address || view.HostKeyFingerprint != fingerprint {
-		t.Fatalf("cluster sftp view: local=%v address=%q fingerprint=%q, want remote %q %q",
-			view.Local, view.Address, view.HostKeyFingerprint, address, fingerprint)
-	}
-	if len(view.Tokens) != 2 {
-		t.Fatalf("cluster sftp view: want 2 active tokens, got %d", len(view.Tokens))
-	}
-	if strings.Contains(string(body), firstToken) {
-		t.Fatalf("cluster sftp view leaks a token secret")
-	}
-
-	resp, body, err = admin.Delete(fmt.Sprintf("/clusters/%s/sftp-token/%d", clusterID, firstID))
-	if err != nil {
-		t.Fatalf("revoke sftp token: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("revoke sftp token: status=%d body=%s", resp.StatusCode, body)
-	}
-	resp, body, err = admin.Get("/clusters/" + clusterID + "/sftp")
-	if err != nil {
-		t.Fatalf("GET cluster sftp after revoke: %v", err)
-	}
-	_ = resp.Body.Close()
-	if err := json.Unmarshal(body, &view); err != nil || len(view.Tokens) != 1 {
-		t.Fatalf("after revoke: want 1 active token, got %d (%v) body=%s", len(view.Tokens), err, body)
-	}
+	checkActive(firstID, secondID)
+	credentialRequest(t, admin, http.MethodDelete, firstPath, nil, http.StatusNoContent)
+	checkActive(secondID)
 
 	// The panel's own cluster takes its endpoint from Helm, never from PUT.
 	status, id, _ := ssoRulesProblem(t, admin, http.MethodPut, "/clusters/local/sftp", map[string]string{
