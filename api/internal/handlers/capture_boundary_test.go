@@ -7,11 +7,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -49,7 +49,18 @@ func TestRetentionUsesOwnedWorkloadAndPreservesOptIn(t *testing.T) {
 	}
 	ttl := map[string]any{"retentionSeconds": int64(600)}
 	save(ttl, 403)
+	// An in-memory grant alone cannot authorize a retention change.
 	u.Perms["local"][ns] = map[string]struct{}{"captures:manage": {}}
+	sessions := auth.NewSessionStore(rt.Store)
+	sessions.SetWorkloadPolicy(rt.Registry, rbac.WorkloadPermissionAllowed)
+	refresh := func() {
+		t.Helper()
+		perms, err := sessions.LoadPerms(ctx, u.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Perms = perms
+	}
 	control := true
 	sets := k.Typed.AppsV1().StatefulSets(ns)
 	ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "arena", Namespace: ns, UID: "set", OwnerReferences: []metav1.OwnerReference{{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "arena", UID: "replaced", Controller: &control}}}}
@@ -66,6 +77,13 @@ func TestRetentionUsesOwnedWorkloadAndPreservesOptIn(t *testing.T) {
 	if _, err := sets.Update(ctx, ss, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	save(ttl, 403)
+	seedRole(t, rt.Store, "capture-retention", "captures:manage")
+	if _, err := rt.Store.DB.ExecContext(ctx, `INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,binding_kind,registration_uid,namespace_uid)
+		VALUES(?,'capture-retention','local',?,'workload','local-generation',?)`, u.ID, ns, "uid-"+ns); err != nil {
+		t.Fatal(err)
+	}
+	refresh()
 	save(ttl, 200)
 	save(map[string]any{"enabled": true, "retentionSeconds": int64(900)}, 403)
 	save(map[string]any{"retentionSeconds": int64(59)}, 403)
@@ -78,6 +96,11 @@ func TestRetentionUsesOwnedWorkloadAndPreservesOptIn(t *testing.T) {
 	}
 	save(ttl, 403)
 	u.Perms["local"]["*"]["captures:manage"] = struct{}{}
+	save(ttl, 403)
+	if _, err := rt.Store.DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name,permission) VALUES(?,?)", u.Role, "captures:manage"); err != nil {
+		t.Fatal(err)
+	}
+	refresh()
 	save(ttl, 200)
 	live := gs.DeepCopy()
 	_ = unstructured.SetNestedField(live.Object, true, "spec", "capture", "enabled")
@@ -95,11 +118,52 @@ func TestRetentionUsesOwnedWorkloadAndPreservesOptIn(t *testing.T) {
 	}
 }
 
+func TestCaptureRetentionRequiresCurrentServerBinding(t *testing.T) {
+	rt, actor, k, gs := inlineTestPlacement(t, "servers:read", "servers:write", "captures:manage")
+	desired := gs.DeepCopy()
+	if err := unstructured.SetNestedField(desired.Object, int64(1800), "spec", "capture", "retentionSeconds"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(ctx context.Context, k *kube.Client, live *unstructured.Unstructured, want bool) {
+		t.Helper()
+		err := protectCaptureSettings(ctx, k, "local", scope.DefaultNamespace, desired.DeepCopy(), live)
+		if (err == nil) != want {
+			t.Fatalf("retention granted=%t want=%t err=%v", err == nil, want, err)
+		}
+	}
+	ctx := auth.WithUser(t.Context(), actor)
+	check(ctx, k, gs, false)
+	check(access.WithRuntime(ctx, rt), k, gs, false)
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	called := false
+	r.Put("/servers/{name}", func(_ http.ResponseWriter, req *http.Request) {
+		called = true
+		ctx := req.Context()
+		check(ctx, k, gs, true)
+		check(ctx, fakeCaptureClient(gs), gs, false)
+		replaced := gs.DeepCopy()
+		replaced.SetUID("other-server")
+		check(ctx, k, replaced, false)
+		stale := gs.DeepCopy()
+		stale.SetResourceVersion("older")
+		check(ctx, k, stale, false)
+		if _, err := rt.Store.DB.ExecContext(ctx, "DELETE FROM role_permissions WHERE role_name=? AND permission='captures:manage'", actor.Role); err != nil {
+			t.Fatal(err)
+		}
+		check(ctx, k, gs, false)
+	})
+	rr := doWithUser(t, r, http.MethodPut, "/servers/arena", nil, actor)
+	if !called || rr.Code != http.StatusOK {
+		t.Fatalf("server admission: %d %s", rr.Code, rr.Body)
+	}
+}
+
 func TestCaptureMutationsRejectAmbiguousInstructions(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("fresh", true), newCaptureServerObj("busy", true),
 		newCaptureNetworkCapture("cap-busy", "busy", "Running"))
 	store := newTestStore(t)
-	router := mountCaptureTestRouter(k, captureTestCfg, audit.New(store))
+	router := mountCaptureTestRouter(t, k, captureTestCfg, audit.New(store))
 	const start = `{"maxDurationSeconds":60,"maxSizeBytes":1024}`
 	const stop = `{"captureId":"cap-busy"}`
 	for _, op := range []struct {
@@ -139,7 +203,7 @@ func TestCaptureStartRejectsLocallyDisabledFeature(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("arena", true))
 	cfg := captureTestCfg
 	cfg.FeatureEnabled = false
-	r := mountCaptureTestRouter(k, cfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, cfg, newCaptureAuditor(t))
 	rr := do(t, r, http.MethodPost, "/servers/arena:capture-start", captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024})
 	if rr.Code != http.StatusNotImplemented {
 		t.Fatalf("start ignored disabled feature: %d %s", rr.Code, rr.Body)
@@ -149,41 +213,124 @@ func TestCaptureStartRejectsLocallyDisabledFeature(t *testing.T) {
 	}
 }
 
+func admittedCaptureRequest(t *testing.T, path string) (*http.Request, gatewayprotocol.CaptureTarget, *access.Runtime) {
+	t.Helper()
+	rt, actor, _, _ := capturePolicyFixture(t, "captures:manage", false)
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil, audit.New(rt.Store)))
+	var admitted *http.Request
+	r.Get("/servers/{name}"+path, func(w http.ResponseWriter, req *http.Request) {
+		admitted = req.Clone(context.WithoutCancel(req.Context()))
+	})
+	rr := doWithUser(t, r, http.MethodGet, "/servers/arena"+path+"?id=cap-visible", nil, actor)
+	if rr.Code != http.StatusOK || admitted == nil {
+		t.Fatalf("capture admission: %d %s", rr.Code, rr.Body)
+	}
+	target := gatewayprotocol.CaptureTarget{Target: gatewayprotocol.Target{Cluster: scope.DefaultCluster, Namespace: scope.DefaultNamespace, Name: "arena", UID: "server-uid"}, Capture: "cap-visible", CaptureUID: "capture-uid"}
+	return admitted, target, rt
+}
+
 func TestCaptureStreamRevalidatesBeforeHeadersAndRejectsUpgrade(t *testing.T) {
 	for _, code := range []int{101, 200, 206, 304} {
-		ctx := auth.WithUser(t.Context(), &auth.User{ID: 5})
-		ctx = access.WithBinding(ctx, access.Binding{Revalidate: func(context.Context, int64) bool { return code == 101 }})
+		req, target, rt := admittedCaptureRequest(t, ":capture-file")
+		want := http.StatusBadGateway
+		if code != 101 {
+			want = http.StatusForbidden
+			if _, err := rt.Store.DB.ExecContext(t.Context(), "UPDATE users SET suspended=1 WHERE id=?", auth.UserFromContext(req.Context()).ID); err != nil {
+				t.Fatal(err)
+			}
+		}
 		rr := httptest.NewRecorder()
 		resp := &http.Response{StatusCode: code, Header: http.Header{"Etag": {"hidden"}}, Body: io.NopCloser(strings.NewReader("capture payload"))}
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
-		status := streamCaptureResponse(rr, req, resp, "cap-123")
-		if status < 400 || rr.Code < 400 || rr.Header().Get("Etag") != "" || strings.Contains(rr.Body.String(), "capture payload") {
+		status := streamCaptureResponse(rr, req, resp, target)
+		if status != want || rr.Code != want || rr.Header().Get("Etag") != "" || strings.Contains(rr.Body.String(), "capture payload") {
 			t.Fatalf("upstream %d leaked headers or content: %d %v %s", code, status, rr.Header(), rr.Body)
 		}
 	}
 }
 
 func TestCaptureEndpointsRejectReplacementAfterBinding(t *testing.T) {
-	gs := newCaptureServerObj("arena", true)
-	gs.SetUID("replacement-server")
-	nc := newCompletedNetworkCapture(t, "cap-one", "arena", time.Minute, 3600)
-	nc.SetUID("capture-uid")
-	nc.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "arena", UID: "original-server"}})
-	k := fakeCaptureClient(gs, nc)
-	router := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
-	ctx := access.WithBinding(t.Context(), access.Binding{Server: access.Server{
-		Target: access.Target{Cluster: "local", Namespace: scope.DefaultNamespace, Name: "arena", UID: "original-server"},
-	}})
 	for _, tc := range []struct{ method, path string }{
 		{"GET", ":captures"}, {"GET", ":capture?id=cap-one"}, {"GET", ":capture-file?id=cap-one"}, {"DELETE", ":capture?id=cap-one"},
 	} {
-		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, tc.method, "/servers/arena"+tc.path, nil))
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("%s %s accepted after replacement: %d", tc.method, tc.path, rec.Code)
-		}
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			gs, nc := localCaptureObjects(t, "arena", "cap-one")
+			k := fakeCaptureClient(gs, nc)
+			reg := clusterTestRegistry(k)
+			auditor := newCaptureAuditor(t)
+			r := captureTestRouter(t, reg, auditor)
+			replaced := false
+			r.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					replacement := gs.DeepCopy()
+					replacement.SetUID("replacement-server")
+					if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(scope.DefaultNamespace).Update(req.Context(), replacement, metav1.UpdateOptions{}); err != nil {
+						t.Fatal(err)
+					}
+					replaced = true
+					next.ServeHTTP(w, req)
+				})
+			})
+			MountCapture(r, reg, auditor, captureTestCfg, "", "", "")
+			rr := do(t, r, tc.method, "/servers/arena"+tc.path, nil)
+			if !replaced || rr.Code != http.StatusNotFound {
+				t.Fatalf("replacement=%v status=%d %s", replaced, rr.Code, rr.Body)
+			}
+			if kept, err := k.GetNetworkCapture(t.Context(), scope.DefaultNamespace, nc.GetName()); err != nil || kept == nil || kept.UID != nc.GetUID() {
+				t.Fatalf("did not preserve the capture after replacement: %v %v", kept, err)
+			}
+		})
 	}
-	if _, err := k.Dynamic.Resource(kube.GVRNetworkCapture).Namespace(scope.DefaultNamespace).Get(ctx, nc.GetName(), metav1.GetOptions{}); err != nil {
-		t.Fatalf("replaced target reached capture deletion: %v", err)
+}
+
+func TestCaptureDownloadCannotReuseAnotherAdmission(t *testing.T) {
+	for _, change := range []string{"metadata", "path", "method", "query", "cluster", "namespace", "name", "server-uid", "capture", "capture-uid", "client"} {
+		t.Run(change, func(t *testing.T) {
+			path := ":capture-file"
+			if change == "metadata" {
+				path = ":capture"
+			}
+			req, target, rt := admittedCaptureRequest(t, path)
+			switch change {
+			case "path":
+				req.URL.Path = "/servers/other:capture-file"
+			case "method":
+				req.Method = http.MethodDelete
+			case "query":
+				req.URL.RawQuery += "&id=other"
+			case "cluster":
+				target.Cluster = "remote"
+			case "namespace":
+				target.Namespace = "other"
+			case "name":
+				target.Name = "other"
+			case "server-uid":
+				target.UID = "replacement"
+			case "capture":
+				target.Capture = "other"
+			case "capture-uid":
+				target.CaptureUID = "replacement"
+			case "client":
+				rt.Registry.Set(scope.DefaultCluster, fakeCaptureClient())
+			}
+			h := captureHandler{tlsClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				t.Fatal("opened a sidecar connection with mismatched dispatch")
+				return nil, nil
+			})}}
+			host, ok := newValidatedHost("arena", scope.DefaultNamespace)
+			if !ok {
+				t.Fatal("invalid host fixture")
+			}
+			rr := httptest.NewRecorder()
+			if status := h.proxyFileDownload(rr, req, host, target); status != http.StatusForbidden || rr.Code != status {
+				t.Fatalf("proxy status=%d response=%d", status, rr.Code)
+			}
+			resp := captureFileResponse("private payload")
+			defer resp.Body.Close()
+			rr = httptest.NewRecorder()
+			if status := streamCaptureResponse(rr, req, resp, target); status != http.StatusForbidden || rr.Code != status || strings.Contains(rr.Body.String(), "private payload") {
+				t.Fatalf("stream status=%d response=%d %s", status, rr.Code, rr.Body)
+			}
+		})
 	}
 }

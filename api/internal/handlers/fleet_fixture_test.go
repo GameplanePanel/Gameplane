@@ -22,26 +22,31 @@ import (
 
 // Give each workload real registration and namespace identities. Populate
 // the trackers directly so request-count assertions exclude setup traffic.
-func fleetTestRuntime(t *testing.T, reg *kube.Registry) *access.Runtime {
+func seedWorkloadIdentities(t *testing.T, reg *kube.Registry) {
 	t.Helper()
 	for _, id := range reg.IDs() {
 		k, _ := reg.Get(id)
-		if k == nil {
+		if k == nil || k.Typed == nil {
 			continue
 		}
-		tracker := k.Typed.(*kubefake.Clientset).Tracker()
-		for _, name := range append([]string{metav1.NamespaceSystem}, scope.AllowedNamespaces...) {
-			uid := "uid-" + name
-			if name == metav1.NamespaceSystem {
-				uid = id + "-generation"
-			}
-			row := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}}
-			if err := tracker.Add(row); err != nil && !apierrors.IsAlreadyExists(err) {
-				t.Fatal(err)
+		if typed, ok := k.Typed.(*kubefake.Clientset); ok {
+			tracker := typed.Tracker()
+			for _, name := range append([]string{metav1.NamespaceSystem}, scope.AllowedNamespaces...) {
+				uid := "uid-" + name
+				if name == metav1.NamespaceSystem {
+					uid = id + "-generation"
+				}
+				row := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(uid)}}
+				if err := tracker.Add(row); err != nil && !apierrors.IsAlreadyExists(err) {
+					t.Fatal(err)
+				}
 			}
 		}
-		if id == reg.DefaultID() {
+		if id == reg.DefaultID() || reg.Management() == nil || reg.Management().IsStandalone() {
 			continue
+		}
+		if reg.Management().Dynamic == nil {
+			reg.Management().Dynamic = fakeKubeClient().Dynamic
 		}
 		home := reg.Management().Dynamic.(*dynamicfake.FakeDynamicClient).Tracker()
 		raw, err := home.Get(kube.GVRCluster, "", id)
@@ -63,6 +68,11 @@ func fleetTestRuntime(t *testing.T, reg *kube.Registry) *access.Runtime {
 		}
 		reg.SetWithUID(id, row.GetUID(), k)
 	}
+}
+
+func fleetTestRuntime(t *testing.T, reg *kube.Registry) *access.Runtime {
+	t.Helper()
+	seedWorkloadIdentities(t, reg)
 	return &access.Runtime{Registry: reg, Store: newTestStore(t)}
 }
 
@@ -111,6 +121,20 @@ func fleetRouter(t *testing.T, reg *kube.Registry, actors ...*auth.User) http.Ha
 
 func fleetTestRoutes(t *testing.T, rt *access.Runtime, actors ...*auth.User) http.Handler {
 	t.Helper()
+	r := chi.NewRouter()
+	r.Use(fleetSession(t, rt, actors...), rbac.MiddlewareWithServerAccess(rt, nil))
+	MountFleet(r, rt.Registry, rt.Store)
+	MountOwnership(r, rt.Registry, rt.Store)
+	MountResources(r, rt.Registry, rt.Store)
+	MountLifecycle(r, rt.Registry)
+	MountTunnelCredentials(r, rt.Registry)
+	return r
+}
+
+// fleetSession resolves the supplied fixture identity through a real SQL
+// session, including current bindings and workload permission restrictions.
+func fleetSession(t *testing.T, rt *access.Runtime, actors ...*auth.User) func(http.Handler) http.Handler {
+	t.Helper()
 	sessions := auth.NewSessionStore(rt.Store)
 	sessions.SetWorkloadPolicy(rt.Registry, rbac.WorkloadPermissionAllowed)
 	type credential struct{ token, csrf string }
@@ -123,19 +147,15 @@ func fleetTestRoutes(t *testing.T, rt *access.Runtime, actors ...*auth.User) htt
 		}
 		cookies[actor.ID] = credential{token, csrf}
 	}
-	r := chi.NewRouter()
-	r.Use(sessions.Authenticate, rbac.MiddlewareWithServerAccess(rt, nil))
-	MountFleet(r, rt.Registry, rt.Store)
-	MountOwnership(r, rt.Registry, rt.Store)
-	MountResources(r, rt.Registry, rt.Store)
-	MountLifecycle(r, rt.Registry)
-	MountTunnelCredentials(r, rt.Registry)
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if actor := auth.UserFromContext(req.Context()); actor != nil {
-			session := cookies[actor.ID]
-			req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: session.token})
-			req.Header.Set("X-Gameplane-CSRF", session.csrf)
-		}
-		r.ServeHTTP(w, req)
-	})
+	return func(next http.Handler) http.Handler {
+		handler := sessions.Authenticate(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if actor := auth.UserFromContext(req.Context()); actor != nil {
+				session := cookies[actor.ID]
+				req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: session.token})
+				req.Header.Set("X-Gameplane-CSRF", session.csrf)
+			}
+			handler.ServeHTTP(w, req)
+		})
+	}
 }

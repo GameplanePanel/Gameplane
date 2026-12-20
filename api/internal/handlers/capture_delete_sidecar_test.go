@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -58,7 +57,7 @@ func TestCaptureDelete_CallsSidecarToFreeVolumeBudget(t *testing.T) {
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
 	h := &captureHandler{reg: reg, auditor: newCaptureAuditor(t), cfg: captureTestCfg, tlsClient: tlsClient}
-	r := chi.NewRouter()
+	r := captureTestRouter(t, reg, h.auditor)
 	r.Delete("/servers/{name}:capture", h.captureDelete)
 
 	rr := do(t, r, http.MethodDelete, "/servers/del-sidecar:capture?id=cap-del", nil)
@@ -103,7 +102,7 @@ func TestCaptureDelete_SidecarUnreachableStillDeletesCR(t *testing.T) {
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
 	h := &captureHandler{reg: reg, auditor: newCaptureAuditor(t), cfg: captureTestCfg, tlsClient: tlsClient}
-	r := chi.NewRouter()
+	r := captureTestRouter(t, reg, h.auditor)
 	r.Delete("/servers/{name}:capture", h.captureDelete)
 
 	rr := do(t, r, http.MethodDelete, "/servers/del-unreachable:capture?id=cap-del", nil)
@@ -151,7 +150,7 @@ func TestLocalCaptureNeverFallsBackToNameOnlySidecar(t *testing.T) {
 				return resp, nil
 			})}
 			h := &captureHandler{reg: reg, cfg: captureTestCfg, auditor: newCaptureAuditor(t), tlsClient: client}
-			r := chi.NewRouter()
+			r := captureTestRouter(t, reg, h.auditor)
 			r.Get("/servers/{name}:capture-file", h.captureDownload)
 			r.Delete("/servers/{name}:capture", h.captureDelete)
 			rr := do(t, r, http.MethodGet, "/servers/mc:capture-file?id=cap-1", nil)

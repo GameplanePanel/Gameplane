@@ -11,9 +11,41 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
+	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+// captureCluster checks the exact admission before any workload or gateway
+// lookup. The file route revalidates after resolving the current capture phase
+// so pending and expired captures retain their normal response codes.
+func (h *captureHandler) captureCluster(w http.ResponseWriter, req *http.Request, method, suffix string) (*kube.Client, bool) {
+	name := chi.URLParam(req, "name")
+	if req.Method != method || req.URL.Path != "/servers/"+name+suffix || !rbac.CaptureAdmitted(req) {
+		h.captureBackendDenied(w, req, name)
+		return nil, false
+	}
+	k, ok := resolveAccessCluster(w, req, h.reg)
+	if !ok {
+		return nil, false
+	}
+	ns, ok := resolveNS(w, req)
+	if !ok {
+		return nil, false
+	}
+	b, ok := boundWorkload(req, h.reg, k, ns, name)
+	if !ok || b.Revalidate == nil || b.Server.Object.GetDeletionTimestamp() != nil {
+		h.captureBackendDenied(w, req, name)
+		return nil, false
+	}
+	// POST can probe the capture backend before fetching the server. Reads
+	// and deletes first reject a replaced server and then recheck authority
+	// before disclosing metadata, probing a worker, or deleting a record.
+	if req.Method == http.MethodPost && !h.requireCurrentCapture(w, req, k, name) {
+		return nil, false
+	}
+	return k, true
+}
 
 // Refresh both the bound server decision and the credential that supplied its
 // fleet permissions. A capture-only reader need not have general server.view.
@@ -23,10 +55,7 @@ func currentServerActor(ctx context.Context, k *kube.Client) (*auth.User, bool) 
 	}
 	b, bound := access.ServerFrom(ctx)
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil {
-		return auth.UserFromContext(ctx), !bound
-	}
-	if !bound {
+	if !bound || !accessRuntimeReady(rt) {
 		return nil, false
 	}
 	t := b.Server.Target
@@ -50,7 +79,7 @@ func captureAuthorityCurrent(ctx context.Context, k *kube.Client) bool {
 	}
 	b, bound := access.ServerFrom(ctx)
 	if !bound {
-		return access.RuntimeFrom(ctx) == nil
+		return false
 	}
 	requested, checked := rbac.CaptureFrom(ctx)
 	if !checked {
@@ -108,8 +137,8 @@ func captureServer(ctx context.Context, k *kube.Client, ns, name string) (*kube.
 	if err != nil {
 		return nil, err
 	}
-	if b, ok := access.ServerFrom(ctx); ok && (gs.DeletionTimestamp != nil || b.Server.Target.UID == "" ||
-		gs.Namespace != b.Server.Target.Namespace || gs.Name != b.Server.Target.Name || string(gs.UID) != b.Server.Target.UID) {
+	if b, ok := access.ServerFrom(ctx); !ok || gs == nil || gs.DeletionTimestamp != nil || b.Server.Target.UID == "" ||
+		gs.Namespace != b.Server.Target.Namespace || gs.Name != b.Server.Target.Name || string(gs.UID) != b.Server.Target.UID {
 		return nil, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name)
 	}
 	return gs, nil
@@ -123,16 +152,13 @@ func (h *captureHandler) captureBackendDenied(w http.ResponseWriter, req *http.R
 
 func permittedCapture(ctx context.Context, nc *kube.NetworkCapture) bool {
 	d, checked := rbac.CaptureFrom(ctx)
-	if !checked {
-		return true
-	}
 	b, ok := access.ServerFrom(ctx)
-	return ok && d.Allows(b.Server.Target, nc)
+	return checked && ok && nc != nil && nc.UID != "" && d.Allows(b.Server.Target, nc)
 }
 
 // activeCapturesForDisable preflights every child before any stop request.
 // Revoking the host exception affects only workers owned by this server UID.
-func activeCapturesForDisable(ctx context.Context, k *kube.Client, target access.Target, duty *rbac.CaptureDuty, nodeOnly bool) ([]kube.NetworkCapture, error) {
+func activeCapturesForDisable(ctx context.Context, k *kube.Client, target access.Target, duty rbac.CaptureDuty, nodeOnly bool) ([]kube.NetworkCapture, error) {
 	captures, err := k.ListNetworkCaptures(ctx, target.Namespace, target.Name)
 	if err != nil {
 		return nil, err
@@ -147,13 +173,11 @@ func activeCapturesForDisable(ctx context.Context, k *kube.Client, target access
 		if nodeOnly && !nodeBackend.Allows(target, &c) {
 			continue
 		}
-		if duty != nil {
-			if !anyBackend.Allows(target, &c) {
-				continue
-			}
-			if !duty.Allows(target, &c) {
-				return nil, errScopeDenied
-			}
+		if !anyBackend.Allows(target, &c) {
+			continue
+		}
+		if c.UID == "" || !duty.Allows(target, &c) {
+			return nil, errScopeDenied
 		}
 		active = append(active, c)
 	}
@@ -162,11 +186,11 @@ func activeCapturesForDisable(ctx context.Context, k *kube.Client, target access
 
 func captureWorkloadBackend(ctx context.Context, k *kube.Client, obj *unstructured.Unstructured) (string, bool) {
 	d, checked := rbac.CaptureFrom(ctx)
-	if !checked {
-		return "", true
-	}
 	b, ok := access.ServerFrom(ctx)
-	if !ok || obj.GetDeletionTimestamp() != nil || string(obj.GetUID()) != b.Server.Target.UID || obj.GetResourceVersion() != b.Server.Object.GetResourceVersion() {
+	if !checked || !ok || obj == nil || b.Server.Object == nil || obj.GetDeletionTimestamp() != nil ||
+		obj.GetNamespace() != b.Server.Target.Namespace || obj.GetName() != b.Server.Target.Name ||
+		obj.GetUID() == "" || string(obj.GetUID()) != b.Server.Target.UID ||
+		obj.GetResourceVersion() == "" || obj.GetResourceVersion() != b.Server.Object.GetResourceVersion() {
 		return "", false
 	}
 	if d.Node && d.Server {
@@ -234,7 +258,7 @@ func workloadCaptureControls(ctx context.Context, k *kube.Client, u *auth.User, 
 	if c.Disable && c.Enabled != nil && *c.Enabled {
 		disable := duty("disable")
 		if disable.Server != disable.Node {
-			_, err := activeCapturesForDisable(ctx, k, t, &disable, false)
+			_, err := activeCapturesForDisable(ctx, k, t, disable, false)
 			c.Disable = err == nil
 		}
 	}
@@ -263,18 +287,18 @@ func captureRowControls(ctx context.Context, nc *kube.NetworkCapture) *captureIt
 // A filter can contain player addresses. Keep the historical manager view;
 // the granular metadata projection discloses only that a filter was set.
 func captureFilterView(ctx context.Context, nc *kube.NetworkCapture) string {
-	value := filterString(nc.Spec.Filter)
-	b, bound := access.ServerFrom(ctx)
-	if !bound || value == "" {
-		return value
+	if nc == nil || filterString(nc.Spec.Filter) == "" {
+		return ""
 	}
-	u, t := auth.UserFromContext(ctx), b.Server.Target
-	if _, token := auth.MCPTokenFromContext(ctx); token {
+	b, bound := access.ServerFrom(ctx)
+	u := auth.UserFromContext(ctx)
+	if _, token := auth.MCPTokenFromContext(ctx); token || !bound || u == nil || !permittedCapture(ctx, nc) {
 		return configRedactedMarker
 	}
+	t := b.Server.Target
 	full := rbac.CaptureDuty{Server: u.Can("captures:manage", true, t.Cluster, t.Namespace), Node: u.Can("captures:manage", true, t.Cluster, "")}
 	if full.Allows(t, nc) {
-		return value
+		return filterString(nc.Spec.Filter)
 	}
 	return configRedactedMarker
 }

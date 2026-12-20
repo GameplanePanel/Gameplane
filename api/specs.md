@@ -305,6 +305,14 @@ trust assumptions, rotation behavior and surfaces outside this protocol.
 
 Use `?cluster=` and `?namespace=` to select a workload. Each operation checks
 the matching duty on its actual backend and audits writes synchronously.
+Mount these handlers behind `rbac.MiddlewareWithServerAccess` with the same
+access runtime and cluster registry. The method, path, query and selected
+client must match the original operation. An unbound handler cannot discover
+a capture or contact a worker. The file route checks the server and capture
+UIDs on both local and paired sites, then revalidates access before sending
+headers. Use the dedicated enable, disable and audited node actions to change
+capture state. Server Settings accepts retention edits only with the live
+workload capture-management permission and server write access.
 
 - **POST `/servers/{name}:capture-start`** — Create a NetworkCapture CR and transition to Pending; request body: `{filter?: string, maxDurationSeconds: int, maxSizeBytes: int64, ttlSecondsAfterFinished?: int64}`; response: `{captureId, phase, serverName, filter, maxDurationSeconds, maxSizeBytes, ttlSecondsAfterFinished, createdAt, startedAt?, completedAt?, bytesWritten, packetsWritten}` (HTTP 202 Accepted)
   - The selected Kubernetes identity needs `create` on `networkcaptures` and `update` on `networkcaptures/status` for the initial Pending phase. A status-write denial can follow a successful CR create; callers must inspect existing captures instead of blindly repeating start.

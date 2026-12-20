@@ -131,13 +131,11 @@ func TestMain(m *testing.M) {
 	// degrades to 503 "agent mTLS not configured" rather than dialing a
 	// real sidecar, which envtest (apiserver+etcd only, no pods) can't
 	// provide anyway.
-	MountCapture(mountedR, reg, captureAuditor, CaptureConfig{
-		FeatureEnabled:          true,
-		DefaultRetentionSeconds: 86400,
-		MaxRetentionSeconds:     604800,
-		DefaultMaxDurationSecs:  300,
-		DefaultMaxSizeBytes:     943718400, // 900 MiB, matching production (charts/gameplane/values.yaml)
-	}, "", "", "")
+	if _, err := mountCaptureEnvRoutes(mountedR, reg, captureAuditStore, captureAuditor, "admin"); err != nil {
+		_ = captureAuditStore.Close()
+		_ = testEnv.Stop()
+		panic("mount authenticated capture routes: " + err.Error())
+	}
 	// Config routes require the database and auditor.
 	MountConfig(mountedR, captureAuditStore, captureAuditor, false, "", nil)
 

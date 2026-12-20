@@ -25,12 +25,12 @@ func clearCaptureOptIns(obj *unstructured.Unstructured) {
 
 func canSetCaptureRetention(ctx context.Context, k *kube.Client, u *auth.User, b access.Binding) bool {
 	t := b.Server.Target
-	if !b.Snapshot.FullBaselineRead() || !b.Snapshot.HasFleet("servers:write") || !b.Snapshot.CaptureView(b.Server.Gates(ctx)) {
+	if u == nil || b.Snapshot.UserID != u.ID || !b.Snapshot.FullBaselineRead() || !b.Snapshot.HasFleet("servers:write") || !b.Snapshot.CaptureView(b.Server.Gates(ctx)) {
 		return false
 	}
 	read := rbac.CaptureOperation(u, t.Cluster, t.Namespace, "read")
-	server := read.Server && u.Can("captures:manage", true, t.Cluster, t.Namespace)
-	node := read.Node && u.Can("captures:manage", true, t.Cluster, "")
+	server := read.Server && b.Snapshot.HasFleetAt("captures:manage", true) && u.Can("captures:manage", true, t.Cluster, t.Namespace)
+	node := read.Node && b.Snapshot.HasFleetAt("captures:manage", false) && u.Can("captures:manage", true, t.Cluster, "")
 	if server == node {
 		return server
 	}
@@ -94,12 +94,22 @@ func protectCaptureSettings(ctx context.Context, k *kube.Client, cluster, ns str
 		return nil
 	}
 	u := auth.UserFromContext(ctx)
-	if !u.Can("captures:manage", true, cluster, ns) {
+	if u == nil || u.ID <= 0 || !u.Can("captures:manage", true, cluster, ns) {
 		return errors.New("modifying capture settings requires captures:manage permission")
 	}
-	if live != nil && access.RuntimeFrom(ctx) != nil {
-		b, ok := access.ServerFrom(ctx)
-		if !ok || b.Server.Target.UID != string(live.GetUID()) || !canSetCaptureRetention(ctx, k, u, b) {
+	if live != nil {
+		rt := access.RuntimeFrom(ctx)
+		if !accessRuntimeReady(rt) {
+			return errScopeDenied
+		}
+		b, ok := boundWorkloadAt(ctx, rt.Registry, k, cluster, ns, live.GetName())
+		if !ok || b.ReadCurrent == nil || b.Server.Target.UID != string(live.GetUID()) ||
+			live.GetResourceVersion() == "" || b.Server.Object.GetResourceVersion() != live.GetResourceVersion() {
+			return errScopeDenied
+		}
+		current, ok := b.ReadCurrent(ctx)
+		if !ok || current.Server.Object == nil || current.Server.Object.GetResourceVersion() != live.GetResourceVersion() ||
+			!canSetCaptureRetention(ctx, k, u, current) {
 			return errScopeDenied
 		}
 	}

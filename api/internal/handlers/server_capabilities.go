@@ -9,7 +9,6 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
@@ -37,7 +36,7 @@ type captureCapabilities struct {
 // The normal server-read RBAC middleware must authorize the exact target first.
 func MountServerCapabilities(r chi.Router, reg *kube.Registry, probe captureCapabilitiesProbe, localConfig CaptureConfig) {
 	r.Get("/servers/{name}/capabilities", func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
+		k, ok := resolveAccessCluster(w, req, reg)
 		if !ok {
 			return
 		}
@@ -46,18 +45,13 @@ func MountServerCapabilities(r chi.Router, reg *kube.Registry, probe captureCapa
 			return
 		}
 		cluster, name := scope.RequestedCluster(req), chi.URLParam(req, "name")
-		server, err := k.GetServer(req.Context(), ns, name)
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		if server == nil || server.GetDeletionTimestamp() != nil || server.GetName() != name || server.GetNamespace() != ns ||
-			rbac.ValidateServerIdentity(req.Context(), cluster, ns, name, string(server.GetUID())) != nil {
+		b, bound := boundWorkload(req, reg, k, ns, name)
+		if !bound || b.Revalidate == nil || b.Server.Object.GetDeletionTimestamp() != nil {
 			httperr.Write(w, req, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
 			return
 		}
 		out := serverCapabilities{
-			Target:  fleetTarget{Cluster: cluster, Namespace: ns, Name: name, UID: string(server.GetUID())},
+			Target:  fleetTarget{Cluster: cluster, Namespace: ns, Name: name, UID: b.Server.Target.UID},
 			Capture: captureCapabilities{State: "unavailable"},
 		}
 		if cluster == scope.DefaultCluster {
@@ -69,6 +63,10 @@ func MountServerCapabilities(r chi.Router, reg *kube.Registry, probe captureCapa
 				DefaultMaxSizeBytes:     localConfig.DefaultMaxSizeBytes,
 			}
 		} else if probe != nil {
+			if _, ok := currentServerActor(req.Context(), k); !ok {
+				httperr.Write(w, req, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), name))
+				return
+			}
 			caps, err := probe.Capabilities(req.Context(), cluster, ns, name)
 			if err == nil {
 				out.Capture.State = "unsupported"

@@ -8,6 +8,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -19,8 +20,14 @@ type CaptureDuty struct {
 	// replacement between the initial permission check and that read.
 	captureUID types.UID
 	backend    string
+	request    *captureRequest
 }
 type captureKey struct{}
+
+type captureRequest struct {
+	method, path, query string
+	pin                 kube.WorkloadClientPin
+}
 
 // CaptureOperation resolves backend-specific authority including its metadata view.
 func CaptureOperation(u *auth.User, cluster, namespace, op string) CaptureDuty {
@@ -65,15 +72,47 @@ func captureDuty(req *http.Request, u *auth.User, name, cl, ns string) (CaptureD
 		return CaptureDuty{}, false
 	}
 	d := CaptureOperation(u, cl, ns, op)
+	if rt := access.RuntimeFrom(req.Context()); rt != nil && rt.Registry != nil {
+		d.request = &captureRequest{method: req.Method, path: req.URL.Path, query: req.URL.RawQuery, pin: rt.Registry.PinWorkloadClient(cl)}
+	}
 	if path == ":capture-node-enable" || path == ":capture-node-disable" {
 		d.Server = false
 	}
 	return d, true
 }
 
+// CaptureAdmitted verifies that a downstream handler is serving precisely
+// the operation and cluster client authorized before Chi routing.
+func CaptureAdmitted(req *http.Request) bool {
+	ctx := req.Context()
+	rt := access.RuntimeFrom(ctx)
+	b, bound := access.ServerFrom(ctx)
+	d, ok := ctx.Value(captureKey{}).(CaptureDuty)
+	r := d.request
+	return bound && ok && (d.Server || d.Node) && r != nil && rt != nil && rt.Registry != nil &&
+		r.method == req.Method && r.path == req.URL.Path && r.query == req.URL.RawQuery &&
+		r.pin.Current(rt.Registry, b.Server.Target.Cluster)
+}
+
+// CaptureDownloadAdmitted restricts sidecar and gateway handoff to the exact
+// capture and workload selected by the download dispatcher.
+func CaptureDownloadAdmitted(req *http.Request, target gatewayprotocol.CaptureTarget) bool {
+	if !CaptureAdmitted(req) {
+		return false
+	}
+	b, _ := access.ServerFrom(req.Context())
+	d, _ := CaptureFrom(req.Context())
+	t := b.Server.Target
+	ids := req.URL.Query()["id"]
+	return req.Method == http.MethodGet && req.URL.Path == "/servers/"+t.Name+":capture-file" &&
+		target.Cluster == t.Cluster && target.Namespace == t.Namespace && target.Name == t.Name && target.UID == t.UID &&
+		len(ids) == 1 && ids[0] != "" && ids[0] == target.Capture && d.captureUID != "" && string(d.captureUID) == target.CaptureUID
+}
+
 // CaptureFrom returns the authorized capture backend set for a bound request.
 func CaptureFrom(ctx context.Context) (CaptureDuty, bool) {
 	d, ok := ctx.Value(captureKey{}).(CaptureDuty)
+	d.request = nil
 	return d, ok
 }
 

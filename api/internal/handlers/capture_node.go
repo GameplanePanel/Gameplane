@@ -24,7 +24,11 @@ func (h *captureHandler) captureNodeDisable(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Request, enabled bool) {
-	k, ok := resolveCluster(w, req, h.reg)
+	suffix := ":capture-node-disable"
+	if enabled {
+		suffix = ":capture-node-enable"
+	}
+	k, ok := h.captureCluster(w, req, http.MethodPost, suffix)
 	if !ok {
 		return
 	}
@@ -49,7 +53,7 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New("server is terminating"))
 		return
 	}
-	if rbac.ValidateServerIdentity(req.Context(), scope.RequestedCluster(req), ns, name, string(gs.GetUID())) != nil {
+	if gs.GetResourceVersion() == "" || rbac.ValidateServerIdentity(req.Context(), scope.RequestedCluster(req), ns, name, string(gs.GetUID())) != nil {
 		http.NotFound(w, req)
 		return
 	}
@@ -82,7 +86,7 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 	}
 	if !enabled {
 		target := access.Target{UID: string(gs.GetUID()), Name: name, Namespace: ns}
-		active, err := activeCapturesForDisable(req.Context(), k, target, nil, true)
+		active, err := activeCapturesForDisable(req.Context(), k, target, rbac.CaptureDuty{Node: true}, true)
 		if err == nil {
 			err = stopActiveCaptures(req.Context(), k, active)
 		}

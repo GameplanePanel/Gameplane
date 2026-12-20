@@ -126,7 +126,7 @@ type captureStartResp struct {
 // captureStart creates a new NetworkCapture CR and returns it.
 // POST /servers/{name}:capture-start
 func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.captureCluster(w, req, http.MethodPost, ":capture-start")
 	if !ok {
 		return
 	}
@@ -203,14 +203,11 @@ func (h *captureHandler) captureStart(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	backend := ""
-	if b, bound := access.ServerFrom(req.Context()); bound {
-		var allowed bool
-		backend, allowed = captureWorkloadBackend(req.Context(), k, b.Server.Object)
-		if !allowed || gs.DeletionTimestamp != nil || b.Server.Target.UID != string(gs.UID) || b.Server.Object.GetResourceVersion() != gs.ResourceVersion {
-			h.captureBackendDenied(w, req, name)
-			return
-		}
+	b, bound := access.ServerFrom(req.Context())
+	backend, allowed := captureWorkloadBackend(req.Context(), k, b.Server.Object)
+	if !bound || !allowed || gs == nil || gs.DeletionTimestamp != nil || b.Server.Target.UID != string(gs.UID) || b.Server.Object.GetResourceVersion() != gs.ResourceVersion {
+		h.captureBackendDenied(w, req, name)
+		return
 	}
 	if !isCaptureEnabled(gs) {
 		if !h.auditWriteOrFail(w, req, http.MethodPost, auditPath, name, "capture_not_enabled", http.StatusBadRequest) {
@@ -360,7 +357,7 @@ type captureToggleResp struct {
 // (the contract's precondition list carries no "already enabled" error).
 // POST /servers/{name}:capture-enable
 func (h *captureHandler) captureEnable(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.captureCluster(w, req, http.MethodPost, ":capture-enable")
 	if !ok {
 		return
 	}
@@ -439,7 +436,7 @@ func (h *captureHandler) captureEnable(w http.ResponseWriter, req *http.Request)
 // capture emptyDir volume is never removed by disable either.
 // POST /servers/{name}:capture-disable
 func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.captureCluster(w, req, http.MethodPost, ":capture-disable")
 	if !ok {
 		return
 	}
@@ -483,9 +480,10 @@ func (h *captureHandler) captureDisable(w http.ResponseWriter, req *http.Request
 	// (kube/capture.go). That only sets the stop-requested annotation; the
 	// operator stops the sidecar and completes each capture (F-259).
 	target := access.Target{Name: name, Namespace: ns, UID: string(u.GetUID())}
-	var duty *rbac.CaptureDuty
-	if d, ok := rbac.CaptureFrom(req.Context()); ok {
-		duty = &d
+	duty, ok := rbac.CaptureFrom(req.Context())
+	if !ok {
+		h.captureBackendDenied(w, req, name)
+		return
 	}
 	active, err := activeCapturesForDisable(req.Context(), k, target, duty, false)
 	if err == nil {
@@ -559,9 +557,12 @@ func (h *captureHandler) patchCaptureEnabled(ctx context.Context, k *kube.Client
 			},
 		},
 	}
-	if b, ok := access.ServerFrom(ctx); ok {
-		patch["metadata"] = map[string]any{"uid": b.Server.Target.UID, "resourceVersion": b.Server.Object.GetResourceVersion()}
+	b, ok := access.ServerFrom(ctx)
+	if !ok || b.Server.Object == nil || b.Server.Object.GetResourceVersion() == "" ||
+		b.Server.Target.UID == "" || b.Server.Target.Namespace != ns || b.Server.Target.Name != name {
+		return nil, errScopeDenied
 	}
+	patch["metadata"] = map[string]any{"uid": b.Server.Target.UID, "resourceVersion": b.Server.Object.GetResourceVersion()}
 	patchBytes, err := json.Marshal(patch)
 	if err != nil {
 		return nil, fmt.Errorf("patch game server %s capture.enabled: marshal patch: %w", name, err)
@@ -631,7 +632,7 @@ type captureStopResp struct {
 // completes it once the sidecar has stopped; see kube.StopNetworkCapture).
 // POST /servers/{name}:capture-stop
 func (h *captureHandler) captureStop(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.captureCluster(w, req, http.MethodPost, ":capture-stop")
 	if !ok {
 		return
 	}
@@ -746,7 +747,7 @@ type captureItem struct {
 // captureList lists captures for a server.
 // GET /servers/{name}:captures
 func (h *captureHandler) captureList(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.captureCluster(w, req, http.MethodGet, ":captures")
 	if !ok {
 		return
 	}
@@ -781,6 +782,9 @@ func (h *captureHandler) captureList(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if isRemoteCluster(req) && !h.requireCurrentCapture(w, req, k, name) {
+		return
+	}
 	view := h.captureRetentionView(req, ns, name)
 	if !h.requireCurrentCapture(w, req, k, name) {
 		return
@@ -854,7 +858,7 @@ type captureGetResp struct {
 // add an explicit audit write here without re-litigating that ruling first.
 // GET /servers/{name}:capture?id={id}
 func (h *captureHandler) captureGet(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.captureCluster(w, req, http.MethodGet, ":capture")
 	if !ok {
 		return
 	}
@@ -889,6 +893,9 @@ func (h *captureHandler) captureGet(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if isRemoteCluster(req) && !h.requireCurrentCapture(w, req, k, name+":"+captureID) {
+		return
+	}
 	view := h.captureRetentionView(req, ns, name)
 	if !h.requireCurrentCapture(w, req, k, name+":"+captureID) {
 		return
@@ -926,7 +933,7 @@ type captureDeleteResp struct {
 // cleanup preserves its existing best-effort behavior.
 // DELETE /servers/{name}:capture?id={id}
 func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.captureCluster(w, req, http.MethodDelete, ":capture")
 	if !ok {
 		return
 	}
@@ -1056,7 +1063,7 @@ func (h *captureHandler) captureDelete(w http.ResponseWriter, req *http.Request)
 // Both the direct sidecar and registered gateway require the immutable
 // server and capture identities.
 func (h *captureHandler) captureDownload(w http.ResponseWriter, req *http.Request) {
-	k, ok := resolveCluster(w, req, h.reg)
+	k, ok := h.captureCluster(w, req, http.MethodGet, ":capture-file")
 	if !ok {
 		return
 	}
@@ -1217,6 +1224,10 @@ func newValidatedHost(name, ns string) (host validatedHost, ok bool) {
 // correct the FR-006 audit row (written before the proxy ran, and so
 // necessarily optimistic) with what really happened.
 func (h *captureHandler) proxyFileDownload(w http.ResponseWriter, req *http.Request, host validatedHost, bound gatewayprotocol.CaptureTarget) int {
+	if !rbac.CaptureDownloadAdmitted(req, bound) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return http.StatusForbidden
+	}
 	if h.tlsClient == nil {
 		httperr.WriteCode(w, req, http.StatusServiceUnavailable, errors.New("agent mTLS not configured"))
 		return http.StatusServiceUnavailable
@@ -1236,7 +1247,7 @@ func (h *captureHandler) proxyFileDownload(w http.ResponseWriter, req *http.Requ
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	return streamCaptureResponse(w, req, resp, bound.Capture)
+	return streamCaptureResponse(w, req, resp, bound)
 }
 
 // getCaptureFile sends the download GET for target to a capture sidecar or
@@ -1310,6 +1321,10 @@ func writeUpstreamError(w http.ResponseWriter, req *http.Request, err error) int
 // returns false, and every call site must return immediately without
 // writing anything else.
 func (h *captureHandler) auditWriteOrFail(w http.ResponseWriter, req *http.Request, method, path, target, reason string, status int) bool {
+	if h.auditor == nil {
+		httperr.WriteCode(w, req, http.StatusInternalServerError, errors.New("audit unavailable"))
+		return false
+	}
 	if err := h.auditor.WriteSync(req.Context(), method, path, target, reason, status); err != nil {
 		httperr.WriteCode(w, req, http.StatusInternalServerError, errors.New("audit write failed"))
 		return false
@@ -1403,7 +1418,7 @@ func (h *captureHandler) hasActiveCapture(ctx context.Context, k *kube.Client, g
 		return false, err
 	}
 	for _, c := range captures {
-		if b, bound := access.ServerFrom(ctx); bound && !(rbac.CaptureDuty{Node: true, Server: true}).Allows(b.Server.Target, &c) {
+		if b, bound := access.ServerFrom(ctx); !bound || !(rbac.CaptureDuty{Node: true, Server: true}).Allows(b.Server.Target, &c) {
 			continue
 		}
 		if c.Status.Phase == "" || c.Status.Phase == kube.CapturePhasePending || c.Status.Phase == kube.CapturePhaseRunning {
