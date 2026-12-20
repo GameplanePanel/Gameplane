@@ -123,20 +123,18 @@ func (h securitySettingsHandler) get(w http.ResponseWriter, req *http.Request) {
 	allowed := cm != nil && cm.Data[securitySettingsKey] == "true"
 	var restart *rootRestartImpact
 	if preview := req.URL.Query()["preview"]; allowed && len(preview) == 1 && preview[0] == "disable" {
-		if rt := access.RuntimeFrom(ctx); rt != nil {
-			impact := rootImpact(ctx, rt, auth.UserFromContext(ctx).ID, target)
-			// Enumeration can take longer than a policy update.
-			current, err := target.configMap(ctx)
-			if err != nil {
-				httperr.WriteCode(w, req, http.StatusBadGateway, err)
-				return
-			}
-			if target.version(cm) != target.version(current) {
-				writePolicyChanged(w, req)
-				return
-			}
-			restart = &impact
+		impact := rootImpact(ctx, access.RuntimeFrom(ctx), auth.UserFromContext(ctx).ID, target)
+		// Enumeration can take longer than a policy update.
+		current, err := target.configMap(ctx)
+		if err != nil {
+			httperr.WriteCode(w, req, http.StatusBadGateway, err)
+			return
 		}
+		if target.version(cm) != target.version(current) {
+			writePolicyChanged(w, req)
+			return
+		}
+		restart = &impact
 	}
 	live := target.actor(ctx)
 	if live == nil {

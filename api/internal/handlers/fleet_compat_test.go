@@ -163,28 +163,31 @@ func TestFleetCompatibilityAccountAndDestinationViews(t *testing.T) {
 // servers:security is the 25th legacy key. It has no route of its own: the
 // handler must find it on the exact destination in addition to route access.
 func TestFleetCompatibilitySecuritySelector(t *testing.T) {
+	allowTeamA(t)
 	fields := map[string]any{
 		"runAsUser":            map[string]any{"value": float64(1001)},
 		"runAsGroup":           map[string]any{"value": float64(1002)},
 		"fsGroup":              map[string]any{"value": float64(1003)},
 		"volumeOwnershipCheck": "OnlyWhenWrong",
 	}
-	for field, value := range fields {
-		t.Run(field, func(t *testing.T) {
-			for _, tc := range []struct {
-				name, cluster, namespace string
-				user                     *auth.User
-				allowed                  bool
-			}{
-				{"matching", scope.DefaultCluster, scope.DefaultNamespace, compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write", "servers:security"), true},
-				{"other namespace", scope.DefaultCluster, "sibling", compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write", "servers:security"), false},
-				{"other cluster", "remote", scope.DefaultNamespace, compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write", "servers:security"), false},
-				{"ordinary writer", scope.DefaultCluster, scope.DefaultNamespace, compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write"), false},
-			} {
+	for _, tc := range []struct {
+		name, cluster, namespace string
+		user                     *auth.User
+		allowed                  bool
+	}{
+		{"matching", scope.DefaultCluster, scope.DefaultNamespace, compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write", "servers:security"), true},
+		{"other namespace", scope.DefaultCluster, "team-a", compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write", "servers:security"), false},
+		{"other cluster", "remote", scope.DefaultNamespace, compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write", "servers:security"), false},
+		{"ordinary writer", scope.DefaultCluster, scope.DefaultNamespace, compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := secOverrideCtx(t, tc.user)
+			for field, value := range fields {
 				desired := secOverrideObj(map[string]any{field: value})
-				err := validateSecurityOverride(auth.WithUser(t.Context(), tc.user), tc.cluster, tc.namespace, desired, secOverrideObj(nil))
+				desired.SetNamespace(tc.namespace)
+				err := validateSecurityOverride(ctx, tc.cluster, tc.namespace, desired, nil)
 				if (err == nil) != tc.allowed {
-					t.Errorf("%s: allowed=%t, err=%v", tc.name, err == nil, err)
+					t.Errorf("%s: allowed=%t, err=%v", field, err == nil, err)
 				}
 			}
 		})

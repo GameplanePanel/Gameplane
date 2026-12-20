@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -82,9 +83,10 @@ func secAuditSetup(t *testing.T, client *kube.Client) *secAuditEnv {
 	reg.Set(scope.DefaultCluster, client)
 	reg.SetControlPlaneNamespace(ns)
 
+	rt := &access.Runtime{Registry: reg, Store: store}
 	r := chi.NewRouter()
 	r.Use(audit.Middleware(auditor))
-	r.Use(rbac.Middleware(reg))
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
 	MountSecuritySettings(r, reg, auditor)
 	MountAudit(r, auditor)
 	return &secAuditEnv{r: r, store: store, client: client, registry: reg, ns: ns}
@@ -486,7 +488,7 @@ func TestSecurityAuditEnv_FlipRowAndChainVerifies(t *testing.T) {
 	server, admin, _, _ := workloadEnvRoutes(t, env)
 	env.putConfigMap(t, "false")
 
-	rr := secOvDo(t, env.r, adminUser(), http.MethodPut, "/security-settings?cluster="+scope.DefaultCluster,
+	rr := secOvDo(t, env.r, admin, http.MethodPut, "/security-settings?cluster="+scope.DefaultCluster,
 		map[string]any{"allowRootOverrides": true})
 	if rr.Code != http.StatusOK {
 		t.Fatalf("flip on = %d, want 200; body=%s", rr.Code, rr.Body.String())
@@ -504,7 +506,7 @@ func TestSecurityAuditEnv_FlipRowAndChainVerifies(t *testing.T) {
 		t.Fatalf("create for chain = %d, want 201; body=%s", rr.Code, rr.Body.String())
 	}
 
-	rr = secOvDo(t, env.r, adminUser(), http.MethodGet, "/admin/audit/verify", nil)
+	rr = secOvDo(t, env.r, admin, http.MethodGet, "/admin/audit/verify", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("verify = %d, want 200; body=%s", rr.Code, rr.Body.String())
 	}

@@ -20,24 +20,38 @@ import (
 func currentSecurityOverride(r *http.Request, k *kube.Client, desired, prior *unstructured.Unstructured) error {
 	ctx := r.Context()
 	rt := access.RuntimeFrom(ctx)
-	if rt == nil || securityValuesEqual(securityBlock(desired), securityBlock(prior)) {
-		return nil
-	}
+	cl := scope.RequestedCluster(r)
 	forbidden := messages.New("server.security.forbidden", nil)
-	if rt.Registry == nil || rt.Store == nil || k == nil || desired == nil || ctx.Err() != nil {
+	pin, ok := pinPanelWorkload(ctx, k, cl)
+	if !ok || desired == nil {
 		return forbidden
 	}
-	cl, ns := scope.RequestedCluster(r), desired.GetNamespace()
-	if err := validateSecurityRootRule(ctx, rt.Registry, cl, desired, prior); err != nil {
-		return err
+	ns := desired.GetNamespace()
+	before, _ := securityOverrideValue(prior)
+	after, _ := securityOverrideValue(desired)
+	if securityValuesEqual(before, after) {
+		return nil
 	}
 	b, bound := access.ServerFrom(ctx)
 	if prior != nil {
-		if !bound {
+		b, bound = boundWorkload(r, rt.Registry, k, ns, desired.GetName())
+		if !bound || prior.GetName() != desired.GetName() || prior.GetNamespace() != ns ||
+			prior.GetUID() != b.Server.Object.GetUID() || desired.GetUID() != prior.GetUID() {
 			return forbidden
 		}
+	}
+	if err := validateSecurityRootRule(ctx, rt.Registry, cl, desired, prior); err != nil {
+		return err
+	}
+	if !pin.Current(rt.Registry, cl) {
+		return forbidden
+	}
+	if prior != nil {
 		switch settingsWriteStatus(ctx, k, b, desired, prior) {
 		case http.StatusOK:
+			if !pin.Current(rt.Registry, cl) {
+				return forbidden
+			}
 			return nil
 		case http.StatusConflict:
 			return messages.New(httperr.IDConflictRetry, nil)
@@ -56,7 +70,7 @@ func currentSecurityOverride(r *http.Request, k *kube.Client, desired, prior *un
 	if err := validateSecurityOverride(auth.WithUser(ctx, actor), cl, ns, checked, nil); err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(checked.Object["spec"], desired.Object["spec"]) || ctx.Err() != nil {
+	if !reflect.DeepEqual(checked.Object["spec"], desired.Object["spec"]) || !pin.Current(rt.Registry, cl) || ctx.Err() != nil {
 		return forbidden
 	}
 	return nil

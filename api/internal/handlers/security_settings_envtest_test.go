@@ -13,25 +13,18 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-// T047 (envtest): GET and PUT /security-settings against the envtest
-// apiserver. The router is dedicated and carries rbac.Middleware and the audit
-// middleware (secAuditSetup in security_overrides_audit_envtest_test.go), never
-// the shared mountedR. The ConfigMap writes are real.
-
-// secSetViewer holds config:read and deliberately not config:manage.
-func secSetViewer() *auth.User {
-	return &auth.User{
-		ID:       401,
-		Username: "sec-setting-viewer",
-		Role:     rbac.RoleViewer,
-		Perms: map[string]map[string]map[string]struct{}{
-			scope.DefaultCluster: {"*": {"config:read": {}}},
-		},
-	}
+// GET and PUT use a real ConfigMap and persisted roles in the
+// dedicated server-access and audit router from secAuditSetup.
+func policyEnv(t *testing.T, k *kube.Client) (*secAuditEnv, *auth.User, *auth.User) {
+	t.Helper()
+	env := secAuditSetup(t, k)
+	seedRole(t, env.store, "policy-reader", "config:read")
+	admin := workloadTestActor(t, env.store, "policy-admin", "admin")
+	viewer := workloadTestActor(t, env.store, "policy-viewer", "policy-reader")
+	return env, admin, viewer
 }
 
 // secSetEnvDo sends method with a raw body to /security-settings?cluster=<home>
@@ -57,16 +50,16 @@ func secSetFlipRows(t *testing.T, env *secAuditEnv) []secAuditRow {
 }
 
 func TestSecuritySettingsEnv_RoundTripAndFlipRow(t *testing.T) {
-	env := secAuditSetup(t, kubeC)
+	env, admin, viewer := policyEnv(t, kubeC)
 	env.putConfigMap(t, "false")
 
-	rr := secSetEnvDo(t, env.r, secSetViewer(), http.MethodGet, "")
+	rr := secSetEnvDo(t, env.r, viewer, http.MethodGet, "")
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"present":true`) ||
 		!strings.Contains(rr.Body.String(), `"allowRootOverrides":false`) {
 		t.Fatalf("GET = %d %s, want allowRootOverrides false and present true", rr.Code, rr.Body.String())
 	}
 
-	rr = secSetEnvDo(t, env.r, adminUser(), http.MethodPut, `{"allowRootOverrides":true}`)
+	rr = secSetEnvDo(t, env.r, admin, http.MethodPut, `{"allowRootOverrides":true}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin PUT true = %d, want 200; body=%s", rr.Code, rr.Body.String())
 	}
@@ -79,13 +72,13 @@ func TestSecuritySettingsEnv_RoundTripAndFlipRow(t *testing.T) {
 		t.Fatalf("flip rows = %+v, want one allowRootOverrides:false->true row", rows)
 	}
 
-	rr = secSetEnvDo(t, env.r, secSetViewer(), http.MethodGet, "")
+	rr = secSetEnvDo(t, env.r, viewer, http.MethodGet, "")
 	if !strings.Contains(rr.Body.String(), `"allowRootOverrides":true`) {
 		t.Errorf("GET after flip = %s, want allowRootOverrides true", rr.Body.String())
 	}
 
 	// An unchanged value writes nothing and adds no row.
-	rr = secSetEnvDo(t, env.r, adminUser(), http.MethodPut, `{"allowRootOverrides":true}`)
+	rr = secSetEnvDo(t, env.r, admin, http.MethodPut, `{"allowRootOverrides":true}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("unchanged PUT = %d, want 200", rr.Code)
 	}
@@ -95,18 +88,18 @@ func TestSecuritySettingsEnv_RoundTripAndFlipRow(t *testing.T) {
 }
 
 func TestSecuritySettingsEnv_GETMissingReportsNotPresent(t *testing.T) {
-	env := secAuditSetup(t, kubeC)
-	rr := secSetEnvDo(t, env.r, secSetViewer(), http.MethodGet, "")
+	env, _, viewer := policyEnv(t, kubeC)
+	rr := secSetEnvDo(t, env.r, viewer, http.MethodGet, "")
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"present":false`) {
 		t.Fatalf("GET missing = %d %s, want present false", rr.Code, rr.Body.String())
 	}
 }
 
 func TestSecuritySettingsEnv_ViewerPUTForbidden(t *testing.T) {
-	env := secAuditSetup(t, kubeC)
+	env, _, viewer := policyEnv(t, kubeC)
 	env.putConfigMap(t, "false")
 
-	rr := secSetEnvDo(t, env.r, secSetViewer(), http.MethodPut, `{"allowRootOverrides":true}`)
+	rr := secSetEnvDo(t, env.r, viewer, http.MethodPut, `{"allowRootOverrides":true}`)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("viewer PUT = %d, want 403; body=%s", rr.Code, rr.Body.String())
 	}
@@ -119,9 +112,9 @@ func TestSecuritySettingsEnv_ViewerPUTForbidden(t *testing.T) {
 }
 
 func TestSecuritySettingsEnv_MissingConfigMap409NoRowNoCreate(t *testing.T) {
-	env := secAuditSetup(t, kubeC)
+	env, admin, _ := policyEnv(t, kubeC)
 
-	rr := secSetEnvDo(t, env.r, adminUser(), http.MethodPut, `{"allowRootOverrides":true}`)
+	rr := secSetEnvDo(t, env.r, admin, http.MethodPut, `{"allowRootOverrides":true}`)
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("PUT with missing ConfigMap = %d, want 409; body=%s", rr.Code, rr.Body.String())
 	}
@@ -135,11 +128,11 @@ func TestSecuritySettingsEnv_MissingConfigMap409NoRowNoCreate(t *testing.T) {
 }
 
 func TestSecuritySettingsEnv_AuditFailureLeavesValue(t *testing.T) {
-	env := secAuditSetup(t, kubeC)
+	env, admin, _ := policyEnv(t, kubeC)
 	env.putConfigMap(t, "false")
 	secAuditFailOn(t, env.store, "allowRootOverrides:%")
 
-	rr := secSetEnvDo(t, env.r, adminUser(), http.MethodPut, `{"allowRootOverrides":true}`)
+	rr := secSetEnvDo(t, env.r, admin, http.MethodPut, `{"allowRootOverrides":true}`)
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("PUT with failing audit = %d, want 500; body=%s", rr.Code, rr.Body.String())
 	}
@@ -150,10 +143,10 @@ func TestSecuritySettingsEnv_AuditFailureLeavesValue(t *testing.T) {
 
 func TestSecuritySettingsEnv_UpdateFailureWritesSaveFailed(t *testing.T) {
 	failing := &kube.Client{Dynamic: kubeC.Dynamic, Typed: secAuditFailUpdateTyped{kubeC.Typed}}
-	env := secAuditSetup(t, failing)
+	env, admin, _ := policyEnv(t, failing)
 	env.putConfigMap(t, "false")
 
-	rr := secSetEnvDo(t, env.r, adminUser(), http.MethodPut, `{"allowRootOverrides":true}`)
+	rr := secSetEnvDo(t, env.r, admin, http.MethodPut, `{"allowRootOverrides":true}`)
 	if rr.Code != http.StatusBadGateway {
 		t.Fatalf("PUT with failing update = %d, want 502; body=%s", rr.Code, rr.Body.String())
 	}

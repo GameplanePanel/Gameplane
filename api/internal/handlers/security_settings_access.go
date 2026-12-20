@@ -69,22 +69,20 @@ type rootPolicyTarget struct {
 }
 
 func bindRootPolicy(ctx context.Context, reg *kube.Registry, cl string) (rootPolicyTarget, error) {
+	rt := access.RuntimeFrom(ctx)
+	if !accessRuntimeReady(rt) || rt.Registry != reg || !isPanelSession(ctx) || auth.UserFromContext(ctx).ID <= 0 || ctx.Err() != nil {
+		return rootPolicyTarget{}, errScopeChanged
+	}
 	k, ok := reg.Get(cl)
-	if !ok || k == nil || k.Typed == nil {
+	if !ok || !workloadClientReady(k) {
 		return rootPolicyTarget{}, errors.New("cluster has no client")
 	}
-	target := rootPolicyTarget{reg: reg, client: k, home: reg.Management(), id: scope.WorkloadIdentity{Cluster: cl, Namespace: "*"}}
-	if rt := access.RuntimeFrom(ctx); rt != nil {
-		if rt.Registry != reg {
-			return rootPolicyTarget{}, errScopeChanged
-		}
-		live, err := reg.ResolveWorkloadScope(ctx, cl, "*")
-		if err != nil || !live.Verified() {
-			return rootPolicyTarget{}, errScopeChanged
-		}
-		target.id = live
+	id, err := reg.ResolveWorkloadScope(ctx, cl, "*")
+	if err != nil || !id.Verified() {
+		return rootPolicyTarget{}, errScopeChanged
 	}
-	ns, err := securityNamespaceFor(ctx, reg, cl, target.id.RegistrationUID)
+	target := rootPolicyTarget{reg: reg, client: k, home: reg.Management(), id: id}
+	ns, err := securityNamespaceFor(ctx, reg, cl, id.RegistrationUID)
 	if err != nil {
 		return rootPolicyTarget{}, err
 	}
@@ -104,7 +102,7 @@ func (t rootPolicyTarget) configMap(ctx context.Context) (*corev1.ConfigMap, err
 		return nil, fmt.Errorf("read %s/%s: %w", t.namespace, securitySettingsConfigMap, err)
 	}
 	if cm == nil || cm.Name != securitySettingsConfigMap || cm.Namespace != t.namespace || cm.DeletionTimestamp != nil ||
-		t.id.Verified() && (cm.UID == "" || cm.ResourceVersion == "") {
+		cm.UID == "" || cm.ResourceVersion == "" {
 		return nil, errors.New("unverified root policy ConfigMap")
 	}
 	return cm, nil
@@ -126,37 +124,41 @@ func securityRootAllowed(ctx context.Context, reg *kube.Registry, cl string) (bo
 }
 
 func securitySettingsTarget(w http.ResponseWriter, req *http.Request, reg *kube.Registry) (rootPolicyTarget, bool) {
-	k, ok := resolveCluster(w, req, reg)
-	if !ok {
-		return rootPolicyTarget{}, false
-	}
 	cl := scope.RequestedCluster(req)
 	if !isPanelSession(req.Context()) || !rbac.CanReadRootPolicy(auth.UserFromContext(req.Context()), cl) {
 		return rootPolicyTarget{}, accountDenied(w, req)
+	}
+	k, ok := resolveAccessCluster(w, req, reg)
+	if !ok {
+		return rootPolicyTarget{}, false
 	}
 	t, err := bindRootPolicy(req.Context(), reg, cl)
 	if err != nil || t.client != k {
 		httperr.WriteCode(w, req, http.StatusBadGateway, errors.New("cluster policy unavailable"))
 		return rootPolicyTarget{}, false
 	}
+	if t.actor(req.Context()) == nil {
+		return rootPolicyTarget{}, accountDenied(w, req)
+	}
 	return t, true
 }
 
 func (t rootPolicyTarget) actor(ctx context.Context) *auth.User {
+	rt := access.RuntimeFrom(ctx)
+	if !accessRuntimeReady(rt) || rt.Registry != t.reg || !t.id.Verified() || !isPanelSession(ctx) || ctx.Err() != nil {
+		return nil
+	}
 	cl := t.id.Cluster
 	ns, err := securityNamespaceFor(ctx, t.reg, cl, t.id.RegistrationUID)
 	if err != nil || ns != t.namespace || ctx.Err() != nil {
 		return nil
 	}
-	user := auth.UserFromContext(ctx)
-	if rt := access.RuntimeFrom(ctx); rt != nil {
-		user, err = currentWorkloadRead(ctx, rt, t.client, cl, "*", workloadReadCheck{rootPolicy: true, verify: func(id scope.WorkloadIdentity, _ db.Reader) error {
-			if id != t.id {
-				return errScopeChanged
-			}
-			return nil
-		}})
-	}
+	user, err := currentWorkloadRead(ctx, rt, t.client, cl, "*", workloadReadCheck{rootPolicy: true, verify: func(id scope.WorkloadIdentity, _ db.Reader) error {
+		if id != t.id {
+			return errScopeChanged
+		}
+		return nil
+	}})
 	current, ok := t.reg.Get(cl)
 	if err != nil || !ok || current != t.client || t.home != t.reg.Management() || !rbac.CanReadRootPolicy(user, cl) {
 		return nil
