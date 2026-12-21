@@ -1,0 +1,3 @@
+# Audit webhook: an event the receiver refuses no longer blocks later ones
+
+When the audit webhook receiver answers `400` or `413`, the API now logs an error, skips that event and sends the next one. Before, it retried the event forever and every later event waited behind it. Skipped events are counted under the new `rejected` value of `gameplane_audit_webhook_events_total`: watch it, because a receiver that answers `400` to everything now has every event skipped. All other failures are still retried until the receiver accepts the event, see [Audit log](https://github.com/GameplanePanel/Gameplane/blob/master/docs/install.md#audit-log). [PR #1345](https://github.com/GameplanePanel/Gameplane/pull/1345)
