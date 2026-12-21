@@ -57,7 +57,7 @@ specs/052-storage-pool-choice/
 ├── quickstart.md
 ├── checklists/requirements.md
 ├── contracts/{api,operator,ui}.md
-└── tasks.md             # /speckit-tasks, not created yet
+└── tasks.md
 ```
 
 ### Source Code
@@ -81,7 +81,7 @@ web/src/
 ├── components/server/StorageClassField.tsx        # new: dropdown with the typed entry
 ├── routes/CreateServer.tsx                        # state, request, review row, YAML preview
 └── routes/tabs/settings/Resources.tsx             # read-only row; size edit keeps other fields
-i18n/packs/                                        # new strings and the API message
+i18n/locales/en/app.json, api/internal/messages/entries_server.go   # new strings and the API message
 design.fig, assets/design-export/
 test/e2e/                                          # API test, registered in buckets.sh within the login budget
 docs/install.md, docs/gateway-install.md           # default + dropdown + manual move; optional remote grant
