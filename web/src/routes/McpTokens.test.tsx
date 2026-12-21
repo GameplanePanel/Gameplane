@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { makeUser } from "@/test/factories";
 import { APIError } from "@/lib/api";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { QueryClientProvider } from "@tanstack/react-query";
 
 const navigate = vi.fn();
@@ -51,10 +52,18 @@ const activeToken = {
 const expiredToken = { ...activeToken, id: 2, name: "old-token", prefix: "gpmcp_7d0e", expiresAt: PAST, lastUsedAt: null };
 const revokedToken = { ...activeToken, id: 3, name: "test", prefix: "gpmcp_c4b2", revokedAt: "2026-11-10T10:00:00Z" };
 
+function issuedRow(name: string) {
+  return { ...activeToken, lastUsedAt: null, id: 9, name, prefix: SECRET.slice(0, 10) };
+}
+
 beforeEach(() => {
   currentUser = makeUser({ id:1,username:"root",role:"viewer" });
   listMcpTokens.mockResolvedValue({ items: [activeToken, expiredToken, revokedToken] });
-  createMcpToken.mockResolvedValue({ ...activeToken, id: 9, name: "claude-desktop", prefix: "gpmcp_Zm9v", token: SECRET });
+  createMcpToken.mockImplementation(async (name: string) => {
+    const row = issuedRow(name);
+    listMcpTokens.mockResolvedValue({ items: [row, activeToken, expiredToken, revokedToken] });
+    return { ...row, token: SECRET };
+  });
   revokeMcpToken.mockResolvedValue(undefined);
   canMock.mockReturnValue(false);
 });
@@ -108,6 +117,94 @@ describe("McpTokensPage list", () => {
 });
 
 describe("McpTokensPage create flow", () => {
+  it("shows only a newly listed token and never publishes the secret to either cache", async () => {
+    const { client } = renderWithQuery(<McpTokensPage />);
+    const user = userEvent.setup();
+    const snapshots: string[] = [];
+    const stop = client.getMutationCache().subscribe(event => {
+      if (event.mutation) snapshots.push(JSON.stringify(event.mutation.state));
+    });
+    const metadata = issuedRow("fresh");
+    let complete!: (result: { items: typeof metadata[] }) => void;
+    const listing = new Promise<{ items: typeof metadata[] }>(resolve => { complete = resolve; });
+    try {
+      await screen.findByText(activeToken.name);
+      listMcpTokens.mockReturnValueOnce(listing);
+      await user.click(screen.getByRole("button", { name: "Create token" }));
+      await user.type(screen.getByLabelText("Name"), "fresh");
+      await user.click(screen.getByRole("button", { name: "Create" }));
+      await waitFor(() => expect(listMcpTokens).toHaveBeenCalledTimes(2));
+      expect(document.body.textContent).not.toContain(SECRET);
+      complete({ items: [metadata] });
+      expect(await screen.findByRole("dialog", { name: "Token created" })).toBeVisible();
+      expect(document.body.textContent).toContain(SECRET);
+      expect(snapshots.length).toBeGreaterThan(0);
+      expect(snapshots.join("")).not.toContain(SECRET);
+      expect(JSON.stringify(client.getQueryCache().getAll().map(q => q.state))).not.toContain(SECRET);
+    } finally {
+      complete({ items: [] });
+      stop();
+    }
+  });
+
+  it.each(["missing", "prefix", "expired", "revoked"])("withholds the secret when the new row is %s", async reason => {
+    const user = userEvent.setup();
+    renderWithQuery(<McpTokensPage />);
+    await screen.findByText(activeToken.name);
+    const issued = issuedRow("fresh");
+    const row = { ...issued, revokedAt: reason === "revoked" ? PAST : null };
+    if (reason === "prefix") row.prefix = activeToken.prefix;
+    if (reason === "expired") {
+      row.expiresAt = PAST;
+      createMcpToken.mockResolvedValueOnce({ ...row, token: SECRET });
+    }
+    listMcpTokens.mockResolvedValueOnce({ items: reason === "missing" ? [] : [row] });
+    await user.click(screen.getByRole("button", { name: "Create token" }));
+    await user.type(screen.getByLabelText("Name"), "fresh");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm the new token");
+    expect(document.body.textContent).not.toContain(SECRET);
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+  });
+
+  it("drops the configuration and token after revocation, even if a later list restores the row", async () => {
+    const user = userEvent.setup();
+    const { client } = renderWithQuery(<McpTokensPage />);
+    await user.click(await screen.findByRole("button", { name: "Create token" }));
+    await user.type(screen.getByLabelText("Name"), "fresh");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    await screen.findByRole("heading", { name: "Token created" });
+    const refresh = () => act(() => client.refetchQueries({ queryKey: ["mcp-tokens"] }));
+    listMcpTokens.mockResolvedValue({ items: [{ ...issuedRow("fresh"), revokedAt: PAST }] });
+    await refresh();
+    await waitFor(() => expect(document.body.textContent).not.toContain(SECRET));
+    listMcpTokens.mockResolvedValue({ items: [issuedRow("fresh")] });
+    await refresh();
+    await screen.findByRole("button", { name: "Revoke" });
+    expect(document.body.textContent).not.toContain(SECRET);
+  });
+
+  it("refuses a clipboard action after a browser session change", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderWithQuery(<McpTokensPage />);
+    await user.click(await screen.findByRole("button", { name: "Create token" }));
+    await user.type(screen.getByLabelText("Name"), "fresh");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+    await screen.findByRole("heading", { name: "Token created" });
+    bindBrowserSession();
+    try {
+      document.cookie = "gameplane_csrf=other-session; path=/";
+      await user.click(screen.getAllByRole("button", { name: "Copy" })[1]);
+      expect(writeText).not.toHaveBeenCalled();
+      await waitFor(() => expect(document.body.textContent).not.toContain(SECRET));
+    } finally {
+      document.cookie = "gameplane_csrf=; max-age=0; path=/";
+      bindBrowserSession();
+    }
+  });
+
   it.each(["denied","account"])("drops the one-time token on %s change and never shows it on recovery", async (reason) => {
     const user = userEvent.setup();
     const {client,rerender} = renderWithQuery(<McpTokensPage />);

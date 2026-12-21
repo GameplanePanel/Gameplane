@@ -13099,6 +13099,10 @@
     "defaultMessage": "MCP client configuration",
     "description": "MCP tokens: label above the MCP client configuration snippet"
   },
+  "web.routes.mcp_tokens.confirm_failed": {
+    "defaultMessage": "Could not confirm the new token. Check the list and revoke any unused token before trying again.",
+    "description": "MCP tokens: the panel accepted creation but could not confirm the new token in the account list"
+  },
   "web.routes.mcp_tokens.copy": {
     "defaultMessage": "Copy",
     "description": "MCP tokens: button that copies the token or the client configuration; keep it short"
@@ -13350,6 +13354,10 @@
   "web.routes.profile_sftp.change": {
     "defaultMessage": "Change",
     "description": "SFTP page: button that opens the change SFTP username dialog; keep it short"
+  },
+  "web.routes.profile_sftp.confirm_failed": {
+    "defaultMessage": "Could not confirm the new SFTP password. Refresh and generate a new one.",
+    "description": "SFTP page: the newly issued password did not match the refreshed profile"
   },
   "web.routes.profile_sftp.copy": {
     "defaultMessage": "Copy",

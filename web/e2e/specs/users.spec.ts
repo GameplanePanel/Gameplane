@@ -69,6 +69,43 @@ test.describe("users page", () => {
     expect(widths.overflow).toBeLessThanOrEqual(1);
   });
 
+  test("keeps personal SFTP dialogs and the one-time password controls within a phone viewport", async ({page}) => {
+    let username = "";
+    let password: { length: number; createdAt: string; lastUsedAt: null } | null = null;
+    await page.route("**/users/me", async route => {
+      const response = await route.fetch();
+      username = (await response.json()).username;
+      await route.fulfill({ response });
+    });
+    await page.route("**/users/me/sftp", route => route.fulfill({json:{
+      username, loginName:username, customLoginName:false, keys:[], password,
+      endpoint:{address:"sftp.example.invalid", port:2222, hostKeyFingerprint:"SHA256:"+"A".repeat(43)},
+    }}));
+    await page.route("**/users/me/sftp/password", route => {
+      password = {length:32, createdAt:new Date().toISOString(), lastUsedAt:null};
+      return route.fulfill({json:{...password, password:"example-only".padEnd(32, "x")}});
+    });
+    await page.setViewportSize({width:320, height:844});
+    await page.goto("/settings/sftp");
+    for (const button of ["Change", "Add key"]) {
+      await page.getByRole("button",{name:button, exact:true}).click();
+      const editor = page.getByRole("dialog");
+      await expectPhoneDialog(editor);
+      await editor.getByRole("button",{name:"Cancel"}).click();
+      await expect(editor).toHaveCount(0);
+    }
+    await page.getByRole("button",{name:"Generate password"}).click();
+    const generate = page.getByRole("dialog",{name:"Generate SFTP password"});
+    await expectPhoneDialog(generate);
+    await generate.getByRole("button",{name:"Generate", exact:true}).click();
+    const reveal = page.getByRole("dialog",{name:"Your SFTP password"});
+    await expectPhoneDialog(reveal);
+    await expect(reveal.getByRole("button",{name:"Copy"})).toBeEnabled();
+    await reveal.getByRole("button",{name:"Done"}).click();
+    await expect(reveal).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"Regenerate"})).toBeVisible();
+  });
+
   test("invite dialog submits POST /users", async ({ page }) => {
     await page.goto("/users");
     await page.waitForLoadState("domcontentloaded");
