@@ -178,17 +178,25 @@ var agentOwnerMoveArgs = []string{"--data-root=", "--chown-uid=", "--chown-gid="
 // the prior template), so an operator upgrade never restarts a running game.
 func applyAgentOwnerMoveInit(pod, prior *corev1.PodSpec, refresh bool) {
 	pod.InitContainers = slices.DeleteFunc(pod.InitContainers, func(c corev1.Container) bool { return c.Name == agentOwnerMoveInitName })
+	agent := podContainerNamed(pod, "agent")
 	if !refresh {
 		if prior != nil {
 			for _, c := range prior.InitContainers {
 				if c.Name == agentOwnerMoveInitName {
-					pod.InitContainers = append([]corev1.Container{*c.DeepCopy()}, pod.InitContainers...)
+					kept := *c.DeepCopy()
+					// The mounts follow the agent's, which follow the pod's
+					// volumes: a version change that drops a mod volume while
+					// stopped must not leave a mount with no volume. Unchanged
+					// volumes keep the prior container as it was.
+					if agent != nil {
+						kept.VolumeMounts = slices.Clone(agent.VolumeMounts)
+					}
+					pod.InitContainers = append([]corev1.Container{kept}, pod.InitContainers...)
 				}
 			}
 		}
 		return
 	}
-	agent := podContainerNamed(pod, "agent")
 	if agent == nil || !slices.ContainsFunc(agent.Args, func(a string) bool { return strings.HasPrefix(a, agentOwnerFromFlag) }) {
 		return
 	}

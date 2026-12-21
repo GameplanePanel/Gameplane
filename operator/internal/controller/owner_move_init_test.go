@@ -92,6 +92,13 @@ func TestApplyAgentOwnerMoveInit(t *testing.T) {
 		if !slices.Equal(pod.InitContainers[0].Args, prior.InitContainers[0].Args) {
 			t.Fatalf("args = %v, want the prior %v", pod.InitContainers[0].Args, prior.InitContainers[0].Args)
 		}
+		// A mount the agent no longer has (a dropped mod volume) goes too.
+		prior.InitContainers[0].VolumeMounts = append(prior.InitContainers[0].VolumeMounts, corev1.VolumeMount{Name: "mods-old", MountPath: "/srv/mods"})
+		pod = ownerMoveInitPod(moving...)
+		applyAgentOwnerMoveInit(pod, prior, false)
+		if mounts := pod.InitContainers[0].VolumeMounts; len(mounts) != 1 || mounts[0].Name != "data" {
+			t.Fatalf("mounts = %+v, want the agent's", mounts)
+		}
 	})
 	t.Run("applying twice keeps one move container", func(t *testing.T) {
 		pod := ownerMoveInitPod(moving...)
