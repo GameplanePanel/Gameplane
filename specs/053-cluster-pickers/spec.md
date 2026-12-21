@@ -1,7 +1,7 @@
 # Feature Specification: Cluster pickers with live data
 
 **Feature**: `053-cluster-pickers`
-**Status**: Draft; OD-1 settled by the maintainer on 2026-12-21, OD-2 open (see `OPEN-DECISIONS.md`). The text below follows the recommended option of OD-2.
+**Status**: Draft; OD-1 and OD-2 settled by the maintainer on 2026-12-21 (see `OPEN-DECISIONS.md`)
 **Asked by**: the maintainer, 2026-12-21 ("make all cluster selection that already exist (ie the current ip pool choice and other) have a dropdown with data from the cluster"; "with fall back to manual").
 
 ## Problem
@@ -16,7 +16,8 @@ that never gets its address.
 ### Fields covered
 
 Every existing free-text field that names one object in the cluster, from a
-read of the dashboard on 2026-12-21 (master `3a8c674`):
+read of the dashboard on 2026-12-21 (master `3a8c674`), except the admin
+Secret fields left out by OD-2 (see Out of scope):
 
 | # | Screen | Field | What it names | Where the object lives |
 |---|---|---|---|---|
@@ -25,11 +26,8 @@ read of the dashboard on 2026-12-21 (master `3a8c674`):
 | 3 | New Server wizard, tunnel | Or use existing Secret (GitOps) | Secret | The server's namespace |
 | 4 | Server → Settings → Environment | Secret name | Secret | The server's namespace |
 | 5 | Server → Settings → Environment | Secret key | Key inside the Secret of field 4 | The server's namespace |
-| 6 | Module source dialog | Pull secret, Credentials secret (git, HTTP), Public key secret | Secret | Gameplane's control-plane namespace |
-| 7 | Theme source dialog | Pull secret, Credentials secret (git, HTTP) | Secret | Gameplane's control-plane namespace |
-| 8 | DNS hosted zone form | TSIG Secret name of each secondary | Secret | Gameplane's control-plane namespace |
-| 9 | Users, role grant | Namespace | Games namespace | The cluster picked in the same form |
-| 10 | Admin settings, General | Default namespace | Games namespace | The panel's own cluster |
+| 6 | Users, role grant | Namespace | Games namespace | The cluster picked in the same form |
+| 7 | Admin settings, General | Default namespace | Games namespace | The panel's own cluster |
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -85,23 +83,7 @@ Secret, then the key inside it, from two dropdowns.
 
 ---
 
-### User Story 4 - Pick a Secret in admin forms (Priority: P2)
-
-An admin adds a private module source, a theme source or a secondary DNS
-server and picks the Secret from a dropdown.
-
-**Why this priority**: same gain as story 3, for fewer and more expert users.
-
-**Independent Test**: create a registry pull Secret in the control-plane namespace and select it for a module source without typing.
-
-**Acceptance Scenarios**:
-
-1. **Given** Secrets in the control-plane namespace, **When** an admin who may edit module sources opens Pull secret, **Then** only Secrets of a kind that field can use are listed, by name.
-2. **Given** a user without the right to change that form, **When** they ask for the list by any route, **Then** they are refused and learn no name.
-
----
-
-### User Story 5 - Pick a namespace (Priority: P3)
+### User Story 4 - Pick a namespace (Priority: P3)
 
 An admin grants a role in one namespace, or sets the default namespace, by
 picking from the games namespaces Gameplane manages.
@@ -145,24 +127,23 @@ picking from the games namespaces Gameplane manages.
 - **FR-009**: The address pool lists MUST hold the names Gameplane accepts as a pool preference on that cluster, for each address manager Gameplane supports (MetalLB and Cilium). For Cilium that is the name a pool is matched by, which can differ from the pool object's own name.
 - **FR-010**: The Secret lists of server forms MUST hold only Secrets the panel would accept for that server and that user on save. The rule for which Secrets a server may use does not change.
 - **FR-011**: The Secret key list MUST hold the key names of the selected Secret.
-- **FR-012**: The Secret lists of admin forms MUST hold only Secrets whose kind and key names fit the field, and MUST leave out Secrets that Gameplane creates for its own use.
-- **FR-013**: The namespace lists MUST hold only the games namespaces Gameplane manages on that cluster. The existing rules on who may grant what, and where, do not change.
+- **FR-012**: The namespace lists MUST hold only the games namespaces Gameplane manages on that cluster. The existing rules on who may grant what, and where, do not change.
 
 **Privacy**
 
-- **FR-014**: A list MUST be available only to users who may change the field it serves, on that cluster and namespace. Everyone else MUST be refused, without learning any name.
-- **FR-015**: No Secret value may reach the browser, a log or an audit entry through this feature; only Secret names and key names.
-- **FR-016**: The web-facing panel service MUST NOT gain the right to read Secrets in the control-plane namespace. Names for the admin forms come from the part of Gameplane that already reads those Secrets (OD-2).
-- **FR-017**: Any new cluster permission MUST be read-only and limited to the listed object kinds. On a cluster where it is missing (an older install or a restricted one), the field MUST fall back to typing rather than fail.
+- **FR-013**: A list MUST be available only to users who may change the field it serves, on that cluster and namespace. Everyone else MUST be refused, without learning any name.
+- **FR-014**: No Secret value may reach the browser, a log or an audit entry through this feature; only Secret names and key names.
+- **FR-015**: Any new cluster permission MUST be read-only and limited to the listed object kinds. On a cluster where it is missing (an older install or a restricted one), the field MUST fall back to typing rather than fail.
 
 **Delivery**
 
-- **FR-018**: The dropdown, its text-box fallback and its "not found" state MUST be designed in the dashboard design file before any code, for desktop and mobile widths.
-- **FR-019**: The feature MUST work on the panel's own cluster and on registered remote clusters.
+- **FR-016**: The dropdown, its text-box fallback and its "not found" state MUST be designed in the dashboard design file before any code, for desktop and mobile widths.
+- **FR-017**: The feature MUST work on the panel's own cluster and on registered remote clusters.
 
 ### Out of scope
 
 - The StorageClass field in Settings → Resources and storage choice in the wizard: spec 052 owns both.
+- The Secret fields of admin forms (module source, theme source, and the TSIG Secret of DNS secondaries): they stay typed (OD-2). Their Secrets live in Gameplane's control-plane namespace, which the web-facing panel service cannot read, and this feature does not change that.
 - Fields that are not the name of one existing object: requested address, hostnames, ports, tolerations and affinity (free-form rules), and names of things being created.
 - Control-plane namespace in the Register cluster dialog: the panel has no connection to that cluster yet, so there is nothing to list.
 - Collaborators in Settings → Access: they are panel users, not cluster data.
@@ -180,11 +161,11 @@ picking from the games namespaces Gameplane manages.
 
 ### Measurable Outcomes
 
-- **SC-001**: All ten rows of the "Fields covered" table offer a dropdown filled from the cluster; no covered field is left as text only.
+- **SC-001**: All seven rows of the "Fields covered" table offer a dropdown filled from the cluster; no covered field is left as text only.
 - **SC-002**: On a cluster with pools set up, a user can choose a pool without leaving the dashboard and without typing.
 - **SC-003**: With list reading refused, slow or offline, every covered form can still be filled in and saved by typing.
 - **SC-004**: Lists show within 2 seconds on a healthy cluster with 500 Secrets in the namespace, and no form waits more than 5 seconds for one.
-- **SC-005**: Saving any existing server, source, zone or setting without changes, before and after the upgrade, stores identical values.
+- **SC-005**: Saving any existing server or setting without changes, before and after the upgrade, stores identical values.
 - **SC-006**: For each list, a user without the right to change its field gets no names, and no response contains a Secret value; both are checked by automated tests.
 - **SC-007**: Choosing any listed Secret for a server never ends in a "not permitted" refusal on save.
 
@@ -192,6 +173,6 @@ picking from the games namespaces Gameplane manages.
 
 - "Cluster selection" means picking something that exists in the cluster, not picking which cluster; choosing the cluster itself is already a dropdown.
 - "Fall back to manual" means the typed field of today stays reachable at all times (OD-1).
-- Spec 039 (per-server access) rewrites the New Server wizard, Networking, module source and user access screens. Whichever ships second adapts: fields 1, 3, 6 and 9 are covered in the form they have on master when this is built, and a field that 039 removes drops out of the table. FR-014 then follows 039's permissions.
+- Spec 039 (per-server access) rewrites the New Server wizard, Networking and user access screens. Whichever ships second adapts: fields 1, 2, 3 and 6 are covered in the form they have on master when this is built, and a field that 039 removes drops out of the table. FR-013 then follows 039's permissions.
 - The panel already refuses, on save, any Secret that does not belong to the server (fields 3 and 4). A server that does not exist yet can own no Secret, so on today's master field 3 has nothing valid to offer in the wizard and the refusal also applies to typed names. That is an existing problem, handled apart from this spec; field 3 shows the empty-list fallback until it is solved.
 - MetalLB and Cilium remain the only address managers Gameplane supports.

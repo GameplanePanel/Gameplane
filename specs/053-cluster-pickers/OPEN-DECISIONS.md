@@ -1,6 +1,6 @@
 # Open decisions: cluster pickers with live data (spec 053)
 
-OD-1 is settled, OD-2 is open. Each is asked on a decision card (2026-12-21); only the maintainer's answer settles one.
+Both decisions (OD-1 and OD-2) are settled by the maintainer on decision cards, 2026-12-21. Each is asked on a decision card; only the maintainer's answer settles one.
 
 Settled by the maintainer's own words on 2026-12-21 (not by a card): every
 existing cluster selection gets a dropdown with data from the cluster, "with
@@ -13,10 +13,12 @@ fall back to manual".
 
 **Settled (maintainer picked "Always, as the last list entry" on the decision card, 2026-12-21):** every dropdown ends with "Type a name"; the text box shows directly when the list cannot be read, is empty or is slow.
 
-## OD-2: Where do the Secret names for module sources, theme sources and DNS come from? (OPEN)
+## OD-2: Where do the Secret names for module sources, theme sources and DNS come from? (SETTLED: C, maintainer 2026-12-21)
 
 These Secrets live in Gameplane's control-plane namespace, which the panel API cannot read today. Kubernetes has no "names only" permission: the right to list Secrets includes their contents.
 
 - A. The operator, which can already read them, shares the names only; the panel API gets no new Secret access. (Recommended)
-- B. The panel API gets the right to list Secrets in that namespace. Simpler to build, but the web-facing service could then read every Secret there. Picking B removes FR-016.
-- C. These fields stay typed. Picking C removes rows 6 to 8, User Story 4, FR-012 and FR-016.
+- B. The panel API gets the right to list Secrets in that namespace. Simpler to build, but the web-facing service could then read every Secret there.
+- C. These fields stay typed.
+
+**Settled (maintainer picked "Keep these fields typed" on the decision card, 2026-12-21):** the Secret fields of module sources, theme sources and DNS secondaries keep their text box and are out of scope.

@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No open decisions remain
+- [x] No open decisions remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic
@@ -31,4 +31,4 @@
 
 ## Notes
 
-- OD-1 settled 2026-12-21. OD-2 is open; the spec text follows its recommended option.
+- OD-1 and OD-2 settled 2026-12-21.
