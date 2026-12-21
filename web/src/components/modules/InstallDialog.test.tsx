@@ -15,7 +15,9 @@ describe("InstallDialog", () => {
       {name:"empty", type:"git", versions:[], latestVersion:"stale"},
     ]});
     render(<InstallDialog open onOpenChange={() => undefined} entry={entry} onConfirm={onConfirm} />);
-    expect(screen.getByText("1.20")).toBeVisible();
+    const version = screen.getByRole("button", { name: /Version/ });
+    expect(version).toBeVisible();
+    expect(version).toHaveTextContent(/^1\.20$/);
     expect(screen.queryByText("1.21")).toBeNull();
     const source = screen.getByRole("button", {name:/Source/});
     await user.click(source);
@@ -56,7 +58,7 @@ describe("InstallDialog", () => {
     const selects = screen.getAllByRole("button", { name: /version/i });
     expect(selects).toHaveLength(1);
     // HeroUI Select displays selected value via Select.Value component
-    expect(screen.getByText("1.21")).toBeInTheDocument();
+    expect(selects[0]).toHaveTextContent(/^1\.21$/);
   });
 
   it("renders dialog with the correct accessible name", () => {
@@ -175,9 +177,9 @@ describe("InstallDialog", () => {
     );
     const selects = screen.getAllByRole("button", { name: /version/i });
     // Should have 1 select for versions
-    expect(selects.length).toBeGreaterThan(0);
+    expect(selects).toHaveLength(1);
     // HeroUI Select displays selected value via Select.Value component
-    expect(screen.getByText("2.0")).toBeInTheDocument();
+    expect(selects[0]).toHaveTextContent(/^2\.0$/);
   });
 
   it("shows multiple source options in a select when available", async () => {
@@ -197,8 +199,8 @@ describe("InstallDialog", () => {
       />,
     );
     const triggers = screen.getAllByRole("button", { name: /source/i });
-    expect(triggers.length).toBeGreaterThan(0);
-    expect(screen.getByText(/upstream.*oci/)).toBeInTheDocument();
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]).toHaveTextContent(/^upstream \(oci\)$/);
     await userEvent.click(triggers[0]);
     expect(await screen.findByRole("option", { name: /community.*git/i })).toBeInTheDocument();
   });

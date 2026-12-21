@@ -204,7 +204,8 @@ describe("CaptureWidget", () => {
       await userEvent.click(minutesOption);
 
       await waitFor(() => {
-        expect(screen.getByText("minutes")).toBeInTheDocument();
+      expect(durationUnit).toBeVisible();
+      expect(durationUnit).toHaveTextContent(/^minutes$/);
       });
     });
 
@@ -230,7 +231,8 @@ describe("CaptureWidget", () => {
       await userEvent.click(gbOption);
 
       await waitFor(() => {
-        expect(screen.getByText("GB")).toBeInTheDocument();
+      expect(sizeUnit).toBeVisible();
+      expect(sizeUnit).toHaveTextContent(/^GB$/);
       });
     });
 
@@ -256,7 +258,8 @@ describe("CaptureWidget", () => {
       await userEvent.click(daysOption);
 
       await waitFor(() => {
-        expect(screen.getByText("days")).toBeInTheDocument();
+      expect(retentionUnit).toBeVisible();
+      expect(retentionUnit).toHaveTextContent(/^days$/);
       });
     });
 

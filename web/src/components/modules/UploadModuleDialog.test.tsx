@@ -196,7 +196,7 @@ describe("UploadModuleDialog", () => {
 
     // Verify initial setup with "first" source
     expect(screen.getByText("Upload to")).toBeInTheDocument();
-    expect(screen.getByText("first")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Upload to/ })).toHaveTextContent(/^first$/);
 
     // Close dialog
     rerender(
@@ -210,8 +210,8 @@ describe("UploadModuleDialog", () => {
 
     // Dialog should show "Upload to" label with the new sources
     expect(screen.getByText("Upload to")).toBeInTheDocument();
-    // Should default to alpha (first source) now - alpha should appear in the document
-    expect(screen.getByText("alpha")).toBeInTheDocument();
+    // Check the visible selection separately from the native form options.
+    expect(screen.getByRole("button", { name: /Upload to/ })).toHaveTextContent(/^alpha$/);
     // Old sources should not appear
     expect(screen.queryByText("first")).not.toBeInTheDocument();
     expect(screen.queryByText("second")).not.toBeInTheDocument();
