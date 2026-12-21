@@ -171,10 +171,10 @@ describe("CreateServerWizard protected configuration", () => {
     const input = screen.getByLabelText(/Join key/);
     fireEvent.change(input,{target:{value:"do-not-copy"}});
     state.template = {...state.template,status:{inUseCount:123}};
-    await client.invalidateQueries({queryKey:["fleet","placements"]});
+    await act(async () => { await client.invalidateQueries({queryKey:["fleet","placements"]}); });
     expect(screen.getByLabelText(/Join key/)).toHaveValue("do-not-copy");
     state.template = {...state.template,metadata:{...state.template.metadata,uid:"new"}};
-    await client.invalidateQueries({queryKey:["fleet","placements"]});
+    await act(async () => { await client.invalidateQueries({queryKey:["fleet","placements"]}); });
     expect(await screen.findByRole("button",{name:/Continue to Configure/i})).toBeDisabled();
     fireEvent.click(screen.getByRole("button",{name:/Minecraft/i}));
     fireEvent.click(screen.getByRole("button",{name:/Continue to Configure/i}));

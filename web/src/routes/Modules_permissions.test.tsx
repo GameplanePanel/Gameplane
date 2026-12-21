@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { makeCatalog, makeModule, makeModuleSource, makeTemplate, makeUser } from "@/test/factories";
@@ -37,7 +37,10 @@ function remote(duties: string[]) {
   return deniedRead;
 }
 
-afterEach(() => setCurrentCluster("local"));
+afterEach(() => {
+  cleanup();
+  setCurrentCluster("local");
+});
 
 describe("module workload permissions", () => {
   it("installs in the selected cluster without source, authoring, deployment or unrelated module rights", async () => {

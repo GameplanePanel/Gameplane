@@ -274,9 +274,10 @@ describe("SharePage", () => {
       });
 
       const copyBtn = screen.getByRole("button", { name: /copy/i });
-      fireEvent.click(copyBtn);
+      await act(async () => { fireEvent.click(copyBtn); });
 
       expect(mockClipboard).toHaveBeenCalledWith(expected);
+      expect(copyBtn.querySelector("svg")).toHaveClass("text-success");
     });
   });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EditUserDialog } from "./EditUserDialog";
 
@@ -251,11 +251,11 @@ describe("EditUserDialog", () => {
       <EditUserDialog open onOpenChange={() => {}} onSave={save} contactFieldsOptional
         role="operator" roles={["operator", "viewer", "@assigned-servers-only"]} />,
     );
-    screen.getByRole("button", { name: /operator/ }).focus();
+    act(() => screen.getByRole("button", { name: /operator/ }).focus());
     await user.keyboard("assign");
     expect(await screen.findByText("Sign in and use explicitly assigned servers.")).toBeInTheDocument();
     const accept = screen.getByRole("button", { name: "Save changes" });
-    accept.focus();
+    act(() => accept.focus());
     await user.keyboard("{Enter}");
     expect(save).toHaveBeenCalledWith("", "", "@assigned-servers-only");
   });

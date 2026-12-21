@@ -933,7 +933,7 @@ describe("ServersPage", () => {
     expect(filterButton.tagName).toBe("BUTTON");
     expect(filterButton.className).toContain("filter-trigger"); // globals.css: .button.filter-trigger { border-radius: 12px }
     expect(filterButton.className).not.toContain("rounded-[6px]");
-    filterButton.focus();
+    act(() => filterButton.focus());
     expect(filterButton).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(await screen.findByRole("checkbox", { name: "minecraft-java" })).toBeInTheDocument();

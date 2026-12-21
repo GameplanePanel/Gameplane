@@ -66,6 +66,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function renderWithLoginMethods() {
+  providers.push({ name: "corp", kind: "oidc", label: "Acme SSO" });
+  const result = renderWithQuery(<LoginPage />);
+  await screen.findByRole("button", { name: /Continue with Acme SSO/i });
+  return result;
+}
+
 describe("LoginPage", () => {
   it("submits credentials, seeds cache, and navigates to / on success", async () => {
     // The default test client's gcTime is 0, so a ["me"] entry with no
@@ -121,7 +128,7 @@ describe("LoginPage", () => {
   });
 
   it("reveals a reset hint when Forgot is clicked", async () => {
-    renderWithQuery(<LoginPage />);
+    await renderWithLoginMethods();
     expect(screen.queryByText(/contact your administrator/i)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Forgot?" }));
     expect(screen.getByText(/contact your administrator to reset/i)).toBeInTheDocument();
@@ -235,7 +242,7 @@ describe("LoginPage", () => {
   });
 
   it("reveals the typed password when the eye toggle is clicked", async () => {
-    renderWithQuery(<LoginPage />);
+    await renderWithLoginMethods();
     const pw = screen.getByLabelText(/password/i, { selector: "input" }) as HTMLInputElement;
     fireEvent.change(pw, { target: { value: "hunter2" } });
     expect(pw.type).toBe("password");
@@ -245,14 +252,14 @@ describe("LoginPage", () => {
     expect(pw.type).toBe("password");
   });
 
-  it("renders no version string on the pre-auth page", () => {
-    const { container } = renderWithQuery(<LoginPage />);
+  it("renders no version string on the pre-auth page", async () => {
+    const { container } = await renderWithLoginMethods();
     expect(container.textContent).not.toMatch(/v\d+\.\d+\.\d+/);
     expect(container.textContent).not.toMatch(/alpha/i);
   });
 
-  it("displays the correct marketing copy on the right panel", () => {
-    const { container } = renderWithQuery(<LoginPage />);
+  it("displays the correct marketing copy on the right panel", async () => {
+    const { container } = await renderWithLoginMethods();
     // Verify new marketing copy is present
     expect(container.textContent).toContain("Deploy any game. Minecraft, Valheim, Factorio, Palworld, ARK, CS2, Terraria, and more.");
     expect(container.textContent).toContain("Scale from single-node k3s to multi-node bare metal or cloud.");

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { act, screen, waitFor } from "@testing-library/react";
+import { cleanup, act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { makeClient, renderWithQuery } from "@/test/render";
@@ -25,7 +25,10 @@ function standalone(clusters: Array<{ name: string; displayName?: string; canVie
   );
 }
 
-afterEach(() => setCurrentCluster("local"));
+afterEach(() => {
+  cleanup();
+  setCurrentCluster("local");
+});
 
 describe("standalone panel", () => {
   it.each([

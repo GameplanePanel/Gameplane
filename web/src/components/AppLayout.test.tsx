@@ -599,7 +599,7 @@ describe("AppLayout", () => {
     const result = await screen.findByTestId(searchResultID("alpha"));
     expect(result).toBeInTheDocument();
     // Blur closes dropdown after 120ms
-    search.blur();
+    act(() => search.blur());
     await waitFor(
       () => expect(screen.queryByTestId(searchResultID("alpha"))).not.toBeInTheDocument(),
       { timeout: 200 },

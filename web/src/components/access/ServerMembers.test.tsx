@@ -215,27 +215,29 @@ it("moves keyboard focus through the editor and back to the membership list", as
   );
   renderWithQuery(<ServerMembers target={target} />);
 
-  (await screen.findByRole("button", {name: "Edit"})).focus();
+    const edit = await screen.findByRole("button", {name: "Edit"});
+    act(() => edit.focus());
   await user.keyboard("{Enter}");
   expect(screen.getByRole("heading", {name: "Edit member access"})).toHaveFocus();
 
-  screen.getByRole("button", {name: "Preview impact"}).focus();
+  act(() => screen.getByRole("button", {name: "Preview impact"}).focus());
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.getByRole("heading", {name: "Preview impact"})).toHaveFocus());
-  screen.getByRole("button", {name: "Change selection"}).focus();
+  act(() => screen.getByRole("button", {name: "Change selection"}).focus());
   await user.keyboard("{Enter}");
   expect(screen.getByRole("heading", {name: "Edit member access"})).toHaveFocus();
 
-  screen.getByRole("button", {name: "Cancel"}).focus();
+  act(() => screen.getByRole("button", {name: "Cancel"}).focus());
   await user.keyboard("{Enter}");
   expect(screen.getByRole("button", {name: "Edit"})).toHaveFocus();
 
-  screen.getByRole("button", {name: "Remove"}).focus();
+  act(() => screen.getByRole("button", {name: "Remove"}).focus());
   await user.keyboard("{Enter}");
   expect(screen.getByRole("heading", {name: "Remove member access"})).toHaveFocus();
-  screen.getByRole("button", {name: "Preview impact"}).focus();
+  act(() => screen.getByRole("button", {name: "Preview impact"}).focus());
   await user.keyboard("{Enter}");
-  (await screen.findByRole("button", {name: "Confirm change"})).focus();
+    const confirm = await screen.findByRole("button", {name: "Confirm change"});
+    act(() => confirm.focus());
   await user.keyboard("{Enter}");
   await waitFor(() => expect(screen.getByRole("heading", {name: "Server Access"})).toHaveFocus());
 });
@@ -325,7 +327,7 @@ it.each(["named","custom"] as const)("previews an explicit %s assignment for the
   if (mode === "custom") expect(permission).toHaveAccessibleDescription("Allowed");
   await user.click(permission.closest("label")!.querySelector('[data-slot="checkbox-control"]')!);
   expect(permission).toBeChecked();
-  permission.focus();
+  act(() => permission.focus());
   await user.keyboard("[Space]");
   expect(permission).not.toBeChecked();
   await user.click(screen.getByText(mode === "named" ? "Match observer" : "View server", {exact: true}));
@@ -475,7 +477,7 @@ it("lets a reviewer search a named role's nested permissions without changing th
   expect(permissions.getByText(/Edit resource settings.*requests\.memory/)).toBeVisible();
   const settings = permissions.getByRole("button", {name: "Settings 2"});
   expect(permissions.getByRole("button", {name: "Edit settings 2"})).toBeVisible();
-  settings.focus();
+  act(() => settings.focus());
   await user.keyboard("{Enter}");
   expect(settings).toHaveAttribute("aria-expanded", "false");
   expect(permissions.queryByRole("button", {name: "Edit settings 2"})).not.toBeInTheDocument();

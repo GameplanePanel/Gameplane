@@ -210,7 +210,7 @@ describe("NodeInventory", () => {
     await userEvent.click(await screen.findByRole("option", { name: "East" }));
     await userEvent.click(screen.getByRole("button", { name: /Filter by status/ }));
     await userEvent.click(await screen.findByRole("option", { name: "Ready" }));
-    screen.getByRole("button", { name: "Clear" }).focus();
+    act(() => screen.getByRole("button", { name: "Clear" }).focus());
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument());
     expect(changeCluster).not.toHaveBeenCalled();

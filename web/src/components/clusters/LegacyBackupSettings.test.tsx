@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
-import { screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import { makeUser } from "@/test/factories";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -9,7 +9,10 @@ import { setCurrentCluster } from "@/lib/cluster";
 vi.mock("@tanstack/react-router", () => ({ Link: ({ children, to, params, search }: { children: ReactNode; to: string; params?: { clusterId: string }; search?: { tab: string } }) => <a href={to.replace("$clusterId", params?.clusterId ?? "") + (search ? `?tab=${search.tab}` : "")}>{children}</a> }));
 import { LegacyBackupSettings } from "./LegacyBackupSettings";
 
-afterEach(() => setCurrentCluster("local"));
+afterEach(() => {
+  cleanup();
+  setCurrentCluster("local");
+});
 describe("LegacyBackupSettings", () => {
   it("preserves the local bookmark destination on combined installations despite a remembered remote", async () => {
     setCurrentCluster("east");

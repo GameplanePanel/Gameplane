@@ -235,14 +235,14 @@ describe("LogsTab", () => {
     // the line counter rather than the row text content. The rendering
     // path (via useVirtualizer) is exercised in real browsers and e2e.
     render(<GrantedLogs name="alpha" />);
-    sockets[0].sendMsg("first line\nsecond line\n");
+    act(() => sockets[0].sendMsg("first line\nsecond line\n"));
     // Two newlines produce three split entries (first, second, "").
     await waitFor(() => expect(screen.getByText(/3 lines/)).toBeInTheDocument());
   });
 
   it("filters lines by user-typed substring", async () => {
     render(<GrantedLogs name="alpha" />);
-    sockets[0].sendMsg("error: bad config\ninfo: starting up");
+    act(() => sockets[0].sendMsg("error: bad config\ninfo: starting up"));
     await waitFor(() => expect(screen.getByText(/2 lines/)).toBeInTheDocument());
     const filter = screen.getByPlaceholderText(/filter/i);
     await userEvent.type(filter, "error");
@@ -251,9 +251,9 @@ describe("LogsTab", () => {
 
   it("filters lines by log level via the level pills", async () => {
     render(<GrantedLogs name="alpha" />);
-    sockets[0].sendMsg(
+    act(() => sockets[0].sendMsg(
       "[Server thread/INFO]: ok\n[Server thread/WARN]: hmm\n[Server thread/ERROR]: boom",
-    );
+    ));
     await waitFor(() => expect(screen.getByText(/3 lines/)).toBeInTheDocument());
     // The Error tab advertises its count and filters to just that level.
     const errorTab = screen.getByRole("tab", { name: /Error 1/ });
@@ -304,9 +304,9 @@ describe("LogsTab", () => {
 
   it("colours each level in the filter and shows its count in a badge", async () => {
     render(<GrantedLogs name="alpha" />);
-    sockets[0].sendMsg(
+    act(() => sockets[0].sendMsg(
       "[Server thread/INFO]: ok\n[Server thread/INFO]: ok2\n[Server thread/WARN]: hmm\n[Server thread/ERROR]: boom\n[main/DEBUG]: verbose",
-    );
+    ));
     await waitFor(() => expect(screen.getByText(/5 lines/)).toBeInTheDocument());
     expect(screen.getByText("Info")).toHaveClass("text-level-info");
     expect(screen.getByText("Warn")).toHaveClass("text-warning");
@@ -386,7 +386,7 @@ describe("LogsTab", () => {
   it("hides the placeholder once log lines arrive", async () => {
     render(<GrantedLogs name="alpha" phase="Starting" progressMessage="installing server files" />);
     expect(screen.getByText("Installing server files")).toBeInTheDocument();
-    sockets[0].sendMsg("Downloading server-1.21.jar…\n");
+    act(() => sockets[0].sendMsg("Downloading server-1.21.jar…\n"));
     await waitFor(() =>
       expect(screen.queryByText("Installing server files")).not.toBeInTheDocument(),
     );
@@ -399,7 +399,7 @@ describe("LogsTab", () => {
 
   it("switches to waiting-for-output once the socket opens while running", async () => {
     render(<GrantedLogs name="alpha" phase="Running" />);
-    sockets[0].open();
+    act(() => sockets[0].open());
     await waitFor(() => expect(screen.getByText(/waiting for output/i)).toBeInTheDocument());
   });
 
@@ -411,7 +411,7 @@ describe("LogsTab", () => {
     expect(sock.path).toBe("/ws/servers/alpha/logs?tail=500&namespace=games&expectedUID=alpha-uid");
     // Repeated reconnect attempts mean the agent is unreachable: show the
     // actionable notice instead of an endless spinner.
-    sock.statusEv("reconnecting", { attempt: 2, nextRetryMs: 2000 });
+    act(() => sock.statusEv("reconnecting", { attempt: 2, nextRetryMs: 2000 }));
     await waitFor(() => expect(screen.getByText(/game log unavailable/i)).toBeInTheDocument());
     // The fallback returns to the always-available container output stream.
     await userEvent.click(screen.getByRole("button", { name: /use container output/i }));

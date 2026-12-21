@@ -895,10 +895,10 @@ describe("ServerDetailPage failure states", () => {
     );
     // Read-only output stays available with a console-disabled template.
     const target = { cluster: "local", namespace: "gameplane-games", name: "alpha", uid: "alpha-uid" };
-    await client.invalidateQueries({ queryKey: resourceKey(target, "template") });
+    await act(async () => { await client.invalidateQueries({ queryKey: resourceKey(target, "template") }); });
     expect(screen.getByText("console-tab")).toBeVisible();
     detailView.showLogs = false;
-    await client.invalidateQueries({ queryKey: resourceKey(target, "access") });
+    await act(async () => { await client.invalidateQueries({ queryKey: resourceKey(target, "access") }); });
 
     // Wait for template refetch and fallback to overview
     await waitFor(() =>
