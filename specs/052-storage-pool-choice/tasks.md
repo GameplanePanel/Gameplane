@@ -80,7 +80,7 @@
 ## Phase 6: Polish and cross-cutting
 
 - [ ] T027 E2E `test/e2e/api_storage_class_e2e_test.go`, `TestAPI_StorageClassChoice`: list the classes and find `standard` and `gameplane-e2e-install-default`, the latter as the default with source `install`; create a server on `standard` through the API; its data PVC and `status.storageClassName` are `standard`; a PUT that changes the class is 400. `t.Parallel()`, unique names, one admin login. Register it in `bucket_operator` in `test/e2e/buckets.sh` and update that bucket's login tally. **Sign-off card before push.**
-- [ ] T028 Run `make i18n-sync` and the dashboard extraction (`cd web && npm run i18n:extract-only`) so `i18n/locales/en/app.json` has every new string and the API message.
+- [ ] T028 Run `make i18n-sync` and the dashboard extraction (`cd web && npm run i18n:extract`) so `i18n/locales/en/app.json` has every new string and the API message.
 - [ ] T029 [P] Docs: `docs/install.md` (the dropdown next to the Helm default; moving a server by hand with backup and restore); `docs/gateway-install.md` (optional `list` on `storageclasses` in `storage.k8s.io`, and correct the sentence saying StorageClass enumeration is not required); `docs/troubleshooting.md` (`PVCProvisioningFailed` for a typed name).
 - [ ] T030 [P] `operator/specs.md` (class order, restore, status field), `api/specs.md` (route and update refusal), `web/specs.md` (wizard field, read-only row).
 - [ ] T031 [P] `changelog/unreleased/<PR number>-storage-choice.md` per `changelog/unreleased/README.md`: the dropdown, the read-only setting, and that later volumes follow the server's data.
