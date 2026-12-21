@@ -27,7 +27,9 @@ type Registry struct {
 	controlPlaneNamespace string
 	operations            map[string]*registrationSequence
 	identities            map[string]credentialIdentity
-	streamScopes          map[streamScopeKey]*streamScopeBatch
+	// Shared stream lookups belong to the service, never to a subscriber.
+	streamLifetime context.Context
+	streamScopes   map[streamScopeKey]*streamScopeBatch
 }
 
 // Sequence credential loads per name, while the global lock protects only
@@ -155,13 +157,20 @@ func (r *Registry) managementLocked() *Client {
 
 // NewRegistry returns an empty Registry whose default cluster is defaultID.
 func NewRegistry(defaultID string) *Registry {
+	return NewRegistryWithContext(context.Background(), defaultID)
+}
+
+// NewRegistryWithContext binds shared lookups to the API process lifetime.
+// Pass the service context here. Each request supplies its own deadline.
+func NewRegistryWithContext(ctx context.Context, defaultID string) *Registry {
 	return &Registry{
-		clients:      map[string]*Client{},
-		uids:         map[string]types.UID{},
-		defaultID:    defaultID,
-		operations:   map[string]*registrationSequence{},
-		identities:   map[string]credentialIdentity{},
-		streamScopes: map[streamScopeKey]*streamScopeBatch{},
+		clients:        map[string]*Client{},
+		uids:           map[string]types.UID{},
+		defaultID:      defaultID,
+		operations:     map[string]*registrationSequence{},
+		identities:     map[string]credentialIdentity{},
+		streamLifetime: ctx,
+		streamScopes:   map[streamScopeKey]*streamScopeBatch{},
 	}
 }
 

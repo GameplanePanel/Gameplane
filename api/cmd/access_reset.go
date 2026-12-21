@@ -82,7 +82,7 @@ func runAccessReset(ctx context.Context, args []string, in io.Reader, out io.Wri
 		if err != nil {
 			return fmt.Errorf("configure remote access for inspection: %w", err)
 		}
-		reg = kube.NewRegistry(scope.DefaultCluster)
+		reg = kube.NewRegistryWithContext(ctx, scope.DefaultCluster)
 		reg.SetManagement(home)
 	} else {
 		_, reg, err = managementClients(ctx, cfg, store)

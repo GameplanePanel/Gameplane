@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -12,7 +13,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	ktesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -137,4 +140,44 @@ func TestStreamScopeAbandonedOrReboundBeforeLookup(t *testing.T) {
 			t.Fatal("new pin did not get an independent read")
 		}
 	})
+}
+
+func TestStreamScopeServiceLifetime(t *testing.T) {
+	type subscriberKey struct{}
+	lifetime, stop := context.WithCancel(t.Context())
+	defer stop()
+	reg := NewRegistryWithContext(lifetime, scope.DefaultCluster)
+	started := make(chan context.Context, 1)
+	transport := responseRoundTripper(func(req *http.Request) (*http.Response, error) {
+		started <- req.Context()
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: "https://control.invalid", Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Set(scope.DefaultCluster, &Client{Typed: client})
+	pin := reg.PinWorkloadClient(scope.DefaultCluster)
+	id := scope.WorkloadIdentity{Cluster: scope.DefaultCluster, RegistrationUID: "home-id", Namespace: scope.DefaultNamespace, NamespaceUID: "old"}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result := tickResult(context.WithValue(ctx, subscriberKey{}, "private"), pin, id)
+	select {
+	case request := <-started:
+		if request.Value(subscriberKey{}) != nil {
+			t.Fatal("shared read inherited a subscriber's context")
+		}
+		stop()
+		select {
+		case <-request.Done():
+		case <-ctx.Done():
+			t.Fatal("shared read survived service shutdown")
+		}
+	case <-ctx.Done():
+		t.Fatal("scope lookup did not reach the client")
+	}
+	if <-result || ctx.Err() != nil || pin.CurrentStreamScope(ctx, id) {
+		t.Fatal("service shutdown must refuse pending and future lookups without canceling the caller")
+	}
 }

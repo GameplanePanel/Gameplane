@@ -29,37 +29,42 @@ type streamScopeBatch struct {
 // Admissions, ordinary requests and SQL transactions never join a batch.
 func (p WorkloadClientPin) CurrentStreamScope(ctx context.Context, id scope.WorkloadIdentity) bool {
 	r := p.registry
-	if ctx.Err() != nil || !id.Verified() || id.Namespace == "*" || !p.Current(r, id.Cluster) {
+	if ctx.Err() != nil || !id.Verified() || id.Namespace == "*" || !p.Current(r, id.Cluster) || r.streamLifetime.Err() != nil {
 		return false
 	}
 	key := streamScopeKey{pin: p, namespace: id.Namespace}
 	r.mu.Lock()
 	b := r.streamScopes[key]
 	if b == nil {
-		// No caller's credentials or cancellation govern a peer's read.
-		lookup, cancel := context.WithCancel(context.Background())
-		b = &streamScopeBatch{cancel: cancel, done: make(chan struct{})}
-		r.streamScopes[key] = b
-		time.AfterFunc(streamScopeWindow, func() { r.checkStreamScope(lookup, key, b) })
+		b = r.startStreamScopeLocked(key)
 	}
 	b.waiters++
 	r.mu.Unlock()
 
 	select {
-	case <-ctx.Done():
-		r.mu.Lock()
-		b.waiters--
-		if b.waiters == 0 {
-			if r.streamScopes[key] == b {
-				delete(r.streamScopes, key)
-			}
-			b.cancel()
-		}
-		r.mu.Unlock()
-		return false
 	case <-b.done:
-		return ctx.Err() == nil && b.id == id && p.Current(r, id.Cluster)
+		return ctx.Err() == nil && r.streamLifetime.Err() == nil && b.id == id && p.Current(r, id.Cluster)
+	case <-ctx.Done():
+	case <-r.streamLifetime.Done():
 	}
+	r.mu.Lock()
+	b.waiters--
+	if b.waiters == 0 {
+		if r.streamScopes[key] == b {
+			delete(r.streamScopes, key)
+		}
+		b.cancel()
+	}
+	r.mu.Unlock()
+	return false
+}
+
+func (r *Registry) startStreamScopeLocked(key streamScopeKey) *streamScopeBatch {
+	lookup, cancel := context.WithCancel(r.streamLifetime)
+	b := &streamScopeBatch{cancel: cancel, done: make(chan struct{})}
+	r.streamScopes[key] = b
+	time.AfterFunc(streamScopeWindow, func() { r.checkStreamScope(lookup, key, b) })
+	return b
 }
 
 func (r *Registry) checkStreamScope(ctx context.Context, key streamScopeKey, b *streamScopeBatch) {

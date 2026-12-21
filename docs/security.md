@@ -253,7 +253,9 @@ groups registration and namespace reads for the same pinned clients and
 namespace for up to 25 ms inside the check deadline. The group closes
 before the Kubernetes read starts. Each stream compares its own expected
 UIDs and checks its own credential, server and grants. Later checks and
-new requests always get a fresh lookup.
+new requests always get a fresh lookup. Leaving a stream cancels only that
+subscriber's wait. The API cancels the shared lookup when the last
+subscriber leaves or the service shuts down.
 
 The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
 
