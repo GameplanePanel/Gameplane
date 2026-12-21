@@ -40,7 +40,7 @@ interface RunCall {
 
 // routeFetch answers /users/me with the given role and records POSTs to
 // the action-run endpoint.
-function routeFetch(role: "operator" | "viewer", runs: RunCall[]) {
+function routeFetch(role: "operator" | "viewer", runs: RunCall[], pending?: Promise<void>) {
   scopedControl = role === "operator";
   // This identity is independent of the exact scoped preview.
   const permissions =
@@ -56,6 +56,7 @@ function routeFetch(role: "operator" | "viewer", runs: RunCall[]) {
     }
     if (url.includes("/actions/run")) {
       runs.push(JSON.parse(opts?.body ?? "{}") as RunCall);
+      if (pending) return pending.then(() => jsonRes({ ok: true, raw: "done" }));
       return Promise.resolve(jsonRes({ ok: true, raw: "done" }));
     }
     return Promise.resolve(jsonRes({}));
@@ -627,6 +628,38 @@ describe("ServerActionsCard", () => {
     // document, so scope this to the dialog role rather than the text.
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(runs).toHaveLength(0);
+  });
+
+  it("labels command confirmation and only lets Escape cancel before submission", async () => {
+    const user = userEvent.setup();
+    const runs: RunCall[] = [];
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    routeFetch("operator", runs, pending);
+    const action = { id: "pause", displayName: "Pause match", confirm: true };
+    renderWithQuery(<ServerActionsCard name="s1" tmpl={tmpl([action])} />);
+    const trigger = await screen.findByRole("button", { name: /Pause match/i });
+    await waitFor(() => expect(trigger).toBeEnabled());
+
+    await user.click(trigger);
+    const review = { name: action.displayName };
+    expect(await screen.findByRole("dialog", review)).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(runs).toHaveLength(0);
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+    try {
+      await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled());
+      await user.keyboard("{Escape}");
+      expect(screen.getByRole("dialog", review)).toBeVisible();
+      expect(runs).toEqual([{ id: "pause", params: {} }]);
+    } finally {
+      finish();
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(trigger).toBeEnabled();
   });
 
   it("disables buttons while action is pending", async () => {

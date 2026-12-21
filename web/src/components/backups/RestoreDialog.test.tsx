@@ -314,14 +314,18 @@ describe("RestoreDialog", () => {
     await waitFor(()=>expect(onClose).toHaveBeenCalled());
   });
 
-  it("disables Restore button while mutation is pending", async () => {
+  it("keeps restore confirmation open until the pending request succeeds", async () => {
+    const onClose = vi.fn();
+    const started = vi.fn();
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
     server.use(
       http.get("/servers", () =>
         HttpResponse.json({ items: [makeServer({ metadata: { name: "alpha" } })] }),
       ),
       http.post("/restores", async () => {
-        // Simulate slow request
-        await new Promise(resolve => setTimeout(resolve, 100));
+        started();
+        await pending;
         return HttpResponse.json({});
       }),
     );
@@ -329,13 +333,23 @@ describe("RestoreDialog", () => {
       <RestoreDialog permissions={["*"]}
         backup={makeBackup({ metadata: { name: "alpha-1" } })}
         defaultServer="alpha"
-        onClose={() => {}}
+        onClose={onClose}
       />,
     );
     const restoreBtn = await screen.findByRole("button", { name: /Restore$/ });
     await waitFor(() => expect(restoreBtn).toBeEnabled());
-    await userEvent.click(restoreBtn);
-    expect(restoreBtn).toBeDisabled();
+    try {
+      await userEvent.click(restoreBtn);
+      await waitFor(() => expect(started).toHaveBeenCalledOnce());
+      expect(restoreBtn).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+      await userEvent.keyboard("{Escape}");
+      expect(screen.getByRole("dialog", { name: "Restore backup" })).toBeVisible();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      finish();
+    }
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
   it("volume-snapshot prefills server name with -restored suffix", async () => {

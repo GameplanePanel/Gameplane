@@ -1,11 +1,11 @@
 import { useState } from "react";
 import {
   Button,
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
   ModalHeader,
+  ModalHeading,
   ModalBody,
   ModalFooter,
   Input,
@@ -56,45 +56,46 @@ export function ActionDialog({
   const valid = errors.length === 0;
 
   return (
-    <Modal isOpen onOpenChange={(open) => !open && onCancel()}>
-      <ModalBackdrop isDismissable={!pending}>
-        <ModalContainer>
-          <ModalDialog>
-            <ModalHeader className="flex flex-col gap-1">
-              <h2 className="text-base font-semibold">{action.displayName}</h2>
-            </ModalHeader>
-            <ModalBody>
-              {action.description && (
-                <p className="text-sm text-muted">{action.description}</p>
+    <ModalBackdrop
+      isOpen onOpenChange={open => { if (!open && !pending) onCancel(); }}
+      isDismissable={!pending} isKeyboardDismissDisabled={pending}
+    >
+      <ModalContainer>
+        <ModalDialog>
+          <ModalHeader className="flex flex-col gap-1">
+            <ModalHeading className="text-base font-semibold">{action.displayName}</ModalHeading>
+          </ModalHeader>
+          <ModalBody>
+            {action.description && (
+              <p className="text-sm text-muted">{action.description}</p>
+            )}
+            <div className="space-y-3">
+              {params.map((p) => (
+                <ParamField
+                  key={p.name}
+                  param={p}
+                  value={values[p.name] ?? ""}
+                  onChange={(v) => setEdits((prev) => ({ ...prev, [p.name]: v }))}
+                />
+              ))}
+              {params.length === 0 && (
+                <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.server.server_actions_card.run_this_action_now", defaultMessage: "Run this action now?", description: "Server actions card: question in the confirmation dialog asking whether to run the action; shown when the action has no parameters to fill in" })}</p>
               )}
-              <div className="space-y-3">
-                {params.map((p) => (
-                  <ParamField
-                    key={p.name}
-                    param={p}
-                    value={values[p.name] ?? ""}
-                    onChange={(v) => setEdits((prev) => ({ ...prev, [p.name]: v }))}
-                  />
-                ))}
-                {params.length === 0 && (
-                  <p className="text-sm text-muted">{intl.formatMessage({ id: "web.components.server.server_actions_card.run_this_action_now", defaultMessage: "Run this action now?", description: "Server actions card: question in the confirmation dialog asking whether to run the action; shown when the action has no parameters to fill in" })}</p>
-                )}
-              </div>
-            </ModalBody>
-            <ModalFooter>
-              <Button variant="ghost" onPress={onCancel} isDisabled={pending}>{intl.formatMessage({ id: "web.components.server.server_actions_card.cancel", defaultMessage: "Cancel", description: "Server actions card: button that closes the action confirmation dialog without running the action; keep it short" })}</Button>
-              <Button
-                variant={action.danger ? "danger" : "primary"}
-                isDisabled={!valid || pending}
-                onPress={() => onRun(collect(params, values))}
-              >
-                {pending ? intl.formatMessage({ id: "web.components.server.server_actions_card.running", defaultMessage: "Running…", description: "Server actions card: run button label while an action runs" }) : intl.formatMessage({ id: "web.components.server.server_actions_card.run", defaultMessage: "Run", description: "Server actions card: button label to run an action" })}
-              </Button>
-            </ModalFooter>
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+            </div>
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="ghost" onPress={onCancel} isDisabled={pending}>{intl.formatMessage({ id: "web.components.server.server_actions_card.cancel", defaultMessage: "Cancel", description: "Server actions card: button that closes the action confirmation dialog without running the action; keep it short" })}</Button>
+            <Button
+              variant={action.danger ? "danger" : "primary"}
+              isDisabled={!valid || pending}
+              onPress={() => onRun(collect(params, values))}
+            >
+              {pending ? intl.formatMessage({ id: "web.components.server.server_actions_card.running", defaultMessage: "Running…", description: "Server actions card: run button label while an action runs" }) : intl.formatMessage({ id: "web.components.server.server_actions_card.run", defaultMessage: "Run", description: "Server actions card: button label to run an action" })}
+            </Button>
+          </ModalFooter>
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }
 

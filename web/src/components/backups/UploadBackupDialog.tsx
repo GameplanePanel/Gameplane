@@ -2,7 +2,6 @@ import {httpAction, useServerActionDecisions} from "@/lib/useServerActionDecisio
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -459,20 +458,21 @@ export function UploadBackupDialog({ serverName, stagedRestore, canStage, target
   }
 
   return (
-    <Modal isOpen onOpenChange={(o) => !o && dismissable && close()}>
-      <ModalBackdrop isDismissable={dismissable} isKeyboardDismissDisabled={!dismissable}>
-        <ModalContainer>
-          <ModalDialog className="w-[760px] max-w-[calc(100vw-2rem)]">
-            <ModalHeader>
-              <ModalHeading>{title}</ModalHeading>
-              <Description className="text-sm text-muted">{subtitle}</Description>
-            </ModalHeader>
-            <ModalBody className="gap-4">{body}</ModalBody>
-            {footer && <ModalFooter className="flex items-center justify-between gap-2">{footer}</ModalFooter>}
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    <ModalBackdrop
+      isOpen onOpenChange={(o) => !o && dismissable && close()}
+      isDismissable={dismissable} isKeyboardDismissDisabled={!dismissable}
+    >
+      <ModalContainer>
+        <ModalDialog className="w-[760px] max-w-[calc(100vw-2rem)]">
+          <ModalHeader>
+            <ModalHeading>{title}</ModalHeading>
+            <Description className="text-sm text-muted">{subtitle}</Description>
+          </ModalHeader>
+          <ModalBody className="gap-4">{body}</ModalBody>
+          {footer && <ModalFooter className="flex items-center justify-between gap-2">{footer}</ModalFooter>}
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }
 
