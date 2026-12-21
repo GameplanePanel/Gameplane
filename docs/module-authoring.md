@@ -764,7 +764,7 @@ explicit, labelled choice rather than a silent default.
 Pinning is mechanical; don't hand-write digests:
 
 ```sh
-make module-pin        # rewrites every modules/*/template.yaml in place
+make module-pin        # re-pins every modules/*/template.yaml in place
 ```
 
 It resolves each tag through the registry's standard bearer-token flow (any
@@ -772,6 +772,12 @@ OCI registry, not just Docker Hub), preserves the templates' comments, and
 leaves any ref it cannot resolve untouched rather than guessing. The digest it
 writes is the **tag manifest's** digest. For a multi-arch image, this is the
 index digest covering the platforms the publisher advertises.
+
+The pinner also bumps the patch version of each module whose pin moved, in both
+`module.yaml` and `spec.version` in `template.yaml`, because installs only pick
+up a changed template when the module version changes. If a module's two
+versions disagree or are not plain `X.Y.Z`, it writes nothing for that module
+and the run fails.
 
 If every supported game version requires one worker architecture, set
 `spec.requiredNodeArchitecture` on the GameTemplate. For example, use `amd64`
@@ -782,7 +788,7 @@ worker policy. Set the module's `gameplaneMinVersion` to a release that enforces
 the field so older operators reject the bundle.
 
 Because pinning stops upstream releases from arriving on their own, the
-`GameplanePanel/module` repo runs `refresh-pins.yml` monthly to re-resolve every
+`GameplanePanel/module` repo runs `refresh-pins.yml` weekly to re-resolve every
 pin and open a PR. It never auto-merges: each changed digest is a game binary
 that changes for every server on its next restart, which is exactly the event
 worth a human's attention.
