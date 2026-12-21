@@ -78,8 +78,10 @@ func TestHandOverErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("unreadable folder: want an error")
 	}
-	// The walk keeps going: world, level.dat, link and playerdata itself.
-	if changed != 4 {
-		t.Fatalf("changed %d entries, want 4", changed)
+	// The walk keeps going past the unreadable folder (level.dat and link
+	// change), but playerdata and world, the folders above the failure,
+	// keep their owner until a later walk can finish them (finding M-02).
+	if changed != 2 {
+		t.Fatalf("changed %d entries, want 2", changed)
 	}
 }
