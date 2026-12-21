@@ -1,7 +1,8 @@
-import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { resourceKey, ResourceTargetProvider } from "@/lib/resourceTarget";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
 import { ModpacksTab } from "./Modpacks";
 import type { GameTemplate, ModpackDecl, ModRegistryProvider, ModpackInstallBody, ModpackView, RegistryProject, RegistryVersion } from "@/types";
@@ -149,6 +150,62 @@ describe("ModpacksTab", () => {
     expect(installed[0]).toEqual({ url: "https://cdn/a.zip", name: "a.zip" });
     expect(await screen.findByText(/Installed MegaPack — 2 mods/)).toBeInTheDocument();
   });
+
+  it.each(["grant", "provider", "declaration", "unrelated refresh"])(
+    "checks a pending dependency install on a %s change", async change => {
+      const catalog: RegistryProject = { ...pack, provider: "thunderstore" };
+      const entries = [{ filename: "a.zip", downloadUrl: "https://cdn/a.zip" }];
+      if (change !== "grant") entries.push({ filename: "b.zip", downloadUrl: "https://cdn/b.zip" });
+      const other = providersOf("modrinth");
+      const options = { providers: [...providersOf("thunderstore"), ...other], packs: [catalog], deps: entries };
+      route(options);
+      const original = fetchMock.getMockImplementation()!;
+      let release!: () => void;
+      const paused = new Promise<void>(resolve => { release = resolve; });
+      const submitted: RequestInit[] = [];
+      fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+        if (url.includes("/mods/install")) {
+          submitted.push(init);
+          if (submitted.length === 1) await paused;
+        }
+        return original(url, init);
+      });
+      const target = { cluster: "local", namespace: "games", name: "s1", uid: "uid" };
+      const tab = (updated: boolean) => {
+        const template = tmpl({mode: "deps"}, "thunderstore");
+        const providers = template.spec.capabilities!.mods!.registry!.providers;
+        providers.push({provider: "modrinth", modpacks: {mode: "deps"}});
+        if (updated && change === "declaration") providers[0].community = "different";
+        if (updated && change === "unrelated refresh") providers[1].modpacksOnly = true;
+        const availableActions = ["content.view", "content.browse"];
+        if (!updated || change !== "grant") availableActions.push("content.installUrl");
+        return <ResourceTargetProvider target={target} access={{ availableActions, canWrite: true,
+          canControl: true, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false }}>
+          <ModpacksTab name="s1" tmpl={template} />
+        </ResourceTargetProvider>;
+      };
+      const { client, rerender } = baseRenderWithQuery(tab(false));
+      fireEvent.click(await screen.findByRole("button", {name: "Install"}));
+      await waitFor(() => expect(submitted).toHaveLength(1));
+      expect(submitted[0].signal?.aborted).toBe(false);
+      if (change === "provider") {
+        options.providers = other;
+        await act(async () => { await client.invalidateQueries({queryKey: resourceKey(target, "registry-providers")}); });
+      }
+      rerender(<QueryClientProvider client={client}>{tab(true)}</QueryClientProvider>);
+      const allowed = change === "unrelated refresh";
+      await waitFor(() => expect(submitted[0].signal?.aborted).toBe(!allowed));
+      // Complete the request even if its transport ignored cancellation.
+      release();
+      await waitFor(() => expect(client.isMutating()).toBe(0));
+      expect(submitted).toHaveLength(allowed ? 2 : 1);
+      if (allowed) {
+        expect(await screen.findByText(/Installed Cobblemon/)).toBeVisible();
+      } else {
+        expect(screen.queryByText(/Installed Cobblemon/)).toBeNull();
+      }
+    },
+  );
 
   it("hides install for viewers", async () => {
     route({ me: viewer, packs: [pack] });
@@ -335,6 +392,8 @@ describe("ModpacksTab", () => {
     await waitFor(() => expect(buttons[0]).toHaveTextContent("Installing…"));
     expect(buttons[1]).toBeDisabled();
     delayResolve!();
+    await waitFor(() => expect(buttons[1]).toBeEnabled());
+    expect(screen.getByText(/Installed Cobblemon/)).toBeVisible();
   });
 
   it("env-mode: the confirm button is disabled while the install is submitted", async () => {
@@ -352,6 +411,8 @@ describe("ModpacksTab", () => {
     await installNewest();
     expect(await screen.findByRole("button", { name: "Working…" })).toBeDisabled();
     delayResolve!();
+    expect(await screen.findByText(/Set modpack Cobblemon/)).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows active modpack when none is set", async () => {
@@ -468,6 +529,8 @@ describe("ModpacksTab", () => {
     await installNewest();
     expect(await screen.findByRole("button", { name: "Working…" })).toBeInTheDocument();
     delayResolve!();
+    expect(await screen.findByText(/Set modpack Cobblemon/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Working…" })).toBeNull();
   });
 });
 

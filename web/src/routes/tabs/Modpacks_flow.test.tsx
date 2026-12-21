@@ -379,6 +379,42 @@ describe("Modpacks install flow (env-mode)", () => {
     expect(screen.queryByRole("button", { name: /Install|Change version|Remove/ })).not.toBeInTheDocument();
   });
 
+  it.each(["picker", "confirmation"])("closes the %s only when its own provider becomes unavailable", async (step) => {
+    const posts: unknown[] = [];
+    const spare = { ...curseforge, provider: "modrinth" };
+    const options = {
+      posts, view: baseView({ active: installed }), versions: [version("3", "3.0.0")],
+      providers: [curseforge, spare],
+    };
+    route(options);
+    const template = curseforgeTmpl();
+    template.spec.capabilities!.mods!.registry!.providers.push({ provider: "modrinth", modpacks: { mode: "env" } });
+    const { client } = renderWithQuery(<ModpacksTab name="s1" tmpl={template} />);
+    const queryKey = resourceKey({ cluster: "local", name: "s1", namespace: "games", uid: "server-uid" }, "registry-providers");
+    const refresh = () => act(async () => { await client.invalidateQueries({ queryKey }); });
+    fireEvent.click(await screen.findByRole("button", { name: "Change version" }));
+    await screen.findByText("3.0.0");
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes("/registry/providers"))).toHaveLength(1);
+    if (step === "confirmation") {
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Change version and restart" })).toBeEnabled());
+    }
+    const dialog = screen.getByRole("dialog");
+    options.providers = [curseforge];
+    await refresh();
+    expect(dialog).toBeVisible();
+    options.providers = [{ ...curseforge, modpacksBlockedReason: "curseforge_key_not_shared" }, spare];
+    await refresh();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Change version" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
+    options.providers = [curseforge, spare];
+    await refresh();
+    expect(await screen.findByRole("button", { name: "Change version" })).toBeEnabled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
   it.each(["picker", "confirmation"])("drops the %s if browse is withdrawn and never reuses it after restoration", async (step) => {
     const posts: unknown[] = [];
     route({ posts, view: baseView({ active: installed }), versions: [version("3", "3.0.0")] });

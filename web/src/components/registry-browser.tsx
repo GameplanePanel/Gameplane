@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { offersModpacks, useRegistryProviders } from "@/lib/useRegistryProviders";
 import {
   Button,
   Input,
@@ -113,17 +114,10 @@ export function RegistryBrowser({
     return () => clearTimeout(t);
   }, [term]);
 
-  // Which registries this game offers (and which are usable). For the
-  // modpacks browser, only providers that declare modpacks.
-  const providersQ = useQuery({
-    queryKey: resourceKey(target, "registry-providers"),
-    queryFn: ({ signal }) => client.withSignal(signal).Servers.registryProviders(name, ns),
-  });
-  const providers = providersQ.isSuccess ? providersQ.data : [];
-  const available = providers.filter(
-    (p) =>
-      p.available &&
-      (type === "modpack" ? p.modpacks && !p.modpacksBlockedReason : p.modsBrowse !== false),
+  const providersQ = useRegistryProviders(target, client);
+  const providers = providersQ.providers;
+  const available = providers.filter(p =>
+    type === "modpack" ? offersModpacks(p) : p.available && p.modsBrowse !== false,
   );
   // CurseForge is hidden from the Modpacks switch until an admin shares the key.
   const curseForgeNeedsSharedKey =
