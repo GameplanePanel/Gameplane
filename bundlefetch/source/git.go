@@ -24,6 +24,7 @@ import (
 	"github.com/go-git/go-git/v5/storage/memory"
 	gossh "golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+	"golang.org/x/net/proxy"
 
 	"github.com/GameplanePanel/gameplane/netguard"
 )
@@ -39,6 +40,37 @@ var registerGuardedGitHTTP = sync.OnceFunc(func() {
 	}
 	gitclient.InstallProtocol("https", githttp.NewClient(c))
 })
+
+// guardedSSHProxyScheme names the in-process "proxy" that go-git's ssh
+// transport dials through (CloneOptions.ProxyOptions). It is no proxy at all:
+// it dials the destination directly with the netguard dial hook, so the
+// address the ssh connection really goes to is checked at connect time, after
+// DNS resolution. Without it go-git dials ssh itself (honouring ALL_PROXY),
+// and only CheckHostAllowed's earlier lookup stood between a rebinding DNS
+// answer and a blocked address.
+const guardedSSHProxyScheme = "gameplane-netguard"
+
+// guardedSSHProxy is the ProxyOptions an ssh clone uses.
+var guardedSSHProxy = transport.ProxyOptions{URL: guardedSSHProxyScheme + "://dial"}
+
+// registerGuardedSSHDialer registers guardedSSHProxyScheme with x/net/proxy
+// once. The registry is a plain map, so it is filled before any clone runs.
+var registerGuardedSSHDialer = sync.OnceFunc(func() {
+	proxy.RegisterDialerType(guardedSSHProxyScheme, func(*url.URL, proxy.Dialer) (proxy.Dialer, error) {
+		return netguard.Dialer(30*time.Second, netguard.IsAllowed), nil
+	})
+})
+
+// gitProxyOptions is the dial route of a clone of url: ssh and scp-like URLs
+// go through the guarded dialer; https keeps no proxy (its transport, from
+// RegisterGuardedGitHTTP, carries its own dial guard).
+func gitProxyOptions(url string) transport.ProxyOptions {
+	if strings.HasPrefix(url, "ssh://") || IsSCPLikeURL(url) {
+		registerGuardedSSHDialer()
+		return guardedSSHProxy
+	}
+	return transport.ProxyOptions{}
+}
 
 // RegisterGuardedGitHTTP installs an SSRF-guarded HTTPS transport on the first
 // call. go-git checks its ten-hop redirect limit before calling our hook.
@@ -63,12 +95,13 @@ type GitCloneFunc func(ctx context.Context, url, ref string, auth transport.Auth
 // returns the worktree plus the resolved commit hash.
 func GitClone(ctx context.Context, url, ref string, auth transport.AuthMethod) (fs.FS, string, error) {
 	RegisterGuardedGitHTTP()
-	// Pre-flight the destination so an ssh clone (whose dial we can't wrap
-	// with a Control hook) can't be aimed at link-local/metadata. https
-	// clones are additionally guarded at dial time by the transport above.
+	// Pre-flight the destination for a clear early error. Both transports are
+	// also guarded at dial time, after DNS resolution: https by the transport
+	// above, ssh by the guarded dialer of gitProxyOptions.
 	if err := netguard.CheckHostAllowed(ctx, GitHost(url), netguard.IsAllowed); err != nil {
 		return nil, "", fmt.Errorf("git host for %q: %w", url, err)
 	}
+	proxyOpts := gitProxyOptions(url)
 	clone := func(refName plumbing.ReferenceName) (*gogit.Repository, fs.FS, error) {
 		wt := memfs.New()
 		repo, err := gogit.CloneContext(ctx, memory.NewStorage(), wt, &gogit.CloneOptions{
@@ -78,6 +111,7 @@ func GitClone(ctx context.Context, url, ref string, auth transport.AuthMethod) (
 			Depth:         1,
 			Auth:          auth,
 			Tags:          gogit.NoTags,
+			ProxyOptions:  proxyOpts,
 		})
 		if err != nil {
 			return nil, nil, err
