@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { APIRequestContext, Page } from "@playwright/test";
-import { apiSend, loginIfNeeded } from "./_seed";
-import { expectNarrowUsersTabs } from "../../pages/usersTabs";
+import { apiSend, loginIfNeeded, seedRole } from "./_seed";
+import { expectNarrowPanelRole, expectNarrowUsersTabs } from "../../pages/usersTabs";
 
 // Live: spec 019 T037, language switching end to end on the real backend.
 // Covers:
@@ -116,11 +116,22 @@ test.describe("live: i18n", () => {
     expect(await page.evaluate(() => (window as I18nWindow).__i18nMark)).toBe(1);
   });
 
-  test("keeps the French Users tabs readable at 390px", async ({page}) => {
-    await page.setViewportSize({width:390, height:844});
-    await page.goto("/users");
-    await loginIfNeeded(page);
-    await expectNarrowUsersTabs(page, "fr");
+  test("keeps the French Users tabs and invitation roles readable on phones", async ({ page, request }) => {
+    const name = ("Staff" + Date.now().toString(36)).padEnd(64, "W");
+    const role = await seedRole(request, { name, permissions: ["users:lookup"] });
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/users");
+      await loginIfNeeded(page);
+      await expectNarrowUsersTabs(page, "fr");
+
+      await page.setViewportSize({ width: 320, height: 680 });
+      await page.getByRole("button", { name: "Inviter un utilisateur", exact: true }).click();
+      await expectNarrowPanelRole(page, name);
+      await expectNarrowPanelRole(page, "Serveurs attribués uniquement");
+    } finally {
+      await role.cleanup(request);
+    }
   });
 
   test("reload and a new browser context keep French without an English flash", async ({ page, browser }) => {

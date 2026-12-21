@@ -451,9 +451,16 @@ input:-webkit-autofill:focus {
    block above (0,2,0 beats 0,1,0; both unlayered) and HeroUI's 6px
    --field-radius default on .input (layered), inside dialogs only — round-7
    DMnEi ruling. */
+.modal__dialog .input {
+  height: 36px;
+}
+
+.modal__dialog .select__trigger {
+  min-height: 36px;
+}
+
 .modal__dialog .input,
 .modal__dialog .select__trigger {
-  height: 36px;
   display: flex;
   align-items: center;
   border-radius: 12px;
@@ -462,7 +469,6 @@ input:-webkit-autofill:focus {
 
 /* t3IY3u Grant Role Select (Co5v8) is 32px, round-6 ruling. (0,3,0) beats the (0,2,0) dialog field rule above. */
 .modal__dialog [data-grant-role] .select__trigger {
-  height: 32px;
   min-height: 32px;
 }
 
@@ -519,6 +525,25 @@ input:-webkit-autofill:focus {
   background-color: var(--field-background);
   border: 1px solid var(--field-border);
   color: var(--field-foreground);
+}
+
+/* The chevron is absolutely positioned. Reserve its space after the
+   padding resets above and let long translations or role IDs wrap. */
+.select__trigger:has(.select__indicator) {
+  padding-inline-end: 32px;
+}
+
+.select__value {
+  min-width: 0;
+}
+
+.select__popover {
+  max-width: calc(100vw - 2rem);
+}
+
+.select__value,
+.select__popover .list-box-item {
+  overflow-wrap: anywhere;
 }
 
 .dropdown__popover {

@@ -44,3 +44,30 @@ export async function expectNarrowUsersTabs(page: Page, locale: "en" | "fr" | "e
   expect(bounds.fits).toBe(true);
   for (const label of bounds.labels) expect(label).toEqual({singleLine:true, visible:true, inside:true});
 }
+
+// The menu and the selected text have different width constraints. Check
+// both, including the space occupied by HeroUI's absolute chevron.
+export async function expectNarrowPanelRole(page: Page, name: string) {
+  const role = page.locator("#invite-role");
+  await role.click();
+  const option = page.getByRole("option", { name, exact: true });
+  await expect(option).toBeVisible();
+  await expect.poll(() => option.evaluate(item => {
+    const bounds = item.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth && item.scrollWidth <= item.clientWidth + 1;
+  })).toBe(true);
+  await option.click();
+  await expect(role.locator(".select__value")).toHaveText(name);
+  await expect.poll(() => role.evaluate(trigger => {
+    const value = trigger.querySelector(".select__value");
+    const arrow = trigger.querySelector(".select__indicator")?.getBoundingClientRect();
+    if (!value || !arrow?.width) return false;
+    const bounds = trigger.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(value);
+    const label = text.getBoundingClientRect();
+    return label.width > 0 && label.left >= bounds.left && label.right < arrow.left &&
+      label.top >= bounds.top && label.bottom <= bounds.bottom && arrow.right <= bounds.right &&
+      bounds.left >= 0 && bounds.right <= innerWidth;
+  })).toBe(true);
+}

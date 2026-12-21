@@ -1006,7 +1006,7 @@ The effective template, active version and verified permissions determine the vi
 
 On narrow screens, server actions wrap and the detail tab strip scrolls inside its navigation container. Selecting a tab keeps that tab visible without horizontally scrolling the page or moving the panel controls off-screen.
 
-Keep account, credential, source, restore and share dialogs within the viewport. Their desktop widths are upper bounds. Let long names and footer actions wrap. The browser checks in `e2e/pages/phoneDialog.ts` measure the dialog and controls at a width of 360 pixels. Checking page width alone misses controls clipped by an overlay.
+Keep account, credential, source, restore and share dialogs within the viewport. Their desktop widths are upper bounds. Let long names and footer actions wrap. The browser checks in `e2e/pages/phoneDialog.ts` measure the dialog and controls at a width of 360 pixels. Checking page width alone misses controls clipped by an overlay. Reserve space for the dropdown arrow and allow a selected role to wrap. The live French invitation check at 320 pixels checks a 64-character custom role and Assigned servers only. It measures each menu option and the selected label against the arrow and the field edges.
 
 ### Permission Gates (Tab Visibility & Control Access)
 
