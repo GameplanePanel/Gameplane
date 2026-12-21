@@ -175,13 +175,21 @@ func (e *Env) Kubectl(ctx context.Context, args ...string) (string, error) {
 // applies it via kubectl. Path is relative to the fixtures/ directory.
 func (e *Env) ApplyYAML(t *testing.T, fixturePath string) {
 	t.Helper()
+	if err := e.applyFixture(t.Context(), fixturePath); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Shared fixtures return the same failure to every parallel caller.
+func (e *Env) applyFixture(ctx context.Context, fixturePath string) error {
 	abs, err := filepath.Abs(filepath.Join("fixtures", fixturePath))
 	if err != nil {
-		t.Fatalf("resolve fixture path %s: %v", fixturePath, err)
+		return fmt.Errorf("resolve fixture path %s: %w", fixturePath, err)
 	}
-	if out, err := e.Kubectl(t.Context(), "apply", "-f", abs); err != nil {
-		t.Fatalf("kubectl apply -f %s: %v\n%s", fixturePath, err, out)
+	if out, err := e.Kubectl(ctx, "apply", "-f", abs); err != nil {
+		return fmt.Errorf("kubectl apply -f %s: %w\n%s", fixturePath, err, out)
 	}
+	return nil
 }
 
 // PodIsReady reports whether the named pod has Ready=True.

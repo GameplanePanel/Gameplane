@@ -493,6 +493,19 @@ func itoa(i int) string {
 // which would kill a sibling's push mid-flight.
 var ociPushMu sync.Mutex
 
+// Parallel tests that only need the Secret share it with the full warm-up.
+// Concurrent kubectl apply calls can both try to create the same Secret.
+var applyResticCredentials = sync.OnceValue(func() error {
+	return envInstance.applyFixture(context.Background(), "backup-restic-secret.yaml")
+})
+
+func ensureResticCredentials(t *testing.T) {
+	t.Helper()
+	if err := applyResticCredentials(); err != nil {
+		t.Fatalf("restic credentials: %v", err)
+	}
+}
+
 // resticWarmupOnce initializes the shared restic repository exactly once
 // per test process, before any parallel backup runs against it. Two
 // first-backups racing `restic init` on an empty repo make the loser's
@@ -511,6 +524,7 @@ var (
 // the rest block until it's done.
 func ensureResticRepo(t *testing.T) {
 	t.Helper()
+	ensureResticCredentials(t)
 	resticWarmupOnce.Do(func() { resticWarmupErr = resticWarmup(envInstance) })
 	if resticWarmupErr != nil {
 		t.Fatalf("restic warm-up: %v", resticWarmupErr)
@@ -523,14 +537,8 @@ func ensureResticRepo(t *testing.T) {
 // goroutine is undefined behavior.
 func resticWarmup(e *Env) error {
 	ctx := context.Background()
-	for _, fixture := range []string{"restic-server.yaml", "backup-restic-secret.yaml"} {
-		abs, err := filepath.Abs(filepath.Join("fixtures", fixture))
-		if err != nil {
-			return fmt.Errorf("resolve %s: %w", fixture, err)
-		}
-		if out, err := e.Kubectl(ctx, "apply", "-f", abs); err != nil {
-			return fmt.Errorf("apply %s: %w\n%s", fixture, err, out)
-		}
+	if err := e.applyFixture(ctx, "restic-server.yaml"); err != nil {
+		return err
 	}
 	jobAbs, err := filepath.Abs(filepath.Join("fixtures", "restic-warmup-job.yaml"))
 	if err != nil {
