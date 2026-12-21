@@ -81,7 +81,9 @@ it.each(["Edit","Delete"])("closes a %s dialog after its live role becomes unava
   const user=userEvent.setup();
   const {update}=show([{...custom,editable:true,deletable:true}]);
   await user.click(await screen.findByRole("button",{name:action}));
-  expect(await screen.findByRole(action==="Delete" ? "alertdialog" : "dialog")).toBeVisible();
+  const role = action === "Delete" ? "alertdialog" : "dialog";
+  const name = action === "Delete" ? "Delete role helper?" : "Edit role: helper";
+  expect(await screen.findByRole(role, { name })).toBeVisible();
   update([{...custom,editable:false,deletable:false}]);
   await waitFor(()=>expect(screen.queryByRole("button",{name:action})).toBeNull());
   await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertDialog, AlertDialogBackdrop, AlertDialogContainer, Button, Card, Modal, ModalDialog,
-  ModalHeader, ModalHeading, ModalBody, ModalFooter,
+  AlertDialogBackdrop, AlertDialogContainer, AlertDialogDialog, AlertDialogHeader,
+  AlertDialogHeading, AlertDialogBody, AlertDialogFooter, Button, Card,
 } from "@heroui/react";
 import { Plus, Pencil, Trash2 } from "lucide-react";
 import { accountAuthority, can } from "@/lib/auth";
@@ -147,38 +147,37 @@ function DeleteRoleDialog({
   });
 
   return (
-    <AlertDialog isOpen onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogBackdrop isDismissable={!remove.isPending} isKeyboardDismissDisabled={remove.isPending}>
-        <AlertDialogContainer>
-          <Modal>
-            <ModalDialog role="alertdialog" className="max-w-md">
-              <ModalHeader>
-                <ModalHeading>{intl.formatMessage({ id: "web.routes.users.delete_role_name", defaultMessage: "Delete role {name}?", description: "Users: sentence with name in ModalHeading" }, { name: role.name })}</ModalHeading>
-              </ModalHeader>
-              <ModalBody>
-                <div className="space-y-2">
-                  <p className="text-sm">{intl.formatMessage({ id: "web.routes.users.this_can_t_be_undone_roles_assigned_to", defaultMessage: "This can't be undone. Roles assigned to a user can't be deleted.", description: "Users: text in the delete role dialog: this cannot be undone, and roles still assigned to a user cannot be deleted" })}</p>
-                  {remove.error && <ErrorBanner err={remove.error} />}
-                </div>
-              </ModalBody>
-              <ModalFooter className="flex items-center justify-end gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onPress={onClose}
-                  isDisabled={remove.isPending}
-                >{intl.formatMessage({ id: "web.routes.users.cancel", defaultMessage: "Cancel", description: "Users: button that closes a dialog without making changes; keep it short" })}</Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  isDisabled={remove.isPending}
-                  onPress={() => remove.mutate()}
-                >{intl.formatMessage({ id: "web.routes.users.delete_role", defaultMessage: "Delete role", description: "Users: confirm button of the delete role dialog; keep it short" })}</Button>
-              </ModalFooter>
-            </ModalDialog>
-          </Modal>
-        </AlertDialogContainer>
-      </AlertDialogBackdrop>
-    </AlertDialog>
+    <AlertDialogBackdrop
+      isOpen onOpenChange={(open) => !open && onClose()}
+      isDismissable={!remove.isPending} isKeyboardDismissDisabled={remove.isPending}
+    >
+      <AlertDialogContainer>
+        <AlertDialogDialog className="max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogHeading>{intl.formatMessage({ id: "web.routes.users.delete_role_name", defaultMessage: "Delete role {name}?", description: "Users: sentence with name in ModalHeading" }, { name: role.name })}</AlertDialogHeading>
+          </AlertDialogHeader>
+          <AlertDialogBody>
+            <div className="space-y-2">
+              <p className="text-sm">{intl.formatMessage({ id: "web.routes.users.this_can_t_be_undone_roles_assigned_to", defaultMessage: "This can't be undone. Roles assigned to a user can't be deleted.", description: "Users: text in the delete role dialog: this cannot be undone, and roles still assigned to a user cannot be deleted" })}</p>
+              {remove.error && <ErrorBanner err={remove.error} />}
+            </div>
+          </AlertDialogBody>
+          <AlertDialogFooter className="flex items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={onClose}
+              isDisabled={remove.isPending}
+            >{intl.formatMessage({ id: "web.routes.users.cancel", defaultMessage: "Cancel", description: "Users: button that closes a dialog without making changes; keep it short" })}</Button>
+            <Button
+              size="sm"
+              variant="danger"
+              isDisabled={remove.isPending}
+              onPress={() => remove.mutate()}
+            >{intl.formatMessage({ id: "web.routes.users.delete_role", defaultMessage: "Delete role", description: "Users: confirm button of the delete role dialog; keep it short" })}</Button>
+          </AlertDialogFooter>
+        </AlertDialogDialog>
+      </AlertDialogContainer>
+    </AlertDialogBackdrop>
   );
 }

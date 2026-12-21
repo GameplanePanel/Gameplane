@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -190,104 +189,105 @@ export function InviteUserDialog({
   }) : setup && setupLabel ? setupLabel : submitLabel;
 
   return (
-    <Modal isOpen={open} onOpenChange={handleClose}>
-      <ModalBackdrop isDismissable={!isLoading} isKeyboardDismissDisabled={isLoading}>
-        <ModalContainer>
-          <ModalDialog className="w-full max-w-[480px] rounded-xl">
-            <ModalHeader>
-              <ModalHeading>{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.invite_user", defaultMessage: "Invite user", description: "Invite user dialog: heading and default submit button label" })}</ModalHeading>
-            </ModalHeader>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={handleClose}
+      isDismissable={!isLoading} isKeyboardDismissDisabled={isLoading}
+    >
+      <ModalContainer>
+        <ModalDialog className="w-full max-w-[480px] rounded-xl">
+          <ModalHeader>
+            <ModalHeading>{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.invite_user", defaultMessage: "Invite user", description: "Invite user dialog: heading and default submit button label" })}</ModalHeading>
+          </ModalHeader>
 
-            <ModalBody className="gap-3">
+          <ModalBody className="gap-3">
 
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="invite-username" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.username", defaultMessage: "Username", description: "Invite user dialog: label above the username field" })}</Label>
-              <Input
-                id="invite-username"
-                fullWidth
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.alice", defaultMessage: "alice", description: "Invite user dialog: example value shown inside the empty username field; a sample name, not a default value" })}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="invite-username" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.username", defaultMessage: "Username", description: "Invite user dialog: label above the username field" })}</Label>
+            <Input
+              id="invite-username"
+              fullWidth
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.alice", defaultMessage: "alice", description: "Invite user dialog: example value shown inside the empty username field; a sample name, not a default value" })}
+              disabled={isLoading}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="invite-display-name" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.display_name", defaultMessage: "Display name", description: "Invite user dialog: label above the display name field" })}</Label>
+            <Input
+              id="invite-display-name"
+              fullWidth
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.alice_operator", defaultMessage: "Alice Operator", description: "Invite user dialog: example value shown inside the empty display name field; a sample name, not a default value" })}
+              disabled={isLoading}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="invite-email" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.email", defaultMessage: "Email", description: "Invite user dialog: label above the email field" })}</Label>
+            <Input
+              id="invite-email"
+              fullWidth
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.alice_example_com", defaultMessage: "alice@example.com", description: "Invite user dialog: example value shown inside the empty email field; a sample address, keep it as written" })}
+              type="email"
+              disabled={isLoading}
+            />
+          </div>
+
+          {canSetInitialPassword && <div className="flex flex-col gap-1.5">
+            <Label htmlFor="invite-password" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.initial_password", defaultMessage: "Initial password", description: "Invite user dialog: label above the initial password field, which can be left blank" })}</Label>
+            <Input
+              id="invite-password"
+              fullWidth
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.password_hint", defaultMessage: "At least {min} bytes in UTF-8", description: "Invite user dialog: password field placeholder; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES })}
+              type="password"
+              autoComplete="new-password"
+              disabled={isLoading}
+            />
+          </div>}
+          {contactFieldsOptional && setup && <Description className="text-sm leading-[21px] text-muted">
+            <SetupHint options={invitationOptions} passwordAllowed={canSetInitialPassword} />
+            {pending && <span className="block">{intl.formatMessage(m.pendingInvitation)}</span>}
+          </Description>}
+
+          {hasRoles && (
+            <div>
+              <PanelRoleSelect
+                id="invite-role"
+                label={intl.formatMessage({ id: "web.access.panel_access", defaultMessage: "Panel access", description: "Access supplied by a person's primary panel role" })}
+                roles={roles ?? []}
+                value={role}
+                onChange={setRole}
                 disabled={isLoading}
+                placeholder={intl.formatMessage({ id: "web.access.choose_access", defaultMessage: "Choose access", description: "Placeholder before selecting a person's access" })}
               />
             </div>
+          )}
 
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="invite-display-name" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.display_name", defaultMessage: "Display name", description: "Invite user dialog: label above the display name field" })}</Label>
-              <Input
-                id="invite-display-name"
-                fullWidth
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.alice_operator", defaultMessage: "Alice Operator", description: "Invite user dialog: example value shown inside the empty display name field; a sample name, not a default value" })}
-                disabled={isLoading}
-              />
-            </div>
+          {extraContent}
+          {displayError && (<p className="text-xs text-danger" role="alert">{displayError}</p>)}
+        </ModalBody>
 
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="invite-email" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.email", defaultMessage: "Email", description: "Invite user dialog: label above the email field" })}</Label>
-              <Input
-                id="invite-email"
-                fullWidth
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.alice_example_com", defaultMessage: "alice@example.com", description: "Invite user dialog: example value shown inside the empty email field; a sample address, keep it as written" })}
-                type="email"
-                disabled={isLoading}
-              />
-            </div>
-
-            {canSetInitialPassword && <div className="flex flex-col gap-1.5">
-              <Label htmlFor="invite-password" className="text-xs">{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.initial_password", defaultMessage: "Initial password", description: "Invite user dialog: label above the initial password field, which can be left blank" })}</Label>
-              <Input
-                id="invite-password"
-                fullWidth
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.password_hint", defaultMessage: "At least {min} bytes in UTF-8", description: "Invite user dialog: password field placeholder; {min} is the minimum UTF-8 byte count" }, { min: MIN_PASSWORD_BYTES })}
-                type="password"
-                autoComplete="new-password"
-                disabled={isLoading}
-              />
-            </div>}
-            {contactFieldsOptional && setup && <Description className="text-sm leading-[21px] text-muted">
-              <SetupHint options={invitationOptions} passwordAllowed={canSetInitialPassword} />
-              {pending && <span className="block">{intl.formatMessage(m.pendingInvitation)}</span>}
-            </Description>}
-
-            {hasRoles && (
-              <div>
-                <PanelRoleSelect
-                  id="invite-role"
-                  label={intl.formatMessage({ id: "web.access.panel_access", defaultMessage: "Panel access", description: "Access supplied by a person's primary panel role" })}
-                  roles={roles ?? []}
-                  value={role}
-                  onChange={setRole}
-                  disabled={isLoading}
-                  placeholder={intl.formatMessage({ id: "web.access.choose_access", defaultMessage: "Choose access", description: "Placeholder before selecting a person's access" })}
-                />
-              </div>
-            )}
-
-            {extraContent}
-            {displayError && (<p className="text-xs text-danger" role="alert">{displayError}</p>)}
-          </ModalBody>
-
-          <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
-            <Button variant="ghost" size="sm" className="text-xs" onPress={handleClose} isDisabled={isLoading}>{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.cancel", defaultMessage: "Cancel", description: "Invite user dialog: button that closes the dialog without inviting the user; keep it short" })}</Button>
-            <Button
-              size="sm"
-              variant="primary"
-              className="text-xs"
-              isDisabled={submitDisabled}
-              onPress={handleInvite}
-            >
-              {isLoading ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.inviting", defaultMessage: "Inviting…", description: "Invite user dialog: submit button label while the invite is in progress" }) : (action ?? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.invite_user", defaultMessage: "Invite user", description: "Invite user dialog: heading and default submit button label" }))}
-            </Button>
-            </ModalFooter>
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+        <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
+          <Button variant="ghost" size="sm" className="text-xs" onPress={handleClose} isDisabled={isLoading}>{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.cancel", defaultMessage: "Cancel", description: "Invite user dialog: button that closes the dialog without inviting the user; keep it short" })}</Button>
+          <Button
+            size="sm"
+            variant="primary"
+            className="text-xs"
+            isDisabled={submitDisabled}
+            onPress={handleInvite}
+          >
+            {isLoading ? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.inviting", defaultMessage: "Inviting…", description: "Invite user dialog: submit button label while the invite is in progress" }) : (action ?? intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.invite_user", defaultMessage: "Invite user", description: "Invite user dialog: heading and default submit button label" }))}
+          </Button>
+          </ModalFooter>
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }

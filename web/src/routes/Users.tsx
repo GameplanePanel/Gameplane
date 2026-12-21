@@ -24,7 +24,6 @@ import {
   DropdownPopover,
   DropdownSection,
   DropdownItem,
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -32,9 +31,13 @@ import {
   ModalHeading,
   ModalBody,
   ModalFooter,
-  AlertDialog,
   AlertDialogBackdrop,
   AlertDialogContainer,
+  AlertDialogDialog,
+  AlertDialogHeader,
+  AlertDialogHeading,
+  AlertDialogBody,
+  AlertDialogFooter,
   Alert,
 
 } from "@heroui/react";
@@ -635,61 +638,61 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
   }, []);
 
   return (
-    <Modal isOpen onOpenChange={(open) => { if (!open) onClose(); }}>
-      <ModalBackdrop>
-        <ModalContainer>
-          <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
-            <ModalHeader>
-              <ModalHeading>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_for_username", defaultMessage: "MCP tokens for {username}", description: "Users: title of the dialog listing a user's MCP tokens; {username} is the user name" }, { username: user.username })}</ModalHeading>
-            </ModalHeader>
-            <ModalBody className="space-y-1">
-              <ErrorLine error={error} />
-              {!error && !isPending && tokens.length === 0 && (
-                <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.users.mcp_tokens_none", defaultMessage: "No MCP tokens.", description: "Users: text in the MCP tokens dialog when the user has no tokens" })}</p>
-              )}
-              {tokens.map((t: McpToken) => {
-                const revoked = t.revokedAt !== null;
-                const expired = !revoked && Date.parse(t.expiresAt) < now;
-                const active = !revoked && !expired;
-                const shownPrefix = `${t.prefix}…`;
-                return (
-                  <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-2 last:border-0">
-                    <div className={active ? "min-w-0" : "min-w-0 text-foreground/50"}>
-                      <div className="text-sm font-medium">{t.name}</div>
-                      <div className="font-mono text-xs text-muted">{shownPrefix}</div>
-                    </div>
-                    <div className="text-right text-xs text-muted">
-                      <div>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_expires_on", defaultMessage: "Expires {date}", description: "Users: MCP tokens dialog, expiry line of a token; {date} is a formatted date" }, { date: fmt.date(new Date(t.expiresAt), MCP_DATE_OPTIONS) })}</div>
-                      <div>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_last_used", defaultMessage: "Last used {when}", description: "Users: MCP tokens dialog, last-used line of a token; {when} is a relative time or Never" }, { when: t.lastUsedAt ? formatRelative(t.lastUsedAt, intl) : intl.formatMessage({ id: "web.routes.users.mcp_tokens_never", defaultMessage: "never", description: "Users: MCP tokens dialog, shown after Last used when the token was never used; lower case" }) })}</div>
-                    </div>
-                    <div>
-                      {active && canRevoke && data?.editable === true && (
-                        <Button size="sm" variant="ghost" isDisabled={revoke.isPending} onPress={() => revoke.mutate(t.id)}>
-                          {intl.formatMessage({ id: "web.routes.users.mcp_tokens_revoke", defaultMessage: "Revoke", description: "Users: MCP tokens dialog, button that revokes one token; keep it short" })}
-                        </Button>
-                      )}
-                      {!active && (
-                        <span className="inline-flex rounded-full border border-border px-2.5 py-0.5 text-xs text-muted">
-                          {revoked
-                            ? intl.formatMessage({ id: "web.routes.users.mcp_tokens_revoked", defaultMessage: "Revoked", description: "Users: MCP tokens dialog, badge on a revoked token; keep it short" })
-                            : intl.formatMessage({ id: "web.routes.users.mcp_tokens_expired", defaultMessage: "Expired", description: "Users: MCP tokens dialog, badge on an expired token; keep it short" })}
-                        </span>
-                      )}
-                    </div>
+    <ModalBackdrop
+      isOpen onOpenChange={(open) => { if (!open) onClose(); }}
+    >
+      <ModalContainer>
+        <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
+          <ModalHeader>
+            <ModalHeading>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_for_username", defaultMessage: "MCP tokens for {username}", description: "Users: title of the dialog listing a user's MCP tokens; {username} is the user name" }, { username: user.username })}</ModalHeading>
+          </ModalHeader>
+          <ModalBody className="space-y-1">
+            <ErrorLine error={error} />
+            {!error && !isPending && tokens.length === 0 && (
+              <p className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.users.mcp_tokens_none", defaultMessage: "No MCP tokens.", description: "Users: text in the MCP tokens dialog when the user has no tokens" })}</p>
+            )}
+            {tokens.map((t: McpToken) => {
+              const revoked = t.revokedAt !== null;
+              const expired = !revoked && Date.parse(t.expiresAt) < now;
+              const active = !revoked && !expired;
+              const shownPrefix = `${t.prefix}…`;
+              return (
+                <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-2 last:border-0">
+                  <div className={active ? "min-w-0" : "min-w-0 text-foreground/50"}>
+                    <div className="text-sm font-medium">{t.name}</div>
+                    <div className="font-mono text-xs text-muted">{shownPrefix}</div>
                   </div>
-                );
-              })}
-              <ErrorLine error={revoke.error} />
-            </ModalBody>
-            <ModalFooter className="flex-wrap flex items-center justify-end">
-              <Button size="sm" variant="ghost" onPress={onClose}>
-                {intl.formatMessage({ id: "web.routes.users.mcp_tokens_close", defaultMessage: "Close", description: "Users: MCP tokens dialog, button that closes the dialog; keep it short" })}
-              </Button>
-            </ModalFooter>
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+                  <div className="text-right text-xs text-muted">
+                    <div>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_expires_on", defaultMessage: "Expires {date}", description: "Users: MCP tokens dialog, expiry line of a token; {date} is a formatted date" }, { date: fmt.date(new Date(t.expiresAt), MCP_DATE_OPTIONS) })}</div>
+                    <div>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_last_used", defaultMessage: "Last used {when}", description: "Users: MCP tokens dialog, last-used line of a token; {when} is a relative time or Never" }, { when: t.lastUsedAt ? formatRelative(t.lastUsedAt, intl) : intl.formatMessage({ id: "web.routes.users.mcp_tokens_never", defaultMessage: "never", description: "Users: MCP tokens dialog, shown after Last used when the token was never used; lower case" }) })}</div>
+                  </div>
+                  <div>
+                    {active && canRevoke && data?.editable === true && (
+                      <Button size="sm" variant="ghost" isDisabled={revoke.isPending} onPress={() => revoke.mutate(t.id)}>
+                        {intl.formatMessage({ id: "web.routes.users.mcp_tokens_revoke", defaultMessage: "Revoke", description: "Users: MCP tokens dialog, button that revokes one token; keep it short" })}
+                      </Button>
+                    )}
+                    {!active && (
+                      <span className="inline-flex rounded-full border border-border px-2.5 py-0.5 text-xs text-muted">
+                        {revoked
+                          ? intl.formatMessage({ id: "web.routes.users.mcp_tokens_revoked", defaultMessage: "Revoked", description: "Users: MCP tokens dialog, badge on a revoked token; keep it short" })
+                          : intl.formatMessage({ id: "web.routes.users.mcp_tokens_expired", defaultMessage: "Expired", description: "Users: MCP tokens dialog, badge on an expired token; keep it short" })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            <ErrorLine error={revoke.error} />
+          </ModalBody>
+          <ModalFooter className="flex-wrap flex items-center justify-end">
+            <Button size="sm" variant="ghost" onPress={onClose}>
+              {intl.formatMessage({ id: "web.routes.users.mcp_tokens_close", defaultMessage: "Close", description: "Users: MCP tokens dialog, button that closes the dialog; keep it short" })}
+            </Button>
+          </ModalFooter>
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }
 
@@ -725,47 +728,46 @@ function DeleteUserDialog({
   });
 
   return (
-    <AlertDialog isOpen onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogBackdrop isDismissable={!remove.isPending} isKeyboardDismissDisabled={remove.isPending}>
-        <AlertDialogContainer>
-          <Modal>
-            <ModalDialog role="alertdialog" className="max-w-md">
-              <ModalHeader>
-                <ModalHeading>{intl.formatMessage({ id: "web.routes.users.delete_username", defaultMessage: "Delete {username}?", description: "Users: sentence with username in ModalHeading" }, { username: user.username })}</ModalHeading>
-              </ModalHeader>
-              <ModalBody>
-                {isMe ? (
-                  <p className="text-sm text-danger">{intl.formatMessage({ id: "web.routes.users.you_can_t_delete_your_own_account", defaultMessage: "You can't delete your own account.", description: "Users: message in the delete dialog shown when you try to delete your own account" })}</p>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="text-sm">{intl.formatMessage({ id: "web.routes.users.their_sessions_will_be_revoked_and_they", defaultMessage: "Their sessions will be revoked and they'll lose access immediately. This cannot be undone.", description: "Users: text in the delete dialog: their sessions are revoked, they lose access immediately, and this cannot be undone" })}</p>
-                    <ErrorLine error={remove.error} />
-                  </div>
-                )}
-              </ModalBody>
-              <ModalFooter className="flex items-center justify-end gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onPress={onClose}
-                  isDisabled={remove.isPending}
-                >{intl.formatMessage({ id: "web.routes.users.cancel", defaultMessage: "Cancel", description: "Users: button that closes a dialog without making changes; keep it short" })}</Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  isDisabled={isMe || remove.isPending}
-                  onPress={() => remove.mutate()}
-                >
-                  {isMe
-                    ? intl.formatMessage({ id: "web.routes.users.cannot_delete", defaultMessage: "Cannot delete", description: "Users: label of the delete button when the signed-in user is the account" })
-                    : intl.formatMessage({ id: "web.routes.users.delete_user", defaultMessage: "Delete user", description: "Users: menu item that opens the delete dialog for a user, and the dialog button that deletes the user; keep it short" })}
-                </Button>
-              </ModalFooter>
-            </ModalDialog>
-          </Modal>
-        </AlertDialogContainer>
-      </AlertDialogBackdrop>
-    </AlertDialog>
+    <AlertDialogBackdrop
+      isOpen onOpenChange={(open) => !open && onClose()}
+      isDismissable={!remove.isPending} isKeyboardDismissDisabled={remove.isPending}
+    >
+      <AlertDialogContainer>
+        <AlertDialogDialog className="max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogHeading>{intl.formatMessage({ id: "web.routes.users.delete_username", defaultMessage: "Delete {username}?", description: "Users: sentence with username in ModalHeading" }, { username: user.username })}</AlertDialogHeading>
+          </AlertDialogHeader>
+          <AlertDialogBody>
+            {isMe ? (
+              <p className="text-sm text-danger">{intl.formatMessage({ id: "web.routes.users.you_can_t_delete_your_own_account", defaultMessage: "You can't delete your own account.", description: "Users: message in the delete dialog shown when you try to delete your own account" })}</p>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-sm">{intl.formatMessage({ id: "web.routes.users.their_sessions_will_be_revoked_and_they", defaultMessage: "Their sessions will be revoked and they'll lose access immediately. This cannot be undone.", description: "Users: text in the delete dialog: their sessions are revoked, they lose access immediately, and this cannot be undone" })}</p>
+                <ErrorLine error={remove.error} />
+              </div>
+            )}
+          </AlertDialogBody>
+          <AlertDialogFooter className="flex items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={onClose}
+              isDisabled={remove.isPending}
+            >{intl.formatMessage({ id: "web.routes.users.cancel", defaultMessage: "Cancel", description: "Users: button that closes a dialog without making changes; keep it short" })}</Button>
+            <Button
+              size="sm"
+              variant="danger"
+              isDisabled={isMe || remove.isPending}
+              onPress={() => remove.mutate()}
+            >
+              {isMe
+                ? intl.formatMessage({ id: "web.routes.users.cannot_delete", defaultMessage: "Cannot delete", description: "Users: label of the delete button when the signed-in user is the account" })
+                : intl.formatMessage({ id: "web.routes.users.delete_user", defaultMessage: "Delete user", description: "Users: menu item that opens the delete dialog for a user, and the dialog button that deletes the user; keep it short" })}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogDialog>
+      </AlertDialogContainer>
+    </AlertDialogBackdrop>
   );
 }
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Button, Card, Label, Modal, ModalBackdrop, ModalBody, ModalContainer, ModalDialog,
+  Button, Card, Label, ModalBackdrop, ModalBody, ModalContainer, ModalDialog,
   ModalHeading, ModalHeader, Radio, RadioGroup,
 } from "@heroui/react";
 import { InviteUserDialog } from "@/components/ui/admin/InviteUserDialog";
@@ -205,54 +205,55 @@ export function AccountInvitation({open, onOpenChange, roles, roleDefinitions, c
         }}
       />
       {review && (
-        <Modal isOpen onOpenChange={next => {
-          if (!next && !busy) { setReview(undefined); save.reset(); preview.reset(); }
-        }}>
-          <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
-            <ModalContainer>
-              <ModalDialog className="max-w-2xl">
-                <ModalHeader>
-                  <ModalHeading>{intl.formatMessage(m.preview)}</ModalHeading>
-                </ModalHeader>
-                <ModalBody className="space-y-3">
-                  <ImpactPanel title={intl.formatMessage(m.labelDetail, {
-                    label: review.account.username,
-                    detail: panelRoleLabel(intl, review.account.role),
-                  })}>
-                    {!review.account.password && (review.account.email
-                      ? <p className="break-all text-sm">{review.account.email}</p>
-                      : !delivery?.setupLinks && <p className="text-sm text-muted">{intl.formatMessage(m.pendingInvitation)}</p>)}
-                    {review.targets.map((t, i) => (
-                      <div key={targetKey(t)} role="group" aria-label={serverLabel(t)} className="min-w-0 space-y-2">
-                        <h4 className="text-sm font-semibold">{t.name}</h4>
-                        <p className="text-xs text-muted">{targetLabel(t)}</p>
-                        <ServerIdentityDetails uid={t.uid} />
-                        <DecisionChanges changes={review.impact.targets[i].decisions ?? []} />
-                      </div>
-                    ))}
-                  </ImpactPanel>
-                  <EditorFooter
-                    ready={!error && review.access === authority(review.account)}
-                    busy={busy}
-                    error={error}
-                    onPreview={() => {
-                      save.reset();
-                      if (review.access === authority(review.account)) preview.mutate(review);
-                    }}
-                    onSave={() => {
-                      if (review.access === authority(review.account)) save.mutate(review);
-                    }}
-                    onCancel={() => {
-                      save.reset();
-                      preview.reset();
-                      setReview(undefined);
-                    }}
-                  />
-                </ModalBody>
-              </ModalDialog>
-            </ModalContainer>
-          </ModalBackdrop>
-        </Modal>
+        <ModalBackdrop
+          isOpen onOpenChange={next => {
+            if (!next && !busy) { setReview(undefined); save.reset(); preview.reset(); }
+          }}
+          isDismissable={!busy} isKeyboardDismissDisabled={busy}
+        >
+          <ModalContainer>
+            <ModalDialog className="max-w-2xl">
+              <ModalHeader>
+                <ModalHeading>{intl.formatMessage(m.preview)}</ModalHeading>
+              </ModalHeader>
+              <ModalBody className="space-y-3">
+                <ImpactPanel title={intl.formatMessage(m.labelDetail, {
+                  label: review.account.username,
+                  detail: panelRoleLabel(intl, review.account.role),
+                })}>
+                  {!review.account.password && (review.account.email
+                    ? <p className="break-all text-sm">{review.account.email}</p>
+                    : !delivery?.setupLinks && <p className="text-sm text-muted">{intl.formatMessage(m.pendingInvitation)}</p>)}
+                  {review.targets.map((t, i) => (
+                    <div key={targetKey(t)} role="group" aria-label={serverLabel(t)} className="min-w-0 space-y-2">
+                      <h4 className="text-sm font-semibold">{t.name}</h4>
+                      <p className="text-xs text-muted">{targetLabel(t)}</p>
+                      <ServerIdentityDetails uid={t.uid} />
+                      <DecisionChanges changes={review.impact.targets[i].decisions ?? []} />
+                    </div>
+                  ))}
+                </ImpactPanel>
+                <EditorFooter
+                  ready={!error && review.access === authority(review.account)}
+                  busy={busy}
+                  error={error}
+                  onPreview={() => {
+                    save.reset();
+                    if (review.access === authority(review.account)) preview.mutate(review);
+                  }}
+                  onSave={() => {
+                    if (review.access === authority(review.account)) save.mutate(review);
+                  }}
+                  onCancel={() => {
+                    save.reset();
+                    preview.reset();
+                    setReview(undefined);
+                  }}
+                />
+              </ModalBody>
+            </ModalDialog>
+          </ModalContainer>
+        </ModalBackdrop>
       )}
     </>
   );

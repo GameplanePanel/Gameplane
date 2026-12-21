@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Modal, ModalBackdrop, ModalContainer, ModalDialog, ModalHeader, ModalHeading, ModalBody,
+  ModalBackdrop, ModalContainer, ModalDialog, ModalHeader, ModalHeading, ModalBody,
   ModalFooter, Button, ListBox, Popover, PopoverTrigger, PopoverContent,
   TextField, Label, Input, Description,
 } from "@heroui/react";
@@ -166,79 +166,80 @@ function TransferForm({
     ? intl.formatMessage({id:"web.components.server.transfer_server_dialog.unassigned",defaultMessage:"unassigned",description:"Transfer server dialog: shown when the server has no owner"})
     : undefined);
   return (
-    <Modal isOpen onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
-        <ModalContainer>
-          <ModalDialog>
-            <ModalHeader>
-              <ModalHeading>{intl.formatMessage({ id:"web.components.server.transfer_server_dialog.transfer_name",defaultMessage:"Transfer {name}",description:"Transfer server dialog: sentence with name in ModalHeading" },{name:target.name})}</ModalHeading>
-            </ModalHeader>
-            <ModalBody>
-              <div className="flex flex-col gap-3">
-                {owner && <div className="break-all text-sm text-muted">
-                  {intl.formatMessage({ id:"web.components.server.transfer_server_dialog.current_owner",defaultMessage:"Current owner: {owner}.",description:"Transfer server dialog: current owner line; {owner} is the owner username or the unassigned label" },{owner})}
-                </div>}
-                {failed && <div role="alert" className="text-sm text-danger">{unavailable}</div>}
-                {directory && (users.isError ?
-                  <div role="alert" className="text-sm text-danger">{intl.formatMessage({id:"web.components.server.transfer_server_dialog.list_failed",defaultMessage:"Could not load the user list. Check your access and try again.",description:"Transfer dialog: the permitted directory is unavailable"})}</div>
-                  : users.isSuccess && <>
-                    <div className="text-sm">{label}</div>
-                    <Popover isOpen={popover && !busy} onOpenChange={open=>setPopover(open && !busy)}>
-                      <PopoverTrigger aria-disabled={busy} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm hover:bg-surface">
-                        <span className="break-all">{choice ? recipientLabel(choice) : intl.formatMessage({id:"web.components.server.transfer_server_dialog.select_user",defaultMessage:"Select a user…",description:"Transfer server dialog: placeholder of the user select when none is chosen"})}</span>
-                        <ChevronDown aria-hidden="true" className="size-4"/>
-                      </PopoverTrigger>
-                      <PopoverContent className="max-h-72 overflow-y-auto">
-                        <ListBox aria-label={label} selectionMode="single" onSelectionChange={keys=>{
-                          const [id]=keys==="all"?[]:keys;
-                          const row=available.find(u=>u.id===id);
-                          if (row) setChoice({id:row.id,username:row.username});
-                          transfer.reset();
-                          setPopover(false);
-                        }}>
-                          {available.map(u=><TextOption key={u.id} id={u.id}>{recipientLabel(u)}</TextOption>)}
-                        </ListBox>
-                      </PopoverContent>
-                    </Popover>
-                  </>)}
-                {review && !directory && <div className="flex items-end gap-2">
-                  <TextField className="min-w-0 flex-1" value={value} isDisabled={busy} onChange={text=>{
-                    setValue(text);
-                    lookup.reset();
-                    transfer.reset();
-                  }}>
-                    <Label>{exact ? intl.formatMessage({id:"web.access.username",defaultMessage:"Exact username",description:"Enter the exact identifier of an account"})
-                      : intl.formatMessage({id:"web.components.server.transfer_server_dialog.user_id",defaultMessage:"User ID",description:"Transfer dialog: numeric recipient account ID"})}</Label>
-                    <Input type="text" inputMode={exact?"text":"numeric"} autoComplete="off"/>
-                    {!exact && <Description>{intl.formatMessage({id:"web.components.server.transfer_server_dialog.user_id_hint",defaultMessage:"Enter the recipient’s numeric account ID.",description:"Transfer dialog: hint for owners without account lookup privileges"})}</Description>}
-                  </TextField>
-                  {exact && <Button size="sm" variant="outline" isDisabled={!valid || busy || lookup.isPending} onPress={()=>lookup.mutate(value)}>
-                    {intl.formatMessage({id:"web.components.server.transfer_server_dialog.lookup",defaultMessage:"Look up",description:"Transfer dialog: find the exact recipient account"})}
-                  </Button>}
-                </div>}
-                {(lookup.isError || (result && !selected) || (exact && lookup.isSuccess && !lookedUp)) &&
-                  <div role="alert" className="text-sm text-danger">{unavailable}</div>}
-                {selected && <div className="break-all text-sm" role="status">{intl.formatMessage({
-                  id:"web.components.server.transfer_server_dialog.confirm_recipient",defaultMessage:"Transfer this server to {recipient}?",
-                  description:"Transfer dialog: {recipient} is an account number with the username when available",
-                },{recipient:recipientLabel(selected)})}</div>}
-                {transfer.isError && <div role="alert" className="text-sm text-danger">
-                  {errorTextIntl(intl,transfer.error,intl.formatMessage({id:"web.components.server.transfer_server_dialog.transfer_failed",defaultMessage:"transfer failed",description:"Transfer server dialog: fallback error text when the transfer request fails without a message"}))}
-                </div>}
-              </div>
-            </ModalBody>
-            <ModalFooter>
-              <Button variant="ghost" size="sm" isDisabled={busy} onPress={()=>onOpenChange(false)}>
-                {intl.formatMessage({id:"web.components.server.transfer_server_dialog.cancel",defaultMessage:"Cancel",description:"Transfer server dialog: button that closes the dialog without transferring the server; keep it short"})}
-              </Button>
-              <Button size="sm" isDisabled={!selected || busy} onPress={()=>{if(selected) transfer.mutate(selected);}}>
-                {busy ? intl.formatMessage({id:"web.components.server.transfer_server_dialog.transferring",defaultMessage:"Transferring…",description:"Transfer server dialog: submit button label while the transfer runs"})
-                  : intl.formatMessage({id:"web.components.server.transfer_server_dialog.transfer",defaultMessage:"Transfer",description:"Transfer server dialog: submit button label"})}
-              </Button>
-            </ModalFooter>
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    <ModalBackdrop
+      isOpen onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
+      <ModalContainer>
+        <ModalDialog>
+          <ModalHeader>
+            <ModalHeading>{intl.formatMessage({ id:"web.components.server.transfer_server_dialog.transfer_name",defaultMessage:"Transfer {name}",description:"Transfer server dialog: sentence with name in ModalHeading" },{name:target.name})}</ModalHeading>
+          </ModalHeader>
+          <ModalBody>
+            <div className="flex flex-col gap-3">
+              {owner && <div className="break-all text-sm text-muted">
+                {intl.formatMessage({ id:"web.components.server.transfer_server_dialog.current_owner",defaultMessage:"Current owner: {owner}.",description:"Transfer server dialog: current owner line; {owner} is the owner username or the unassigned label" },{owner})}
+              </div>}
+              {failed && <div role="alert" className="text-sm text-danger">{unavailable}</div>}
+              {directory && (users.isError ?
+                <div role="alert" className="text-sm text-danger">{intl.formatMessage({id:"web.components.server.transfer_server_dialog.list_failed",defaultMessage:"Could not load the user list. Check your access and try again.",description:"Transfer dialog: the permitted directory is unavailable"})}</div>
+                : users.isSuccess && <>
+                  <div className="text-sm">{label}</div>
+                  <Popover isOpen={popover && !busy} onOpenChange={open=>setPopover(open && !busy)}>
+                    <PopoverTrigger aria-disabled={busy} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm hover:bg-surface">
+                      <span className="break-all">{choice ? recipientLabel(choice) : intl.formatMessage({id:"web.components.server.transfer_server_dialog.select_user",defaultMessage:"Select a user…",description:"Transfer server dialog: placeholder of the user select when none is chosen"})}</span>
+                      <ChevronDown aria-hidden="true" className="size-4"/>
+                    </PopoverTrigger>
+                    <PopoverContent className="max-h-72 overflow-y-auto">
+                      <ListBox aria-label={label} selectionMode="single" onSelectionChange={keys=>{
+                        const [id]=keys==="all"?[]:keys;
+                        const row=available.find(u=>u.id===id);
+                        if (row) setChoice({id:row.id,username:row.username});
+                        transfer.reset();
+                        setPopover(false);
+                      }}>
+                        {available.map(u=><TextOption key={u.id} id={u.id}>{recipientLabel(u)}</TextOption>)}
+                      </ListBox>
+                    </PopoverContent>
+                  </Popover>
+                </>)}
+              {review && !directory && <div className="flex items-end gap-2">
+                <TextField className="min-w-0 flex-1" value={value} isDisabled={busy} onChange={text=>{
+                  setValue(text);
+                  lookup.reset();
+                  transfer.reset();
+                }}>
+                  <Label>{exact ? intl.formatMessage({id:"web.access.username",defaultMessage:"Exact username",description:"Enter the exact identifier of an account"})
+                    : intl.formatMessage({id:"web.components.server.transfer_server_dialog.user_id",defaultMessage:"User ID",description:"Transfer dialog: numeric recipient account ID"})}</Label>
+                  <Input type="text" inputMode={exact?"text":"numeric"} autoComplete="off"/>
+                  {!exact && <Description>{intl.formatMessage({id:"web.components.server.transfer_server_dialog.user_id_hint",defaultMessage:"Enter the recipient’s numeric account ID.",description:"Transfer dialog: hint for owners without account lookup privileges"})}</Description>}
+                </TextField>
+                {exact && <Button size="sm" variant="outline" isDisabled={!valid || busy || lookup.isPending} onPress={()=>lookup.mutate(value)}>
+                  {intl.formatMessage({id:"web.components.server.transfer_server_dialog.lookup",defaultMessage:"Look up",description:"Transfer dialog: find the exact recipient account"})}
+                </Button>}
+              </div>}
+              {(lookup.isError || (result && !selected) || (exact && lookup.isSuccess && !lookedUp)) &&
+                <div role="alert" className="text-sm text-danger">{unavailable}</div>}
+              {selected && <div className="break-all text-sm" role="status">{intl.formatMessage({
+                id:"web.components.server.transfer_server_dialog.confirm_recipient",defaultMessage:"Transfer this server to {recipient}?",
+                description:"Transfer dialog: {recipient} is an account number with the username when available",
+              },{recipient:recipientLabel(selected)})}</div>}
+              {transfer.isError && <div role="alert" className="text-sm text-danger">
+                {errorTextIntl(intl,transfer.error,intl.formatMessage({id:"web.components.server.transfer_server_dialog.transfer_failed",defaultMessage:"transfer failed",description:"Transfer server dialog: fallback error text when the transfer request fails without a message"}))}
+              </div>}
+            </div>
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="ghost" size="sm" isDisabled={busy} onPress={()=>onOpenChange(false)}>
+              {intl.formatMessage({id:"web.components.server.transfer_server_dialog.cancel",defaultMessage:"Cancel",description:"Transfer server dialog: button that closes the dialog without transferring the server; keep it short"})}
+            </Button>
+            <Button size="sm" isDisabled={!selected || busy} onPress={()=>{if(selected) transfer.mutate(selected);}}>
+              {busy ? intl.formatMessage({id:"web.components.server.transfer_server_dialog.transferring",defaultMessage:"Transferring…",description:"Transfer server dialog: submit button label while the transfer runs"})
+                : intl.formatMessage({id:"web.components.server.transfer_server_dialog.transfer",defaultMessage:"Transfer",description:"Transfer server dialog: submit button label"})}
+            </Button>
+          </ModalFooter>
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }

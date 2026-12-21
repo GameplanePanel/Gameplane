@@ -345,7 +345,7 @@ The action dialogs in `web/src/components/server/` use the current server target
 - **Transfer** requires owner or primary panel administrator authority and effective visibility. Read eligible recipients through the server’s `access/transfer-options` endpoint. With `users:list` or `users:read`, choose from the authorized directory. With only `users:lookup`, identify the recipient by exact username. Without either form of discovery, enter a known positive, safe integer user ID. A failed directory read cannot fall back to another mode. Show the exact recipient and recheck it at confirmation. Hide an undisclosed owner. An authority or target change withdraws the review. The server rejects an ineligible recipient. Other grants determine the previous owner’s remaining access.
 - **Wipe and delete** have separate confirmations. A wipe asks the operator to confirm the server name.
 - **ServerStatusCard** shows a dash when the agent reports no game version.
-- **ServerActionsCard** checks each named command’s declared transport, action and effects. A `currentFrom` parameter can use a live metric until the user edits it. A moderation command also requires its current capability.
+- **ServerActionsCard** checks each named command’s declared transport, action and effects. A `currentFrom` parameter can use a live metric until the user edits it. A moderation command also requires its current capability. The confirmation dialog takes its accessible name from the action heading. Escape cancels before submission. While a command is running, keep the confirmation open and disable dismissal, matching the disabled Cancel button. Permission or target changes still invalidate the selection.
 - **ServerSleepCard.tsx** (158 lines) — Server sleep/idle state summary; HeroUI Card/Alert (line 2) plus a `Chip` re-exported from ui/PhaseChip (line 6)
 - **EventList.tsx** renders the Kubernetes events panel on Overview.
 - **PortOverridesEditor.tsx** (82 lines) — Port configuration helper; HeroUI Input/Button (line 1) (Settings tab, deferred)
@@ -448,7 +448,7 @@ All rebuilt Slice 2b files import **only** from `@heroui/react` and `@/component
 - Displays mod name, version, downloads, authors, description; mod icon and provider logo
 - Handles selection and passes back to parent tab (via callback or state mutation)
 
-`CaptureWidget.tsx` uses the selected workload’s capture capabilities. Starting, stopping, inspecting metadata, downloading and deleting each require a current decision. The warning explains that downloadable captures can contain sensitive data. Disabling new captures leaves authorized historical rows available in Settings after a successful read. A failed refresh hides stale rows. If metadata deletion succeeds without confirmation of local file cleanup, show that outcome.
+`CaptureWidget.tsx` uses the selected workload’s capture capabilities. Starting, stopping, inspecting metadata, downloading and deleting each require a current decision. The warning explains that downloadable captures can contain sensitive data. Disabling new captures leaves authorized historical rows available in Settings after a successful read. A failed refresh hides stale rows. If metadata deletion succeeds without confirmation of local file cleanup, show that outcome. While the start or delete request is pending, keep Cancel and keyboard dismissal disabled. A second delete must wait for the first response, including when the selected row disappears during refresh.
 
 The dashboard sends the reviewed `X-Gameplane-Capture-UID` as well as the
 server UID for details, stop, download and delete. History actions require
@@ -1007,6 +1007,8 @@ The effective template, active version and verified permissions determine the vi
 On narrow screens, server actions wrap and the detail tab strip scrolls inside its navigation container. Selecting a tab keeps that tab visible without horizontally scrolling the page or moving the panel controls off-screen.
 
 Keep account, credential, source, restore and share dialogs within the viewport. Their desktop widths are upper bounds. Let long names and footer actions wrap. The browser checks in `e2e/pages/phoneDialog.ts` measure the dialog and controls at a width of 360 pixels. Checking page width alone misses controls clipped by an overlay. Reserve space for the dropdown arrow and allow a selected role to wrap. The live French invitation check at 320 pixels checks a 64-character custom role and Assigned servers only. It measures each menu option and the selected label against the arrow and the field edges.
+
+For a dialog opened from a separate control or an async review, put `isOpen` and `onOpenChange` on the HeroUI backdrop. A trigger wrapper expects its own pressable child. Keep the heading inside the dialog so assistive technology announces the operation and target. Use a single alert dialog for destructive changes. Test Escape before submission and while the request is pending. See `ServerActionsCard.test.tsx`, `PanelRoles.test.tsx`, `StartCaptureModal.test.tsx`, `CaptureHistory.test.tsx` and `RestoreDialog.test.tsx`.
 
 ### Permission Gates (Tab Visibility & Control Access)
 

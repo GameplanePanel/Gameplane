@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { defineMessage } from "react-intl";
 import {
-  Button, Modal, ModalBackdrop, ModalBody, ModalContainer, ModalDialog,
+  Button, ModalBackdrop, ModalBody, ModalContainer, ModalDialog,
   ModalFooter, ModalHeader, ModalHeading,
 } from "@heroui/react";
 import { api } from "@/lib/api";
@@ -68,51 +68,52 @@ export function AccountSetupDialog({ target, renewMember, initial, onClose }: Re
   const email = target.mode === "email";
   const confirm = receipt === undefined;
   return (
-    <Modal isOpen onOpenChange={open => { if (!open && !renew.isPending) onClose(); }}>
-      <ModalBackdrop isDismissable={!renew.isPending} isKeyboardDismissDisabled={renew.isPending}>
-        <ModalContainer>
-          <ModalDialog className="w-full max-w-md">
-            <ModalHeader><ModalHeading>{intl.formatMessage(accountSetupLabel)}</ModalHeading></ModalHeader>
-            <ModalBody className="space-y-3">
-              {confirm ? (
-                <p className="text-sm wrap-anywhere">{email
-                  ? intl.formatMessage({
-                      id: "web.access.account_setup.resend_hint",
-                      defaultMessage: "Review {username}’s current access before sending a new setup link to the original email address. The new link expires in one hour. The previous link will stop working.",
-                      description: "Ask before issuing a replacement link for {username} to the account’s original invitation email.",
-                    }, {username: target.username})
-                  : intl.formatMessage({
-                      id: "web.access.account_setup.renew_hint",
-                      defaultMessage: "Review {username}’s current access before sharing a new one-time link privately. The previous link will stop working.",
-                      description: "Ask before creating a replacement private link for {username}.",
-                    }, {username: target.username})}</p>
-              ) : receipt && matchesEnrollment(receipt, target.id, target.mode) ? (
-                <EnrollmentNotice general={!renewMember} account={receipt} busy={renew.isPending} onRetry={issue} />
-              ) : (
-                <p role="alert">{intl.formatMessage({
-                  id: "web.access.account_setup.invalid_receipt",
-                  defaultMessage: "The setup response could not be verified. Check the account before requesting another link.",
-                  description: "A setup receipt is missing or does not match the intended account or delivery method.",
-                })}</p>
-              )}
-              {renew.error && <p role="alert" className="text-sm text-danger">{errorTextIntl(intl, renew.error)}</p>}
-            </ModalBody>
-            <ModalFooter>
-              {confirm ? <>
-                <Button variant="ghost" isDisabled={renew.isPending} onPress={onClose}>{intl.formatMessage(m.cancel)}</Button>
-                <Button variant="primary" isDisabled={renew.isPending} onPress={issue}>{email
-                  ? intl.formatMessage({id:"web.access.account_setup.resend", defaultMessage:"Resend invitation", description:"Send the account’s setup link again by email."})
-                  : intl.formatMessage({id:"web.access.account_setup.create_link", defaultMessage:"Create setup link", description:"Create a replacement private account setup link."})}</Button>
-              </> : (
-                <Button variant="primary" isDisabled={renew.isPending} onPress={onClose}>{intl.formatMessage({
-                  id:"web.access.account_setup.done", defaultMessage:"Done", description:"Close the account setup receipt and discard any displayed private link.",
-                })}</Button>
-              )}
-            </ModalFooter>
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    <ModalBackdrop
+      isOpen onOpenChange={open => { if (!open && !renew.isPending) onClose(); }}
+      isDismissable={!renew.isPending} isKeyboardDismissDisabled={renew.isPending}
+    >
+      <ModalContainer>
+        <ModalDialog className="w-full max-w-md">
+          <ModalHeader><ModalHeading>{intl.formatMessage(accountSetupLabel)}</ModalHeading></ModalHeader>
+          <ModalBody className="space-y-3">
+            {confirm ? (
+              <p className="text-sm wrap-anywhere">{email
+                ? intl.formatMessage({
+                    id: "web.access.account_setup.resend_hint",
+                    defaultMessage: "Review {username}’s current access before sending a new setup link to the original email address. The new link expires in one hour. The previous link will stop working.",
+                    description: "Ask before issuing a replacement link for {username} to the account’s original invitation email.",
+                  }, {username: target.username})
+                : intl.formatMessage({
+                    id: "web.access.account_setup.renew_hint",
+                    defaultMessage: "Review {username}’s current access before sharing a new one-time link privately. The previous link will stop working.",
+                    description: "Ask before creating a replacement private link for {username}.",
+                  }, {username: target.username})}</p>
+            ) : receipt && matchesEnrollment(receipt, target.id, target.mode) ? (
+              <EnrollmentNotice general={!renewMember} account={receipt} busy={renew.isPending} onRetry={issue} />
+            ) : (
+              <p role="alert">{intl.formatMessage({
+                id: "web.access.account_setup.invalid_receipt",
+                defaultMessage: "The setup response could not be verified. Check the account before requesting another link.",
+                description: "A setup receipt is missing or does not match the intended account or delivery method.",
+              })}</p>
+            )}
+            {renew.error && <p role="alert" className="text-sm text-danger">{errorTextIntl(intl, renew.error)}</p>}
+          </ModalBody>
+          <ModalFooter>
+            {confirm ? <>
+              <Button variant="ghost" isDisabled={renew.isPending} onPress={onClose}>{intl.formatMessage(m.cancel)}</Button>
+              <Button variant="primary" isDisabled={renew.isPending} onPress={issue}>{email
+                ? intl.formatMessage({id:"web.access.account_setup.resend", defaultMessage:"Resend invitation", description:"Send the account’s setup link again by email."})
+                : intl.formatMessage({id:"web.access.account_setup.create_link", defaultMessage:"Create setup link", description:"Create a replacement private account setup link."})}</Button>
+            </> : (
+              <Button variant="primary" isDisabled={renew.isPending} onPress={onClose}>{intl.formatMessage({
+                id:"web.access.account_setup.done", defaultMessage:"Done", description:"Close the account setup receipt and discard any displayed private link.",
+              })}</Button>
+            )}
+          </ModalFooter>
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }
 

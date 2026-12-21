@@ -3,7 +3,6 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -11,7 +10,6 @@ import {
   ModalHeading,
   ModalBody,
   ModalFooter,
-  AlertDialog,
   AlertDialogBackdrop,
   AlertDialogContainer,
   AlertDialogDialog,
@@ -237,11 +235,10 @@ function CreateDialog({
   }
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop
-        isDismissable={!create.isPending}
-        isKeyboardDismissDisabled={create.isPending}
-      >
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!create.isPending} isKeyboardDismissDisabled={create.isPending}
+    >
       <ModalContainer>
         <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
           <ModalHeader>
@@ -342,8 +339,7 @@ function CreateDialog({
           </ModalFooter>
         </ModalDialog>
       </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }
 
@@ -374,68 +370,69 @@ function CreatedDialog({ open, onOpenChange, link }: CreatedDialogProps) {
   };
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable>
-        <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
-            <ModalHeader>
-              <ModalHeading>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.share_link_created", defaultMessage: "Share link created", description: "Share links: heading of the dialog shown after a share link is created" })}</ModalHeading>
-              <Description className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.send_this_to_your_friend_it_works", defaultMessage: "Send this to your friend. It works without a Gameplane account.", description: "Share links: description in the created-link dialog telling the user to send the link to a friend, who needs no Gameplane account" })}</Description>
-            </ModalHeader>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable
+    >
+      <ModalContainer>
+        <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
+          <ModalHeader>
+            <ModalHeading>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.share_link_created", defaultMessage: "Share link created", description: "Share links: heading of the dialog shown after a share link is created" })}</ModalHeading>
+            <Description className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.send_this_to_your_friend_it_works", defaultMessage: "Send this to your friend. It works without a Gameplane account.", description: "Share links: description in the created-link dialog telling the user to send the link to a friend, who needs no Gameplane account" })}</Description>
+          </ModalHeader>
 
-            <ModalBody className="gap-4">
+          <ModalBody className="gap-4">
 
-              <div className="rounded-lg border-2 border-warning bg-warning/10 p-3">
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="h-5 w-5 shrink-0 text-warning-soft-foreground" />
-                  <div className="text-sm text-warning-soft-foreground">
-                    <strong>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.you_will_not_see_this_link_again", defaultMessage: "You will not see this link again", description: "Share links: bold warning title in the created-link dialog saying the link cannot be seen again" })}</strong>
-                    <p className="mt-1">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.gameplane_stores_only_a_one_way_hash_of", defaultMessage: "Gameplane stores only a one-way hash of the token, so it can't be shown or recovered after you close this dialog. Copy it now.", description: "Share links: warning text under the title saying only a hash of the token is stored, so the link cannot be shown again and must be copied now" })}</p>
-                  </div>
+            <div className="rounded-lg border-2 border-warning bg-warning/10 p-3">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="h-5 w-5 shrink-0 text-warning-soft-foreground" />
+                <div className="text-sm text-warning-soft-foreground">
+                  <strong>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.you_will_not_see_this_link_again", defaultMessage: "You will not see this link again", description: "Share links: bold warning title in the created-link dialog saying the link cannot be seen again" })}</strong>
+                  <p className="mt-1">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.gameplane_stores_only_a_one_way_hash_of", defaultMessage: "Gameplane stores only a one-way hash of the token, so it can't be shown or recovered after you close this dialog. Copy it now.", description: "Share links: warning text under the title saying only a hash of the token is stored, so the link cannot be shown again and must be copied now" })}</p>
                 </div>
               </div>
+            </div>
 
-              <div className="relative rounded-lg border border-divider bg-surface p-2.5 px-3.5 pr-10">
-                <div className="break-all font-mono text-[13px] text-foreground">{url}</div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="absolute right-1 top-1 h-7 w-7 min-w-0 p-0"
-                  aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copy_url", defaultMessage: "Copy URL", description: "Share links: icon-only button in the created-link box that copies the URL; read by screen readers; keep it short" })}
-                  onPress={handleCopy}
-                >
-                  <Copy className="h-4 w-4" />
-                </Button>
-              </div>
-              <dl className="flex items-baseline gap-2 text-sm">
-                <dt className="text-muted">{intl.formatMessage(LINK_ID_LABEL)}</dt>
-                <dd className="font-mono">{link.id}</dd>
-              </dl>
-            </ModalBody>
-
-            <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
+            <div className="relative rounded-lg border border-divider bg-surface p-2.5 px-3.5 pr-10">
+              <div className="break-all font-mono text-[13px] text-foreground">{url}</div>
               <Button
+                variant="ghost"
                 size="sm"
-                variant="outline"
-                className="gap-[5px] text-[13px]"
+                className="absolute right-1 top-1 h-7 w-7 min-w-0 p-0"
+                aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copy_url", defaultMessage: "Copy URL", description: "Share links: icon-only button in the created-link box that copies the URL; read by screen readers; keep it short" })}
                 onPress={handleCopy}
               >
-                <Copy className="h-3.5 w-3.5" />
-                {copied
-                  ? intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copied", defaultMessage: "Copied!", description: "Share links: copy button label briefly shown after the link was copied" })
-                  : intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copy_link", defaultMessage: "Copy link", description: "Share links: button that copies the created share link" })}
+                <Copy className="h-4 w-4" />
               </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                className="gap-[5px] text-[13px]"
-                onPress={() => onOpenChange(false)}
-              >{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.done", defaultMessage: "Done", description: "Button that closes the link-created dialog" })}</Button>
-            </ModalFooter>
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+            </div>
+            <dl className="flex items-baseline gap-2 text-sm">
+              <dt className="text-muted">{intl.formatMessage(LINK_ID_LABEL)}</dt>
+              <dd className="font-mono">{link.id}</dd>
+            </dl>
+          </ModalBody>
+
+          <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-[5px] text-[13px]"
+              onPress={handleCopy}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {copied
+                ? intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copied", defaultMessage: "Copied!", description: "Share links: copy button label briefly shown after the link was copied" })
+                : intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copy_link", defaultMessage: "Copy link", description: "Share links: button that copies the created share link" })}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              className="gap-[5px] text-[13px]"
+              onPress={() => onOpenChange(false)}
+            >{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.done", defaultMessage: "Done", description: "Button that closes the link-created dialog" })}</Button>
+          </ModalFooter>
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }
 
@@ -468,11 +465,10 @@ function RevokeDialog({
   });
 
   return (
-    <AlertDialog isOpen={open} onOpenChange={onOpenChange}>
-      <AlertDialogBackdrop
-        isDismissable={!revoke.isPending}
-        isKeyboardDismissDisabled={revoke.isPending}
-      >
+    <AlertDialogBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!revoke.isPending} isKeyboardDismissDisabled={revoke.isPending}
+    >
       <AlertDialogContainer>
         <AlertDialogDialog className="w-[440px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] gap-0 rounded-[12px] p-5">
           <AlertDialogHeader className="m-0 p-0">
@@ -515,8 +511,7 @@ function RevokeDialog({
           </AlertDialogFooter>
         </AlertDialogDialog>
       </AlertDialogContainer>
-      </AlertDialogBackdrop>
-    </AlertDialog>
+    </AlertDialogBackdrop>
   );
 }
 
