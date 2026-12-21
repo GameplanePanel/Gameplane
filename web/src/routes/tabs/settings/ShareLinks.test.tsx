@@ -1,13 +1,14 @@
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import type { ReactNode } from "react";
-import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
 import { ShareLinksSection } from "./ShareLinks";
 import type { ShareLink } from "@/types";
+import type { ShareLinkCreateBody } from "@/lib/api";
 
 const mockLinks: ShareLink[] = [
   {
@@ -30,7 +31,25 @@ const mockLinks: ShareLink[] = [
   },
 ];
 
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+let listedLinks: ShareLink[];
+const postHandler = vi.fn((body: ShareLinkCreateBody) => {
+  const row = {
+    id: "link-new",
+    createdAt: new Date().toISOString(),
+    expiresAt: body.expiresAt ?? null,
+    canStart: body.canStart,
+  };
+  listedLinks = [row, ...listedLinks];
+  return HttpResponse.json({ ...row, token: "test-token" });
+});
+
+async function submittedLink() {
+  expect(await screen.findByRole("dialog", { name: "Share link created" })).toBeVisible();
+  expect(postHandler).toHaveBeenCalledTimes(1);
+  const [body] = postHandler.mock.calls[0];
+  expect(body).not.toBeNull();
+  return body;
+}
 
 // Local-time "YYYY-MM-DD" for `days` days from now (negative/zero allowed),
 // matching the format the create dialog's native date input expects. Always
@@ -64,21 +83,23 @@ const Wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={queryClient}><ResourceTargetProvider target={{ cluster: "local", name: "mc-survival" }} access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: true, isCollaborator: false, permissions: ["*"] }}>{children}</ResourceTargetProvider></QueryClientProvider>
 );
 
+function ownerPanel(isOwner: boolean, uid?: string) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ResourceTargetProvider target={{ cluster: "local", name: "mc-survival", uid }}
+        access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner, isCollaborator: false }}>
+        <ShareLinksSection name="mc-survival" />
+      </ResourceTargetProvider>
+    </QueryClientProvider>
+  );
+}
+
 const server = setupServer(
   http.get(/\/servers\/[^/]+:shares$/, () =>
-    HttpResponse.json(mockLinks),
+    HttpResponse.json(listedLinks),
   ),
-  http.post(/\/servers\/[^/]+:shares$/, async ({ request }) => {
-    const body = (await request.json()) as { expiresAt?: string; neverExpires?: boolean; canStart: boolean };
-    const newLink: ShareLink = {
-      id: `link-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-      canStart: body.canStart,
-      token: "test-token-" + Math.random().toString(36).slice(2),
-    };
-    return HttpResponse.json(newLink);
-  }),
+  http.post(/\/servers\/[^/]+:shares$/, async ({ request }) =>
+    postHandler(await request.json() as ShareLinkCreateBody)),
   http.delete("/servers/:name/shares/:id", () =>
     new HttpResponse(null, { status: 204 }),
   ),
@@ -86,6 +107,7 @@ const server = setupServer(
 
 describe("ShareLinksSection", () => {
   beforeEach(() => {
+    listedLinks = [...mockLinks];
     server.listen();
     queryClient.clear();
     vi.clearAllMocks();
@@ -214,16 +236,116 @@ describe("ShareLinksSection", () => {
     expect(toggle).toBeChecked();
   });
 
-  it("keeps the capability read-only for a non-owner", async () => {
-    render(
-      <QueryClientProvider client={queryClient}>
-        <ResourceTargetProvider target={{ cluster: "local", name: "mc-survival" }} access={{ canWrite: true, canControl: true, canConsole: true, canDelete: true, isOwner: false, isCollaborator: false }}>
-          <ShareLinksSection name="mc-survival" />
-        </ResourceTargetProvider>
-      </QueryClientProvider>
-    );
+  it("drops the personal list and active controls when the viewer is no longer the owner", async () => {
+    const { rerender } = render(ownerPanel(true));
     expect(await screen.findByText("Active")).toBeInTheDocument();
+    expect(screen.getByRole("switch")).toBeInTheDocument();
+    rerender(ownerPanel(false));
     expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(screen.queryByText("link-1")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Create link|Revoke/ })).not.toBeInTheDocument();
+  });
+
+  async function issueLink() {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Create link" }));
+    const editor = await screen.findByRole("dialog", { name: "Create share link for mc-survival" });
+    await user.click(within(editor).getByRole("button", { name: "Create link" }));
+  }
+
+  it.each(["ownership", "server"])("discards a late URL after a change of %s", async (change) => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const post = vi.fn(async () => {
+      await pending;
+      return postHandler({ canStart: false, neverExpires: true });
+    });
+    server.use(http.post(/\/servers\/[^/]+:shares$/, post));
+    const view = render(ownerPanel(true));
+    await issueLink();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    if (change === "ownership") {
+      view.rerender(ownerPanel(false));
+      view.rerender(ownerPanel(true));
+    } else {
+      view.rerender(ownerPanel(true, "replacement"));
+    }
+    expect(await screen.findByText("link-1")).toBeInTheDocument();
+    await act(async () => { finish(); });
+    await waitFor(() => expect(postHandler).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText(/test-token/)).not.toBeInTheDocument();
+    expect(JSON.stringify(queryClient.getMutationCache().getAll().map(m => m.state))).not.toContain("test-token");
+  });
+
+  it.each([403, 404])("forgets an open URL and cached rows on HTTP %i, including after retry", async status => {
+    let allowed = true;
+    server.use(http.get(/\/servers\/[^/]+:shares$/, () => allowed
+      ? HttpResponse.json(listedLinks)
+      : HttpResponse.json({ error: "Share access denied" }, { status })));
+    render(ownerPanel(true));
+    await issueLink();
+    expect(await screen.findByText(/\/share\/test-token$/)).toBeVisible();
+    allowed = false;
+    await act(async () => { await queryClient.invalidateQueries(); });
+    expect(await screen.findByText(/Share access denied/)).toBeInTheDocument();
+    expect(screen.queryByText(/test-token|link-new|link-1/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Revoke|Create link/ })).not.toBeInTheDocument();
+    allowed = true;
+    await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("link-new")).toBeVisible();
+    expect(screen.queryByText(/test-token/)).not.toBeInTheDocument();
+  });
+
+  it("discards the URL on a withdrawn row even if that row is returned later", async () => {
+    render(ownerPanel(true));
+    await issueLink();
+    expect(await screen.findByText(/\/share\/test-token$/)).toBeVisible();
+    const issued = listedLinks;
+    listedLinks = [...mockLinks];
+    await act(async () => { await queryClient.invalidateQueries(); });
+    await waitFor(() => expect(screen.queryByText(/test-token/)).not.toBeInTheDocument());
+    listedLinks = issued;
+    await act(async () => { await queryClient.invalidateQueries(); });
+    expect(await screen.findByText("link-new")).toBeVisible();
+    expect(screen.queryByText(/test-token/)).not.toBeInTheDocument();
+  });
+
+  it("rechecks the list when creation is denied before the next access refresh", async () => {
+    let denied = false;
+    server.use(
+      http.get(/\/servers\/[^/]+:shares$/, () => denied
+        ? HttpResponse.json({ error: "Former owner" }, { status: 403 })
+        : HttpResponse.json(mockLinks)),
+      http.post(/\/servers\/[^/]+:shares$/, () => {
+        denied = true;
+        return new HttpResponse(null, { status: 403 });
+      }),
+    );
+    render(ownerPanel(true));
+    expect(await screen.findByText("link-1")).toBeVisible();
+    await issueLink();
+    expect(await screen.findByText("Former owner")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("link-1")).not.toBeInTheDocument();
+  });
+
+  it.each(["empty", "missing", "revoked", "expired"])("withholds a %s link after the owner list refresh", async state => {
+    const created = { ...mockLinks[0], id: "unconfirmed", token: "private-token" };
+    server.use(http.post(/\/servers\/[^/]+:shares$/, () => {
+      if (state === "empty") return new HttpResponse(null, { status: 204 });
+      if (state !== "missing") {
+        const row = { ...mockLinks[0], id: created.id };
+        listedLinks.push(state === "revoked" ? { ...row, revokedAt: new Date().toISOString() }
+          : { ...row, expiresAt: new Date(0).toISOString() });
+      }
+      return HttpResponse.json(created);
+    }));
+    render(ownerPanel(true));
+    await issueLink();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm the new link");
+    expect(screen.queryByText(/private-token/)).not.toBeInTheDocument();
   });
 
   // Create dialog tests
@@ -242,9 +364,12 @@ describe("ShareLinksSection", () => {
     render(<ShareLinksSection name="mc-survival" />, { wrapper: Wrapper });
     const createBtn = screen.getByRole("button", { name: /Create link/ });
     await user.click(createBtn);
-    await waitFor(() => {
-      expect(screen.getByText("Expires in")).toBeInTheDocument();
-    });
+    expect(await screen.findByText("Expires in")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /30 days/ }));
+    const choices = await screen.findByRole("listbox");
+    expect(within(choices).getAllByRole("option")).toHaveLength(6);
+    await user.keyboard("90{Enter}");
+    expect(await screen.findByRole("button", { name: /90 days/ })).toBeVisible();
   });
 
   it("includes allow-start switch in create dialog", async () => {
@@ -300,10 +425,9 @@ describe("ShareLinksSection", () => {
     const createConfirmBtn = screen.getByRole("button", { name: "Create link" });
     await user.click(createConfirmBtn);
 
-    // Should open created dialog
-    await waitFor(() => {
-      expect(screen.getByText("Share link created")).toBeInTheDocument();
-    });
+    const body = await submittedLink();
+    expect(body.canStart).toBe(true);
+    expect(body.expiresAt).toBe(endOfLocalDayISO(isoDateNDaysFromNow(90)));
   });
 
   it("shows error on failed create", async () => {
@@ -355,6 +479,8 @@ describe("ShareLinksSection", () => {
     const dialog = screen.getByRole("dialog", { name: "Share link created" });
     expect(within(dialog).getByText(/\/share\/friends-token$/)).toBeVisible();
     expect(within(dialog).getByText("friends-link")).toBeVisible();
+    expect(JSON.stringify(queryClient.getQueryCache().getAll().map(q => q.state.data))).not.toContain("friends-token");
+    expect(JSON.stringify(queryClient.getMutationCache().getAll().map(m => m.state))).not.toContain("friends-token");
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     expect(await screen.findByRole("switch", { name: "Allow anyone with link friends-link to wake the server" })).toBeInTheDocument();
@@ -574,9 +700,7 @@ describe("ShareLinksSection", () => {
   describe("expiry choice request shapes (T029)", () => {
     // (a) The four day-count presets: each must send an absolute `expiresAt`
     // computed client-side, with no `neverExpires` field, and no other
-    // preset's day count. Captures the outgoing request body the same way
-    // AdminSettings.test.tsx does (a `vi.fn()` POST handler stashing
-    // `request.json()` into a variable this test then asserts on).
+    // preset's day count. Check the actual POST followed by an owner list read.
     it.each([
       ["15 days", 15],
       ["30 days", 30],
@@ -584,18 +708,6 @@ describe("ShareLinksSection", () => {
       ["90 days", 90],
     ])("preset %s sends an absolute expiresAt ~%d days out", async (label, days) => {
       const user = userEvent.setup();
-      let capturedBody: Record<string, unknown> | null = null;
-      const postHandler = vi.fn(async ({ request }: { request: Request }) => {
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({
-          id: "link-new",
-          createdAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 7 * ONE_DAY_MS).toISOString(),
-          canStart: false,
-          token: "test-token",
-        });
-      });
-      server.use(http.post(/\/servers\/[^/]+:shares$/, postHandler));
 
       render(<ShareLinksSection name="mc-survival" />, { wrapper: Wrapper });
       await user.click(screen.getByRole("button", { name: /Create link/ }));
@@ -613,13 +725,7 @@ describe("ShareLinksSection", () => {
       }
 
       await user.click(screen.getByRole("button", { name: "Create link" }));
-      await waitFor(() => expect(postHandler).toHaveBeenCalled());
-
-      expect(capturedBody).not.toBeNull();
-      const body = capturedBody as unknown as {
-        expiresAt?: string;
-        neverExpires?: boolean;
-      };
+      const body = await submittedLink();
       expect(body.neverExpires).toBeUndefined();
       // OD-1 (settled 2026-09-20): a preset of N days is a calendar date,
       // end-of-day local, exactly like a custom date (OD-2) — deterministic,
@@ -631,18 +737,6 @@ describe("ShareLinksSection", () => {
     // `neverExpires: true` with no `expiresAt` field at all.
     it('"No expiry" shows the FR-002 warning and sends neverExpires: true', async () => {
       const user = userEvent.setup();
-      let capturedBody: Record<string, unknown> | null = null;
-      const postHandler = vi.fn(async ({ request }: { request: Request }) => {
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({
-          id: "link-new",
-          createdAt: new Date().toISOString(),
-          expiresAt: null,
-          canStart: false,
-          token: "test-token",
-        });
-      });
-      server.use(http.post(/\/servers\/[^/]+:shares$/, postHandler));
 
       render(<ShareLinksSection name="mc-survival" />, { wrapper: Wrapper });
       await user.click(screen.getByRole("button", { name: /Create link/ }));
@@ -662,13 +756,7 @@ describe("ShareLinksSection", () => {
       });
 
       await user.click(screen.getByRole("button", { name: "Create link" }));
-      await waitFor(() => expect(postHandler).toHaveBeenCalled());
-
-      expect(capturedBody).not.toBeNull();
-      const body = capturedBody as unknown as {
-        expiresAt?: string;
-        neverExpires?: boolean;
-      };
+      const body = await submittedLink();
       expect(body.neverExpires).toBe(true);
       expect(body.expiresAt).toBeUndefined();
     });
@@ -678,18 +766,6 @@ describe("ShareLinksSection", () => {
     // neverExpires field and no long-lived (OD-6) warning.
     it('"Custom" with a normal future date sends end-of-day expiresAt', async () => {
       const user = userEvent.setup();
-      let capturedBody: Record<string, unknown> | null = null;
-      const postHandler = vi.fn(async ({ request }: { request: Request }) => {
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({
-          id: "link-new",
-          createdAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 10 * ONE_DAY_MS).toISOString(),
-          canStart: false,
-          token: "test-token",
-        });
-      });
-      server.use(http.post(/\/servers\/[^/]+:shares$/, postHandler));
 
       const customDate = isoDateNDaysFromNow(10);
 
@@ -714,13 +790,7 @@ describe("ShareLinksSection", () => {
       const createConfirmBtn = screen.getByRole("button", { name: "Create link" });
       await waitFor(() => expect(createConfirmBtn).not.toBeDisabled());
       await user.click(createConfirmBtn);
-      await waitFor(() => expect(postHandler).toHaveBeenCalled());
-
-      expect(capturedBody).not.toBeNull();
-      const body = capturedBody as unknown as {
-        expiresAt?: string;
-        neverExpires?: boolean;
-      };
+      const body = await submittedLink();
       expect(body.neverExpires).toBeUndefined();
       expect(body.expiresAt).toBe(endOfLocalDayISO(customDate));
     });
@@ -729,18 +799,6 @@ describe("ShareLinksSection", () => {
     // the request still submits successfully with the correct expiresAt.
     it("custom date 400 days out shows the OD-6 long-lived warning and still submits", async () => {
       const user = userEvent.setup();
-      let capturedBody: Record<string, unknown> | null = null;
-      const postHandler = vi.fn(async ({ request }: { request: Request }) => {
-        capturedBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({
-          id: "link-new",
-          createdAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 400 * ONE_DAY_MS).toISOString(),
-          canStart: false,
-          token: "test-token",
-        });
-      });
-      server.use(http.post(/\/servers\/[^/]+:shares$/, postHandler));
 
       const farDate = isoDateNDaysFromNow(400);
 
@@ -769,10 +827,7 @@ describe("ShareLinksSection", () => {
       const createConfirmBtn = screen.getByRole("button", { name: "Create link" });
       await waitFor(() => expect(createConfirmBtn).not.toBeDisabled());
       await user.click(createConfirmBtn);
-      await waitFor(() => expect(postHandler).toHaveBeenCalled());
-
-      expect(capturedBody).not.toBeNull();
-      const body = capturedBody as unknown as { expiresAt?: string };
+      const body = await submittedLink();
       expect(body.expiresAt).toBe(endOfLocalDayISO(farDate));
     });
 
@@ -781,16 +836,6 @@ describe("ShareLinksSection", () => {
     // that an error later appears.
     it("custom date of today is blocked client-side and never sends a request", async () => {
       const user = userEvent.setup();
-      const postHandler = vi.fn(async () =>
-        HttpResponse.json({
-          id: "link-new",
-          createdAt: new Date().toISOString(),
-          expiresAt: new Date().toISOString(),
-          canStart: false,
-          token: "test-token",
-        }),
-      );
-      server.use(http.post(/\/servers\/[^/]+:shares$/, postHandler));
 
       const todayDate = isoDateNDaysFromNow(0);
 

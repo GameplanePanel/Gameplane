@@ -23,7 +23,6 @@ import {
   Table,
   Select,
   ListBox,
-  ListBoxItem,
   Label,
   Description,
   Switch,
@@ -34,6 +33,11 @@ import { AlertCircle, Calendar as CalendarIcon, Copy, Link2 } from "lucide-react
 import type { ShareLink } from "@/types";
 import { type ShareLinkCreateBody } from "@/lib/api";
 import { errorTextIntl } from "@/lib/errors";
+import { ErrorCard } from "@/components/ui/ErrorCard";
+import { sessionChanged } from "@/lib/browserSession";
+import { TextOption } from "@/components/ui/TextOption";
+import { accessReadRetry, transientReadFailure } from "@/lib/queryClient";
+import { getLinkStatus, useShareDisclosure } from "./useShareDisclosure";
 import { useFormat, type FormatApi } from "@/lib/i18n/format";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { defineMessage, defineMessages, type MessageDescriptor } from "react-intl";
@@ -158,18 +162,6 @@ function statusColor(status: string): "success" | "warning" | "danger" | "defaul
   return "default";
 }
 
-// Determine link status based on revocation first, then expiry. A null expiry means the link
-// never expires (FR-007), so it can never be reported "Expired". Revoked links are always Revoked
-// regardless of expiry (FR-010).
-function getLinkStatus(expiresAt: string | null, revokedAt?: string | null): string {
-  if (revokedAt !== null && revokedAt !== undefined) return "Revoked";
-  if (expiresAt === null) return "Active";
-  const expiry = new Date(expiresAt);
-  const now = new Date();
-  if (expiry <= now) return "Expired";
-  return "Active";
-}
-
 // Format date for display (e.g., "Jul 28, 2026"), or "Never" for a
 // no-expiry link (SC-004).
 function formatDate(dateStr: string | null, fmt: FormatApi, neverLabel: string): string {
@@ -188,7 +180,8 @@ interface CreateDialogProps {
   onOpenChange: (open: boolean) => void;
   serverName: string;
   ns?: string;
-  onLinkCreated?: (link: ShareLink) => void;
+  onLinkCreated: (link: ShareLink) => Promise<void>;
+  refresh: () => Promise<void>;
 }
 
 function CreateDialog({
@@ -197,6 +190,7 @@ function CreateDialog({
   serverName,
   ns,
   onLinkCreated,
+  refresh,
 }: CreateDialogProps) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: serverName, namespace: ns });
@@ -211,7 +205,9 @@ function CreateDialog({
     expiryChoice === "custom" && customDate !== "" && isLongLivedCustomDate(customDate);
 
   const create = useMutation({
-    mutationFn: () => {
+    gcTime: 0,
+    onError: refresh,
+    mutationFn: async () => {
       const body: ShareLinkCreateBody =
         expiryChoice === "never"
           ? { neverExpires: true, canStart }
@@ -221,11 +217,10 @@ function CreateDialog({
                 expiresAt: presetDaysToExpiresAt(PRESET_DAYS[expiryChoice]),
                 canStart,
               };
-      return Shares.create(serverName, body, ns);
-    },
-    onSuccess: (link) => {
+      // Return no secret to the shared mutation cache.
+      const link = await Shares.create(serverName, body, ns);
+      await onLinkCreated(link);
       onOpenChange(false);
-      onLinkCreated?.(link);
     },
   });
 
@@ -268,9 +263,7 @@ function CreateDialog({
                 <Select.Popover>
                   <ListBox>
                     {EXPIRY_OPTIONS.map((opt) => (
-                      <ListBoxItem key={opt.value} id={opt.value}>
-                        {intl.formatMessage(opt.label)}
-                      </ListBoxItem>
+                      <TextOption key={opt.value} id={opt.value}>{intl.formatMessage(opt.label)}</TextOption>
                     ))}
                   </ListBox>
                 </Select.Popover>
@@ -370,6 +363,7 @@ function CreatedDialog({ open, onOpenChange, link }: CreatedDialogProps) {
   const url = `${window.location.origin}/share/${link.token}`;
 
   const handleCopy = async () => {
+    if (sessionChanged()) return;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
@@ -452,7 +446,7 @@ interface RevokeDialogProps {
   linkId: string | null;
   serverName: string;
   ns?: string;
-  onRevoked?: () => void;
+  refresh: () => Promise<void>;
 }
 
 function RevokeDialog({
@@ -461,7 +455,7 @@ function RevokeDialog({
   linkId,
   serverName,
   ns,
-  onRevoked,
+  refresh,
 }: RevokeDialogProps) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: serverName, namespace: ns });
@@ -469,10 +463,8 @@ function RevokeDialog({
   const { Shares } = resourceClient;
   const revoke = useMutation({
     mutationFn: () => (linkId ? Shares.revoke(serverName, linkId, ns) : Promise.reject()),
-    onSuccess: () => {
-      onOpenChange(false);
-      onRevoked?.();
-    },
+    onSuccess: () => onOpenChange(false),
+    onSettled: refresh,
   });
 
   return (
@@ -531,23 +523,36 @@ function RevokeDialog({
 // Main component
 export function ShareLinksSection({ name, ns }: ShareLinksProps) {
   const intl = useOptionalIntl();
+  const resourceTarget = useResourceTarget({ name, namespace: ns });
+  const resourceClient = useResourceClient(resourceTarget);
+  const owner = useResourceAccess()?.isOwner === true;
+  const list = useQuery({
+    queryKey: resourceKey(resourceTarget, "sharelinks", name, ns),
+    queryFn: ({ signal }) => resourceClient.withSignal(signal).Shares.list(name, ns),
+    enabled: owner && !!name,
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    ...accessReadRetry,
+  });
+  if (!owner || sessionChanged()) return null;
+  if (list.isError && (!list.data || !transientReadFailure(list.error))) {
+    return <ErrorCard message={errorTextIntl(intl, list.error)} onRetry={() => void list.refetch()} />;
+  }
+  return <OwnerLinks key={JSON.stringify(resourceTarget)} name={name} ns={ns} links={list.data} isLoading={list.isLoading} />;
+}
+
+function OwnerLinks({ name, ns, links, isLoading }: ShareLinksProps & { links?: ShareLink[]; isLoading: boolean }) {
+  const intl = useOptionalIntl();
   const fmt = useFormat();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
-  const access = useResourceAccess();
   const qc = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
-  const [createdLink, setCreatedLink] = useState<ShareLink | null>(null);
-  const [createdOpen, setCreatedOpen] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const queryKey = resourceKey(resourceTarget, "sharelinks", name, ns);
-
-  const { data: links, isLoading } = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Shares.list(name, ns),
-    enabled: !!name,
-  });
+  const disclosure = useShareDisclosure(queryKey, links);
 
   const changeStart = useMutation({
     mutationFn: async ({ id, canStart }: { id: string; canStart: boolean }) => {
@@ -565,15 +570,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
 
   const neverLabel = intl.formatMessage({ id: "web.routes.tabs.settings.share_links.never", defaultMessage: "Never", description: "Share links: table cell for a link's expiry when the link never expires" });
 
-  const handleLinkCreated = (link: ShareLink) => {
-    setCreatedLink(link);
-    setCreatedOpen(true);
-    void qc.invalidateQueries({ queryKey });
-  };
-
-  const handleRevoked = () => {
-    void qc.invalidateQueries({ queryKey });
-  };
+  const refresh = () => qc.invalidateQueries({ queryKey, exact: true });
 
   const empty = !isLoading && (!links || links.length === 0);
 
@@ -586,7 +583,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
             ? intl.formatMessage({ id: "web.routes.tabs.settings.share_links.wake_permission_hint", defaultMessage: "Let people without a Gameplane account check this server's status and address. Turn on Can start to let anyone with that link wake the server.", description: "Share links: explains the effect of the Can start switch on everyone with the existing URL" })
             : intl.formatMessage({ id: "web.routes.tabs.settings.share_links.let_people_without_a_gameplane_account", defaultMessage: "Let people without a Gameplane account check this server's status and connection address. Only the owner can create or revoke links.", description: "Share links: hint under the Share links heading saying people without an account can check the status and address, and only the owner can create or revoke links" })}</p>
         </div>
-        <Button variant="primary" size="sm" isDisabled={!access?.isOwner} onPress={() => setCreateOpen(true)}>
+        <Button variant="primary" size="sm" onPress={() => setCreateOpen(true)}>
           <Link2 className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.create_link", defaultMessage: "Create link", description: "Button that opens the create-link dialog" })}</Button>
       </div>
 
@@ -599,7 +596,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
             variant="primary"
             size="sm"
             className="mt-4"
-            isDisabled={!access?.isOwner} onPress={() => setCreateOpen(true)}
+            onPress={() => setCreateOpen(true)}
           >
             <Link2 className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.create_link", defaultMessage: "Create link", description: "Button that opens the create-link dialog" })}</Button>
         </div>
@@ -622,7 +619,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
                     <Table.Cell>{formatDate(link.createdAt, fmt, neverLabel)}</Table.Cell>
                     <Table.Cell>{formatDate(link.expiresAt, fmt, neverLabel)}</Table.Cell>
                     <Table.Cell>
-                      {access?.isOwner && getLinkStatus(link.expiresAt, link.revokedAt) === "Active" ? (
+                      {getLinkStatus(link.expiresAt, link.revokedAt) === "Active" ? (
                         <Switch
                           size="sm"
                           aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.share_links.edit_wake_permission", defaultMessage: "Allow anyone with link {id} to wake the server", description: "Accessible name of the wake permission switch for the given share link ID" }, { id: link.id })}
@@ -661,7 +658,6 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
                           variant="danger-soft"
                           size="sm"
                           onPress={() => {
-                            if (!access?.isOwner) return;
                             setRevokeId(link.id);
                             setRevokeOpen(true);
                           }}
@@ -678,6 +674,9 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
           </Table.Root>
       )}
 
+      {disclosure.unconfirmed && (
+        <p role="alert" className="text-sm text-danger">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.confirm_failed", defaultMessage: "Could not confirm the new link. Check the list and revoke any unused link before trying again.", description: "Share links: the server accepted the request, but the owner could not confirm the new link before seeing its URL" })}</p>
+      )}
       {changeStart.isError && (
         <p role="alert" className="text-sm text-danger">{errorTextIntl(intl, changeStart.error, intl.formatMessage({ id: "web.routes.tabs.settings.share_links.wake_permission_failed", defaultMessage: "Could not change the link's wake permission.", description: "Share links: error shown when updating the start permission fails" }))}</p>
       )}
@@ -687,10 +686,13 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
         onOpenChange={setCreateOpen}
         serverName={name}
         ns={ns}
-        onLinkCreated={handleLinkCreated}
+        onLinkCreated={disclosure.confirm}
+        refresh={refresh}
       />
 
-      <CreatedDialog open={createdOpen} onOpenChange={setCreatedOpen} link={createdLink} />
+      {disclosure.visible && (
+        <CreatedDialog open onOpenChange={(open) => { if (!open) disclosure.dismiss(); }} link={disclosure.visible} />
+      )}
 
       <RevokeDialog
         open={revokeOpen}
@@ -698,7 +700,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
         linkId={revokeId}
         serverName={name}
         ns={ns}
-        onRevoked={handleRevoked}
+        refresh={refresh}
       />
     </div>
   );

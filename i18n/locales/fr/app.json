@@ -13187,6 +13187,10 @@
     "defaultMessage": "Annuler",
     "description": "Button that closes the share link dialog without changing anything"
   },
+  "web.routes.tabs.settings.share_links.confirm_failed": {
+    "defaultMessage": "Impossible de confirmer le nouveau lien. Consultez la liste et révoquez tout lien inutilisé avant de réessayer.",
+    "description": "Share links: the server accepted the request, but the owner could not confirm the new link before seeing its URL"
+  },
   "web.routes.tabs.settings.share_links.copied": {
     "defaultMessage": "Copié !",
     "description": "Share links: copy button label briefly shown after the link was copied"

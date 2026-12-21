@@ -111,10 +111,15 @@ describe("SettingsTab", () => {
   });
 
   it("preserves share creation and its one-time token across server status refreshes", async () => {
-    const link = { id: "share-id", token: "one-time-token", createdAt: new Date().toISOString(), expiresAt: null, canStart: false };
+    const row = { id: "share-id", createdAt: new Date().toISOString(), expiresAt: null, canStart: false };
+    let issued = false;
     fetchMock.mockImplementation(async (url: string, init?: FetchInit) => {
       if (url.startsWith("/servers/mc-survival/template")) return jsonRes({ metadata: { name: "minecraft-java" }, spec: { displayName: "Minecraft", game: "minecraft-java", version: "1.0", image: "x" } });
-      if (url.includes(":shares")) return jsonRes(init?.method === "POST" ? link : []);
+      if (url.includes(":shares")) {
+        if (init?.method !== "POST") return jsonRes(issued ? [row] : []);
+        issued = true;
+        return jsonRes({ ...row, token: "one-time-token" });
+      }
       throw new Error(`unexpected fetch: ${url}`);
     });
     const subject = (snapshot: GameServer) => <ResourceTargetProvider
