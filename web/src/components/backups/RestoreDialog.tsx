@@ -121,7 +121,7 @@ function RestoreEditor({ backup, defaultServer, ns, onClose, target: explicitTar
     <Modal isOpen onOpenChange={(o) => !o && onClose()}>
       <ModalBackdrop isDismissable={!create.isPending} isKeyboardDismissDisabled={create.isPending}>
         <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px]">
+          <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
           <ModalHeader>
             <ModalHeading>{intl.formatMessage({ id: "web.components.backups.restore_dialog.restore_backup", defaultMessage: "Restore backup", description: "Restore dialog: title of the dialog for restoring a backup onto a server" })}</ModalHeading>
             <Description className="text-sm text-muted">
@@ -223,7 +223,7 @@ function RestoreEditor({ backup, defaultServer, ns, onClose, target: explicitTar
             </div>
           </ModalBody>
 
-          <ModalFooter className="flex items-center justify-end gap-2">
+          <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
             <Button
               variant="ghost"
               size="sm"

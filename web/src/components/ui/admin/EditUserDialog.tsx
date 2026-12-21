@@ -115,7 +115,7 @@ export function EditUserDialog({
     <Modal isOpen={open} onOpenChange={handleClose}>
       <ModalBackdrop isDismissable={!isLoading} isKeyboardDismissDisabled={isLoading}>
         <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px]">
+          <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
             <ModalHeader>
               <ModalHeading>{intl.formatMessage({ id: "web.components.ui.admin.edit_user_dialog.edit_user", defaultMessage: "Edit user", description: "Edit user dialog: title of the dialog for editing a user; the username appears under the title" })}</ModalHeading>
               {username && <Description className="text-sm leading-[21px] text-muted">{username}</Description>}
@@ -171,7 +171,7 @@ export function EditUserDialog({
             {displayError && (<p className="text-xs text-danger" role="alert">{displayError}</p>)}
           </ModalBody>
 
-          <ModalFooter className="flex items-center justify-end gap-2">
+          <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
             <Button variant="ghost" size="sm" className="text-xs" onPress={handleClose} isDisabled={isLoading}>{intl.formatMessage({ id: "web.components.ui.admin.edit_user_dialog.cancel", defaultMessage: "Cancel", description: "Edit user dialog: button that closes the dialog without saving; keep it short" })}</Button>
             <Button
               size="sm"

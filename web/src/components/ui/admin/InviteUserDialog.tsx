@@ -273,7 +273,7 @@ export function InviteUserDialog({
             {displayError && (<p className="text-xs text-danger" role="alert">{displayError}</p>)}
           </ModalBody>
 
-          <ModalFooter className="flex items-center justify-end gap-2">
+          <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
             <Button variant="ghost" size="sm" className="text-xs" onPress={handleClose} isDisabled={isLoading}>{intl.formatMessage({ id: "web.components.ui.admin.invite_user_dialog.cancel", defaultMessage: "Cancel", description: "Invite user dialog: button that closes the dialog without inviting the user; keep it short" })}</Button>
             <Button
               size="sm"

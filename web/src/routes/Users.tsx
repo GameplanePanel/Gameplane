@@ -638,7 +638,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
     <Modal isOpen onOpenChange={(open) => { if (!open) onClose(); }}>
       <ModalBackdrop>
         <ModalContainer>
-          <ModalDialog className="w-[560px] max-w-[560px] rounded-xl">
+          <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
             <ModalHeader>
               <ModalHeading>{intl.formatMessage({ id: "web.routes.users.mcp_tokens_for_username", defaultMessage: "MCP tokens for {username}", description: "Users: title of the dialog listing a user's MCP tokens; {username} is the user name" }, { username: user.username })}</ModalHeading>
             </ModalHeader>
@@ -681,7 +681,7 @@ function UserMcpTokensDialog({ user, canRevoke, onClose }: { user: AccountIdenti
               })}
               <ErrorLine error={revoke.error} />
             </ModalBody>
-            <ModalFooter className="flex items-center justify-end">
+            <ModalFooter className="flex-wrap flex items-center justify-end">
               <Button size="sm" variant="ghost" onPress={onClose}>
                 {intl.formatMessage({ id: "web.routes.users.mcp_tokens_close", defaultMessage: "Close", description: "Users: MCP tokens dialog, button that closes the dialog; keep it short" })}
               </Button>

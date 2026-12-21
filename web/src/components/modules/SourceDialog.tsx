@@ -249,7 +249,7 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy, disa
     <Modal isOpen={open} onOpenChange={onOpenChange}>
       <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
         <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px]">
+          <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
           <ModalHeader>
             <ModalHeading>
               {editing ? intl.formatMessage({ id: "web.components.modules.source_dialog.edit_source_title", defaultMessage: "Edit source {name}", description: "Source dialog: title when editing; {name} is the source name" }, { name: source.metadata.name }) : intl.formatMessage({ id: "web.components.modules.source_dialog.add_source_title", defaultMessage: "Add module source", description: "Source dialog: title when adding a source" })}
@@ -522,7 +522,7 @@ export function SourceDialog({ open, onOpenChange, source, onConfirm, busy, disa
             )}
           </ModalBody>
 
-          <ModalFooter className="gap-2">
+          <ModalFooter className="flex-wrap gap-2">
             <Button
               variant="ghost"
               size="sm"

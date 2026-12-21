@@ -243,7 +243,7 @@ function CreateDialog({
         isKeyboardDismissDisabled={create.isPending}
       >
       <ModalContainer>
-        <ModalDialog className="w-[480px] max-w-[480px]">
+        <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
           <ModalHeader>
             <ModalHeading>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.create_share_link_for_servername", defaultMessage: "Create share link for {serverName}", description: "Share links: sentence with serverName in ModalHeading" }, { serverName: serverName })}</ModalHeading>
             <Description className="text-sm leading-[21px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.anyone_with_this_link_can_check_the", defaultMessage: "Anyone with this link can check the server's status and connection address without signing in.", description: "Share links: description under the Create share link heading saying anyone with the link can view the server status and address without signing in" })}</Description>
@@ -319,7 +319,7 @@ function CreateDialog({
             )}
           </ModalBody>
 
-          <ModalFooter className="flex items-center justify-end gap-2">
+          <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
             <Button
               variant="ghost"
               size="sm"
@@ -377,7 +377,7 @@ function CreatedDialog({ open, onOpenChange, link }: CreatedDialogProps) {
     <Modal isOpen={open} onOpenChange={onOpenChange}>
       <ModalBackdrop isDismissable>
         <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px]">
+          <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
             <ModalHeader>
               <ModalHeading>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.share_link_created", defaultMessage: "Share link created", description: "Share links: heading of the dialog shown after a share link is created" })}</ModalHeading>
               <Description className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.send_this_to_your_friend_it_works", defaultMessage: "Send this to your friend. It works without a Gameplane account.", description: "Share links: description in the created-link dialog telling the user to send the link to a friend, who needs no Gameplane account" })}</Description>
@@ -413,7 +413,7 @@ function CreatedDialog({ open, onOpenChange, link }: CreatedDialogProps) {
               </dl>
             </ModalBody>
 
-            <ModalFooter className="flex items-center justify-end gap-2">
+            <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
               <Button
                 size="sm"
                 variant="outline"
@@ -474,7 +474,7 @@ function RevokeDialog({
         isKeyboardDismissDisabled={revoke.isPending}
       >
       <AlertDialogContainer>
-        <AlertDialogDialog className="w-[440px] max-w-[440px] gap-0 rounded-[12px] p-5">
+        <AlertDialogDialog className="w-[440px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] gap-0 rounded-[12px] p-5">
           <AlertDialogHeader className="m-0 p-0">
             <div className="flex items-center gap-3">
               <AlertDialogIcon status="danger" className="shrink-0">
@@ -495,7 +495,7 @@ function RevokeDialog({
             </div>
           </AlertDialogBody>
 
-          <AlertDialogFooter className="m-0 flex items-center justify-end gap-2 p-0 pt-5">
+          <AlertDialogFooter className="flex-wrap m-0 flex items-center justify-end gap-2 p-0 pt-5">
             <Button
               variant="ghost"
               size="sm"

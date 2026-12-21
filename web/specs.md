@@ -1006,6 +1006,8 @@ The effective template, active version and verified permissions determine the vi
 
 On narrow screens, server actions wrap and the detail tab strip scrolls inside its navigation container. Selecting a tab keeps that tab visible without horizontally scrolling the page or moving the panel controls off-screen.
 
+Keep account, credential, source, restore and share dialogs within the viewport. Their desktop widths are upper bounds. Let long names and footer actions wrap. The browser checks in `e2e/pages/phoneDialog.ts` measure the dialog and controls at a width of 360 pixels. Checking page width alone misses controls clipped by an overlay.
+
 ### Permission Gates (Tab Visibility & Control Access)
 
 `ServerDetail` verifies the selected cluster, namespace, name and UID before passing access to `ResourceTargetProvider`. Use the target’s `availableActions` and, for actions with a concrete value or resource, a matching preview. A missing or denied decision cannot enable a mutation. Ownership, deletion, member visibility and capture can also have independent explicit projections. Withdrawing a view or changing the target hides its protected data and invalidates dependent confirmations.

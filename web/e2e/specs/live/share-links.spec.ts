@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { loginIfNeeded, seedServer, seedTemplate } from "./_seed";
 import { ServerDetailPage } from "../../pages/ServerDetailPage";
+import { expectPhoneDialog } from "../../pages/phoneDialog";
 
 // T190 (specs/done_014-heroui-web-rebuild/tasks.md): live share-link coverage —
 // this is the feature's E2E tier per OD-3 (Settled 2026-09-03); no
@@ -188,12 +189,17 @@ test.describe("live: share links", () => {
     await createDialog.getByRole("button", { name: "Create link" }).click();
     const createdDialog = page.getByRole("dialog", { name: /^share link created$/i });
     await expect(createdDialog).toBeVisible({ timeout: 10_000 });
+    await expectPhoneDialog(createdDialog);
+    const id = (await createdDialog.locator("dd").innerText()).trim();
+    expect(id).not.toBe("");
     await createdDialog.getByRole("button", { name: "Done" }).click();
     await expect(createdDialog).toHaveCount(0);
+    await expect(page.getByRole("grid", { name: "Share links" }).getByText(id, { exact: true })).toBeVisible();
   }
 
   test("create a link via a preset expiry choice and see it in the list", async ({ page }) => {
     const dialog = await openCreateDialog(page);
+    await expectPhoneDialog(dialog);
 
     // Drive the HeroUI Select: open it (default is "30 days") and pick
     // "60 days", a genuine selection change (mirrors
@@ -229,6 +235,12 @@ test.describe("live: share links", () => {
     // link elsewhere in the grid can't fail this assertion.
     const neverRow = grid.getByRole("row").filter({ hasText: "Never" });
     await expect(neverRow.getByText(/^expired$/i)).toHaveCount(0);
+    await neverRow.getByRole("button", { name: "Revoke", exact: true }).click();
+    const revoke = page.getByRole("alertdialog");
+    await expectPhoneDialog(revoke);
+    await revoke.getByRole("button", { name: "Cancel" }).click();
+    await expect(revoke).toBeHidden();
+    await expect(neverRow.getByRole("switch")).toBeEnabled();
   });
 
   test("create a link with a custom expiry date and see it in the list", async ({ page }) => {

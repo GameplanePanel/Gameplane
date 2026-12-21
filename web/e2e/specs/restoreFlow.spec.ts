@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
+import { expectPhoneDialog } from "../pages/phoneDialog";
 
 // Restore-flow e2e. The Backups page renders one row per backup with a
 // "Restore" button on Succeeded backups. Clicking it opens the
@@ -45,6 +46,7 @@ test.describe("restore from backup", () => {
 
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
+  await expectPhoneDialog(dialog);
     await expect(dialog.getByText(/restore backup/i)).toBeVisible();
 
     // Pick the verified target of this in-place restore.

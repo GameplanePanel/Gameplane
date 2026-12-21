@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
 import { expectNarrowUsersTabs } from "../pages/usersTabs";
 import { pseudoLiteral } from "../../scripts/i18n-pseudo-lib.mjs";
+import { expectPhoneDialog } from "../pages/phoneDialog";
 
 // Users / RBAC / Audit-log flows. Covers:
 //   - The Users page list rendering from /users.
@@ -80,6 +81,7 @@ test.describe("users page", () => {
     // regex so we only match the username field's exact placeholder.
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
+  await expectPhoneDialog(dialog);
     await dialog.getByPlaceholder(/^alice$/i).fill("e2e-invitee");
     // Password field: the API and client enforce a 12-byte minimum in UTF-8.
     await dialog.locator('input[type="password"]').fill("e2e-mock-pw-1234");

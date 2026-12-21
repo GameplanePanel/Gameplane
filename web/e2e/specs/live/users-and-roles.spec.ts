@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { loginIfNeeded, seedUser, deleteUser } from "./_seed";
 import { LoginPage } from "../../pages/LoginPage";
+import { expectPhoneDialog } from "../../pages/phoneDialog";
 
 // Live users-and-roles coverage: the Users & RBAC page (web/src/routes/Users.tsx)
 // driven against the REAL API. Covers invite -> role change -> persisted
@@ -70,8 +71,18 @@ test.describe("live: users and roles", () => {
     await expect(row).toBeVisible({ timeout: 15_000 });
     await expect(row.getByText("viewer", { exact: true })).toBeVisible();
 
+    // Opening and dismissing credential recovery must leave the new password intact.
+    await page.getByRole("button", { name: `Actions for ${uname}` }).click();
+    await page.getByRole("menuitem", { name: "Reset password", exact: true }).click();
+    const reset = page.getByRole("dialog", { name: `Reset password for ${uname}` });
+    await expectPhoneDialog(reset);
+    await expect(reset.getByRole("button", { name: "Set new password" })).toBeDisabled();
+    await reset.getByRole("button", { name: "Cancel" }).click();
+    await expect(reset).toBeHidden();
+
     // 2. Promote to operator through the Edit dialog's primary role.
     await openEditDialog(page, uname);
+  await expectPhoneDialog(page.getByRole("dialog"));
     await page.locator("#edit-role").click();
     await page.getByRole("option", { name: "operator", exact: true }).click();
     await page.getByRole("button", { name: "Save changes", exact: true }).click();

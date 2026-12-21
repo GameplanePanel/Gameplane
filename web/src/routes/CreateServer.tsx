@@ -397,7 +397,7 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
     // design f1Vga shows the broader modal layout). So a fixed 760px clips
     // the taller steps' scrollable body instead of just capping the dialog.
     <div className="fixed inset-0 flex items-center justify-center overflow-auto bg-black/70">
-      <div role="dialog" aria-modal="true" className="w-[960px] max-h-[90vh] overflow-hidden rounded-[12px] border border-border bg-card shadow-2xl flex flex-col">
+      <div role="dialog" aria-modal="true" className="w-[960px] max-w-full max-h-[90vh] overflow-hidden rounded-[12px] border border-border bg-card shadow-2xl flex flex-col">
         <div className="flex shrink-0 items-start justify-between border-b border-border px-7 py-5">
           <div>
             <div className="text-lg font-semibold">{intl.formatMessage({ id: "web.routes.create_server.new_game_server", defaultMessage: "New game server", description: "Create server: heading of the wizard dialog for creating a new game server, shown at the top left" })}</div>
@@ -449,10 +449,10 @@ function PlacedServerWizard({ placement, choices, onPlacementChange, partial, fa
           <ErrorAlert {...errorMessage(create.error, state.name, intl)} />
         )}
 
-        <div className="flex shrink-0 items-center justify-between border-t border-border px-7 py-4">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-7 py-4">
           <a href={DOCS_CREATE_SERVER_URL} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-muted hover:text-fg">
             <ExternalLink className="h-3 w-3" /> {intl.formatMessage({ id: "web.routes.create_server.docs_creating_game_servers", defaultMessage: "Docs: Creating game servers", description: "Create server: link at the bottom of the wizard that opens the documentation page about creating game servers in a new tab" })}</a>
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
             {!stepCheck.ok && !isLast && (
               <span className="text-[11px] text-muted" data-testid="step-reason">
                 {stepCheck.reason}
@@ -512,7 +512,7 @@ function ErrorAlert({ title, body }: { title: string; body: string }) {
 function StepBar({ steps, stepIndex }: { steps: StepKey[]; stepIndex: number }) {
   const intl = useOptionalIntl();
   return (
-    <ol className="flex items-center gap-2 border-b border-border px-6 py-3 text-xs">
+    <ol className="flex flex-wrap items-center gap-2 border-b border-border px-6 py-3 text-xs">
       {steps.map((key, i) => {
         const active = i === stepIndex;
         const done = i < stepIndex;

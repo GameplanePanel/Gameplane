@@ -325,7 +325,7 @@ function PersonalTokens({me, tokens, loaded, error}: {
       <Modal isOpen={createOpen} onOpenChange={(open) => { if (!open) closeCreate(); }}>
         <ModalBackdrop isDismissable={!create.isPending} isKeyboardDismissDisabled={create.isPending}>
           <ModalContainer>
-            <ModalDialog className="w-[480px] max-w-[480px] rounded-xl">
+            <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
               <ModalHeader>
                 <ModalHeading>{intl.formatMessage(messages.createTitle)}</ModalHeading>
               </ModalHeader>
@@ -369,7 +369,7 @@ function PersonalTokens({me, tokens, loaded, error}: {
                 <p className="text-sm text-muted">{intl.formatMessage(messages.createHint)}</p>
                 <ErrorLine error={create.error} />
               </ModalBody>
-              <ModalFooter className="flex items-center justify-end gap-2">
+              <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
                 <Button variant="ghost" size="sm" onPress={closeCreate} isDisabled={create.isPending}>
                   {intl.formatMessage(messages.cancel)}
                 </Button>
@@ -429,7 +429,7 @@ function CreatedTokenDialog({ token, onClose }: { token: CreatedMcpToken; onClos
     <Modal isOpen onOpenChange={(open) => { if (!open) dismiss(); }}>
       <ModalBackdrop>
         <ModalContainer>
-          <ModalDialog className="w-[560px] max-w-[560px] rounded-xl">
+          <ModalDialog className="w-[560px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] rounded-xl">
             <ModalHeader>
               <ModalHeading>{intl.formatMessage(messages.createdTitle)}</ModalHeading>
             </ModalHeader>
@@ -464,7 +464,7 @@ function CreatedTokenDialog({ token, onClose }: { token: CreatedMcpToken; onClos
               </div>
               {copyFailed && <p className="text-sm text-danger">{intl.formatMessage(messages.copyFailed)}</p>}
             </ModalBody>
-            <ModalFooter className="flex items-center justify-end">
+            <ModalFooter className="flex-wrap flex items-center justify-end">
               <Button size="sm" onPress={dismiss}>{intl.formatMessage(messages.done)}</Button>
             </ModalFooter>
           </ModalDialog>

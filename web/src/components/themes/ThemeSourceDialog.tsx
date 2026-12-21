@@ -218,7 +218,7 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
     <Modal isOpen onOpenChange={onOpenChange}>
       <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
         <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px]">
+          <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
             <ModalHeader>
               <ModalHeading>{label(editing ? M.editTitle : M.addTitle)}</ModalHeading>
               <p className="text-xs text-muted">{label(editing ? M.editDescription : M.addDescription)}</p>
@@ -313,7 +313,7 @@ function ThemeSourceForm({ onOpenChange, source, busy, error, onSubmit }: Omit<T
               {touched && !filled && <p role="alert" className="text-xs text-danger">{label(M.fieldRequired)}</p>}
               {error && <p role="alert" className="text-xs text-danger">{error}</p>}
             </ModalBody>
-            <ModalFooter className="gap-2">
+            <ModalFooter className="flex-wrap gap-2">
               <Button variant="ghost" size="sm" className="text-xs" onPress={() => onOpenChange(false)} isDisabled={busy}>{label(M.cancel)}</Button>
               <Button variant="primary" size="sm" className="text-xs" isDisabled={busy} onPress={submit}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
+import { expectPhoneDialog } from "../pages/phoneDialog";
 
 // Create-server wizard. Mock mode walks the four-step wizard against
 // MSW handlers; live mode is skipped because the wizard creates real
@@ -40,6 +41,7 @@ test.describe("create-server wizard", () => {
     // unlocks once a card is selected.
     const continueBtn = page.getByRole("button", { name: /continue/i });
     await expect(continueBtn).toBeDisabled();
+  await expectPhoneDialog(page.getByRole("dialog"));
 
     await page.getByRole("button", { name: /minecraft \(vanilla\)/i }).click();
     await expect(continueBtn).toBeEnabled();
