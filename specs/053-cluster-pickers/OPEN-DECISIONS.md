@@ -1,15 +1,17 @@
 # Open decisions: cluster pickers with live data (spec 053)
 
-OD-1 and OD-2 are open. Each is asked on a decision card (2026-12-21); only the maintainer's answer settles one.
+OD-1 is settled, OD-2 is open. Each is asked on a decision card (2026-12-21); only the maintainer's answer settles one.
 
 Settled by the maintainer's own words on 2026-12-21 (not by a card): every
 existing cluster selection gets a dropdown with data from the cluster, "with
 fall back to manual".
 
-## OD-1: When can a name be typed by hand? (OPEN)
+## OD-1: When can a name be typed by hand? (SETTLED: A, maintainer 2026-12-21)
 
 - A. Always: every dropdown ends with "Type a name", and the text box shows directly when the list cannot be read, is empty or is slow. (Recommended: today any name can be typed, for example a Secret that GitOps creates later; this keeps that possible.)
 - B. Only when the list cannot be read or is empty. Names that do not exist yet can no longer be set from the panel. Picking B amends FR-003, FR-004 and User Story 2.
+
+**Settled (maintainer picked "Always, as the last list entry" on the decision card, 2026-12-21):** every dropdown ends with "Type a name"; the text box shows directly when the list cannot be read, is empty or is slow.
 
 ## OD-2: Where do the Secret names for module sources, theme sources and DNS come from? (OPEN)
 

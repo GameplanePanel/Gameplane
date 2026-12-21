@@ -1,7 +1,7 @@
 # Feature Specification: Cluster pickers with live data
 
 **Feature**: `053-cluster-pickers`
-**Status**: Draft; OD-1 and OD-2 are open (see `OPEN-DECISIONS.md`). The text below follows the recommended option of each.
+**Status**: Draft; OD-1 settled by the maintainer on 2026-12-21, OD-2 open (see `OPEN-DECISIONS.md`). The text below follows the recommended option of OD-2.
 **Asked by**: the maintainer, 2026-12-21 ("make all cluster selection that already exist (ie the current ip pool choice and other) have a dropdown with data from the cluster"; "with fall back to manual").
 
 ## Problem
@@ -191,7 +191,7 @@ picking from the games namespaces Gameplane manages.
 ## Assumptions
 
 - "Cluster selection" means picking something that exists in the cluster, not picking which cluster; choosing the cluster itself is already a dropdown.
-- "Fall back to manual" means the typed field of today stays reachable; OD-1 settles when.
+- "Fall back to manual" means the typed field of today stays reachable at all times (OD-1).
 - Spec 039 (per-server access) rewrites the New Server wizard, Networking, module source and user access screens. Whichever ships second adapts: fields 1, 3, 6 and 9 are covered in the form they have on master when this is built, and a field that 039 removes drops out of the table. FR-014 then follows 039's permissions.
 - The panel already refuses, on save, any Secret that does not belong to the server (fields 3 and 4). A server that does not exist yet can own no Secret, so on today's master field 3 has nothing valid to offer in the wizard and the refusal also applies to typed names. That is an existing problem, handled apart from this spec; field 3 shows the empty-list fallback until it is solved.
 - MetalLB and Cilium remain the only address managers Gameplane supports.

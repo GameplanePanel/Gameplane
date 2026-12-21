@@ -31,4 +31,4 @@
 
 ## Notes
 
-- OD-1 and OD-2 are open; the spec text follows the recommended option of each.
+- OD-1 settled 2026-12-21. OD-2 is open; the spec text follows its recommended option.
