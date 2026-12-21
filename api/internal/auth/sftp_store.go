@@ -259,6 +259,10 @@ func (s *SessionStore) FindSFTPKey(ctx context.Context, fingerprint string) (use
 
 // SetSFTPPassword replaces userID's password row and revokes their "password" sessions, in one tx.
 func (s *SessionStore) SetSFTPPassword(ctx context.Context, userID int64, hash string, length int) error {
+	return s.setSFTPPassword(ctx, userID, hash, length, time.Now().UTC())
+}
+
+func (s *SessionStore) setSFTPPassword(ctx context.Context, userID int64, hash string, length int, createdAt time.Time) error {
 	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return fmt.Errorf("set sftp password: begin: %w", err)
@@ -270,7 +274,7 @@ func (s *SessionStore) SetSFTPPassword(ctx context.Context, userID int64, hash s
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO sftp_passwords(user_id, hash, length, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, length = excluded.length, created_at = excluded.created_at, last_used_at = NULL`,
-		userID, hash, length, sftpNow()); err != nil {
+		userID, hash, length, createdAt.Format(time.RFC3339Nano)); err != nil {
 		return fmt.Errorf("set sftp password: %w", err)
 	}
 	if err := s.RevokeSFTPSessions(ctx, tx, userID, sftpCredentialPassword); err != nil {

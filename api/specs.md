@@ -405,7 +405,7 @@ remains independent in `X-Gameplane-Server-UID`.
 **Personal credentials** (`api/internal/handlers/sftp.go`, mounted on `/users`, session callers only; SFTP-session and MCP-token callers are refused):
 - `GET /users/me/sftp`: the caller's SFTP view (keys, whether a password exists, address and host key fingerprint when SFTP is enabled).
 - `POST /users/me/sftp/keys`: add one public key (ed25519, ECDSA or RSA of at least 3072 bits; at most 20 per user; a key may belong to one account only). `DELETE /users/me/sftp/keys/{id}` removes it and ends sessions that used it.
-- `POST /users/me/sftp/password`: generate the one password (length 20 to 40). The plaintext is returned once; only a hash is stored. `DELETE /users/me/sftp/password` revokes it.
+- `POST /users/me/sftp/password`: generate the one password (length 20 to 40). The one-time response contains `password`, `length` and the exact UTC `createdAt` stored alongside the hash. The profile returns only metadata, including the same creation time down to fractional seconds. `DELETE /users/me/sftp/password` revokes it.
 - For another account, `GET /users/{id}/sftp` requires `userSftp:read` and returns credential metadata. Deleting a key or password also requires `userSftp:revokeKey` or `userSftp:revokePassword` respectively. Protected-account checks apply. The historical `users:manage` retains these effects.
 
 **Remote endpoints and service tokens**

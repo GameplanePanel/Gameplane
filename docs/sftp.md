@@ -114,6 +114,13 @@ session that used it.
 40, and copy it. The password is shown once. Gameplane stores only a hash, so
 it cannot be shown again. The password does not expire.
 
+The dashboard checks the length and creation time against your current
+profile before showing a password. It closes the dialog if a refresh shows
+that the password changed or was revoked. Copy also checks the current
+browser session. If the dashboard cannot confirm a password, check that the
+API is up to date, refresh the page and generate a new password. The first
+request may already have replaced your old password.
+
 You have one password at a time. **Regenerate** replaces it, and the old one
 stops working at the next login. **Revoke** removes it and closes the sessions
 that used it.
