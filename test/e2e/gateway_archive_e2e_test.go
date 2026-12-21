@@ -146,9 +146,8 @@ func (p *gatewayParity) archiveConfirmation(t *testing.T) {
 	}
 
 	t.Run("download", func(t *testing.T) {
-		ensureResticRepo(t)
-		if err := resticWarmup(p.remote); err != nil {
-			t.Fatalf("remote restic warm-up: %v", err)
+		for _, s := range sites {
+			ensureResticRepoAt(t, s.env)
 		}
 		backup := server + "-b"
 		for _, s := range sites {

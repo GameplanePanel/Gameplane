@@ -33,9 +33,8 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-// Env wraps the k8s clients + a kubectl shell helper. One Env is built
-// per test process via newEnv, called from the test suite TestMain
-// after the cluster is known to be up.
+// Env wraps the clients and test fixtures for one Kubernetes context.
+// Paired suites build one for each cluster.
 type Env struct {
 	Cfg *rest.Config
 	K8s kubernetes.Interface
@@ -50,6 +49,14 @@ type Env struct {
 	// "kind-<ClusterName>" for the local kind path; set GAMEPLANE_E2E_CONTEXT
 	// to target an existing (e.g. remote) cluster instead.
 	Context string
+
+	// Parallel callers share setup errors, but never a different cluster's setup.
+	restic struct {
+		credentialsOnce sync.Once
+		credentialsErr  error
+		repoOnce        sync.Once
+		repoErr         error
+	}
 }
 
 func newEnv() (*Env, error) {
