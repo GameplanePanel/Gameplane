@@ -3,6 +3,7 @@ import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithQuery } from "@/test/render";
 import { createDashboardQueryClient } from "@/lib/queryClient";
+import * as session from "@/lib/browserSession";
 import { AuditLogPage, auditAction } from "./AuditLog";
 import type { AuditEvent, AuditVerifyResult } from "@/types";
 
@@ -35,6 +36,16 @@ function jsonRes(body: unknown): Response {
     status: 200,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function stubDownloads() {
+  const createURL = vi.fn((_blob: Blob | MediaSource) => "blob:test");
+  const revokeURL = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createURL;
+    static revokeObjectURL = revokeURL;
+  });
+  return { createURL, revokeURL };
 }
 
 describe("AuditLogPage", () => {
@@ -169,6 +180,57 @@ describe("AuditLogPage", () => {
     expect(screen.getByText("No events match the active filters.")).toBeInTheDocument();
   });
 
+  it.each(["Refresh", "Re-check", "leave", "session change"])(
+    "discards late CSV bytes after %s", async (action) => {
+      let finish!: () => void;
+      const csv = new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("id,actor\n1,private\n"));
+          finish = () => controller.close();
+        },
+      }), { headers: { "Content-Type": "text/csv" } });
+      let signal: AbortSignal | undefined;
+      let denied = false;
+      fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+        if (url.includes("/export")) {
+          signal = init.signal ?? undefined;
+          return csv;
+        }
+        if (denied) return new Response("denied", { status: 403 });
+        return jsonRes(url.includes("/verify") ? { ok: true, checked: 1 } : [event(1)]);
+      });
+      const { createURL } = stubDownloads();
+      const changed = vi.spyOn(session, "sessionChanged");
+      try {
+        const { client, unmount } = renderWithQuery(<AuditLogPage />);
+        await screen.findByText("Re-check");
+        await screen.findByText("Created server");
+        fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+        await waitFor(() => expect(csv.bodyUsed).toBe(true));
+        expect(signal?.aborted).toBe(false);
+        if (action === "leave") {
+          unmount();
+        } else if (action === "session change") {
+          changed.mockReturnValue(true);
+        } else {
+          denied = true;
+          fireEvent.click(screen.getByRole("button", { name: action }));
+          await screen.findByText(/Audit events are unavailable/);
+          // Even a successful retry must not revive this export.
+          denied = false;
+          fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+          await screen.findByText("Created server");
+        }
+        expect(signal?.aborted).toBe(action !== "session change");
+        finish();
+        await waitFor(() => expect(client.isMutating()).toBe(0));
+        expect(createURL).not.toHaveBeenCalled();
+      } finally {
+        changed.mockRestore();
+      }
+    },
+  );
+
   it("exports CSV with applied filters and triggers a browser download", async () => {
     const csvText = "id,ts,actor\n1,2026-05-03T12:00:00Z,alice";
 
@@ -194,16 +256,8 @@ describe("AuditLogPage", () => {
       return Promise.resolve(jsonRes(events));
     });
 
-    // The mutation's onSuccess (AuditLog.tsx) builds a real download: an
-    // object URL for the fetched blob, an <a> pointed at it, a click, then
-    // a revoke. Stub URL's two methods in place (rather than replacing the
-    // whole URL global) so `new URL(...)` elsewhere keeps working, and spy
-    // on createElement/click so we can inspect the anchor the component
-    // actually built.
-    const createURL = vi.fn((_blob: Blob) => "blob:test");
-    const revokeURL = vi.fn();
-    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: createURL });
-    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: revokeURL });
+    // Keep URL parsing available and observe the actual anchor and object URL.
+    const { createURL, revokeURL } = stubDownloads();
     const createElementSpy = vi.spyOn(document, "createElement");
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
 
@@ -225,7 +279,7 @@ describe("AuditLogPage", () => {
       );
     }, { timeout: 10000 });
 
-    // Wait for the mutation's onSuccess to run the download sequence.
+    // Wait for the download to complete.
     await waitFor(() => expect(clickSpy).toHaveBeenCalledOnce());
 
     // Verify a real download was triggered, not just the fetch.
@@ -352,8 +406,7 @@ describe("AuditLogPage", () => {
     expect(await screen.findByText("Created server")).toBeInTheDocument();
 
     const actorInput = screen.getByPlaceholderText(/Filter by actor/i);
-    await fireEvent.change(actorInput, { target: { value: "alice" } });
-    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.change(actorInput, { target: { value: "alice" } });
 
     expect(screen.getByText("Created server")).toBeInTheDocument();
     expect(screen.queryByText("Created backup")).toBeNull();
@@ -380,7 +433,6 @@ describe("AuditLogPage", () => {
     // Find the select element by role
     const methodSelect = screen.getByDisplayValue("All methods") as HTMLSelectElement;
     await user.selectOptions(methodSelect, "GET");
-    await new Promise((r) => setTimeout(r, 0));
 
     expect(screen.getByText(/Viewed server/i)).toBeInTheDocument();
     expect(screen.queryByText("Created server")).toBeNull();
@@ -416,7 +468,6 @@ describe("AuditLogPage", () => {
 
     const actorInput = screen.getByPlaceholderText(/Filter by actor/i);
     fireEvent.change(actorInput, { target: { value: "alice" } });
-    await new Promise((r) => setTimeout(r, 0));
 
     expect(screen.queryByText("Created server")).toBeNull();
     expect(screen.queryByText("Deleted server")).toBeNull();
@@ -535,17 +586,18 @@ describe("AuditLogPage", () => {
     fetchMock.mockImplementation((url) => {
       const u = url.toString();
       if (u.includes("/admin/audit/verify")) {
-        return new Promise((resolve) =>
-          setTimeout(() => resolve(jsonRes(verifyResult)), 100),
-        );
+        return new Promise<Response>((resolve) => { finish = () => resolve(jsonRes(verifyResult)); });
       }
       return Promise.resolve(jsonRes(events));
     });
 
+    let finish!: () => void;
     renderWithQuery(<AuditLogPage />);
-    // Initially no banner should be shown while loading
+    await screen.findByText("Created server");
     expect(screen.queryByText(/verified/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/integrity status/i)).not.toBeInTheDocument();
+    finish();
+    expect(await screen.findByText("Re-check")).toBeVisible();
   });
 
   it("shows unavailable banner when verify query errors", async () => {
@@ -565,62 +617,60 @@ describe("AuditLogPage", () => {
 
   it("loads next page of events on demand", async () => {
     const verifyResult: AuditVerifyResult = { ok: true, checked: 100, message: "audit chain intact" };
-    const firstPage = Array.from({ length: 100 }, (_, i) => event(i));
-    const secondPage = Array.from({ length: 50 }, (_, i) => event(100 + i));
-
-    let callCount = 0;
-    fetchMock.mockImplementation((url) => {
-      const u = url.toString();
-      if (u.includes("/admin/audit/verify")) return Promise.resolve(jsonRes(verifyResult));
-      callCount++;
-      if (callCount === 1) return Promise.resolve(jsonRes(firstPage));
-      if (u.includes("pageParam=100")) return Promise.resolve(jsonRes(secondPage));
-      return Promise.resolve(jsonRes([]));
+    const firstPage = Array.from({ length: 100 }, (_, i) => event(150 - i));
+    const secondPage = Array.from({ length: 50 }, (_, i) => event(50 - i));
+    firstPage[0].actor = "newest";
+    secondPage[49].actor = "oldest";
+    const requests: (string | null)[][] = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/admin/audit/verify")) return jsonRes(verifyResult);
+      const params = new URL(url, "https://panel.example").searchParams;
+      const before = params.get("before");
+      requests.push([params.get("limit"), before]);
+      return jsonRes(before === "51" ? secondPage : firstPage);
     });
 
     renderWithQuery(<AuditLogPage />);
-    await screen.findByText(/loaded/);
-
+    await screen.findByText("newest");
+    expect(screen.queryByText("oldest")).toBeNull();
     const loadMore = await screen.findByRole("button", { name: /Load more/i });
-    expect(loadMore).toBeInTheDocument();
+    expect(loadMore).toBeEnabled();
     fireEvent.click(loadMore);
-    await new Promise((r) => setTimeout(r, 0));
-
-    expect(screen.getByRole("button", { name: /End of log/i })).toBeInTheDocument();
+    expect(await screen.findByText("oldest")).toBeVisible();
+    expect(screen.getByText("newest")).toBeVisible();
+    expect(screen.getByText(/150 of 150 loaded/)).toBeVisible();
+    expect(requests).toEqual([["100", null], ["100", "51"]]);
+    expect(screen.getByRole("button", { name: /End of log/i })).toBeDisabled();
   });
 
   it("disables load more button while fetching next page", async () => {
     const verifyResult: AuditVerifyResult = { ok: true, checked: 100, message: "audit chain intact" };
-    const firstPage = Array.from({ length: 100 }, (_, i) => event(i));
-
-    fetchMock.mockImplementation((url) => {
-      const u = url.toString();
-      if (u.includes("/admin/audit/verify")) return Promise.resolve(jsonRes(verifyResult));
-      return new Promise((resolve) =>
-        setTimeout(() => resolve(jsonRes(firstPage)), 50),
-      );
+    const firstPage = Array.from({ length: 100 }, (_, i) => event(101 - i));
+    let finish!: () => void;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/admin/audit/verify")) return jsonRes(verifyResult);
+      if (!new URL(url, "https://panel.example").searchParams.has("before")) return jsonRes(firstPage);
+      return new Promise<Response>((resolve) => { finish = () => resolve(jsonRes([event(1)])); });
     });
 
     renderWithQuery(<AuditLogPage />);
     const loadMore = await screen.findByRole("button", { name: /Load more/i });
     fireEvent.click(loadMore);
-
-    // Button should become disabled during fetch
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Loading/i })).toBeInTheDocument();
-    });
+    expect(await screen.findByRole("button", { name: /Loading/i })).toBeDisabled();
+    finish();
+    expect(await screen.findByRole("button", { name: /End of log/i })).toBeDisabled();
   });
 
   it("shows refresh button and refetches all data", async () => {
     const verifyResult: AuditVerifyResult = { ok: true, checked: 100, message: "audit chain intact" };
-    const events = [event(1, { method: "POST" })];
+    const events = [event(1, { method: "POST", actor: "earlier" })];
 
     let fetchCount = 0;
     fetchMock.mockImplementation((url) => {
       const u = url.toString();
       if (u.includes("/admin/audit/verify")) return Promise.resolve(jsonRes(verifyResult));
       fetchCount++;
-      return Promise.resolve(jsonRes(events));
+      return Promise.resolve(jsonRes(fetchCount === 1 ? events : [event(2, { actor: "updated" })]));
     });
 
     renderWithQuery(<AuditLogPage />);
@@ -630,7 +680,8 @@ describe("AuditLogPage", () => {
     const initialFetchCount = fetchCount;
 
     fireEvent.click(refreshBtn);
-    await new Promise((r) => setTimeout(r, 0));
+    expect(await screen.findByText("updated")).toBeVisible();
+    expect(screen.queryByText("earlier")).toBeNull();
 
     expect(fetchCount).toBeGreaterThan(initialFetchCount);
   });

@@ -376,7 +376,7 @@ export const Audit = {
     return api<AuditEvent[]>(`/admin/audit?${qs.toString()}`, { signal });
   },
   verify: (signal?: AbortSignal) => api<AuditVerifyResult>("/admin/audit/verify", { signal }),
-  exportCsv: async (filter: AuditExportFilter = {}): Promise<Blob> => {
+  exportCsv: async (filter: AuditExportFilter = {}, signal?: AbortSignal): Promise<Blob> => {
     const params = new URLSearchParams({ format: "csv" });
     if (filter.actor) params.set("actor", filter.actor);
     if (filter.method) params.set("method", filter.method);
@@ -384,6 +384,8 @@ export const Audit = {
     const res = await sessionFetch(withCluster(`/admin/audit/export?${params.toString()}`), {
       method: "GET",
       credentials: "include",
+      cache: "no-store",
+      signal,
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");

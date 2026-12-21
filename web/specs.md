@@ -957,7 +957,7 @@ The warning is shown regardless of how many groups are being added (single or mu
 The Authentication section persists its draft with `PUT /admin/config/auth`. Reset to Helm default removes the override from that draft. Save commits the reset.
 
 10. **Audit log** (`/admin/audit`) → `AuditLogRoute` ([scoped desktop and mobile views](../assets/design-export/screenshots/123759237-1.png))
-    - `audit:read` opens the panel trail. It includes actors, IPs, method filters, CSV export and chain verification. Ownership transfers display as “Transferred ownership of”. If the list, chain check or export denies access, hide all previous rows, counts and export controls. A retry checks the current grant.
+    - `audit:read` opens the panel trail. It includes actors, IPs, method filters, CSV export and chain verification. Ownership transfers display as “Transferred ownership of”. If the list, chain check or export denies access, hide all previous rows, counts and export controls. Cancel a pending CSV when the reader leaves the panel trail or loses access. Discard a late response even if the download already received its headers. A retry checks the current grant.
     - `audit:scope:read` opens the same navigation item with an **Audit scope** picker. Only explicitly assigned registrations and namespaces appear. Accounts with both kinds of access can select **Entire panel**. A reviewer needs no server list or role administration grants. Hide the central-management notice and sidebar label on the scoped audit route. Link the parent Settings page in breadcrumbs only for accounts that can open it.
     - For a workload scope, call `GET /scope-audit` only. Display the server’s filtered total, timestamps, actions, subjects, methods and outcomes. Never send the scope to panel-wide audit endpoints. The dashboard activity feed still requires panel access.
     - Show 50 rows at a time. Use the extra row to enable **Older** and pass the last displayed ID as `before`. **Newer** retraces pages. **Refresh** starts with the latest page. Switching scopes cancels the outstanding request and drops the cursor history. Recheck the account every 10 seconds and the selected page every 30 seconds. Removing the selected grant clears the view until the user chooses another scope.
@@ -1125,7 +1125,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **AuthProviders** — `putSecret(name, body, createOnly?)` and `deleteSecret(name, cleanupVersion)`
 
-- **Audit** — `page(limit, before)` (pagination), `verify()` (hash chain), `exportCsv(filter?)` (blob)
+- **Audit** — `page(limit, before)` (pagination), `verify()` (hash chain), `exportCsv(filter?, signal?)` (blob)
 
 - **Notifications** — `test(name)`, `putSecret(name, body, createOnly?)` and `deleteSecret(name, cleanupVersion?)`
 

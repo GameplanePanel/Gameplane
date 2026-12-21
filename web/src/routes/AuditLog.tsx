@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Download, RefreshCw, ShieldCheck } from "lucide-react";
 import type { AuditEvent, AuditVerifyResult } from "@/types";
@@ -12,6 +12,7 @@ import { englishIntl, useOptionalIntl } from "@/lib/i18n/format";
 import { defineMessages, type IntlShape, type MessageDescriptor } from "react-intl";
 import { identityDenied } from "@/lib/auth";
 import { accessReadRetry } from "@/lib/queryClient";
+import { sessionChanged } from "@/lib/browserSession";
 import { ErrorCard } from "@/components/ui/ErrorCard";
 import { auditMessages } from "./auditLogMessages";
 
@@ -53,8 +54,14 @@ export function AuditLogPage({ authority, scopePicker }: { authority?: string; s
       last.length === PAGE_SIZE ? last[last.length - 1].id : undefined,
   });
 
+  const exportScope = useRef<AbortSignal | null>(null);
   const exportMutation = useMutation({
-    mutationFn: (filter: AuditExportFilter) => Audit.exportCsv(filter),
+    gcTime: 0,
+    mutationFn: async ({ filter, signal }: { filter: AuditExportFilter; signal: AbortSignal }) => {
+      const csv = await Audit.exportCsv(filter, signal);
+      // A response body can finish after a denial, navigation or session change.
+      if (!signal.aborted && !sessionChanged()) downloadAudit(csv);
+    },
   });
 
   const all: AuditEvent[] = useMemo(
@@ -84,7 +91,14 @@ export function AuditLogPage({ authority, scopePicker }: { authority?: string; s
   // All three endpoints require audit:read. Never keep previous rows, counts
   // or export controls after one of them refuses the current reader.
   const title = intl.formatMessage(auditMessages.audit_log);
-  if (query.isError || identityDenied(verifyQuery.error) || identityDenied(exportMutation.error)) {
+  const unavailable = query.isError || identityDenied(verifyQuery.error) || identityDenied(exportMutation.error);
+  useLayoutEffect(() => {
+    if (unavailable) return;
+    const controller = new AbortController();
+    exportScope.current = controller.signal;
+    return () => controller.abort();
+  }, [authority, unavailable]);
+  if (unavailable) {
     const retry = async () => {
       const [page, check] = await Promise.all([query.refetch(), verifyQuery.refetch()]);
       if (page.isSuccess && !identityDenied(check.error)) exportMutation.reset();
@@ -110,8 +124,8 @@ export function AuditLogPage({ authority, scopePicker }: { authority?: string; s
                 if (actorQ.trim()) filter.actor = actorQ.trim();
                 if (methodFilter !== "all") filter.method = methodFilter;
                 if (statusClass !== "all") filter.status = statusClass;
-                // Per-call callbacks do not download a late response after switching scopes.
-                exportMutation.mutate(filter, { onSuccess: downloadAudit });
+                const signal = exportScope.current;
+                if (signal && !signal.aborted) exportMutation.mutate({ filter, signal });
               }}
               isDisabled={!query.isSuccess || exportMutation.isPending}
             >
