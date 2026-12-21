@@ -1335,7 +1335,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 - `@testing-library/user-event@14.6.15` — user interaction simulation
 - `msw@^3.0.10` — Mock Service Worker for request interception (e2e mock mode)
 - `vitest-websocket-mock@0.8.0` — WebSocket mock for unit tests
-- `@playwright/test@^1.66.0` — browser e2e testing (mock + live modes)
+- `@playwright/test@^1.66.1` — browser e2e testing (mock + live modes)
 - `jsdom@^31.2.0` — DOM implementation for unit tests
 - `eslint@10.17.0` and `@babel/eslint-parser` — lint JavaScript, TypeScript and TSX
 - `eslint-plugin-react-hooks@7.1.1` — React Hooks and compiler diagnostics
