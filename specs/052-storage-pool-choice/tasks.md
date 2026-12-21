@@ -12,7 +12,7 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Create `feat/052-storage-pool-choice` from `master`. Check whether PR #1237 (spec 039) has merged; if it has, re-check the permission name in `api/internal/rbac/rbac.go` and the wizard structure in `web/src/routes/CreateServer.tsx` against research R10 and correct `contracts/api.md` before coding. Check whether spec 053 has shipped a shared picker component; if so T015 uses it.
+- [ ] T001 Create `feat/052-storage-pool-choice` from `master`. Check whether PR #1237 (spec 039) has merged; if it has, re-check the permission name in `api/internal/rbac/rbac.go` and the wizard structure in `web/src/routes/CreateServer.tsx` against research R10 and correct `contracts/api.md` before coding. Check whether spec 053 (PR #1343) has shipped the shared `web/src/components/ui/ClusterPicker.tsx` and `web/src/lib/useClusterChoices.ts`; if not, T015 creates them to 053's `contracts/ui.md`.
 
 ## Phase 2: Foundational (blocks US1 and US2)
 
@@ -31,7 +31,7 @@
 
 ### API
 
-- [ ] T006 [US1] New `api/internal/handlers/storage_classes.go`: `GET /storage-classes` per contracts/api.md. Resolve cluster and namespace like `/servers`; list StorageClasses with the selected cluster's typed client under a 5 second timeout; sort by name; return name, provisioner and default flag only. Default for the home cluster: install value, else the newest class annotated `storageclass.kubernetes.io/is-default-class: "true"`, else `none`; `unknown` for a remote cluster. A failed or forbidden list is logged and returns 200 with `available: false` and `items: []`.
+- [ ] T006 [US1] New `api/internal/handlers/storage_classes.go`: `GET /storage-classes` per contracts/api.md. Resolve cluster and namespace like `/servers`; list StorageClasses with the selected cluster's typed client under a 4 second timeout (the browser gives up after 5); sort by name; return name, provisioner and default flag only. Default for the home cluster: install value, else the newest class annotated `storageclass.kubernetes.io/is-default-class: "true"`, else `none`; `unknown` for a remote cluster. A failed or forbidden list is logged and returns 200 with `available: false` and `items: []`.
 - [ ] T007 [US1] Add the rule `GET storage-classes` → `servers:write` in `api/internal/rbac/rbac.go` and mount the handler in `api/cmd/main.go`, passing `cfg.gameDataStorageClass`.
 - [ ] T008 [P] [US1] Unit tests `api/internal/handlers/storage_classes_test.go`: sorted list without parameters or annotations; `install`, `cluster` (two defaults, newest wins), `none` and `unknown`; forbidden and timed-out reads give `available: false`; remote cluster uses that cluster's client only. **Sign-off card before push.**
 - [ ] T009 [P] [US1] Rule tests in a new `api/internal/rbac/storage_classes_rules_test.go`: allowed with `servers:write` in the namespace and no `cluster:read`; refused with `servers:read` only, or with the grant in another cluster or namespace. **Sign-off card before push.**
@@ -46,7 +46,7 @@
 
 - [ ] T013 [US1] Add the list type to `web/src/types.ts`, `StorageClasses.list` to `web/src/lib/endpoints.ts`, and mock responses for the new route to `web/src/test/handlers.ts` and wherever the demo build answers API calls (`web/src/demo/`).
 - [ ] T014 [US1] Add `storageClass: string` (empty = default) to the wizard state in `web/src/routes/CreateServer.tsx`; send `storage.storageClassName` only when set; clear it when the target cluster changes; add the storage to the review row and, when set, to the YAML preview.
-- [ ] T015 [US1] New `web/src/components/server/StorageClassField.tsx` per contracts/ui.md: dropdown with "Default (name)" first and preselected (template class, then `defaultName`, else no name), then the classes with provisioner and "Cluster default" tag; disabled while loading; hint that the storage cannot be changed later; warning when `defaultSource` is `none` and the template sets no class. Keyboard operable, with an accessible name. Query cached 30 s per cluster and namespace.
+- [ ] T015 [US1] New `web/src/components/server/StorageClassField.tsx` per contracts/ui.md, a thin wrapper around `ClusterPicker` (T001): dropdown with "Default (name)" first and preselected (template class, then `defaultName`, else no name), then the classes with provisioner and "Cluster default" tag; disabled while loading; hint that the storage cannot be changed later; warning when `defaultSource` is `none` and the template sets no class. Keyboard operable, with an accessible name. Query cached 30 s per cluster and namespace.
 - [ ] T016 [US1] Render T015 beside the size field in the Configure step of `web/src/routes/CreateServer.tsx`.
 - [ ] T017 [P] [US1] Vitest `web/src/components/server/StorageClassField.test.tsx` and a new `web/src/routes/CreateServer_storage.test.tsx`: default preselected and named; template class named first; choosing a class sends it; leaving the default sends no field; changing cluster clears it; review row and YAML preview; the no-default warning. **Sign-off card before push.**
 
@@ -73,7 +73,7 @@
 
 **Independent test**: quickstart steps 6 and 7.
 
-- [ ] T024 [US3] `web/src/components/server/StorageClassField.tsx`: "Type a name" as the last entry, opening a text box; the text box directly, with a message and a Retry button, when `available` is false, the request fails, the list is empty or nothing arrives within 5 seconds; empty text means the default.
+- [ ] T024 [US3] `web/src/components/server/StorageClassField.tsx` (through `ClusterPicker`): "Type a name" as the last entry, opening a text box; the text box directly, with a message and a Retry button, when `available` is false, the request fails, the list is empty or nothing arrives within 5 seconds; empty text means the default.
 - [ ] T025 [US3] Check a typed name as a Kubernetes name (block Next while invalid) in `validateStep` of `web/src/routes/CreateServer.tsx`; show the "server will wait until this storage exists" warning for a valid name that is not listed, without blocking.
 - [ ] T026 [P] [US3] Extend `web/src/components/server/StorageClassField.test.tsx`: the last entry, each fallback trigger, Retry, the invalid name and the unlisted-name warning. **Sign-off card before push.**
 

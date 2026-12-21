@@ -78,7 +78,8 @@ api/internal/rbac/rbac.go                          # rule: GET storage-classes n
 api/cmd/main.go                                    # mount, passing the install-time default
 web/src/
 ├── types.ts, lib/endpoints.ts                     # status field, StorageClasses.list
-├── components/server/StorageClassField.tsx        # new: dropdown with the typed entry
+├── components/ui/ClusterPicker.tsx, lib/useClusterChoices.ts  # shared with spec 053; whichever ships first creates them
+├── components/server/StorageClassField.tsx        # new: the storage field, drawn with ClusterPicker
 ├── routes/CreateServer.tsx                        # state, request, review row, YAML preview
 └── routes/tabs/settings/Resources.tsx             # read-only row; size edit keeps other fields
 i18n/locales/en/app.json, api/internal/messages/entries_server.go   # new strings and the API message
