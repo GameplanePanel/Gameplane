@@ -356,10 +356,12 @@ different position or a server gets a new UID, reopen the directory.
 A targeted session must reconnect to select a replacement server.
 
 An active transfer stops within five seconds of access being withdrawn.
-After two seconds idle, the daemon rechecks access before returning
-buffered bytes. A read that takes more than five seconds also requires a
-current check before delivery. A new download or range request checks
-access itself. If a file shrinks, a slow retry at the end of the file
+The daemon checks access again when at least two seconds have passed
+since the previous read finished. A queued read can reuse the response.
+Time spent waiting for a download or probe still counts toward the
+five-second limit. The daemon rechecks slow packets before delivery.
+Each new download or range request checks access itself.
+If a file shrinks, a slow retry at the end of the file
 requires a fresh check before the client receives a partial packet.
 A denial discards that packet, the open response and all held bytes.
 A reader keeps at most 128 skipped ranges and 4 MiB of data for
