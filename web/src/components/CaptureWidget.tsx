@@ -9,7 +9,7 @@ import { captureAvailability, useServerCapabilities, type CaptureCapabilities } 
 // specs/done_003-network-capture-sidecar/contracts/rest-api.md (plain-text
 // httperr bodies, `:verb` route suffixes, capture id as a query param).
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CirclePlay,
   Inbox,
@@ -139,7 +139,10 @@ export function CaptureWidget({ name, ns, gs, historyOnly = false }: Props) {
       return qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "captures", name, ns) });
     },
   });
-  const canStartCapture = canRead && enabled && controls?.start === true && featureReady && !disableMut.isPending && !activeCapture && list.isSuccess;
+  const startKey = resourceKey(resourceTarget, "capture-start");
+  const starting = useIsMutating({ mutationKey: startKey, exact: true }) > 0;
+  const canStartCapture = canRead && enabled && controls?.start === true && featureReady &&
+    !disableMut.isPending && !starting && !activeCapture && list.isSuccess;
   if (showStartModal && (!canRead || !enabled || !controls?.start || activeCapture || list.isError)) setShowStartModal(false);
 
   const items = captures?.captures ?? [];
@@ -251,7 +254,7 @@ export function CaptureWidget({ name, ns, gs, historyOnly = false }: Props) {
               variant="outline"
               size="sm"
               onPress={() => disableMut.mutate()}
-              isDisabled={controls?.disable !== true || disableMut.isPending}
+              isDisabled={controls?.disable !== true || starting || disableMut.isPending}
             ><PowerOff className="h-4 w-4" aria-hidden="true" />{intl.formatMessage({ id: "web.components.capture_widget.disable_capture", defaultMessage: "Disable Capture", description: "Capture widget: button that turns capture off for this server; keep it short" })}</Button>
             <Button
               variant="primary"
@@ -345,6 +348,7 @@ export function CaptureWidget({ name, ns, gs, historyOnly = false }: Props) {
 
       {showStartModal && <StartCaptureModal
         open={showStartModal}
+        mutationKey={startKey}
         available={canStartCapture}
         limits={captureLimits}
         retentionSeconds={retentionSeconds}

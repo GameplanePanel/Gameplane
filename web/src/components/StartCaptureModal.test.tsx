@@ -616,7 +616,7 @@ describe("CaptureWidget", () => {
       });
     });
 
-    it("disables Cancel button during capture start", async () => {
+    it("keeps the dialog open on Escape during capture start", async () => {
       let release!: () => void;
       const gate = new Promise<void>(resolve => { release = resolve; });
       onTestFinished(() => release());
@@ -647,6 +647,8 @@ describe("CaptureWidget", () => {
 
       const cancelBtn = screen.getByRole("button", { name: /Cancel/i });
       expect(cancelBtn).toBeDisabled();
+      await userEvent.keyboard("{Escape}");
+      expect(screen.getByRole("dialog", { name: /Start Capture/i })).toBeVisible();
       release();
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     });

@@ -399,7 +399,10 @@ describe("CaptureWidget", () => {
           const dialog = screen.getByRole("alertdialog");
           const pendingBtn = within(dialog).getByRole("button", { name: /Working/i });
           expect(pendingBtn).toBeDisabled();
+          expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
         });
+        await userEvent.keyboard("{Escape}");
+        expect(screen.getByRole("alertdialog", { name: /Delete capture/i })).toBeVisible();
       } finally {
         // `finally` for the same reason as the enable test above.
         releaseDelete();

@@ -130,6 +130,51 @@ describe("CaptureWidget", () => {
       expect(screen.getByRole("button", { name: "Download capture cap-remote" })).toBeDisabled();
     });
 
+    it.each(["start", "delete"])("waits for a capture %s even when a denied refresh unmounts the dialog", async operation => {
+      const start = operation === "start";
+      const requests: Array<string | null> = [];
+      let finish!: () => void;
+      const pending = new Promise<void>(resolve => { finish = resolve; });
+      onTestFinished(() => finish());
+      let denied = false;
+      let row = completed;
+      const submit = async ({ request }: { request: Request }) => {
+        requests.push(request.headers.get(start ? "X-Gameplane-Server-UID" : "X-Gameplane-Capture-UID"));
+        await pending;
+        return HttpResponse.json(start ? { ...completed, phase: "Pending" } : { deleted: true });
+      };
+      server.use(
+        http.get("/servers/alpha/capabilities", () => HttpResponse.json({ target, capture: ready })),
+        http.get(/servers\/alpha:captures$/, () => denied
+          ? new HttpResponse(null, { status: 403 })
+          : HttpResponse.json({ captures: [row], total: 1, limit: 100, offset: 0 })),
+        http.post(/servers\/alpha:capture-start$/, submit),
+        http.delete(/servers\/alpha:capture$/, submit),
+      );
+      const gs = makeServer({ spec: { capture: { enabled: true } } });
+      const { client } = renderWithQuery(<CaptureWidget name="alpha" ns="gameplane-games" gs={gs} />, ["captures:manage"], target);
+      const refetch = () => act(() => client.refetchQueries({ queryKey: resourceKey(target, "captures") }));
+      const trigger = { name: start ? "Start Capture" : "Delete capture cap-remote" };
+      const button = await screen.findByRole("button", trigger);
+      await waitFor(() => expect(button).toBeEnabled());
+      await userEvent.click(button);
+      const role = start ? "dialog" : "alertdialog";
+      const dialog = await screen.findByRole(role);
+      await userEvent.click(within(dialog).getByRole("button", { name: start ? "Start Capture" : "Delete capture" }));
+      await waitFor(() => expect(requests).toEqual([start ? target.uid : completed.uid]));
+
+      denied = true;
+      await refetch();
+      await waitFor(() => expect(screen.queryByRole(role)).toBeNull());
+      denied = false;
+      row = { ...completed, uid: "replacement" };
+      await refetch();
+      expect(await screen.findByRole("button", trigger)).toBeDisabled();
+      finish();
+      await waitFor(() => expect(screen.getByRole("button", trigger)).toBeEnabled());
+      expect(requests).toHaveLength(1);
+    });
+
     it("denies legacy capture permission alone and withholds missing row actions", async () => {
       server.use(
         http.get("/servers/alpha/capabilities", () => HttpResponse.json({ target, capture: ready })),

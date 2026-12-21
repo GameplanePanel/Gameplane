@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, Eye, Trash2 } from "lucide-react";
 import {
   Button,
@@ -9,7 +9,6 @@ import {
   TableBody,
   TableRow,
   TableCell,
-  AlertDialog,
   AlertDialogBackdrop,
   AlertDialogContainer,
   AlertDialogDialog,
@@ -96,7 +95,11 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
     row.createdAt === deleteTarget.createdAt && row.controls?.delete === true);
   if (deleteTarget && !reviewed) setDeleteTarget(null);
   if (expandedId && !completed.some(row => (row.uid || row.captureId) === expandedId)) setExpandedId(null);
+  // History can disappear during a denied refresh and return before the DELETE finishes.
+  const deleteKey = resourceKey(target, "capture-delete");
+  const deleting = useIsMutating({ mutationKey: deleteKey, exact: true }) > 0;
   const deleteMut = useMutation({
+    mutationKey: deleteKey,
     mutationFn: ({ captureId, uid }: NetworkCapture) => Captures.remove(name, captureId, ns, uid),
     onSuccess: (response) => {
       if (response?.fileCleanupUnconfirmed) onCleanupWarning();
@@ -203,7 +206,8 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
                             variant="ghost"
                             aria-label={intl.formatMessage({ id: "web.components.capture_widget.delete_capture_aria", defaultMessage: "Delete capture {id}", description: "Capture table: aria-label of the delete button; {id} is the capture id" }, { id: c.captureId })}
                             className="text-danger"
-                            isDisabled={!c.uid || c.controls?.delete !== true} onPress={() => { deleteMut.reset(); setDeleteTarget(c); }}
+                            isDisabled={!c.uid || c.controls?.delete !== true || deleting}
+                            onPress={() => { deleteMut.reset(); setDeleteTarget(c); }}
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>
@@ -233,38 +237,35 @@ export function CaptureHistory({ target, completed, total, canDownload, onCleanu
       <p className="pt-2 text-xs text-default-500">{intl.formatMessage({ id: "web.components.capture_widget.showing_length_of", defaultMessage: "Showing {length} of {total} {total, plural, one {capture} other {captures}}", description: "Capture widget: count line under the capture table; {length} is the rows shown, {total} is the total capture count" }, { length: completed.length, total })}
       </p>
     </section>
-    <AlertDialog
+    <AlertDialogBackdrop
       isOpen={deleteTarget !== null}
-      onOpenChange={(o) => {
-        if (!o) setDeleteTarget(null);
-      }}
+      onOpenChange={open => { if (!open && !deleteMut.isPending) setDeleteTarget(null); }}
     >
-      <AlertDialogBackdrop>
-        <AlertDialogContainer>
-          <AlertDialogDialog className="max-w-md">
-            <AlertDialogHeader className="flex flex-col gap-1">
-              <AlertDialogHeading>{intl.formatMessage({ id: "web.components.capture_widget.delete_capture", defaultMessage: "Delete capture?", description: "Capture widget: title of the confirmation dialog that asks whether the selected capture should be deleted" })}</AlertDialogHeading>
-            </AlertDialogHeader>
-            <AlertDialogBody className="flex flex-col gap-3">
-              <p className="text-sm">{intl.formatMessage({ id: "web.components.capture_widget.delete_warning", defaultMessage: "This permanently deletes capture <b>{captureId}</b> and requests deletion of its recorded packets. This cannot be undone.", description: "Capture widget: warning in the delete confirmation dialog that the metadata is removed and deletion of its recorded packets is requested; {captureId} is the capture ID, shown in monospace inside the <b> tag, which must be kept around it" }, { captureId: deleteTarget?.captureId, b: (chunks) => <span className="font-mono">{chunks}</span> })}</p>
-              {deleteMut.error && <ErrorBanner err={deleteMut.error} />}
-            </AlertDialogBody>
-            <AlertDialogFooter>
-              <Button
-                variant="ghost"
-                onPress={() => setDeleteTarget(null)}
-              >{intl.formatMessage({ id: "web.components.capture_widget.cancel", defaultMessage: "Cancel", description: "Capture widget: button that closes the delete confirmation or the Start Capture dialog without making changes; keep it short" })}</Button>
-              <Button
-                variant="danger"
-                isDisabled={!reviewed || deleteMut.isPending}
-                onPress={() => reviewed && deleteMut.mutate(reviewed)}
-              >
-                {deleteMut.isPending ? intl.formatMessage({ id: "web.components.capture_widget.working", defaultMessage: "Working…", description: "Capture widget: delete confirmation button label while the request is pending" }) : intl.formatMessage({ id: "web.components.capture_widget.delete_capture_button", defaultMessage: "Delete capture", description: "Capture widget: delete button label in the delete confirmation" })}
-              </Button>
-            </AlertDialogFooter>
-          </AlertDialogDialog>
-        </AlertDialogContainer>
-      </AlertDialogBackdrop>
-    </AlertDialog>
+      <AlertDialogContainer>
+        <AlertDialogDialog className="max-w-md">
+          <AlertDialogHeader className="flex flex-col gap-1">
+            <AlertDialogHeading>{intl.formatMessage({ id: "web.components.capture_widget.delete_capture", defaultMessage: "Delete capture?", description: "Capture widget: title of the confirmation dialog that asks whether the selected capture should be deleted" })}</AlertDialogHeading>
+          </AlertDialogHeader>
+          <AlertDialogBody className="flex flex-col gap-3">
+            <p className="text-sm">{intl.formatMessage({ id: "web.components.capture_widget.delete_warning", defaultMessage: "This permanently deletes capture <b>{captureId}</b> and requests deletion of its recorded packets. This cannot be undone.", description: "Capture widget: warning in the delete confirmation dialog that the metadata is removed and deletion of its recorded packets is requested; {captureId} is the capture ID, shown in monospace inside the <b> tag, which must be kept around it" }, { captureId: deleteTarget?.captureId, b: (chunks) => <span className="font-mono">{chunks}</span> })}</p>
+            {deleteMut.error && <ErrorBanner err={deleteMut.error} />}
+          </AlertDialogBody>
+          <AlertDialogFooter>
+            <Button
+              variant="ghost"
+              isDisabled={deleteMut.isPending}
+              onPress={() => setDeleteTarget(null)}
+            >{intl.formatMessage({ id: "web.components.capture_widget.cancel", defaultMessage: "Cancel", description: "Capture widget: button that closes the delete confirmation or the Start Capture dialog without making changes; keep it short" })}</Button>
+            <Button
+              variant="danger"
+              isDisabled={!reviewed || deleting}
+              onPress={() => reviewed && !deleting && deleteMut.mutate(reviewed)}
+            >
+              {deleteMut.isPending ? intl.formatMessage({ id: "web.components.capture_widget.working", defaultMessage: "Working…", description: "Capture widget: delete confirmation button label while the request is pending" }) : intl.formatMessage({ id: "web.components.capture_widget.delete_capture_button", defaultMessage: "Delete capture", description: "Capture widget: delete button label in the delete confirmation" })}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogDialog>
+      </AlertDialogContainer>
+    </AlertDialogBackdrop>
   </>;
 }
