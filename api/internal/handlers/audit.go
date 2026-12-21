@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 
@@ -133,6 +134,26 @@ func (dst *auditExportWriter) Write(p []byte) (int, error) {
 	return dst.w.Write(p)
 }
 
+// Quoting separates CSV cells but does not make spreadsheet expressions
+// literal. Mark ambiguous text visibly and escape the marker itself. The
+// stored event, the chain and the JSON export always use the original text.
+func auditCSVText(value string) string {
+	const marker = "[text] "
+	if strings.HasPrefix(value, marker) {
+		return marker + value
+	}
+	for _, ch := range value {
+		switch ch {
+		case '=', '+', '-', '@', '＝', '＋', '－', '＠', '\t', '\r', '\n':
+			return marker + value
+		}
+		if !unicode.IsSpace(ch) && !unicode.IsControl(ch) && !unicode.Is(unicode.Cf, ch) {
+			break
+		}
+	}
+	return value
+}
+
 func streamAuditCSV(ctx context.Context, dst io.Writer, a *audit.Auditor, filter audit.StreamFilter) error {
 	cw := csv.NewWriter(dst)
 	if err := cw.Write([]string{"id", "ts", "actor", "method", "path", "target", "status", "ip", "reason"}); err != nil {
@@ -140,8 +161,9 @@ func streamAuditCSV(ctx context.Context, dst io.Writer, a *audit.Auditor, filter
 	}
 	err := a.Stream(ctx, filter, func(e audit.Event) error {
 		return cw.Write([]string{
-			strconv.FormatInt(e.ID, 10), e.TS, e.Actor, e.Method, e.Path,
-			e.Target, strconv.Itoa(e.Status), e.IP, e.Reason,
+			strconv.FormatInt(e.ID, 10), auditCSVText(e.TS), auditCSVText(e.Actor),
+			auditCSVText(e.Method), auditCSVText(e.Path), auditCSVText(e.Target),
+			strconv.Itoa(e.Status), auditCSVText(e.IP), auditCSVText(e.Reason),
 		})
 	})
 	if err != nil {

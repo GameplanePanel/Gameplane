@@ -1209,6 +1209,14 @@ with an authorized account. Check earlier archives for any events that
 retention removed. The dashboard also discards an unfinished CSV when
 you leave the panel trail or change sessions.
 
+Audit targets can contain text supplied by another user. Import CSV with
+a comma delimiter and treat text fields as text. The API adds a visible
+`[text] ` prefix to cells that a spreadsheet could read as formulas.
+It doubles an existing prefix so an original label stays distinguishable.
+Spreadsheet import rules vary. Use `GET /admin/audit/export?format=json`
+for automation or to examine the original values. The prefix never enters
+the database or the audit chain.
+
 **Be precise about what this catches.** The chain is unkeyed: it recomputes
 hashes from row content and two config-table entries, and `config` is
 writable by anyone with the same database access an attacker would need to

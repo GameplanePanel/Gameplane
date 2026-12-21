@@ -618,7 +618,9 @@ delivery health is visible at `/metrics` as
 
 Open **Audit log** in the dashboard. With `audit:read`, you can inspect the panel
 trail at `GET /admin/audit`, verify its chain and download CSV or JSON at
-`GET /admin/audit/export`.
+`GET /admin/audit/export`. The [CSV download](security.md#audit-log-integrity) marks
+possible spreadsheet formulas with `[text] `. For the original field
+values, request `GET /admin/audit/export?format=json`.
 
 To review one workload, assign `audit:scope:read` in **Cluster → Roles & permissions**.
 Choose the cluster or namespace under **Audit scope**. The event list and total

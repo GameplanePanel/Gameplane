@@ -3,10 +3,13 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +111,58 @@ func TestAuditExportFailsBeforeDownload(t *testing.T) {
 		r.ServeHTTP(w, req)
 		if w.Code != http.StatusInternalServerError || w.Header().Get("Content-Disposition") != "" || strings.Contains(w.Body.String(), "database") {
 			t.Fatalf("failed %s query started a download or leaked details: HTTP %d %q", format, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestAuditExportLiteralCSV(t *testing.T) {
+	a := audit.New(newTestStore(t))
+	// Keep the actual middleware fallback to the request's name parameter.
+	h := audit.Middleware(a)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	cases := []struct{ target, want string }{
+		{"staging-2", "staging-2"},
+		{"=total", "[text] =total"},
+		{" +delta", "[text]  +delta"},
+		{"-draft", "[text] -draft"},
+		{"@player", "[text] @player"},
+		{"\tname", "[text] \tname"},
+		{"\rname", "[text] \rname"},
+		{"\nname", "[text] \nname"},
+		{"\ufeff\u00a0＝name", "[text] \ufeff\u00a0＝name"},
+		{"＋name", "[text] ＋name"},
+		{"－name", "[text] －name"},
+		{"＠name", "[text] ＠name"},
+		{"[text] =total", "[text] [text] =total"},
+		{"one,\"two\"\n@three", "one,\"two\"\n@three"},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/servers?name="+url.QueryEscape(tc.target), nil)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	r := chi.NewRouter()
+	MountAudit(r, a)
+	download := func(format string) *bytes.Buffer {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/audit/export?format="+format, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s export returned HTTP %d", format, w.Code)
+		}
+		return w.Body
+	}
+	rows, err := csv.NewReader(download("csv")).ReadAll()
+	if err != nil || len(rows) != len(cases)+1 || len(rows[0]) != 9 {
+		t.Fatalf("CSV rows = %d, error = %v", len(rows), err)
+	}
+	var events []audit.Event
+	if err := json.NewDecoder(download("json")).Decode(&events); err != nil || len(events) != len(cases) {
+		t.Fatalf("JSON events = %d, error = %v", len(events), err)
+	}
+	for i, tc := range cases {
+		if row := rows[i+1]; row[5] != tc.want || row[6] != "403" || events[i].Target != tc.target {
+			t.Fatalf("target %q: CSV row %q, JSON target %q", tc.target, row, events[i].Target)
 		}
 	}
 }
