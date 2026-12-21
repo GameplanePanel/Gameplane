@@ -79,7 +79,8 @@ for path in "${PATHS[@]}"; do
 
   bare="${TMP}/${path}.git"
   git init -q --bare "${bare}"
-  if ! git -C "${bare}" fetch -q "${url}" "refs/heads/${BRANCH}:refs/heads/${BRANCH}"; then
+  # No background maintenance: it can still be writing when cleanup deletes TMP.
+  if ! git -C "${bare}" -c gc.auto=0 -c maintenance.auto=false fetch -q "${url}" "refs/heads/${BRANCH}:refs/heads/${BRANCH}"; then
     echo "✗ ${path}: could not fetch ${BRANCH} from ${url}"
     failures=$((failures + 1))
     continue
