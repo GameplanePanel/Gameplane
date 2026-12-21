@@ -206,10 +206,12 @@ func HTTPClient(timeout time.Duration, allow func(net.IP) bool) *http.Client {
 }
 
 // CheckHostAllowed resolves host and returns ErrBlockedAddr if it is a
-// metadata hostname or resolves to any address rejected by allow. It is the
-// pre-flight for transports (notably git over ssh) where the dial is buried
-// and a Control hook cannot be injected; the residual TOCTOU window is bounded
-// by the host-key pinning those transports already require.
+// metadata hostname or resolves to any address rejected by allow. It is a
+// pre-flight that fails early with a clear error; it is not the guard itself,
+// because the address can change between this lookup and the dial. Every
+// caller must also dial through Dialer or HTTPClient so the connect-time hook
+// sees the real address (git over ssh does, through bundlefetch's guarded
+// ssh dialer).
 func CheckHostAllowed(ctx context.Context, host string, allow func(net.IP) bool) error {
 	if host == "" {
 		return ErrBlockedAddr

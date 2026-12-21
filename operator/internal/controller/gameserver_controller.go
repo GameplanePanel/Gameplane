@@ -2440,6 +2440,7 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 		}
 		applyAgentChown(&ss.Spec.Template.Spec, r.RestrictedWorkloads)
 		applyAgentOwnerMove(&ss.Spec.Template.Spec, priorTemplate, securityRefresh)
+		applyAgentOwnerMoveInit(&ss.Spec.Template.Spec, priorTemplate, securityRefresh)
 		// Default to the per-GameServer SA so the agent's heartbeat can
 		// patch gameservers/status (see reconcileAgentRBAC); an explicit
 		// spec.serviceAccountName still wins.
