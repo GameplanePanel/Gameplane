@@ -49,7 +49,13 @@ Checked against `master` at `3a8c674`.
 - **Decision**: not shown.
 - **Rationale**: Kubernetes has no free-space field on a StorageClass. `CSIStorageCapacity` objects exist only for drivers that publish them, and the panel's own pool figure (`done_038`) is per annotated node.
 
-## R9. Overlap with other work
+## R9. Names that are not in the list
+
+- **Decision**: accepted with a warning in the wizard; no lookup in the API.
+- **Rationale**: spec 053 lets a name be typed for something that does not exist yet. A PVC that names a missing class stays Pending, the operator already reports it as `PVCProvisioningFailed`, and it can bind once the class exists. A server created with a typo holds no data and can be deleted.
+- **Alternatives**: refuse unknown names at creation. Rejected: it would make the typed entry useless when the list is readable.
+
+## R10. Overlap with other work
 
 - PR #1237 (spec 039) changes `web/src/routes/CreateServer.tsx`, `api/internal/handlers/cluster.go` and permissions. This spec adds its handler in a new file and keeps the wizard change to one component. If 039 merges first, the route's permission becomes its "create server" check.
-- Spec 053 (cluster pickers with live data) covers existing pickers. This spec keeps the storage list and the StorageClass field; if 053 defines a shared picker, the wizard uses it.
+- Spec 053 (cluster pickers with live data) covers existing pickers. This spec keeps the storage list and the StorageClass field; if 053 defines a shared picker, the wizard uses it. Its pickers show the text box directly when the list cannot be read, is empty or takes over 5 seconds; the wizard does the same.

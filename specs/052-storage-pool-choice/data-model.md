@@ -6,7 +6,7 @@ No database change.
 
 | Field | Change | Rules |
 |---|---|---|
-| `spec.storage.storageClassName` | none (exists) | Absent = default. Through the API: must exist at creation when the list is readable; cannot change after creation. |
+| `spec.storage.storageClassName` | none (exists) | Absent = default. Through the API it cannot change after creation. |
 | `status.storageClassName` | new, optional string | Class of the `<server>-data` PVC. Set from the live PVC on every reconcile; empty while the PVC does not exist or has no class. Never read back as input. |
 
 ## Which class a volume gets

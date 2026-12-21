@@ -30,13 +30,7 @@ Permission: `servers:write` in that cluster and namespace. No cluster inventory 
 
 ## `POST /servers`
 
-With a non-empty `spec.storage.storageClassName`, the API looks the class up in the target cluster:
-
-| Lookup | Result |
-|---|---|
-| found | create |
-| not found | 400 `server.storage.class_unknown` with the name; nothing is created |
-| forbidden or failed | create; a missing class surfaces as `PVCProvisioningFailed` |
+Unchanged. `spec.storage.storageClassName` is accepted as given; a class that does not exist surfaces as the `PVCProvisioningFailed` condition.
 
 ## `PUT /servers/{name}` (OD-3)
 

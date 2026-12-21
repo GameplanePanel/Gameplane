@@ -15,7 +15,7 @@ kubectl get storageclass <existing> -o json \
 3. **Shown in settings.** Settings → Resources names the right storage for both, read-only. Change the size of `walk-a` and save: it succeeds and `spec.storage.storageClassName` is still `walk-hdd`.
 4. **One storage per server.** Set the Helm value `operator.gameDataStorage.storageClassName=walk-hdd` and wait for the rollout. Switch `walk-b` (a Minecraft server) to another mod loader: the new mod PVC is on the old default, like its data. A new server's dropdown reads "Default (walk-hdd)".
 5. **Limited user.** As a user who can only create servers in `gameplane-games`, the dropdown lists the same storages.
-6. **Unknown name.** `POST /servers` with `storageClassName: nope` returns 400 and creates nothing.
+6. **Unknown name.** Pick "Type a name", enter `nope`: a warning appears and creation is allowed. The server shows `PVCProvisioningFailed` naming `nope`. Delete it.
 7. **List unavailable.** On a registered remote cluster whose credentials cannot list StorageClasses, the wizard shows the text box; creating on the default works.
 8. **Move by hand.** Back up `walk-b` with restic, create `walk-c` on another storage, restore the backup onto `walk-c`: the world is there.
 

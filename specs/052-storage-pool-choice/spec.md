@@ -24,7 +24,7 @@ A user creates a server and picks its storage from a dropdown of the storages th
 
 **Independent test**: on a cluster with two StorageClasses, create one server on each and check the class of their volumes.
 
-1. **Given** a cluster with `ssd` (default) and `hdd`, **when** the user opens the Configure step, **then** a Storage dropdown lists "Default (ssd)", `hdd` and `ssd`, with the default selected.
+1. **Given** a cluster with `ssd` (default) and `hdd`, **when** the user opens the Configure step, **then** a Storage dropdown lists "Default (ssd)", `hdd`, `ssd` and "Type a name", with the default selected.
 2. **Given** the user picks `hdd` and creates the server, **then** all of its volumes (data, extra and mod volumes) are on `hdd`.
 3. **Given** the user leaves the default, **then** the server is created exactly as today.
 4. **Given** the user switches the wizard to another cluster, **then** the list is that cluster's and the choice returns to the default.
@@ -39,13 +39,16 @@ A user opens Settings → Resources and sees the storage the server's data is re
 1. **Given** a server created with no explicit storage, **then** the page names the storage its data volume uses.
 2. **Given** any existing server, **then** the storage cannot be edited there, and the page says that existing data stays where it is.
 
-### Story 3: the list cannot be read (P3)
+### Story 3: type a name (P3)
 
-1. **Given** a remote cluster whose credentials may not list StorageClasses, **when** the user opens the Configure step, **then** the default stays selected, a message says the list is unavailable, and a text box accepts a storage name.
+Same behaviour as the pickers of spec 053, where the maintainer chose that a name can always be typed as the last list entry.
+
+1. **Given** a remote cluster whose credentials may not list StorageClasses, **when** the user opens the Configure step, **then** a message says the list is unavailable and a text box accepts a storage name; empty means the default.
+2. **Given** a readable list, **when** the user picks the last entry "Type a name" and types one that is not listed, **then** a warning says the server will wait until that storage exists, and creation is allowed.
 
 ### Edge cases
 
-- The chosen storage is removed between listing and creating: the API refuses with a clear message. If it is removed later, the existing `PVCProvisioningFailed` condition reports it.
+- The chosen storage is removed between listing and creating: the server is created and the existing `PVCProvisioningFailed` condition names the missing storage.
 - The Helm default is changed after a server exists: its later volumes and its snapshot restores stay on the storage its data is on.
 - No StorageClass is marked default and no Helm default is set: the option reads "Default" with no name, and a warning says the server will wait for storage unless one is picked.
 - The template names its own storage: "Default" names that one, because it wins over the Helm value.
@@ -57,8 +60,8 @@ A user opens Settings → Resources and sees the storage the server's data is re
 - **FR-002**: The first option MUST be the default and be preselected. It MUST name the storage it resolves to when that is known (template, then Helm value, then cluster default) and MUST NOT claim a name when it is not known.
 - **FR-003**: Leaving the default MUST write no storage name, so today's precedence and the resulting server are unchanged.
 - **FR-004**: The list MUST be readable by a user who may create servers in the selected cluster and namespace, without cluster inventory permission. It returns names, provisioner and default flag only.
-- **FR-005**: When the list cannot be read, the wizard MUST still create servers on the default and MUST offer a text box for the name. When the list is readable there is no text box.
-- **FR-006**: The API MUST refuse to create a server with a storage name the cluster does not have, when it can read the list. When it cannot, it accepts the name and the operator reports a missing one, as today.
+- **FR-005**: When the list cannot be read, the wizard MUST still create servers on the default and MUST show a text box for the name directly. When it can be read, the last entry of the dropdown MUST be "Type a name".
+- **FR-006**: The wizard MUST warn when a typed name is not in the list, without blocking creation. The operator reports a missing storage in the server's conditions, as today, and the server continues once the storage exists.
 - **FR-007**: All volumes of a server MUST use one storage. When a server has no explicit name, volumes created after its data volume follow the data volume, not the current default.
 - **FR-008**: A volume-snapshot restore MUST create the new server on the storage of the source server's data volume.
 - **FR-009**: The operator MUST report the storage of the data volume in the server's status.

@@ -6,7 +6,7 @@
 
 ## Summary
 
-The operator can already place a server on a named StorageClass; the dashboard never asks. This plan adds a small API read that lists the target cluster's StorageClasses to anyone who may create servers there, a dropdown in the New Server wizard, and a check at creation. The operator gains a status field that names the storage in use, and keeps a server's later volumes and snapshot restores on the storage of its data. Settings shows the storage read-only.
+The operator can already place a server on a named StorageClass; the dashboard never asks. This plan adds a small API read that lists the target cluster's StorageClasses to anyone who may create servers there, and a dropdown in the New Server wizard with "Type a name" as its last entry. The operator gains a status field that names the storage in use, and keeps a server's later volumes and snapshot restores on the storage of its data. Settings shows the storage read-only.
 
 ## Technical Context
 
@@ -22,7 +22,7 @@ The operator can already place a server on a named StorageClass; the dashboard n
 
 **Project Type**: operator + API gateway + web dashboard.
 
-**Performance Goals**: one StorageClass list per wizard visit and cluster (cached 30 s in the browser); one extra get per creation with an explicit class.
+**Performance Goals**: one StorageClass list per wizard visit and cluster (cached 30 s in the browser).
 
 **Constraints**: servers created on the default must stay identical; remote clusters without the grant must keep working; no change for GitOps manifests.
 
@@ -34,7 +34,7 @@ The operator can already place a server on a named StorageClass; the dashboard n
 
 | Principle | Status | How |
 |---|---|---|
-| I. E2E-tested delivery | Pass | An e2e test lists the classes, creates a server on the non-default one through the API and checks its PVC and status; an unknown name is refused. Kind already has two classes (`standard` and `gameplane-e2e-install-default`). |
+| I. E2E-tested delivery | Pass | An e2e test lists the classes, creates a server on the non-default one through the API and checks its PVC and status; changing the class afterwards is refused. Kind already has two classes (`standard` and `gameplane-e2e-install-default`). |
 | II. Design-first UI | Pass | The wizard step and Settings → Resources are designed in `design.fig` and exported before React work. |
 | III. Language best practice | Pass | `%w`, codegen in the same commit, strict TS, no suppressions. |
 | IV. Spec-driven | Pass | Spec and plan here; `operator/specs.md`, `api/specs.md` and `web/specs.md` change with the code. |
@@ -72,16 +72,16 @@ operator/internal/controller/
 ├── gameserver_status.go                           # writes status.storageClassName
 └── restore_volumesnapshot.go                      # source PVC's class on the restored server
 api/internal/handlers/
-├── storage_classes.go                             # new: GET /storage-classes and the lookup used at creation
-└── resources.go                                   # validateAndProtectGameServer: unknown and changed class
+├── storage_classes.go                             # new: GET /storage-classes
+└── resources.go                                   # validateAndProtectGameServer: refuse a changed class
 api/internal/rbac/rbac.go                          # rule: GET storage-classes needs servers:write
 api/cmd/main.go                                    # mount, passing the install-time default
 web/src/
 ├── types.ts, lib/endpoints.ts                     # status field, StorageClasses.list
-├── components/server/StorageClassField.tsx        # new: dropdown with the text fallback
+├── components/server/StorageClassField.tsx        # new: dropdown with the typed entry
 ├── routes/CreateServer.tsx                        # state, request, review row, YAML preview
 └── routes/tabs/settings/Resources.tsx             # read-only row; size edit keeps other fields
-i18n/packs/                                        # new strings and the two API messages
+i18n/packs/                                        # new strings and the API message
 design.fig, assets/design-export/
 test/e2e/                                          # API test, registered in buckets.sh within the login budget
 docs/install.md, docs/gateway-install.md           # default + dropdown + manual move; optional remote grant
@@ -102,7 +102,6 @@ operator/specs.md, api/specs.md, web/specs.md, changelog/unreleased/
 |---|---|
 | PR #1237 rewrites the wizard and permissions | Isolated component and handler file; merge `master` in after it lands and re-check the permission |
 | Existing remote registrations cannot list classes | Text fallback; documented optional grant |
-| The typed fallback differs from spec 053's pickers | 053 is asking whether typing is always offered; align the one component if the answer differs |
 | A client sends a PUT without the class | Refused rather than silently dropped; the dashboard keeps the field |
 
 ## Complexity Tracking

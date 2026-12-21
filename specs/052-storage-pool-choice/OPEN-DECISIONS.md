@@ -2,7 +2,9 @@
 
 OD-1 to OD-3 are settled by the maintainer on decision cards, 2026-12-21.
 
-Settled by the request itself (maintainer, 2026-12-21): the storage is picked from a dropdown, not typed.
+Settled by the request itself (maintainer, 2026-12-21): the storage is picked from a dropdown.
+
+Typing a name as the last dropdown entry follows spec 053, where the maintainer chose "Always, as the last list entry" (2026-12-21) for that spec's fields. It is applied here to keep the pickers alike; no card asked it for storage.
 
 ## OD-1: Does this spec also move existing servers? (SETTLED: A, maintainer 2026-12-21)
 
