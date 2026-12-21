@@ -1199,6 +1199,16 @@ external records, run `GET /admin/audit/verify` with `audit:read`, and inspect
 the first reported event. Do not edit timestamps or delete individual rows
 to advance retention.
 
+Panel audit downloads require `audit:read` throughout the transfer.
+The first read fixes the last event ID. Events recorded later appear in
+the next export. The API releases the database between small batches so
+that a slow client leaves room for a session check or a revocation.
+If a grant expires, a read fails or retention removes unread events, the
+download stops. Discard partial CSV and JSON files and start a new export
+with an authorized account. Check earlier archives for any events that
+retention removed. The dashboard also discards an unfinished CSV when
+you leave the panel trail or change sessions.
+
 **Be precise about what this catches.** The chain is unkeyed: it recomputes
 hashes from row content and two config-table entries, and `config` is
 writable by anyone with the same database access an attacker would need to

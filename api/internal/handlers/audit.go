@@ -2,10 +2,12 @@ package handlers
 
 import (
 	"bufio"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -22,6 +24,7 @@ import (
 // MountAudit registers the audit log API handlers.
 func MountAudit(r chi.Router, a *audit.Auditor) {
 	r.Get("/admin/audit", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
 		limit, _ := strconv.Atoi(req.URL.Query().Get("limit"))
 		// Clamp the untrusted limit value before passing to the store layer.
 		if limit <= 0 || limit > audit.MaxAuditPageSize {
@@ -41,6 +44,7 @@ func MountAudit(r chi.Router, a *audit.Auditor) {
 	// UPDATE/DELETE against audit_events. The dashboard integrity banner
 	// that surfaces this is a separate follow-up.
 	r.Get("/admin/audit/verify", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
 		result, err := a.Verify(req.Context())
 		if err != nil {
 			httperr.Write(w, req, err)
@@ -51,8 +55,8 @@ func MountAudit(r chi.Router, a *audit.Auditor) {
 
 	// Export streams the audit log as a CSV or JSON download. Unlike the
 	// paginated /admin/audit view, this gives the whole matching trail in one
-	// request — for compliance archival or an external pipeline. Streams
-	// row-by-row so a large table doesn't have to be buffered in memory.
+	// request for archival or an external pipeline. Release the database
+	// between bounded reads and before writing to a slow client.
 	//
 	// The optional actor/method/status filters mirror the dashboard's audit
 	// page, so "filter, then export" yields those rows and no others.
@@ -68,55 +72,112 @@ func MountAudit(r chi.Router, a *audit.Auditor) {
 		}
 		stamp := time.Now().UTC().Format("20060102-150405")
 
-		switch format {
-		case "csv":
-			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-			w.Header().Set("Content-Disposition",
-				fmt.Sprintf(`attachment; filename="gameplane-audit-%s.csv"`, stamp))
-			cw := csv.NewWriter(w)
-			_ = cw.Write([]string{"id", "ts", "actor", "method", "path", "target", "status", "ip", "reason"})
-			err := a.Stream(req.Context(), filter, func(e audit.Event) error {
-				return cw.Write([]string{
-					strconv.FormatInt(e.ID, 10), e.TS, e.Actor, e.Method, e.Path,
-					e.Target, strconv.Itoa(e.Status), e.IP, e.Reason,
-				})
-			})
-			cw.Flush()
-			// Headers are already sent, so a mid-stream failure can't change the
-			// status code; surface it in the log so the operator knows the export
-			// is truncated rather than complete.
-			if err != nil {
-				slog.Warn("audit export failed mid-stream", "format", "csv", "err", err)
-			}
-		case "json":
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Content-Disposition",
-				fmt.Sprintf(`attachment; filename="gameplane-audit-%s.json"`, stamp))
-			bw := bufio.NewWriter(w)
-			_ = bw.WriteByte('[')
-			first := true
-			err := a.Stream(req.Context(), filter, func(e audit.Event) error {
-				if !first {
-					_ = bw.WriteByte(',')
-				}
-				first = false
-				b, mErr := json.Marshal(e)
-				if mErr != nil {
-					return mErr
-				}
-				_, wErr := bw.Write(b)
-				return wErr
-			})
-			_ = bw.WriteByte(']')
-			_ = bw.Flush()
-			if err != nil {
-				slog.Warn("audit export failed mid-stream", "format", "json", "err", err)
-			}
-		default:
-			httperr.WriteCode(w, req, http.StatusBadRequest,
-				errors.New("format must be csv or json"))
+		if format != "csv" && format != "json" {
+			httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("format must be csv or json"))
+			return
 		}
+		ctx := req.Context()
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="gameplane-audit-%s.%s"`, stamp, format))
+		dst := &auditExportWriter{ctx: ctx, w: w}
+		// Interrupt a client stalled inside Write when its stream grant
+		// expires. Finish the callback before the server can reuse the writer.
+		rc := http.NewResponseController(w)
+		done := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			defer close(done)
+			_ = rc.SetWriteDeadline(time.Now())
+		})
+		defer func() {
+			if !stop() {
+				<-done
+			}
+		}()
+		if format == "csv" {
+			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+			err = streamAuditCSV(ctx, dst, a, filter)
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+			err = streamAuditJSON(ctx, dst, a, filter)
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			return
+		}
+		if !dst.started && ctx.Err() == nil {
+			w.Header().Del("Content-Disposition")
+			w.Header().Del("Content-Type")
+			httperr.Write(w, req, err)
+			return
+		}
+		// As for backup archives, a normal end of body would pass off
+		// partial data as a complete download.
+		slog.Warn("audit export interrupted", "format", format, "err", err)
+		panic(http.ErrAbortHandler)
 	})
+}
+
+type auditExportWriter struct {
+	ctx     context.Context
+	w       io.Writer
+	started bool
+}
+
+func (dst *auditExportWriter) Write(p []byte) (int, error) {
+	if err := dst.ctx.Err(); err != nil {
+		return 0, err
+	}
+	dst.started = true
+	return dst.w.Write(p)
+}
+
+func streamAuditCSV(ctx context.Context, dst io.Writer, a *audit.Auditor, filter audit.StreamFilter) error {
+	cw := csv.NewWriter(dst)
+	if err := cw.Write([]string{"id", "ts", "actor", "method", "path", "target", "status", "ip", "reason"}); err != nil {
+		return err
+	}
+	err := a.Stream(ctx, filter, func(e audit.Event) error {
+		return cw.Write([]string{
+			strconv.FormatInt(e.ID, 10), e.TS, e.Actor, e.Method, e.Path,
+			e.Target, strconv.Itoa(e.Status), e.IP, e.Reason,
+		})
+	})
+	if err != nil {
+		return err
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+func streamAuditJSON(ctx context.Context, dst io.Writer, a *audit.Auditor, filter audit.StreamFilter) error {
+	bw := bufio.NewWriter(dst)
+	if err := bw.WriteByte('['); err != nil {
+		return err
+	}
+	first := true
+	err := a.Stream(ctx, filter, func(e audit.Event) error {
+		if !first {
+			if err := bw.WriteByte(','); err != nil {
+				return err
+			}
+		}
+		first = false
+		b, err := json.Marshal(e)
+		if err != nil {
+			return err
+		}
+		_, err = bw.Write(b)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if err := bw.WriteByte(']'); err != nil {
+		return err
+	}
+	return bw.Flush()
 }
 
 // exportMethods is the set a caller may filter on. Restricting it keeps an
@@ -138,8 +199,10 @@ func parseStreamFilter(req *http.Request) (audit.StreamFilter, error) {
 		Until: q.Get("until"),
 		Actor: strings.TrimSpace(q.Get("actor")),
 	}
-	if len(q["since"]) > 1 || len(q["until"]) > 1 {
-		return f, errors.New("audit time filters may only be supplied once")
+	for _, key := range []string{"since", "until", "format", "actor", "method", "status"} {
+		if len(q[key]) > 1 {
+			return f, fmt.Errorf("audit export parameter %s may only be supplied once", key)
+		}
 	}
 	if err := f.ValidateTimeBounds(); err != nil {
 		return f, err

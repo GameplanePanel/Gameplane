@@ -14,6 +14,16 @@ import (
 )
 
 func TestPostgresAuditRetention(t *testing.T) {
+	retentionPrefixes(t, postgresAuditStores(t))
+}
+
+func TestPostgresAuditExportWindow(t *testing.T) {
+	create := postgresAuditStores(t)
+	checkExportWindow(t, create(t))
+}
+
+func postgresAuditStores(t *testing.T) func(*testing.T) *db.Store {
+	t.Helper()
 	dsn := os.Getenv("GAMEPLANE_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("GAMEPLANE_TEST_POSTGRES_DSN not set")
@@ -23,7 +33,7 @@ func TestPostgresAuditRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = admin.Close() })
-	retentionPrefixes(t, func(t *testing.T) *db.Store {
+	return func(t *testing.T) *db.Store {
 		t.Helper()
 		ctx := t.Context()
 		var suffix [8]byte
@@ -55,5 +65,5 @@ func TestPostgresAuditRetention(t *testing.T) {
 			t.Fatal(err)
 		}
 		return store
-	})
+	}
 }

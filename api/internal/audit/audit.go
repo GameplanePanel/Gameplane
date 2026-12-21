@@ -1096,6 +1096,9 @@ type responseRecorder struct {
 	status int
 }
 
+// Unwrap lets a response controller interrupt a blocked export write.
+func (r *responseRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 func (r *responseRecorder) WriteHeader(code int) {
 	r.status = code
 	r.ResponseWriter.WriteHeader(code)
@@ -1169,74 +1172,6 @@ func (a *Auditor) Page(req *http.Request, limit int, before int64) ([]Event, err
 		return nil, fmt.Errorf("iterate audit page: %w", err)
 	}
 	return out, nil
-}
-
-// StreamFilter narrows an export. The zero value streams everything.
-//
-// It deliberately mirrors the dashboard's audit-page filters so an export
-// contains exactly the rows the operator is looking at — the page filters
-// client-side over the pages it has scrolled, which is a different (and
-// smaller) set than the table holds.
-type StreamFilter struct {
-	Since  string // RFC3339 lower bound, inclusive; "" = unbounded
-	Until  string // RFC3339 upper bound, inclusive; "" = unbounded
-	Actor  string // case-insensitive substring; "" = any
-	Method string // exact HTTP method; "" = any
-	// StatusMin/StatusMax bound the HTTP status inclusively. StatusMax == 0 means no status filter.
-	StatusMin int
-	StatusMax int
-}
-
-// likeEscape neutralizes the LIKE wildcards so an actor containing "%" or
-// "_" matches literally instead of broadening the export.
-func likeEscape(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
-}
-
-// Stream invokes fn for every audit event matching f, oldest-first. It
-// iterates rows rather than buffering. Compare actual instants when filtering
-// across middleware, policy and legacy timestamps with different precision.
-func (a *Auditor) Stream(ctx context.Context, f StreamFilter, fn func(Event) error) error {
-	since, until, err := f.bounds()
-	if err != nil {
-		return err
-	}
-	actorPattern := "%" + likeEscape(strings.ToLower(f.Actor)) + "%"
-	rows, err := a.db.DB.QueryContext(ctx,
-		`SELECT id, ts, actor, method, path, COALESCE(target,''), status, COALESCE(ip,''), COALESCE(reason,''), COALESCE(source,'')
-		 FROM audit_events
-		 WHERE (? = '' OR LOWER(actor) LIKE ? ESCAPE '\')
-		   AND (? = '' OR method = ?)
-		   AND (? = 0 OR (status >= ? AND status <= ?))
-		 ORDER BY id ASC`,
-		f.Actor, actorPattern,
-		f.Method, f.Method,
-		f.StatusMax, f.StatusMin, f.StatusMax,
-	)
-	if err != nil {
-		return fmt.Errorf("query audit export: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var e Event
-		if err := rows.Scan(&e.ID, &e.TS, &e.Actor, &e.Method, &e.Path, &e.Target, &e.Status, &e.IP, &e.Reason, &e.Source); err != nil {
-			return fmt.Errorf("read audit export: %w", err)
-		}
-		if f.Since != "" || f.Until != "" {
-			at, known := storedTimestamp(e.TS)
-			if !known || f.Since != "" && at.Before(since) || f.Until != "" && at.After(until) {
-				continue
-			}
-		}
-		if err := fn(e); err != nil {
-			return err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate audit export: %w", err)
-	}
-	return nil
 }
 
 // ---- retention ----
