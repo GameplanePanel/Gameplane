@@ -45,13 +45,14 @@ func handOverFrom(root string, uid, gid int, fromUIDs, fromGIDs []int) (int, err
 	if err != nil {
 		return 0, err
 	}
-	w := handOver{uid: uid, gid: gid, fromUIDs: fromUIDs, fromGIDs: fromGIDs}
+	w := handOver{uid: uid, gid: gid, self: unix.Getuid(), fromUIDs: fromUIDs, fromGIDs: fromGIDs}
 	_ = w.dir(rootFD, "") // the root folder itself is never handed over
 	return w.changed, w.err
 }
 
 type handOver struct {
 	uid, gid           int
+	self               int // the agent's own uid
 	fromUIDs, fromGIDs []int
 	changed            int
 	err                error
@@ -120,7 +121,10 @@ func (w *handOver) entry(dirFD int, rel, name string) bool {
 	// reason a folder whose content was not all handed over keeps its owner
 	// and group until a later walk finishes it.
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-		fd, err := openat(dirFD, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		fd, err := w.openDir(dirFD, name, int(st.Uid), uid >= 0)
+		if errors.Is(err, errNotOurs) {
+			return true
+		}
 		if w.failed(err, "open", rel) {
 			return missing(err)
 		}
@@ -136,4 +140,35 @@ func (w *handOver) entry(dirFD int, rel, name string) bool {
 	}
 	w.changed++
 	return true
+}
+
+// errNotOurs marks a folder the agent cannot enter and has nothing to hand
+// over in: its owner is neither an agent id nor a former game uid.
+var errNotOurs = errors.New("folder of another user")
+
+// openDir opens the folder name of dirFD (owned by owner) for the walk. The
+// agent holds CHOWN but no right to read other users' folders, so:
+//   - a folder it moves (moving) but cannot enter, such as a 0700 folder of
+//     the former game uid, first becomes the agent's own; it goes to the game
+//     once its content is done, and stays the agent's until then;
+//   - a folder it cannot enter and does not move (the game's own, including
+//     one an earlier walk finished) is left alone: errNotOurs. Everything the
+//     agent or a former game uid wrote was moved before its folder was, so a
+//     repeated walk never stops on finished work.
+func (w *handOver) openDir(dirFD int, name string, owner int, moving bool) (int, error) {
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := openat(dirFD, name, flags, 0)
+	if !errors.Is(err, unix.EACCES) {
+		return fd, err
+	}
+	if !moving {
+		return -1, errNotOurs
+	}
+	if owner == w.self {
+		return -1, err
+	}
+	if err := unix.Fchownat(dirFD, name, w.self, -1, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return -1, fmt.Errorf("take folder to enter it: %w", err)
+	}
+	return openat(dirFD, name, flags, 0)
 }
