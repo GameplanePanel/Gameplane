@@ -20,7 +20,9 @@ const handOverChildEnv = "GAMEPLANE_HANDOVER_CHILD"
 // alone, and is cut short by a folder nobody can enter; the folder above it
 // must stay the agent's so that a second walk, once the obstacle is gone, can
 // still get in and finish. A third walk over the finished tree must succeed:
-// the init container repeats it at every start. Root only prepares the tree
+// the init container repeats it at every start. Last, a former-uid file that
+// an older walk left inside a game folder is skipped while the game runs and
+// moved by the walk before the game starts. Root only prepares the tree
 // and launches the walks. CI runs this single compiled test under sudo;
 // ordinary test runs skip it.
 func TestHandOverInterruptedAcrossUIDs(t *testing.T) {
@@ -106,11 +108,12 @@ func TestHandOverInterruptedAcrossUIDs(t *testing.T) {
 	if err := os.Chmod(filepath.Join(root, "world/stuck"), 0); err != nil {
 		t.Fatal(err)
 	}
-	walk := func(wantErr bool) {
+	walk := func(wantErr bool, beforeStart ...bool) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), childBinary, "-test.run=^TestHandOverInterruptedAcrossUIDs$", "-test.v")
 		cmd.Env = append(os.Environ(), handOverChildEnv+"=1", "GAMEPLANE_HANDOVER_ROOT="+root,
-			"GAMEPLANE_HANDOVER_UID="+strconv.Itoa(game), "GAMEPLANE_HANDOVER_FROM="+strconv.Itoa(former), "GAMEPLANE_HANDOVER_WANT_ERR="+strconv.FormatBool(wantErr))
+			"GAMEPLANE_HANDOVER_UID="+strconv.Itoa(game), "GAMEPLANE_HANDOVER_FROM="+strconv.Itoa(former), "GAMEPLANE_HANDOVER_WANT_ERR="+strconv.FormatBool(wantErr),
+			"GAMEPLANE_HANDOVER_BEFORE_START="+strconv.FormatBool(len(beforeStart) > 0 && beforeStart[0]))
 		cmd.SysProcAttr = &syscall.SysProcAttr{
 			Credential:  &syscall.Credential{Uid: agent, Gid: agent, Groups: []uint32{}},
 			AmbientCaps: []uintptr{unix.CAP_CHOWN},
@@ -161,6 +164,30 @@ func TestHandOverInterruptedAcrossUIDs(t *testing.T) {
 	// longer enter, succeeds and changes nothing.
 	walk(false)
 	check("third", finished)
+
+	// An older walk handed world/legacy over with a former-uid file inside.
+	legacy := filepath.Join(root, "world/legacy")
+	if err := os.Mkdir(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(filepath.Join(legacy, "f"), former, former); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(legacy, game, game); err != nil {
+		t.Fatal(err)
+	}
+	finished["world/legacy"] = game
+	finished["world/legacy/f"] = former
+	// While the game runs the walk leaves the game's folders alone.
+	walk(false)
+	check("running-game", finished)
+	// Before the game starts it looks inside them and gives them back.
+	finished["world/legacy/f"] = game
+	walk(false, true)
+	check("before-start", finished)
 }
 
 // runHandOverChild is the walk itself, running as the agent uid.
@@ -174,7 +201,11 @@ func runHandOverChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := HandOver(os.Getenv("GAMEPLANE_HANDOVER_ROOT"), uid, uid, []int{from})
+	handOver := HandOver
+	if os.Getenv("GAMEPLANE_HANDOVER_BEFORE_START") == "true" {
+		handOver = HandOverBeforeStart
+	}
+	changed, err := handOver(os.Getenv("GAMEPLANE_HANDOVER_ROOT"), uid, uid, []int{from})
 	t.Logf("uid %d changed %d entries, err %v", os.Getuid(), changed, err)
 	if (err != nil) != wantErr {
 		t.Fatalf("err = %v, want an error: %v", err, wantErr)

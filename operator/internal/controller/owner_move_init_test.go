@@ -99,6 +99,14 @@ func TestApplyAgentOwnerMoveInit(t *testing.T) {
 		if mounts := pod.InitContainers[0].VolumeMounts; len(mounts) != 1 || mounts[0].Name != "data" {
 			t.Fatalf("mounts = %+v, want the agent's", mounts)
 		}
+		// A changed mount path while stopped: the data root follows the agent's.
+		moved := slices.Clone(moving)
+		moved[1] = "--data-root=/new"
+		pod = ownerMoveInitPod(moved...)
+		applyAgentOwnerMoveInit(pod, prior, false)
+		if !slices.Contains(pod.InitContainers[0].Args, "--data-root=/new") || slices.Contains(pod.InitContainers[0].Args, "--data-root=/srv") {
+			t.Fatalf("args = %v, want --data-root=/new", pod.InitContainers[0].Args)
+		}
 	})
 	t.Run("applying twice keeps one move container", func(t *testing.T) {
 		pod := ownerMoveInitPod(moving...)

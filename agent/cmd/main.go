@@ -143,7 +143,7 @@ func main() {
 	slog.SetDefault(logger)
 
 	if handOverOnly {
-		if err := handOverFiles(logger, dataRoot, chownUID, chownGID, chownFrom); err != nil {
+		if err := handOverFiles(logger, dataRoot, chownUID, chownGID, chownFrom, true); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -152,7 +152,7 @@ func main() {
 		// The ordinary repair of what the agent wrote runs in the background.
 		// A move from a former game uid already ran to completion in the
 		// init container (--hand-over-only) before the game started.
-		go func() { _ = handOverFiles(logger, dataRoot, chownUID, chownGID, chownFrom) }()
+		go func() { _ = handOverFiles(logger, dataRoot, chownUID, chownGID, chownFrom, false) }()
 	}
 
 	if err := validateTLSFlags(certFile, keyFile); err != nil {
@@ -479,9 +479,9 @@ func envOr(key, fallback string) string {
 // wrote or a former game user owns (files.HandOver), logs the outcome and
 // returns the first error. The agent runs it in the background: a large data
 // folder takes a while, and the game and the file browser do not wait for
-// it. With --hand-over-only it runs alone, in the init container that holds
-// the game back after a change of game uid.
-func handOverFiles(logger *slog.Logger, dataRoot string, uid, gid int, from string) error {
+// it. With --hand-over-only it runs alone (beforeStart), in the init
+// container that holds the game back after a change of game uid.
+func handOverFiles(logger *slog.Logger, dataRoot string, uid, gid int, from string, beforeStart bool) error {
 	if uid <= 0 {
 		logger.Info("no game uid to hand files to")
 		return nil
@@ -498,7 +498,11 @@ func handOverFiles(logger *slog.Logger, dataRoot string, uid, gid int, from stri
 		}
 		fromUIDs = append(fromUIDs, n)
 	}
-	changed, err := files.HandOver(dataRoot, uid, gid, fromUIDs)
+	handOver := files.HandOver
+	if beforeStart {
+		handOver = files.HandOverBeforeStart
+	}
+	changed, err := handOver(dataRoot, uid, gid, fromUIDs)
 	if err != nil {
 		logger.Warn("hand files to the game user", "uid", uid, "changed", changed, "err", err)
 		return fmt.Errorf("hand files to uid %d: %w", uid, err)

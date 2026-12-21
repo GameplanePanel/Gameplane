@@ -21,6 +21,20 @@ var legacyAgentIDs = []int{65532, 643143}
 // handed over keeps its owner, so the agent can still enter it and finish the
 // job at a later start. The agent needs the CHOWN capability.
 func HandOver(root string, uid, gid int, fromUIDs []int) (int, error) {
+	return handOverIDs(root, uid, gid, fromUIDs, false)
+}
+
+// HandOverBeforeStart is HandOver for a pod whose game has not started (the
+// owner-move init container). It also enters the game's own folders that the
+// agent cannot read, by taking each for the time of the walk and giving it
+// back, so former-uid files that an older walk left behind such a folder are
+// found and moved too. While the game runs that would lock it out of its own
+// folders, so HandOver skips them.
+func HandOverBeforeStart(root string, uid, gid int, fromUIDs []int) (int, error) {
+	return handOverIDs(root, uid, gid, fromUIDs, true)
+}
+
+func handOverIDs(root string, uid, gid int, fromUIDs []int, beforeStart bool) (int, error) {
 	if uid <= 0 {
 		return 0, nil
 	}
@@ -35,24 +49,29 @@ func HandOver(root string, uid, gid int, fromUIDs []int) (int, error) {
 			gids = append(gids, id)
 		}
 	}
-	return handOverFrom(root, uid, gid, uids, gids)
+	return handOverWalk(root, uid, gid, uids, gids, beforeStart)
 }
 
 // handOverFrom walks root: entries owned by a uid in fromUIDs take uid, and
 // entries in a group of fromGIDs take gid (when positive).
 func handOverFrom(root string, uid, gid int, fromUIDs, fromGIDs []int) (int, error) {
+	return handOverWalk(root, uid, gid, fromUIDs, fromGIDs, false)
+}
+
+func handOverWalk(root string, uid, gid int, fromUIDs, fromGIDs []int, beforeStart bool) (int, error) {
 	rootFD, err := openRoot(root)
 	if err != nil {
 		return 0, err
 	}
-	w := handOver{uid: uid, gid: gid, self: unix.Getuid(), fromUIDs: fromUIDs, fromGIDs: fromGIDs}
+	w := handOver{uid: uid, gid: gid, self: unix.Getuid(), fromUIDs: fromUIDs, fromGIDs: fromGIDs, beforeStart: beforeStart}
 	_ = w.dir(rootFD, "") // the root folder itself is never handed over
 	return w.changed, w.err
 }
 
 type handOver struct {
 	uid, gid           int
-	self               int // the agent's own uid
+	self               int  // the agent's own uid
+	beforeStart        bool // the game is not running (HandOverBeforeStart)
 	fromUIDs, fromGIDs []int
 	changed            int
 	err                error
@@ -121,9 +140,13 @@ func (w *handOver) entry(dirFD int, rel, name string) bool {
 	// reason a folder whose content was not all handed over keeps its owner
 	// and group until a later walk finishes it.
 	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-		fd, err := w.openDir(dirFD, name, int(st.Uid), uid >= 0)
+		fd, took, err := w.openDir(dirFD, name, int(st.Uid), uid >= 0)
 		if errors.Is(err, errNotOurs) {
 			return true
+		}
+		if took && uid < 0 {
+			// A game folder taken only to look inside goes back to the game.
+			uid = w.uid
 		}
 		if w.failed(err, "open", rel) {
 			return missing(err)
@@ -142,8 +165,7 @@ func (w *handOver) entry(dirFD int, rel, name string) bool {
 	return true
 }
 
-// errNotOurs marks a folder the agent cannot enter and has nothing to hand
-// over in: its owner is neither an agent id nor a former game uid.
+// errNotOurs marks a folder the walk cannot enter and leaves alone.
 var errNotOurs = errors.New("folder of another user")
 
 // openDir opens the folder name of dirFD (owned by owner) for the walk. The
@@ -151,24 +173,29 @@ var errNotOurs = errors.New("folder of another user")
 //   - a folder it moves (moving) but cannot enter, such as a 0700 folder of
 //     the former game uid, first becomes the agent's own; it goes to the game
 //     once its content is done, and stays the agent's until then;
-//   - a folder it cannot enter and does not move (the game's own, including
-//     one an earlier walk finished) is left alone: errNotOurs. Everything the
-//     agent or a former game uid wrote was moved before its folder was, so a
-//     repeated walk never stops on finished work.
-func (w *handOver) openDir(dirFD int, name string, owner int, moving bool) (int, error) {
+//   - before the game starts, a game folder it cannot enter is taken the same
+//     way and given back to the game once its content is done (took), since
+//     an older walk may have handed it over with former-uid files inside;
+//   - any other folder it cannot enter is left alone: errNotOurs. That covers
+//     the game's own folders while the game runs (taking one would lock the
+//     game out) and folders of other users. This walk moves everything inside
+//     a folder before the folder, so a repeated walk never stops on its own
+//     finished work.
+func (w *handOver) openDir(dirFD int, name string, owner int, moving bool) (int, bool, error) {
 	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	fd, err := openat(dirFD, name, flags, 0)
 	if !errors.Is(err, unix.EACCES) {
-		return fd, err
+		return fd, false, err
 	}
-	if !moving {
-		return -1, errNotOurs
+	if !moving && (!w.beforeStart || owner != w.uid) {
+		return -1, false, errNotOurs
 	}
 	if owner == w.self {
-		return -1, err
+		return -1, false, err
 	}
 	if err := unix.Fchownat(dirFD, name, w.self, -1, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return -1, fmt.Errorf("take folder to enter it: %w", err)
+		return -1, false, fmt.Errorf("take folder to enter it: %w", err)
 	}
-	return openat(dirFD, name, flags, 0)
+	fd, err = openat(dirFD, name, flags, 0)
+	return fd, true, err
 }

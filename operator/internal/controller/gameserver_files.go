@@ -188,8 +188,18 @@ func applyAgentOwnerMoveInit(pod, prior *corev1.PodSpec, refresh bool) {
 					// volumes: a version change that drops a mod volume while
 					// stopped must not leave a mount with no volume. Unchanged
 					// volumes keep the prior container as it was.
+					// The data root follows the mount path the same way.
 					if agent != nil {
 						kept.VolumeMounts = slices.Clone(agent.VolumeMounts)
+						for _, a := range agent.Args {
+							if strings.HasPrefix(a, "--data-root=") {
+								for i, k := range kept.Args {
+									if strings.HasPrefix(k, "--data-root=") {
+										kept.Args[i] = a
+									}
+								}
+							}
+						}
 					}
 					pod.InitContainers = append([]corev1.Container{kept}, pod.InitContainers...)
 				}
