@@ -162,21 +162,43 @@ func TestStreamScopeServiceLifetime(t *testing.T) {
 	id := scope.WorkloadIdentity{Cluster: scope.DefaultCluster, RegistrationUID: "home-id", Namespace: scope.DefaultNamespace, NamespaceUID: "old"}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	result := tickResult(context.WithValue(ctx, subscriberKey{}, "private"), pin, id)
-	select {
-	case request := <-started:
-		if request.Value(subscriberKey{}) != nil {
-			t.Fatal("shared read inherited a subscriber's context")
+	waitForLookup := func() context.Context {
+		t.Helper()
+		select {
+		case request := <-started:
+			if request.Value(subscriberKey{}) != nil {
+				t.Fatal("shared read inherited a subscriber's context")
+			}
+			return request
+		case <-ctx.Done():
+			t.Fatal("scope lookup did not reach the client")
+			return nil
 		}
-		stop()
+	}
+	waitForStop := func(request context.Context) {
+		t.Helper()
 		select {
 		case <-request.Done():
 		case <-ctx.Done():
-			t.Fatal("shared read survived service shutdown")
+			t.Fatal("shared lookup kept running")
 		}
-	case <-ctx.Done():
-		t.Fatal("scope lookup did not reach the client")
 	}
+
+	subscriber := context.WithValue(ctx, subscriberKey{}, "private")
+	single, leave := context.WithCancel(subscriber)
+	defer leave()
+	abandoned := tickResult(single, pin, id)
+	first := waitForLookup()
+	leave()
+	waitForStop(first)
+	if <-abandoned || lifetime.Err() != nil {
+		t.Fatal("leaving must stop an abandoned read without stopping the service")
+	}
+
+	result := tickResult(subscriber, pin, id)
+	second := waitForLookup()
+	stop()
+	waitForStop(second)
 	if <-result || ctx.Err() != nil || pin.CurrentStreamScope(ctx, id) {
 		t.Fatal("service shutdown must refuse pending and future lookups without canceling the caller")
 	}

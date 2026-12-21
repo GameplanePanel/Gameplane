@@ -155,21 +155,23 @@ func (r *Registry) managementLocked() *Client {
 	return r.clients[r.defaultID]
 }
 
-// NewRegistry returns an empty Registry whose default cluster is defaultID.
-func NewRegistry(defaultID string) *Registry {
-	return NewRegistryWithContext(context.Background(), defaultID)
-}
-
 // NewRegistryWithContext binds shared lookups to the API process lifetime.
 // Pass the service context here. Each request supplies its own deadline.
 func NewRegistryWithContext(ctx context.Context, defaultID string) *Registry {
+	reg := NewRegistry(defaultID)
+	reg.streamLifetime = ctx
+	return reg
+}
+
+// NewRegistry returns an empty Registry whose default cluster is defaultID.
+func NewRegistry(defaultID string) *Registry {
 	return &Registry{
 		clients:        map[string]*Client{},
 		uids:           map[string]types.UID{},
 		defaultID:      defaultID,
 		operations:     map[string]*registrationSequence{},
 		identities:     map[string]credentialIdentity{},
-		streamLifetime: ctx,
+		streamLifetime: context.Background(),
 		streamScopes:   map[streamScopeKey]*streamScopeBatch{},
 	}
 }

@@ -18,6 +18,7 @@ type streamScopeKey struct {
 }
 
 type streamScopeBatch struct {
+	key     streamScopeKey
 	waiters int
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -36,7 +37,9 @@ func (p WorkloadClientPin) CurrentStreamScope(ctx context.Context, id scope.Work
 	r.mu.Lock()
 	b := r.streamScopes[key]
 	if b == nil {
-		b = r.startStreamScopeLocked(key)
+		b = &streamScopeBatch{key: key, done: make(chan struct{})}
+		r.streamScopes[key] = b
+		time.AfterFunc(streamScopeWindow, b.check)
 	}
 	b.waiters++
 	r.mu.Unlock()
@@ -53,22 +56,19 @@ func (p WorkloadClientPin) CurrentStreamScope(ctx context.Context, id scope.Work
 		if r.streamScopes[key] == b {
 			delete(r.streamScopes, key)
 		}
-		b.cancel()
+		if b.cancel != nil {
+			b.cancel()
+		}
 	}
 	r.mu.Unlock()
 	return false
 }
 
-func (r *Registry) startStreamScopeLocked(key streamScopeKey) *streamScopeBatch {
-	lookup, cancel := context.WithCancel(r.streamLifetime)
-	b := &streamScopeBatch{cancel: cancel, done: make(chan struct{})}
-	r.streamScopes[key] = b
-	time.AfterFunc(streamScopeWindow, func() { r.checkStreamScope(lookup, key, b) })
-	return b
-}
-
-func (r *Registry) checkStreamScope(ctx context.Context, key streamScopeKey, b *streamScopeBatch) {
-	defer b.cancel()
+// The timer starts one service-owned read after enrollment closes.
+// A group abandoned before then never allocates a lookup context.
+func (b *streamScopeBatch) check() {
+	key := b.key
+	r := key.pin.registry
 	defer close(b.done)
 	r.mu.Lock()
 	if r.streamScopes[key] != b {
@@ -76,7 +76,10 @@ func (r *Registry) checkStreamScope(ctx context.Context, key streamScopeKey, b *
 		return
 	}
 	delete(r.streamScopes, key)
+	ctx, cancel := context.WithCancel(r.streamLifetime)
+	b.cancel = cancel
 	r.mu.Unlock()
+	defer cancel()
 	if ctx.Err() != nil || !key.pin.Current(r, key.pin.cluster) {
 		return
 	}
