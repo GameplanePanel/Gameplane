@@ -82,10 +82,26 @@ func uploadRecord(name string) *corev1.ConfigMap {
 }
 
 func TestUploadRequiresIdentifiedBundle(t *testing.T) {
-	for _, scenario := range []string{"empty", "missing UID", "missing version", "different module"} {
+	cm := uploadRecord("module-upload-factorio")
+	if !uploadMatches(cm, "factorio") {
+		t.Fatal("identified ConfigMap with a plain-text manifest was rejected")
+	}
+	for _, scenario := range []string{
+		"empty", "missing UID", "missing version", "different module",
+		"unmanaged", "missing package label", "different package label", "deleting",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			cm := uploadRecord("module-upload-factorio")
 			switch scenario {
+			case "unmanaged":
+				delete(cm.Labels, labelModuleUpload)
+			case "missing package label":
+				delete(cm.Labels, labelUploadModuleName)
+			case "different package label":
+				cm.Labels[labelUploadModuleName] = "other"
+			case "deleting":
+				now := metav1.Now()
+				cm.DeletionTimestamp = &now
 			case "empty":
 				cm.Data = nil
 			case "missing UID":

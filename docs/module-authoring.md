@@ -407,12 +407,23 @@ verification, include the `verify` object on updates. Omitting its
 Only set it to `false` when you intend to disable that check.
 
 `type: upload` sources index ConfigMaps labeled `gameplane.local/module-upload: "true"`.
-Each ConfigMap holds one bundle's files under their canonical names. On combined
-installations the chart points the operator's `--module-configmap-namespace` at
-the API credentials namespace. The dashboard's **Upload module**
-flow creates these via `POST /modules/sources/{name}/upload`
-(tar.gz/zip, ≤ 900 KiB), but a hand-applied ConfigMap indexes exactly
-the same way:
+On combined installations the chart sets the operator's
+`--module-configmap-namespace` to the API credentials namespace.
+**Upload module** calls `POST /modules/sources/{name}/upload` with a tar.gz or
+zip archive. Keep the archive and the unpacked bundle files within 900 KiB.
+
+For a canary, publish to a separate test cluster. A second upload source
+shares the package. Keep the previous archive for recovery. A version pin
+can stop resolving after a replacement, and the same version can carry
+changed bytes. Verify the synchronized digest before updating production.
+
+For a hand-applied ConfigMap, use `data` for plain text or `binaryData`
+for base64-encoded file contents. Use each file key only once. For the panel
+to replace the package, the ConfigMap name must be `module-upload-` followed
+by the name in `module.yaml`. Include both labels below and use the same
+package name in `gameplane.local/module-name`. Avoid duplicate ConfigMaps
+for a package. Direct Kubernetes writes bypass panel permissions, so restrict
+write access to this namespace.
 
 ```yaml
 apiVersion: v1
@@ -420,8 +431,10 @@ kind: ConfigMap
 metadata:
   name: module-upload-mygame
   namespace: gameplane-system-credentials
-  labels: { gameplane.local/module-upload: "true" }
-binaryData:        # or stringData for plain YAML
+  labels:
+    gameplane.local/module-upload: "true"
+    gameplane.local/module-name: mygame
+binaryData:
   module.yaml: <base64>
   template.yaml: <base64>
 ```
