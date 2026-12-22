@@ -39,3 +39,9 @@ How the spec applies it, where the words leave room:
 - Panel admins keep the list; it starts with Discord and Steam. An addon must also declare each domain, and it is accepted per server.
 - A Discord webhook address is itself a secret, so Discord webhook calls always go through the sidecar.
 - The database and custom components stay without outside access.
+
+## Planning notes (2026-12-22, no decision open)
+
+- FR-046 corrected: the servers of a standalone panel live on registered clusters with their own operator, so programs run there too (research R19).
+- Checked on a real Rust server: it has no command for a chat message to one player. Greetings and warnings on Rust go to everyone; the rule editor offers a private message only for games that have one (research R1).
+- What Rust sends when players join, leave, chat in a team or die has to be recorded with a real player before the Rust screens are designed. A row that turns out impossible goes back to the maintainer (FR-041).

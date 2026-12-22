@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Ready for planning (OD-1 to OD-3 settled by the maintainer on 2026-12-22; see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
+**Status**: Planned (OD-1 to OD-3 settled by the maintainer on 2026-12-22; see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
 
 **Input**: User description: "add specific per module "addons" here an example currently rust is raw rcon and basic feature but some rcon client like https://www.rustadmin.com/ or https://rcon.io/ have way way more feature. what i want is the following each module can add it own extension to the feature set to have complete app like these into a addons part of gameplane per server. it will build ui from shared component that respect the gameplane design patter and it could also create its own component if nothing fit."
 
@@ -277,7 +277,7 @@ A panel admin sees, before installing or updating a module, which addons it brin
 - **FR-043**: The module authoring tool MUST create a starting addon, check an addon offline and preview it with sample data.
 - **FR-044**: The author documentation MUST describe every shared component, data source, action, trigger and effect, and how to build a custom component, with a complete example.
 - **FR-045**: The Addons area, every shared component and the Rust and Minecraft screens MUST be designed in the dashboard design file before they are built, for desktop and mobile width.
-- **FR-046**: Addons MUST work on the panel's own cluster and on registered remote clusters. On a standalone panel, which runs no extra programs, screens and actions MUST work and the parts that need a program MUST say they are not available.
+- **FR-046**: Addons MUST work on the panel's own cluster and on registered remote clusters. On a standalone panel, whose servers all live on registered clusters, they MUST work the same way.
 
 ### Out of scope
 
