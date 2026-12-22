@@ -101,7 +101,8 @@ func run(ctx context.Context, args []string) error {
 		b.result.Errors = append(b.result.Errors, "run interrupted")
 	}
 	if runErr != nil {
-		b.result.Errors = append(b.result.Errors, runErr.Error())
+		progress("measuring stopped: %s", firstLine(runErr))
+		b.result.Errors = append(b.result.Errors, firstLine(runErr))
 	}
 	b.save()
 	var cleanErr error
@@ -140,10 +141,8 @@ func (b *bench) measure(ctx context.Context) error {
 		s := &b.result.Steps[len(b.result.Steps)-1]
 		if err := b.bringUp(ctx, prev, s); err != nil {
 			s.Failed = true
-			s.addError("bring-up: %s", firstLine(err))
 			b.podStates(context.WithoutCancel(ctx), s)
-			b.save()
-			return nil
+			return fmt.Errorf("bring-up to N=%d: %w", n, err)
 		}
 		b.save()
 		stop, finished := b.steady(ctx, s)
