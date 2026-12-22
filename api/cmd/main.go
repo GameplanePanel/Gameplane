@@ -371,7 +371,7 @@ func main() {
 
 	httpmetrics.Register(store.DB, Version)
 	r := chi.NewRouter()
-	r.Use(httpmetrics.Middleware(isStreamingRequest)) // outside Recoverer: panics count as 500
+	r.Use(httpmetrics.Middleware(isMetricsStream)) // outside Recoverer: panics count as 500
 	r.Use(middleware.RequestID, middleware.Recoverer)
 	// First, so no later middleware hides the connection's read deadline from it.
 	r.Use(bodyReadDeadline(bodyReadTimeout, bodyIdleTimeout))
@@ -1199,6 +1199,14 @@ func isStreamingRequest(req *http.Request) bool {
 		return true
 	}
 	return isLargeTransferPath(req.Method, req.URL.Path)
+}
+
+// isMetricsStream reports whether the request metrics count req as a stream.
+// Following a system log keeps the app-wide timeout but runs until it, so its
+// duration says nothing about how fast the API answers.
+func isMetricsStream(req *http.Request) bool {
+	return isStreamingRequest(req) || req.Method == http.MethodGet &&
+		strings.HasPrefix(req.URL.Path, "/admin/system-logs/") && req.URL.Query().Get("follow") == "true"
 }
 
 // isLargeTransferPath reports whether req is one of the file/log/capture

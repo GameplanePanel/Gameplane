@@ -122,19 +122,21 @@ func methodLabel(method string) string {
 }
 
 // routeLabel returns the chi route pattern that served req, never any part of
-// the requested path. A request refused before routing has no pattern, and one
-// that a subrouter did not route keeps the mount's trailing "/*"; both are
-// unmatched, as is a 404 or 405 for a method and path no route accepts.
+// the requested path. A request refused before routing has no pattern and is
+// unmatched. So is one that no route accepts: it ends in 404 or 405, or keeps
+// the trailing "/*" of the subrouter that did not route it. A handler
+// registered on a wildcard keeps its pattern.
 func routeLabel(req *http.Request, status int) string {
 	rctx := chi.RouteContext(req.Context())
 	if rctx == nil {
 		return unmatched
 	}
 	pattern := rctx.RoutePattern()
-	if pattern == "" || strings.HasSuffix(pattern, "/*") {
+	if pattern == "" {
 		return unmatched
 	}
-	if (status == http.StatusNotFound || status == http.StatusMethodNotAllowed) && rctx.Routes != nil {
+	suspect := status == http.StatusNotFound || status == http.StatusMethodNotAllowed || strings.HasSuffix(pattern, "/*")
+	if suspect && rctx.Routes != nil {
 		path := req.URL.RawPath
 		if path == "" {
 			path = req.URL.Path

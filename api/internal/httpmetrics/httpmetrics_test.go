@@ -34,6 +34,7 @@ func testRouter() *chi.Mux {
 			r.Post("/act", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) })
 		})
 	})
+	r.HandleFunc("/wild/*", ok)
 	return r
 }
 
@@ -53,6 +54,7 @@ func TestMiddlewareLabels(t *testing.T) {
 		{"root wrong method", http.MethodDelete, "/plain", "DELETE", unmatched, "405"},
 		{"subrouter wrong method", http.MethodDelete, "/items/abc", "DELETE", unmatched, "405"},
 		{"unknown method", "BREW", "/plain", otherMethod, unmatched, "405"},
+		{"wildcard handler", http.MethodGet, "/wild/a/b", "GET", "/wild/*", "200"},
 		{"panic", http.MethodGet, "/panic", "GET", "/panic", "500"},
 	}
 	r := testRouter()
