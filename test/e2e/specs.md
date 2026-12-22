@@ -46,6 +46,12 @@ The `test/e2e` module is Gameplane's end-to-end test suite: it stands up a real 
 
 It was one of three `go.work` modules without CI lint coverage until this feature (`api`, `agent`, and `test/e2e` — see FR-001); all 15 `go.work` members (`netguard`, `gameaction`, `gameproto`, `gameversion`, `telemetryschema`, `themepkg`, `bundlefetch`, `i18n`, `gp-module`, `operator`, `agent`, `api`, `sentinel`, `telemetry-receiver`, and `test/e2e`) are golangci-lint gated in CI now — see the `lint` job's matrix in `.github/workflows/ci.yaml`. `test/e2e` lints with `--build-tags=e2e`, same tier as `operator`/`api`'s `--build-tags=envtest`, run as their own step so the catch-all lint step excludes all three and nothing is linted twice.
 
+### Scalability benchmark (not a test)
+
+`cmd/scale-bench` measures the operator, the API and the kube-apiserver at growing GameServer counts on a disposable
+kind cluster, with game pods simulated by KWOK and agent heartbeats sent by the tool. It is opt-in: no bucket and no CI
+job runs it, and CI only compiles it and runs its unit tests. Measured results are in `docs/scalability.md`.
+
 ### Modpack drills (spec 035)
 
 `TestGameServer_Modpack_CurseForgeThenModrinth`, `TestGameServer_Modpack_PinSurvivesRestarts` and
