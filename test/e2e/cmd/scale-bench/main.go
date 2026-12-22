@@ -97,9 +97,6 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("%d benchmark GameServers already exist; run --cleanup-only first", len(existing))
 	}
 	runErr := b.measure(ctx)
-	if ctx.Err() != nil {
-		b.result.Errors = append(b.result.Errors, "run interrupted")
-	}
 	if runErr != nil {
 		progress("measuring stopped: %s", firstLine(runErr))
 		b.result.Errors = append(b.result.Errors, firstLine(runErr))
@@ -149,8 +146,7 @@ func (b *bench) measure(ctx context.Context) error {
 		if !finished {
 			stop()
 			s.Failed = true
-			s.addError("interrupted: %v", ctx.Err())
-			return nil
+			return fmt.Errorf("interrupted at N=%d: %w", n, ctx.Err())
 		}
 		b.save()
 		b.singleOps(ctx, s)
@@ -161,10 +157,9 @@ func (b *bench) measure(ctx context.Context) error {
 		}
 		b.podStates(ctx, s)
 		b.save()
-		if ctx.Err() != nil {
+		if err := ctx.Err(); err != nil {
 			s.Failed = true
-			s.addError("interrupted: %v", ctx.Err())
-			return nil
+			return fmt.Errorf("interrupted at N=%d: %w", n, err)
 		}
 		prev = n
 	}
