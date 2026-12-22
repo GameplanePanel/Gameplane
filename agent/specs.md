@@ -1,6 +1,6 @@
 # agent — Specification
 
-**Status:** pre-v1 (v0.6.3)  
+**Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/agent`
 
 ## Purpose
