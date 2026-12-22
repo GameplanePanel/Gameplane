@@ -12,8 +12,9 @@ They are folded into this file when a version is released; see
 
 ## [0.6.4] — 2026-12-22
 
-A pre-v1 patch release with every fix merged since v0.6.3: SFTP that works
-like OpenSSH's `sftp-server`, uploads the game can write to, settings that
+A pre-v1 patch release with every fix merged since v0.6.3: more time for games
+to save on shutdown, SFTP that works like OpenSSH's `sftp-server`, uploads the
+game can write to, settings that
 reach a crashing server, CurseForge modpacks on custom Minecraft versions, and
 fixes for DNS, packet capture, the audit webhook and the MCP server. Running
 game servers restart once during the upgrade. The one breaking upgrade note
@@ -43,9 +44,10 @@ only affects installs that set `defaultModuleSource.type: git`.
   `defaultModuleSource.type: git`; the default `oci` source is unaffected. A
   git source serves one version per module, so these modules change version:
   7-days-to-die 2.1.1, ark-survival-evolved 2.0.4, beammp 1.0.2,
-  euro-truck-simulator-2 1.0.2, farming-simulator-25 1.0.2, fivem 1.0.2,
-  left-4-dead-2 1.0.1, minecraft-java 2.16.2, mount-and-blade-2-bannerlord
-  1.1.3, nuclear-option 1.1.3, palworld 1.5.1, squad 1.1.3 and the-isle 1.1.3.
+  enshrouded 1.1.1, euro-truck-simulator-2 1.0.2, farming-simulator-25 1.0.2,
+  fivem 1.0.2, left-4-dead-2 1.0.1, minecraft-java 2.16.2,
+  mount-and-blade-2-bannerlord 1.1.3, nuclear-option 1.1.3, palworld 1.5.1,
+  squad 1.1.3, the-isle 1.1.3 and valheim 2.4.2.
   After the chart upgrade an installed Module of these games shows `Failed`
   with `VersionUnavailable` until you repin it to the new version, which
   clears it. Repinning first does not help, because the old ref does not serve
@@ -60,6 +62,18 @@ only affects installs that set `defaultModuleSource.type: git`.
 
 ### Added
 
+- **More time for a game to save when its pod shuts down:** a game module can
+  now set how long its game gets to save and exit after Kubernetes asks it to
+  stop (`terminationGracePeriodSeconds` in the template, 1 to 600 seconds),
+  and each server can override it under Settings → Lifecycle → **Shutdown
+  grace period**. Unlike the stop command, it also covers node drains and
+  evictions. Valheim now gets 120 seconds and Enshrouded 90 seconds; all other
+  games keep 30. A change applies at the server's next start. The old
+  "Termination grace period" setting is now called **Stop command timeout**,
+  which is what it always controlled; its value and field
+  (`stopGracePeriodSeconds`) are unchanged. See
+  [Shutdown time](https://github.com/GameplanePanel/Gameplane/blob/v0.6.4/docs/module-authoring.md#shutdown-time)
+  (PR #1354).
 - **SFTP works like OpenSSH's `sftp-server`:** `chmod`, file times (`put -p`,
   `get -p`, sync tools) and truncate take effect, writes work anywhere in a
   file, and `df`, server-side `cp`, `fsync`, `cd ~` and owner names in `ls -l`
