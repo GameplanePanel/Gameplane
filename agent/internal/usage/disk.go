@@ -200,8 +200,15 @@ func (w *diskWalk) entry(parent int, name string, depth int) error {
 	}
 	// ext4 keeps a root-only lost+found at the top of a volume. It is not game
 	// data, so it must not hide the usage of everything else.
-	if depth == 0 && name == "lost+found" && errors.Is(err, unix.EACCES) {
-		return nil
+	// Any other unreadable folder, a player's own lost+found included, does.
+	if errors.Is(err, unix.EACCES) && depth == 0 && name == "lost+found" {
+		var st unix.Stat_t
+		if statErr := unix.Fstat(fd, &st); statErr != nil {
+			return fmt.Errorf("stat lost+found: %w", statErr)
+		}
+		if isFilesystemLostAndFound(&st) {
+			return nil
+		}
 	}
 	if err != nil {
 		return err
@@ -209,4 +216,10 @@ func (w *diskWalk) entry(parent int, name string, depth int) error {
 	dir := os.NewFile(uintptr(child), name)
 	defer func() { _ = dir.Close() }()
 	return w.dir(dir, depth+1)
+}
+
+// isFilesystemLostAndFound reports whether an unreadable lost+found at the top
+// of the volume is the one mkfs made: owned by root and closed to others.
+func isFilesystemLostAndFound(st *unix.Stat_t) bool {
+	return st.Uid == 0 && st.Mode&0o077 == 0
 }

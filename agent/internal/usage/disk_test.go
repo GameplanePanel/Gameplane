@@ -344,39 +344,37 @@ func TestDiskUsageUnreadableSubtree(t *testing.T) {
 	}
 }
 
-func TestDiskUsageSkipsUnreadableLostAndFound(t *testing.T) {
+func TestIsFilesystemLostAndFound(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		st   unix.Stat_t
+		want bool
+	}{
+		{"made by mkfs", unix.Stat_t{Uid: 0, Mode: unix.S_IFDIR | 0o700}, true},
+		{"owned by the game", unix.Stat_t{Uid: 1000, Mode: unix.S_IFDIR}, false},
+		{"root but shared", unix.Stat_t{Uid: 0, Mode: unix.S_IFDIR | 0o710}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isFilesystemLostAndFound(&tc.st); got != tc.want {
+				t.Fatalf("isFilesystemLostAndFound = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A lost+found that the filesystem did not make hides data like any other folder.
+func TestDiskUsageOwnUnreadableLostAndFound(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory mode checks")
 	}
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "world"), make([]byte, 64<<10), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, err := volumeUsage(t.Context(), root, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
 	lost := filepath.Join(root, "lost+found")
 	if err := os.Mkdir(lost, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(lost, 0o700) })
-	got, err := volumeUsage(t.Context(), root, 100)
-	if err != nil || got.used < before.used {
-		t.Fatalf("volume with lost+found produced %+v (%v), want at least %d used", got, err, before.used)
-	}
-
-	// Only the filesystem's own folder at the top is exempt.
-	nested := filepath.Join(root, "save", "lost+found")
-	if err := os.MkdirAll(nested, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(nested, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(nested, 0o700) })
 	if _, err := volumeUsage(t.Context(), root, 100); !errors.Is(err, unix.EACCES) {
-		t.Fatalf("nested lost+found error = %v, want EACCES", err)
+		t.Fatalf("own lost+found error = %v, want EACCES", err)
 	}
 }
 
