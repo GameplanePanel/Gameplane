@@ -170,6 +170,16 @@ type GameTemplateSpec struct {
 	// +optional
 	Probes *GameProbesSpec `json:"probes,omitempty"`
 
+	// TerminationGracePeriodSeconds is how long Kubernetes waits after asking
+	// the game container to stop (SIGTERM) before killing it (SIGKILL). Set it
+	// for games that need longer than the Kubernetes default of 30s to save.
+	// GameServer.spec.terminationGracePeriodSeconds overrides it for one
+	// server.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=600
+	// +optional
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
+
 	// ConfigSchema declares user-tunable fields surfaced in the Create
 	// Server wizard. The operator resolves GameServer.spec.config
 	// against this schema (applying defaults, validating types/enums)

@@ -367,6 +367,8 @@ func (r *GameServerReconciler) baselineRenderInputs(gs *gameplanev1alpha1.GameSe
 	// Security overrides are applied only at a start from zero replicas (see
 	// reconcileStatefulSet), so saving one must not change the baseline hash
 	// and rewrite a running pod (spec 030, FR-008, T075).
+	// The termination grace period is applied the same way.
+	spec.TerminationGracePeriodSeconds = nil
 	spec.StopGracePeriodSeconds, spec.TemplateRollout, spec.BackupPolicy, spec.Idle, spec.Capture, spec.Security = nil, nil, nil, nil, nil, nil
 	if spec.Networking.Expose == "Hostport" {
 		spec.Networking = gameplanev1alpha1.GameServerNetworking{Expose: "Hostport"}

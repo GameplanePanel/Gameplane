@@ -8557,7 +8557,7 @@
   },
   "web.routes.tabs.settings.lifecycle.grace_placeholder": {
     "defaultMessage": "120",
-    "description": "Lifecycle: example termination grace period in seconds, shown as the input placeholder"
+    "description": "Lifecycle: example stop command timeout in seconds, shown as the input placeholder"
   },
   "web.routes.tabs.settings.lifecycle.health_probes": {
     "defaultMessage": "Sondes de santé",
@@ -8589,7 +8589,11 @@
   },
   "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_0_and_600": {
     "defaultMessage": "Doit être un entier compris entre 0 et 600.",
-    "description": "Lifecycle: validation error under the grace period field when the value is not a whole number from 0 to 600"
+    "description": "Lifecycle: validation error under the stop command timeout field when the value is not a whole number from 0 to 600"
+  },
+  "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_1_and_600": {
+    "defaultMessage": "Doit être un entier compris entre 1 et 600.",
+    "description": "Lifecycle: validation error under the shutdown grace period field when the value is not a whole number from 1 to 600"
   },
   "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_5_and_1440": {
     "defaultMessage": "Doit être un entier compris entre 5 et 1440.",
@@ -8657,11 +8661,19 @@
   },
   "web.routes.tabs.settings.lifecycle.seconds": {
     "defaultMessage": "secondes",
-    "description": "Unit label after the termination grace period input"
+    "description": "Lifecycle: unit label after the stop command timeout and shutdown grace period inputs"
   },
   "web.routes.tabs.settings.lifecycle.seconds_the_operator_waits_for_the": {
     "defaultMessage": "Secondes pendant lesquelles l’opérateur attend la fin de la séquence d’arrêt du modèle avant de réduire le pod. Plage 0–600 ; 30 par défaut. Sans effet si le modèle ne déclare aucune séquence d’arrêt.",
-    "description": "Lifecycle: hint under the termination grace period field giving the allowed range 0 to 600 and the default of 30 seconds"
+    "description": "Lifecycle: hint under the stop command timeout field giving the allowed range 0 to 600 and the default of 30 seconds"
+  },
+  "web.routes.tabs.settings.lifecycle.shutdown_grace_period": {
+    "defaultMessage": "Délai de grâce à l’arrêt",
+    "description": "Lifecycle: field label for the number of seconds the game gets to save and exit before its pod is killed; the same text is its accessible name"
+  },
+  "web.routes.tabs.settings.lifecycle.shutdown_grace_period_hint": {
+    "defaultMessage": "Secondes dont le jeu dispose pour sauvegarder et s’arrêter avant que Kubernetes ne le tue, y compris lorsque son nœud est vidé. Plage 1–600 ; vide, la valeur du modèle s’applique, ou 30. Pris en compte au prochain démarrage.",
+    "description": "Lifecycle: hint under the shutdown grace period field giving the allowed range 1 to 600, the fallback when empty and when a change applies"
   },
   "web.routes.tabs.settings.lifecycle.sleep_after": {
     "defaultMessage": "Veille après",
@@ -8671,9 +8683,9 @@
     "defaultMessage": "Cron standard à cinq champs. 8 entrées maximum.",
     "description": "Lifecycle: hint under the wake windows list saying the entries use standard five-field cron and at most 8 are allowed"
   },
-  "web.routes.tabs.settings.lifecycle.termination_grace_period": {
-    "defaultMessage": "Délai de grâce à l’arrêt",
-    "description": "Lifecycle: field label for the number of seconds given to the server to stop cleanly before it is shut down"
+  "web.routes.tabs.settings.lifecycle.stop_command_timeout": {
+    "defaultMessage": "Délai de la commande d’arrêt",
+    "description": "Lifecycle: field label for the number of seconds to wait for the game's own stop command to finish"
   },
   "web.routes.tabs.settings.lifecycle.wake_on_connect": {
     "defaultMessage": "Réveil à la connexion",

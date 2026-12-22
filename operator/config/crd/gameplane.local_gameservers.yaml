@@ -2584,6 +2584,18 @@ spec:
                     pattern: ^[a-f0-9]{64}$
                     type: string
                 type: object
+              terminationGracePeriodSeconds:
+                description: |-
+                  TerminationGracePeriodSeconds is how long Kubernetes waits after asking
+                  the game container to stop (SIGTERM) before killing it (SIGKILL). It
+                  covers every way the pod goes away, including node drains and
+                  preemption, where no Lifecycle.Stop sequence runs. Overrides the
+                  GameTemplate's value; when both are unset the Kubernetes default of
+                  30s applies. A change takes effect at the server's next start.
+                format: int64
+                maximum: 600
+                minimum: 1
+                type: integer
               tolerations:
                 items:
                   description: |-
