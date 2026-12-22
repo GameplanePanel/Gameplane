@@ -14,11 +14,11 @@ They are folded into this file when a version is released; see
 
 A pre-v1 patch release with every fix merged since v0.6.3: more time for games
 to save on shutdown, SFTP that works like OpenSSH's `sftp-server`, uploads the
-game can write to, settings that
-reach a crashing server, CurseForge modpacks on custom Minecraft versions, and
-fixes for DNS, packet capture, the audit webhook and the MCP server. Running
-game servers restart once during the upgrade. The one breaking upgrade note
-only affects installs that set `defaultModuleSource.type: git`.
+game can write to, settings that reach a crashing server, CurseForge modpacks
+on custom Minecraft versions, and fixes for DNS, packet capture, the audit
+webhook and the MCP server. Running game servers restart once during the
+upgrade. The one breaking upgrade note only affects installs that set
+`defaultModuleSource.type: git`.
 
 ### Upgrade Notes
 
