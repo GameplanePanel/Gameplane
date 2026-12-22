@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft (OD-1 settled, OD-2 open and written on its recommended option; see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
+**Status**: Ready for planning (OD-1 and OD-2 settled by the maintainer on 2026-12-22; see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
 
 **Input**: User description: "add specific per module "addons" here an example currently rust is raw rcon and basic feature but some rcon client like https://www.rustadmin.com/ or https://rcon.io/ have way way more feature. what i want is the following each module can add it own extension to the feature set to have complete app like these into a addons part of gameplane per server. it will build ui from shared component that respect the gameplane design patter and it could also create its own component if nothing fit."
 
@@ -26,6 +26,16 @@ Rust is the first full addon and the yardstick. A second, smaller addon for Mine
 | Turned on by | Whoever may change the server's settings | Panel admins |
 
 Neither depends on the other.
+
+### The parts of an addon
+
+- **Screens**, made of shared components, plus the addon's own components in a sandboxed frame where needed (OD-1).
+- **A program**, optional, for work that goes on with no browser open: rules, schedules and history. One copy runs per server, beside the game server and separate from it. It is fully sandboxed: the only thing it can reach is that server's game connection (OD-2).
+- **A database**, optional, for what the program must remember. Only the program can reach it, and it can reach nothing but the program (OD-2).
+
+The *game connection* is what the panel's console uses for that game today: its RCON or equivalent protocol, including the output the game sends back over the console. It does not include the server's files.
+
+The panel talks to the program, never the reverse: it asks for the data a screen shows, passes on what a user does after checking their rights, and picks up alerts to send.
 
 ### What the Rust addon covers
 
@@ -84,7 +94,8 @@ The owner adds rules: greet a player on join, warn and then kick on a list of ba
 2. **Given** a scheduled announcement, **When** its time comes while the server is stopped or asleep, **Then** it is recorded as skipped, the server is not woken, and it is not sent late.
 3. **Given** a new rule, **When** the owner tests it first, **Then** they see what it would have done with recent activity and nothing is sent to the game.
 4. **Given** a rule whose own message matches its trigger, **When** it fires, **Then** it does not fire itself again.
-5. **Given** the person who last saved a rule no longer has the right to do what it does, **When** the rule would fire, **Then** it is paused, does nothing, and shows why.
+5. **Given** a moderator who may not ban, **When** they try to save a rule that bans, or change an existing one, **Then** it is refused.
+6. **Given** a hostile addon program, **When** it tries to reach the internet, the panel, the cluster, another server, another addon's database or this server's files, **Then** every attempt fails.
 
 ---
 
@@ -140,7 +151,7 @@ The Rust addon has a live map: the world image with players moving on it. No sha
 
 ### User Story 6 - Keep control over addons (Priority: P2)
 
-A panel admin sees, before installing or updating a module, which addons it brings, what each may do and whether it contains custom components. They can block an addon, or addons with custom components, for the whole panel.
+A panel admin sees, before installing or updating a module, which addons it brings, what each may do and whether it contains custom components or a program. They can block an addon, or every addon with custom components or a program, for the whole panel.
 
 **Why this priority**: modules can come from any source an admin adds, and an addon can act on players and servers.
 
@@ -148,14 +159,17 @@ A panel admin sees, before installing or updating a module, which addons it brin
 
 **Acceptance Scenarios**:
 
-1. **Given** a module with an addon, **When** the admin opens its page in the module catalog, **Then** the addon's screens, abilities and custom components are listed in plain words.
+1. **Given** a module with an addon, **When** the admin opens its page in the module catalog, **Then** the addon's screens, abilities, custom components, program and database are listed in plain words, with the memory and storage they use.
 2. **Given** a module update whose addon asks for a new ability, **When** the update is applied, **Then** the addon keeps running with its old abilities, and the new one waits for approval on each server.
-3. **Given** an admin blocks an addon, **When** a server had it on, **Then** its screens disappear, its rules stop and its history is kept until the retention time ends.
+3. **Given** an admin blocks an addon, **When** a server had it on, **Then** its screens disappear, its program and rules stop, and its stored data is kept until someone deletes it.
 
 ### Edge Cases
 
 - **Server stopped, asleep or starting**: live screens say so and show the last known data with its time; history stays readable. An addon never wakes a server and never counts as activity that keeps it awake.
 - **Game connection lost**: screens show the loss and recover by themselves. A command whose result is unknown is reported as unknown, never as done, and is not repeated.
+- **Addon program crashes or is down**: it is restarted; meanwhile screens that need it say so, and the game server is not affected. Triggers missed while it was down are not replayed.
+- **Cluster that cannot enforce the sandbox**: the program is not started, and the Addons area says why. It never runs with less isolation.
+- **Addon storage full**: the oldest history is dropped first; bans and notes are kept, and the owner is told.
 - **Game update changes a reply**: the affected component says it could not read the data; other components keep working.
 - **Player name or chat text containing quotes, commands or markup**: treated as text everywhere, never as a command or page content.
 - **Hundreds of players or a chat flood**: lists stay usable, history drops the excess visibly ("N lines not recorded"), rules stay within their limits.
@@ -164,7 +178,7 @@ A panel admin sees, before installing or updating a module, which addons it brin
 - **Temporary ban ends while the server is down**: lifted when the server is back.
 - **Clocks and time zones**: a schedule keeps its wall-clock time across a daylight saving change, in the time zone chosen for it.
 - **Module downgraded or switched to a version without the addon**: the addon disappears, its settings are kept, and they return if the addon does.
-- **Clone, backup, restore, transfer, delete**: addon settings and rules follow a clone with rules paused; history is not cloned. History is not part of a server's backup. Deleting the server deletes everything the addon stored for it.
+- **Clone, backup, restore, transfer, delete**: addon settings and rules follow a clone with rules paused; history is not cloned. The addon's database is not part of a server's backup. Deleting the server deletes everything the addon stored for it.
 - **Feature that needs an in-game plugin or loader** (Oxide, for example): the screen says what is missing and links to Mods, instead of showing empty data.
 
 ## Requirements *(mandatory)*
@@ -176,7 +190,7 @@ A panel admin sees, before installing or updating a module, which addons it brin
 - **FR-001**: A module MUST be able to ship one or more addons for its game, inside the module itself, installed, updated, verified and removed with it. An addon MUST NOT apply to servers of another module.
 - **FR-002**: A server whose module ships an addon MUST have an Addons area on its page. A server without one MUST NOT show the area.
 - **FR-003**: An addon MUST be off by default on every server, existing ones included, and be turned on and off per server by anyone who may change that server's settings, without restarting the server.
-- **FR-004**: Before it is turned on, an addon MUST show its name, description, screens, abilities (what it reads, does, stores and runs unattended) and whether it has custom components.
+- **FR-004**: Before it is turned on, an addon MUST show its name, description, screens, abilities (what it reads, does, stores and runs unattended), whether it has custom components, a program or a database, and the memory and storage these use. An addon with a program MUST be shown as able to run any command on that game server.
 - **FR-005**: An addon MUST be able to provide several screens, each with a title, an icon and an address that can be opened directly.
 - **FR-006**: An addon MUST be able to offer its own per-server settings, with the same field types and checks as module settings today. Secret values MUST never be shown again after saving.
 - **FR-007**: Existing tabs and module features MUST keep working unchanged, whether or not an addon is on.
@@ -185,7 +199,7 @@ A panel admin sees, before installing or updating a module, which addons it brin
 
 - **FR-008**: Gameplane MUST provide a documented set of shared components for addons, at least: page sections and tabs, table with search, sort and filters, player list and player details, chat or event feed, number tile, chart over time, form, action button with confirmation, list editor (bans, words), rule editor, schedule editor, notice and empty state.
 - **FR-009**: Shared components MUST follow the panel's design, theme, language, accessibility and mobile behaviour without any work by the author, and MUST pick up later design changes without an addon update.
-- **FR-010**: An addon made only of shared components MUST need no code from its author.
+- **FR-010**: An addon made only of shared components and the ready-made program (FR-049) MUST need no code from its author.
 - **FR-011**: Every component MUST show loading, empty, stale and failed states on its own, so one failing component does not take down a screen.
 - **FR-012**: Texts of an addon MUST be translatable the same way as the module's other texts.
 
@@ -199,33 +213,43 @@ A panel admin sees, before installing or updating a module, which addons it brin
 
 **Data and actions**
 
-- **FR-018**: An addon MUST be able to read from its game through the connection the module already declares (replies to commands, and messages the game sends by itself where the game supports it), and from the server's log and the data Gameplane already has about the server.
+- **FR-018**: An addon MUST be able to read from its game through the game connection the module already declares (replies to commands, and what the game sends by itself). Screens MUST also be able to show data Gameplane already has about the server; the addon's program does not get it.
 - **FR-019**: An addon MUST be able to define actions with typed inputs. Every action MUST go through the same checks against command injection as today's module actions.
 - **FR-020**: Addon actions on a player MUST use the game's unique player identity where the game has one, not the display name.
-- **FR-021**: The game's admin password MUST never reach a browser, a custom component, a log or an addon's stored data.
-- **FR-022**: All viewers, rules and components of a server MUST share the game connection; the number of people watching MUST NOT increase the commands sent to the game.
-- **FR-023**: Player lookups outside the game MUST be limited to the Steam lookup the panel admin has set up. Without it, the related fields are hidden and the rest works.
+- **FR-021**: The game's admin password MUST never reach a browser, a custom component, the addon's program, a log or an addon's stored data. The program MUST use the game connection through Gameplane instead.
+- **FR-022**: All viewers, the program and the components of a server MUST share one game connection; the number of people watching MUST NOT increase the commands sent to the game.
+- **FR-023**: Player lookups outside the game MUST be done by the panel, never by the addon, and be limited to the Steam lookup the panel admin has set up. The panel MAY pass the result to the addon's program for players on that server. Without the lookup, the related fields and rules are unavailable and the rest works.
 
 **Rules, schedules and history**
 
-- **FR-024**: Gameplane itself MUST run addon rules and schedules and store addon history, with no browser open; the addon only describes them (OD-2, recommended option).
+- **FR-024**: Rules, schedules and history MUST be run and kept by the addon's own program, with no browser open. The program MUST be fully sandboxed: it can reach the game connection of its one server and its own database, and nothing else: no internet, panel, cluster, other servers, other addons or server files (OD-2).
 - **FR-025**: Rules MUST support at least these triggers: player joined, player left, chat text matches words or a pattern, a value of a player or the server crosses a limit, an event the addon defines, and a schedule. They MUST support conditions (including a list of exempt players), a cooldown, and a count such as "third time".
 - **FR-026**: Rules MUST support at least these effects: any action of the addon, a chat message to one player or everyone, and an alert through the notification channels Gameplane already has.
 - **FR-027**: Each rule and schedule MUST be able to be turned off, tested against recent activity without effect, and inspected in an execution log showing when, why, on whom and with what result.
-- **FR-028**: Rules MUST be protected from loops and floods by a limit per server. Reaching it MUST pause the rule and say so.
-- **FR-029**: A rule MUST act within the rights of the person who last saved it, checked each time it fires. If those rights are gone, the rule MUST pause.
-- **FR-030**: Temporary bans MUST be lifted on time by Gameplane where the game cannot do so.
-- **FR-031**: An addon MUST be able to declare what history it keeps: chat, player sessions, player actions, events and numbers over time. Gameplane MUST keep chat, sessions and events for 7 days and numbers for 30 days by default. A panel admin MUST be able to change both, up to 90 days, or turn a kind off.
+- **FR-028**: Commands sent by a program MUST be limited per server by Gameplane, so that a loop or flood cannot overload the game. Reaching the limit MUST be shown, and rules MUST NOT trigger themselves.
+- **FR-029**: Saving or changing a rule or schedule MUST require the right to do everything it does. Once saved it runs as the addon, not as the person; anyone who may change the server's settings can stop it.
+- **FR-030**: Temporary bans MUST be lifted on time by the addon where the game cannot do so, or as soon as the server is back.
+- **FR-031**: An addon MUST be able to declare what history it keeps: chat, player sessions, player actions, events and numbers over time. By default chat, sessions and events MUST be kept 7 days and numbers 30 days. A panel admin MUST be able to change both, up to 90 days, or turn a kind off. The ready-made program and every official addon MUST follow these settings.
 - **FR-032**: Active bans, notes on players and the record of moderation actions MUST be kept until someone removes them or the server is deleted.
-- **FR-033**: Stored history MUST have a size limit per server, dropping the oldest entries first.
-- **FR-034**: A user who may change the server's settings MUST be able to erase everything stored about one player, except bans still in force.
+- **FR-033**: Everything an addon stores MUST stay in its own database, with a size limit per server that Gameplane enforces. When it is reached, the oldest history MUST be dropped first.
+- **FR-034**: A user who may change the server's settings MUST be able to erase everything stored about one player, except bans still in force, and to delete the whole addon database. The second MUST work without the addon's cooperation.
+
+**The addon's program and database**
+
+- **FR-047**: A database MUST accept its own program only and MUST be able to reach nothing but that program. Each server and addon MUST have its own; none is shared.
+- **FR-048**: Where the sandbox cannot be enforced, the program and database MUST NOT start, and the reason MUST be shown.
+- **FR-049**: Gameplane MUST provide a ready-made program that runs rules, schedules, timed bans and history from the addon's description. An addon can use it as it is or ship its own; both run in the same sandbox.
+- **FR-050**: A program MUST come with the module as one exact, unchangeable version, verified the way the module is. It MUST NOT be updated on its own.
+- **FR-051**: Program and database MUST run apart from the game server, without administrator rights, with memory, processor and storage limits that a person who may change the server's settings can see.
+- **FR-052**: The panel MUST start every exchange with the program: ask for data, pass on an action together with the name of the person it already checked, and collect alerts. The program MUST NOT get a session, token or credential of a user or of the panel, and its answers MUST be treated as untrusted.
+- **FR-053**: Turning an addon off MUST stop its program and database and keep the data. Deleting the server, or choosing to delete the data, MUST remove both completely.
 
 **Access and safety**
 
 - **FR-035**: Addons MUST NOT give anyone more rights than they have. Reading a screen needs the right to read the equivalent data today (players, logs); each action needs the right its equivalent needs today; an action without an equivalent needs console access. This spec adds no new permission; when spec 039 lands, addon screens and actions follow its finer permissions.
 - **FR-036**: Player IP addresses MUST be shown only to users with console access to that server, and MUST NOT appear in alerts.
-- **FR-037**: Every action taken through an addon, and every change to its settings, rules and schedules, MUST be in the audit log with the person, or the rule and the person who last saved it. Chat and player lists MUST NOT be copied into the audit log.
-- **FR-038**: A panel admin MUST be able to see the addons of a module before installing it, block a given addon, and block all addons with custom components, for the whole panel.
+- **FR-037**: Every action a person takes through an addon, and every change to its settings, rules and schedules, MUST be in the audit log with that person. Every command the program sends by itself MUST be recorded with the addon's name, except the reading commands the addon declared. Chat and player lists MUST NOT be copied into the audit log.
+- **FR-038**: A panel admin MUST be able to see the addons of a module before installing it, block a given addon, and block all addons with custom components or with a program, for the whole panel.
 - **FR-039**: When a module update adds abilities to an addon, those MUST stay off on each server until someone who may change its settings approves them.
 - **FR-040**: A failing or misbehaving addon MUST NOT affect the game server, other servers or the rest of the panel.
 
@@ -239,13 +263,13 @@ A panel admin sees, before installing or updating a module, which addons it brin
 - **FR-043**: The module authoring tool MUST create a starting addon, check an addon offline and preview it with sample data.
 - **FR-044**: The author documentation MUST describe every shared component, data source, action, trigger and effect, and how to build a custom component, with a complete example.
 - **FR-045**: The Addons area, every shared component and the Rust and Minecraft screens MUST be designed in the dashboard design file before they are built, for desktop and mobile width.
-- **FR-046**: Addons MUST work on the panel's own cluster, on registered remote clusters and on a standalone panel.
+- **FR-046**: Addons MUST work on the panel's own cluster and on registered remote clusters. On a standalone panel, which runs no extra programs, screens and actions MUST work and the parts that need a program MUST say they are not available.
 
 ### Out of scope
 
 - Addons not shipped by the game's module, such as a separate addon catalog or an addon for someone else's module.
 - Screens outside a server's page (navigation, dashboard, login): spec 044.
-- Programs of the addon running beside the server or in the cluster (OD-2).
+- Addon programs with access to anything beyond the game connection and their own database, even on request.
 - Plugins that run inside the game. An addon can say it needs one; installing it stays in Mods.
 - Automated wipes. Announcing one is covered by schedules; deleting map data stays a manual step.
 - VPN and country lookups, and sharing bans between panels or with outside services.
@@ -254,7 +278,9 @@ A panel admin sees, before installing or updating a module, which addons it brin
 
 ### Key Entities
 
-- **Addon**: an extension shipped by one module version. Has a name, description, screens, abilities, settings, actions, events, history kinds, and optionally custom components and a minimum Gameplane version.
+- **Addon**: an extension shipped by one module version. Has a name, description, screens, abilities, settings, actions, events, history kinds, and optionally custom components, a program, a database and a minimum Gameplane version.
+- **Addon program**: one running copy per server and addon; its version, resource limits and health.
+- **Addon database**: the private storage of one addon program on one server.
 - **Screen**: one page of an addon, made of components bound to data and actions.
 - **Component**: a building block of a screen; shared (from Gameplane) or custom (from the addon).
 - **Server addon state**: per server and addon: on or off, approved abilities, settings.
@@ -274,16 +300,16 @@ A panel admin sees, before installing or updating a module, which addons it brin
 - **SC-004**: Ten people watching the same server cause no more commands to the game than one.
 - **SC-005**: The Minecraft Java addon is finished without any change to Gameplane made only for it.
 - **SC-006**: Following only the documentation, an author gets a new addon with a table, a button and a chart running on a test server in under 1 hour.
-- **SC-007**: In automated tests with a hostile custom component, no attempt reads the user's session, another server, or data and actions not declared or not allowed, or reaches an outside address.
+- **SC-007**: In automated tests with a hostile custom component, no attempt reads the user's session, another server, or data and actions not declared or not allowed, or reaches an outside address. A hostile addon program reaches nothing but its game connection and its own database, and that database accepts nobody but its program.
 - **SC-008**: A user without a right gets the same refusal through an addon as through the existing screens, for every addon action, checked by automated tests.
-- **SC-009**: With an addon on, 200 players online and 20 rules, the game server's own performance figure changes by less than 2%.
+- **SC-009**: With an addon on, 200 players online and 20 rules, the game server's own performance figure changes by less than 2%, and the Rust addon's program and database together use less than 256 MB of memory.
 - **SC-010**: After updating Gameplane with every addon off, existing servers show no change and no restart.
 
 ## Assumptions
 
 - "Addons part of gameplane per server" is read as: one Addons area on the server page, holding the addon's screens.
 - Addons are off by default because they store chat and player data. The person running the panel is responsible for that data; the defaults (7 and 30 days) match what rcon.io publishes for its beta.
-- Modules keep their present trust model: official ones are signed, other sources are trusted by the admin who adds them. FR-014 and FR-038 limit what that trust exposes.
+- Modules keep their present trust model: official ones are signed, other sources are trusted by the admin who adds them. The sandbox (FR-014, FR-024, FR-047) and FR-038 limit what that trust exposes. Inside its own game server an addon program can still run any command, which FR-004 has to say plainly.
 - Whether the Rust server reports player positions, chat channels and kills without a plugin is taken from what the existing tools do; planning checks each one against a real server before design starts.
 - Spec 039 (per-server access) is not merged. This spec works with the permissions of today and does not wait for it.
 - When this is built relative to v1 is the maintainer's call and does not change the content of the spec.

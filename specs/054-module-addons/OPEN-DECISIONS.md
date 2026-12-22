@@ -1,6 +1,6 @@
 # Open decisions: module addons (spec 054)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 is settled; the spec is written on the recommended option of OD-2, which is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. Both are settled; no decision is open.
 
 Settled by the maintainer's own words on 2026-12-22 (not by a card): each module adds its own extension; addons live in an addons part of the panel, per server; screens are built from shared components that follow Gameplane's design; an addon can bring its own component when nothing fits.
 
@@ -12,8 +12,18 @@ Settled by the maintainer's own words on 2026-12-22 (not by a card): each module
 
 **Settled (maintainer picked "Sandboxed frame" on the decision card, 2026-12-22):** custom components run isolated in a sandboxed frame; shared components stay native.
 
-## OD-2: What does an addon's round-the-clock work (rules, schedules, history)? (OPEN)
+## OD-2: What does an addon's round-the-clock work (rules, schedules, history)? (SETTLED: B with a strict sandbox, maintainer 2026-12-22)
 
 - A. Gameplane itself. The module only describes rules, schedules and history; no module code runs outside the browser. (Recommended: covers what rcon.io lists and most of RustAdmin, every game benefits, and there is no third-party program to secure.)
 - B. A small program shipped by the addon, running beside the server. Any feature is possible, at the cost of more memory per server and more security work. Picking B amends FR-024 and the out-of-scope list, and adds requirements on limits, network access and updates of that program.
 - C. A now, with addon programs as a separate later spec.
+
+**Settled (maintainer picked "Addon's own program" on the decision card, 2026-12-22, and wrote):** "fully sandboxed without any access to anything else than the rcon/protocol of the app. if it need a db it will live on the side with the same restriction db is only addons reachable and db can only reach addons nothing else".
+
+How the spec applies it, where the words leave room:
+
+- Screens still need the program's data, so the panel contacts the program; the program never contacts the panel (FR-052).
+- Alerts and Steam lookups go through the panel, because the program has no way out (FR-023, FR-026).
+- "The rcon/protocol of the app" includes the console output of the game, because some games (Minecraft) report chat and joins only there. Files stay out of reach.
+- The program uses the game connection without being given the password (FR-021).
+- Gameplane offers a ready-made program so that each author does not have to write one; it gets no extra access (FR-049).
