@@ -37,6 +37,10 @@ const PROBE_KIND_LABELS = defineMessages({
   startup: { id: "web.routes.tabs.settings.lifecycle.probe_kind_startup", defaultMessage: "startup", description: "Lifecycle: name of the startup health probe, shown as a lowercase label (CSS capitalizes it)" },
 });
 
+// What Kubernetes gives a pod when neither the server nor the template sets
+// terminationGracePeriodSeconds.
+const KUBERNETES_GRACE_SECONDS = 30;
+
 const PROBE_KINDS: ProbeKind[] = ["readiness", "liveness", "startup"];
 
 export function LifecycleSection({ draft, onChange, template }: SectionProps) {
@@ -109,6 +113,13 @@ export function LifecycleSection({ draft, onChange, template }: SectionProps) {
         annotations: Object.keys(nextAnnotations).length ? nextAnnotations : undefined,
       },
     });
+  };
+
+  const setShutdown = (value: string) => {
+    const spec = { ...draft.spec };
+    if (value === "") delete spec.terminationGracePeriodSeconds;
+    else spec.terminationGracePeriodSeconds = Number(value);
+    onChange({ ...draft, spec });
   };
 
   const setIdle = (idle?: IdleSpec) => {
@@ -196,6 +207,12 @@ export function LifecycleSection({ draft, onChange, template }: SectionProps) {
     grace !== "" &&
     (!Number.isFinite(graceNumber) || graceNumber < 0 || graceNumber > 600 || !Number.isInteger(graceNumber));
 
+  const shutdown = draft.spec.terminationGracePeriodSeconds;
+  const shutdownText = shutdown !== undefined ? String(shutdown) : "";
+  const shutdownInvalid =
+    shutdown !== undefined && (!Number.isInteger(shutdown) || shutdown < 1 || shutdown > 600);
+  const shutdownLabel = intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.shutdown_grace_period", defaultMessage: "Shutdown grace period", description: "Lifecycle: field label for the number of seconds the game gets to save and exit before its pod is killed; the same text is its accessible name" });
+
   // Mirrors graceInvalid: the CRD enforces 5–1440 at admission, so a value
   // outside it here would otherwise sail past Save and fail the whole PUT,
   // discarding every other edit in the draft.
@@ -229,22 +246,43 @@ export function LifecycleSection({ draft, onChange, template }: SectionProps) {
       </Field>
 
       <Field
-        label={intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.termination_grace_period", defaultMessage: "Termination grace period", description: "Lifecycle: field label for the number of seconds given to the server to stop cleanly before it is shut down" })}
-        hint={intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.seconds_the_operator_waits_for_the", defaultMessage: "Seconds the operator waits for the template's stop sequence to finish before scaling the pod down. Range 0–600; defaults to 30. No effect when the template declares no stop sequence.", description: "Lifecycle: hint under the termination grace period field giving the allowed range 0 to 600 and the default of 30 seconds" })}
+        label={intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.stop_command_timeout", defaultMessage: "Stop command timeout", description: "Lifecycle: field label for the number of seconds to wait for the game's own stop command to finish" })}
+        hint={intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.seconds_the_operator_waits_for_the", defaultMessage: "Seconds the operator waits for the template's stop sequence to finish before scaling the pod down. Range 0–600; defaults to 30. No effect when the template declares no stop sequence.", description: "Lifecycle: hint under the stop command timeout field giving the allowed range 0 to 600 and the default of 30 seconds" })}
       >
         <div className="flex items-center gap-2">
           <Input
             value={grace}
             onChange={(e) => setGrace(e.target.value.replace(/[^0-9]/g, ""))}
-            placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.grace_placeholder", defaultMessage: "120", description: "Lifecycle: example termination grace period in seconds, shown as the input placeholder" })}
+            placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.grace_placeholder", defaultMessage: "120", description: "Lifecycle: example stop command timeout in seconds, shown as the input placeholder" })}
             inputMode="numeric"
             aria-invalid={graceInvalid || undefined}
             className="max-w-32"
           />
-          <span className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.seconds", defaultMessage: "seconds", description: "Unit label after the termination grace period input" })}</span>
+          <span className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.seconds", defaultMessage: "seconds", description: "Lifecycle: unit label after the stop command timeout and shutdown grace period inputs" })}</span>
         </div>
         {graceInvalid && (
-          <div className="pt-1 text-xs text-danger">{intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_0_and_600", defaultMessage: "Must be an integer between 0 and 600.", description: "Lifecycle: validation error under the grace period field when the value is not a whole number from 0 to 600" })}</div>
+          <div className="pt-1 text-xs text-danger">{intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_0_and_600", defaultMessage: "Must be an integer between 0 and 600.", description: "Lifecycle: validation error under the stop command timeout field when the value is not a whole number from 0 to 600" })}</div>
+        )}
+      </Field>
+
+      <Field
+        label={shutdownLabel}
+        hint={intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.shutdown_grace_period_hint", defaultMessage: "Seconds the game gets to save and exit before Kubernetes kills it, including when its node is drained. Range 1–600; empty uses the template's value, or 30. Applies at the next start.", description: "Lifecycle: hint under the shutdown grace period field giving the allowed range 1 to 600, the fallback when empty and when a change applies" })}
+      >
+        <div className="flex items-center gap-2">
+          <Input
+            aria-label={shutdownLabel}
+            value={shutdownText}
+            onChange={(e) => setShutdown(e.target.value.replace(/[^0-9]/g, ""))}
+            placeholder={String(template?.spec.terminationGracePeriodSeconds ?? KUBERNETES_GRACE_SECONDS)}
+            inputMode="numeric"
+            aria-invalid={shutdownInvalid || undefined}
+            className="max-w-32"
+          />
+          <span className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.seconds", defaultMessage: "seconds", description: "Lifecycle: unit label after the stop command timeout and shutdown grace period inputs" })}</span>
+        </div>
+        {shutdownInvalid && (
+          <div className="pt-1 text-xs text-danger">{intl.formatMessage({ id: "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_1_and_600", defaultMessage: "Must be an integer between 1 and 600.", description: "Lifecycle: validation error under the shutdown grace period field when the value is not a whole number from 1 to 600" })}</div>
         )}
       </Field>
 
