@@ -93,7 +93,7 @@ and every resumed restore pass still verifies the workload fence and live writer
 - **Remote cluster health:** periodically probe Kubernetes clusters reachable via kubeconfig Secrets, report connectivity and API-server health.
 - **Agent orchestration:** generate per-GameServer mTLS certificates, bind RBAC to agents, expose operator-to-agent RPC for quiesce/unquiesce during backup.
 - **Backup cleanup:** the UID-bound GameServer owner records the original game process and any outstanding autosave resume. The operator retries that obligation across restarts and records the verified outcome before releasing the owner. Kubernetes admission restricts Backup and Restore lifecycle annotations to the operator service account in managed game namespaces.
-- **Fleet observability:** expose Prometheus metrics summarizing GameServer and Backup phases across the entire fleet.
+- **Fleet observability:** expose Prometheus metrics for GameServer, Backup, Restore and Cluster phases and BackupSchedule run times across the entire fleet.
 - **CRD codegen:** curate operator/api/v1alpha1 type definitions; `make generate && make manifests` regenerates deepcopy, RBAC, and CRD YAML whenever types change.
 
 ### Capture identity across remote gateways
@@ -378,6 +378,7 @@ operator/
 │   │   ├── agent_certs.go                  Generates per-GameServer agent mTLS certs
 │   │   ├── agent_rbac.go                   Creates per-GameServer ServiceAccount + Role
 │   │   ├── metrics.go                      Prometheus collectors for GameServer/Backup phases
+│   │   ├── metrics_fleet.go                Per-server, Restore, Cluster, BackupSchedule and build info collectors
 │   │   ├── retention.go                    Backup retention logic (keep-daily, keep-hourly, etc.)
 │   │   ├── restic_summary.go               Parses restic JSON output from container logs
 │   │   ├── semver.go                       Semantic versioning helpers
@@ -876,6 +877,7 @@ until cancellation or replacement because it may have partially cleared data.
   - `ListNetworkCaptures(ctx, ns, serverName string) ([]NetworkCapture, error)` — lists all captures in namespace; filters by spec.serverRef.name on client side
   - `DeleteNetworkCapture(ctx, ns, name string) error` — deletes NetworkCapture by namespace/name
 - **metrics.go:** Prometheus collectors — GameServerCollector (count by phase), BackupCollector (count by phase).
+- **metrics_fleet.go:** collectors reading the same cache: `gameplane_gameserver_phase{server_namespace,server,template,phase}` (1, current phase only), `gameplane_restores{phase}`, `gameplane_clusters{phase}` (registered only with `--remote-clusters`), `gameplane_backup_schedule_{last_run,last_success,next_run}_timestamp_seconds` and `gameplane_backup_schedule_suspended`, labelled `{server_namespace,schedule,server}` (unset times are absent, as is the next run of a suspended schedule), and `gameplane_operator_build_info{version}`.
 - **retention.go:** Backup retention logic — parse keep-* rules, identify excess backups for deletion.
 - **restic_summary.go:** Parse restic container logs, extract final JSON summary (snapshot ID, duration, size).
 - **semver.go:** Semantic versioning utilities (compare version strings against gameplaneMinVersion).
