@@ -1,0 +1,438 @@
+rule_files: [platform-rules.yaml]
+evaluation_interval: 1m
+tests:
+  # targets: down, or only up in another namespace
+  - interval: 1m
+    input_series:
+    - {series: 'up{namespace="gameplane-system",gameplane_component="api",pod="api-0"}', values: '0x10'}
+    - {series: 'up{namespace="gameplane-system",gameplane_component="operator",pod="operator-0"}', values: '0x10'}
+    - {series: 'up{namespace="gameplane-system",gameplane_component="sftp",pod="sftp-0"}', values: '0x10'}
+    - {series: 'up{namespace="gameplane-system",gameplane_component="dns-hub",pod="dns-hub-0"}', values: '0x10'}
+    - {series: 'up{namespace="other",gameplane_component="api"}', values: 1x10}
+    alert_rule_test:
+    - eval_time: 8m
+      alertname: GameplaneAPIDown
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: critical}
+        exp_annotations: {summary: Gameplane API has no healthy metrics target, description: 'Check the gameplane-api pods and logs, then the ServiceMonitor and NetworkPolicy in Prometheus targets.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneapidown'}
+    - eval_time: 8m
+      alertname: GameplaneOperatorDown
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: critical}
+        exp_annotations: {summary: Gameplane operator has no healthy metrics target, description: 'Check the gameplane-operator pods and logs, then the ServiceMonitor and NetworkPolicy in Prometheus targets.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneoperatordown'}
+    - eval_time: 8m
+      alertname: GameplaneSFTPDown
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: Gameplane SFTP endpoint has no healthy metrics target, description: 'Check the gameplane-sftp pods and logs, then Prometheus targets and NetworkPolicy.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanesftpdown'}
+    - eval_time: 8m
+      alertname: GameplaneDNSHubDown
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: Gameplane DNS hub has no healthy metrics target, description: 'Check the gameplane-dns-hub pods and logs, its TLS Secret, and Prometheus targets.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanednshubdown'}
+  # targets: one healthy replica is enough
+  - interval: 1m
+    input_series:
+    - {series: 'up{namespace="gameplane-system",gameplane_component="api",pod="api-0"}', values: 1x10}
+    - {series: 'up{namespace="gameplane-system",gameplane_component="operator",pod="operator-0"}', values: 1x10}
+    - {series: 'up{namespace="gameplane-system",gameplane_component="sftp",pod="sftp-0"}', values: 1x10}
+    - {series: 'up{namespace="gameplane-system",gameplane_component="dns-hub",pod="dns-hub-0"}', values: 1x10}
+    - {series: 'up{namespace="gameplane-system",gameplane_component="api",pod="api-1"}', values: '0x10'}
+    alert_rule_test:
+    - eval_time: 8m
+      alertname: GameplaneAPIDown
+      exp_alerts: []
+    - eval_time: 8m
+      alertname: GameplaneOperatorDown
+      exp_alerts: []
+    - eval_time: 8m
+      alertname: GameplaneSFTPDown
+      exp_alerts: []
+    - eval_time: 8m
+      alertname: GameplaneDNSHubDown
+      exp_alerts: []
+  # 5xx share above 5%
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_api_http_requests_total{namespace="gameplane-system",pod="api-0",method="GET",route="/servers",code="200"}', values: 0+600x20}
+    - {series: 'gameplane_api_http_requests_total{namespace="gameplane-system",pod="api-0",method="GET",route="/servers",code="500"}', values: 0+60x20}
+    alert_rule_test:
+    - eval_time: 16m
+      alertname: GameplaneAPIErrorRate
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: Gameplane API is returning 5xx responses, description: More than 5% of requests fail. Check the gameplane-api logs and group gameplane_api_http_requests_total by route., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneapierrorrate'}
+  # websockets do not dilute the share
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_api_http_requests_total{namespace="gameplane-system",pod="api-0",method="GET",route="/servers",code="200"}', values: 0+60x20}
+    - {series: 'gameplane_api_http_requests_total{namespace="gameplane-system",pod="api-0",method="GET",route="/servers",code="101"}', values: 0+6000x20}
+    - {series: 'gameplane_api_http_requests_total{namespace="gameplane-system",pod="api-0",method="GET",route="/servers",code="503"}', values: 0+6x20}
+    alert_rule_test:
+    - eval_time: 16m
+      alertname: GameplaneAPIErrorRate
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: Gameplane API is returning 5xx responses, description: More than 5% of requests fail. Check the gameplane-api logs and group gameplane_api_http_requests_total by route., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneapierrorrate'}
+  # high share of very little traffic is quiet
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_api_http_requests_total{namespace="gameplane-system",pod="api-0",method="GET",route="/servers",code="200"}', values: 0+6x20}
+    - {series: 'gameplane_api_http_requests_total{namespace="gameplane-system",pod="api-0",method="GET",route="/servers",code="500"}', values: 0+1x20}
+    alert_rule_test:
+    - eval_time: 16m
+      alertname: GameplaneAPIErrorRate
+      exp_alerts: []
+  # slow p99
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_api_http_request_duration_seconds_bucket{namespace="gameplane-system",method="GET",route="/servers",le="2.5"}', values: '0x25'}
+    - {series: 'gameplane_api_http_request_duration_seconds_bucket{namespace="gameplane-system",method="GET",route="/servers",le="5"}', values: 0+60x25}
+    - {series: 'gameplane_api_http_request_duration_seconds_bucket{namespace="gameplane-system",method="GET",route="/servers",le="+Inf"}', values: 0+60x25}
+    - {series: 'gameplane_api_http_request_duration_seconds_count{namespace="gameplane-system",method="GET",route="/servers"}', values: 0+60x25}
+    alert_rule_test:
+    - eval_time: 22m
+      alertname: GameplaneAPISlow
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: Gameplane API p99 latency is above 2.5s, description: 'Check which routes are slow on the API dashboard, then database waits and Kubernetes API latency.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneapislow'}
+  # fast p99
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_api_http_request_duration_seconds_bucket{namespace="gameplane-system",method="GET",route="/servers",le="2.5"}', values: 0+60x25}
+    - {series: 'gameplane_api_http_request_duration_seconds_bucket{namespace="gameplane-system",method="GET",route="/servers",le="5"}', values: 0+60x25}
+    - {series: 'gameplane_api_http_request_duration_seconds_bucket{namespace="gameplane-system",method="GET",route="/servers",le="+Inf"}', values: 0+60x25}
+    - {series: 'gameplane_api_http_request_duration_seconds_count{namespace="gameplane-system",method="GET",route="/servers"}', values: 0+60x25}
+    alert_rule_test:
+    - eval_time: 22m
+      alertname: GameplaneAPISlow
+      exp_alerts: []
+  # requests queue for the database
+  - interval: 1m
+    input_series:
+    - {series: 'go_sql_wait_duration_seconds_total{namespace="gameplane-system",db_name="gameplane",pod="api-0"}', values: 0+120x20}
+    alert_rule_test:
+    - eval_time: 16m
+      alertname: GameplaneDatabaseBusy
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: Gameplane API requests are waiting for a database connection, description: On average more than one request waits. Check for slow storage or heavy queries; SQLite has one connection., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasebusy'}
+  # short waits are quiet
+  - interval: 1m
+    input_series:
+    - {series: 'go_sql_wait_duration_seconds_total{namespace="gameplane-system",db_name="gameplane",pod="api-0"}', values: 0+6x20}
+    alert_rule_test:
+    - eval_time: 16m
+      alertname: GameplaneDatabaseBusy
+      exp_alerts: []
+  # first failed audit write: the series appears at 1
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_audit_store_operations_total{namespace="gameplane-system",pod="api-0",operation="insert",result="failed"}', values: _x5 1x30}
+    alert_rule_test:
+    - eval_time: 7m
+      alertname: GameplaneAuditWriteFailed
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, result: failed, severity: critical}
+        exp_annotations: {summary: Gameplane could not write an audit record, description: 'Actions ran without an audit record. Check the database, its disk space and the gameplane-api logs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditwritefailed'}
+    - eval_time: 25m
+      alertname: GameplaneAuditWriteFailed
+      exp_alerts: []
+  # later failure on an existing series
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_audit_store_operations_total{namespace="gameplane-system",pod="api-0",operation="insert",result="failed"}', values: 1x20 2x10}
+    alert_rule_test:
+    - eval_time: 25m
+      alertname: GameplaneAuditWriteFailed
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, result: failed, severity: critical}
+        exp_annotations: {summary: Gameplane could not write an audit record, description: 'Actions ran without an audit record. Check the database, its disk space and the gameplane-api logs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditwritefailed'}
+  # committed, canceled and prune results are quiet
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_audit_store_operations_total{namespace="gameplane-system",pod="api-0",operation="insert",result="committed"}', values: 0+5x20}
+    - {series: 'gameplane_audit_store_operations_total{namespace="gameplane-system",pod="api-0",operation="insert",result="canceled"}', values: _x5 1x10}
+    - {series: 'gameplane_audit_store_operations_total{namespace="gameplane-system",pod="api-0",operation="prune",result="failed"}', values: _x5 1x10}
+    alert_rule_test:
+    - eval_time: 8m
+      alertname: GameplaneAuditWriteFailed
+      exp_alerts: []
+  # first lost audit events in both sinks
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_audit_webhook_events_total{namespace="gameplane-system",pod="api-0",result="rejected"}', values: _x5 1x30}
+    - {series: 'gameplane_audit_s3_events_total{namespace="gameplane-system",pod="api-0",result="failed"}', values: _x5 3x30}
+    alert_rule_test:
+    - eval_time: 7m
+      alertname: GameplaneAuditDeliveryFailed
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, sink: webhook, result: rejected, severity: warning}
+        exp_annotations: {summary: Audit events were lost by the webhook sink, description: The external audit copy has a gap; the database still has the events. Check the receiver and the gameplane-api logs., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
+      - exp_labels: {namespace: gameplane-system, sink: s3, result: failed, severity: warning}
+        exp_annotations: {summary: Audit events were lost by the s3 sink, description: The external audit copy has a gap; the database still has the events. Check the receiver and the gameplane-api logs., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
+    - eval_time: 28m
+      alertname: GameplaneAuditDeliveryFailed
+      exp_alerts: []
+  # one webhook retry is quiet
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_audit_webhook_events_total{namespace="gameplane-system",pod="api-0",result="failed"}', values: _x5 1x40}
+    - {series: 'gameplane_audit_webhook_events_total{namespace="gameplane-system",pod="api-0",result="sent"}', values: 0+5x40}
+    alert_rule_test:
+    - eval_time: 8m
+      alertname: GameplaneAuditDeliveryFailed
+      exp_alerts: []
+    - eval_time: 30m
+      alertname: GameplaneAuditDeliveryFailed
+      exp_alerts: []
+  # webhook retries keep failing
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_audit_webhook_events_total{namespace="gameplane-system",pod="api-0",result="failed"}', values: 0+2x40}
+    alert_rule_test:
+    - eval_time: 25m
+      alertname: GameplaneAuditDeliveryFailed
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning, sink: webhook}
+        exp_annotations: {summary: Audit webhook deliveries keep failing, description: 'The webhook has refused or missed every retry for 15 minutes. Check the receiver URL, credentials and network.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
+  # first failed notification
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_notify_deliveries_total{namespace="gameplane-system",pod="api-0",kind="discord",result="failed"}', values: _x5 1x30}
+    alert_rule_test:
+    - eval_time: 7m
+      alertname: GameplaneNotificationFailed
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, kind: discord, severity: warning}
+        exp_annotations: {summary: Gameplane notifications are not delivered (discord), description: 'Check the sink settings and its Secret, send a test from the dashboard, and read the gameplane-api logs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanenotificationfailed'}
+    - eval_time: 25m
+      alertname: GameplaneNotificationFailed
+      exp_alerts: []
+  # sent and skipped notifications are quiet
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_notify_deliveries_total{namespace="gameplane-system",pod="api-0",kind="discord",result="sent"}', values: 0+1x20}
+    - {series: 'gameplane_notify_deliveries_total{namespace="gameplane-system",pod="api-0",kind="discord",result="skipped_no_secret"}', values: _x5 1x10}
+    alert_rule_test:
+    - eval_time: 8m
+      alertname: GameplaneNotificationFailed
+      exp_alerts: []
+  # password guessing
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_api_http_requests_total{namespace="gameplane-system",pod="api-0",method="POST",route="/auth/login",code="401"}', values: 0+5x20}
+    alert_rule_test:
+    - eval_time: 15m
+      alertname: GameplaneLoginFailures
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: Many failed Gameplane logins, description: Possible password guessing. Check the audit log for source addresses and block them at the ingress., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneloginfailures'}
+  # a few typos
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_api_http_requests_total{namespace="gameplane-system",pod="api-0",method="POST",route="/auth/login",code="401"}', values: 0+1x20}
+    alert_rule_test:
+    - eval_time: 15m
+      alertname: GameplaneLoginFailures
+      exp_alerts: []
+  # no operator leader
+  - interval: 1m
+    input_series:
+    - {series: 'leader_election_master_status{namespace="gameplane-system",gameplane_component="operator",pod="a",name="x"}', values: '0x10'}
+    - {series: 'leader_election_master_status{namespace="gameplane-system",gameplane_component="operator",pod="b",name="x"}', values: '0x10'}
+    - {series: 'leader_election_master_status{namespace="kube-system",gameplane_component="other",pod="kcm",name="x"}', values: 1x10}
+    alert_rule_test:
+    - eval_time: 8m
+      alertname: GameplaneOperatorNoLeader
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: No Gameplane operator replica holds the leader lease, description: Nothing is reconciled. Check the operator logs and the Lease in the release namespace., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneoperatornoleader'}
+  # one leader among replicas
+  - interval: 1m
+    input_series:
+    - {series: 'leader_election_master_status{namespace="gameplane-system",gameplane_component="operator",pod="a",name="x"}', values: '0x10'}
+    - {series: 'leader_election_master_status{namespace="gameplane-system",gameplane_component="operator",pod="b",name="x"}', values: 1x10}
+    alert_rule_test:
+    - eval_time: 8m
+      alertname: GameplaneOperatorNoLeader
+      exp_alerts: []
+  # apiserver throttles the operator
+  - interval: 1m
+    input_series:
+    - {series: 'rest_client_requests_total{namespace="gameplane-system",gameplane_component="operator",code="200",method="GET",host="k"}', values: 0+100x20}
+    - {series: 'rest_client_requests_total{namespace="gameplane-system",gameplane_component="operator",code="429",method="GET",host="k"}', values: 0+10x20}
+    alert_rule_test:
+    - eval_time: 16m
+      alertname: GameplaneKubernetesAPIErrors
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: Operator requests to the Kubernetes API are failing, description: 'More than 5% fail or are throttled. Check API server health, then the operator logs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanekubernetesapierrors'}
+  # errors of other components are ignored
+  - interval: 1m
+    input_series:
+    - {series: 'rest_client_requests_total{namespace="gameplane-system",gameplane_component="operator",code="200",method="GET",host="k"}', values: 0+100x20}
+    - {series: 'rest_client_requests_total{namespace="gameplane-system",gameplane_component="operator",code="<error>",method="GET",host="k"}', values: 0+1x20}
+    - {series: 'rest_client_requests_total{namespace="gameplane-system",gameplane_component="api",code="500",method="GET",host="k"}', values: 0+100x20}
+    alert_rule_test:
+    - eval_time: 16m
+      alertname: GameplaneKubernetesAPIErrors
+      exp_alerts: []
+  # stuck Pending, reported by two replicas
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_gameserver_phase{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",server="mc",template="t",phase="Pending"}', values: 1x40}
+    - {series: 'gameplane_gameserver_phase{namespace="gameplane-system",pod="op-1",server_namespace="gameplane-games",server="mc",template="t",phase="Pending"}', values: 1x40}
+    alert_rule_test:
+    - eval_time: 35m
+      alertname: GameplaneGameServerStuck
+      exp_alerts:
+      - exp_labels: {server_namespace: gameplane-games, server: mc, phase: Pending, severity: warning}
+        exp_annotations: {summary: GameServer gameplane-games/mc is stuck in Pending, description: 'Check the GameServer conditions, its pod events and volume, and the operator logs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanegameserverstuck'}
+  # started in time
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_gameserver_phase{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",server="mc",template="t",phase="Pending"}', values: 1x10 stale}
+    - {series: 'gameplane_gameserver_phase{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",server="mc",template="t",phase="Running"}', values: _x11 1x30}
+    alert_rule_test:
+    - eval_time: 35m
+      alertname: GameplaneGameServerStuck
+      exp_alerts: []
+  # a new failed restore, also when an older failure was deleted meanwhile
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_restore_last_failure_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",server="mc"}', values: 60x9 600x40}
+    - {series: 'gameplane_restore_last_failure_timestamp_seconds{namespace="gameplane-system",pod="op-1",server_namespace="gameplane-games",server="mc"}', values: 60x9 600x40}
+    alert_rule_test:
+    - eval_time: 12m
+      alertname: GameplaneRestoreFailed
+      exp_alerts:
+      - exp_labels: {server_namespace: gameplane-games, server: mc, severity: warning}
+        exp_annotations: {summary: A restore of gameplane-games/mc failed, description: 'Run kubectl get restores -A, then read the failed Restore status and its Job logs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanerestorefailed'}
+    - eval_time: 40m
+      alertname: GameplaneRestoreFailed
+      exp_alerts: []
+  # last run did not succeed
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_backup_schedule_last_run_succeeded{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: '0x400'}
+    - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: '0x400'}
+    alert_rule_test:
+    - eval_time: 5h
+      alertname: GameplaneBackupScheduleStale
+      exp_alerts: []
+    - eval_time: 6h5m
+      alertname: GameplaneBackupScheduleStale
+      exp_alerts:
+      - exp_labels: {server_namespace: gameplane-games, schedule: nightly, server: mc, severity: warning}
+        exp_annotations: {summary: Backup schedule gameplane-games/nightly has not succeeded since its last run, description: 'Check the latest Backup of this schedule, its Job logs and the repository credentials.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanebackupschedulestale'}
+  # succeeded or suspended schedules are quiet
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_backup_schedule_last_run_succeeded{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: 1x400}
+    - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: '0x400'}
+    - {series: 'gameplane_backup_schedule_last_run_succeeded{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="paused",server="mc"}', values: '0x400'}
+    - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="paused",server="mc"}', values: 1x400}
+    alert_rule_test:
+    - eval_time: 6h5m
+      alertname: GameplaneBackupScheduleStale
+      exp_alerts: []
+  # next run passed
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_backup_schedule_next_run_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: '0x40'}
+    - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: '0x40'}
+    alert_rule_test:
+    - eval_time: 30m
+      alertname: GameplaneBackupScheduleOverdue
+      exp_alerts:
+      - exp_labels: {server_namespace: gameplane-games, schedule: nightly, server: mc, severity: warning}
+        exp_annotations: {summary: Backup schedule gameplane-games/nightly is overdue, description: The next run is more than 15 minutes late. Check the operator logs and the BackupSchedule status., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanebackupscheduleoverdue'}
+  # next run in the future, or suspended
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_backup_schedule_next_run_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: 99999x40}
+    - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: '0x40'}
+    - {series: 'gameplane_backup_schedule_next_run_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="paused",server="mc"}', values: '0x40'}
+    - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="paused",server="mc"}', values: 1x40}
+    alert_rule_test:
+    - eval_time: 30m
+      alertname: GameplaneBackupScheduleOverdue
+      exp_alerts: []
+  # unhealthy cluster
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_clusters{namespace="gameplane-system",pod="op-0",phase="Unhealthy"}', values: 1x20}
+    alert_rule_test:
+    - eval_time: 15m
+      alertname: GameplaneClusterUnhealthy
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: A registered Gameplane cluster is unhealthy, description: 'Run kubectl get clusters.gameplane.local -A and check the cluster''s conditions, kubeconfig and network.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneclusterunhealthy'}
+  # healthy clusters
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_clusters{namespace="gameplane-system",pod="op-0",phase="Unhealthy"}', values: '0x20'}
+    - {series: 'gameplane_clusters{namespace="gameplane-system",pod="op-0",phase="Healthy"}', values: 2x20}
+    alert_rule_test:
+    - eval_time: 15m
+      alertname: GameplaneClusterUnhealthy
+      exp_alerts: []
+  # full volume
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_agent_disk_used_bytes{namespace="gameplane-games",pod="mc-0",server="mc"}', values: 95x20}
+    - {series: 'gameplane_agent_disk_total_bytes{namespace="gameplane-games",pod="mc-0",server="mc"}', values: 100x20}
+    alert_rule_test:
+    - eval_time: 18m
+      alertname: GameplaneDiskNearlyFull
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-games, server: mc, severity: warning}
+        exp_annotations: {summary: Game volume of gameplane-games/mc is over 90% full, description: 'Delete old files or worlds, or grow the PersistentVolumeClaim.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedisknearlyfull'}
+  # room left, unknown size, unmanaged namespace
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_agent_disk_used_bytes{namespace="gameplane-games",pod="mc-0",server="mc"}', values: 50x20}
+    - {series: 'gameplane_agent_disk_total_bytes{namespace="gameplane-games",pod="mc-0",server="mc"}', values: 100x20}
+    - {series: 'gameplane_agent_disk_used_bytes{namespace="tenant-b",pod="mc-0",server="mc"}', values: 5x20}
+    - {series: 'gameplane_agent_disk_total_bytes{namespace="tenant-b",pod="mc-0",server="mc"}', values: '0x20'}
+    - {series: 'gameplane_agent_disk_used_bytes{namespace="unmanaged",pod="mc-0",server="mc"}', values: 99x20}
+    - {series: 'gameplane_agent_disk_total_bytes{namespace="unmanaged",pod="mc-0",server="mc"}', values: 100x20}
+    alert_rule_test:
+    - eval_time: 18m
+      alertname: GameplaneDiskNearlyFull
+      exp_alerts: []
+  # kube-prometheus-stack drops container_spec_*: the limit comes from kube-state-metrics.
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="gameplane-games",pod="full-0",container="game"}'
+        values: '95x20'
+      - series: 'kube_pod_container_resource_limits{namespace="gameplane-games",pod="full-0",container="game",resource="memory",uid="1"}'
+        values: '100x20'
+      - series: 'container_memory_working_set_bytes{namespace="gameplane-games",pod="fine-0",container="game"}'
+        values: '50x20'
+      - series: 'kube_pod_container_resource_limits{namespace="gameplane-games",pod="fine-0",container="game",resource="memory",uid="2"}'
+        values: '100x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: GameplaneMemoryPressure
+        exp_alerts:
+          - exp_labels: {namespace: gameplane-games, pod: full-0, container: game, severity: warning}
+            exp_annotations: {summary: "Game container working set exceeds 90% of its memory limit"}
+  # Volume figures from the kubelet when the agent has no capacity.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_used_bytes{namespace="gameplane-games",persistentvolumeclaim="my-world-data"}'
+        values: '95x20'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="gameplane-games",persistentvolumeclaim="my-world-data"}'
+        values: '100x20'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="gameplane-games",persistentvolumeclaim="roomy-data"}'
+        values: '50x20'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="gameplane-games",persistentvolumeclaim="roomy-data"}'
+        values: '100x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="GameplaneDiskNearlyFull",alertstate="firing"}'
+        eval_time: 18m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GameplaneDiskNearlyFull",alertstate="firing",namespace="gameplane-games",server="my-world",severity="warning"}'
+            value: 1

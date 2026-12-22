@@ -1,0 +1,364 @@
+{
+  "title": "Gameplane API",
+  "uid": "gameplane-api",
+  "description": "Traffic, latency, database, audit and notifications of the API, summed over replicas.",
+  "tags": ["gameplane"],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "timezone": "",
+  "graphTooltip": 1,
+  "links": [{"type": "dashboards", "title": "Gameplane", "tags": ["gameplane"], "asDropdown": true, "keepTime": true, "includeVars": false}],
+  "templating": {"list": [{"name": "datasource", "label": "Data source", "type": "datasource", "query": "prometheus", "refresh": 1, "current": {}, "hide": 0}]},
+  "panels": [
+    {"id": 1, "type": "row", "title": "Traffic", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0}, "panels": []},
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "API requests/s by status class",
+      "description": "Completed requests. A rising 5xx band means the API is failing; a 4xx surge means bad clients or lost sessions.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "No data",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 40, "showPoints": "never", "spanNulls": false, "stacking": {"mode": "normal", "group": "A"}},
+          "min": 0
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "1xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#8e8e8e"}}]},
+          {"matcher": {"id": "byName", "options": "2xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+          {"matcher": {"id": "byName", "options": "3xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {"matcher": {"id": "byName", "options": "4xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
+          {"matcher": {"id": "byName", "options": "5xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum by (class) (label_replace(rate(gameplane_api_http_requests_total[5m]), \"class\", \"$1\", \"code\", \"([0-9])..\"))", "legendFormat": "{{class}}xx"}]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Error rate by route (top 10)",
+      "description": "Share of each route's requests answered 5xx. Any sustained line points at a broken handler or dependency.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No errors",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false},
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10, (sum by (route) (rate(gameplane_api_http_requests_total{code=~\"5..\"}[5m])) / sum by (route) (rate(gameplane_api_http_requests_total[5m]))) > 0)",
+          "legendFormat": "{{route}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Latency percentiles",
+      "description": "Streams excluded. A p99 far above p50 means a few slow routes or database waits.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 9},
+      "fieldConfig": {
+        "defaults": {"unit": "s", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.5, sum by (le) (rate(gameplane_api_http_request_duration_seconds_bucket[5m])))", "legendFormat": "p50"},
+        {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le) (rate(gameplane_api_http_request_duration_seconds_bucket[5m])))", "legendFormat": "p95"},
+        {"refId": "C", "expr": "histogram_quantile(0.99, sum by (le) (rate(gameplane_api_http_request_duration_seconds_bucket[5m])))", "legendFormat": "p99"}
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "In flight and open streams",
+      "description": "In-flight requests climbing without more traffic means handlers are stuck. Streams are consoles and log tails.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 9},
+      "fieldConfig": {
+        "defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum(gameplane_api_http_requests_in_flight)", "legendFormat": "in flight"}, {"refId": "B", "expr": "sum(gameplane_api_open_streams)", "legendFormat": "open streams"}]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Slowest routes p95 (top 10)",
+      "description": "Routes above 1s are worth profiling.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 17},
+      "fieldConfig": {
+        "defaults": {"unit": "s", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "topk(10, histogram_quantile(0.95, sum by (route, le) (rate(gameplane_api_http_request_duration_seconds_bucket[5m]))) >= 0)", "legendFormat": "{{route}}"}]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Busiest routes (top 10)",
+      "description": "A route far above its usual rate suggests a polling loop or abuse.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 17},
+      "fieldConfig": {
+        "defaults": {"unit": "reqps", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "topk(10, sum by (method, route) (rate(gameplane_api_http_requests_total[5m])))", "legendFormat": "{{method}} {{route}}"}]
+    },
+    {"id": 8, "type": "row", "title": "Sign-in and database", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 25}, "panels": []},
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Login results",
+      "description": "POST /auth/login. Many 401s suggest password guessing; 429 means the rate limiter is refusing logins.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 26},
+      "fieldConfig": {
+        "defaults": {"unit": "reqps", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "200"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+          {"matcher": {"id": "byName", "options": "401"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
+          {"matcher": {"id": "byName", "options": "429"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum by (code) (rate(gameplane_api_http_requests_total{route=\"/auth/login\",method=\"POST\",code=~\"200|401|429\"}[5m]))", "legendFormat": "{{code}}"}]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Database connections",
+      "description": "In use at the maximum means requests queue for the database. SQLite allows one, PostgreSQL 16 per replica.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 26},
+      "fieldConfig": {
+        "defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": [{"matcher": {"id": "byRegexp", "options": ".* limit$"}, "properties": [{"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [8, 8]}}, {"id": "custom.fillOpacity", "value": 0}]}]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"refId": "A", "expr": "sum(go_sql_in_use_connections{db_name=\"gameplane\"})", "legendFormat": "in use"},
+        {"refId": "B", "expr": "sum(go_sql_idle_connections{db_name=\"gameplane\"})", "legendFormat": "idle"},
+        {"refId": "C", "expr": "sum(go_sql_max_open_connections{db_name=\"gameplane\"})", "legendFormat": "max limit"}
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Database wait time per second",
+      "description": "Seconds spent waiting for a connection each second. Sustained values above 0.1 slow every request.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 26},
+      "fieldConfig": {
+        "defaults": {"unit": "s", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum(rate(go_sql_wait_duration_seconds_total{db_name=\"gameplane\"}[5m]))", "legendFormat": "waiting"}]
+    },
+    {"id": 12, "type": "row", "title": "Audit, notifications and limits", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 34}, "panels": []},
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Audit writes by result",
+      "description": "Anything but committed means audit events are being lost from the database.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 35},
+      "fieldConfig": {
+        "defaults": {"unit": "ops", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum by (operation, result) (rate(gameplane_audit_store_operations_total[5m]))", "legendFormat": "{{operation}} {{result}}"}]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Audit deliveries",
+      "description": "failed or dropped means events did not reach the webhook or S3 sink.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 35},
+      "fieldConfig": {
+        "defaults": {"unit": "ops", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"refId": "A", "expr": "sum by (result) (rate(gameplane_audit_webhook_events_total[5m]))", "legendFormat": "webhook {{result}}"},
+        {"refId": "B", "expr": "sum by (result) (rate(gameplane_audit_s3_events_total[5m]))", "legendFormat": "S3 {{result}}"}
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Notifications by kind and result",
+      "description": "failed, dropped or skipped_no_secret means someone did not get a notification.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 43},
+      "fieldConfig": {
+        "defaults": {"unit": "ops", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum by (kind, result) (rate(gameplane_notify_deliveries_total[5m]))", "legendFormat": "{{kind}} {{result}}"}]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Rate limiter buckets",
+      "description": "Clients tracked per budget. A sharp rise means many distinct sources, possibly an attack.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 43},
+      "fieldConfig": {
+        "defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum by (budget) (gameplane_api_ratelimit_buckets)", "legendFormat": "{{budget}}"}]
+    },
+    {"id": 17, "type": "row", "title": "Process", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 51}, "panels": []},
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "CPU",
+      "description": "Cores used per API replica. Flat at the container limit means throttling.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 52},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: cores",
+          "noValue": "No data",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false},
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "rate(process_cpu_seconds_total{gameplane_component=\"api\"}[5m])", "legendFormat": "{{pod}}"}]
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Resident memory",
+      "description": "Growth that never falls back suggests a leak.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 52},
+      "fieldConfig": {
+        "defaults": {"unit": "bytes", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "process_resident_memory_bytes{gameplane_component=\"api\"}", "legendFormat": "{{pod}}"}]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Goroutines",
+      "description": "Steady growth with flat traffic suggests leaked streams or stuck calls.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 52},
+      "fieldConfig": {
+        "defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "go_goroutines{gameplane_component=\"api\"}", "legendFormat": "{{pod}}"}]
+    },
+    {
+      "id": 21,
+      "type": "row",
+      "title": "SFTP",
+      "collapsed": true,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 60},
+      "panels": [
+        {
+          "id": 22,
+          "type": "timeseries",
+          "title": "SFTP sessions",
+          "description": "Open SSH connections. No data: the SFTP endpoint is off or not scraped.",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "gridPos": {"h": 8, "w": 6, "x": 0, "y": 61},
+          "fieldConfig": {
+            "defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+            "overrides": []
+          },
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+          "targets": [{"refId": "A", "expr": "sum(gameplane_sftp_sessions)", "legendFormat": "sessions"}]
+        },
+        {
+          "id": 23,
+          "type": "timeseries",
+          "title": "SFTP logins by result",
+          "description": "error means the API was unreachable; many denied suggests password guessing.",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "gridPos": {"h": 8, "w": 6, "x": 6, "y": 61},
+          "fieldConfig": {
+            "defaults": {"unit": "ops", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+            "overrides": [
+              {"matcher": {"id": "byName", "options": "ok"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+              {"matcher": {"id": "byName", "options": "denied"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
+              {"matcher": {"id": "byName", "options": "error"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]},
+              {"matcher": {"id": "byName", "options": "limit"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "yellow"}}]}
+            ]
+          },
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+          "targets": [{"refId": "A", "expr": "sum by (result) (rate(gameplane_sftp_logins_total[5m]))", "legendFormat": "{{result}}"}]
+        },
+        {
+          "id": 24,
+          "type": "timeseries",
+          "title": "SFTP throughput",
+          "description": "File bytes per second by direction.",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "gridPos": {"h": 8, "w": 6, "x": 12, "y": 61},
+          "fieldConfig": {
+            "defaults": {"unit": "Bps", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+            "overrides": []
+          },
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+          "targets": [{"refId": "A", "expr": "sum by (direction) (rate(gameplane_sftp_bytes_total[5m]))", "legendFormat": "{{direction}}"}]
+        },
+        {
+          "id": 25,
+          "type": "timeseries",
+          "title": "SFTP rejected and closed",
+          "description": "Connections refused or cut. Sustained unconfirmed closes mean the API session checks are failing.",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "gridPos": {"h": 8, "w": 6, "x": 18, "y": 61},
+          "fieldConfig": {
+            "defaults": {"unit": "ops", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+            "overrides": []
+          },
+          "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+          "targets": [
+            {"refId": "A", "expr": "sum(rate(gameplane_sftp_preauth_rejected_total[5m]))", "legendFormat": "rejected before auth"},
+            {"refId": "B", "expr": "sum(rate(gameplane_sftp_revoked_total[5m]))", "legendFormat": "revoked"},
+            {"refId": "C", "expr": "sum(rate(gameplane_sftp_unconfirmed_closed_total[5m]))", "legendFormat": "unconfirmed"}
+          ]
+        }
+      ]
+    }
+  ]
+}

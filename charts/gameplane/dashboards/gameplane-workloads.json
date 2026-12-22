@@ -4,6 +4,7 @@
   "tags": [
     "gameplane"
   ],
+  "links": [{"type": "dashboards", "title": "Gameplane", "tags": ["gameplane"], "asDropdown": true, "keepTime": true, "includeVars": false, "targetBlank": false}],
   "schemaVersion": 39,
   "version": 1,
   "editable": true,
@@ -274,7 +275,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (namespace,pod) (container_memory_working_set_bytes{namespace=~\"$namespace\",container=\"game\"} / (container_spec_memory_limit_bytes{namespace=~\"$namespace\",container=\"game\"} > 0))",
+          "expr": "max by (namespace,pod) (container_memory_working_set_bytes{namespace=~\"$namespace\",container=\"game\"}) / (max by (namespace,pod) (container_spec_memory_limit_bytes{namespace=~\"$namespace\",container=\"game\"} > 0) or max by (namespace,pod) (kube_pod_container_resource_limits{namespace=~\"$namespace\",container=\"game\",resource=\"memory\"}))",
           "legendFormat": "{{namespace}} / {{pod}} {{metric}}"
         }
       ]

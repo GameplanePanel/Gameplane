@@ -214,7 +214,7 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-sftp-metrics }
   endpoints:
-    - { port: metrics, interval: 30s, path: /metrics }
+    - { port: metrics, interval: 30s, path: /metrics, relabelings: [{ targetLabel: gameplane_component, replacement: sftp }] }
 {{- end }}
 {{- if .Values.networkPolicies.enabled }}
 ---
