@@ -176,6 +176,7 @@ A panel admin sees, before installing or updating a module, which addons it brin
 - **Two people act on the same player at once**: the second one sees the current state, not a second ban.
 - **Ban made outside the addon** (console, game file): appears in the list, marked with an unknown author when the game gives none.
 - **Temporary ban ends while the server is down**: lifted when the server is back.
+- **Addon turned off or its data deleted while temporary bans run**: the panel warns first; see FR-054.
 - **Clocks and time zones**: a schedule keeps its wall-clock time across a daylight saving change, in the time zone chosen for it.
 - **Module downgraded or switched to a version without the addon**: the addon disappears, its settings are kept, and they return if the addon does.
 - **Clone, backup, restore, transfer, delete**: addon settings and rules follow a clone with rules paused; history is not cloned. The addon's database is not part of a server's backup. Deleting the server deletes everything the addon stored for it.
@@ -243,6 +244,7 @@ A panel admin sees, before installing or updating a module, which addons it brin
 - **FR-051**: Program and database MUST run apart from the game server, without administrator rights, with memory, processor and storage limits that a person who may change the server's settings can see.
 - **FR-052**: The panel MUST start every exchange with the program: ask for data, pass on an action together with the name of the person it already checked, and collect alerts. The program MUST NOT get a session, token or credential of a user or of the panel, and its answers MUST be treated as untrusted.
 - **FR-053**: Turning an addon off MUST stop its program and database and keep the data. Deleting the server, or choosing to delete the data, MUST remove both completely.
+- **FR-054**: Before an addon is turned off or blocked, or its data deleted, the panel MUST warn that temporary bans the game does not end by itself stay in force, and list them when the program can still answer. They MUST NOT be lifted early. After turning the addon back on, every ban that ended meanwhile MUST be lifted at once. After deleting the data, they stay until someone lifts them by hand, which the warning MUST say.
 
 **Access and safety**
 
