@@ -99,7 +99,8 @@ Running several workers has not been reviewed for safety.
 - Above that, raise `api.resources.limits.cpu` if the server list feels slow, and
   raise `operator.resources.limits.memory` well before 1000 servers.
 - Watch `workqueue_depth{name="gameserver"}` on the operator. A value that
-  never returns to zero means that the operator has fallen behind. See
+  never returns to zero means that the operator has fallen behind. The
+  `GameplaneOperatorWorkqueueBacklog` alert in the chart covers this. See
   [monitoring](monitoring.md).
 
 Sleeping servers send no heartbeats. The benchmark does not measure them.
