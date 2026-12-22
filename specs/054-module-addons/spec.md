@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft (OD-1 and OD-2 open, written on the recommended option of each; see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
+**Status**: Draft (OD-1 settled, OD-2 open and written on its recommended option; see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
 
 **Input**: User description: "add specific per module "addons" here an example currently rust is raw rcon and basic feature but some rcon client like https://www.rustadmin.com/ or https://rcon.io/ have way way more feature. what i want is the following each module can add it own extension to the feature set to have complete app like these into a addons part of gameplane per server. it will build ui from shared component that respect the gameplane design patter and it could also create its own component if nothing fit."
 
@@ -192,7 +192,7 @@ A panel admin sees, before installing or updating a module, which addons it brin
 **Custom components**
 
 - **FR-013**: An addon MUST be able to ship its own component and place it on a screen next to shared ones.
-- **FR-014**: A custom component MUST run isolated from the panel (OD-1, recommended option): no access to the surrounding page, the user's session, other servers, or outside addresses. Everything it needs MUST come with the module.
+- **FR-014**: A custom component MUST run isolated from the panel in a sandboxed frame (OD-1): no access to the surrounding page, the user's session, other servers, or outside addresses. Everything it needs MUST come with the module.
 - **FR-015**: A custom component MUST receive data and request actions only through the panel, limited to what the addon declared and the viewing user may do.
 - **FR-016**: Gameplane MUST give custom components its colors, fonts, language and light or dark mode, and basic styled elements, so they match the panel.
 - **FR-017**: The author documentation MUST say to use a custom component only where no shared one fits. The official modules' review MUST check this.

@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain (none in the text; OD-1 and OD-2 are open in OPEN-DECISIONS.md)
+- [ ] No [NEEDS CLARIFICATION] markers remain (none in the text; OD-2 is open in OPEN-DECISIONS.md)
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,4 +31,4 @@
 
 ## Notes
 
-- Planning waits until OD-1 and OD-2 are settled and FR-014, FR-024 and the related items match the answers.
+- Planning waits until OD-2 is settled and FR-024 and the related items match the answer. OD-1 settled 2026-12-22.
