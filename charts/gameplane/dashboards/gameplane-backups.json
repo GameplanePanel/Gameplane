@@ -29,8 +29,8 @@
         },
         "overrides": []
       },
-      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "max(gameplane_backups{phase=\"Failed\"})"}]
+      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_backups{phase=\"Failed\"})", "instant": true}]
     },
     {
       "id": 2,
@@ -40,8 +40,8 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
       "fieldConfig": {"defaults": {"unit": "short", "noValue": "Unknown", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
-      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "max(gameplane_backups{phase=\"Running\"})"}]
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_backups{phase=\"Running\"})", "instant": true}]
     },
     {
       "id": 3,
@@ -59,8 +59,8 @@
         },
         "overrides": []
       },
-      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "max(gameplane_restores{phase=\"Failed\"})"}]
+      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_restores{phase=\"Failed\"})", "instant": true}]
     },
     {
       "id": 4,
@@ -78,11 +78,12 @@
         },
         "overrides": []
       },
-      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
       "targets": [
         {
           "refId": "A",
-          "expr": "count(((max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) > max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds)) or (max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) unless max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds))) unless (max by (server_namespace, server, schedule) (gameplane_backup_schedule_suspended) == 1)) or vector(0)"
+          "expr": "count(max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_succeeded) == 0 unless max by (server_namespace, server, schedule) (gameplane_backup_schedule_suspended) == 1) or vector(0)",
+          "instant": true
         }
       ]
     },
@@ -194,7 +195,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "time() - (max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) and (((max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) > max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds)) or (max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) unless max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds))) unless (max by (server_namespace, server, schedule) (gameplane_backup_schedule_suspended) == 1)))",
+          "expr": "time() - (max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) and (max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_succeeded) == 0 unless max by (server_namespace, server, schedule) (gameplane_backup_schedule_suspended) == 1))",
           "format": "table",
           "instant": true
         }

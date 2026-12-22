@@ -63,6 +63,46 @@ func NewRestoreCollector(reader client.Reader) prometheus.Collector {
 	}
 }
 
+var restoreLastFailureDesc = prometheus.NewDesc(
+	"gameplane_restore_last_failure_timestamp_seconds",
+	"Unix time the newest failed Restore of a GameServer ended.",
+	[]string{"server_namespace", "server"}, nil,
+)
+
+type restoreFailureCollector struct{ reader client.Reader }
+
+// NewRestoreFailureCollector reports when a Restore of each GameServer last
+// failed. Unlike a count of failed Restores, deleting an old one cannot hide a
+// new failure. A server without a failed Restore has no sample.
+func NewRestoreFailureCollector(reader client.Reader) prometheus.Collector {
+	return &restoreFailureCollector{reader: reader}
+}
+
+func (c *restoreFailureCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- restoreLastFailureDesc
+}
+
+func (c *restoreFailureCollector) Collect(ch chan<- prometheus.Metric) {
+	var list gameplanev1alpha1.RestoreList
+	if err := c.reader.List(context.Background(), &list); err != nil {
+		ctrllog.Log.WithName("metrics").V(1).Info("restore failure metric: list failed", "error", err)
+		return
+	}
+	last := make(map[client.ObjectKey]int64)
+	for i := range list.Items {
+		rs := &list.Items[i]
+		if rs.Status.Phase != gameplanev1alpha1.RestorePhaseFailed || rs.Status.CompletionTime == nil {
+			continue
+		}
+		key := client.ObjectKey{Namespace: rs.Namespace, Name: rs.Spec.ServerRef.Name}
+		last[key] = max(last[key], rs.Status.CompletionTime.Unix())
+	}
+	for key, at := range last {
+		ch <- prometheus.MustNewConstMetric(restoreLastFailureDesc, prometheus.GaugeValue, float64(at),
+			key.Namespace, key.Name)
+	}
+}
+
 // NewClusterCollector counts Clusters by health phase. Register it only when
 // remote clusters are watched: the CRD and RBAC may be absent otherwise.
 func NewClusterCollector(reader client.Reader) prometheus.Collector {
@@ -126,6 +166,10 @@ var (
 		"gameplane_backup_schedule_last_success_timestamp_seconds",
 		"Unix time of a BackupSchedule's last successful Backup.", scheduleLabels, nil,
 	)
+	scheduleLastRunSucceededDesc = prometheus.NewDesc(
+		"gameplane_backup_schedule_last_run_succeeded",
+		"Whether a BackupSchedule's newest Backup succeeded (1) or not, or not yet (0).", scheduleLabels, nil,
+	)
 	scheduleNextRunDesc = prometheus.NewDesc(
 		"gameplane_backup_schedule_next_run_timestamp_seconds",
 		"Unix time a BackupSchedule fires next.", scheduleLabels, nil,
@@ -147,6 +191,7 @@ func NewBackupScheduleCollector(reader client.Reader) prometheus.Collector {
 func (c *backupScheduleCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- scheduleLastRunDesc
 	ch <- scheduleLastSuccessDesc
+	ch <- scheduleLastRunSucceededDesc
 	ch <- scheduleNextRunDesc
 	ch <- scheduleSuspendedDesc
 }
@@ -166,10 +211,10 @@ func (c *backupScheduleCollector) Collect(ch chan<- prometheus.Metric) {
 	for i := range servers.Items {
 		serverUIDs[client.ObjectKeyFromObject(&servers.Items[i])] = servers.Items[i].UID
 	}
-	restorable := make(map[string][]*gameplanev1alpha1.Backup)
+	bySchedule := make(map[string][]*gameplanev1alpha1.Backup)
 	for i := range backups.Items {
-		if b := &backups.Items[i]; b.Spec.Origin != nil && backupRestorable(b) {
-			restorable[b.Spec.Origin.ScheduleUID] = append(restorable[b.Spec.Origin.ScheduleUID], b)
+		if b := &backups.Items[i]; b.Spec.Origin != nil {
+			bySchedule[b.Spec.Origin.ScheduleUID] = append(bySchedule[b.Spec.Origin.ScheduleUID], b)
 		}
 	}
 	for i := range list.Items {
@@ -178,17 +223,31 @@ func (c *backupScheduleCollector) Collect(ch chan<- prometheus.Metric) {
 			ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, v,
 				s.Namespace, s.Name, s.Spec.ServerRef.Name)
 		}
-		if t := s.Status.LastScheduleTime; t != nil {
-			gauge(scheduleLastRunDesc, float64(t.Unix()))
-		}
 		// The reconciler notes a success only when the schedule next fires, so
 		// status alone would show a healthy daily schedule as failing all day.
 		last := s.Status.LastSuccessfulTime
 		serverUID := serverUIDs[client.ObjectKey{Namespace: s.Namespace, Name: s.Spec.ServerRef.Name}]
-		for _, b := range restorable[string(s.UID)] {
-			if backupFromSchedule(b, s, serverUID) && (last == nil || b.Status.CompletionTime.After(last.Time)) {
+		var newest *gameplanev1alpha1.Backup
+		for _, b := range bySchedule[string(s.UID)] {
+			if !backupFromSchedule(b, s, serverUID) {
+				continue
+			}
+			if newest == nil || b.CreationTimestamp.After(newest.CreationTimestamp.Time) {
+				newest = b
+			}
+			if backupRestorable(b) && (last == nil || b.Status.CompletionTime.After(last.Time)) {
 				last = b.Status.CompletionTime
 			}
+		}
+		if t := s.Status.LastScheduleTime; t != nil {
+			gauge(scheduleLastRunDesc, float64(t.Unix()))
+			// Judged by the newest Backup and not by the times: with overlapping
+			// runs an older one can finish after the newest started or failed.
+			succeeded := 0.0
+			if newest != nil && backupRestorable(newest) {
+				succeeded = 1
+			}
+			gauge(scheduleLastRunSucceededDesc, succeeded)
 		}
 		if last != nil {
 			gauge(scheduleLastSuccessDesc, float64(last.Unix()))

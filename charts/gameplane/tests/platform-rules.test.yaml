@@ -13,22 +13,22 @@ tests:
     - eval_time: 8m
       alertname: GameplaneAPIDown
       exp_alerts:
-      - exp_labels: {severity: critical}
+      - exp_labels: {namespace: gameplane-system, severity: critical}
         exp_annotations: {summary: Gameplane API has no healthy metrics target, description: 'Check the gameplane-api pods and logs, then the ServiceMonitor and NetworkPolicy in Prometheus targets.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneapidown'}
     - eval_time: 8m
       alertname: GameplaneOperatorDown
       exp_alerts:
-      - exp_labels: {severity: critical}
+      - exp_labels: {namespace: gameplane-system, severity: critical}
         exp_annotations: {summary: Gameplane operator has no healthy metrics target, description: 'Check the gameplane-operator pods and logs, then the ServiceMonitor and NetworkPolicy in Prometheus targets.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneoperatordown'}
     - eval_time: 8m
       alertname: GameplaneSFTPDown
       exp_alerts:
-      - exp_labels: {severity: warning}
+      - exp_labels: {namespace: gameplane-system, severity: warning}
         exp_annotations: {summary: Gameplane SFTP endpoint has no healthy metrics target, description: 'Check the gameplane-sftp pods and logs, then Prometheus targets and NetworkPolicy.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanesftpdown'}
     - eval_time: 8m
       alertname: GameplaneDNSHubDown
       exp_alerts:
-      - exp_labels: {severity: warning}
+      - exp_labels: {namespace: gameplane-system, severity: warning}
         exp_annotations: {summary: Gameplane DNS hub has no healthy metrics target, description: 'Check the gameplane-dns-hub pods and logs, its TLS Secret, and Prometheus targets.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanednshubdown'}
   # targets: one healthy replica is enough
   - interval: 1m
@@ -298,36 +298,25 @@ tests:
     - eval_time: 35m
       alertname: GameplaneGameServerStuck
       exp_alerts: []
-  # a new failed restore
+  # a new failed restore, also when an older failure was deleted meanwhile
   - interval: 1m
     input_series:
-    - {series: 'gameplane_restores{namespace="gameplane-system",pod="op-0",phase="Failed"}', values: 0x10 1x40}
-    - {series: 'gameplane_restores{namespace="gameplane-system",pod="op-1",phase="Failed"}', values: 0x10 1x40}
+    - {series: 'gameplane_restore_last_failure_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",server="mc"}', values: 60x9 600x40}
+    - {series: 'gameplane_restore_last_failure_timestamp_seconds{namespace="gameplane-system",pod="op-1",server_namespace="gameplane-games",server="mc"}', values: 60x9 600x40}
     alert_rule_test:
     - eval_time: 12m
       alertname: GameplaneRestoreFailed
       exp_alerts:
-      - exp_labels: {namespace: gameplane-system, severity: warning}
-        exp_annotations: {summary: A Gameplane restore failed, description: 'Run kubectl get restores -A, then read the failed Restore status and its Job logs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanerestorefailed'}
+      - exp_labels: {server_namespace: gameplane-games, server: mc, severity: warning}
+        exp_annotations: {summary: A restore of gameplane-games/mc failed, description: 'Run kubectl get restores -A, then read the failed Restore status and its Job logs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanerestorefailed'}
     - eval_time: 40m
       alertname: GameplaneRestoreFailed
       exp_alerts: []
-  # an old failed restore is quiet
+  # last run did not succeed
   - interval: 1m
     input_series:
-    - {series: 'gameplane_restores{namespace="gameplane-system",pod="op-0",phase="Failed"}', values: 2x30}
-    alert_rule_test:
-    - eval_time: 20m
-      alertname: GameplaneRestoreFailed
-      exp_alerts: []
-  # last run failed, or no success ever
-  - interval: 1m
-    input_series:
-    - {series: 'gameplane_backup_schedule_last_run_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: 1000x400}
-    - {series: 'gameplane_backup_schedule_last_success_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: 500x400}
+    - {series: 'gameplane_backup_schedule_last_run_succeeded{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: '0x400'}
     - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: '0x400'}
-    - {series: 'gameplane_backup_schedule_last_run_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="never",server="mc"}', values: 1000x400}
-    - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="never",server="mc"}', values: '0x400'}
     alert_rule_test:
     - eval_time: 5h
       alertname: GameplaneBackupScheduleStale
@@ -337,15 +326,12 @@ tests:
       exp_alerts:
       - exp_labels: {server_namespace: gameplane-games, schedule: nightly, server: mc, severity: warning}
         exp_annotations: {summary: Backup schedule gameplane-games/nightly has not succeeded since its last run, description: 'Check the latest Backup of this schedule, its Job logs and the repository credentials.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanebackupschedulestale'}
-      - exp_labels: {server_namespace: gameplane-games, schedule: never, server: mc, severity: warning}
-        exp_annotations: {summary: Backup schedule gameplane-games/never has not succeeded since its last run, description: 'Check the latest Backup of this schedule, its Job logs and the repository credentials.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanebackupschedulestale'}
   # succeeded or suspended schedules are quiet
   - interval: 1m
     input_series:
-    - {series: 'gameplane_backup_schedule_last_run_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: 1000x400}
-    - {series: 'gameplane_backup_schedule_last_success_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: 1100x400}
+    - {series: 'gameplane_backup_schedule_last_run_succeeded{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: 1x400}
     - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="nightly",server="mc"}', values: '0x400'}
-    - {series: 'gameplane_backup_schedule_last_run_timestamp_seconds{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="paused",server="mc"}', values: 1000x400}
+    - {series: 'gameplane_backup_schedule_last_run_succeeded{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="paused",server="mc"}', values: '0x400'}
     - {series: 'gameplane_backup_schedule_suspended{namespace="gameplane-system",pod="op-0",server_namespace="gameplane-games",schedule="paused",server="mc"}', values: 1x400}
     alert_rule_test:
     - eval_time: 6h5m

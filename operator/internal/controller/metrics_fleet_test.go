@@ -140,12 +140,14 @@ func TestBackupScheduleCollector(t *testing.T) {
 	}{
 		{"all times", schedule("a", false, full), map[string]float64{
 			key("last_run_timestamp_seconds", "a"):     100,
+			key("last_run_succeeded", "a"):             0,
 			key("last_success_timestamp_seconds", "a"): 90,
 			key("next_run_timestamp_seconds", "a"):     200,
 			key("suspended", "a"):                      0,
 		}},
 		{"suspended", schedule("b", true, full), map[string]float64{
 			key("last_run_timestamp_seconds", "b"):     100,
+			key("last_run_succeeded", "b"):             0,
 			key("last_success_timestamp_seconds", "b"): 90,
 			key("suspended", "b"):                      1,
 		}},
@@ -197,6 +199,71 @@ func TestBackupScheduleCollectorReadsBackups(t *testing.T) {
 	}
 }
 
+// With overlapping runs, an older run that finishes late must not make the
+// newest one look successful.
+func TestBackupScheduleCollectorJudgesNewestRun(t *testing.T) {
+	at := func(sec int64) *metav1.Time { return &metav1.Time{Time: time.Unix(sec, 0)} }
+	backup := func(name string, created int64, phase gameplanev1alpha1.BackupPhase, done *metav1.Time) *gameplanev1alpha1.Backup {
+		return &gameplanev1alpha1.Backup{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "games", CreationTimestamp: *at(created)},
+			Spec: gameplanev1alpha1.BackupSpec{Origin: &gameplanev1alpha1.BackupOrigin{
+				ScheduleName: "daily", ScheduleUID: "schedule", ServerUID: "server",
+			}},
+			Status: gameplanev1alpha1.BackupStatus{Phase: phase, CompletionTime: done, SnapshotID: "snap"},
+		}
+	}
+	older := backup("older", 100, gameplanev1alpha1.BackupPhaseSucceeded, at(250))
+	for _, tc := range []struct {
+		name   string
+		newest *gameplanev1alpha1.Backup
+		want   float64
+	}{
+		{"running", backup("newest", 200, gameplanev1alpha1.BackupPhaseRunning, nil), 0},
+		{"failed", backup("newest", 200, gameplanev1alpha1.BackupPhaseFailed, at(210)), 0},
+		{"succeeded", backup("newest", 200, gameplanev1alpha1.BackupPhaseSucceeded, at(210)), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cl := fake.NewClientBuilder().WithScheme(metricsScheme(t)).WithObjects(
+				&gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "srv", Namespace: "games", UID: "server"}},
+				&gameplanev1alpha1.BackupSchedule{
+					ObjectMeta: metav1.ObjectMeta{Name: "daily", Namespace: "games", UID: "schedule"},
+					Spec:       gameplanev1alpha1.BackupScheduleSpec{ServerRef: gameplanev1alpha1.LocalObjectRef{Name: "srv"}},
+					Status:     gameplanev1alpha1.BackupScheduleStatus{LastScheduleTime: at(200)},
+				}, older.DeepCopy(), tc.newest,
+			).Build()
+			got := gatherSamples(t, NewBackupScheduleCollector(cl))
+			const key = "gameplane_backup_schedule_last_run_succeeded{schedule=daily,server=srv,server_namespace=games}"
+			if v, ok := got[key]; !ok || v != tc.want {
+				t.Errorf("last run succeeded = %v (present %v), want %v", v, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestRestoreFailureCollector(t *testing.T) {
+	restore := func(name, server string, phase gameplanev1alpha1.RestorePhase, done int64) client.Object {
+		return &gameplanev1alpha1.Restore{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "games"},
+			Spec:       gameplanev1alpha1.RestoreSpec{ServerRef: gameplanev1alpha1.LocalObjectRef{Name: server}},
+			Status: gameplanev1alpha1.RestoreStatus{
+				Phase: phase, CompletionTime: &metav1.Time{Time: time.Unix(done, 0)},
+			},
+		}
+	}
+	cl := fake.NewClientBuilder().WithScheme(metricsScheme(t)).WithObjects(
+		restore("old", "a", gameplanev1alpha1.RestorePhaseFailed, 100),
+		restore("new", "a", gameplanev1alpha1.RestorePhaseFailed, 200),
+		restore("ok", "a", gameplanev1alpha1.RestorePhaseSucceeded, 300),
+		restore("fine", "b", gameplanev1alpha1.RestorePhaseSucceeded, 300),
+	).Build()
+	want := map[string]float64{
+		"gameplane_restore_last_failure_timestamp_seconds{server=a,server_namespace=games}": 200,
+	}
+	if got := gatherSamples(t, NewRestoreFailureCollector(cl)); !reflect.DeepEqual(got, want) {
+		t.Errorf("samples:\n got %v\nwant %v", got, want)
+	}
+}
+
 func TestFleetCollectorsSkipOnListError(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(metricsScheme(t)).WithInterceptorFuncs(interceptor.Funcs{
 		List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
@@ -206,6 +273,7 @@ func TestFleetCollectorsSkipOnListError(t *testing.T) {
 
 	cases := map[string]prometheus.Collector{
 		"restores":  NewRestoreCollector(cl),
+		"failures":  NewRestoreFailureCollector(cl),
 		"clusters":  NewClusterCollector(cl),
 		"servers":   NewGameServerPhaseCollector(cl),
 		"schedules": NewBackupScheduleCollector(cl),

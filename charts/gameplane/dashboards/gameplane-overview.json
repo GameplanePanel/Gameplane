@@ -31,7 +31,7 @@
         "overrides": []
       },
       "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "max(up{gameplane_component=\"api\"}) or vector(0)"}]
+      "targets": [{"refId": "A", "expr": "max(up{gameplane_component=\"api\"}) or vector(0)", "instant": true}]
     },
     {
       "id": 2,
@@ -51,7 +51,7 @@
         "overrides": []
       },
       "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "max(up{gameplane_component=\"operator\"}) or vector(0)"}]
+      "targets": [{"refId": "A", "expr": "max(up{gameplane_component=\"operator\"}) or vector(0)", "instant": true}]
     },
     {
       "id": 3,
@@ -61,8 +61,8 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "gridPos": {"h": 3, "w": 5, "x": 0, "y": 3},
       "fieldConfig": {"defaults": {"unit": "short", "noValue": "Unknown", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
-      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "max(gameplane_gameservers{phase=\"Running\"})"}]
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_gameservers{phase=\"Running\"})", "instant": true}]
     },
     {
       "id": 4,
@@ -80,8 +80,8 @@
         },
         "overrides": []
       },
-      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "max(gameplane_gameservers{phase=\"Failed\"})"}]
+      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_gameservers{phase=\"Failed\"})", "instant": true}]
     },
     {
       "id": 5,
@@ -91,8 +91,8 @@
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "gridPos": {"h": 3, "w": 5, "x": 10, "y": 3},
       "fieldConfig": {"defaults": {"unit": "short", "noValue": "Unknown", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
-      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "sum(gameplane_agent_players_online)"}]
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "sum(gameplane_agent_players_online)", "instant": true}]
     },
     {
       "id": 6,
@@ -111,8 +111,8 @@
         },
         "overrides": []
       },
-      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "(sum(rate(gameplane_api_http_requests_total{code=~\"5..\"}[5m])) or vector(0)) / (sum(rate(gameplane_api_http_requests_total[5m])) > 0)"}]
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "(sum(rate(gameplane_api_http_requests_total{code=~\"5..\"}[5m])) or vector(0)) / (sum(rate(gameplane_api_http_requests_total[5m])) > 0)", "instant": true}]
     },
     {
       "id": 7,
@@ -130,8 +130,8 @@
         },
         "overrides": []
       },
-      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "histogram_quantile(0.99, sum by (le) (rate(gameplane_api_http_request_duration_seconds_bucket[5m])))"}]
+      "options": {"colorMode": "value", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.99, sum by (le) (rate(gameplane_api_http_request_duration_seconds_bucket[5m])))", "instant": true}]
     },
     {
       "id": 8,
@@ -149,8 +149,8 @@
         },
         "overrides": []
       },
-      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "max(gameplane_backups{phase=\"Failed\"})"}]
+      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_backups{phase=\"Failed\"})", "instant": true}]
     },
     {
       "id": 19,
@@ -168,8 +168,8 @@
         },
         "overrides": []
       },
-      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "max(gameplane_restores{phase=\"Failed\"})"}]
+      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_restores{phase=\"Failed\"})", "instant": true}]
     },
     {
       "id": 9,
@@ -187,8 +187,8 @@
         },
         "overrides": []
       },
-      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
-      "targets": [{"refId": "A", "expr": "count(ALERTS{alertname=~\"Gameplane.*\",alertstate=\"firing\"}) or vector(0)"}]
+      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "count(ALERTS{alertname=~\"Gameplane.*\",alertstate=\"firing\"}) or vector(0)", "instant": true}]
     },
     {"id": 10, "type": "row", "title": "Fleet", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 6}, "panels": []},
     {

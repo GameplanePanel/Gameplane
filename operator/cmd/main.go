@@ -804,6 +804,7 @@ func main() {
 		controller.NewBackupCollector(mgr.GetClient()),
 		controller.NewGameServerPhaseCollector(mgr.GetClient()),
 		controller.NewRestoreCollector(mgr.GetClient()),
+		controller.NewRestoreFailureCollector(mgr.GetClient()),
 		controller.NewBackupScheduleCollector(mgr.GetClient()),
 		controller.NewBuildInfoCollector(Version),
 	)

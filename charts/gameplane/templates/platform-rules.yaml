@@ -28,7 +28,7 @@ spec:
           expr: |
             absent(up{namespace="{{ $ns }}",gameplane_component="api"} == 1)
           for: 5m
-          labels: { severity: critical }
+          labels: { severity: critical, namespace: {{ $ns | quote }} }
           annotations:
             summary: Gameplane API has no healthy metrics target
             description: Check the gameplane-api pods and logs, then the ServiceMonitor and NetworkPolicy in Prometheus targets.
@@ -118,7 +118,7 @@ spec:
           expr: |
             absent(up{namespace="{{ $ns }}",gameplane_component="operator"} == 1)
           for: 5m
-          labels: { severity: critical }
+          labels: { severity: critical, namespace: {{ $ns | quote }} }
           annotations:
             summary: Gameplane operator has no healthy metrics target
             description: Check the gameplane-operator pods and logs, then the ServiceMonitor and NetworkPolicy in Prometheus targets.
@@ -154,19 +154,15 @@ spec:
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanegameserverstuck
         - alert: GameplaneRestoreFailed
           expr: |
-            delta(max by (namespace) (gameplane_restores{phase="Failed"})[15m:]) > 0
+            time() - max by (server_namespace, server) (gameplane_restore_last_failure_timestamp_seconds) < 900
           labels: { severity: warning }
           annotations:
-            summary: A Gameplane restore failed
+            summary: A restore of {{`{{ $labels.server_namespace }}`}}/{{`{{ $labels.server }}`}} failed
             description: Run kubectl get restores -A, then read the failed Restore status and its Job logs.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanerestorefailed
         - alert: GameplaneBackupScheduleStale
           expr: |
-            (
-              max by (server_namespace, schedule, server) (gameplane_backup_schedule_last_run_timestamp_seconds) > max by (server_namespace, schedule, server) (gameplane_backup_schedule_last_success_timestamp_seconds)
-              or
-              max by (server_namespace, schedule, server) (gameplane_backup_schedule_last_run_timestamp_seconds) unless max by (server_namespace, schedule, server) (gameplane_backup_schedule_last_success_timestamp_seconds)
-            )
+            max by (server_namespace, schedule, server) (gameplane_backup_schedule_last_run_succeeded) == 0
             unless max by (server_namespace, schedule, server) (gameplane_backup_schedule_suspended) == 1
           for: 6h
           labels: { severity: warning }
@@ -221,7 +217,7 @@ spec:
           expr: |
             absent(up{namespace="{{ $ns }}",gameplane_component="sftp"} == 1)
           for: 5m
-          labels: { severity: warning }
+          labels: { severity: warning, namespace: {{ $ns | quote }} }
           annotations:
             summary: Gameplane SFTP endpoint has no healthy metrics target
             description: Check the gameplane-sftp pods and logs, then Prometheus targets and NetworkPolicy.
@@ -234,7 +230,7 @@ spec:
           expr: |
             absent(up{namespace="{{ $ns }}",gameplane_component="dns-hub"} == 1)
           for: 5m
-          labels: { severity: warning }
+          labels: { severity: warning, namespace: {{ $ns | quote }} }
           annotations:
             summary: Gameplane DNS hub has no healthy metrics target
             description: Check the gameplane-dns-hub pods and logs, its TLS Secret, and Prometheus targets.
