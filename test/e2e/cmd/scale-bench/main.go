@@ -146,11 +146,11 @@ func (b *bench) measure(ctx context.Context) error {
 			return nil
 		}
 		b.save()
-		stop, err := b.steady(ctx, s)
-		if err != nil {
+		stop, finished := b.steady(ctx, s)
+		if !finished {
 			stop()
 			s.Failed = true
-			s.addError("interrupted: %v", err)
+			s.addError("interrupted: %v", ctx.Err())
 			return nil
 		}
 		b.save()

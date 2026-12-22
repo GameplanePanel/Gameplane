@@ -173,16 +173,17 @@ func histogramBuckets(samples []Sample, name string, group func(map[string]strin
 	return out
 }
 
-// histogramBound returns the upper bound of the bucket that holds a quantile.
+// histogramP95Bound returns the upper bound of the bucket that holds the 95th
+// percentile.
 // Use it for coarse histograms, where interpolating would invent precision.
-func histogramBound(q float64, buckets map[float64]float64) (float64, bool) {
+func histogramP95Bound(buckets map[float64]float64) (float64, bool) {
 	total := buckets[math.Inf(1)]
 	if total <= 0 {
 		return 0, false
 	}
 	bound := math.Inf(1)
 	for le, count := range buckets {
-		if count >= q*total {
+		if count >= 0.95*total {
 			bound = min(bound, le)
 		}
 	}

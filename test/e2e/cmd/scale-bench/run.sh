@@ -85,10 +85,11 @@ EOF
 
 run() {
     need go kubectl docker
-    local node_ip pass_file status=0
+    local node_ip
     node_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${CLUSTER}-control-plane")"
     mkdir -p "${OUT}"
     pass_file="$(mktemp)"
+    trap 'rm -f "${pass_file}"' EXIT
     head -c 24 /dev/urandom | base64 | tr -d '/+=\n' > "${pass_file}"
     k exec -i -n gameplane-system deploy/gameplane-api -- \
         /api bootstrap-admin --username=scale-bench-admin --password-stdin --force < "${pass_file}"
@@ -96,9 +97,7 @@ run() {
     "${OUT}/scale-bench" --context "${CONTEXT}" \
         --api-url "http://${node_ip}:${NODE_PORT}" \
         --admin-user scale-bench-admin --admin-password-file "${pass_file}" \
-        --out "${OUT}" "$@" || status=$?
-    rm -f "${pass_file}"
-    return "${status}"
+        --out "${OUT}" "$@"
 }
 
 case "${1:-}" in

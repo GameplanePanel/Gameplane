@@ -140,12 +140,13 @@ func firstLine(err error) string {
 }
 
 // steady settles, then measures metrics, heartbeats and API routes under
-// dashboard load. The returned stop ends the load.
-func (b *bench) steady(ctx context.Context, s *Step) (stop func(), err error) {
+// dashboard load. The returned stop ends the load. finished is false when ctx
+// ended first.
+func (b *bench) steady(ctx context.Context, s *Step) (stop func(), finished bool) {
 	progress("N=%d settling %s", s.N, b.cfg.settle)
 	select {
 	case <-ctx.Done():
-		return func() {}, ctx.Err()
+		return func() {}, false
 	case <-time.After(b.cfg.settle):
 	}
 	progress("N=%d measuring for %s with %d viewers", s.N, b.cfg.window, len(b.viewers))
@@ -185,5 +186,5 @@ func (b *bench) steady(ctx context.Context, s *Step) (stop func(), err error) {
 			s.addError("controller %s: %.0f reconcile errors", c.Name, c.Errors)
 		}
 	}
-	return stop, ctx.Err()
+	return stop, ctx.Err() == nil
 }

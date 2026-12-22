@@ -67,15 +67,15 @@ func TestHistogramQuantile(t *testing.T) {
 	}
 }
 
-func TestHistogramBound(t *testing.T) {
+func TestHistogramP95Bound(t *testing.T) {
 	b := map[float64]float64{10: 50, 100: 96, 1000: 100, math.Inf(1): 100}
-	if v, ok := histogramBound(0.95, b); !ok || v != 100 {
+	if v, ok := histogramP95Bound(b); !ok || v != 100 {
 		t.Fatalf("bound = %v %t", v, ok)
 	}
-	if v, ok := histogramBound(0.95, map[float64]float64{10: 1, math.Inf(1): 10}); !ok || !math.IsInf(v, 1) {
+	if v, ok := histogramP95Bound(map[float64]float64{10: 1, math.Inf(1): 10}); !ok || !math.IsInf(v, 1) {
 		t.Fatalf("overflow = %v %t", v, ok)
 	}
-	if _, ok := histogramBound(0.95, map[float64]float64{math.Inf(1): 0}); ok {
+	if _, ok := histogramP95Bound(map[float64]float64{math.Inf(1): 0}); ok {
 		t.Fatal("no observations")
 	}
 }

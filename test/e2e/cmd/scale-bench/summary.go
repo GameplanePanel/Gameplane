@@ -120,7 +120,7 @@ func controllerStats(s series) []ControllerStats {
 		if v, ok := histogramQuantile(0.95, hist[n]); ok {
 			c.P95Millis = v * 1000
 		}
-		if v, ok := histogramBound(0.95, queue[n]); ok {
+		if v, ok := histogramP95Bound(queue[n]); ok {
 			c.QueueP95Bound = v
 			if math.IsInf(v, 1) {
 				c.QueueP95Bound = -1
