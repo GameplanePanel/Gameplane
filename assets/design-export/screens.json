@@ -2886,5 +2886,13 @@
     "width": 1440,
     "height": 900,
     "hash": "5477878d02452d626b71aaea8b865471a879c6b8f38e308c81fc1fc051c8ca3c"
+  },
+  {
+    "file": "1562381872-1",
+    "figId": "1562381872:1",
+    "name": "Gameplane/Connection Card — NodePort without a hostname (reference)",
+    "width": 408,
+    "height": 241,
+    "hash": "d919148230120b04c90c8992947d92dec9589ee95b51b7a08d120591933eee6b"
   }
 ]

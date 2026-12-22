@@ -7971,6 +7971,14 @@
     "defaultMessage": "Aucun joueur connecté.",
     "description": "Overview tab: text in the players card shown when no player is connected"
   },
+  "web.routes.tabs.overview.node_port": {
+    "defaultMessage": "Port {port}",
+    "description": "Overview: external address value of a NodePort server whose host is unknown; {port} is the port players connect to"
+  },
+  "web.routes.tabs.overview.node_port_hint": {
+    "defaultMessage": "Définissez un nom d’hôte dans Paramètres → Réseau pour obtenir l’adresse complète.",
+    "description": "Overview: hint under the port of a NodePort server whose host is unknown; Settings is the server tab and Networking its section"
+  },
   "web.routes.tabs.overview.online_online_names_not_yet_available": {
     "defaultMessage": "{online} en ligne · noms pas encore disponibles.",
     "description": "Overview: note under the players card; {online} is the number of players online"
