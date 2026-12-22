@@ -2693,7 +2693,7 @@ jobs:
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 105 # Sequential singleton/PITR and isolated multi-worker failover drills.
+    timeout-minutes: 120 # Sequential singleton/PITR, published upgrade and isolated multi-worker failover drills.
     permissions:
       contents: read
     env:
@@ -2776,9 +2776,32 @@ jobs:
           context: ${{ env.CTX }}
           namespaces: "gameplane-system,gameplane-games"
           include-previous-logs: "true"
-      - name: replace the PITR cluster with an isolated HA cluster
+      - name: replace the PITR cluster with the previous release on PostgreSQL
+        env:
+          # The previous published version, as in the arm64 e2e upgrade job.
+          GAMEPLANE_UPGRADE_FROM: 0.5.0
+          GAMEPLANE_UPGRADE_DB: postgres
         run: |
           ./deploy/kind/e2e.sh down "$CLUSTER"
+          ./deploy/kind/upgrade.sh up gameplane-postgres-upgrade e2e
+      - name: run go e2e (postgres-upgrade)
+        env:
+          GAMEPLANE_UPGRADE_FROM: 0.5.0
+        run: |
+          RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-upgrade)"
+          cd test/e2e
+          GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=gameplane-postgres-upgrade \
+            go test -tags=e2e -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
+      - name: dump the upgrade cluster on failure
+        if: failure()
+        uses: ./.github/actions/dump-cluster-state
+        with:
+          context: kind-gameplane-postgres-upgrade
+          namespaces: "gameplane-system,gameplane-games"
+          include-previous-logs: "true"
+      - name: replace the upgrade cluster with an isolated HA cluster
+        run: |
+          ./deploy/kind/upgrade.sh down gameplane-postgres-upgrade
           ./deploy/kind/e2e.sh up gameplane-postgres-ha e2e postgres-ha
       - name: run go e2e (postgres-ha)
         run: |
@@ -3325,6 +3348,8 @@ jobs:
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');
                 const pitr = j.steps.find((s) => s.name === 'run go e2e (postgres-pitr)');
                 if (pitr && pitr.conclusion === 'success') bucketSet.add('postgres-pitr');
+                const pgUpgrade = j.steps.find((s) => s.name === 'run go e2e (postgres-upgrade)');
+                if (pgUpgrade && pgUpgrade.conclusion === 'success') bucketSet.add('postgres-upgrade');
                 const ha = j.steps.find((s) => s.name === 'run go e2e (postgres-ha)');
                 if (ha && ha.conclusion === 'success') bucketSet.add('postgres-ha');
               }

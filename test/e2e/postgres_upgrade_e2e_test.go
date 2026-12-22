@@ -1,0 +1,150 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// TestUpgrade_PostgresFromPreviousRelease upgrades a populated PostgreSQL
+// install of the previous published release (deploy/kind/upgrade.sh with
+// GAMEPLANE_UPGRADE_DB=postgres) to the working tree. Accounts, roles,
+// settings, a live session and the audit chain must all survive the
+// migrations, and the API must still run on PostgreSQL.
+func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
+	if envInstance.ClusterName != "gameplane-postgres-upgrade" {
+		t.Skip("requires the dedicated postgres-upgrade kind cluster")
+	}
+	ctx := t.Context()
+	const ns = "gameplane-system"
+	deployments := envInstance.K8s.AppsV1().Deployments(ns)
+	assertPostgres := func(when string) string {
+		t.Helper()
+		dep, err := deployments.Get(ctx, "gameplane-api", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		api := dep.Spec.Template.Spec.Containers[0]
+		if !strings.Contains(strings.Join(api.Args, " "), "--db-driver=postgres") {
+			t.Fatalf("%s: the API does not run on PostgreSQL: %v", when, api.Args)
+		}
+		return api.Image
+	}
+
+	oldImage := assertPostgres("previous release")
+	if strings.HasPrefix(oldImage, "gameplane-test/") {
+		t.Fatalf("the fixture runs %s, not a published release", oldImage)
+	}
+	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
+	admin := envInstance.APIClient(t, adminUsername, adminPassword)
+	defer admin.Close()
+	name, password, id := envInstance.CreateUser(t, admin, "operator", "e2e-pg-upgrade")
+	const general = `{"instanceName":"before-upgrade","externalURL":"https://upgrade.example","defaultNamespace":"gameplane-games"}`
+	resp, body, err := admin.DoContext(ctx, http.MethodPut, "/admin/config/general", json.RawMessage(general))
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("save settings on the previous release: %v %s", err, body)
+	}
+	before := postgresAuditChecked(t, admin)
+
+	chart, err := findRepoRel("charts/gameplane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := envInstance.Tag
+	if tag == "" {
+		tag = "e2e"
+	}
+	// Full values instead of --reuse-values: that is how install.md documents
+	// an upgrade, and it brings the new chart's defaults in.
+	upgrade := exec.CommandContext(ctx, "helm", "upgrade", "gameplane", chart,
+		"--kube-context", envInstance.Context, "--namespace", ns,
+		"--set", "image.registry=gameplane-test", "--set", "image.tag="+tag,
+		"--set", "operator.agentImage=gameplane-test/agent:"+tag,
+		"--set", "api.db.driver=postgres", "--set", "api.db.existingSecret=gameplane-postgres",
+		"--set", "ingress.enabled=false", "--set", "web.enabled=false",
+		"--set", "podSecurity.enforceRestricted=false",
+		"--set", "api.resources.limits.memory=1Gi",
+		"--set", "operator.leaderElect=false",
+		"--set", "defaultModuleSource.enabled=false",
+		"--wait", "--timeout", "6m")
+	if out, err := upgrade.CombinedOutput(); err != nil {
+		t.Fatalf("upgrade the PostgreSQL install from %s: %v\n%s", upgradeFromVersion(), err, out)
+	}
+	if image := assertPostgres("after the upgrade"); image != "gameplane-test/api:"+tag {
+		t.Fatalf("API image after the upgrade = %s", image)
+	}
+
+	port, stop := envInstance.PortForward(t, ns, "svc/gameplane-api", 8000)
+	defer stop()
+	// The cookie and CSRF token were issued by the previous release.
+	client := &APIClient{BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port), HTTP: admin.HTTP, CSRF: admin.CSRF}
+	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
+		return haStatus(ctx, client, "/readyz/postgres-ha", http.StatusOK)
+	})
+	assertAPIStatus(t, client, "/users/me", http.StatusOK)
+
+	var settings struct {
+		General struct {
+			InstanceName string `json:"instanceName"`
+			ExternalURL  string `json:"externalURL"`
+		} `json:"general"`
+	}
+	if err := json.Unmarshal(assertAPIStatus(t, client, "/admin/config/", http.StatusOK), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.General.InstanceName != "before-upgrade" || settings.General.ExternalURL != "https://upgrade.example" {
+		t.Fatalf("settings after the upgrade = %+v", settings.General)
+	}
+
+	member := envInstance.APIClient(t, name, password)
+	defer member.Close()
+	var me struct {
+		User struct {
+			Role string `json:"role"`
+		} `json:"user"`
+		Role string `json:"role"`
+	}
+	if err := json.Unmarshal(assertAPIStatus(t, member, "/users/me", http.StatusOK), &me); err != nil {
+		t.Fatal(err)
+	}
+	if me.Role != "operator" && me.User.Role != "operator" {
+		t.Fatalf("role of %s after the upgrade = %+v", name, me)
+	}
+	resp, body, err = client.Patch("/users/"+id, map[string]string{"displayName": "after the PostgreSQL upgrade"})
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("write after the upgrade: %v %s", err, body)
+	}
+	if after := postgresAuditChecked(t, client); after <= before {
+		t.Fatalf("audit chain covers %d rows after the upgrade, %d before", after, before)
+	}
+}
+
+// postgresAuditChecked verifies the audit chain and returns how many rows it covers.
+func postgresAuditChecked(t *testing.T, client *APIClient) int64 {
+	t.Helper()
+	var result struct {
+		OK      bool  `json:"ok"`
+		Checked int64 `json:"checked"`
+	}
+	if err := json.Unmarshal(assertAPIStatus(t, client, "/admin/audit/verify", http.StatusOK), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK || result.Checked == 0 {
+		t.Fatalf("audit chain does not verify: %+v", result)
+	}
+	return result.Checked
+}
