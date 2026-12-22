@@ -251,7 +251,7 @@ A panel admin sees, before installing or updating a module, which addons it brin
 - **FR-037**: Every action a person takes through an addon, and every change to its settings, rules and schedules, MUST be in the audit log with that person. Every command the program sends by itself MUST be recorded with the addon's name, except the reading commands the addon declared. Chat and player lists MUST NOT be copied into the audit log.
 - **FR-038**: A panel admin MUST be able to see the addons of a module before installing it, block a given addon, and block all addons with custom components or with a program, for the whole panel.
 - **FR-039**: When a module update adds abilities to an addon, those MUST stay off on each server until someone who may change its settings approves them.
-- **FR-040**: A failing or misbehaving addon MUST NOT affect the game server, other servers or the rest of the panel.
+- **FR-040**: A failing or misbehaving addon MUST NOT affect other servers or the rest of the panel. On its own game server, the commands it sends MUST be the only effect it can have.
 
 **First addons**
 
