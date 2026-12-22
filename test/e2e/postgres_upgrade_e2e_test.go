@@ -85,7 +85,7 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 		t.Fatalf("API image after the upgrade = %s", image)
 	}
 
-	port, stop := envInstance.PortForward(t, ns, "svc/gameplane-api", 8000)
+	port, stop := envInstance.PortForward(t, ns, "svc/gameplane-api", 80)
 	defer stop()
 	// The cookie and CSRF token were issued by the previous release.
 	client := &APIClient{BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port), HTTP: admin.HTTP, CSRF: admin.CSRF}
