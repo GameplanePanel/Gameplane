@@ -43,13 +43,13 @@ const (
 	DefaultAuditPageSize = 100
 )
 
-// webhookEvents counts audit-event webhook deliveries by outcome. A "dropped"
-// or "failed" delta is operationally important — it means the external audit
-// mirror has a gap — so it's surfaced at /metrics (default registry, served by
-// promhttp).
+// webhookEvents counts audit-event webhook deliveries by outcome. A "dropped",
+// "failed" or "rejected" delta is operationally important — it means the
+// external audit mirror has a gap — so it's surfaced at /metrics (default
+// registry, served by promhttp).
 var webhookEvents = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "gameplane_audit_webhook_events_total",
-	Help: "Audit-event webhook deliveries by result (sent, failed, dropped, retained).",
+	Help: "Audit-event webhook deliveries by result (sent, failed, rejected, dropped, retained).",
 }, []string{"result"})
 
 // Auditor records every API call into a tamper-evident log chain.
@@ -60,7 +60,7 @@ type Auditor struct {
 	s3      *S3Sink      // S3 batch sink; nil disables it
 
 	// keepUndelivered stops retention from pruning rows the durable webhook
-	// has not delivered yet (see WithRetentionKeepUndelivered).
+	// has not handled yet (see WithRetentionKeepUndelivered).
 	keepUndelivered bool
 
 	// admitted bounds all chain writers, including the one holding chain.
@@ -82,8 +82,9 @@ func WithStdoutSink(logger *slog.Logger) Option {
 
 // WithRetentionKeepUndelivered makes retention keep every row the durable
 // webhook has not delivered, however old: a long receiver outage then grows
-// the audit table instead of losing events. It has no effect without a
-// durable webhook sink. Off by default.
+// the audit table instead of losing events. A row the receiver refused for
+// good (see deliveryRejected) counts as handled and can be pruned. It has no
+// effect without a durable webhook sink. Off by default.
 func WithRetentionKeepUndelivered(keep bool) Option {
 	return func(a *Auditor) { a.keepUndelivered = keep }
 }
@@ -115,10 +116,10 @@ const webhookBuffer = 1024
 //
 // A sink built with NewDurableWebhookSink (what the API runs) reads committed
 // audit rows from a saved position and retries until the endpoint accepts
-// them; see webhook_delivery.go. A sink built with NewWebhookSink alone has no
-// store: it ships events from a bounded in-memory buffer, once, best-effort.
-// The durable sink keeps that buffer only for an event whose database write
-// failed, which has no row to deliver from.
+// them or refuses them for good; see webhook_delivery.go. A sink built with
+// NewWebhookSink alone has no store: it ships events from a bounded in-memory
+// buffer, once, best-effort. The durable sink keeps that buffer only for an
+// event whose database write failed, which has no row to deliver from.
 type WebhookSink struct {
 	url    string
 	auth   string // optional Authorization header value; "" omits the header
@@ -223,11 +224,23 @@ func (s *WebhookSink) post(ctx context.Context, e Event) {
 	s.deliver(ctx, e, "")
 }
 
-// deliver makes one delivery attempt and reports whether the endpoint
-// accepted the event. hash is the stored row's chain hash; with a non-empty
-// hash the payload carries the row id and hash so a receiver can drop a
-// repeated delivery.
-func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) bool {
+// deliveryResult is the outcome of one delivery attempt.
+type deliveryResult int
+
+const (
+	// deliveryRetry means the attempt failed in a way a later one may not.
+	deliveryRetry deliveryResult = iota
+	// deliverySent means the endpoint accepted the event.
+	deliverySent
+	// deliveryRejected means the endpoint answered 400 or 413: it can never
+	// accept this event, so sending it again is pointless.
+	deliveryRejected
+)
+
+// deliver makes one delivery attempt and reports its outcome. hash is the
+// stored row's chain hash; with a non-empty hash the payload carries the row
+// id and hash so a receiver can drop a repeated delivery.
+func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) deliveryResult {
 	reqCtx := context.WithoutCancel(ctx)
 	if dl, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
@@ -245,13 +258,13 @@ func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) bool {
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook marshal failed", "err", err)
-		return false
+		return deliveryRetry
 	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, s.url, bytes.NewReader(body))
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook build request failed", "err", err)
-		return false
+		return deliveryRetry
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if hash != "" {
@@ -264,17 +277,22 @@ func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) bool {
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook post failed", "err", redactURLErr(err))
-		return false
+		return deliveryRetry
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge {
+		webhookEvents.WithLabelValues("rejected").Inc()
+		slog.Error("audit webhook refused event; skipping it", "status", resp.StatusCode, "id", e.ID)
+		return deliveryRejected
+	}
 	if resp.StatusCode >= 300 {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook non-2xx", "status", resp.StatusCode, "id", e.ID)
-		return false
+		return deliveryRetry
 	}
 	webhookEvents.WithLabelValues("sent").Inc()
-	return true
+	return deliverySent
 }
 
 // redactURLErr drops the request URL from an HTTP client error so a token in

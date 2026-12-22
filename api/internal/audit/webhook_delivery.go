@@ -17,13 +17,15 @@ import (
 //
 // The audit table is the outbox: every event is already a committed row with
 // a sequential id. A durable sink keeps a delivery position (the id of the
-// last row the endpoint acknowledged) in the config table and ships rows past
-// it in id order. A failed delivery is retried with backoff until it
+// last row the endpoint accepted or refused) in the config table and ships
+// rows past it in id order. A failed delivery is retried with backoff until it
 // succeeds, so an outage, a full buffer or a restart no longer leaves a hole
-// in the external trail. Delivery is at-least-once: a row can be sent twice
-// when the process dies between the endpoint's 2xx and the position update,
-// so each payload carries the row id and hash for the receiver to drop
-// repeats.
+// in the external trail. The one exception is a row the endpoint answers with
+// 400 or 413: it can never be accepted, so it is logged, counted as "rejected"
+// and skipped instead of holding every later row. Delivery is at-least-once: a
+// row can be sent twice when the process dies between the endpoint's 2xx and
+// the position update, so each payload carries the row id and hash for the
+// receiver to drop repeats.
 
 const (
 	// webhookCursorKey is the config-table key holding the delivery position.
@@ -41,8 +43,8 @@ const (
 )
 
 // webhookCursor is the JSON value stored under webhookCursorKey. LastID is
-// the newest delivered row. Holder and LeaseUntil name the replica that
-// currently delivers, so several API replicas do not all send every event.
+// the newest delivered or refused row. Holder and LeaseUntil name the replica
+// that currently delivers, so several API replicas do not all send every event.
 type webhookCursor struct {
 	LastID     int64  `json:"lastID"`
 	Holder     string `json:"holder,omitempty"`
@@ -109,8 +111,9 @@ func ensureWebhookCursorTx(ctx context.Context, tx *sql.Tx, newID int64) error {
 	return nil
 }
 
-// webhookDeliveredID returns the id of the last row the webhook delivered,
-// or math.MaxInt64 when no delivery position exists (nothing is waiting).
+// webhookDeliveredID returns the id of the last row the webhook delivered or
+// the receiver refused, or math.MaxInt64 when no delivery position exists
+// (nothing is waiting).
 func webhookDeliveredID(ctx context.Context, tx *sql.Tx) (int64, error) {
 	raw, ok, err := db.ConfigValueTx(ctx, tx, webhookCursorKey)
 	if err != nil {
@@ -174,9 +177,10 @@ func (s *WebhookSink) runDurable(ctx context.Context) {
 }
 
 // deliverPending ships one batch of rows past the saved position, under the
-// delivery lease. It reports whether it delivered at least one row. A row the
-// endpoint keeps refusing is retried for as long as this replica holds the
-// lease: later rows wait behind it, so the trail never skips an event.
+// delivery lease. It reports whether it delivered or skipped at least one row.
+// A row that keeps failing is retried for as long as this replica holds the
+// lease, and later rows wait behind it. Only a row the endpoint refuses for
+// good (deliveryRejected) is skipped; the position moves past it as if sent.
 func (s *WebhookSink) deliverPending(ctx context.Context) (bool, error) {
 	raw, cur, ok, err := s.loadCursor(ctx)
 	if err != nil || !ok {
@@ -202,7 +206,7 @@ func (s *WebhookSink) deliverPending(ctx context.Context) (bool, error) {
 			return delivered, err
 		}
 		backoff := s.tuning.backoffMin
-		for !s.deliver(ctx, e.Event, e.hash) {
+		for s.deliver(ctx, e.Event, e.hash) == deliveryRetry {
 			select {
 			case <-ctx.Done():
 				return delivered, ctx.Err()

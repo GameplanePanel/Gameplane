@@ -614,7 +614,9 @@ a slow or down sink never blocks or fails a request.
 - `api.audit.retentionKeepUndelivered` — set `true` so retention never deletes
   an event the audit webhook has not delivered yet, however old. A long
   receiver outage then grows the audit table instead of losing events; they
-  are counted as `retained`. Off by default; no effect without a webhook.
+  are counted as `retained`. An event the receiver refused with `400` or `413`
+  counts as handled and can be deleted. Off by default; no effect without a
+  webhook.
 - `api.audit.stdout` — also emit each event as a structured JSON log line, for a
   cluster log aggregator (Loki/ELK/CloudWatch) scraping the pod's stdout.
 - `api.audit.webhook.url` — POST each event as JSON to an HTTPS receiver (a log
@@ -623,12 +625,16 @@ a slow or down sink never blocks or fails a request.
   `api.trustedCA.configMapName`). Events are
   delivered in order from the audit table and retried until the receiver
   accepts them, so an outage or an API restart delays events instead of
-  losing them. An event can arrive twice after a restart: each carries its
-  row `id` and `hash` (also sent as the `Idempotency-Key` header) so the
+  losing them. The exception is an event the receiver answers with `400` or
+  `413`: it can never be accepted, so the API logs an error, counts it as
+  `rejected` and goes on with the next event. An event can arrive twice after
+  a restart: each carries its row `id` and `hash` (also sent as the `Idempotency-Key` header) so the
   receiver can drop repeats. Watch
-  `gameplane_audit_webhook_events_total{result="sent|failed|dropped"}` on
+  `gameplane_audit_webhook_events_total{result="sent|failed|rejected|dropped|retained"}` on
   `/metrics`: a growing `failed` count means the receiver is refusing or
-  unreachable and events are waiting, `dropped` counts events that
+  unreachable and events are waiting, `rejected` counts events skipped after a
+  `400` or `413` answer (a growing count can mean the receiver does not
+  understand the format), `dropped` counts events that
   `api.audit.retentionDays` removed before the receiver took them, and
   `retained` counts events a retention sweep kept for the receiver because
   `api.audit.retentionKeepUndelivered` is on.
