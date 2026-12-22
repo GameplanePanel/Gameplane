@@ -2,10 +2,15 @@
 
 A **theme package** is a versioned set of colors, plus an optional CSS overlay,
 that a user can install and pick in Theme settings next to Modern Pink and
-Legacy Orange. It is the publishing side of spec 043 (theme marketplace). A
-theme never changes layout or behaviour: it carries the same semantic color
-tokens a preset does, and its CSS goes through the same sanitizer as a user's
-own custom CSS (spec 016).
+Legacy Orange. It is the publishing side of spec 043 (theme marketplace). It
+carries the same semantic color tokens a preset does. Its CSS can also change
+type, shape, motion and layout, and goes through the same sanitizer as a user's
+own custom CSS (spec 016). A theme holds no scripts.
+
+Step-by-step guides are on the website:
+[Themes](https://gameplane.net/docs/themes/) for users,
+[Theme sources](https://gameplane.net/docs/theme-sources/) for admins and
+[Create a theme](https://gameplane.net/docs/create-a-theme/) for authors.
 
 The `gp-module theme` commands write, check, preview and package a theme. The
 rules they enforce live in the shared `themepkg` module, so a package the CLI
@@ -72,8 +77,8 @@ number for CSS and YAML problems):
 | `css.size` | `theme.css` is at most 32 KiB |
 | `css.import` | no `@import` |
 | `css.url` | no external `url()`; inline `data:` URIs are allowed |
-| `css.remote` | no other absolute or protocol-relative references |
-| `css.syntax` | balanced braces and comments; no HTML delimiters |
+| `css.remote` | no other absolute or protocol-relative references, CSS escapes (`\`) or HTML delimiters |
+| `css.syntax` | balanced braces and comments |
 | `preview.missing` | a preview for each mode that has tokens |
 | `preview.format` | PNG or WebP bytes, within the dimension limit |
 | `files.extra` | no file outside the table above |
@@ -82,6 +87,12 @@ number for CSS and YAML problems):
 `lowContrast` is a warning, not a failure. It appears when a text pair is below
 4.5:1 (foreground on background, accent-foreground on accent, muted on surface)
 or the accent on the surface is below 3:1.
+
+## Light and dark order in `theme.css`
+
+`:root` also matches in dark mode, with the same specificity as `.dark`, so the
+later block wins. When the light block is written as `:root, .light`, put the
+`.dark` block after it. Otherwise the light values replace the dark ones.
 
 ## Workflow
 
