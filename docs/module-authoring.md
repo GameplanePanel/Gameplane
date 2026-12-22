@@ -1278,6 +1278,23 @@ applies — no graceful stop at all, so the server scales down immediately
 on suspend/restart/stop instead of waiting out
 `spec.stopGracePeriodSeconds` for a sequence it has no way to run.
 
+### Shutdown time
+
+The stop sequence runs only when Gameplane stops the server. When Kubernetes
+removes the pod itself, for example on a node drain, the game gets SIGTERM and
+a fixed time to save and exit before it is killed. That time is 30 seconds
+unless the template asks for more:
+
+```yaml
+terminationGracePeriodSeconds: 120   # 1 to 600; Kubernetes default is 30
+```
+
+Set it when the game or its image needs longer than 30 seconds to save on
+SIGTERM, or when the stop sequence only saves and leaves the shutdown to
+SIGTERM. A game that exits sooner does not wait it out. A server owner can
+override the value for one server, and a change applies at the server's next
+start.
+
 `logPath` is an absolute in-container path pointing the agent at the
 game's own logfile. Omit it for games that log only to stdout; the Logs
 tab's "Container output" source covers those.

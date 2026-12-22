@@ -2870,6 +2870,17 @@ spec:
                       StorageClass.
                     type: string
                 type: object
+              terminationGracePeriodSeconds:
+                description: |-
+                  TerminationGracePeriodSeconds is how long Kubernetes waits after asking
+                  the game container to stop (SIGTERM) before killing it (SIGKILL). Set it
+                  for games that need longer than the Kubernetes default of 30s to save.
+                  GameServer.spec.terminationGracePeriodSeconds overrides it for one
+                  server.
+                format: int64
+                maximum: 600
+                minimum: 1
+                type: integer
               version:
                 description: |-
                   Version is the template revision (e.g. "1.0.0"). Bump when changing

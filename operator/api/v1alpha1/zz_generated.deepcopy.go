@@ -1830,6 +1830,11 @@ func (in *GameServerSpec) DeepCopyInto(out *GameServerSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.TerminationGracePeriodSeconds != nil {
+		in, out := &in.TerminationGracePeriodSeconds, &out.TerminationGracePeriodSeconds
+		*out = new(int64)
+		**out = **in
+	}
 	if in.CustomVersion != nil {
 		in, out := &in.CustomVersion, &out.CustomVersion
 		*out = new(CustomVersionSelection)
@@ -2239,6 +2244,11 @@ func (in *GameTemplateSpec) DeepCopyInto(out *GameTemplateSpec) {
 		in, out := &in.Probes, &out.Probes
 		*out = new(GameProbesSpec)
 		(*in).DeepCopyInto(*out)
+	}
+	if in.TerminationGracePeriodSeconds != nil {
+		in, out := &in.TerminationGracePeriodSeconds, &out.TerminationGracePeriodSeconds
+		*out = new(int64)
+		**out = **in
 	}
 	if in.ConfigSchema != nil {
 		in, out := &in.ConfigSchema, &out.ConfigSchema

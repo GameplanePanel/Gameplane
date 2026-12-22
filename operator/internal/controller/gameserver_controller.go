@@ -1953,6 +1953,20 @@ func (r *GameServerReconciler) clearStopAnnotation(ctx context.Context, gs *game
 	return r.Update(ctx, gs)
 }
 
+// gameTerminationGracePeriod resolves how long Kubernetes lets the game pod
+// shut down after SIGTERM: the server's own value, then the template's. Nil
+// leaves the Kubernetes default (30s) in place.
+func gameTerminationGracePeriod(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) *int64 {
+	seconds := gs.Spec.TerminationGracePeriodSeconds
+	if seconds == nil {
+		seconds = tmpl.Spec.TerminationGracePeriodSeconds
+	}
+	if seconds == nil {
+		return nil
+	}
+	return ptrTo(*seconds)
+}
+
 // reconcileStatefulSet ensures the workload StatefulSet matches the desired server spec.
 func (r *GameServerReconciler) reconcileStatefulSet(
 	ctx context.Context, gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate,
@@ -2406,6 +2420,13 @@ func (r *GameServerReconciler) reconcileStatefulSet(
 			ss.Spec.Template.Spec.EnableServiceLinks = ptrTo(false)
 		} else {
 			ss.Spec.Template.Spec.EnableServiceLinks = priorTemplate.EnableServiceLinks
+		}
+		// The shutdown time follows the same rule: a running pod keeps the one
+		// it was started with, so saving a new value never restarts the game.
+		if securityRefresh {
+			ss.Spec.Template.Spec.TerminationGracePeriodSeconds = gameTerminationGracePeriod(gs, tmpl)
+		} else {
+			ss.Spec.Template.Spec.TerminationGracePeriodSeconds = priorTemplate.TerminationGracePeriodSeconds
 		}
 		if r.RestrictedWorkloads && ss.Spec.Template.Spec.SecurityContext == nil {
 			// Restricted mode requires a pod security context (applyWorkloadSecurity

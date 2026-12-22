@@ -161,6 +161,17 @@ type GameServerSpec struct {
 	// +optional
 	StopGracePeriodSeconds *int32 `json:"stopGracePeriodSeconds,omitempty"`
 
+	// TerminationGracePeriodSeconds is how long Kubernetes waits after asking
+	// the game container to stop (SIGTERM) before killing it (SIGKILL). It
+	// covers every way the pod goes away, including node drains and
+	// preemption, where no Lifecycle.Stop sequence runs. Overrides the
+	// GameTemplate's value; when both are unset the Kubernetes default of
+	// 30s applies. A change takes effect at the server's next start.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=600
+	// +optional
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
+
 	// Image, when set, overrides GameTemplate.Spec.Image (and any image
 	// resolved from Version). Useful for pinning a specific build or
 	// running a fork.
