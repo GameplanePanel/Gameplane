@@ -198,6 +198,11 @@ func (w *diskWalk) entry(parent int, name string, depth int) error {
 	if errors.Is(err, unix.ENOTDIR) {
 		return nil
 	}
+	// ext4 keeps a root-only lost+found at the top of a volume. It is not game
+	// data, so it must not hide the usage of everything else.
+	if depth == 0 && name == "lost+found" && errors.Is(err, unix.EACCES) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

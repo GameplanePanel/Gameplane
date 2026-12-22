@@ -344,6 +344,42 @@ func TestDiskUsageUnreadableSubtree(t *testing.T) {
 	}
 }
 
+func TestDiskUsageSkipsUnreadableLostAndFound(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory mode checks")
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "world"), make([]byte, 64<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := volumeUsage(t.Context(), root, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := filepath.Join(root, "lost+found")
+	if err := os.Mkdir(lost, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(lost, 0o700) })
+	got, err := volumeUsage(t.Context(), root, 100)
+	if err != nil || got.used < before.used {
+		t.Fatalf("volume with lost+found produced %+v (%v), want at least %d used", got, err, before.used)
+	}
+
+	// Only the filesystem's own folder at the top is exempt.
+	nested := filepath.Join(root, "save", "lost+found")
+	if err := os.MkdirAll(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(nested, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(nested, 0o700) })
+	if _, err := volumeUsage(t.Context(), root, 100); !errors.Is(err, unix.EACCES) {
+		t.Fatalf("nested lost+found error = %v, want EACCES", err)
+	}
+}
+
 func TestDiskAttributesFromPinnedDirectory(t *testing.T) {
 	dir, err := os.Open(t.TempDir())
 	if err != nil {
