@@ -660,7 +660,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Shared so backup and recovery-point Jobs never prepare one repository at once.
+	repositoryGate := &controller.RepositoryGate{}
 	if err := (&controller.BackupReconciler{
+		RepositoryGate:           repositoryGate,
 		Client:                   mgr.GetClient(),
 		Scheme:                   mgr.GetScheme(),
 		Clientset:                kubernetes.NewForConfigOrDie(mgr.GetConfig()),
@@ -690,6 +693,7 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.RestoreReconciler{
+		RepositoryGate:            repositoryGate,
 		Client:                    mgr.GetClient(),
 		APIReader:                 mgr.GetAPIReader(),
 		Scheme:                    mgr.GetScheme(),
@@ -794,7 +798,7 @@ func main() {
 		}
 	}
 
-	// Fleet metrics: report how many GameServers and Backups sit in each phase,
+	// Fleet metrics: report GameServers, Backups, Restores and schedules,
 	// served on the manager's existing /metrics endpoint. The collectors read
 	// the shared cache (populated by the controllers' watches above) at scrape
 	// time, so registration order relative to Start doesn't matter.
@@ -802,7 +806,16 @@ func main() {
 		controller.NewGameServerCollector(mgr.GetClient()),
 		controller.NewGameServerIdleCollector(mgr.GetClient()),
 		controller.NewBackupCollector(mgr.GetClient()),
+		controller.NewGameServerPhaseCollector(mgr.GetClient()),
+		controller.NewRestoreCollector(mgr.GetClient()),
+		controller.NewRestoreFailureCollector(mgr.GetClient()),
+		controller.NewBackupScheduleCollector(mgr.GetClient()),
+		controller.NewBuildInfoCollector(Version),
 	)
+	// Only with the Cluster watch: a list would otherwise start an informer.
+	if remoteClusters {
+		metrics.Registry.MustRegister(controller.NewClusterCollector(mgr.GetClient()))
+	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up health check")

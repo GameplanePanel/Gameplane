@@ -72,7 +72,14 @@ spec:
           labels: { severity: warning }
           annotations: { summary: "Game container CPU is throttled in more than 25% of periods" }
         - alert: GameplaneMemoryPressure
-          expr: max by (namespace, pod, container) (container_memory_working_set_bytes{namespace=~"{{ $namespaces }}",container="game"} / (container_spec_memory_limit_bytes{namespace=~"{{ $namespaces }}",container="game"} > 0)) > 0.9
+          # kube-prometheus-stack drops container_spec_*; kube-state-metrics has the limit too.
+          expr: |
+            max by (namespace, pod, container) (container_memory_working_set_bytes{namespace=~"{{ $namespaces }}",container="game"})
+              / (
+                max by (namespace, pod, container) (container_spec_memory_limit_bytes{namespace=~"{{ $namespaces }}",container="game"} > 0)
+                or
+                max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace=~"{{ $namespaces }}",container="game",resource="memory"})
+              ) > 0.9
           for: 10m
           labels: { severity: warning }
           annotations: { summary: "Game container working set exceeds 90% of its memory limit" }

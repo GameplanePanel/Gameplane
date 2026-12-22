@@ -6,7 +6,9 @@ are optional. A monitor resource alone does not prove discovery or network acces
 
 The chart's optional monitoring objects form this pipeline. Agent and tunnel
 metrics are scraped by PodMonitors in the games namespace; the operator, API and
-telemetry receiver are scraped by ServiceMonitors.
+telemetry receiver are scraped by ServiceMonitors, as are the SFTP endpoint and
+the DNS hub when enabled. Each ServiceMonitor and PodMonitor sets a
+`gameplane_component` target label.
 
 ```mermaid
 flowchart LR
@@ -18,14 +20,34 @@ flowchart LR
   pmt --> prom
   smo --> prom
   sma --> prom
-  prom --> rules["PrometheusRule alerts (operator, scrape, relay, workload)"]
+  sftp["SFTP :9102 metrics (optional)"] --> smf["ServiceMonitor gameplane-sftp"]
+  dns["DNS hub HTTPS metrics (optional)"] --> smd["ServiceMonitor gameplane-dns-hub"]
+  smf --> prom
+  smd --> prom
+  prom --> rules["PrometheusRule alerts (API, operator, backups, servers, scrape, relay, workload)"]
   cm["Dashboard ConfigMap (label grafana_dashboard=1)"] --> graf["Grafana sidecar"]
   graf -- "queries" --> prom
 ```
 
 ## Complete setup
 
-Install the Prometheus Operator and its CRDs first. Apply
+The quickest path is kube-prometheus-stack with
+[`examples/monitoring/kube-prometheus-stack-values.yaml`](examples/monitoring/kube-prometheus-stack-values.yaml).
+From the repository root, with your installed release as `<version>` (the chart in
+the checkout would switch your images to `edge`):
+
+```sh
+helm upgrade --install monitoring \
+  oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
+  --namespace monitoring --create-namespace \
+  -f docs/examples/monitoring/kube-prometheus-stack-values.yaml
+helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+  --version <version> \
+  --namespace gameplane-system --reuse-values \
+  -f docs/examples/monitoring/gameplane-values.yaml
+```
+
+For any other setup, install the Prometheus Operator and its CRDs first. Apply
 [`examples/monitoring/gameplane-values.yaml`](examples/monitoring/gameplane-values.yaml)
 to the Gameplane release and deploy
 [`examples/monitoring/prometheus.yaml`](examples/monitoring/prometheus.yaml), or
@@ -40,7 +62,7 @@ example. Do not leave the chart's default release-label selector pointing at a
 different Helm release. The Grafana sidecar must watch ConfigMaps labeled
 `grafana_dashboard: "1"` in the Gameplane release namespace.
 
-The chart enables rules and both Grafana dashboards in this example. Agent
+The chart enables rules and the Grafana dashboards in this example. Agent
 metrics use plain HTTP port 9090; tunnel metrics share the health listener on
 8091. Neither monitor uses the agent's mTLS control port or a client certificate.
 Check Prometheus **Status → Targets** for agent and tunnel targets with `up=1`,
@@ -88,6 +110,181 @@ Use the dedicated scrape policies for metrics. The CI monitoring bucket
 uses Cilium and actual node/API addresses, tests a scraper in a separate
 namespace, revokes/restores the scrape policy, and checks an unapproved namespace
 cannot reach agent metrics.
+
+## Dashboards
+
+- **Overview:** API and operator health, fleet state, players and firing alerts.
+- **API:** traffic, errors, latency, sign-ins, database, audit, notifications and SFTP.
+- **Game Servers:** phase, players, CPU, memory, disk and network per server.
+- **Backups:** backup and restore phases and the state of each schedule.
+- **Operator:** reconcile errors, latency and work queues.
+- **Workloads:** scrape health, relays, game performance and container pressure.
+
+## Alerts
+
+The `gameplane-platform` rule holds the alerts below. An alert for an optional
+component renders only when that component is enabled. The `...Down` alerts also
+need `serviceMonitors.enabled`.
+A standalone panel (`api.standalone`) ships its ServiceMonitor and API dashboard,
+but no alert rules.
+
+### GameplaneAPIDown
+
+No healthy API target for 5 minutes (critical).
+Check the gameplane-api pods and logs, then Prometheus targets.
+Fix the crashing pod, or the monitor selector or NetworkPolicy.
+
+### GameplaneOperatorDown
+
+No healthy operator target for 5 minutes (critical).
+Check the gameplane-operator pods and logs, then Prometheus targets.
+Fix the crashing pod, or the monitor selector or NetworkPolicy.
+
+### GameplaneSFTPDown
+
+No healthy SFTP metrics target for 5 minutes.
+Check the gameplane-sftp pods and logs, then Prometheus targets.
+Fix the pod, or allow the scraper in `serviceMonitors.scrapeNamespaceSelector`.
+
+### GameplaneDNSHubDown
+
+No healthy DNS hub target for 5 minutes. DNS records are not updated while the hub is down.
+Check the gameplane-dns-hub pods, its TLS Secret and Prometheus targets.
+Fix the pod, certificate or scraper policy.
+
+### GameplaneAPIErrorRate
+
+More than 5% of requests return 5xx for 10 minutes, at 0.05 errors/s or more.
+Find the failing route on the API dashboard and read the API logs.
+Usually the database or the Kubernetes API is unavailable.
+
+### GameplaneAPISlow
+
+The p99 latency of all routes is above 2.5s for 15 minutes.
+Look at the slowest routes, database waits and CPU throttling.
+Give the API more CPU, or fix slow storage or a slow Kubernetes API.
+
+### GameplaneDatabaseBusy
+
+On average more than one request waits for a database connection.
+Check database latency and disk, and which routes are busy.
+Use faster storage. SQLite has a single connection.
+
+### GameplaneAuditWriteFailed
+
+An audit record was not written (critical). The action has no audit trail.
+Check the database, its free space and the API logs.
+Restore the database, then note the gap for your auditors.
+
+### GameplaneAuditDeliveryFailed
+
+The webhook or S3 sink lost events, or the webhook failed every retry for 15 minutes. The database keeps the events.
+Check the `sink` label, the receiver, its credentials and the API logs.
+Fix the receiver. The webhook resends waiting events; lost ones must be exported.
+
+### GameplaneNotificationFailed
+
+A notification of this `kind` was not delivered.
+Check the sink URL and Secret, and send a test from the dashboard.
+Update the Secret or endpoint.
+
+### GameplaneLoginFailures
+
+More than 30 rejected logins in 10 minutes.
+Check the audit log for source addresses and accounts.
+Block the source at the ingress, or fix a client with an old password.
+
+### GameplaneOperatorNoLeader
+
+No replica holds the leader lease for 5 minutes. Nothing is reconciled.
+Check operator logs and the Lease in the release namespace.
+Fix API server access or RBAC, then restart the operator.
+
+### GameplaneKubernetesAPIErrors
+
+More than 5% of operator requests to the API server fail or are throttled.
+Check API server health and the operator logs.
+Fix the API server or reduce the load on it.
+
+### GameplaneGameServerStuck
+
+A server stays Pending, Starting or Stopping for 30 minutes.
+Run `kubectl describe` on the GameServer and its pod.
+Fix scheduling, the volume, the image pull or a hanging shutdown.
+
+### GameplaneRestoreFailed
+
+A new Restore entered Failed.
+Read the Restore status and its Job logs.
+Fix the repository or the volume, then restore again.
+
+### GameplaneBackupScheduleStale
+
+The newest backup of the schedule has not succeeded for 6 hours.
+Check the latest Backup of the schedule and its Job logs.
+Fix repository credentials, space or connectivity, then run a backup.
+
+### GameplaneBackupScheduleOverdue
+
+The next run is more than 15 minutes late.
+Check the BackupSchedule status and the operator logs.
+Restore the operator, or correct the schedule.
+
+### GameplaneClusterUnhealthy
+
+A registered cluster is Unhealthy for 10 minutes.
+Check the Cluster conditions, its kubeconfig and the network.
+Renew the kubeconfig or restore connectivity.
+
+### GameplaneDiskNearlyFull
+
+A game volume is over 90% full for 15 minutes.
+See which files grow in the server file browser.
+Delete old data or grow the PersistentVolumeClaim.
+The alert needs a known capacity: a CephFS quota, or kubelet volume statistics,
+which most CSI drivers provide. `hostPath` and k3s `local-path` volumes share the
+node's disk and report none; there the Game Servers dashboard compares use with the
+requested size, and `GameplaneNodePressure` covers the node.
+
+### Other alerts
+
+| Alert | Meaning |
+|---|---|
+| `GameplaneOperatorReconcileErrors` | A controller keeps failing to reconcile |
+| `GameplaneOperatorWorkqueueBacklog` | A work queue holds more than 50 items |
+| `GameplaneOperatorReconcileStuck` | One reconcile runs for over 5 minutes |
+| `GameplaneGameServerFailed` | A server is in the Failed phase |
+| `GameplaneBackupFailed` | A Backup is in the Failed phase |
+| `GameplaneScrapeTargetMissing` | A running agent or relay is not discovered |
+| `GameplaneScrapeUnavailable` | An agent or relay target cannot be scraped |
+| `GameplaneRelayUnavailable` | A relay connection or forward is down |
+| `GameplaneRelayHealthUnknown` | Relay health cannot be confirmed |
+| `GameplaneRelaySaturated` | A relay rejects flows or drops UDP packets |
+| `GameplanePerformanceUnknown` | A declared game measurement is missing |
+| `GameplanePerformanceDegraded` | A measurement crossed its threshold |
+| `GameplaneCPUThrottled` | Game CPU is throttled in over 25% of periods |
+| `GameplaneMemoryPressure` | Game memory is over 90% of its limit |
+| `GameplaneContainerOOM` | A container restarted after an OOM kill |
+| `GameplanePodPending` | A pod is Pending for 10 minutes |
+| `GameplaneNodePressure` | A node with Gameplane pods reports pressure |
+
+## Platform metrics
+
+| Metric | Meaning |
+|---|---|
+| `gameplane_api_http_requests_total{method,route,code}` | API requests; websockets have code 101 |
+| `gameplane_api_http_request_duration_seconds{method,route}` | Latency histogram, long streams excluded |
+| `gameplane_api_http_requests_in_flight`, `gameplane_api_open_streams` | Current requests and streams |
+| `go_sql_*{db_name="gameplane"}` | Database connection pool |
+| `gameplane_api_build_info{version}`, `gameplane_operator_build_info{version}` | Running versions |
+| `gameplane_gameserver_phase{server_namespace,server,template,phase}` | Current phase of each server |
+| `gameplane_restores{phase}`, `gameplane_clusters{phase}` | Restore and cluster counts |
+| `gameplane_backup_schedule_{last_run,last_success,next_run}_timestamp_seconds` | Schedule times; absent when unset |
+| `gameplane_restore_last_failure_timestamp_seconds{server_namespace,server}` | When a restore of the server last failed |
+| `gameplane_backup_schedule_last_run_succeeded` | 1 when the newest backup of the schedule succeeded |
+| `gameplane_backup_schedule_suspended` | 1 when the schedule is suspended |
+
+Schedule metrics carry `server_namespace`, `schedule` and `server`.
 
 ## Declaring numeric game measurements
 
@@ -181,7 +378,8 @@ For frp and Playit the support gauge is zero and the counters are absent.
 Use provider-side measurements for those paths.
 
 Container CPU throttling and working-set pressure require kubelet/cAdvisor
-scrapes. OOM/restart, Pending Pod and node pressure rules require kube-state-metrics.
+scrapes. The memory limit comes from cAdvisor, or from kube-state-metrics where
+cAdvisor's `container_spec_*` series are dropped, as kube-prometheus-stack does. OOM/restart, Pending Pod and node pressure rules require kube-state-metrics.
 Install/configure those collectors (kube-prometheus-stack normally provides
 them); the minimal Prometheus example demonstrates Gameplane discovery and
 does not deploy them or Grafana. A missing upstream collector leaves those

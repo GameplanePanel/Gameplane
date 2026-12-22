@@ -1027,7 +1027,7 @@ serviceMonitors:
   # Explicit escape for independently managed scrape ingress policies. This
   # does not open any ports; you must install and verify those policies.
   externallyManagedPolicy: false
-  enabled: false   # when true, creates ServiceMonitors for operator/api/telemetry-receiver and a PodMonitor for agent sidecars on their separate plain metrics port 9090 (the control port 8090 stays mTLS-only)
+  enabled: false   # when true, creates ServiceMonitors for operator/api/telemetry-receiver (and sftp/dns-hub when enabled) and a PodMonitor for agent sidecars on their separate plain metrics port 9090 (the control port 8090 stays mTLS-only)
   labels: {}       # additional labels applied to ServiceMonitor/PodMonitor objects for Prometheus selector matching
   # Namespace selector (standard Kubernetes namespaceSelector label match
   # expressions/labels) identifying the namespace your Prometheus runs in.
@@ -1044,11 +1044,10 @@ serviceMonitors:
   # `{matchLabels: {kubernetes.io/metadata.name: monitoring}}`.
   scrapeNamespaceSelector: {}
 
-# PrometheusRule (alerts) for the operator, off by default like serviceMonitors.
-# Alerts use only the operator's own metrics — controller-runtime internals plus
-# the gameplane_* fleet gauges (scraped by the operator ServiceMonitor above) —
-# so they are portable across Prometheus setups with no install-specific
-# job/relabel assumptions. `labels` are added to the rule so a Prometheus
+# PrometheusRule (alerts), off by default like serviceMonitors. Covers the API,
+# operator, backups, game servers, relays and workloads; some alerts need
+# kube-state-metrics or cAdvisor, and the *Down alerts need serviceMonitors.
+# See docs/monitoring.md. `labels` are added to each rule so a Prometheus
 # Operator ruleSelector can pick it up.
 prometheusRules:
   enabled: false

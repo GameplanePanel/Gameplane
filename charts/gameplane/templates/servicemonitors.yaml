@@ -27,7 +27,7 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-operator }
   endpoints:
-    - { port: metrics, interval: 30s }
+    - { port: metrics, interval: 30s, relabelings: [{ targetLabel: gameplane_component, replacement: operator }] }
 ---
 {{- end }}
 {{- if (eq (include "gameplane.apiEnabled" .) "true") }}
@@ -45,7 +45,7 @@ spec:
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-api }
   endpoints:
-    - { port: metrics, interval: 30s, path: /metrics }
+    - { port: metrics, interval: 30s, path: /metrics, relabelings: [{ targetLabel: gameplane_component, replacement: api }] }
 ---
 {{- /*
   F-217: the telemetry-receiver serves /metrics only on its dashboard
@@ -80,6 +80,8 @@ spec:
       bearerTokenSecret:
         name: {{ $receiverToken.name }}
         key: {{ $receiverToken.key | default "token" }}
+      relabelings:
+        - { targetLabel: gameplane_component, replacement: telemetry-receiver }
 ---
 {{- end }}
 {{- end }}
