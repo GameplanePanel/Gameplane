@@ -49,8 +49,9 @@ only affects installs that set `defaultModuleSource.type: git`.
   After the chart upgrade an installed Module of these games shows `Failed`
   with `VersionUnavailable` until you repin it to the new version, which
   clears it. Repinning first does not help, because the old ref does not serve
-  the new version. Repin right after `helm upgrade`, or move to the `oci`
-  source.
+  the new version. If you set `defaultModuleSource.git.ref` yourself, change it
+  to `v0.6.4` in the same upgrade. Repin right after `helm upgrade`, or move to
+  the `oci` source.
 - **Pinned images and digests:** `--reuse-values` keeps any image `tag` or
   `image.digests` map you set for an earlier release, and those images then
   stay on the old release. Update or remove the pins, and pass this release's
@@ -109,9 +110,10 @@ only affects installs that set `defaultModuleSource.type: git`.
   `list_gameplane_resources` return at most 500 items and say when they cut a
   list; narrow it with `cluster`, `namespace` or `labelSelector` (PR #1321).
 - **Official modules updated (module v0.6.4):** image pins are refreshed for 13
-  modules. 12 of them get a patch version, so existing installs pick up the
-  new images; Counter-Strike 2 keeps its version, so its new image reaches
-  existing installs with its next version bump. Left 4 Dead 2 1.0.1 no longer
+  modules. 12 of them get a patch version: modules that follow the latest
+  version pick up the new images, and modules pinned to a version get them once
+  you update the pin. Counter-Strike 2 keeps its version, so its new image
+  reaches existing installs with its next version bump. Left 4 Dead 2 1.0.1 no longer
   declares a separate `query` port, a second unadvertised 27015/UDP entry:
   players and the server browser see no change, but a port override named
   `query` on such a server no longer applies (PR #1323, PR #1346).
@@ -148,8 +150,9 @@ only affects installs that set `defaultModuleSource.type: git`.
   remove it (PR #1352).
 - **Packet captures:** a stop that arrives while the capture file is still
   being closed no longer completes the capture right away with a half-written
-  file: the operator asks again every 2 seconds for up to 2 minutes, then
-  completes it with a `SidecarStopFailed` condition. A sidecar that shuts down
+  file: the operator asks again every 2 seconds for up to 2 minutes, and
+  completes it with a `SidecarStopFailed` condition only if the file is still
+  not closed by then. A sidecar that shuts down
   waits until the file is closed. Node captures no longer fail with "target
   container identity changed" when a probe or exec process in the target
   container exits, and a capture that fails to start removes its half-written
