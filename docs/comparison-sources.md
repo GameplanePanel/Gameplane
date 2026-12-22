@@ -7,7 +7,7 @@ verified.
 
 **Last Updated**: 2026-12-22
 
-**Versions checked on 2026-12-22**: Pterodactyl Panel 2.0.0 (2026-12-09), Wings 1.13.6; CubeCoders AMP 2.8.0.12 and AMP 3.0.5 beta (2026-12-11); Agones 1.63.0 (2026-12-16); Gameplane v0.6.3 (2026-12-15).
+**Versions checked on 2026-12-22**: Pterodactyl Panel 2.0.0 (2026-12-09), Wings 1.13.6; CubeCoders AMP 2.8.0.12 and AMP 3.0.5 beta (2026-12-11); Agones 1.63.0 (2026-12-16); Gameplane v0.6.4 (2026-12-22).
 
 ---
 
