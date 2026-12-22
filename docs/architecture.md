@@ -695,17 +695,24 @@ flowchart LR
   operation is decided by the API as the signed-in user, and each cluster
   endpoint authenticates to the API with its own service token. See
   [sftp.md](sftp.md) and [security.md](security.md#sftp-endpoint-spec-040-optional).
-- **mcp-server [optional]**: a standalone, strictly read-only MCP server (submodule `GameplanePanel/mcp`) —
-  its tool handlers only ever hold a `reader.Reader` (`mcp-server/internal/reader`),
+- **mcp-server [optional]**: a standalone, strictly read-only MCP server
+  (submodule `GameplanePanel/mcp`) over stdio, with no network port. Its tool
+  handlers only ever hold a `reader.Reader` (`mcp-server/internal/reader`),
   implemented by the break-glass `*kube.Client` (unexported typed/dynamic
-  Kubernetes clientsets) and the per-user `*panel.Client` (GET-only requests
-  to the Gameplane API), so no handler can reach a mutating verb. The
-  authoritative backstop is RBAC: a `get`/`list`/`watch` ClusterRole, no
-  create/update/patch/delete anywhere
-  in it — but note it is **cluster-wide** (all namespaces, including
-  `kube-system`), and pod logs can surface secrets an app logs at startup.
-  Talks directly to the Kubernetes API (not through the API server), gated
-  via `mcpServer.enabled` and reachable only via `kubectl exec` (stdio
-  transport, no network port). See the [`GameplanePanel/mcp` README](https://github.com/GameplanePanel/mcp/blob/master/README.md) (the `mcp-server/` submodule).
+  Kubernetes clientsets) and the per-user `*panel.Client` (GET-only requests to
+  the Gameplane API), so no handler can reach a mutating verb. The
+  authoritative backstop differs by mode. In **per-user mode** the process
+  holds no Kubernetes permissions: it reads through the Gameplane API as the
+  owner of an MCP token, and the API accepts only `GET` and `HEAD` on an
+  allow-list of routes from such a token and applies that user's roles. In
+  **break-glass mode** (what the chart deploys with `mcpServer.enabled`,
+  reached with `kubectl exec`) it talks directly to the Kubernetes API, and the
+  backstop is RBAC: `get`/`list`/`watch` only (plus `get` on `pods/log`), as
+  Roles in the release namespace and each managed game namespace and a
+  ClusterRole for the cluster-scoped Gameplane kinds, with no
+  create/update/patch/delete anywhere. Pod logs can still surface secrets an
+  app logs at startup. See the
+  [`GameplanePanel/mcp` README](https://github.com/GameplanePanel/mcp/blob/master/README.md)
+  (the `mcp-server/` submodule).
 
 See `docs/security.md` for the threat model.
