@@ -110,16 +110,13 @@ func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
 	member := envInstance.APIClient(t, name, password)
 	defer member.Close()
 	var me struct {
-		User struct {
-			Role string `json:"role"`
-		} `json:"user"`
 		Role string `json:"role"`
 	}
 	if err := json.Unmarshal(assertAPIStatus(t, member, "/users/me", http.StatusOK), &me); err != nil {
 		t.Fatal(err)
 	}
-	if me.Role != "operator" && me.User.Role != "operator" {
-		t.Fatalf("role of %s after the upgrade = %+v", name, me)
+	if me.Role != "operator" {
+		t.Fatalf("role of %s after the upgrade = %q", name, me.Role)
 	}
 	resp, body, err = client.Patch("/users/"+id, map[string]string{"displayName": "after the PostgreSQL upgrade"})
 	if err == nil {

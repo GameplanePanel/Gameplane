@@ -44,6 +44,9 @@ func sftpFault(ctx context.Context, t *testing.T, stmts ...string) (*SessionStor
 			}
 			continue
 		}
+		if (q == sftpKeyBadID || q == sftpTokBadID) && st.Driver == "postgres" {
+			t.Skip("PostgreSQL refuses to store a text id in an integer column")
+		}
 		q = strings.ReplaceAll(q, "{uid}", fmt.Sprint(uid))
 		sftpFaultStmt(ctx, t, st, q)
 	}
@@ -61,9 +64,6 @@ func sftpFaultStmt(ctx context.Context, t *testing.T, st *db.Store, q string) {
 	if table, ok := strings.CutPrefix(q, sftpRejectInsert); ok {
 		dbtest.RejectWrites(t, st, "INSERT", table, "", "boom")
 		return
-	}
-	if (q == sftpKeyBadID || q == sftpTokBadID) && st.Driver == "postgres" {
-		t.Skip("PostgreSQL refuses to store a text id in an integer column")
 	}
 	if _, err := st.DB.ExecContext(ctx, q); err != nil {
 		t.Fatalf("setup %q: %v", q, err)

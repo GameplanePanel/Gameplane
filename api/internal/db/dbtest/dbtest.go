@@ -30,7 +30,7 @@ const postgresMaxConns = 4
 // used only on SQLite; a PostgreSQL store always gets a schema of its own.
 func Open(t testing.TB, sqliteDSN string) *db.Store {
 	t.Helper()
-	store, closeStore, err := OpenContext(context.Background(), sqliteDSN)
+	store, closeStore, err := OpenContext(t.Context(), sqliteDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func RejectWrites(t testing.TB, store *db.Store, event, table, when, message str
 
 func exec(t testing.TB, store *db.Store, stmt string) {
 	t.Helper()
-	if _, err := store.DB.ExecContext(context.Background(), stmt); err != nil {
+	if _, err := store.DB.ExecContext(t.Context(), stmt); err != nil {
 		t.Fatalf("%s: %v", stmt, err)
 	}
 }
