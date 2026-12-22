@@ -258,7 +258,7 @@ Eight games also gained a real `spec.versions` list, so a floating tag now
 survives only where drift is the user's explicit, labelled choice. The
 module repo's `validate.py` enforces the rule (`spec.image` and any
 `default: true` entry are an error if unpinned, with a `# gameplane:floating`
-opt-out), and a monthly workflow refreshes the pins. Authoring rules live in
+opt-out), and a weekly workflow refreshes the pins. Authoring rules live in
 [Pinning images by digest](module-authoring.md#pinning-images-by-digest).
 
 ---

@@ -408,15 +408,17 @@ module-schema: ## Regenerate the editor JSON Schema for module template.yaml fro
 	python3 hack/gen-module-schema.py
 	@echo "commit modules/.schema/gametemplate.schema.json in the GameplanePanel/module repo + bump the submodule pointer"
 
-module-pin: ## Re-resolve every module image tag to its current digest (rewrites modules/*/template.yaml)
+module-pin: ## Re-resolve every module image tag to its current digest (rewrites template.yaml, bumps changed modules)
 	# Module images are pinned by digest so an upstream retag can never change a
 	# running game's binary. That also means new upstream builds only arrive when
 	# someone runs this. Each changed digest is a game binary that changes for
 	# every server on its next restart -- read the diff before committing.
 	# Entries marked `# gameplane:floating` are skipped on purpose.
-	# The GameplanePanel/module repo also runs this monthly via refresh-pins.yml.
+	# Each module whose pin moved also gets its patch version bumped in
+	# module.yaml and template.yaml, so existing installs pick the new pin up.
+	# The GameplanePanel/module repo also runs this weekly via refresh-pins.yml.
 	python3 modules/validate.py --pin
-	@echo "commit the rewritten modules/*/template.yaml in the GameplanePanel/module repo + bump the submodule pointer"
+	@echo "commit the rewritten modules/*/template.yaml and modules/*/module.yaml in the GameplanePanel/module repo + bump the submodule pointer"
 
 BIN_DIR ?= bin
 GP_MODULE ?= $(BIN_DIR)/gp-module
