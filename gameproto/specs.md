@@ -1,6 +1,6 @@
 # gameproto — Specification
 
-**Status:** pre-v1 (v0.6.3)  
+**Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/gameproto`  
 **Dependencies:** stdlib only (Go 1.27+)
 
