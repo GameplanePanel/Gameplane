@@ -344,7 +344,7 @@ func TestDiskUsageUnreadableSubtree(t *testing.T) {
 	}
 }
 
-func TestIsFilesystemLostAndFound(t *testing.T) {
+func TestRootOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		st   unix.Stat_t
@@ -355,8 +355,8 @@ func TestIsFilesystemLostAndFound(t *testing.T) {
 		{"root but shared", unix.Stat_t{Uid: 0, Mode: unix.S_IFDIR | 0o710}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isFilesystemLostAndFound(&tc.st); got != tc.want {
-				t.Fatalf("isFilesystemLostAndFound = %v, want %v", got, tc.want)
+			if got := rootOnly(&tc.st); got != tc.want {
+				t.Fatalf("rootOnly = %v, want %v", got, tc.want)
 			}
 		})
 	}

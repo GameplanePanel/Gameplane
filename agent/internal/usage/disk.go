@@ -195,20 +195,11 @@ func (w *diskWalk) entry(parent int, name string, depth int) error {
 	// Reopen the pinned inode as a readable directory. ENOTDIR identifies
 	// leaves without trusting the directory entry type or reopening its name.
 	child, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOTDIR) {
+	// The filesystem's own lost+found is not game data, so it must not hide the
+	// usage of everything else. Any other unreadable folder does.
+	if errors.Is(err, unix.ENOTDIR) ||
+		errors.Is(err, unix.EACCES) && depth == 0 && name == "lost+found" && madeByMkfs(fd) {
 		return nil
-	}
-	// ext4 keeps a root-only lost+found at the top of a volume. It is not game
-	// data, so it must not hide the usage of everything else.
-	// Any other unreadable folder, a player's own lost+found included, does.
-	if errors.Is(err, unix.EACCES) && depth == 0 && name == "lost+found" {
-		var st unix.Stat_t
-		if statErr := unix.Fstat(fd, &st); statErr != nil {
-			return fmt.Errorf("stat lost+found: %w", statErr)
-		}
-		if isFilesystemLostAndFound(&st) {
-			return nil
-		}
 	}
 	if err != nil {
 		return err
@@ -218,8 +209,13 @@ func (w *diskWalk) entry(parent int, name string, depth int) error {
 	return w.dir(dir, depth+1)
 }
 
-// isFilesystemLostAndFound reports whether an unreadable lost+found at the top
-// of the volume is the one mkfs made: owned by root and closed to others.
-func isFilesystemLostAndFound(st *unix.Stat_t) bool {
+// madeByMkfs reports whether the lost+found at fd is the one mkfs.ext4 makes at
+// the top of a volume: owned by root and closed to everyone else.
+func madeByMkfs(fd int) bool {
+	var st unix.Stat_t
+	return unix.Fstat(fd, &st) == nil && rootOnly(&st)
+}
+
+func rootOnly(st *unix.Stat_t) bool {
 	return st.Uid == 0 && st.Mode&0o077 == 0
 }
