@@ -123,6 +123,8 @@ cannot reach agent metrics.
 The `gameplane-platform` rule holds the alerts below. An alert for an optional
 component renders only when that component is enabled. The `...Down` alerts also
 need `serviceMonitors.enabled`.
+A standalone panel (`api.standalone`) ships its ServiceMonitor and API dashboard,
+but no alert rules.
 
 ### GameplaneAPIDown
 

@@ -1,4 +1,4 @@
-{{- if .Values.prometheusRules.enabled }}
+{{- if and .Values.prometheusRules.enabled (not .Values.api.standalone) }}
 {{- $ns := .Release.Namespace }}
 {{- $api := eq (include "gameplane.apiEnabled" .) "true" }}
 {{- $operator := eq (include "gameplane.operatorEnabled" .) "true" }}
