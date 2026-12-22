@@ -228,9 +228,9 @@ See [docs/roadmap.md](docs/roadmap.md) for what is planned and in progress.
 
 | Capability | Maturity | Default | Description | Docs |
 |---|---|---|---|---|
-| Serve API, operator and agent Prometheus metrics | beta | on | The API serves Prometheus metrics on a private listener the public port does not expose, the operator exports controller-runtime metrics with the gameplane_gameservers and gameplane_backups phase gauges, and each game pod agent exposes gameplane_agent gauges on a plain metrics port 9090. | [install](docs/install.md#metrics) |
+| Serve API, operator and agent Prometheus metrics | beta | on | The API serves Prometheus metrics on a private listener the public port does not expose, the operator exports controller-runtime metrics with the fleet phase and backup schedule gauges, the API adds request, latency, stream and database pool metrics, and each game pod agent exposes gameplane_agent gauges on a plain metrics port 9090. | [install](docs/install.md#metrics) |
 | Admin system log viewer | beta | on | Admins follow API and operator logs in separate streams, filter them, and download raw records. | [install](docs/install.md#observability) |
-| Ship ServiceMonitor, PrometheusRule and Grafana objects from Helm | beta | off | Helm can create Prometheus Operator ServiceMonitor and PodMonitor objects that scrape the operator, API, telemetry receiver and agents, ship operator reconcile, workqueue, GameServer Failed and Backup Failed alert rules, and ship a Grafana operator dashboard ConfigMap for sidecar auto-import. | [install](docs/install.md#alerts) |
+| Ship ServiceMonitor, PrometheusRule and Grafana objects from Helm | beta | off | Helm can create Prometheus Operator ServiceMonitor and PodMonitor objects that scrape every component and the agents, ship alert rules for the API, operator, backups, game servers, relays and workloads, and ship six Grafana dashboards as ConfigMaps for sidecar auto-import. | [monitoring](docs/monitoring.md) |
 | Capture game pod packets and expire captures automatically | beta | off | Admins start opt-in, BPF-filtered PCAPNG captures on a running game pod and download the files, and completed captures are deleted automatically after their retention window ends. | [install](docs/install.md#values-reference) |
 
 ## Localization

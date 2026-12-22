@@ -205,6 +205,8 @@ spec:
         serverName: gameplane-dns-hub
         ca:
           secret: { name: gameplane-dns-hub-tls, key: ca.crt }
+      relabelings:
+        - { targetLabel: gameplane_component, replacement: dns-hub }
 {{- end }}
 {{- if $networkPolicies }}
 ---
