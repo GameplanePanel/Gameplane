@@ -33,14 +33,16 @@ flowchart LR
 
 The quickest path is kube-prometheus-stack with
 [`examples/monitoring/kube-prometheus-stack-values.yaml`](examples/monitoring/kube-prometheus-stack-values.yaml).
-From the repository root:
+From the repository root, with your installed release as `<version>` (the chart in
+the checkout would switch your images to `edge`):
 
 ```sh
 helm upgrade --install monitoring \
   oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
   --namespace monitoring --create-namespace \
   -f docs/examples/monitoring/kube-prometheus-stack-values.yaml
-helm upgrade --install gameplane charts/gameplane \
+helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+  --version <version> \
   --namespace gameplane-system --reuse-values \
   -f docs/examples/monitoring/gameplane-values.yaml
 ```
@@ -218,7 +220,7 @@ Fix the repository or the volume, then restore again.
 
 ### GameplaneBackupScheduleStale
 
-The last run has no matching success for 6 hours.
+The newest backup of the schedule has not succeeded for 6 hours.
 Check the latest Backup of the schedule and its Job logs.
 Fix repository credentials, space or connectivity, then run a backup.
 
@@ -278,6 +280,8 @@ requested size, and `GameplaneNodePressure` covers the node.
 | `gameplane_gameserver_phase{server_namespace,server,template,phase}` | Current phase of each server |
 | `gameplane_restores{phase}`, `gameplane_clusters{phase}` | Restore and cluster counts |
 | `gameplane_backup_schedule_{last_run,last_success,next_run}_timestamp_seconds` | Schedule times; absent when unset |
+| `gameplane_restore_last_failure_timestamp_seconds{server_namespace,server}` | When a restore of the server last failed |
+| `gameplane_backup_schedule_last_run_succeeded` | 1 when the newest backup of the schedule succeeded |
 | `gameplane_backup_schedule_suspended` | 1 when the schedule is suspended |
 
 Schedule metrics carry `server_namespace`, `schedule` and `server`.
