@@ -288,8 +288,23 @@ jobs:
           for chart in gameplane gameplane-crds; do
             # `helm push` prints "Digest: sha256:…" for the pushed chart manifest;
             # capture it so the signature covers the immutable digest, not a tag.
-            out="$(helm push "dist/${chart}-${GITHUB_REF_NAME#v}.tgz" "oci://ghcr.io/${owner_lc}/charts" 2>&1)"
-            printf '%s\n' "$out"
+            # GHCR sometimes refuses a push for a few minutes: retry, and always
+            # print helm's output so a failure shows the registry's answer.
+            pushed=false
+            for attempt in 1 2 3 4 5; do
+              if out="$(helm push "dist/${chart}-${GITHUB_REF_NAME#v}.tgz" "oci://ghcr.io/${owner_lc}/charts" 2>&1)"; then
+                pushed=true
+                printf '%s\n' "$out"
+                break
+              fi
+              printf '%s\n' "$out"
+              echo "::warning::helm push attempt ${attempt} for ${chart} failed"
+              if [ "$attempt" -lt 5 ]; then sleep $((attempt * 15)); fi
+            done
+            if [ "$pushed" != true ]; then
+              echo "::error::helm push failed for ${chart} after 5 attempts"
+              exit 1
+            fi
             digest="$(printf '%s\n' "$out" | sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | head -n1)"
             if [ -z "$digest" ]; then
               echo "::error::could not parse the pushed ${chart} chart digest from helm push output"
