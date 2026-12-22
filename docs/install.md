@@ -530,8 +530,8 @@ Prometheus-Operator stack (e.g. kube-prometheus-stack):
   `api.telemetry.receiver.dashboard.ingressFrom` peers) leave the
   `PodMonitor` and `ServiceMonitor` targets unreachable even though they
   render.
-- `prometheusRules.enabled` — a `PrometheusRule` of operator alerts.
-- `grafanaDashboards.enabled` — a Grafana dashboard `ConfigMap` the Grafana
+- `prometheusRules.enabled` — `PrometheusRule` objects with the alerts below.
+- `grafanaDashboards.enabled` — the Grafana dashboards as `ConfigMap`s the Grafana
   sidecar auto-imports (relabel via `grafanaDashboards.labels` if your sidecar
   watches a different label).
 
@@ -550,6 +550,8 @@ objects up.
 Every phase is always present (0 when empty). With 2+ operator replicas each
 replica reports the same cache-derived counts, so aggregate with
 `max by (phase) (...)` (the bundled dashboard and alerts already do).
+Per-server, restore, schedule, cluster and API request metrics are listed in
+[Platform metrics](monitoring.md#platform-metrics).
 
 **Agent per-server metrics** (scraped over plain HTTP from the named `metrics` port, 9090, in each game pod when
 `serviceMonitors.enabled: true`):
@@ -580,7 +582,7 @@ quantile_over_time(0.95, gameplane_agent_disk_used_bytes[7d])
 
 ### Alerts
 
-With the operator enabled, `prometheusRules.enabled` ships the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`):
+With the operator enabled, `prometheusRules.enabled` ships the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`). The platform alerts (API down, API errors, stale backup schedules, failed restores, full disks and more) and what to do about each are in [monitoring.md](monitoring.md#alerts):
 
 - `GameplaneOperatorReconcileErrors` — a controller failing reconciles for 10m.
 - `GameplaneOperatorWorkqueueBacklog` — a workqueue over 50 items for 15m.

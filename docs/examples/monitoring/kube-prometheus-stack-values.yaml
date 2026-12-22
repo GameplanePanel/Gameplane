@@ -1,0 +1,57 @@
+# kube-prometheus-stack values that discover Gameplane's monitors, rules and
+# dashboards. Install the stack in the `monitoring` namespace, and Gameplane
+# with gameplane-values.yaml from this folder. See docs/monitoring.md.
+#
+# helm upgrade --install monitoring \
+#   oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
+#   --namespace monitoring --create-namespace -f kube-prometheus-stack-values.yaml
+
+# Label the stack's own monitors and rules too, so the selectors below keep
+# them. Subcharts take their labels separately.
+commonLabels:
+  monitoring: gameplane
+
+kube-state-metrics:
+  # The GameplaneScrapeTargetMissing alert needs this pod label.
+  metricLabelsAllowlist:
+    - pods=[app.kubernetes.io/name]
+  prometheus:
+    monitor:
+      additionalLabels:
+        monitoring: gameplane
+
+prometheus-node-exporter:
+  prometheus:
+    monitor:
+      additionalLabels:
+        monitoring: gameplane
+
+grafana:
+  serviceMonitor:
+    labels:
+      monitoring: gameplane
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      # Gameplane ships its dashboards in its own release namespace.
+      searchNamespace: ALL
+
+prometheus:
+  prometheusSpec:
+    # Monitor and rule objects must carry `monitoring: gameplane`. To keep
+    # monitors of other applications, widen these selectors.
+    serviceMonitorSelector: &selector
+      matchLabels:
+        monitoring: gameplane
+    podMonitorSelector: *selector
+    ruleSelector: *selector
+    # Add every namespace in operator.gameNamespaces to this list.
+    serviceMonitorNamespaceSelector: &namespaces
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [monitoring, gameplane-system, gameplane-games]
+    podMonitorNamespaceSelector: *namespaces
+    ruleNamespaceSelector: *namespaces
