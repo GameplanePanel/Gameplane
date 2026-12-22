@@ -71,6 +71,9 @@ type RestoreReconciler struct {
 	// signs the receiver's TLS certificate.
 	AgentCASecretName      string
 	AgentCASecretNamespace string
+	// RepositoryGate keeps two Jobs from preparing one repository at once. It
+	// must be the instance the BackupReconciler uses; nil disables the wait.
+	RepositoryGate *RepositoryGate
 }
 
 // apiReader returns the uncached reader for live-consistency checks,
@@ -92,10 +95,21 @@ func (r *RestoreReconciler) apiReader() client.Reader {
 // Upload restores read the PersistentVolume behind each target claim to copy its node affinity.
 // +kubebuilder:rbac:groups=core,resources=persistentvolumes,verbs=get;list;watch
 
-func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *RestoreReconciler) Reconcile(ctx context.Context, req ctrl.Request) (_ ctrl.Result, reconcileErr error) {
 	var rs gameplanev1alpha1.Restore
 	if err := r.apiReader().Get(ctx, req.NamespacedName, &rs); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	// Decided on the status as read, so only a persisted result lets a Job go.
+	terminal := rs.Status.Phase == gameplanev1alpha1.RestorePhaseSucceeded || rs.Status.Phase == gameplanev1alpha1.RestorePhaseFailed
+	recoveryRecorded := terminal || rs.Status.PreRestoreSnapshot != nil
+	if rs.DeletionTimestamp.IsZero() && recoveryRecorded {
+		defer func() {
+			reconcileErr = errors.Join(reconcileErr, expireFinishedJob(ctx, r.Client, restoreRecoveryPointJobName(&rs), &rs))
+			if terminal {
+				reconcileErr = errors.Join(reconcileErr, expireFinishedJob(ctx, r.Client, "restore-"+rs.Name, &rs))
+			}
+		}()
 	}
 	if !rs.DeletionTimestamp.IsZero() || rs.Status.Phase == gameplanev1alpha1.RestorePhaseSucceeded ||
 		rs.Status.Phase == gameplanev1alpha1.RestorePhaseFailed {

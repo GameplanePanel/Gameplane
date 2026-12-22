@@ -507,6 +507,10 @@ dev-install: ## Install Gameplane Helm chart into the selected cluster
 		--set defaultModuleSource.oci.insecure=$(MODULE_SOURCE_INSECURE) \
 		--set defaultModuleSource.oci.verify.enabled=$(MODULE_SOURCE_VERIFY)
 
+.PHONY: dr-drill
+dr-drill: ## Rehearse a whole-cluster loss on throwaway kind clusters (docs/disaster-recovery.md)
+	deploy/kind/disaster-recovery-drill.sh
+
 dev-down: ## Tear down: delete the kind cluster, or uninstall on a remote cluster
 ifeq ($(CLUSTER),remote)
 	$(KUBECONFIG_ENV) helm uninstall $(CHART_RELEASE) --kube-context $(KUBE_CONTEXT) --namespace $(NAMESPACE)

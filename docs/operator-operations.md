@@ -161,6 +161,12 @@ not extend them. Expiry fails the Backup and runs normal cleanup to release its
 owner and workload fence. Prepared source identity and outstanding worker or
 save-on obligations retain their existing safety checks.
 
+Only one backup or recovery-point Job at a time prepares a given repository, in
+any namespace. Two `restic init` runs against one empty repository can damage it.
+A Backup that waits shows "waiting for another backup to finish preparing the
+same repository" on its `CaptureReady` condition; a Restore shows it on
+`RecoveryPoint`. Repositories are matched by the Secret's `repo` value.
+
 The GameServer annotation `operations.gameplane.local/owner` identifies the
 operation kind, name, UID, admitted generation and target UID. A wipe is identified
 by the GameServer UID and its request token. The existing backup, restore and wipe
@@ -188,6 +194,10 @@ conditions, Jobs and worker pods. Resolve terminating workers, repository failur
 or agent connectivity before retrying. Removing owner annotations or force-removing
 finalizers cannot establish that a worker has stopped. A failed or canceled restore
 leaves its target suspended for inspection.
+
+Finished backup, restore and recovery-point Jobs are deleted ten minutes after
+the operator has recorded the result, so their pods stop holding the data volume
+claim. Read worker pod logs before then. Backup and Restore status is kept.
 
 Before upgrading from agents with only the v1 backup endpoint, let active live
 backups finish and check their `Unquiesced` condition. The new operator checks
@@ -410,6 +420,9 @@ Operator notes:
   [restore one server](disaster-recovery.md#restore-one-server)). With neither
   the upload restore runs without one, and the Restore's `RecoveryPoint`
   condition says so.
+- The upload workers run as the server's user, so that the copy also works on
+  storage that ignores `fsGroup`. If that user changes between the upload and
+  the copy, the restore fails without changing data; upload the archive again.
 - A failure during the final copy can leave the server's data partly replaced.
   The restore then ends Failed, the server stays stopped, and the message says
   so and names the recovery point, if one was taken. Check the data before
