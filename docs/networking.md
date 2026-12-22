@@ -356,7 +356,9 @@ Gameplane uses a Kubernetes `ExternalIP` on the node serving the game or
 its wake proxy. IPv6 addresses appear in brackets, as in
 `[2001:db8::42]:31042`.
 
-If no external IP is available, set the game hostname to publish an
+If no external IP is available, **External Address** shows only the
+port, for example `Port 31042`. Players connect to that port on any
+address that reaches the node. Set the game hostname to publish the full
 address. On a cluster behind a router, point that name at the router
 and forward the advertised NodePort. If the router exposes a different
 public port, players need that port from the router configuration.
