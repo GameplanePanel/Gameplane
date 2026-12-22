@@ -69,7 +69,7 @@ Rules:
 - An event caused by a command of the panel or of this addon carries `origin: self` and never fires a rule (FR-028).
 - A limit fires on crossing, once, not on every reading.
 - Schedules due while the server is not running are logged as `skipped` and never made up.
-- A clone copies rules and schedules with `enabled: false`.
+- There is no server clone today. If one comes, it copies rules and schedules with `enabled: false`.
 
 ## Panel database, migration 029
 

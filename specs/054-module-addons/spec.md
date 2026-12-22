@@ -184,7 +184,7 @@ A panel admin sees, before installing or updating a module, which addons it brin
 - **Addon turned off or its data deleted while temporary bans run**: the panel warns first; see FR-054.
 - **Clocks and time zones**: a schedule keeps its wall-clock time across a daylight saving change, in the time zone chosen for it.
 - **Module downgraded or switched to a version without the addon**: the addon disappears, its settings are kept, and they return if the addon does.
-- **Clone, backup, restore, transfer, delete**: addon settings and rules follow a clone with rules paused; history is not cloned. The addon's database is not part of a server's backup. Deleting the server deletes everything the addon stored for it.
+- **Clone, backup, restore, transfer, delete**: Gameplane has no clone of a server today; if one comes, addon settings and rules follow it with rules paused and without history. The addon's database is not part of a server's backup. Deleting the server deletes everything the addon stored for it.
 - **Feature that needs an in-game plugin or loader** (Oxide, for example): the screen says what is missing and links to Mods, instead of showing empty data.
 
 ## Requirements *(mandatory)*
