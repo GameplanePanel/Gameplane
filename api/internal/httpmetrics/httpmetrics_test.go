@@ -60,7 +60,7 @@ func TestMiddlewareLabels(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := requests.WithLabelValues(tc.wantMethod, tc.wantRou, tc.wantCode)
 			before := testutil.ToFloat64(c)
-			r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tc.method, tc.path, nil))
+			r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil))
 			if got := testutil.ToFloat64(c) - before; got != 1 {
 				t.Errorf("requests{%s,%s,%s} delta = %v, want 1", tc.wantMethod, tc.wantRou, tc.wantCode, got)
 			}
@@ -84,7 +84,7 @@ func TestMiddlewareAbortedHandler(t *testing.T) {
 				t.Errorf("recovered %v, want ErrAbortHandler", err)
 			}
 		}()
-		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/abort", nil))
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/abort", nil))
 	}()
 	if got := testutil.ToFloat64(c) - before; got != 1 {
 		t.Errorf("aborted request delta = %v, want 1", got)
@@ -105,7 +105,11 @@ func TestMiddlewareKeepsDeadlineAndFlush(t *testing.T) {
 	})
 	srv := httptest.NewServer(r)
 	defer srv.Close()
-	resp, err := srv.Client().Get(srv.URL + "/flush")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/flush", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
