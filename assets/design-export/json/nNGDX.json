@@ -4,7 +4,7 @@
   "name": "Screen/Admin Settings — Authentication (No OIDC mappings)",
   "type": "FRAME",
   "x": 1640,
-  "y": 98384,
+  "y": 98526,
   "width": 1440,
   "height": 1463,
   "fills": [{"type": "SOLID", "color": "#121114"}],
