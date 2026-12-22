@@ -103,6 +103,9 @@ at the bottom. The same events are on the server's **Events** tab.
 4. Phase `Failed` with a message on the server's Overview: the message names
    the object the operator could not create.
    `kubectl -n gameplane-games get gameserver <server> -o jsonpath='{.status.conditions}'`.
+5. To correct a setting, change it on the server. A server that has not become
+   ready restarts with the new setting on its own; you do not need to delete
+   the pod.
 
 ## Players cannot connect
 
