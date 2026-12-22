@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	gp "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -36,7 +37,14 @@ func TestRecoverObsoleteFailedPod(t *testing.T) {
 			s.State.Waiting.Reason = "CrashLoopBackOff"
 			s.RestartCount = crashLoopFailureThreshold
 		}, true},
-		{"still starting", func(f fixture) { f.pod.Status.ContainerStatuses[0].State.Waiting.Reason = "ContainerCreating" }, false},
+		{"still starting", func(f fixture) { f.pod.Status.ContainerStatuses[0].State.Waiting.Reason = "ContainerCreating" }, true},
+		{"crashing, running between crashes", func(f fixture) { runGame(f.pod, 2, -time.Minute) }, true},
+		{"running, never ready", func(f fixture) { runGame(f.pod, 0, 0) }, true},
+		{"running, ready since start", func(f fixture) { runGame(f.pod, 0, time.Minute) }, false},
+		{"game ready, agent not ready", func(f fixture) {
+			runGame(f.pod, 0, -time.Minute)
+			f.pod.Status.ContainerStatuses[0].Ready = true
+		}, false},
 		{"current revision", func(f fixture) { f.pod.Labels[appsv1.StatefulSetRevisionLabel] = "new" }, false},
 		{"missing revision", func(f fixture) { f.pod.Labels = nil }, false},
 		{"ready", func(f fixture) {
@@ -84,6 +92,18 @@ func TestRecoverObsoleteFailedPod(t *testing.T) {
 			}
 		})
 	}
+}
+
+// runGame makes the game container run in a pod that is not ready. The Ready
+// condition turned False at the given offset from the container start.
+func runGame(pod *corev1.Pod, restarts int32, unreadyAfterStart time.Duration) {
+	started := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	cs := &pod.Status.ContainerStatuses[0]
+	cs.State = corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(started)}}
+	cs.RestartCount = restarts
+	pod.Status.Conditions = []corev1.PodCondition{{
+		Type: corev1.PodReady, Status: corev1.ConditionFalse, LastTransitionTime: metav1.NewTime(started.Add(unreadyAfterStart)),
+	}}
 }
 
 func failedPodFixture() (*gp.GameServer, *appsv1.StatefulSet, *corev1.Pod) {

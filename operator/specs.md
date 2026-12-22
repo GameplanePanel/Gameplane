@@ -1113,7 +1113,7 @@ New workers use the bound GameServer UID as their Restic host. The first backup 
 
 ### Failed StatefulSet rollout recovery
 
-When a corrected rolling update stalls on a failed older ordinal, the GameServer controller requests a pod eviction with UID and resource-version preconditions. It checks live workload ownership, desired replicas, revision and lifecycle fences. The StatefulSet recreates the pod. Disruption budgets can delay recovery.
+A StatefulSet with ordered pod management does not replace an old-revision pod until that pod is ready, so a corrected setting would never reach a server that crashes or hangs during startup. When the StatefulSet has a newer revision and the pod on the old one is not ready, the GameServer controller requests a pod eviction with UID and resource-version preconditions. This includes a pod that is still starting or runs between two crashes. It leaves a ready pod to the normal rolling update. It also leaves a pod whose game container is ready, or was ready since it last started, unless the pod has failed or a modpack change is `Applying`. It checks live workload ownership, desired replicas, revision and lifecycle fences. The StatefulSet recreates the pod. Disruption budgets can delay recovery.
 
 Recovery first claims the GameServer's shared lifecycle owner for the exact
 failed pod UID and GameServer generation. Backups, restores, wipes and template
