@@ -286,7 +286,7 @@ and quiesce. Direct deps from `agent/go.mod` (excluding the local
 | `golang.org/x/sys` | v0.51.0 | `internal/usage/disk.go` — `unix.Statfs`/`unix.Statfs_t` to report the game data volume's disk usage over heartbeat. **Not** used for a PTY: `internal/console/console.go`'s doc comment states the agent's console is RCON-only by design ("no real PTY"); a `GameTemplate.spec.consoleMode: "pty"` game is bridged instead through `api/internal/ws/attach.go` against the Kubernetes pod-attach API, with no agent involvement at all | direct-runtime | <!-- doc-versions: dependency -->
 
 Note `k8s.io/apimachinery`/`k8s.io/client-go` are at v0.37.4 here, as in every other <!-- doc-versions: dependency -->
-client-go consumer in `go.work` today (`mcp-server` pins v0.37.4 in its own `go.mod`). <!-- doc-versions: dependency -->
+client-go consumer in `go.work` today (`mcp-server` pins v0.38.0 in its own `go.mod`). <!-- doc-versions: dependency -->
 Each Go module in the workspace resolves its own client-go version
 independently (there's no shared root `go.mod`), so patch versions can
 drift between modules as Dependabot bumps them one module at a time.
@@ -330,9 +330,9 @@ diagnostics. Direct deps from `mcp-server/go.mod`:
 | Dependency | Version | Why |
 |---|---|---|
 | `github.com/modelcontextprotocol/go-sdk` | v1.9.1 | `main.go`/`tools.go` — `mcp.NewServer`, `mcp.AddTool`, `mcp.StdioTransport` implement the MCP (JSON-RPC 2.0) protocol itself; every core tool (`list_gameplane_resources`, `get_gameplane_resource`, `list_pods`, `get_pod`, `list_events`, `get_pod_logs`, `propose_fix`) is built against this SDK's types |
-| `k8s.io/client-go` | v0.37.4 | `internal/kube/client.go` — `kubernetes.NewForConfig`/`dynamic.NewForConfig` build the typed and dynamic clientsets, kept as unexported fields on `Client` so no exported method can reach a mutating verb | <!-- doc-versions: dependency -->
-| `k8s.io/api` | v0.37.4 | `internal/kube/client.go` — `corev1` types for the typed Pod/Event reads (`ListPods`, `GetPod`, `ListEvents`, `PodLogs`) | <!-- doc-versions: dependency -->
-| `k8s.io/apimachinery` | v0.37.4 | `internal/kube/client.go` — `unstructured.Unstructured(List)`, `runtime.Scheme`, `schema.GroupVersionResource` back the dynamic-client reads of 7 of Gameplane's 12 CRDs (not Cluster, NetworkCapture, BackupExport, DNSZone or DNSRecordSet) (redeclared GVK/GVR locally rather than importing the operator module's generated types, to stay standalone) | <!-- doc-versions: dependency -->
+| `k8s.io/client-go` | v0.38.0 | `internal/kube/client.go` — `kubernetes.NewForConfig`/`dynamic.NewForConfig` build the typed and dynamic clientsets, kept as unexported fields on `Client` so no exported method can reach a mutating verb | <!-- doc-versions: dependency -->
+| `k8s.io/api` | v0.38.0 | `internal/kube/client.go` — `corev1` types for the typed Pod/Event reads (`ListPods`, `GetPod`, `ListEvents`, `PodLogs`) | <!-- doc-versions: dependency -->
+| `k8s.io/apimachinery` | v0.38.0 | `internal/kube/client.go` — `unstructured.Unstructured(List)`, `runtime.Scheme`, `schema.GroupVersionResource` back the dynamic-client reads of 7 of Gameplane's 12 CRDs (not Cluster, NetworkCapture, BackupExport, DNSZone or DNSRecordSet) (redeclared GVK/GVR locally rather than importing the operator module's generated types, to stay standalone) | <!-- doc-versions: dependency -->
 | `sigs.k8s.io/controller-runtime` | v0.25.3 | `main.go` — only `ctrl.GetConfig()`, to load the kubeconfig (in-cluster, falling back to `KUBECONFIG`/`~/.kube/config`) that builds the `kube.Client` above | <!-- doc-versions: dependency -->
 
 The read-only guarantee has two layers: the handler boundary (only
@@ -536,7 +536,7 @@ The Helm chart itself (`charts/gameplane/Chart.yaml`) declares no chart dependen
   `golangci-lint` v2.14.0 in its `lint` job and `npm run lint` (ESLint and
   Oxlint) for the dashboard; `make lint` runs the same checks locally.
 - **Workspace-wide `k8s.io/*` versions.** The client-go consumers
-  (`operator`, `api`, `agent`, `sentinel`, `gp-module`, `mcp-server`, `test/e2e`)
-  are all on `k8s.io/*` v0.37.4 today. <!-- doc-versions: dependency --> Because `go.work`
+  (`operator`, `api`, `agent`, `sentinel`, `gp-module`, `test/e2e`)
+  are all on `k8s.io/*` v0.37.4 today; the `mcp-server` submodule is on v0.38.0. <!-- doc-versions: dependency --> Because `go.work`
   links independent modules rather than a single root `go.mod`, Dependabot
   bumps them one module at a time and patch versions drift between bumps.
