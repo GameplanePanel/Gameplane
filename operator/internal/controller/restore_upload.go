@@ -42,6 +42,11 @@ const (
 	uploadCertValidity = 24 * time.Hour
 	// uploadRunAsID is the non-root UID and GID the workers run as.
 	uploadRunAsID = int64(65532)
+	// uploadReceiverUserAnnotation on the staging claim records the user the
+	// receiver wrote the staged files as. Staged files can be owner-only, so
+	// the copy must run as that user. A claim without it was received as
+	// uploadRunAsID.
+	uploadReceiverUserAnnotation = "restore.gameplane.local/receiver-user"
 	// uploadStagingDir is where the staging volume is mounted in the receiver and copy Pods.
 	uploadStagingDir = "/staging"
 	// uploadTargetMountRoot holds one mount per target volume in the copy Pod.
@@ -572,6 +577,12 @@ func (r *RestoreReconciler) uploadAwaitingConfirmation(ctx context.Context, rs *
 	} else if reason != "" {
 		return r.failUpload(ctx, rs, reason)
 	}
+	// Refuse before the server is stopped.
+	if _, reason, err := r.uploadCopyRunAs(ctx, rs, target); err != nil {
+		return ctrl.Result{}, err
+	} else if reason != "" {
+		return r.failUpload(ctx, rs, reason)
+	}
 	res, proceed, err := r.bindAndClaimUpload(ctx, rs, target.gs)
 	if err != nil || !proceed {
 		return res, err
@@ -715,10 +726,19 @@ func (r *RestoreReconciler) uploadCopy(ctx context.Context, rs *gameplanev1alpha
 				kind = "plain"
 			}
 		}
+		runAs, reason, err := r.uploadCopyRunAs(ctx, rs, target)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if reason != "" {
+			return r.failUpload(ctx, rs, reason)
+		}
+		copyPod := r.buildUploadCopyPod(rs, name, target, kind, sel, fsGroup)
+		runAs.apply(&copyPod.Spec)
 		if err := stampRecoveryDataRevision(ctx, r.Client, r.apiReader(), gs, restoreGuardAnnotation, restoreIdentityJSON(rs.Name, rs.UID)); err != nil {
 			return ctrl.Result{}, err
 		}
-		if err := r.ensureUploadObject(ctx, rs, r.buildUploadCopyPod(rs, name, target, kind, sel, fsGroup)); err != nil {
+		if err := r.ensureUploadObject(ctx, rs, copyPod); err != nil {
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: uploadPollInterval}, nil
@@ -908,8 +928,26 @@ func (r *RestoreReconciler) ensureUploadReceiver(
 	name := uploadObjectName(rs, uploadReceiverSuffix)
 	staging := uploadObjectName(rs, uploadStagingSuffix)
 	size := uploadStagingSize(rs.Spec.Upload.DeclaredBytes, sumCapacity(target.volumes))
-	if err := r.ensureUploadObject(ctx, rs, buildUploadStagingClaim(rs, staging, class, size)); err != nil {
+	runAs, err := appliedBackupRunAs(ctx, r.apiReader(), target.gs, target.tmpl)
+	if err != nil {
 		return err
+	}
+	claim := buildUploadStagingClaim(rs, staging, class, size)
+	claim.Annotations = map[string]string{uploadReceiverUserAnnotation: strconv.FormatInt(uploadUser(runAs), 10)}
+	if err := r.ensureUploadObject(ctx, rs, claim); err != nil {
+		return err
+	}
+	// The record wins over a user that changed since the claim was created.
+	user, recorded, err := r.uploadReceiverUser(ctx, rs)
+	if err != nil {
+		return err
+	}
+	if recorded && user != uploadUser(runAs) {
+		if user == uploadRunAsID {
+			runAs = nil
+		} else {
+			runAs = &backupRunAs{User: user}
+		}
 	}
 	if err := r.ensureUploadTLS(ctx, rs, name); err != nil {
 		return err
@@ -917,7 +955,63 @@ func (r *RestoreReconciler) ensureUploadReceiver(
 	if err := r.ensureUploadObject(ctx, rs, buildArchiveWorkerService(name, rs.Namespace, uploadReceiverMode, string(rs.UID))); err != nil {
 		return err
 	}
-	return r.ensureUploadObject(ctx, rs, r.buildUploadReceiverPod(rs, name, staging, target, sel))
+	receiver := r.buildUploadReceiverPod(rs, name, staging, target, sel)
+	// The receiver runs as the game's user, so the copy, which writes the
+	// target as that user, can read what it staged.
+	runAs.apply(&receiver.Spec)
+	return r.ensureUploadObject(ctx, rs, receiver)
+}
+
+// uploadUser is the user an upload worker with runAs runs as.
+func uploadUser(runAs *backupRunAs) int64 {
+	if runAs == nil {
+		return uploadRunAsID
+	}
+	return runAs.User
+}
+
+// uploadReceiverUser reads the user recorded on the staging claim. recorded is
+// false when the claim or the record is absent.
+func (r *RestoreReconciler) uploadReceiverUser(ctx context.Context, rs *gameplanev1alpha1.Restore) (user int64, recorded bool, err error) {
+	var claim corev1.PersistentVolumeClaim
+	key := types.NamespacedName{Namespace: rs.Namespace, Name: uploadObjectName(rs, uploadStagingSuffix)}
+	if err := r.apiReader().Get(ctx, key, &claim); err != nil {
+		if apierrors.IsNotFound(err) {
+			return 0, false, nil
+		}
+		return 0, false, fmt.Errorf("get staging claim %s: %w", key, err)
+	}
+	value := claim.Annotations[uploadReceiverUserAnnotation]
+	if value == "" {
+		return 0, false, nil
+	}
+	user, err = strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0, false, fmt.Errorf("staging claim %s: annotation %s: %w", key, uploadReceiverUserAnnotation, err)
+	}
+	return user, true, nil
+}
+
+// uploadCopyRunAs returns the user the copy Pod runs as: the server's applied
+// user, as a restic restore does. nil keeps uploadRunAsID, which is also used
+// for an archive received before the user was recorded. A non-empty reason
+// means the copy could not read the staged files.
+func (r *RestoreReconciler) uploadCopyRunAs(
+	ctx context.Context, rs *gameplanev1alpha1.Restore, target uploadTarget,
+) (*backupRunAs, string, error) {
+	received, recorded, err := r.uploadReceiverUser(ctx, rs)
+	if err != nil || !recorded {
+		return nil, "", err
+	}
+	runAs, err := appliedBackupRunAs(ctx, r.apiReader(), target.gs, target.tmpl)
+	if err != nil {
+		return nil, "", err
+	}
+	if current := uploadUser(runAs); current != received {
+		return nil, fmt.Sprintf("the server's user changed from %d to %d after the archive was received; "+
+			"no data was changed, upload the archive again", received, current), nil
+	}
+	return runAs, "", nil
 }
 
 // ensureUploadTLS creates the receiver's certificate Secret unless it exists,

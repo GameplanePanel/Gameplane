@@ -660,7 +660,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Shared so backup and recovery-point Jobs never prepare one repository at once.
+	repositoryGate := &controller.RepositoryGate{}
 	if err := (&controller.BackupReconciler{
+		RepositoryGate:           repositoryGate,
 		Client:                   mgr.GetClient(),
 		Scheme:                   mgr.GetScheme(),
 		Clientset:                kubernetes.NewForConfigOrDie(mgr.GetConfig()),
@@ -690,6 +693,7 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.RestoreReconciler{
+		RepositoryGate:            repositoryGate,
 		Client:                    mgr.GetClient(),
 		APIReader:                 mgr.GetAPIReader(),
 		Scheme:                    mgr.GetScheme(),
