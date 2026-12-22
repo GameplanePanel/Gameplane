@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -184,6 +185,14 @@ func (r *BackupReconciler) preparedBackupWorker(ctx context.Context, b *gameplan
 	return candidate, nil
 }
 
+// waitForRepository reports that another Job is preparing the repository.
+func (r *BackupReconciler) waitForRepository(ctx context.Context, b *gameplanev1alpha1.Backup) (ctrl.Result, error) {
+	if err := r.setBackupProgress(ctx, b, repositoryBusyReason, repositoryBusyMessage); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: repositoryBusyRequeue}, nil
+}
+
 func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gameplanev1alpha1.Backup) (result ctrl.Result, reconcileErr error) {
 	authorizedThisPass := false
 	defer func() {
@@ -214,6 +223,17 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	// Queueing behind another lifecycle owner is not worker preparation and
 	// must not consume its budget before this Backup can start preparing.
 	if b.Annotations[backupPreparationDeadlineAnnotation] == "" {
+		// Wait for another Job's repository preparation here, before this
+		// Backup owns the server or has any budget running.
+		if job.Name == "" && r.RepositoryGate != nil {
+			busy, err := r.RepositoryGate.busy(ctx, r.backupAPIReader(), b.Namespace, b.Spec.RepoRef.Name, backupJobKey(b))
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if busy {
+				return r.waitForRepository(ctx, b)
+			}
+		}
 		claimed, err := r.claimBackupTarget(ctx, b)
 		if err != nil {
 			if errors.Is(err, errLifecycleGenerationChanged) {
@@ -334,6 +354,20 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 			return ctrl.Result{}, err
 		}
 	}
+	releaseRepository := func() {}
+	if createJob {
+		release, admitted, err := r.RepositoryGate.admit(ctx, r.backupAPIReader(), &job, b.Spec.RepoRef.Name)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !admitted {
+			return r.waitForRepository(ctx, b)
+		}
+		// Held until the Job exists, so the next check sees it.
+		unlock := sync.OnceFunc(release)
+		defer unlock()
+		releaseRepository = unlock
+	}
 	// Pin the budget before submitting the first Job. If a preparing Job
 	// disappears, its replacement inherits the time left on this Backup.
 	// In-flight Backups with a single legacy deadline keep that cutoff.
@@ -349,6 +383,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 			return ctrl.Result{}, err
 		}
 	}
+	releaseRepository()
 	if jobPermanentlyFailed(&job) {
 		return r.abortResticCopy(ctx, b, "backup job reported Failed")
 	}
