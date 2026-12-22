@@ -6,7 +6,7 @@
 
 **Format**: `- [ ] Tnnn [P] [USn] description with path`. `[P]` = different files, no dependency on an unfinished task.
 
-**PR**: one Gameplane PR on branch `feat/053-cluster-pickers`, from `master` after the spec PR (#1343) is merged. No module or component repository changes.
+**PR**: one Gameplane PR on branch `feat/053-cluster-pickers`, from `master` after the PR that adds this file is merged. No module or component repository changes.
 
 **User stories**: US1 pick an address pool (P1); US2 fall back to typing (P1); US3 pick a Secret for a server (P2); US4 pick a namespace (P3).
 
