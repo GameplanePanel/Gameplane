@@ -1,0 +1,397 @@
+{
+  "title": "Gameplane Overview",
+  "uid": "gameplane-overview",
+  "description": "Is the panel healthy and is the fleet serving players.",
+  "tags": ["gameplane"],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "timezone": "",
+  "graphTooltip": 1,
+  "links": [{"type": "dashboards", "title": "Gameplane", "tags": ["gameplane"], "asDropdown": true, "keepTime": true, "includeVars": false}],
+  "templating": {"list": [{"name": "datasource", "label": "Data source", "type": "datasource", "query": "prometheus", "refresh": 1, "current": {}, "hide": 0}]},
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "API",
+      "description": "Whether Prometheus can scrape at least one API replica. Also Down when no target is found.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 5, "x": 0, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+          "mappings": [{"type": "value", "options": {"0": {"text": "Down", "color": "red"}, "1": {"text": "Up", "color": "green"}}}]
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(up{gameplane_component=\"api\"}) or vector(0)"}]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Operator",
+      "description": "Whether Prometheus can scrape at least one operator replica. Also Down when no target is found.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 5, "x": 5, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+          "mappings": [{"type": "value", "options": {"0": {"text": "Down", "color": "red"}, "1": {"text": "Up", "color": "green"}}}]
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "none", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(up{gameplane_component=\"operator\"}) or vector(0)"}]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Running servers",
+      "description": "GameServers in the Running phase.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 5, "x": 0, "y": 3},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "Unknown", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_gameservers{phase=\"Running\"})"}]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Failed servers",
+      "description": "Any value above 0 needs a look at the server's status and events.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 5, "x": 5, "y": 3},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_gameservers{phase=\"Failed\"})"}]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Players online",
+      "description": "Sum over agents that can read a player count. Unknown: none reports one.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 5, "x": 10, "y": 3},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "Unknown", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "sum(gameplane_agent_players_online)"}]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "API error %",
+      "description": "Share of requests answered 5xx over 5m. Above 1% is degraded, above 5% is an outage.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 5, "x": 15, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "orange", "value": 0.01}, {"color": "red", "value": 0.05}]},
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "(sum(rate(gameplane_api_http_requests_total{code=~\"5..\"}[5m])) or vector(0)) / (sum(rate(gameplane_api_http_requests_total[5m])) > 0)"}]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "API p99",
+      "description": "99th percentile request time over 5m, streams excluded. Above 1s users notice slowness.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "orange", "value": 1}, {"color": "red", "value": 5}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.99, sum by (le) (rate(gameplane_api_http_request_duration_seconds_bucket[5m])))"}]
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Failed backups",
+      "description": "Backup objects in the Failed phase. Any means a restore point is missing.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 5, "x": 15, "y": 3},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_backups{phase=\"Failed\"})"}]
+    },
+    {
+      "id": 19,
+      "type": "stat",
+      "title": "Failed restores",
+      "description": "Restore objects in the Failed phase. The server may still be suspended.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 4, "x": 20, "y": 3},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_restores{phase=\"Failed\"})"}]
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "Firing alerts",
+      "description": "Firing Gameplane alerts. 0 also when no alert rules are installed.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 3, "w": 5, "x": 10, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "count(ALERTS{alertname=~\"Gameplane.*\",alertstate=\"firing\"}) or vector(0)"}]
+    },
+    {"id": 10, "type": "row", "title": "Fleet", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 6}, "panels": []},
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Servers by phase",
+      "description": "A growing Failed, Pending or Starting band means servers are not coming up.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 7},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 40, "showPoints": "never", "spanNulls": false, "stacking": {"mode": "normal", "group": "A"}},
+          "min": 0
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Pending"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]},
+          {"matcher": {"id": "byName", "options": "Starting"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {"matcher": {"id": "byName", "options": "Running"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+          {"matcher": {"id": "byName", "options": "Stopping"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "yellow"}}]},
+          {"matcher": {"id": "byName", "options": "Stopped"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#8e8e8e"}}]},
+          {"matcher": {"id": "byName", "options": "Suspended"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#5f6b7a"}}]},
+          {"matcher": {"id": "byName", "options": "Failed"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "max by (phase) (gameplane_gameservers)", "legendFormat": "{{phase}}"}]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Players online by server",
+      "description": "A sudden drop to zero across servers points at a node or network problem. A gap means unknown.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 7},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 40, "showPoints": "never", "spanNulls": false, "stacking": {"mode": "normal", "group": "A"}},
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum by (namespace, server) (gameplane_agent_players_online)", "legendFormat": "{{namespace}}/{{server}}"}]
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Servers needing attention",
+      "description": "Servers not Running, Stopped or Suspended. Rows that stay here are stuck or failed.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 16, "x": 0, "y": 15},
+      "fieldConfig": {
+        "defaults": {"noValue": "No data", "custom": {"align": "auto"}, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Phase"},
+            "properties": [
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Pending": {"color": "purple"},
+                      "Starting": {"color": "blue"},
+                      "Running": {"color": "green"},
+                      "Stopping": {"color": "yellow"},
+                      "Stopped": {"color": "#8e8e8e"},
+                      "Suspended": {"color": "#5f6b7a"},
+                      "Failed": {"color": "red"}
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {"showHeader": true, "cellHeight": "sm", "sortBy": []},
+      "targets": [{"refId": "A", "expr": "max by (server_namespace, server, template, phase) (gameplane_gameserver_phase{phase!~\"Running|Stopped|Suspended\"})", "format": "table", "instant": true}],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true, "Value": true},
+            "indexByName": {"server_namespace": 0, "server": 1, "template": 2, "phase": 3},
+            "renameByName": {"server_namespace": "Namespace", "server": "Server", "template": "Template", "phase": "Phase"}
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Idle servers: asleep vs awake",
+      "description": "Idle-enabled servers only. Never asleep while empty means idle sleep is not saving anything.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 15},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 40, "showPoints": "never", "spanNulls": false, "stacking": {"mode": "normal", "group": "A"}},
+          "min": 0
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "asleep"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {"matcher": {"id": "byName", "options": "awake"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]}
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "max by (state) (gameplane_gameservers_idle)", "legendFormat": "{{state}}"}]
+    },
+    {"id": 15, "type": "row", "title": "Control plane", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 23}, "panels": []},
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "API requests/s by status class",
+      "description": "Completed requests. A rising 5xx band means the API is failing; a 4xx surge means bad clients or lost sessions.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 16, "x": 0, "y": 24},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "No data",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 40, "showPoints": "never", "spanNulls": false, "stacking": {"mode": "normal", "group": "A"}},
+          "min": 0
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "1xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#8e8e8e"}}]},
+          {"matcher": {"id": "byName", "options": "2xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+          {"matcher": {"id": "byName", "options": "3xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {"matcher": {"id": "byName", "options": "4xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
+          {"matcher": {"id": "byName", "options": "5xx"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum by (class) (label_replace(rate(gameplane_api_http_requests_total[5m]), \"class\", \"$1\", \"code\", \"([0-9])..\"))", "legendFormat": "{{class}}xx"}]
+    },
+    {
+      "id": 17,
+      "type": "table",
+      "title": "Running versions",
+      "description": "More than one version per component for long means a rollout is stuck.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 24},
+      "fieldConfig": {"defaults": {"noValue": "No data", "custom": {"align": "auto"}, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
+      "options": {"showHeader": true, "cellHeight": "sm", "sortBy": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (component, version) (label_replace(gameplane_api_build_info, \"component\", \"api\", \"\", \"\") or label_replace(gameplane_operator_build_info, \"component\", \"operator\", \"\", \"\"))",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [{"id": "organize", "options": {"excludeByName": {"Time": true, "Value": true}, "indexByName": {"component": 0, "version": 1}, "renameByName": {"component": "Component", "version": "Version"}}}]
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "Firing alerts",
+      "description": "Gameplane alerts firing now. Empty means none are firing.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 32},
+      "fieldConfig": {
+        "defaults": {"noValue": "-", "custom": {"align": "auto"}, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Severity"},
+            "properties": [
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+              {"id": "mappings", "value": [{"type": "value", "options": {"critical": {"color": "red"}, "warning": {"color": "orange"}}}]},
+              {"id": "custom.width", "value": 120}
+            ]
+          },
+          {"matcher": {"id": "byName", "options": "Alert"}, "properties": [{"id": "custom.width", "value": 340}]}
+        ]
+      },
+      "options": {"showHeader": true, "cellHeight": "sm", "sortBy": [{"displayName": "Severity", "desc": false}]},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count by (alertname, severity, subject) (label_join(ALERTS{alertname=~\"Gameplane.*\",alertstate=\"firing\"}, \"subject\", \" \", \"namespace\", \"server_namespace\", \"server\", \"schedule\", \"pod\", \"kind\", \"sink\"))",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {"excludeByName": {"Time": true, "Value": true}, "indexByName": {"alertname": 0, "severity": 1, "subject": 2}, "renameByName": {"alertname": "Alert", "severity": "Severity", "subject": "Where"}}
+        }
+      ]
+    }
+  ]
+}

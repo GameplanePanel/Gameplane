@@ -1,0 +1,228 @@
+{
+  "title": "Gameplane Backups",
+  "uid": "gameplane-backups",
+  "description": "Backup, restore and schedule health.",
+  "tags": ["gameplane"],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "timezone": "",
+  "graphTooltip": 1,
+  "links": [{"type": "dashboards", "title": "Gameplane", "tags": ["gameplane"], "asDropdown": true, "keepTime": true, "includeVars": false}],
+  "templating": {"list": [{"name": "datasource", "label": "Data source", "type": "datasource", "query": "prometheus", "refresh": 1, "current": {}, "hide": 0}]},
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Failed backups",
+      "description": "Backup objects in the Failed phase. Any means a restore point is missing.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_backups{phase=\"Failed\"})"}]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Running backups",
+      "description": "Backups in progress. A value that never falls means a stuck job.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "Unknown", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_backups{phase=\"Running\"})"}]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Failed restores",
+      "description": "Restore objects in the Failed phase; check the server's data before using it.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "max(gameplane_restores{phase=\"Failed\"})"}]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Schedules not succeeding",
+      "description": "Active schedules whose latest run has no success yet, including runs still in progress.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "orange", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(((max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) > max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds)) or (max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) unless max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds))) unless (max by (server_namespace, server, schedule) (gameplane_backup_schedule_suspended) == 1)) or vector(0)"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Backups by phase",
+      "description": "A Failed or Pending band that grows means backups are not completing.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 40, "showPoints": "never", "spanNulls": false, "stacking": {"mode": "normal", "group": "A"}},
+          "min": 0
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Pending"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]},
+          {"matcher": {"id": "byName", "options": "Running"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {"matcher": {"id": "byName", "options": "Succeeded"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+          {"matcher": {"id": "byName", "options": "Failed"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "max by (phase) (gameplane_backups)", "legendFormat": "{{phase}}"}]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Restores by phase",
+      "description": "A restore that stays in one phase is stuck.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 1, "fillOpacity": 40, "showPoints": "never", "spanNulls": false, "stacking": {"mode": "normal", "group": "A"}},
+          "min": 0
+        },
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Pending"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]},
+          {"matcher": {"id": "byName", "options": "Running"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "blue"}}]},
+          {"matcher": {"id": "byName", "options": "Succeeded"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+          {"matcher": {"id": "byName", "options": "Failed"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]},
+          {"matcher": {"id": "byName", "options": "AwaitingConfirmation"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "yellow"}}]},
+          {"matcher": {"id": "byName", "options": "Suspending"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "#5f6b7a"}}]},
+          {"matcher": {"id": "byName", "options": "Resuming"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "light-blue"}}]},
+          {"matcher": {"id": "byName", "options": "Receiving"}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]}
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "max by (phase) (gameplane_restores)", "legendFormat": "{{phase}}"}]
+    },
+    {"id": 7, "type": "row", "title": "Schedules", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 12}, "panels": []},
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Schedules",
+      "description": "Empty last success means the schedule never succeeded. An old success compared to its interval is a data-loss risk.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 13},
+      "fieldConfig": {
+        "defaults": {"noValue": "No data", "custom": {"align": "auto"}, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "Last success age"}, "properties": [{"id": "unit", "value": "s"}]},
+          {"matcher": {"id": "byName", "options": "Last run age"}, "properties": [{"id": "unit", "value": "s"}]},
+          {"matcher": {"id": "byName", "options": "Next run in"}, "properties": [{"id": "unit", "value": "s"}]},
+          {
+            "matcher": {"id": "byName", "options": "Suspended"},
+            "properties": [{"id": "mappings", "value": [{"type": "value", "options": {"0": {"text": "No"}, "1": {"text": "Yes", "color": "orange"}}}]}, {"id": "custom.cellOptions", "value": {"type": "color-text"}}]
+          }
+        ]
+      },
+      "options": {"showHeader": true, "cellHeight": "sm", "sortBy": [{"displayName": "Last success age", "desc": true}]},
+      "targets": [
+        {"refId": "A", "expr": "max by (server_namespace, server, schedule) (gameplane_backup_schedule_suspended)", "format": "table", "instant": true},
+        {"refId": "B", "expr": "time() - max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds)", "format": "table", "instant": true},
+        {"refId": "C", "expr": "time() - max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds)", "format": "table", "instant": true},
+        {"refId": "D", "expr": "max by (server_namespace, server, schedule) (gameplane_backup_schedule_next_run_timestamp_seconds) - time()", "format": "table", "instant": true}
+      ],
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"server_namespace": 0, "server": 1, "schedule": 2, "Value #B": 3, "Value #C": 4, "Value #D": 5, "Value #A": 6},
+            "renameByName": {"server_namespace": "Namespace", "server": "Server", "schedule": "Schedule", "Value #B": "Last success age", "Value #C": "Last run age", "Value #D": "Next run in", "Value #A": "Suspended"}
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Last run did not succeed",
+      "description": "Active schedules with no success since their latest run. A row older than a normal backup takes has failed.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 7, "w": 24, "x": 0, "y": 21},
+      "fieldConfig": {
+        "defaults": {"noValue": "No data", "custom": {"align": "auto"}, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}},
+        "overrides": [{"matcher": {"id": "byName", "options": "Run started ago"}, "properties": [{"id": "unit", "value": "s"}]}]
+      },
+      "options": {"showHeader": true, "cellHeight": "sm", "sortBy": [{"displayName": "Run started ago", "desc": true}]},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - (max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) and (((max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) > max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds)) or (max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_run_timestamp_seconds) unless max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds))) unless (max by (server_namespace, server, schedule) (gameplane_backup_schedule_suspended) == 1)))",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"server_namespace": 0, "server": 1, "schedule": 2, "Value": 3},
+            "renameByName": {"server_namespace": "Namespace", "server": "Server", "schedule": "Schedule", "Value": "Run started ago"}
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Last success age",
+      "description": "Each line should saw-tooth back to zero. A line that only climbs has stopped succeeding.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 28},
+      "fieldConfig": {
+        "defaults": {"unit": "s", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "time() - max by (server_namespace, server, schedule) (gameplane_backup_schedule_last_success_timestamp_seconds)", "legendFormat": "{{server_namespace}}/{{schedule}}"}]
+    }
+  ]
+}

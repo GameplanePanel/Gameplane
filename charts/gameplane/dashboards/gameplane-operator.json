@@ -2,6 +2,7 @@
   "title": "Gameplane Operator",
   "uid": "gameplane-operator",
   "tags": ["gameplane"],
+  "links": [{"type": "dashboards", "title": "Gameplane", "tags": ["gameplane"], "asDropdown": true, "keepTime": true, "includeVars": false, "targetBlank": false}],
   "schemaVersion": 39,
   "version": 3,
   "editable": true,

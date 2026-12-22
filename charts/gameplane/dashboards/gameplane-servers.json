@@ -1,0 +1,408 @@
+{
+  "title": "Gameplane Game Servers",
+  "uid": "gameplane-servers",
+  "description": "Per-server players, resources, phase and restarts.",
+  "tags": ["gameplane"],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "timezone": "",
+  "graphTooltip": 1,
+  "links": [{"type": "dashboards", "title": "Gameplane", "tags": ["gameplane"], "asDropdown": true, "keepTime": true, "includeVars": false}],
+  "templating": {
+    "list": [
+      {"name": "datasource", "label": "Data source", "type": "datasource", "query": "prometheus", "refresh": 1, "current": {}, "hide": 0},
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "${datasource}"},
+        "definition": "label_values(gameplane_gameserver_phase, server_namespace)",
+        "query": {"query": "label_values(gameplane_gameserver_phase, server_namespace)", "refId": "namespace"},
+        "refresh": 2,
+        "sort": 1,
+        "multi": false,
+        "includeAll": true,
+        "current": {"text": "All", "value": "$__all"}
+      },
+      {
+        "name": "server",
+        "label": "Server",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "${datasource}"},
+        "definition": "label_values(gameplane_gameserver_phase{server_namespace=~\"$namespace\"}, server)",
+        "query": {"query": "label_values(gameplane_gameserver_phase{server_namespace=~\"$namespace\"}, server)", "refId": "server"},
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Running",
+      "description": "Selected servers in the Running phase.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "count(max by (server_namespace, server) (gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\",phase=\"Running\"}))"}]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Failed",
+      "description": "Selected servers in the Failed phase. No data means none or unknown.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "red", "value": 1}]}
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "count(max by (server_namespace, server) (gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\",phase=\"Failed\"}))"}]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Players online",
+      "description": "Sum over selected servers that report a count.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "Unknown", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "sum(max by (namespace, server) (gameplane_agent_players_online{namespace=~\"$namespace\",server=~\"$server\"}))"}]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "CPU used",
+      "description": "Game process CPU of the selected servers.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 4, "x": 12, "y": 0},
+      "fieldConfig": {
+        "defaults": {"unit": "suffix: cores", "noValue": "Unknown", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}, "decimals": 2},
+        "overrides": []
+      },
+      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "sum(max by (namespace, server) (gameplane_agent_cpu_millicores{namespace=~\"$namespace\",server=~\"$server\"})) / 1000"}]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Memory used",
+      "description": "Game process memory of the selected servers.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "bytes", "noValue": "Unknown", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"refId": "A", "expr": "sum(max by (namespace, server) (gameplane_agent_memory_bytes{namespace=~\"$namespace\",server=~\"$server\"}))"}]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Fullest disk",
+      "description": "Highest data volume use, of its capacity or requested size. Above 90% the game may fail to save.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 0},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "Unknown",
+          "color": {"mode": "thresholds"},
+          "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "orange", "value": 0.8}, {"color": "red", "value": 0.9}]},
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "justifyMode": "center", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(max by (namespace, server) (gameplane_agent_disk_used_bytes{namespace=~\"$namespace\",server=~\"$server\"}) / ((max by (namespace, server) (gameplane_agent_disk_total_bytes{namespace=~\"$namespace\",server=~\"$server\"}) or max by (namespace, server) (label_replace(kubelet_volume_stats_capacity_bytes{namespace=~\"$namespace\",persistentvolumeclaim=~\"($server)-data\"}, \"server\", \"$1\", \"persistentvolumeclaim\", \"(.+)-data\")) or max by (namespace, server) (label_replace(kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~\"$namespace\",persistentvolumeclaim=~\"($server)-data\"}, \"server\", \"$1\", \"persistentvolumeclaim\", \"(.+)-data\"))) > 0))"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Selected servers",
+      "description": "One row per server. Orange or red memory or disk means it is close to its limit; empty cells are unknown.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 4},
+      "fieldConfig": {
+        "defaults": {"noValue": "No data", "custom": {"align": "auto"}, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Phase"},
+            "properties": [
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "Pending": {"color": "purple"},
+                      "Starting": {"color": "blue"},
+                      "Running": {"color": "green"},
+                      "Stopping": {"color": "yellow"},
+                      "Stopped": {"color": "#8e8e8e"},
+                      "Suspended": {"color": "#5f6b7a"},
+                      "Failed": {"color": "red"}
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {"matcher": {"id": "byName", "options": "CPU"}, "properties": [{"id": "unit", "value": "suffix: m"}]},
+          {
+            "matcher": {"id": "byName", "options": "Memory % of limit"},
+            "properties": [
+              {"id": "unit", "value": "percentunit"},
+              {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "orange", "value": 0.8}, {"color": "red", "value": 0.9}]}},
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+              {"id": "decimals", "value": 1}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "Disk %"},
+            "properties": [
+              {"id": "unit", "value": "percentunit"},
+              {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": "text", "value": null}, {"color": "green", "value": 0}, {"color": "orange", "value": 0.8}, {"color": "red", "value": 0.9}]}},
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+              {"id": "decimals", "value": 1}
+            ]
+          },
+          {"matcher": {"id": "byName", "options": "Disk used"}, "properties": [{"id": "unit", "value": "bytes"}]}
+        ]
+      },
+      "options": {"showHeader": true, "cellHeight": "sm", "sortBy": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (namespace, server, phase) (label_replace(gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\"}, \"namespace\", \"$1\", \"server_namespace\", \"(.*)\"))",
+          "format": "table",
+          "instant": true
+        },
+        {"refId": "B", "expr": "max by (namespace, server) (gameplane_agent_players_online{namespace=~\"$namespace\",server=~\"$server\"})", "format": "table", "instant": true},
+        {"refId": "C", "expr": "max by (namespace, server) (gameplane_agent_cpu_millicores{namespace=~\"$namespace\",server=~\"$server\"})", "format": "table", "instant": true},
+        {
+          "refId": "D",
+          "expr": "max by (namespace, server) (gameplane_agent_memory_bytes{namespace=~\"$namespace\",server=~\"$server\"}) / (max by (namespace, server) (gameplane_agent_memory_limit_bytes{namespace=~\"$namespace\",server=~\"$server\"}) > 0)",
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "E",
+          "expr": "max by (namespace, server) (gameplane_agent_disk_used_bytes{namespace=~\"$namespace\",server=~\"$server\"}) / ((max by (namespace, server) (gameplane_agent_disk_total_bytes{namespace=~\"$namespace\",server=~\"$server\"}) or max by (namespace, server) (label_replace(kubelet_volume_stats_capacity_bytes{namespace=~\"$namespace\",persistentvolumeclaim=~\"($server)-data\"}, \"server\", \"$1\", \"persistentvolumeclaim\", \"(.+)-data\")) or max by (namespace, server) (label_replace(kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~\"$namespace\",persistentvolumeclaim=~\"($server)-data\"}, \"server\", \"$1\", \"persistentvolumeclaim\", \"(.+)-data\"))) > 0)",
+          "format": "table",
+          "instant": true
+        },
+        {"refId": "F", "expr": "max by (namespace, server) (gameplane_agent_disk_used_bytes{namespace=~\"$namespace\",server=~\"$server\"})", "format": "table", "instant": true}
+      ],
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true, "Value #A": true},
+            "indexByName": {"namespace": 0, "server": 1, "phase": 2, "Value #B": 3, "Value #C": 4, "Value #D": 5, "Value #E": 7, "Value #F": 6},
+            "renameByName": {"namespace": "Namespace", "server": "Server", "phase": "Phase", "Value #B": "Players", "Value #C": "CPU", "Value #D": "Memory % of limit", "Value #E": "Disk %", "Value #F": "Disk used"}
+          }
+        }
+      ]
+    },
+    {"id": 8, "type": "row", "title": "Activity", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 12}, "panels": []},
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Players",
+      "description": "A drop to zero without a stop means players were disconnected. A gap means unknown.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 13},
+      "fieldConfig": {
+        "defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "max by (namespace, server) (gameplane_agent_players_online{namespace=~\"$namespace\",server=~\"$server\"})", "legendFormat": "{{namespace}}/{{server}}"}]
+    },
+    {
+      "id": 10,
+      "type": "state-timeline",
+      "title": "Phase timeline",
+      "description": "Red is Failed. Frequent switching between Starting and Running means a crash loop.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 13},
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No data",
+          "color": {"mode": "fixed", "fixedColor": "text"},
+          "custom": {"fillOpacity": 80, "lineWidth": 0},
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {"text": "Pending", "color": "purple"},
+                "2": {"text": "Starting", "color": "blue"},
+                "3": {"text": "Running", "color": "green"},
+                "4": {"text": "Stopping", "color": "yellow"},
+                "5": {"text": "Stopped", "color": "#8e8e8e"},
+                "6": {"text": "Suspended", "color": "#5f6b7a"},
+                "7": {"text": "Failed", "color": "red"}
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {"showValue": "auto", "mergeValues": true, "rowHeight": 0.8, "legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "single"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (server_namespace, server) (gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\",phase=\"Pending\"} * 1 or gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\",phase=\"Starting\"} * 2 or gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\",phase=\"Running\"} * 3 or gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\",phase=\"Stopping\"} * 4 or gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\",phase=\"Stopped\"} * 5 or gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\",phase=\"Suspended\"} * 6 or gameplane_gameserver_phase{server_namespace=~\"$namespace\",server=~\"$server\",phase=\"Failed\"} * 7)",
+          "legendFormat": "{{server_namespace}}/{{server}}"
+        }
+      ]
+    },
+    {"id": 11, "type": "row", "title": "Resources", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 21}, "panels": []},
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "CPU vs limit",
+      "description": "Usage riding the dashed limit means the server is throttled and may lag.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 22},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: m",
+          "noValue": "No data",
+          "color": {"mode": "palette-classic"},
+          "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": false},
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {"id": "byRegexp", "options": ".* limit$"},
+            "properties": [{"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [8, 8]}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.hideFrom", "value": {"legend": true, "tooltip": false, "viz": false}}]
+          }
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"refId": "A", "expr": "max by (namespace, server) (gameplane_agent_cpu_millicores{namespace=~\"$namespace\",server=~\"$server\"})", "legendFormat": "{{namespace}}/{{server}}"},
+        {"refId": "B", "expr": "max by (namespace, server) (gameplane_agent_cpu_limit_millicores{namespace=~\"$namespace\",server=~\"$server\"})", "legendFormat": "{{namespace}}/{{server}} limit"}
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Memory vs limit",
+      "description": "Usage near the dashed limit risks an out-of-memory kill.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 22},
+      "fieldConfig": {
+        "defaults": {"unit": "bytes", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": [
+          {
+            "matcher": {"id": "byRegexp", "options": ".* limit$"},
+            "properties": [{"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [8, 8]}}, {"id": "custom.fillOpacity", "value": 0}, {"id": "custom.hideFrom", "value": {"legend": true, "tooltip": false, "viz": false}}]
+          }
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"refId": "A", "expr": "max by (namespace, server) (gameplane_agent_memory_bytes{namespace=~\"$namespace\",server=~\"$server\"})", "legendFormat": "{{namespace}}/{{server}}"},
+        {"refId": "B", "expr": "max by (namespace, server) (gameplane_agent_memory_limit_bytes{namespace=~\"$namespace\",server=~\"$server\"})", "legendFormat": "{{namespace}}/{{server}} limit"}
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Disk vs capacity",
+      "description": "Dashed: volume capacity, or the requested size where the storage reports none (hostPath, local-path). Close to it, saves and backups may fail.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 30},
+      "fieldConfig": {
+        "defaults": {"unit": "bytes", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": [
+          {
+            "matcher": {"id": "byRegexp", "options": ".* capacity$"},
+            "properties": [{"id": "custom.lineStyle", "value": {"fill": "dash", "dash": [8, 8]}}, {"id": "custom.hideFrom", "value": {"legend": true, "tooltip": false, "viz": false}}]
+          }
+        ]
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {"refId": "A", "expr": "max by (namespace, server) (gameplane_agent_disk_used_bytes{namespace=~\"$namespace\",server=~\"$server\"})", "legendFormat": "{{namespace}}/{{server}}"},
+        {
+          "refId": "B",
+          "expr": "(max by (namespace, server) (gameplane_agent_disk_total_bytes{namespace=~\"$namespace\",server=~\"$server\"}) or max by (namespace, server) (label_replace(kubelet_volume_stats_capacity_bytes{namespace=~\"$namespace\",persistentvolumeclaim=~\"($server)-data\"}, \"server\", \"$1\", \"persistentvolumeclaim\", \"(.+)-data\")) or max by (namespace, server) (label_replace(kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~\"$namespace\",persistentvolumeclaim=~\"($server)-data\"}, \"server\", \"$1\", \"persistentvolumeclaim\", \"(.+)-data\")))",
+          "legendFormat": "{{namespace}}/{{server}} capacity"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Restarts (15m)",
+      "description": "Any bar above zero is a container restart. Needs kube-state-metrics.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 30},
+      "fieldConfig": {
+        "defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (namespace, pod) (increase(kube_pod_container_status_restarts_total{namespace=~\"$namespace\",pod=~\"($server)-[0-9]+\"}[15m]))",
+          "legendFormat": "{{namespace}}/{{pod}}"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Network receive",
+      "description": "Bytes into the pod. Traffic with no players can mean scanning. Needs cAdvisor.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 38},
+      "fieldConfig": {
+        "defaults": {"unit": "Bps", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum by (namespace, pod) (rate(container_network_receive_bytes_total{namespace=~\"$namespace\",pod=~\"($server)-[0-9]+\"}[5m]))", "legendFormat": "{{namespace}}/{{pod}}"}]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Network transmit",
+      "description": "Bytes out of the pod. A flat ceiling suggests a bandwidth limit. Needs cAdvisor.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 38},
+      "fieldConfig": {
+        "defaults": {"unit": "Bps", "noValue": "No data", "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "spanNulls": false}, "min": 0},
+        "overrides": []
+      },
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi", "sort": "desc"}},
+      "targets": [{"refId": "A", "expr": "sum by (namespace, pod) (rate(container_network_transmit_bytes_total{namespace=~\"$namespace\",pod=~\"($server)-[0-9]+\"}[5m]))", "legendFormat": "{{namespace}}/{{pod}}"}]
+    }
+  ]
+}
