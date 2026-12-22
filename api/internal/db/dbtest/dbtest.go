@@ -28,9 +28,9 @@ const postgresMaxConns = 4
 
 // Open returns a migrated store that is closed when the test ends. sqliteDSN is
 // used only on SQLite; a PostgreSQL store always gets a schema of its own.
-func Open(t testing.TB, sqliteDSN string) *db.Store {
+func Open(ctx context.Context, t testing.TB, sqliteDSN string) *db.Store {
 	t.Helper()
-	store, closeStore, err := OpenContext(t.Context(), sqliteDSN)
+	store, closeStore, err := OpenContext(ctx, sqliteDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func withSearchPath(dsn, schema string) string {
 }
 
 // DropTable removes table so that every later statement on it fails.
-func DropTable(t testing.TB, store *db.Store, table string) {
+func DropTable(ctx context.Context, t testing.TB, store *db.Store, table string) {
 	t.Helper()
 	stmt := "DROP TABLE " + table
 	if store.Driver == "postgres" {
@@ -112,13 +112,13 @@ func DropTable(t testing.TB, store *db.Store, table string) {
 		// refuses the drop unless they go too.
 		stmt += " CASCADE"
 	}
-	exec(t, store, stmt)
+	exec(ctx, t, store, stmt)
 }
 
 // RejectWrites makes every write matching event ("INSERT", "DELETE",
 // "UPDATE OF email") on table fail with message. when is an optional condition
 // on the NEW or OLD row, in SQL both databases accept.
-func RejectWrites(t testing.TB, store *db.Store, event, table, when, message string) {
+func RejectWrites(ctx context.Context, t testing.TB, store *db.Store, event, table, when, message string) {
 	t.Helper()
 	if when != "" {
 		when = " WHEN (" + when + ")"
@@ -126,17 +126,17 @@ func RejectWrites(t testing.TB, store *db.Store, event, table, when, message str
 	name := "reject_" + strings.ToLower(strings.ReplaceAll(event, " ", "_")) + "_" + table
 	quoted := "'" + strings.ReplaceAll(message, "'", "''") + "'"
 	if store.Driver != "postgres" {
-		exec(t, store, "CREATE TRIGGER "+name+" BEFORE "+event+" ON "+table+when+
+		exec(ctx, t, store, "CREATE TRIGGER "+name+" BEFORE "+event+" ON "+table+when+
 			" BEGIN SELECT RAISE(ABORT, "+quoted+"); END")
 		return
 	}
-	exec(t, store, "CREATE FUNCTION "+name+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION USING MESSAGE = "+quoted+"; END $$")
-	exec(t, store, "CREATE TRIGGER "+name+" BEFORE "+event+" ON "+table+" FOR EACH ROW"+when+" EXECUTE FUNCTION "+name+"()")
+	exec(ctx, t, store, "CREATE FUNCTION "+name+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION USING MESSAGE = "+quoted+"; END $$")
+	exec(ctx, t, store, "CREATE TRIGGER "+name+" BEFORE "+event+" ON "+table+" FOR EACH ROW"+when+" EXECUTE FUNCTION "+name+"()")
 }
 
-func exec(t testing.TB, store *db.Store, stmt string) {
+func exec(ctx context.Context, t testing.TB, store *db.Store, stmt string) {
 	t.Helper()
-	if _, err := store.DB.ExecContext(t.Context(), stmt); err != nil {
+	if _, err := store.DB.ExecContext(ctx, stmt); err != nil {
 		t.Fatalf("%s: %v", stmt, err)
 	}
 }

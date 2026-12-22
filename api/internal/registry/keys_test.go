@@ -14,7 +14,7 @@ import (
 // so duplicated here for this package's tests).
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
-	store := dbtest.Open(t, "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
+	store := dbtest.Open(t.Context(), t, "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
 	return store
 }
 

@@ -169,7 +169,7 @@ var testStoreSeq atomic.Int64
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
 	dsn := fmt.Sprintf("file::memory:themes-test-%d?mode=memory&cache=shared&_pragma=journal_mode(WAL)", testStoreSeq.Add(1))
-	store := dbtest.Open(t, dsn)
+	store := dbtest.Open(t.Context(), t, dsn)
 	return store
 }
 

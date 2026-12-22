@@ -78,7 +78,7 @@ func collectKubeClients(t *testing.T, o collectOpts) *kube.Client {
 // test install ID.
 func collectStore(t *testing.T, withID bool) *db.Store {
 	t.Helper()
-	s := dbtest.Open(t, ":memory:")
+	s := dbtest.Open(t.Context(), t, ":memory:")
 	if withID {
 		if err := s.SetInstallID(t.Context(), testInstallID); err != nil {
 			t.Fatalf("set install id: %v", err)

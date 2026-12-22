@@ -18,7 +18,7 @@ import (
 
 func newAuthDB(t *testing.T) *db.Store {
 	t.Helper()
-	s := dbtest.Open(t, ":memory:")
+	s := dbtest.Open(t.Context(), t, ":memory:")
 	return s
 }
 

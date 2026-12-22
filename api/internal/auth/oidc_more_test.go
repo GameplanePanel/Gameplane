@@ -84,7 +84,7 @@ func TestHandleCallback_ResolveStoreError(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.nonce = "n"
 	store := newAuthDB(t)
-	dbtest.DropTable(t, store, "users")
+	dbtest.DropTable(t.Context(), t, store, "users")
 	o, _ := NewOIDC(context.Background(), idp.issuer(), "client-1", "secret", "https://app/cb")
 	o.AttachStore(store)
 	rr := httptest.NewRecorder()
@@ -105,7 +105,7 @@ func TestHandleCallback_SessionCreateError(t *testing.T) {
 	store := newAuthDB(t)
 	o, _ := NewOIDC(context.Background(), idp.issuer(), "client-1", "secret", "https://app/cb")
 	o.AttachStore(store)
-	dbtest.DropTable(t, store, "sessions")
+	dbtest.DropTable(t.Context(), t, store, "sessions")
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(context.Background(), "GET", "/auth/oidc/callback?state=abc&code=auth-code-1", nil)
 	req.AddCookie(&http.Cookie{Name: oidcStateCookie, Value: "abc"})

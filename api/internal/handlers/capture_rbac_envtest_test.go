@@ -323,7 +323,7 @@ func TestCaptureRBAC_OwnerWithoutCapturesManage_403(t *testing.T) {
 // distinct here.
 func newBrokenAuditStore(t *testing.T) *db.Store {
 	t.Helper()
-	store := dbtest.Open(t, "file:capturebroken?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
+	store := dbtest.Open(t.Context(), t, "file:capturebroken?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
 	if err := store.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
 	}

@@ -33,7 +33,7 @@ import (
 // handler tests share a named in-memory database, which parallel tests must not use.
 func backupMoreStore(t *testing.T) *db.Store {
 	t.Helper()
-	store := dbtest.Open(t, "file:"+filepath.Join(t.TempDir(), "audit.db"))
+	store := dbtest.Open(t.Context(), t, "file:"+filepath.Join(t.TempDir(), "audit.db"))
 	return store
 }
 
@@ -41,7 +41,7 @@ func backupMoreStore(t *testing.T) *db.Store {
 // branches of the handlers run.
 func backupMoreDropAudit(t *testing.T, store *db.Store) {
 	t.Helper()
-	dbtest.DropTable(t, store, "audit_events")
+	dbtest.DropTable(t.Context(), t, store, "audit_events")
 }
 
 // backupMoreFail returns a reactor that fails the matched action with err.

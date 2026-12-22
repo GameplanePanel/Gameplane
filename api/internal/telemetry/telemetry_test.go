@@ -34,7 +34,7 @@ func telStore(t *testing.T, sendMetrics bool) *db.Store {
 // telStoreExt is telStore with an explicit extended choice.
 func telStoreExt(t *testing.T, sendMetrics, extended bool) *db.Store {
 	t.Helper()
-	store := dbtest.Open(t, "file:"+filepath.Join(t.TempDir(), "t.db"))
+	store := dbtest.Open(t.Context(), t, "file:"+filepath.Join(t.TempDir(), "t.db"))
 	val, _ := json.Marshal(map[string]bool{"sendMetrics": sendMetrics, "extended": extended})
 	if _, err := store.DB.ExecContext(context.Background(),
 		`INSERT INTO config(key, value, updated_at) VALUES ('telemetry', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
@@ -58,7 +58,7 @@ func telStoreExt(t *testing.T, sendMetrics, extended bool) *db.Store {
 // leaves it: consent_source "default", basic and extended on, no notice yet.
 func freshStore(t *testing.T) *db.Store {
 	t.Helper()
-	store := dbtest.Open(t, "file:"+filepath.Join(t.TempDir(), "t.db"))
+	store := dbtest.Open(t.Context(), t, "file:"+filepath.Join(t.TempDir(), "t.db"))
 	return store
 }
 

@@ -165,7 +165,7 @@ func TestMountAudit_Verify(t *testing.T) {
 func TestMountAudit_VerifyDBError(t *testing.T) {
 	store := newTestStore(t)
 	a := audit.New(store)
-	dbtest.DropTable(t, store, "audit_events")
+	dbtest.DropTable(t.Context(), t, store, "audit_events")
 	r := chi.NewRouter()
 	MountAudit(r, a)
 	srv := httptest.NewServer(r)
@@ -182,7 +182,7 @@ func TestMountAudit_DBError(t *testing.T) {
 	store := newTestStore(t)
 	a := audit.New(store)
 	// Drop the table so Page errors out.
-	dbtest.DropTable(t, store, "audit_events")
+	dbtest.DropTable(t.Context(), t, store, "audit_events")
 	r := chi.NewRouter()
 	MountAudit(r, a)
 	srv := httptest.NewServer(r)

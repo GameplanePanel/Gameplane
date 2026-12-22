@@ -17,7 +17,7 @@ func TestOIDCProfileFailureStillCommitsRoleSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbtest.RejectWrites(t, store, "UPDATE OF email", "oidc_links", "", "profile update failed")
+	dbtest.RejectWrites(t.Context(), t, store, "UPDATE OF email", "oidc_links", "", "profile update failed")
 	got, outcome, err := o.resolveOrLinkUser(ctx, "test", "subject", "new@example.com", "New", "admin", "admins", true)
 	if err != nil {
 		t.Fatal(err)

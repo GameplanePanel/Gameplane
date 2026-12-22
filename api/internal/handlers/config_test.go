@@ -18,7 +18,7 @@ import (
 // Each test gets its own store so PUT/GET cases don't bleed.
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
-	store := dbtest.Open(t, "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
+	store := dbtest.Open(t.Context(), t, "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
 	return store
 }
 

@@ -15,7 +15,7 @@ import (
 // the config table out from under the handler.
 func TestConfig_GetAll_DBError(t *testing.T) {
 	store := newTestStore(t)
-	dbtest.DropTable(t, store, "config")
+	dbtest.DropTable(t.Context(), t, store, "config")
 	r := chi.NewRouter()
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()
@@ -47,7 +47,7 @@ func TestConfig_GetAll_SkipsUnknownKeys(t *testing.T) {
 // upsert fails with a 5xx (covers the httperr.Write path on Exec err).
 func TestConfig_Put_DBError(t *testing.T) {
 	store := newTestStore(t)
-	dbtest.DropTable(t, store, "config")
+	dbtest.DropTable(t.Context(), t, store, "config")
 	r := chi.NewRouter()
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()

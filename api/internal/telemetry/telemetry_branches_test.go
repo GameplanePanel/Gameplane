@@ -16,7 +16,7 @@ import (
 // before.
 func bareStore(ctx context.Context, t *testing.T) *db.Store {
 	t.Helper()
-	store := dbtest.Open(t, "file:"+filepath.Join(t.TempDir(), "t.db"))
+	store := dbtest.Open(ctx, t, "file:"+filepath.Join(t.TempDir(), "t.db"))
 	if _, err := store.DB.ExecContext(ctx, `DELETE FROM config WHERE key = 'telemetry'`); err != nil {
 		t.Fatalf("delete telemetry: %v", err)
 	}

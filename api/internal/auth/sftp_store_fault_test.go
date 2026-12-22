@@ -20,7 +20,7 @@ const sftpCloseDB = "CLOSE"
 // replaced by alice's id; sftpCloseDB closes the database.
 func sftpFault(ctx context.Context, t *testing.T, stmts ...string) (*SessionStore, int64) {
 	t.Helper()
-	st := dbtest.Open(t, ":memory:")
+	st := dbtest.Open(ctx, t, ":memory:")
 	SetFastHashParams(t)
 	hash, err := HashPassword(ctx, "hunter2")
 	if err != nil {
@@ -58,11 +58,11 @@ func sftpFault(ctx context.Context, t *testing.T, stmts ...string) (*SessionStor
 func sftpFaultStmt(ctx context.Context, t *testing.T, st *db.Store, q string) {
 	t.Helper()
 	if table, ok := strings.CutPrefix(q, "DROP TABLE "); ok {
-		dbtest.DropTable(t, st, table)
+		dbtest.DropTable(ctx, t, st, table)
 		return
 	}
 	if table, ok := strings.CutPrefix(q, sftpRejectInsert); ok {
-		dbtest.RejectWrites(t, st, "INSERT", table, "", "boom")
+		dbtest.RejectWrites(ctx, t, st, "INSERT", table, "", "boom")
 		return
 	}
 	if _, err := st.DB.ExecContext(ctx, q); err != nil {

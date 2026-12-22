@@ -101,7 +101,7 @@ func TestMiddlewareCompletedMutationDeadline(t *testing.T) {
 
 func newStore(t *testing.T) *db.Store {
 	t.Helper()
-	s := dbtest.Open(t, ":memory:")
+	s := dbtest.Open(t.Context(), t, ":memory:")
 	return s
 }
 

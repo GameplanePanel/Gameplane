@@ -42,7 +42,7 @@ var telemetryBundledDest = telemetry.Destination{
 // "default", basic and extended on, notice not shown).
 func newTelemetryRouter(t *testing.T, dest telemetry.Destination) (*chi.Mux, *db.Store) {
 	t.Helper()
-	store := dbtest.Open(t, "file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
+	store := dbtest.Open(t.Context(), t, "file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
 	settings := TelemetrySettings{Dest: dest, Interval: time.Hour}
 	r := chi.NewRouter()
 	r.Use(rbac.Middleware(kube.NewRegistry("default")))
@@ -420,7 +420,7 @@ func TestTelemetryConfig_PutNeedsManagePermission(t *testing.T) {
 // tests that also need the reporter's Deps (version) or its destination URL.
 func newTelemetryRouterFor(t *testing.T, settings TelemetrySettings) (*chi.Mux, *db.Store) {
 	t.Helper()
-	store := dbtest.Open(t, "file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
+	store := dbtest.Open(t.Context(), t, "file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
 	r := chi.NewRouter()
 	r.Use(rbac.Middleware(kube.NewRegistry("default")))
 	MountConfigWithTelemetry(r, store, nil, false, "", nil, settings)

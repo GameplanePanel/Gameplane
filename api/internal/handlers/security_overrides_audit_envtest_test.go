@@ -52,7 +52,7 @@ type secAuditEnv struct {
 func secAuditStore(t *testing.T) *db.Store {
 	t.Helper()
 	dsn := "file:" + uniqueResourceName("secaudit") + "?mode=memory&cache=shared&_pragma=journal_mode(WAL)"
-	store := dbtest.Open(t, dsn)
+	store := dbtest.Open(t.Context(), t, dsn)
 	return store
 }
 
@@ -144,7 +144,7 @@ func secAuditRows(t *testing.T, store *db.Store, where string, args ...any) []se
 // written. Other rows, including the middleware row, are unaffected.
 func secAuditFailOn(t *testing.T, store *db.Store, pattern string) {
 	t.Helper()
-	dbtest.RejectWrites(t, store, "INSERT", "audit_events", "NEW.reason LIKE '"+pattern+"'", "injected audit failure")
+	dbtest.RejectWrites(t.Context(), t, store, "INSERT", "audit_events", "NEW.reason LIKE '"+pattern+"'", "injected audit failure")
 }
 
 // secAuditChange is the parsed reason of a change row.

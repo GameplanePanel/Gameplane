@@ -46,7 +46,7 @@ users:
 func standaloneHandlerStore(t *testing.T) (*db.Store, *kube.Client, *kube.Registry, string) {
 	t.Helper()
 	dir := t.TempDir()
-	store := dbtest.Open(t, filepath.Join(dir, "panel.db"))
+	store := dbtest.Open(t.Context(), t, filepath.Join(dir, "panel.db"))
 	keyPath := filepath.Join(dir, "credentials.key")
 	home, err := controlplane.New(t.Context(), store, keyPath)
 	if err != nil {

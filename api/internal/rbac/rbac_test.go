@@ -43,7 +43,7 @@ func loadRolePerms(t *testing.T, store *db.Store, role string) map[string]struct
 
 func migratedStore(t *testing.T) *db.Store {
 	t.Helper()
-	store := dbtest.Open(t, ":memory:")
+	store := dbtest.Open(t.Context(), t, ":memory:")
 	return store
 }
 
