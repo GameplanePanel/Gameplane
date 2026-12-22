@@ -13,18 +13,12 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 func newAuthDB(t *testing.T) *db.Store {
 	t.Helper()
-	s, err := db.Open(context.Background(), "sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	if err := s.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	s := dbtest.Open(t, ":memory:")
 	return s
 }
 

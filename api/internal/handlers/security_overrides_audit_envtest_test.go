@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -34,7 +34,7 @@ import (
 //
 // The shared harness below (secAuditSetup and the failing client wrappers) is
 // also used by security_settings_envtest_test.go and
-// security_overrides_root_envtest_test.go. Failures are injected with SQLite
+// security_overrides_root_envtest_test.go. Failures are injected with
 // triggers on audit_events, which fail only the rows whose reason matches, so
 // the generic middleware row still lands and can be told apart.
 
@@ -52,15 +52,7 @@ type secAuditEnv struct {
 func secAuditStore(t *testing.T) *db.Store {
 	t.Helper()
 	dsn := "file:" + uniqueResourceName("secaudit") + "?mode=memory&cache=shared&_pragma=journal_mode(WAL)"
-	store, err := db.Open(t.Context(), "sqlite", dsn)
-	if err != nil {
-		t.Fatalf("open audit store: %v", err)
-	}
-	if err := store.Migrate(t.Context()); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate audit store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := dbtest.Open(t, dsn)
 	return store
 }
 
@@ -152,12 +144,7 @@ func secAuditRows(t *testing.T, store *db.Store, where string, args ...any) []se
 // written. Other rows, including the middleware row, are unaffected.
 func secAuditFailOn(t *testing.T, store *db.Store, pattern string) {
 	t.Helper()
-	stmt := fmt.Sprintf(
-		"CREATE TRIGGER sec_audit_fail BEFORE INSERT ON audit_events WHEN NEW.reason LIKE '%s' "+
-			"BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END", pattern)
-	if _, err := store.DB.ExecContext(t.Context(), stmt); err != nil {
-		t.Fatalf("create failure trigger: %v", err)
-	}
+	dbtest.RejectWrites(t, store, "INSERT", "audit_events", "NEW.reason LIKE '"+pattern+"'", "injected audit failure")
 }
 
 // secAuditChange is the parsed reason of a change row.

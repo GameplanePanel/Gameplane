@@ -18,8 +18,8 @@ import (
 func seedConfigRow(t *testing.T, s *db.Store, key, blob string) {
 	t.Helper()
 	_, err := s.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, datetime('now'))
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, blob)
+		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, blob, db.NowTimestamp())
 	if err != nil {
 		t.Fatalf("seed config %s: %v", key, err)
 	}

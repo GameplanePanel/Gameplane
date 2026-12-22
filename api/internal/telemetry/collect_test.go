@@ -20,6 +20,7 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/telemetryschema"
 )
@@ -77,14 +78,7 @@ func collectKubeClients(t *testing.T, o collectOpts) *kube.Client {
 // test install ID.
 func collectStore(t *testing.T, withID bool) *db.Store {
 	t.Helper()
-	s, err := db.Open(t.Context(), "sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	if err := s.Migrate(t.Context()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	s := dbtest.Open(t, ":memory:")
 	if withID {
 		if err := s.SetInstallID(t.Context(), testInstallID); err != nil {
 			t.Fatalf("set install id: %v", err)

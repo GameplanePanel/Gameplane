@@ -1841,9 +1841,10 @@ jobs:
 
   # The api's PostgreSQL backend (--db-driver=postgres) is compiled only
   # with -tags postgres, so the `go` matrix and `lint` never build it. This
-  # job builds and vets api with the tag and runs database and standalone
-  # management storage tests against a real PostgreSQL service; these tests skip
-  # unless GAMEPLANE_TEST_POSTGRES_DSN is set. The server keeps the image's
+  # job builds and vets api with the tag and runs the whole API suite, envtest
+  # included, against a real PostgreSQL service. Tests that open their store
+  # through internal/db/dbtest use PostgreSQL when GAMEPLANE_TEST_POSTGRES_DSN is
+  # set; tests that only make sense on PostgreSQL skip without it. The server keeps the image's
   # default (non-C) locale on purpose: TestPostgres_TextOrderingIsByteWise
   # checks the migrations' COLLATE "C" columns sort byte-wise regardless.
   # The name must not start with "go (" or the report's `go` matcher would
@@ -1853,7 +1854,7 @@ jobs:
     needs: [changes]
     if: (contains(fromJSON(needs.changes.outputs.modules), 'api')) || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'api-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     services:
@@ -1895,11 +1896,20 @@ jobs:
       - name: go vet -tags postgres
         working-directory: api
         run: go vet -tags postgres ./...
-      - name: test database and standalone management storage against PostgreSQL
+      - name: envtest assets cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/kubebuilder-envtest
+          key: envtest-1.36.2-${{ runner.os }}-${{ runner.arch }}
+      - name: test the whole API against PostgreSQL
         working-directory: api
         env:
           GAMEPLANE_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/gameplane_test?sslmode=disable
-        run: go test -tags postgres -count=1 ./internal/db/... ./internal/controlplane/... ./cmd
+        run: |
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
+          KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
+          export KUBEBUILDER_ASSETS
+          go test -tags postgres,envtest -count=1 -timeout 15m ./...
 
   # ---------------------------------------------------------------------
   # kind e2e — one job per suite, each with its own throwaway cluster on

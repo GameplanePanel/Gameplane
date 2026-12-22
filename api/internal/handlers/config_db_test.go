@@ -6,15 +6,16 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 // TestConfig_GetAll_DBError forces the QueryContext to fail by dropping
 // the config table out from under the handler.
 func TestConfig_GetAll_DBError(t *testing.T) {
 	store := newTestStore(t)
-	if _, err := store.DB.ExecContext(context.Background(), `DROP TABLE config`); err != nil {
-		t.Fatalf("drop: %v", err)
-	}
+	dbtest.DropTable(t, store, "config")
 	r := chi.NewRouter()
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()
@@ -29,7 +30,7 @@ func TestConfig_GetAll_DBError(t *testing.T) {
 func TestConfig_GetAll_SkipsUnknownKeys(t *testing.T) {
 	store := newTestStore(t)
 	if _, err := store.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES ('legacy', '{"x":1}', datetime('now'))`,
+		`INSERT INTO config(key, value, updated_at) VALUES ('legacy', '{"x":1}', ?)`, db.NowTimestamp(),
 	); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
@@ -46,9 +47,7 @@ func TestConfig_GetAll_SkipsUnknownKeys(t *testing.T) {
 // upsert fails with a 5xx (covers the httperr.Write path on Exec err).
 func TestConfig_Put_DBError(t *testing.T) {
 	store := newTestStore(t)
-	if _, err := store.DB.ExecContext(context.Background(), `DROP TABLE config`); err != nil {
-		t.Fatalf("drop: %v", err)
-	}
+	dbtest.DropTable(t, store, "config")
 	r := chi.NewRouter()
 	MountConfig(r, store, nil, false, "", nil)
 	rr := newRR()

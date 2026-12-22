@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 // sftpCloseDB is a pseudo-statement that closes the store's database, so every later query fails.
@@ -19,14 +20,7 @@ const sftpCloseDB = "CLOSE"
 // replaced by alice's id; sftpCloseDB closes the database.
 func sftpFault(ctx context.Context, t *testing.T, stmts ...string) (*SessionStore, int64) {
 	t.Helper()
-	st, err := db.Open(ctx, "sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	st := dbtest.Open(t, ":memory:")
 	SetFastHashParams(t)
 	hash, err := HashPassword(ctx, "hunter2")
 	if err != nil {
@@ -51,12 +45,33 @@ func sftpFault(ctx context.Context, t *testing.T, stmts ...string) (*SessionStor
 			continue
 		}
 		q = strings.ReplaceAll(q, "{uid}", fmt.Sprint(uid))
-		if _, err := st.DB.ExecContext(ctx, q); err != nil {
-			t.Fatalf("setup %q: %v", q, err)
-		}
+		sftpFaultStmt(ctx, t, st, q)
 	}
 	return s, uid
 }
+
+// sftpFaultStmt runs one setup statement. Dropping a table and rejecting its inserts are written
+// differently on each database, so those go through dbtest.
+func sftpFaultStmt(ctx context.Context, t *testing.T, st *db.Store, q string) {
+	t.Helper()
+	if table, ok := strings.CutPrefix(q, "DROP TABLE "); ok {
+		dbtest.DropTable(t, st, table)
+		return
+	}
+	if table, ok := strings.CutPrefix(q, sftpRejectInsert); ok {
+		dbtest.RejectWrites(t, st, "INSERT", table, "", "boom")
+		return
+	}
+	if (q == sftpKeyBadID || q == sftpTokBadID) && st.Driver == "postgres" {
+		t.Skip("PostgreSQL refuses to store a text id in an integer column")
+	}
+	if _, err := st.DB.ExecContext(ctx, q); err != nil {
+		t.Fatalf("setup %q: %v", q, err)
+	}
+}
+
+// sftpRejectInsert is a pseudo-statement prefix: every insert into the named table fails.
+const sftpRejectInsert = "REJECT INSERT ON "
 
 const (
 	sftpDropKeys      = `DROP TABLE sftp_ssh_keys`
@@ -74,8 +89,8 @@ const (
 	sftpTokBadCreate  = `INSERT INTO sftp_service_tokens(id, cluster, digest, prefix, created_at) VALUES (5, 'local', 'd', 'p', 'bad')`
 	sftpTokBadUsed    = `INSERT INTO sftp_service_tokens(id, cluster, digest, prefix, created_at, last_used_at) VALUES (5, 'local', 'd', 'p', '2020-01-01T00:00:00Z', 'bad')`
 	sftpTokBadRevoke  = `INSERT INTO sftp_service_tokens(id, cluster, digest, prefix, created_at, revoked_at) VALUES (5, 'local', 'd', 'p', '2020-01-01T00:00:00Z', 'bad')`
-	sftpKeyInsertBoom = `CREATE TRIGGER sftp_key_boom BEFORE INSERT ON sftp_ssh_keys BEGIN SELECT RAISE(ABORT, 'boom'); END`
-	sftpTokInsertBoom = `CREATE TRIGGER sftp_tok_boom BEFORE INSERT ON sftp_service_tokens BEGIN SELECT RAISE(ABORT, 'boom'); END`
+	sftpKeyInsertBoom = sftpRejectInsert + `sftp_ssh_keys`
+	sftpTokInsertBoom = sftpRejectInsert + `sftp_service_tokens`
 )
 
 func TestSFTPStore_DatabaseFailuresSurface(t *testing.T) {
@@ -450,9 +465,7 @@ func TestSFTPStore_LookupSessionRejectsBadRows(t *testing.T) {
 
 func mustExecSFTP(ctx context.Context, t *testing.T, s *SessionStore, q string) {
 	t.Helper()
-	if _, err := s.db.DB.ExecContext(ctx, q); err != nil {
-		t.Fatalf("exec %q: %v", q, err)
-	}
+	sftpFaultStmt(ctx, t, s.db, q)
 }
 
 func TestSFTPStore_CheckSessionsBatch(t *testing.T) {

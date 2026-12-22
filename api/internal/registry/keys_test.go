@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 // newTestStore opens an in-memory SQLite store and runs migrations,
@@ -13,14 +14,7 @@ import (
 // so duplicated here for this package's tests).
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite", "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t, "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
 	return store
 }
 
@@ -30,9 +24,9 @@ func newTestStore(t *testing.T) *db.Store {
 func setConfigRow(t *testing.T, store *db.Store, key, value string) {
 	t.Helper()
 	if _, err := store.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, datetime('now'))
+		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, ?)
 		 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		key, value,
+		key, value, db.NowTimestamp(),
 	); err != nil {
 		t.Fatalf("set config row: %v", err)
 	}

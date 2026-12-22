@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/bundlefetch/oci"
 	"github.com/GameplanePanel/gameplane/bundlefetch/source"
 	"github.com/GameplanePanel/gameplane/bundlefetch/verify"
@@ -168,14 +169,7 @@ var testStoreSeq atomic.Int64
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
 	dsn := fmt.Sprintf("file::memory:themes-test-%d?mode=memory&cache=shared&_pragma=journal_mode(WAL)", testStoreSeq.Add(1))
-	store, err := db.Open(context.Background(), "sqlite", dsn)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t, dsn)
 	return store
 }
 

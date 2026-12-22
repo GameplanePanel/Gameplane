@@ -15,6 +15,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	dto "github.com/prometheus/client_model/go"
 )
 
@@ -100,14 +101,7 @@ func TestMiddlewareCompletedMutationDeadline(t *testing.T) {
 
 func newStore(t *testing.T) *db.Store {
 	t.Helper()
-	s, err := db.Open(context.Background(), "sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	if err := s.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	s := dbtest.Open(t, ":memory:")
 	return s
 }
 

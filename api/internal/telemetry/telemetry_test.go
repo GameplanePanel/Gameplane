@@ -17,6 +17,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/telemetryschema"
 )
@@ -33,14 +34,7 @@ func telStore(t *testing.T, sendMetrics bool) *db.Store {
 // telStoreExt is telStore with an explicit extended choice.
 func telStoreExt(t *testing.T, sendMetrics, extended bool) *db.Store {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite", "file:"+filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t, "file:"+filepath.Join(t.TempDir(), "t.db"))
 	val, _ := json.Marshal(map[string]bool{"sendMetrics": sendMetrics, "extended": extended})
 	if _, err := store.DB.ExecContext(context.Background(),
 		`INSERT INTO config(key, value, updated_at) VALUES ('telemetry', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
@@ -64,14 +58,7 @@ func telStoreExt(t *testing.T, sendMetrics, extended bool) *db.Store {
 // leaves it: consent_source "default", basic and extended on, no notice yet.
 func freshStore(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite", "file:"+filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t, "file:"+filepath.Join(t.TempDir(), "t.db"))
 	return store
 }
 

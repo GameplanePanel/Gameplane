@@ -10,27 +10,21 @@ import (
 	kubefake "k8s.io/client-go/kubernetes/fake"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite", "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t, "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
 	return store
 }
 
 func putConfig(t *testing.T, store *db.Store, key, value string) {
 	t.Helper()
 	_, err := store.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, datetime('now'))
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value, db.NowTimestamp())
 	if err != nil {
 		t.Fatalf("put config %s: %v", key, err)
 	}
