@@ -1,6 +1,6 @@
 # Open decisions: module addons (spec 054)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. Both are settled; no decision is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
 
 Settled by the maintainer's own words on 2026-12-22 (not by a card): each module adds its own extension; addons live in an addons part of the panel, per server; screens are built from shared components that follow Gameplane's design; an addon can bring its own component when nothing fits.
 
@@ -23,7 +23,19 @@ Settled by the maintainer's own words on 2026-12-22 (not by a card): each module
 How the spec applies it, where the words leave room:
 
 - Screens still need the program's data, so the panel contacts the program; the program never contacts the panel (FR-052).
-- Alerts and Steam lookups go through the panel, because the program has no way out (FR-023, FR-026).
+- Outside services: replaced by OD-3.
 - "The rcon/protocol of the app" includes the console output of the game, because some games (Minecraft) report chat and joins only there. Files stay out of reach.
 - The program uses the game connection without being given the password (FR-021).
 - Gameplane offers a ready-made program so that each author does not have to write one; it gets no extra access (FR-049).
+
+## OD-3: Can an addon's program contact outside services? (SETTLED, maintainer 2026-12-22)
+
+OD-2 first left the program with no way out. The maintainer then wrote: "add domain based whitelist for "Trusted" third party like discord or steam could be used for data exfill but it is still limited. if it need secret it goes trough a sidecar managed by the panel with a simple api".
+
+**Settled:** a list of trusted domains opens the sandbox for those domains only (FR-055, FR-056), and secrets stay in a sidecar managed by the panel (FR-057). The remaining risk, an addon sending data to a trusted domain, is known and accepted.
+
+How the spec applies it, where the words leave room:
+
+- Panel admins keep the list; it starts with Discord and Steam. An addon must also declare each domain, and it is accepted per server.
+- A Discord webhook address is itself a secret, so Discord webhook calls always go through the sidecar.
+- The database and custom components stay without outside access.

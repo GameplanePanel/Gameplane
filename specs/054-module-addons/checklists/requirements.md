@@ -31,4 +31,4 @@
 
 ## Notes
 
-- OD-1 and OD-2 settled 2026-12-22. No open decisions.
+- OD-1 to OD-3 settled 2026-12-22. No open decisions.
