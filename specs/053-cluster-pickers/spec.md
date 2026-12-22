@@ -1,7 +1,7 @@
 # Feature Specification: Cluster pickers with live data
 
 **Feature**: `053-cluster-pickers`
-**Status**: Planned (`plan.md`); OD-1 and OD-2 settled by the maintainer on 2026-12-21 (see `OPEN-DECISIONS.md`)
+**Status**: Planned (`plan.md`, `tasks.md`); OD-1 and OD-2 settled by the maintainer on 2026-12-21 (see `OPEN-DECISIONS.md`)
 **Asked by**: the maintainer, 2026-12-21 ("make all cluster selection that already exist (ie the current ip pool choice and other) have a dropdown with data from the cluster"; "with fall back to manual").
 
 ## Problem

@@ -57,7 +57,7 @@ specs/053-cluster-pickers/
 ├── quickstart.md
 ├── checklists/requirements.md
 ├── contracts/{api,ui,chart}.md
-└── tasks.md             # /speckit-tasks, not created yet
+└── tasks.md
 ```
 
 ### Source Code
@@ -84,7 +84,7 @@ web/src/
 ├── routes/Users.tsx                       # field 6
 ├── routes/AdminSettings.tsx               # field 7
 └── demo/handlers.ts                       # sample names
-i18n/packs/                                # new strings
+i18n/locales/                             # new strings
 design.fig, assets/design-export/
 test/e2e/                                  # one test, registered in buckets.sh within the login budget
 docs/networking.md, docs/gateway-install.md, docs/security.md
