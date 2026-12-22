@@ -26,6 +26,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/handlers"
+	"github.com/GameplanePanel/gameplane/api/internal/httpmetrics"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -368,7 +369,9 @@ func main() {
 		logger.Info("steam player name lookup disabled; player lists show raw Steam IDs")
 	}
 
+	httpmetrics.Register(store.DB, Version)
 	r := chi.NewRouter()
+	r.Use(httpmetrics.Middleware(isStreamingRequest)) // outside Recoverer: panics count as 500
 	r.Use(middleware.RequestID, middleware.Recoverer)
 	// First, so no later middleware hides the connection's read deadline from it.
 	r.Use(bodyReadDeadline(bodyReadTimeout, bodyIdleTimeout))

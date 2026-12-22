@@ -58,6 +58,7 @@ api/
 │   ├── db/               # database driver (sqlite/postgres), schema migrations, query layer
 │   ├── kube/             # Kubernetes client wrapper, registry (multi-cluster), server/template helpers
 │   ├── audit/            # audit logger (database, webhook sink, S3 sink)
+│   ├── httpmetrics/      # HTTP request, stream, database pool and build metrics
 │   ├── notify/           # notification delivery (Discord/Slack/SMTP/webhook watch -> dispatch)
 │   ├── ws/               # WebSocket (console RCON/PTY, pod logs, agent client)
 │   ├── registry/         # mod registry providers (CurseForge, Modrinth, Spigot, Hangar, Nexus, Steam, Thunderstore, Factorio, GitHub, UMod, FTB)
@@ -111,6 +112,8 @@ Subcommands (`gateway` is covered under "Optional private agent gateway" and `ro
 ### REST surface (domain-level)
 
 The HTTP server listens on `:8000` (configurable) with these route groups. Prometheus metrics are not on this listener: a separate metrics listener (`--metrics-addr`, env `GAMEPLANE_METRICS_ADDR`, default `:9090`, empty disables it; `cmd/metrics.go`) routes only `GET /metrics`, and the chart's ServiceMonitor scrapes it. `--metrics-addr` equal to `--addr` is rejected at startup.
+
+HTTP metrics (`internal/httpmetrics`, mounted before every other middleware): `gameplane_api_http_requests_total{method,route,code}` and `gameplane_api_http_request_duration_seconds{method,route}`, where `route` is the chi route pattern (`unmatched` when none answered) and unknown methods are `other`; streams (WebSocket, SSE, large transfers) are counted when they end, left out of the histogram, and gauged by `gameplane_api_open_streams` instead of `gameplane_api_http_requests_in_flight`. The listener also serves the database pool's `go_sql_*{db_name="gameplane"}` and `gameplane_api_build_info{version}`.
 
 **Public (pre-auth):**
 - `/auth/providers` — GET: list enabled login methods (no version/host/count, login privacy)
