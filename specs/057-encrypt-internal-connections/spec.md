@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft; OD-1 is settled, OD-2 to OD-4 are open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 and OD-2 are settled, OD-3 and OD-4 are open (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "No plain HTTP anywhere, internal links included. All communication between Gameplane parts is mTLS, and each part gets its own certificate from a single CA. Each part also checks who is calling. The Kubernetes API, players, RCON and outside services stay as they are."
 
@@ -124,17 +124,19 @@ No certificate needs an admin to remember a date. Each one is renewed well befor
 
 ### User Story 5 - Metrics, health checks and the Ingress follow the same rule (Priority: P2)
 
-The ports that serve metrics and health checks, and the hop from the Ingress controller to web, no longer answer plain HTTP either. The exact rule for each depends on OD-2 and OD-3, because the kubelet, Prometheus and the Ingress controller are not Gameplane parts and cannot all present a Gameplane certificate.
+The ports that serve metrics and health checks, and the hop from the Ingress controller to web, no longer answer plain HTTP either. Metrics move to mTLS, with a certificate the chart issues for monitoring. Health checks are the one named exception: the kubelet cannot present a certificate, so each part keeps a plain port that says only whether it is healthy (OD-2). The Ingress hop depends on OD-3.
 
-**Why this priority**: they carry less than User Story 1, and each needs a decision first. They still fall under "no plain HTTP anywhere".
+**Why this priority**: they carry less than User Story 1. They still fall under "no plain HTTP anywhere", with the one exception the maintainer chose.
 
 **Independent Test**: list every listening port of every part and try a plain HTTP request from another Pod; scrape metrics with the shipped monitoring settings; open the dashboard through the Ingress.
 
 **Acceptance Scenarios**:
 
-1. **Given** the shipped monitoring settings, **When** Prometheus scrapes, **Then** every Gameplane target is up, over an encrypted connection, as decided in OD-2.
-2. **Given** a default install, **When** Kubernetes checks the health of each part, **Then** the checks pass and use no plain HTTP port reachable from another Pod, as decided in OD-2.
-3. **Given** the chart's Ingress with ingress-nginx, **When** a browser opens the dashboard, **Then** the Ingress controller reaches web over HTTPS, as decided in OD-3.
+1. **Given** the shipped monitoring settings, **When** Prometheus scrapes, **Then** every Gameplane target is up over mTLS, with the monitoring certificate the chart issued.
+2. **Given** a Pod without the monitoring certificate, **When** it requests any part's metrics, **Then** it is refused.
+3. **Given** a default install, **When** Kubernetes checks the health of each part, **Then** the checks pass on a port that answers only healthy or not healthy.
+4. **Given** a health check port, **When** any other path or method is requested, or a request body is sent, **Then** nothing but a status is returned: no version, name, count, metric or error text.
+5. **Given** the chart's Ingress with ingress-nginx, **When** a browser opens the dashboard, **Then** the Ingress controller reaches web over HTTPS, as decided in OD-3.
 
 ---
 
@@ -159,7 +161,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 **The rule**
 
 - **FR-001**: Every internal connection MUST use mTLS: both ends present a certificate issued by the install CA, and each end verifies the other's.
-- **FR-002**: No part MUST listen for plain HTTP on any address another Pod can reach. Metrics and health check ports follow OD-2.
+- **FR-002**: No part MUST listen for plain HTTP on any address another Pod can reach, except its health check port (FR-034, OD-2).
 - **FR-003**: There MUST be no setting that turns mTLS off for an internal connection, and no fallback to plain HTTP when a certificate is missing or invalid. A part without a usable certificate MUST refuse to start, with a message that names what is missing.
 - **FR-004**: The connections that are plain today MUST be covered: web to API, SFTP endpoint to API in the same cluster, API to syslog bridge, API to the bundled telemetry receiver, and web to API in the Docker Compose panel.
 - **FR-005**: The connections that already use mTLS (contracts 8 to 13 and 19) MUST move to the same CA, certificate and caller-check rules. The connection from the central API to a remote gateway (contract 12) crosses two clusters: it keeps the trust set up when the cluster is registered and its check of the caller's exact identity (OD-1).
@@ -191,7 +193,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 | DNS manager | DNS hub |
 | Syslog bridge | API |
 | Telemetry receiver, ingest port | API |
-| Metrics ports | the monitoring identity, per OD-2 |
+| Metrics ports | the monitoring identity (OD-2) |
 
 - **FR-017**: Where a route is used by one caller only (for example the agent's console routes by the API, its backup pause routes by the operator), the plan MUST state whether the list is per port or per route, and tests MUST cover the choice.
 - **FR-018**: The tokens that exist today on these connections (SFTP service token, bridge token, telemetry token, user sessions) MUST keep working as a second check. Removing one is not part of this feature.
@@ -219,10 +221,14 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 
 - **FR-032**: The Docker Compose panel MUST use mTLS between web and API, with certificates created at first start and renewed or re-created without the admin editing a file.
 
-**Metrics, health checks, Ingress** (depend on OD-2 and OD-3)
+**Metrics and health checks** (OD-2)
 
-- **FR-033**: Metrics ports MUST be served encrypted, and the shipped `ServiceMonitor` and NetworkPolicy objects MUST work with it out of the box.
-- **FR-034**: Health checks MUST NOT need a plain HTTP port that another Pod can reach.
+- **FR-033**: Every metrics port MUST be served over mTLS and MUST accept only the monitoring identity. The chart MUST issue a certificate for monitoring, and the shipped `ServiceMonitor` and NetworkPolicy objects MUST work with it out of the box. The upgrade notes MUST tell users with their own scrape settings what to add.
+- **FR-034**: Health checks MAY stay on plain HTTP, on a port that serves nothing else. That port MUST answer only whether the part is healthy or ready, as a status with no body content beyond a fixed word, MUST accept no input that changes anything, and MUST NOT share a port with metrics, the API or any other route. Where a part's health and metrics share a port today (tunnel), they MUST be separated.
+- **FR-034a**: The telemetry receiver's dashboard port, which serves its metrics, follows FR-033.
+
+**Ingress** (depends on OD-3)
+
 - **FR-035**: The web part MUST serve HTTPS only, and the chart's Ingress MUST reach it over HTTPS with the supported Ingress controllers.
 
 **Proof**
@@ -246,7 +252,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 ### Measurable Outcomes
 
 - **SC-001**: In a recording of all traffic between the Pods of a default install with every optional part on, 0 passwords, cookies, tokens or audit events are readable.
-- **SC-002**: 0 ports of Gameplane parts answer a plain HTTP request from another Pod, apart from the ports OD-2 lists by name.
+- **SC-002**: 0 ports of Gameplane parts answer a plain HTTP request from another Pod, apart from the health check ports, each of which returns only a status (OD-2).
 - **SC-003**: 100% of the calls that FR-016 does not allow are refused in the test of FR-038, and 100% of the allowed ones succeed.
 - **SC-004**: A new install and an upgrade both need 0 new values and 0 manual steps for certificates.
 - **SC-005**: During the upgrade of FR-039, 0 game servers restart because of this feature, and the dashboard's consoles, files and backups are unavailable for no longer than during an upgrade between two releases today.
@@ -260,7 +266,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 - nginx stays as the web part. Merging web into the API, or other changes to which part talks to which, are not part of this feature.
 - No new dependency is required from the user (for example cert-manager). Gameplane issues its own certificates, as the chart and the operator do today for agents.
 - The tokens on today's connections stay; mTLS is added in front of them.
-- Tunnel and sentinel open no connection to another Gameplane part today (only to the Kubernetes API, relays and the game). They get a certificate only if OD-2 makes their metrics or health port need one.
+- Tunnel and sentinel open no connection to another Gameplane part today (only to the Kubernetes API, relays and the game). The tunnel gets a certificate for its metrics port (OD-2); the sentinel serves no metrics.
 - The MCP server in cluster mode talks only to the Kubernetes API and has no network port. In per-user mode it reaches the panel's public HTTPS address; when it is pointed at the API inside the cluster it falls under FR-016.
 - The mobile app and browsers reach the panel through its public address and are not internal connections.
 - A local developer setup (`make web-dev`, port-forwards in end-to-end tests) reaches the API's main port directly today. The plan gives developers and tests a way that keeps FR-003 true for real installs.
