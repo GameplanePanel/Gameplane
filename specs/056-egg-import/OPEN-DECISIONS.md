@@ -1,4 +1,4 @@
-# Open decisions: Pterodactyl egg import (spec 055)
+# Open decisions: Pterodactyl egg import (spec 056)
 
 Each decision is asked on a decision card; only the maintainer's answer settles one.
 

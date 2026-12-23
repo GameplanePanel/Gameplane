@@ -1,6 +1,6 @@
 # Feature Specification: Pterodactyl egg import
 
-**Feature Branch**: `spec-055/egg-import`
+**Feature Branch**: `spec-055/egg-import` (pushed before the number changed to 056)
 
 **Created**: 2026-12-23
 
