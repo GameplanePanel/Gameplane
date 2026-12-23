@@ -136,6 +136,8 @@ type pathAControl struct {
 	// instead (verified against the game's actual output at the call
 	// site, not assumed).
 	ExpectRaw string
+	// RCONDeadline bounds the wait for RCON to answer; zero means 30 seconds.
+	RCONDeadline time.Duration
 }
 
 // gameBotSpec fully describes a game for bot testing: template config,
@@ -421,6 +423,7 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 		_ = env.Dyn.Resource(gameServerGVR).Namespace(ns).
 			Delete(context.Background(), gsName, metav1.DeleteOptions{})
 	})
+	t.Cleanup(func() { logGameContainerOnFailure(t, gsName) })
 
 	// Wait for the server to reach Running phase.
 	env.Eventually(t, s.ReadyTimeout, func() (bool, string) {
@@ -521,7 +524,11 @@ func runControlActionRCON(t *testing.T, cli *APIClient, gsName, ns string, ctrl 
 	// programming lag behind (see requireAgentReady/waitAgentReachable doc
 	// comments in api_agent_e2e_test.go).
 	requireAgentReady(t, ns, gsName)
-	waitAgentReachable(t, cli, gsName)
+	deadline := ctrl.RCONDeadline
+	if deadline == 0 {
+		deadline = 30 * time.Second
+	}
+	waitAgentReachableWithin(t, cli, gsName, deadline)
 
 	resp, body, err := cli.Post(
 		fmt.Sprintf("/servers/%s/actions/run", gsName),
