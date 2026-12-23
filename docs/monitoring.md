@@ -178,9 +178,9 @@ Restore the database, then note the gap for your auditors. Records that only had
 
 ### GameplaneAuditDeliveryFailed
 
-The webhook or S3 sink lost events, or the webhook failed every retry for 15 minutes. The database keeps the events. A receiver that answers 400 or 413 to every event, or redirects the POST, also shows as failing retries, and no event is skipped meanwhile.
+The webhook or S3 sink lost events, or one of them failed every retry for 15 minutes. The database keeps the events until audit retention removes them. A failed S3 upload of stored events is retried and they wait; a single failure does not alert. An event whose database write failed has no stored copy: if S3 refuses it too, it is lost and counts as `dropped`. A receiver that answers 400 or 413 to every event, or redirects the POST, also shows as failing retries, and no event is skipped meanwhile.
 Check the `sink` label, the receiver, its credentials and the API logs.
-Fix the receiver. The webhook resends waiting events; lost ones must be exported.
+Fix the receiver. The webhook and S3 sinks resend the stored events that wait; lost ones must be exported if the database still has them.
 
 ### GameplaneNotificationFailed
 
