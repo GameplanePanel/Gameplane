@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft; OD-1 to OD-4 are settled, OD-5 and OD-6 are open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-6 are settled (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "All new Helm installs, combined and standalone, store panel data in a highly available PostgreSQL by default: 3 copies run by CloudNativePG, which the user installs first. The homelab guide uses 1 copy. Docker Compose stays on SQLite, and SQLite stays available as a setting. An upgrade never moves an existing SQLite install or makes it look empty. The bundled database has a documented and tested backup, restore and upgrade path."
 
@@ -73,7 +73,9 @@ An admin loses the whole database (deleted volumes, a bad change, a dead cluster
 2. **Given** a restored panel, **When** it starts, **Then** the documented steps for ending old sessions and links apply as they do for SQLite.
 3. **Given** a running panel, **When** a backup is taken, **Then** the panel stays available.
 4. **Given** a standalone panel, **When** the admin reads the backup steps, **Then** they say that the encryption key must be kept too, apart from the database backup.
-5. **Given** backups stop working, **When** the admin looks at the shipped monitoring, **Then** they see how old the last good backup is.
+5. **Given** a new install with default settings, **When** a day has passed, **Then** a restorable backup exists on a volume separate from the database, with no setup by the admin.
+6. **Given** an admin has set S3-compatible storage, **When** the whole cluster is lost, **Then** the documented restore brings the panel back in a new cluster.
+7. **Given** backups stop working, **When** the admin looks at the shipped monitoring, **Then** they see how old the last good backup is.
 
 ---
 
@@ -176,12 +178,12 @@ An admin keeps PostgreSQL and CloudNativePG current by following the documentati
 
 **Backup, restore and upgrade**
 
-- **FR-021**: The bundled database MUST have a backup that runs without stopping the panel. [NEEDS CLARIFICATION: whether backups run by default and where they go, OD-5]
+- **FR-021**: The bundled database MUST have a backup that runs without stopping the panel. By default it MUST run every day from the first day, write to a volume separate from the database's own volumes in the same cluster, and keep 7 days. Sending backups to S3-compatible storage MUST be a setting. The install notes and the documentation MUST say that backups inside the cluster are lost with the cluster until that setting is used (OD-5).
 - **FR-022**: The documentation MUST give one complete restore procedure, tested in CI by running the documented commands, for a lost database in a working cluster and for a new cluster.
 - **FR-023**: The shipped monitoring MUST show whether the database has all its copies and the age of the last good backup, and MUST alert on both.
 - **FR-024**: A Gameplane upgrade MUST NOT change the PostgreSQL major version of an existing bundled database.
 - **FR-025**: The documentation MUST give tested procedures for a PostgreSQL patch update, a PostgreSQL major version move and a CloudNativePG upgrade.
-- **FR-026**: The documentation MUST say how to move an existing SQLite panel to PostgreSQL, or that it is not possible. [NEEDS CLARIFICATION: whether this feature includes a way to move, OD-6]
+- **FR-026**: The documentation MUST say that an existing SQLite panel stays on SQLite and that this release has no way to move it to PostgreSQL (OD-6).
 
 **Proof before the default changes**
 
@@ -228,3 +230,4 @@ An admin keeps PostgreSQL and CloudNativePG current by following the documentati
 - Databases for game servers.
 - Copies in several clusters or regions.
 - A dashboard page to manage the database or its backups.
+- Moving an existing SQLite panel to PostgreSQL; that gets its own spec (OD-6).

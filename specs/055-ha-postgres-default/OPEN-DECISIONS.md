@@ -18,7 +18,9 @@ Each decision is asked on a decision card; only the maintainer's answer settles 
 
 An upgrade never moves them or makes them look empty.
 
-## OD-5: Are database backups on by default, and where do they go? (OPEN)
+## OD-5: Are database backups on by default, and where do they go? (SETTLED by the maintainer, 2026-12-23)
+
+The maintainer chose option A on the decision card: "Daily, inside the cluster, S3 optional".
 
 Three copies do not help when the database is deleted or the cluster is lost. Gameplane cannot know a place outside the cluster at install time.
 
@@ -28,7 +30,9 @@ Three copies do not help when the database is deleted or the cluster is lost. Ga
 
 Affects FR-021, FR-023 and User Story 3.
 
-## OD-6: Does this feature include a way to move an existing SQLite panel to PostgreSQL? (OPEN)
+## OD-6: Does this feature include a way to move an existing SQLite panel to PostgreSQL? (SETTLED by the maintainer, 2026-12-23)
+
+The maintainer chose option A on the decision card: "No, moving gets its own spec".
 
 - A. No. Existing panels stay on SQLite, and moving gets its own spec. (Recommended: moving touches every table, the audit log's integrity chain and encrypted credentials, and needs its own way back. The new default does not depend on it.)
 - B. Yes, a command the admin runs with the panel stopped. Existing users can get the new protection, and this feature ships later.
