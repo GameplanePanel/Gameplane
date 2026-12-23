@@ -75,14 +75,17 @@ two parts:
 Something that leaks makes these idle readings rise from cycle to cycle. At the
 end the tool fits a line through them, leaving out the first quarter of the run
 as warm-up, and marks a reading `GROWING` when the rise is above its limit
-(`limits` in `checkpoint.go`) and most checkpoints are above the ones before.
-A verdict needs 5 checkpoints after the warm-up, so 7 cycles in all.
+(`limits` in `checkpoint.go`), is clearly a trend and not noise, and was still
+going on in the later half of the run. One step up to a new level is not a leak.
+A verdict needs 5 checkpoints after the warm-up, so 7 cycles in all. The
+limits are set for runs of a few hours to a day. A leak slower than a limit per
+run stays unnoticed, so look at the "per hour" column too.
 
 After the last cycle it restarts, under load, the Kubernetes API server (twice,
 by killing its process), the Gameplane API and the operator. For each it times
 how long the dashboard and a live log took to work again with the same sign-in,
-how long until every server was `Running` with nothing queued, and creates one
-more server. `--skip-restart` leaves this part out. Killing the API server needs
+how long until every server was `Running` with nothing queued (and stayed so
+for a minute), and creates one more server. `--skip-restart` leaves this part out. Killing the API server needs
 a privileged pod on the control plane node, so it only works on kind and similar
 clusters.
 
