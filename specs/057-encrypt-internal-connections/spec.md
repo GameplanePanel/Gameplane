@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft; OD-1 to OD-3 are settled, OD-4 is open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-4 are settled (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "No plain HTTP anywhere, internal links included. All communication between Gameplane parts is mTLS, and each part gets its own certificate from a single CA. Each part also checks who is calling. The Kubernetes API, players, RCON and outside services stay as they are."
 
@@ -21,6 +21,8 @@ Words used below:
 - **Part**: a Gameplane process with its own role: web (nginx), API, operator, agent, capture sidecar, archive worker, gateway, SFTP endpoint, syslog bridge, telemetry receiver, DNS hub, DNS manager, tunnel, sentinel, MCP server.
 - **Internal connection**: a network connection where both ends are Gameplane parts.
 - **Install CA**: the single certificate authority of one cluster's Gameplane install. Each cluster has its own (OD-1).
+- **Old authorities**: the agent CA and the DNS CA of an install made before this feature.
+- **Transition release**: the first release with this feature. In it, an upgraded install trusts the old authorities and the new install CA side by side. **Closing release**: the next one, which stops trusting the old authorities (OD-4).
 - **Caller check**: the receiving part reads the name in the caller's certificate and refuses a caller that is not on its own list.
 
 ### State today, checked on master `1e142bf` (v0.6.4)
@@ -96,12 +98,15 @@ An admin upgrades a panel with running game servers. They add no setting and cre
 
 **Acceptance Scenarios**:
 
-1. **Given** a v0.6.4 install with running game servers, **When** it is upgraded with Helm and no new value, **Then** no game server restarts because of this feature, and every connection of this spec works on mTLS afterwards.
+1. **Given** a v0.6.4 install with running game servers, **When** it is upgraded to the transition release with Helm and no new value, **Then** it gets a new install CA, no game server restarts because of this feature, and every connection of this spec works on mTLS afterwards.
+1a. **Given** the transition release running, **When** nobody acts, **Then** every part, running game servers included, ends up with a certificate of the new CA, and the admin can see how many parts still use an old one.
+1b. **Given** an install where every part uses the new CA, **When** it is upgraded to the closing release, **Then** the old authorities are no longer trusted anywhere and their private keys are removed.
+1c. **Given** an install where some part still depends on an old authority, or an install that skipped the transition release, **When** an upgrade to the closing release is tried, **Then** it stops before changing anything, and the message names the parts and the step to take.
 2. **Given** an upgrade in progress, where old and new versions of parts run side by side, **When** the dashboard is used, **Then** consoles, files and backups keep working.
 3. **Given** an install whose admin supplied their own CA and client certificate through the existing settings, **When** it is upgraded, **Then** it keeps working, and the upgrade notes say what, if anything, the admin must supply now.
 4. **Given** an install delivered by a tool that renders the chart without seeing the cluster (Argo CD, `helm template`), **When** the new version is applied, **Then** certificates are not replaced by new unrelated ones on each render, and the parts keep trusting each other.
 5. **Given** an install with remote clusters behind gateways, **When** the central panel and the remote clusters are upgraded in either order, **Then** the remote servers stay reachable.
-6. **Given** an upgraded install, **When** it is rolled back to the previous release, **Then** the previous release works.
+6. **Given** an install on the transition release, **When** it is rolled back to the previous release, **Then** the previous release works, because the old authorities and their certificates are still there.
 
 ---
 
@@ -144,7 +149,8 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 
 ### Edge Cases
 
-- A game server that was stopped or asleep during the upgrade starts weeks later: its agent must be accepted by, and must accept, the parts as they are then.
+- A game server that was stopped or asleep during the whole transition release starts after the closing release: it must start with a certificate of the new CA and work.
+- A caller presents a valid certificate of an old authority during the transition: the receiver has no part name to check in the old shared client certificate, so the plan states what an old certificate may still do and for how long.
 - A short-lived part (archive worker, file Pod for a stopped server, backup helper) starts in the middle of a CA replacement.
 - The clock of one machine is wrong by minutes or hours: the error must say that the certificate is not valid yet or expired, not "connection refused".
 - A part restarts while its certificate is being replaced on disk.
@@ -177,7 +183,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 - **FR-010**: Each part MUST have its own certificate and private key, with a name that says which part it is and, for per-server parts, which server and namespace. No two parts MUST share a private key. The API and the operator MUST stop sharing a client certificate.
 - **FR-011**: Certificates MUST be created without any action or value from the admin, on a new install and on an upgrade.
 - **FR-012**: The CA's private key MUST be readable only by the part that issues certificates and by cluster administrators. Parts that only use a certificate MUST NOT be able to read it.
-- **FR-013**: An admin MUST still be able to supply their own CA, as the `api.agentMTLS` settings allow today. The supplied CA then is the install CA for every internal connection.
+- **FR-013**: An admin MUST still be able to supply their own CA, as the `api.agentMTLS` settings allow today. The supplied CA then is the install CA for every internal connection. An upgraded install that already supplies its own CA keeps it as the install CA; only the DNS CA is an old authority for it.
 - **FR-014**: A certificate of one install MUST NOT be accepted by another install, including another install in the same cluster.
 
 **Caller checks**
@@ -206,10 +212,14 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 **Existing installs**
 
 - **FR-021**: An upgrade from the last published release MUST need no new value and no manual step for an install that uses generated certificates.
-- **FR-022**: The upgrade MUST NOT restart game servers for this feature, and MUST NOT leave a moment where a new part refuses an old one or the reverse for longer than the rollout of the control plane. How the existing agent certificates and CA are carried over is OD-4.
+- **FR-022**: An upgraded install MUST get a new install CA. In the transition release every part MUST trust the old authorities and the new CA side by side, and every certificate MUST be re-issued from the new CA in the background, without restarting game servers and without a moment where a new part refuses an old one or the reverse (OD-4).
+- **FR-022a**: During the transition, a certificate of an old authority MUST be accepted only on the connections where it is valid today. It MUST NOT open the connections this feature adds (web, SFTP endpoint, bridge, telemetry receiver, metrics).
+- **FR-022b**: The admin MUST be able to see, in the dashboard or the shipped monitoring, how many parts still use a certificate of an old authority, and which.
+- **FR-022c**: The closing release MUST stop trusting the old authorities and MUST remove their private keys. Its upgrade MUST stop before changing anything, with a message that names the parts and the step, when a part still depends on an old authority or when the install comes from a release older than the transition release.
+- **FR-022d**: A new install MUST have only the install CA from the start, with no old authority and no transition.
 - **FR-023**: Game servers that were stopped or asleep during the upgrade MUST work when they start later, without a manual step.
 - **FR-024**: Installs rendered without access to the cluster (Argo CD, `helm template`, Flux) MUST get stable certificates: a new render MUST NOT replace the CA or issue certificates the running parts do not trust.
-- **FR-025**: A rollback to the previous release MUST leave a working install.
+- **FR-025**: A rollback from the transition release to the previous release MUST leave a working install. The upgrade notes of the closing release MUST say that a rollback past the transition release is not supported.
 - **FR-026**: Remote clusters and the central panel MUST keep working when upgraded in either order, within one release of difference.
 - **FR-027**: The change MUST be marked as breaking in the changelog if any install needs an action, and the upgrade notes MUST say which installs (own CA, Argo CD, remote clusters, own Prometheus, own Ingress settings).
 
@@ -241,7 +251,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 - **FR-036**: A check in CI MUST fail when a chart template, a Compose file or a part's defaults contain a plain `http://` address for an internal connection, or when a part opens a listener without TLS that this spec does not list as allowed.
 - **FR-037**: End-to-end tests MUST record traffic between Pods during sign-in, SFTP sign-in, an audit delivery and a telemetry report, and MUST find no readable secret.
 - **FR-038**: End-to-end tests MUST try every part's certificate against every receiver and compare the result with the table of FR-016.
-- **FR-039**: End-to-end tests MUST upgrade a populated install of the last published release with every optional part on, by `helm upgrade` and by applying a rendered chart, and use every connection during and after it.
+- **FR-039**: End-to-end tests MUST upgrade a populated install of the last published release with every optional part on, by `helm upgrade` and by applying a rendered chart, to the transition release and then to the closing release, and use every connection during and after each. They MUST also try the closing release directly from the last published release and see it refused.
 - **FR-040**: A test MUST renew every certificate, and replace the CA, on an install in use.
 - **FR-041**: The documentation MUST be updated in the same release: `docs/security.md`, `docs/architecture.md`, the credential rotation guide, the Ingress guide, the monitoring guide, and the website page "Component communication" (its maps, its "Connections without TLS" table and contracts 1, 2, 4, 8 to 13, 19, 21, 22 and 26).
 
@@ -250,7 +260,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 - **Install CA**: the authority that signs every part's certificate in one install. It has a private key, a lifetime and one issuer.
 - **Part certificate**: a certificate and private key for one part, with the part's role in its name, and the server and namespace for per-server parts. It has a lifetime and is renewed.
 - **Allowed-caller list**: for each receiving part, the roles that may call it. It is fixed by the product, not a setting.
-- **Trust during a change**: the period in an upgrade or a CA replacement where a part accepts both the old and the new authority.
+- **Trust during a change**: the period in an upgrade or a CA replacement where a part accepts both the old and the new authority. For upgraded installs it lasts one release (OD-4).
 
 ## Success Criteria *(mandatory)*
 
@@ -260,7 +270,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 - **SC-002**: 0 ports of Gameplane parts answer a plain HTTP request from another Pod, apart from the health check ports, each of which returns only a status (OD-2).
 - **SC-003**: 100% of the calls that FR-016 does not allow are refused in the test of FR-038, and 100% of the allowed ones succeed.
 - **SC-004**: A new install and an upgrade both need 0 new values and 0 manual steps for certificates.
-- **SC-005**: During the upgrade of FR-039, 0 game servers restart because of this feature, and the dashboard's consoles, files and backups are unavailable for no longer than during an upgrade between two releases today.
+- **SC-005**: During the upgrades of FR-039, to the transition release and then to the closing release, 0 game servers restart because of this feature, and the dashboard's consoles, files and backups are unavailable for no longer than during an upgrade between two releases today.
 - **SC-006**: Every certificate is renewed while the panel is in use with 0 failed requests and 0 dropped console or SFTP sessions.
 - **SC-007**: Opening the dashboard, opening a console and uploading a 1 GB file take no more than 5% longer than on v0.6.4, and the control plane uses no more than 30 MiB of extra memory in total.
 - **SC-008**: An admin who follows only the documentation replaces the CA of a running install in under 15 minutes, with 0 restarted game servers.

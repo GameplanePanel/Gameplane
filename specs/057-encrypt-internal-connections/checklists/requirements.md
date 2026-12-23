@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,6 +31,6 @@
 
 ## Notes
 
-- The open points are kept in `OPEN-DECISIONS.md` (OD-1 to OD-4) and asked on decision cards, as this repository does, instead of inline markers. The first item of "Requirement Completeness" is ticked once all four are settled; FR-002, FR-005, FR-006, FR-009, FR-022, FR-033 to FR-035 and SC-002 depend on them.
+- OD-1 to OD-4 were asked on decision cards and follow the maintainer's answers of 2026-12-23 (`OPEN-DECISIONS.md`): FR-002, FR-005, FR-006, FR-009, FR-022 to FR-022d, FR-033 to FR-035b and SC-002.
 - mTLS, TLS, CA, certificates, nginx, Ingress, Prometheus, Helm, Argo CD and Docker Compose are named because the request names them or because admins meet them. They are the product's subject, not implementation choices.
 - The "State today" table cites files so that the plan can start from verified facts. It describes the present, not a design.

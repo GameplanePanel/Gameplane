@@ -1,6 +1,6 @@
 # Open decisions: Encrypt every internal connection (spec 057)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-3 are settled; OD-4 is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
 
 Already settled by the maintainer on 2026-12-23, and not asked again: every connection between Gameplane parts is mTLS, each part has its own certificate from a single CA, each part checks who is calling, and the Kubernetes API, players, RCON and outside services stay as they are.
 
@@ -39,12 +39,14 @@ The Ingress controller belongs to the user (ingress-nginx, Traefik, a Gateway AP
 
 Affects FR-006, FR-035, the allowed-caller table, User Story 5.
 
-## OD-4: What happens to the certificates of an install that is already running? (OPEN)
+## OD-4: What happens to the certificates of an install that is already running? (SETTLED: B, maintainer 2026-12-23)
 
 Running installs have an agent CA, one certificate per game server signed by it, a DNS CA and a shared client certificate. Game server Pods hold their certificate and trust their CA until they are told otherwise.
 
 - A. The existing agent CA becomes the install CA. Agents keep their certificates and nothing restarts. New certificates per part are issued from it, the DNS parts move to it, and the shared client certificate is replaced by one per part. Agents learn the caller check when their Pod is next updated; until then they accept the API and the operator as today. (Recommended: no game server restart and no moment where two authorities must both be trusted. The cost: the CA keeps its current key and end date, and an install that wants a fresh CA runs the documented replacement.)
 - B. A new CA for everyone. Every part trusts the old and the new CA for one release, certificates are re-issued in the background, and the old CA is dropped in the release after. Cleanest end state. More moving parts, and two releases to finish.
 - C. A new CA at once; game servers restart at upgrade to pick it up. Simplest to build; players are disconnected once.
+
+**Settled (maintainer picked "New CA, both trusted for a release" on the decision card, 2026-12-23):** an upgraded install gets a new CA. For one release every part trusts the old authorities and the new one while certificates are re-issued in the background. The release after drops the old ones.
 
 Affects FR-021 to FR-026, SC-005, User Story 3.
