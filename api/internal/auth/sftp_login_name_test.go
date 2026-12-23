@@ -9,15 +9,11 @@ import (
 
 func addNameUser(ctx context.Context, t *testing.T, s *SessionStore, username, display string) int64 {
 	t.Helper()
-	res, err := s.db.DB.ExecContext(ctx,
-		`INSERT INTO users(username, display_name, email, role, pw_hash) VALUES (?,?,?,?,?)`,
-		username, display, username, "viewer", "x")
-	if err != nil {
+	var id int64
+	if err := s.db.DB.QueryRowContext(ctx,
+		`INSERT INTO users(username, display_name, email, role, pw_hash) VALUES (?,?,?,?,?) RETURNING id`,
+		username, display, username, "viewer", "x").Scan(&id); err != nil {
 		t.Fatalf("insert %s: %v", username, err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		t.Fatalf("last insert id: %v", err)
 	}
 	return id
 }

@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,20 +11,14 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 // newTestStore opens an in-memory SQLite store and runs migrations.
 // Each test gets its own store so PUT/GET cases don't bleed.
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite", "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t.Context(), t, "file::memory:?_pragma=journal_mode(WAL)&cache=shared")
 	return store
 }
 

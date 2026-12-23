@@ -18,8 +18,8 @@ import (
 func seedConfigRow(t *testing.T, s *db.Store, key, blob string) {
 	t.Helper()
 	_, err := s.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, datetime('now'))
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, blob)
+		`INSERT INTO config(key, value, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, blob, db.NowTimestamp())
 	if err != nil {
 		t.Fatalf("seed config %s: %v", key, err)
 	}
@@ -70,11 +70,20 @@ func TestRegistry_DefaultsWithoutRow(t *testing.T) {
 	}
 }
 
+// A malformed row falls back to local login on SQLite. PostgreSQL fails closed on purpose (see
+// Registry.snapshot), so there the row must not silently bring local login back.
 func TestRegistry_MalformedRowFailsOpen(t *testing.T) {
 	s := newAuthDB(t)
 	seedConfigRow(t, s, "auth", `{not json`)
 	reg := NewRegistry(s, staticSecrets(nil), nil, "", nil)
-	if !reg.LocalEnabled(context.Background()) {
+	got := reg.LocalEnabled(context.Background())
+	if s.Driver == "postgres" {
+		if got {
+			t.Fatal("malformed auth row must fail closed on PostgreSQL")
+		}
+		return
+	}
+	if !got {
 		t.Fatal("malformed auth row must degrade to local login, not a lockout")
 	}
 }

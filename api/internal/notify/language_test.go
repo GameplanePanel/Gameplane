@@ -229,7 +229,7 @@ func TestFanOutRendersInSinkOrDefaultLanguage(t *testing.T) {
 		`{"sinks":[`+
 			`{"name":"a","kind":"webhook","enabled":true,"configRef":"hook-a","events":["backup.failed"],"language":"fr"},`+
 			`{"name":"b","kind":"webhook","enabled":true,"configRef":"hook-b","events":["backup.failed"]}]}`)
-	n.fanOut(context.Background(), Event{Type: EventBackupFailed, TS: "t", Name: "nightly", Namespace: "ns"})
+	n.fanOut(context.Background(), Event{Type: EventBackupFailed, TS: "t", Name: "nightly", Namespace: "ns", objectUID: "uid-nightly", objectVersion: "1"})
 	mu.Lock()
 	if bodies["a"]["language"] != "fr" {
 		t.Errorf("sink a language = %v; want fr", bodies["a"]["language"])
@@ -241,7 +241,7 @@ func TestFanOutRendersInSinkOrDefaultLanguage(t *testing.T) {
 
 	putConfig(t, store, "i18n", `{}`)
 	bodies = map[string]map[string]any{}
-	n.fanOut(context.Background(), Event{Type: EventBackupFailed, TS: "t", Name: "nightly", Namespace: "ns"})
+	n.fanOut(context.Background(), Event{Type: EventBackupFailed, TS: "t", Name: "nightly", Namespace: "ns", objectUID: "uid-nightly", objectVersion: "2"})
 	mu.Lock()
 	defer mu.Unlock()
 	if bodies["b"]["language"] != "en" {
