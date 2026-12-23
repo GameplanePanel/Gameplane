@@ -6,3 +6,4 @@ Server Login Token to start. Minecraft Bedrock players join over TCP and UDP
 Conan Exiles needs about 9 GB of memory and can take several minutes to stop
 while it saves. Each module's README explains its setup. An install that
 overrides `defaultModuleSource.oci.modules` must add the new names itself.
+[PR #1375](https://github.com/GameplanePanel/Gameplane/pull/1375)
