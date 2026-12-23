@@ -1242,7 +1242,7 @@ Because delivery is push-based and decoupled from the request path, an
 attacker who compromises the database after the fact cannot retroactively
 alter what was already shipped to those destinations. The audit webhook
 delivers from a saved position in the audit table and retries until the
-receiver accepts each event (except one it answers with `400` or `413`, which
+receiver accepts each event (except one it answers with `400` or `413` while it accepts later events, which
 is logged, counted as `rejected` and skipped), so a receiver outage or an API restart delays
 events instead of dropping them, unless audit retention (`api.audit.retentionDays`, off by default) deletes an undelivered event first. `api.audit.retentionKeepUndelivered: true` prevents that only while a durable webhook is active; with the webhook unconfigured or disabled, retention can still delete such events. An event can be delivered twice; drop
 repeats on the receiver with the `id` and `hash` fields. The S3 sink and
@@ -1343,6 +1343,8 @@ justification comments:
 - **design-export.yaml**: the `export` job runs at 90 minutes (no inline justification comment yet).
 - **qualify-release.yaml**: the `consumer` job runs at 50 minutes (no inline justification comment yet).
 - **race-weekly.yaml**: the `race` job runs at 45 minutes (no inline justification comment yet).
+- **stability.yaml**: the `soak` job runs at 355 minutes. It is started by hand only, and its
+  load phase alone lasts as long as the `duration` input asks for, by default 4 hours.
 
 ### Diagnostics redaction and secret confinement
 

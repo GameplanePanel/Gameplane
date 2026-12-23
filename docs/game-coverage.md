@@ -33,6 +33,11 @@ Every Gameplane-shipped game module is listed here with its join-protocol covera
 | `ark-survival-evolved` | ARK: Survival Evolved | blocked-doc | QUERY | TestGameServer_ArkSurvivalEvolvedBot_Query | bot-heavy | — | Unreal Engine 4 custom net driver; A2S query verified but ShooterGame client login handshake requires reverse-engineering | documentation |
 | `arma-reforger` | Arma Reforger | blocked-doc | QUERY | TestGameServer_ArmaReforgerBot_Query | bot-heavy | — | Bohemia Interactive Enfusion engine proprietary network protocol; A2S query verified but backend authentication format undocumented | documentation |
 | `squad` | Squad | blocked-doc | QUERY | TestGameServer_SquadBot_Query | bot-heavy | — | Unreal Engine 4 network stack; Steam A2S query verified but client connection handshake format undocumented | documentation |
+| `minecraft-bedrock` | Minecraft: Bedrock Edition | covered-in-ci | JOINED | TestGameServer_MinecraftBedrockBot_Joined | bot-fast | 2026-12-23 | — | — |
+| `core-keeper` | Core Keeper | blocked-doc | QUERY | TestGameServer_CoreKeeperBot_Query | bot-fast | — | Unity netcode over Steam sockets; wire format undocumented | documentation |
+| `conan-exiles` | Conan Exiles | blocked-doc | QUERY | TestGameServer_ConanExilesBot_Query | bot-heavy | — | Unreal Engine 5 custom network protocol; login handshake undocumented | documentation |
+| `unturned` | Unturned | blocked-doc | QUERY | TestGameServer_UnturnedBot_Query | bot-heavy | — | Steam networking handshake with an auth ticket; wire format undocumented | documentation |
+| `vintage-story` | Vintage Story | blocked-doc | — | TestGameServer_VintageStory_RCON | bot-fast | — | Custom protobuf protocol with an account check; login handshake undocumented | documentation |
 | `minecraft-proxy` | Minecraft Proxy (Velocity, Waterfall, BungeeCord) | out-of-scope-by-design | — | — | — | — | A proxy has no world of its own; a join is forwarded to a backend Minecraft server, so the join protocol is the minecraft-java one already covered | architectural |
 
 ## Covered (in CI)
@@ -41,6 +46,7 @@ These modules have a real protocol-join test that runs in the `bot-fast` bucket 
 
 - **minecraft-java**: Login state machine via Encryption Request rejection (offline-mode). Runs ~3 minutes.
 - **terraria**: TCP message frames with per-player handshake and WorldData packet. Runs ~2 minutes.
+- **minecraft-bedrock**: Full join with a real client library until the player spawns, with Xbox sign-in off. The client and the server version are pinned together.
 
 ## Covered (deferred)
 
@@ -77,6 +83,10 @@ These modules lack a join-protocol client. The reason is documented as temporary
 - **ark-survival-evolved**: Unreal Engine 4 custom net driver. A2S query verified but ShooterGame client login handshake requires reverse-engineering.
 - **arma-reforger**: Bohemia Interactive Enfusion engine proprietary network protocol. A2S query verified but backend authentication format is undocumented.
 - **squad**: Unreal Engine 4 network stack. Steam A2S query verified but client connection handshake format is undocumented.
+- **core-keeper**: Unity netcode over Steam sockets, undocumented. A CI test reads the Steam A2S answer on the port above the game port.
+- **conan-exiles**: Unreal Engine 5 custom network protocol, undocumented. The A2S query is verified by hand; the server needs about 9 GB of memory, so its test does not run in CI.
+- **unturned**: Steam networking handshake with an auth ticket, undocumented. The server only starts with a Steam login token, so its A2S test does not run in CI.
+- **vintage-story**: Custom protobuf protocol with an account check, undocumented, and no query protocol. A CI test reads the player count over RCON instead.
 
 ## Out of Scope by Design
 

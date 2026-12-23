@@ -138,7 +138,18 @@ func TestPostgresAuditBlackholeRecovery(t *testing.T) {
 	}
 
 	fault.enabled.Store(false)
-	verify(1)
+	// Records refused while the queue was full are written once the database answers.
+	if !a.WaitLateWrites(ctx) {
+		t.Fatal("deferred audit records were not written after recovery")
+	}
+	var rows int64
+	if err := store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_events").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows < 2 {
+		t.Fatalf("rows after recovery = %d, want the first row and the deferred ones", rows)
+	}
+	verify(rows)
 	// Let retention write its checkpoint, then stall its DELETE. Both
 	// changes must roll back together when the deadline expires.
 	blocker, err := schemaStore.DB.BeginTx(ctx, nil)
@@ -157,14 +168,14 @@ func TestPostgresAuditBlackholeRecovery(t *testing.T) {
 	if err := blocker.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	verify(1)
-	if n, err := a.Prune(ctx, time.Now().Add(time.Hour)); err != nil || n != 1 {
+	verify(rows)
+	if n, err := a.Prune(ctx, time.Now().Add(time.Hour)); err != nil || n != rows {
 		t.Fatalf("prune after recovery = %d, %v", n, err)
 	}
 	if err := write(ctx); err != nil {
 		t.Fatal(err)
 	}
-	verify(1) // New row chains off the checkpoint. Lost attempts were not replayed.
+	verify(1) // New row chains off the checkpoint. Attempts that reached the database were not replayed.
 }
 
 func TestPostgresAuditConcurrentReplicas(t *testing.T) {

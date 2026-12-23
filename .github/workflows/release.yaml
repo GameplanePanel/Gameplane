@@ -355,6 +355,18 @@ jobs:
     with:
       release_tag: ${{ github.ref_name }}
 
+  # What CI tested for this commit, and what it did not. The release is immutable
+  # once published, so the report has to exist before the next job.
+  report:
+    name: report
+    needs: consumer
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-report.yaml
+    with:
+      release: ${{ github.ref_name }}
+
   # Publish the GitHub Release page for the tag, with the matching CHANGELOG
   # section as the notes. beta.3's page was created by hand and beta.4's was
   # forgotten entirely — this makes the page part of the release, not a
@@ -365,7 +377,7 @@ jobs:
     timeout-minutes: 15 # applied by extension per D-A, pending maintainer confirmation
     permissions:
       contents: write
-    needs: consumer
+    needs: report
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: extract changelog section
@@ -411,6 +423,10 @@ jobs:
             exit 1
           fi
           cat image-digests.yaml
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualification-report
+          path: qualification
       - name: create release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -425,16 +441,21 @@ jobs:
           case "$GITHUB_REF_NAME" in
             *-*) args+=(--prerelease) ;;
           esac
+          # The short qualification table closes the changelog section, or opens
+          # the generated notes (gh puts given notes before generated ones).
           if [ -f notes.md ]; then
+            printf '\n' >> notes.md
+            cat qualification/summary.md >> notes.md
             args+=(--notes-file notes.md)
           else
-            args+=(--generate-notes)
+            args+=(--generate-notes --notes-file qualification/summary.md)
           fi
           # Ship the signature-verification key with the release once it is
           # committed in the repo.
           assets=()
           if [ -f signing/cosign.pub ]; then assets=(signing/cosign.pub); fi
           assets+=(image-digests.yaml)
+          assets+=(qualification/qualification-report.md qualification/qualification-report.json)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             "${args[@]}" "${assets[@]}"
 

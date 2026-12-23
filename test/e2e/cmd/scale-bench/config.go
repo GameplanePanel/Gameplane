@@ -20,6 +20,8 @@ type config struct {
 	viewers, singleOps               int
 	bringupQPS                       float64
 	window, settle, stepTimeout      time.Duration
+	soak, soakCycle, soakQuiet       time.Duration
+	soakServers, realServers         int
 	cleanupOnly, keep, skipRestart   bool
 }
 
@@ -58,6 +60,11 @@ func parseFlags(args []string, errOut io.Writer) (config, error) {
 	fs.DurationVar(&c.stepTimeout, "step-timeout", 20*time.Minute, "bring-up and teardown timeout")
 	fs.Float64Var(&c.bringupQPS, "bringup-qps", 20, "creates per second (0 = unthrottled)")
 	fs.IntVar(&c.singleOps, "single-ops", 10, "single create/delete probes per step")
+	fs.DurationVar(&c.soak, "soak", 0, "run the stability test for this long instead of the steps")
+	fs.DurationVar(&c.soakCycle, "soak-cycle", 10*time.Minute, "stability test: length of one load and quiet cycle")
+	fs.DurationVar(&c.soakQuiet, "soak-quiet", 150*time.Second, "stability test: quiet part of each cycle")
+	fs.IntVar(&c.soakServers, "soak-servers", 25, "stability test: simulated GameServers")
+	fs.IntVar(&c.realServers, "real-servers", 2, "stability test: GameServers with a real pod and agent")
 	fs.StringVar(&c.out, "out", "scale-bench-out", "output directory")
 	fs.StringVar(&c.label, "label", "run", "name of the run")
 	fs.BoolVar(&c.cleanupOnly, "cleanup-only", false, "delete all benchmark fixtures and exit")
@@ -75,6 +82,12 @@ func parseFlags(args []string, errOut io.Writer) (config, error) {
 	}
 	if c.viewers < 0 || c.singleOps < 0 || c.bringupQPS < 0 || c.window <= 0 || c.settle < 0 || c.stepTimeout <= 0 {
 		return c, errors.New("counts and durations must not be negative; window and step-timeout must be positive")
+	}
+	if c.soak > 0 && (c.soak < c.soakCycle || c.soakQuiet < time.Minute || c.soakCycle < 2*c.soakQuiet) {
+		return c, errors.New("--soak must hold at least one --soak-cycle, --soak-quiet must be at least 1m and at most half a cycle")
+	}
+	if c.soak < 0 || c.soakServers < 1 || c.realServers < 1 {
+		return c, errors.New("--soak must not be negative; --soak-servers and --real-servers must be at least 1")
 	}
 	if !c.cleanupOnly && (c.apiURL == "" || c.adminUser == "" || c.adminPassFile == "") {
 		return c, errors.New("--api-url, --admin-user and --admin-password-file are required")

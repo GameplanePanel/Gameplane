@@ -21,7 +21,7 @@ var (
 )
 
 var keptPrefixes = []string{
-	"process_", "go_memstats_heap_inuse_bytes", "controller_runtime_reconcile", "workqueue_",
+	"process_", "go_goroutines", "go_memstats_heap_inuse_bytes", "controller_runtime_reconcile", "workqueue_",
 	"rest_client_requests_total", "apiserver_request_total", "apiserver_storage_objects",
 	"apiserver_resource_objects",
 }

@@ -267,9 +267,10 @@ EOF
 # bot-fast is a DIFFERENT set from fastGameSet (gamebot_helpers_e2e_test.go).
 # fastGameSet is the default game scope for a manual/local
 # GAMEPLANE_E2E_GAME_BOT=1 run with GAMEPLANE_E2E_GAMES unset: minecraft-java,
-# terraria, factorio, garrys-mod, tmodloader, beammp (six games). bot-fast is
-# the narrower CI bucket below: only three of those six games (minecraft-java,
-# terraria, garrys-mod) plus the wake-on-connect tests.
+# terraria, factorio, garrys-mod, tmodloader, beammp, minecraft-bedrock,
+# core-keeper, vintage-story (nine games). bot-fast is
+# the narrower CI bucket below: only six of those nine games (minecraft-java,
+# terraria, garrys-mod, minecraft-bedrock, core-keeper, vintage-story) plus the wake-on-connect tests.
 # factorio, tmodloader and beammp are in fastGameSet but are bucketed under
 # bot-heavy instead, mainly to stay within the GitHub runner's disk budget in
 # CI — see the bot-heavy comments below for the per-game rationale.
@@ -277,6 +278,9 @@ bucket_bot_fast() { cat <<'EOF'
 TestGameServer_MinecraftJavaBot_Joined
 TestGameServer_TerrariaBot_Joined
 TestGameServer_GarrysModBot_Query
+TestGameServer_MinecraftBedrockBot_Joined
+TestGameServer_CoreKeeperBot_Query
+TestGameServer_VintageStory_RCON
 TestGameServer_WakeOnConnect_PingDoesNotWake
 TestGameServer_WakeOnConnect_LoginWakes
 TestColdWakeFleet_ConcurrentJoins
@@ -339,12 +343,15 @@ EOF
 #   TestGameServer_TheIsleBot_Query: 20Gi storage + UE4 + SteamCMD download (exceeds runner disk)
 #   TestGameServer_TModLoaderBot_Query: 5Gi storage + .NET/SteamCMD download (exceeds runner disk)
 #   TestGameServer_MinecraftJavaCustomVersionBot_Joined: a second real Minecraft boot (spec 050), kept off the bot-fast runners
+#   TestGameServer_ConanExilesBot_Query: 40Gi storage + 10Gi memory requests (exceeds runner memory)
+#   TestGameServer_UnturnedBot_Query: needs a Steam Game Server Login Token, which CI does not have
 bucket_bot_heavy() { cat <<'EOF'
 TestGameServer_ArkBot_Query
 TestGameServer_ArkSurvivalEvolvedBot_Query
 TestGameServer_ArkSurvival_ClusterPersistence
 TestGameServer_ArmaReforgerBot_Query
 TestGameServer_BeamMPBot_Query
+TestGameServer_ConanExilesBot_Query
 TestGameServer_CS2Bot_Query
 TestGameServer_DayZBot_Query
 TestGameServer_DayZ_Workshop
@@ -371,6 +378,7 @@ TestGameServer_TeamFortress2_RCON
 TestGameServer_TheIsleBot_Query
 TestGameServer_TModLoaderBot_Query
 TestGameServer_TModLoader_Mods
+TestGameServer_UnturnedBot_Query
 TestGameServer_ValheimBot_Query
 TestGameServer_VRisingBot_Query
 EOF
@@ -444,6 +452,8 @@ EOF
 }
 
 bucket_postgres_pitr() { printf '%s\n' TestPanel_PostgresPointInTimeRecovery; }
+# Starts from the previous PUBLISHED release on PostgreSQL; owns its cluster.
+bucket_postgres_upgrade() { printf '%s\n' TestUpgrade_PostgresFromPreviousRelease; }
 bucket_postgres_ha() { printf '%s\n' TestPanel_PostgresActiveActiveFailover; }
 
 # One sequential lifecycle test that runs `helm upgrade --reuse-values` (1m
@@ -596,7 +606,7 @@ EOF
 }
 
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns
 }
 
 list_bucket() {
@@ -614,6 +624,7 @@ list_bucket() {
 	upgrade) bucket_upgrade ;;
 	postgres-availability) bucket_postgres_availability ;;
 	postgres-pitr) bucket_postgres_pitr ;;
+	postgres-upgrade) bucket_postgres_upgrade ;;
 	postgres-ha) bucket_postgres_ha ;;
 	telemetry) bucket_telemetry ;;
 	capture-overhead) bucket_capture_overhead ;;

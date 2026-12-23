@@ -23,16 +23,17 @@ import (
 )
 
 // fastGameSet lists the games run by default when GAMEPLANE_E2E_GAME_BOT=1 is
-// set and GAMEPLANE_E2E_GAMES is unset. These six cover a JOINED Java protocol
+// set and GAMEPLANE_E2E_GAMES is unset. These cover a JOINED Java protocol
 // (Minecraft), a JOINED .NET protocol (Terraria), a hand-rolled UDP protocol
 // (Factorio), the shared Source family (Garry's Mod), a modded .NET protocol
-// (tModLoader) and a UDP-based multiplayer protocol (BeamMP). They boot
-// quickly (minutes at most) and fit within a single kind node.
+// (tModLoader), a UDP-based multiplayer protocol (BeamMP), Bedrock's HTTP and
+// UDP join (Minecraft Bedrock), and two small servers (Core Keeper, Vintage
+// Story). They boot quickly (minutes at most) and fit within a single kind node.
 //
 // fastGameSet is NOT the same axis as buckets.sh's "bot-fast" CI bucket: the
 // CI bot-fast bucket only runs TestGameServer_MinecraftJavaBot_Joined,
-// TestGameServer_TerrariaBot_Joined and TestGameServer_GarrysModBot_Query
-// (plus the wake-on-connect tests) to stay within GitHub runner disk limits.
+// TestGameServer_TerrariaBot_Joined, TestGameServer_GarrysModBot_Query and the
+// Bedrock, Core Keeper and Vintage Story tests (plus the wake-on-connect tests) to stay within GitHub runner disk limits.
 // fastGameSet is the broader default scope for a manual/local
 // GAMEPLANE_E2E_GAME_BOT=1 run; factorio, tmodloader and beammp are in
 // fastGameSet but are excluded from CI's bot-fast bucket and instead
@@ -41,7 +42,7 @@ import (
 // rationale, including the per-game notes on why each one is heavy.
 var fastGameSet = []string{
 	"minecraft-java", "terraria", "factorio", "garrys-mod",
-	"tmodloader", "beammp",
+	"tmodloader", "beammp", "minecraft-bedrock", "core-keeper", "vintage-story",
 }
 
 // heavyGameSet lists the games not in the fast set. These are opt-in only
@@ -55,7 +56,7 @@ var heavyGameSet = []string{
 	"fivem", "team-fortress-2", "farming-simulator-25", "euro-truck-simulator-2",
 	"mount-and-blade-2-bannerlord", "left-4-dead-2", "the-isle",
 	"ark-survival-evolved", "arma-reforger", "squad",
-	"nuclear-option",
+	"nuclear-option", "conan-exiles", "unturned",
 }
 
 // parseGameScope parses GAMEPLANE_E2E_GAMES and returns the set of games to test,

@@ -96,6 +96,7 @@ method to repeat. None of them is a capacity claim.
 | Cold starts | A burst of clients joining sleeping servers, with join time and retries per target. | [Wake qualification](wake-qualification.md) |
 | Relay throughput | frp UDP over a loopback route: 1,024 packets per second met a budget of 0.1% loss and 5 ms p99 round trip and jitter. Cross-node, WAN and hosted routes are not measured. | [Relay health](relay-health.md) |
 | Panel load by server count | Operator, API and Kubernetes API load, and dashboard response times, at 10 to 1000 servers with simulated game pods. Run by hand, not in CI. | [Scalability](scalability.md) |
+| Panel stability over time | Idle goroutines, open files and memory of the operator, API and agents under repeated connections and server operations, and recovery from restarts of the Kubernetes API server, the API and the operator. Run by hand, not in CI. | [Stability](stability.md) |
 | Panel recovery time | Time to restore a SQLite panel database and pass the acceptance checks, recorded per CI run. | [Panel recovery](panel-recovery.md#automated-ci-drill-and-measured-results) |
 
 ## Qualify your own tier

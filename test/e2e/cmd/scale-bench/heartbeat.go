@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,8 +49,11 @@ func newHeartbeats(ctx context.Context, dyn dynamic.Interface, namespace string)
 	return &heartbeats{ctx: ctx, dyn: dyn, namespace: namespace, cancels: map[string]context.CancelFunc{}}
 }
 
-// set starts or stops the heartbeat of one server.
+// set starts or stops the heartbeat of one server. Real servers have an agent.
 func (h *heartbeats) set(server string, ready bool, podUID string) {
+	if strings.HasPrefix(server, realPrefix) {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	cancel, running := h.cancels[server]

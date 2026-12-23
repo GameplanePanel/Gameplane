@@ -591,11 +591,11 @@ console, configFiles), **factorio** (tag catalog, pty console,
 wizard-managed server-settings.json, portal registry), **palworld**
 (wrapper channels, REST admin API console, pak mods). The full
 catalog also includes 7-days-to-die, ark-survival-ascended,
-ark-survival-evolved, arma-reforger, beammp, cs2, dayz, dont-starve-together,
+ark-survival-evolved, arma-reforger, beammp, conan-exiles, core-keeper, cs2, dayz, dont-starve-together,
 enshrouded, euro-truck-simulator-2, farming-simulator-25, fivem, garrys-mod,
-left-4-dead-2, mount-and-blade-2-bannerlord, nuclear-option,
+left-4-dead-2, minecraft-bedrock, mount-and-blade-2-bannerlord, nuclear-option,
 project-zomboid, rust, satisfactory, squad, team-fortress-2, the-isle,
-tmodloader, v-rising, and minecraft-proxy (see [Game Coverage](game-coverage.md) for full protocol and testing status).
+tmodloader, unturned, v-rising, vintage-story, and minecraft-proxy (see [Game Coverage](game-coverage.md) for full protocol and testing status).
 
 ### Branding
 
