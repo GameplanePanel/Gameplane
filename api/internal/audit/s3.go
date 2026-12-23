@@ -15,15 +15,18 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/netguard"
 )
 
 // s3Events counts audit-event S3 deliveries by outcome. Like the webhook
 // counter, a "dropped" or "failed" delta is operationally important — it means
-// the external audit mirror has a gap — so it's surfaced at /metrics.
+// the external audit mirror is behind or has a gap — so it's surfaced at
+// /metrics. A durable sink counts a batch as "failed" on every failed attempt
+// and uploads it later; "retained" counts rows retention kept for it.
 var s3Events = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "gameplane_audit_s3_events_total",
-	Help: "Audit-event S3 deliveries by result (sent, failed, dropped).",
+	Help: "Audit-event S3 deliveries by result (sent, failed, dropped, retained).",
 }, []string{"result"})
 
 const (
@@ -31,18 +34,22 @@ const (
 	s3FlushCountSize = 100
 	s3FlushByteSize  = 1024 * 1024 // 1 MiB
 	s3FlushInterval  = 5 * time.Second
+	s3UploadTimeout  = 10 * time.Second // per attempt
 )
 
 // S3Sink mirrors each audit event to an S3-compatible endpoint by batching
-// events as NDJSON lines into objects. Delivery is best-effort and fully
-// decoupled from the request path: events are handed to a bounded buffer and
-// shipped by a single background worker, so a slow or unreachable endpoint
-// never blocks — or fails — an audited request. The database stays the source
-// of truth; this is the same "mirror, don't gate" contract as the webhook sink,
-// just batched into S3 objects rather than individual POSTs.
+// events as NDJSON lines into objects. Delivery is fully decoupled from the
+// request path, so a slow or unreachable endpoint never blocks — or fails — an
+// audited request. The database stays the source of truth; this is the same
+// "mirror, don't gate" contract as the webhook sink, just batched into S3
+// objects rather than individual POSTs.
 //
-// Buffered events not yet flushed are lost on crash (same model as the webhook
-// sink).
+// A sink built with NewDurableS3Sink (what the API runs) reads committed audit
+// rows from a saved position and retries until the endpoint accepts them; see
+// s3_delivery.go. A sink built with NewS3Sink alone has no store: it ships
+// events from a bounded in-memory buffer, best-effort, and buffered events not
+// yet flushed are lost on crash. The durable sink keeps that buffer only for an
+// event whose database write failed, which has no row to deliver from.
 type S3Sink struct {
 	endpoint   string
 	bucket     string
@@ -50,6 +57,13 @@ type S3Sink struct {
 	client     *minio.Client
 	ch         chan Event
 	seqCounter *atomic.Uint64
+
+	// Set by NewDurableS3Sink (see s3_delivery.go).
+	store   *db.Store
+	holder  string
+	wake    chan struct{}
+	waiting atomic.Int64 // rows committed since the last pass started
+	tuning  s3Tuning
 }
 
 // S3Config holds the configuration needed to create an S3Sink.
@@ -76,6 +90,12 @@ var ErrS3PlainHTTP = errors.New("plain-HTTP S3 audit endpoints are not supported
 // is otherwise not validated at startup — validation happens on first flush.
 // Call Start to launch the delivery worker.
 func NewS3Sink(cfg S3Config) (*S3Sink, error) {
+	return newS3Sink(cfg, 0)
+}
+
+// newS3Sink is NewS3Sink with a limit on the requests the S3 client itself
+// makes per upload (0 keeps the client's default).
+func newS3Sink(cfg S3Config, maxRetries int) (*S3Sink, error) {
 	if cfg.Insecure && netguard.RequireHTTPS("http://"+cfg.Endpoint) != nil {
 		return nil, ErrS3PlainHTTP
 	}
@@ -87,6 +107,8 @@ func NewS3Sink(cfg S3Config) (*S3Sink, error) {
 		Creds:  credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
 		Secure: !cfg.Insecure,
 		Region: region,
+
+		MaxRetries: maxRetries,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("s3 client init: %w", err)
@@ -116,6 +138,10 @@ func (s *S3Sink) Enqueue(e Event) {
 // drains whatever is already buffered within a short deadline. It blocks; run
 // it in a goroutine.
 func (s *S3Sink) Start(ctx context.Context) {
+	if s.durable() {
+		s.runDurable(ctx)
+		return
+	}
 	ticker := time.NewTicker(s3FlushInterval)
 	defer ticker.Stop()
 
@@ -204,28 +230,8 @@ func (s *S3Sink) pushBatch(parentCtx context.Context, events []Event) {
 			time.Sleep(delay)
 		}
 
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), 10*time.Second)
-		_, err := s.client.PutObject(ctx, s.bucket, key,
-			bytes.NewReader(body), int64(len(body)),
-			minio.PutObjectOptions{
-				ContentType: "application/x-ndjson",
-				// Our batches are single-part PUTs bounded well under the
-				// multipart threshold, so there's no streaming benefit here —
-				// but minio-go's default behavior for a known-size PUT against
-				// a non-TLS endpoint is still to sign the payload with
-				// STREAMING-AWS4-HMAC-SHA256-PAYLOAD and wrap the body in
-				// aws-chunked framing on the wire (see api.go's newRequest:
-				// the streaming branch is keyed on "!c.secure", independent of
-				// any MD5 option). Several self-hosted S3-compatible stores —
-				// and this package's own tests, which talk plain HTTP to an
-				// httptest server — don't expect that framing and choke on
-				// it. DisableContentSha256 forces the plain, non-chunked V4
-				// signer (X-Amz-Content-Sha256: UNSIGNED-PAYLOAD) so the
-				// wire body is exactly the NDJSON bytes above.
-				DisableContentSha256: true,
-			})
-		cancel()
-
+		// Detached from the worker's context: a shutdown lets it finish.
+		err := s.putObject(context.WithoutCancel(parentCtx), key, body)
 		if err == nil {
 			s3Events.WithLabelValues("sent").Add(float64(len(events)))
 			return
@@ -251,14 +257,46 @@ func (s *S3Sink) pushBatch(parentCtx context.Context, events []Event) {
 		"bucket", s.bucket, "key", key, "events", len(events))
 }
 
+// putObject makes one upload attempt, bounded by s3UploadTimeout.
+func (s *S3Sink) putObject(parent context.Context, key string, body []byte) error {
+	ctx, cancel := context.WithTimeout(parent, s3UploadTimeout)
+	defer cancel()
+	_, err := s.client.PutObject(ctx, s.bucket, key,
+		bytes.NewReader(body), int64(len(body)),
+		minio.PutObjectOptions{
+			ContentType: "application/x-ndjson",
+			// Our batches are single-part PUTs bounded well under the
+			// multipart threshold, so there's no streaming benefit here —
+			// but minio-go's default behavior for a known-size PUT against
+			// a non-TLS endpoint is still to sign the payload with
+			// STREAMING-AWS4-HMAC-SHA256-PAYLOAD and wrap the body in
+			// aws-chunked framing on the wire (see api.go's newRequest:
+			// the streaming branch is keyed on "!c.secure", independent of
+			// any MD5 option). Several self-hosted S3-compatible stores —
+			// and this package's own tests, which talk plain HTTP to an
+			// httptest server — don't expect that framing and choke on
+			// it. DisableContentSha256 forces the plain, non-chunked V4
+			// signer (X-Amz-Content-Sha256: UNSIGNED-PAYLOAD) so the
+			// wire body is exactly the NDJSON bytes above.
+			DisableContentSha256: true,
+		})
+	return err
+}
+
 // encodeEvent JSON-encodes a single event as one NDJSON line (the database id
 // is excluded, same payload as the webhook sink) and appends it to buf,
-// including the trailing newline json.Encoder.Encode always writes. It is the
-// sole place that defines the wire encoding, so both the upload body
+// including the trailing newline json.Encoder.Encode always writes. eventFields
+// is the sole place that defines the payload, so both the upload body
 // (encodeNDJSON) and the buffered-byte size tracked in Start stay in sync —
 // summing encodeEvent's output per event is exact, not an estimate, since
 // NDJSON lines are encoded independently with no cross-event interaction.
 func encodeEvent(buf *bytes.Buffer, e Event) {
+	_ = json.NewEncoder(buf).Encode(eventFields(e))
+}
+
+// eventFields returns an event's payload without its database id. A durable
+// upload adds the row's id and hash (encodeRows).
+func eventFields(e Event) map[string]any {
 	p := map[string]any{
 		"ts":     e.TS,
 		"actor":  e.Actor,
@@ -278,7 +316,7 @@ func encodeEvent(buf *bytes.Buffer, e Event) {
 	if e.Source != "" {
 		p["source"] = e.Source
 	}
-	_ = json.NewEncoder(buf).Encode(p)
+	return p
 }
 
 // encodeNDJSON encodes events as NDJSON (one JSON object per line),
@@ -304,6 +342,11 @@ func (s *S3Sink) objectKey() string {
 		now.Year(), now.Month(), now.Day(),
 		now.Hour(), now.Minute(), now.Second(), micro, seq)
 
+	return s.withPrefix(key)
+}
+
+// withPrefix puts the configured prefix, if any, before an object key.
+func (s *S3Sink) withPrefix(key string) string {
 	if s.prefix == "" {
 		return key
 	}

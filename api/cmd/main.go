@@ -292,12 +292,12 @@ func main() {
 			done := make(chan struct{})
 			go func() { webhook.Start(ctx); close(done) }()
 			webhookDone = done
-			auditOpts = append(auditOpts, audit.WithWebhookSink(webhook), audit.WithRetentionKeepUndelivered(cfg.auditKeepUndelivered))
+			auditOpts = append(auditOpts, audit.WithWebhookSink(webhook))
 			logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
 		}
 	}
 	if cfg.auditS3Endpoint != "" && cfg.auditS3Bucket != "" {
-		s3Sink, err := audit.NewS3Sink(audit.S3Config{
+		s3Sink, err := audit.NewDurableS3Sink(audit.S3Config{
 			Endpoint:  cfg.auditS3Endpoint,
 			Bucket:    cfg.auditS3Bucket,
 			Prefix:    cfg.auditS3Prefix,
@@ -305,7 +305,7 @@ func main() {
 			Insecure:  cfg.auditS3Insecure,
 			AccessKey: cfg.auditS3AccessKey,
 			SecretKey: cfg.auditS3SecretKey,
-		})
+		}, store)
 		if err != nil {
 			// Includes a leftover --audit-s3-insecure (audit.ErrS3PlainHTTP):
 			// the sink stays off, audit events still land in the database.
@@ -317,6 +317,9 @@ func main() {
 			auditOpts = append(auditOpts, audit.WithS3Sink(s3Sink))
 			logger.Info("audit s3 sink enabled", "endpoint", cfg.auditS3Endpoint, "bucket", cfg.auditS3Bucket)
 		}
+	}
+	if webhookDone != nil || s3Done != nil {
+		auditOpts = append(auditOpts, audit.WithRetentionKeepUndelivered(cfg.auditKeepUndelivered))
 	}
 	auditor := audit.New(store, auditOpts...)
 	// Wire every OIDC provider to the auditor for role-assignment audit events (FR-014):
@@ -675,7 +678,8 @@ func main() {
 			logger.Warn("audit webhook drain did not finish before deadline")
 		}
 	}
-	// The S3 worker drains buffered events similarly on ctx cancellation.
+	// The S3 worker makes one last upload pass similarly on ctx cancellation;
+	// rows it does not upload go out after the next start.
 	if s3Done != nil {
 		select {
 		case <-s3Done:
@@ -851,7 +855,7 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.updateChannel, "update-channel", envOr("GAMEPLANE_UPDATE_CHANNEL", ""), "informational release-channel label shown in the dashboard (mirrors the chart's updates.channel; Gameplane upgrades happen via Helm)")
 	fs.StringVar(&c.curseforgeAPIKey, "curseforge-api-key", envOr("GAMEPLANE_CURSEFORGE_API_KEY", ""), "CurseForge API key (enables the CurseForge mod-registry provider; empty = hidden)")
 	fs.IntVar(&c.auditRetentionDays, "audit-retention-days", envOrInt("GAMEPLANE_AUDIT_RETENTION_DAYS", 0), "delete audit events older than this many days (0 = keep forever)")
-	fs.BoolVar(&c.auditKeepUndelivered, "audit-retention-keep-undelivered", envOr("GAMEPLANE_AUDIT_RETENTION_KEEP_UNDELIVERED", "") == "true", "never let audit retention delete events the audit webhook has not delivered yet")
+	fs.BoolVar(&c.auditKeepUndelivered, "audit-retention-keep-undelivered", envOr("GAMEPLANE_AUDIT_RETENTION_KEEP_UNDELIVERED", "") == "true", "never let audit retention delete events the audit webhook or S3 sink has not delivered yet")
 	fs.BoolVar(&c.auditStdout, "audit-stdout", envOr("GAMEPLANE_AUDIT_STDOUT", "") == "true", "also emit each audit event as a structured stdout log line (for external log aggregation)")
 	fs.StringVar(&c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = disabled)")
 	// The auth header is a credential, so it comes from the environment (a

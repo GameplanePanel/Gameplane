@@ -59,7 +59,7 @@ type Auditor struct {
 	webhook *WebhookSink // outbound HTTP push sink; nil disables it
 	s3      *S3Sink      // S3 batch sink; nil disables it
 
-	// keepUndelivered stops retention from pruning rows the durable webhook
+	// keepUndelivered stops retention from pruning rows a durable sink
 	// has not handled yet (see WithRetentionKeepUndelivered).
 	keepUndelivered bool
 
@@ -83,10 +83,10 @@ func WithStdoutSink(logger *slog.Logger) Option {
 }
 
 // WithRetentionKeepUndelivered makes retention keep every row the durable
-// webhook has not delivered, however old: a long receiver outage then grows
-// the audit table instead of losing events. A row the receiver refused for
-// good (see deliveryRejected) counts as handled and can be pruned. It has no
-// effect without a durable webhook sink. Off by default.
+// webhook or S3 sink has not delivered, however old: a long outage of either
+// then grows the audit table instead of losing events. A row the webhook
+// receiver refused for good (see deliveryRejected) counts as handled and can be
+// pruned. It has no effect without a durable sink. Off by default.
 func WithRetentionKeepUndelivered(keep bool) Option {
 	return func(a *Auditor) { a.keepUndelivered = keep }
 }
@@ -100,7 +100,8 @@ func WithWebhookSink(s *WebhookSink) Option {
 
 // WithS3Sink batches each audited event into NDJSON objects written to an
 // S3-compatible endpoint. A nil sink leaves it disabled (the default). The
-// sink's worker must be started (sink.Start) by the caller; see NewS3Sink.
+// sink's worker must be started (sink.Start) by the caller; see NewDurableS3Sink
+// and NewS3Sink.
 func WithS3Sink(s *S3Sink) Option {
 	return func(a *Auditor) { a.s3 = s }
 }
@@ -540,12 +541,24 @@ func (a *Auditor) appendEvent(ctx context.Context, tx *sql.Tx, e Event) error {
 		return fmt.Errorf("write audit head: %w", err)
 	}
 	if a.webhook.durable() {
-		if err := ensureWebhookCursorTx(ctx, tx, newID); err != nil {
+		if err := webhookPosition.ensureTx(ctx, tx, newID); err != nil {
+			return err
+		}
+	}
+	if a.s3.durable() {
+		if err := s3Position.ensureTx(ctx, tx, newID); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+// notifySinks hands a recorded event to the webhook and S3 sinks. Call it once
+// per event, when it is known whether its row was stored.
+func (a *Auditor) notifySinks(e Event, stored bool) {
+	a.notifyWebhook(e, stored)
+	a.notifyS3(e, stored)
 }
 
 // notifyWebhook hands a recorded event to the webhook sink. A durable sink
@@ -561,6 +574,18 @@ func (a *Auditor) notifyWebhook(e Event, stored bool) {
 		return
 	}
 	a.webhook.Enqueue(e)
+}
+
+// notifyS3 is notifyWebhook for the S3 sink.
+func (a *Auditor) notifyS3(e Event, stored bool) {
+	if a.s3 == nil {
+		return
+	}
+	if stored && a.s3.durable() {
+		a.s3.Wake()
+		return
+	}
+	a.s3.Enqueue(e)
 }
 
 // previousHash returns the hash to chain the next insert from: the current
@@ -946,10 +971,7 @@ func (a *Auditor) recordRequest(req *http.Request, holder *auth.ActorHolder, sta
 		a.sink.Info("audit", attrs...)
 	}
 	if outcome != writeDeferred {
-		a.notifyWebhook(ev, outcome == writeStored)
-	}
-	if a.s3 != nil {
-		a.s3.Enqueue(ev)
+		a.notifySinks(ev, outcome == writeStored)
 	}
 }
 
@@ -1020,10 +1042,7 @@ func (a *Auditor) writeSync(ctx context.Context, actor, method, path, target, re
 		}
 		a.sink.Info("audit", attrs...)
 	}
-	a.notifyWebhook(ev, true)
-	if a.s3 != nil {
-		a.s3.Enqueue(ev)
-	}
+	a.notifySinks(ev, true)
 
 	return nil
 }
@@ -1217,23 +1236,19 @@ func (a *Auditor) Stream(ctx context.Context, f StreamFilter, fn func(Event) err
 // chainCheckpoint) so Verify can still validate the hash-chain link into the
 // first surviving row after the boundary row itself is gone.
 func (a *Auditor) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
-	var deleted, undelivered int64
-	keep := a.keepUndelivered && a.webhook.durable()
+	var deleted int64
+	sinks := a.durableSinks()
 	err := a.chainTransaction(ctx, "prune", 30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 		cutoffStr := cutoff.UTC().Format(time.RFC3339)
 		maxID := int64(math.MaxInt64)
-		if a.webhook.durable() {
-			n, err := countUndeliveredBefore(ctx, tx, cutoffStr)
+		for i := range sinks {
+			n, lastID, err := sinks[i].position.undeliveredBeforeTx(ctx, tx, cutoffStr)
 			if err != nil {
 				return err
 			}
-			undelivered = n
-			if keep && n > 0 {
-				lastID, err := webhookDeliveredID(ctx, tx)
-				if err != nil {
-					return err
-				}
-				maxID = lastID
+			sinks[i].undelivered = n
+			if a.keepUndelivered {
+				maxID = min(maxID, lastID)
 			}
 		}
 		var err error
@@ -1243,22 +1258,50 @@ func (a *Auditor) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	switch {
-	case undelivered > 0 && keep:
-		// The policy holds these rows until the webhook takes them.
-		webhookEvents.WithLabelValues("retained").Add(float64(undelivered))
-		slog.Warn("audit retention kept events the webhook has not delivered", "events", undelivered)
-	case undelivered > 0:
-		// Retention outran an endpoint that stayed down for the whole
-		// window: these rows are gone before the webhook took them.
-		webhookEvents.WithLabelValues("dropped").Add(float64(undelivered))
-		slog.Warn("audit retention removed events the webhook had not delivered", "events", undelivered)
+	for _, s := range sinks {
+		s.reportUndelivered(a.keepUndelivered)
 	}
 	return deleted, nil
 }
 
+// retentionSink is what a retention sweep needs to know about a durable sink.
+type retentionSink struct {
+	position deliveryPosition
+	events   *prometheus.CounterVec
+	// undelivered counts the rows past the cutoff the sink still had to deliver.
+	undelivered int64
+}
+
+func (a *Auditor) durableSinks() []retentionSink {
+	var sinks []retentionSink
+	if a.webhook.durable() {
+		sinks = append(sinks, retentionSink{position: webhookPosition, events: webhookEvents})
+	}
+	if a.s3.durable() {
+		sinks = append(sinks, retentionSink{position: s3Position, events: s3Events})
+	}
+	return sinks
+}
+
+// reportUndelivered counts and logs what a sweep did with the rows the sink
+// had not delivered.
+func (s retentionSink) reportUndelivered(kept bool) {
+	switch {
+	case s.undelivered == 0:
+	case kept:
+		// The policy holds these rows until the sink takes them.
+		s.events.WithLabelValues("retained").Add(float64(s.undelivered))
+		slog.Warn("audit retention kept events the "+s.position.name+" has not delivered", "events", s.undelivered)
+	default:
+		// Retention outran an endpoint that stayed down for the whole
+		// window: these rows are gone before the sink took them.
+		s.events.WithLabelValues("dropped").Add(float64(s.undelivered))
+		slog.Warn("audit retention removed events the "+s.position.name+" had not delivered", "events", s.undelivered)
+	}
+}
+
 // pruneBefore deletes the rows older than cutoffStr whose id is at most maxID
-// (math.MaxInt64 when no row must be kept for the webhook).
+// (math.MaxInt64 when no row must be kept for a sink).
 func pruneBefore(ctx context.Context, tx *sql.Tx, cutoffStr string, maxID int64) (int64, error) {
 	var boundaryID int64
 	var boundaryHash sql.NullString

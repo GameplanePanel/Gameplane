@@ -31,7 +31,7 @@ type writeOutcome int
 const (
 	writeFailed writeOutcome = iota
 	writeStored
-	// writeDeferred means the row is written later; the webhook is notified then.
+	// writeDeferred means the row is written later; the webhook and S3 sinks are notified then.
 	writeDeferred
 )
 
@@ -107,7 +107,7 @@ func (a *Auditor) writeLate(ctx context.Context) {
 			continue
 		}
 		reportChainWrite("insert", err)
-		a.notifyWebhook(e, err == nil)
+		a.notifySinks(e, err == nil)
 
 		l.mu.Lock()
 		l.queue = l.queue[1:]
