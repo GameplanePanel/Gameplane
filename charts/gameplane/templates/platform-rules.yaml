@@ -158,7 +158,7 @@ spec:
           labels: { severity: warning }
           annotations:
             summary: A restore of {{`{{ $labels.server_namespace }}`}}/{{`{{ $labels.server }}`}} failed
-            description: Run kubectl get restores -A, then read the failed Restore status and its Job logs.
+            description: Run kubectl get restores -A, then read status.message of the failed Restore. Its events and Job logs are kept only for a short time.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanerestorefailed
         - alert: GameplaneBackupScheduleStale
           expr: |
@@ -168,7 +168,7 @@ spec:
           labels: { severity: warning }
           annotations:
             summary: Backup schedule {{`{{ $labels.server_namespace }}`}}/{{`{{ $labels.schedule }}`}} has not succeeded since its last run
-            description: Check the latest Backup of this schedule, its Job logs and the repository credentials.
+            description: Read status.message of the latest Backup of this schedule, then check the repository credentials, space and network. Its Job logs are already deleted.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanebackupschedulestale
         - alert: GameplaneBackupScheduleOverdue
           expr: |

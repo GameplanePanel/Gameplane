@@ -642,9 +642,10 @@ func (r *BackupReconciler) mirrorJobStatus(
 	case gameplanev1alpha1.BackupPhaseFailed:
 		cond.Status = metav1.ConditionFalse
 		cond.Reason = "JobFailed"
-		cond.Message = "backup job reported Failed"
+		// The Job and its logs expire soon after this, so keep the evidence here.
+		cond.Message = r.backupJobFailure(ctx, job)
 		if b.Status.Message == "" {
-			b.Status.Message = "backup job reported Failed"
+			b.Status.Message = cond.Message
 			dirty = true
 		}
 	default:
@@ -1076,6 +1077,11 @@ func (r *BackupReconciler) readResticSummary(ctx context.Context, b *gameplanev1
 	return ParseResticSummary(rc)
 }
 
+// backupJobFailure keeps the worker failure evidence that is lost with the Job.
+func (r *BackupReconciler) backupJobFailure(ctx context.Context, job *batchv1.Job) string {
+	return jobFailureSummary(ctx, r.backupAPIReader(), job, "backup job reported Failed")
+}
+
 // fail writes a terminal Failed phase + message + condition to the
 // Backup. Mirrors RestoreReconciler.fail so the two controllers
 // produce identical user-visible signals.
@@ -1138,8 +1144,10 @@ func volumeSnapshotsAvailable(rm meta.RESTMapper) bool {
 // resticInitScript creates the repository when it cannot be opened. A plain
 // fallback covers storage that reports a missing bucket as another error than
 // a missing repository; `restic init` itself refuses a repository that exists.
-// Both errors stay visible in the container log.
-const resticInitScript = "restic cat config --no-lock >/dev/null || restic init"
+// Both errors stay visible in the container log. A wrong password (exit 12)
+// never means a missing repository, so it ends the container with that code,
+// which the Backup status keeps, instead of the plain 1 of a refused init.
+const resticInitScript = "restic cat config --no-lock >/dev/null || { [ $? -ne 12 ] || exit 12; restic init; }"
 
 // buildBackupPodSpec produces the pod for a single restic backup.
 //

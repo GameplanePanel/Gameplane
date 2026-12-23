@@ -215,14 +215,26 @@ Fix scheduling, the volume, the image pull or a hanging shutdown.
 ### GameplaneRestoreFailed
 
 A new Restore entered Failed.
-Read the Restore status and its Job logs.
+Run `kubectl get restores -A`, then read `status.message` of the failed Restore: it keeps the exit code of the worker. Events and Job logs help only soon after the failure, see below.
 Fix the repository or the volume, then restore again.
 
 ### GameplaneBackupScheduleStale
 
 The newest backup of the schedule has not succeeded for 6 hours.
-Check the latest Backup of the schedule and its Job logs.
+Read `status.message` of the latest Backup of the schedule: it keeps the exit code of the worker.
 Fix repository credentials, space or connectivity, then run a backup.
+
+A finished backup or restore Job is deleted with its logs after 10 minutes, and Kubernetes keeps events for about an hour by default. By the time this alert fires, only the status is sure to be left. To see the full log, start a new backup and follow its Job.
+
+Exit codes of the `restic` and `restic-init` containers:
+
+| Code | Meaning |
+|---|---|
+| 1 | Any other failure, such as refused storage credentials, no network or no repository |
+| 3 | Some game files could not be read |
+| 10 | The repository does not exist (restores only) |
+| 11 | The repository stayed locked |
+| 12 | Wrong repository password |
 
 ### GameplaneBackupScheduleOverdue
 
