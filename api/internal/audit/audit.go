@@ -66,6 +66,8 @@ type Auditor struct {
 	// admitted bounds all chain writers, including the one holding chain.
 	admitted chan struct{}
 	chain    chan struct{}
+
+	late lateWrites // request events waiting for a turn to be written
 }
 
 // Option configures an Auditor.
@@ -495,7 +497,7 @@ func (a *Auditor) insertChained(ctx context.Context, ts, actor, method, path, ta
 
 // insertChainedEvent is insertChained for a fully populated Event (including Source).
 func (a *Auditor) insertChainedEvent(ctx context.Context, e Event) error {
-	return a.chainTransaction(ctx, "insert", 2*time.Second, func(ctx context.Context, tx *sql.Tx) error {
+	return a.chainTransaction(ctx, "insert", insertBudget, func(ctx context.Context, tx *sql.Tx) error {
 		return a.appendEvent(ctx, tx, e)
 	})
 }
@@ -938,12 +940,7 @@ func (a *Auditor) recordRequest(req *http.Request, holder *auth.ActorHolder, sta
 		TS: ts, Actor: actor, Method: req.Method, Path: path,
 		Target: target, Status: status, IP: clientIP, Source: source,
 	}
-	var insertErr error
-	if source == "" {
-		insertErr = a.insertChained(writeCtx, ts, actor, req.Method, path, target, "", status, clientIP)
-	} else {
-		insertErr = a.insertChainedEvent(writeCtx, ev)
-	}
+	outcome := a.insertOrDefer(writeCtx, ev)
 	if a.sink != nil {
 		attrs := []any{
 			"actor", actor, "method", req.Method, "path", path,
@@ -953,7 +950,9 @@ func (a *Auditor) recordRequest(req *http.Request, holder *auth.ActorHolder, sta
 		}
 		a.sink.Info("audit", attrs...)
 	}
-	a.notifyWebhook(ev, insertErr == nil)
+	if outcome != writeDeferred {
+		a.notifyWebhook(ev, outcome == writeStored)
+	}
 	if a.s3 != nil {
 		a.s3.Enqueue(ev)
 	}
