@@ -27,8 +27,10 @@ func (r *GameTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
+	// The servers are only counted, so read them from the cache without
+	// copying each one. Nothing below may change an item.
 	var servers gameplanev1alpha1.GameServerList
-	if err := r.List(ctx, &servers); err != nil {
+	if err := r.List(ctx, &servers, client.UnsafeDisableDeepCopy); err != nil {
 		return ctrl.Result{}, err
 	}
 	var count int32

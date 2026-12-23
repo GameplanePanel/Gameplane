@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -144,4 +146,83 @@ func TestWipeLegacyCheckDoesNotCoverRecreatedServer(t *testing.T) {
 	if _, ok := r.wipeLegacyChecked.Load(key); ok {
 		t.Fatal("a deleted server kept its entry")
 	}
+}
+
+// secondWipeServer adds another server to the namespace of gs.
+func secondWipeServer(t *testing.T, c client.Client, gs *gameplanev1alpha1.GameServer) *gameplanev1alpha1.GameServer {
+	t.Helper()
+	other := gs.DeepCopy()
+	other.Name, other.UID, other.ResourceVersion = gs.Name+"-two", "second-server", ""
+	if err := c.Create(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	return other
+}
+
+func TestWipeNamespaceScanIsSharedByServers(t *testing.T) {
+	s := wipeScheme(t)
+	gs := wipeGameServer(false, "")
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs).Build()
+	other := secondWipeServer(t, c, gs)
+	reader := &wipeInventoryReader{Reader: c}
+	r := &GameServerReconciler{Client: c, APIReader: reader, Scheme: s}
+	if busy, full := scanWipeWorkers(t, r, reader, gs); busy || !full {
+		t.Fatalf("first server of the namespace: busy=%t full=%t", busy, full)
+	}
+	if busy, full := scanWipeWorkers(t, r, reader, other); busy || full {
+		t.Fatalf("second server listed every Pod again: busy=%t full=%t", busy, full)
+	}
+}
+
+func TestWipeNamespaceScanKeepsFullScanForLegacyServer(t *testing.T) {
+	s := wipeScheme(t)
+	gs := wipeGameServer(false, "")
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs).Build()
+	other := secondWipeServer(t, c, gs)
+	pod := legacyWipePod(other, corev1.PodRunning)
+	if err := c.Create(t.Context(), pod); err != nil {
+		t.Fatal(err)
+	}
+	reader := &wipeInventoryReader{Reader: c}
+	r := &GameServerReconciler{Client: c, APIReader: reader, Scheme: s}
+	if busy, full := scanWipeWorkers(t, r, reader, gs); busy || !full {
+		t.Fatalf("first server of the namespace: busy=%t full=%t", busy, full)
+	}
+	for pass := range 2 {
+		if busy, full := scanWipeWorkers(t, r, reader, other); !busy || !full {
+			t.Fatalf("pass %d of the server with a legacy pod: busy=%t full=%t", pass, busy, full)
+		}
+	}
+	if err := c.Delete(t.Context(), pod); err != nil {
+		t.Fatal(err)
+	}
+	if busy, full := scanWipeWorkers(t, r, reader, other); busy || !full {
+		t.Fatalf("scan that proves the legacy pod is gone: busy=%t full=%t", busy, full)
+	}
+	if busy, full := scanWipeWorkers(t, r, reader, other); busy || full {
+		t.Fatalf("scan after the legacy pod is gone: busy=%t full=%t", busy, full)
+	}
+}
+
+func TestWipeNamespaceScanIsRetriedAfterError(t *testing.T) {
+	s := wipeScheme(t)
+	gs := wipeGameServer(false, "")
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs).Build()
+	other := secondWipeServer(t, c, gs)
+	failing := &GameServerReconciler{Client: c, APIReader: failingPodLister{Reader: c}, Scheme: s}
+	var workers wipeWorkerState
+	if err := failing.loadWipeWorkers(t.Context(), gs, &workers); err == nil {
+		t.Fatal("failed list returned an inventory")
+	}
+	reader := &wipeInventoryReader{Reader: c}
+	failing.APIReader = reader
+	if _, full := scanWipeWorkers(t, failing, reader, other); !full {
+		t.Fatal("a failed namespace list was taken as a result")
+	}
+}
+
+type failingPodLister struct{ client.Reader }
+
+func (failingPodLister) List(context.Context, client.ObjectList, ...client.ListOption) error {
+	return errors.New("list failed")
 }
