@@ -20,10 +20,12 @@ Chart defaults for a combined install, one replica each:
 | Web | 10m | 16Mi | 200m | 128Mi |
 
 The API also needs a volume for its SQLite database unless you use PostgreSQL.
-These requests were chosen as safe floors. They have not been profiled against
-a large fleet, so watch the operator and API with `kubectl top` as your server
-count grows and raise `operator.resources` and `api.resources` when they come
-close to their limits.
+These requests were chosen as safe floors. In a benchmark with simulated game
+pods the defaults kept up with 100 running servers but not with 250, where the
+operator fell behind for a reason that more CPU does not fix. See
+[Scalability](scalability.md) for the figures. Watch the operator and API with
+`kubectl top` as your server count grows and raise `operator.resources` and
+`api.resources` when they come close to their limits.
 
 ## What each server adds
 
@@ -84,7 +86,7 @@ this, with no room to move a server elsewhere if that node fails.
 
 ## What has been measured
 
-Each of these is a small fixture in CI. They prove a mechanism and give you a
+Unless noted, each of these is a small fixture in CI. They prove a mechanism and give you a
 method to repeat. None of them is a capacity claim.
 
 | Area | What the fixture measures | Where |
@@ -92,6 +94,7 @@ method to repeat. None of them is a capacity claim.
 | Noisy neighbor and backup load | One Minecraft Java 1.21.4 flat world next to a tenant Pod that runs out of memory and a restic worker, on the one remaining eligible node. Budget for that run: tick p95 100 ms, p99 250 ms. | [Sizing and controlled-drain checks](production-placement.md#sizing-and-controlled-drain-checks) |
 | Cold starts | A burst of clients joining sleeping servers, with join time and retries per target. | [Wake qualification](wake-qualification.md) |
 | Relay throughput | frp UDP over a loopback route: 1,024 packets per second met a budget of 0.1% loss and 5 ms p99 round trip and jitter. Cross-node, WAN and hosted routes are not measured. | [Relay health](relay-health.md) |
+| Panel load by server count | Operator, API and Kubernetes API load, and dashboard response times, at 10 to 1000 servers with simulated game pods. Run by hand, not in CI. | [Scalability](scalability.md) |
 | Panel recovery time | Time to restore a SQLite panel database and pass the acceptance checks, recorded per CI run. | [Panel recovery](panel-recovery.md#automated-ci-drill-and-measured-results) |
 
 ## Qualify your own tier
