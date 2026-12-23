@@ -270,6 +270,7 @@ Guides for running it:
 
 | Guide | Use it when |
 | --- | --- |
+| [Production install](docs/production.md) | You run a panel that other people depend on |
 | [Homelab install](docs/homelab.md) | You want one k3s machine with the panel and a few servers |
 | [Hardened multi-tenant hosting](docs/hardened-multi-tenant.md) | You host servers for people who do not trust each other |
 | [Sizing](docs/sizing.md) | You are choosing node sizes and quotas |
