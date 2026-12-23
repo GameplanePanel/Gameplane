@@ -109,8 +109,13 @@ type namespaceLegacyScan struct {
 }
 
 func (r *GameServerReconciler) wipeLegacyScan(namespace string) *namespaceLegacyScan {
-	scan, _ := r.wipeLegacyScans.LoadOrStore(namespace, &namespaceLegacyScan{})
-	return scan.(*namespaceLegacyScan)
+	fresh := &namespaceLegacyScan{}
+	stored, _ := r.wipeLegacyScans.LoadOrStore(namespace, fresh)
+	if scan, ok := stored.(*namespaceLegacyScan); ok {
+		return scan
+	}
+	// Only this function stores into the map, so this is not reached.
+	return fresh
 }
 
 // record is called with mu held, with every Pod of the namespace.
