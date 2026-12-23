@@ -109,7 +109,7 @@ Sleeping servers send no heartbeats. The benchmark does not measure them.
 
 [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) gave the
 GameServer controller 8 workers and removed the list of every pod from most
-passes. Two costs remained, which PRNUM removed: the GameTemplate controller
+passes. Two costs remained, which [#1384](https://github.com/GameplanePanel/Gameplane/pull/1384) removed: the GameTemplate controller
 ran on every heartbeat and copied every server each time, which was 45% of
 the operator's CPU at 1000 servers, and after a restart every server's first
 pass listed every pod in the namespace. Measured on 2026-12-23 on the same
@@ -193,7 +193,7 @@ its memory limit.
 
 | | |
 | --- | --- |
-| Date and version | 2026-12-23, `de80673d` with the changes of #1370 and PRNUM, after v0.6.4 |
+| Date and version | 2026-12-23, `de80673d` with the changes of #1370 and [#1384](https://github.com/GameplanePanel/Gameplane/pull/1384), after v0.6.4 |
 | Machine | Cloud VM, 4 vCPU (Intel Xeon 2.30 GHz), 16 GB memory, everything on it |
 | Cluster | kind, Kubernetes v1.34.3, one real node, SQLite database |
 | Game pods | Simulated by [KWOK](https://kwok.sigs.k8s.io/); the tool sends the agents' heartbeats |
