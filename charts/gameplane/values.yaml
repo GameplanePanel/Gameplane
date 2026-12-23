@@ -343,7 +343,7 @@ api:
     # not delivered yet, however old: a long receiver outage grows the audit
     # table instead of losing events (counted as "retained", not "dropped").
     # For installs whose compliance rules require every event to reach the
-    # receiver. An event the receiver refused with 400 or 413 counts as
+    # receiver. An event skipped after a 400 or 413 answer counts as
     # handled and can be deleted. No effect without webhook.url or
     # syslogBridge.
     retentionKeepUndelivered: false
@@ -355,8 +355,8 @@ api:
     # Outbound webhook push sink. When url is set, the API POSTs each audit
     # event as JSON to it, in order, and retries until the receiver accepts
     # it: an outage or an API restart delays events, it does not lose them.
-    # An event the receiver answers with 400 or 413 is logged, counted as
-    # "rejected" and skipped instead of retried.
+    # An event answered with 400 or 413 is skipped and counted as "rejected"
+    # once the receiver accepts a later event.
     # Delivery never blocks a request. An event can arrive twice after a
     # restart, so each one carries its row "id" and "hash" (also sent as the
     # Idempotency-Key header) for the receiver to drop repeats. Events removed

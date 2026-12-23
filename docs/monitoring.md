@@ -174,11 +174,11 @@ Use faster storage. SQLite has a single connection.
 
 An audit record was not written (critical). The action has no audit trail.
 Check the database, its free space and the API logs.
-Restore the database, then note the gap for your auditors.
+Restore the database, then note the gap for your auditors. Records that only had to wait for the writer are written late and do not raise this alert.
 
 ### GameplaneAuditDeliveryFailed
 
-The webhook or S3 sink lost events, or the webhook failed every retry for 15 minutes. The database keeps the events.
+The webhook or S3 sink lost events, or the webhook failed every retry for 15 minutes. The database keeps the events. A receiver that answers 400 or 413 to every event, or redirects the POST, also shows as failing retries, and no event is skipped meanwhile.
 Check the `sink` label, the receiver, its credentials and the API logs.
 Fix the receiver. The webhook resends waiting events; lost ones must be exported.
 

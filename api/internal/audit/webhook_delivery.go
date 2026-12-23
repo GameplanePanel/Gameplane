@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -21,11 +22,14 @@ import (
 // rows past it in id order. A failed delivery is retried with backoff until it
 // succeeds, so an outage, a full buffer or a restart no longer leaves a hole
 // in the external trail. The one exception is a row the endpoint answers with
-// 400 or 413: it can never be accepted, so it is logged, counted as "rejected"
-// and skipped instead of holding every later row. Delivery is at-least-once: a
-// row can be sent twice when the process dies between the endpoint's 2xx and
-// the position update, so each payload carries the row id and hash for the
-// receiver to drop repeats.
+// 400 or 413 while it accepts a later one: that row can never be accepted, so
+// it is logged, counted as "rejected" and skipped instead of holding every
+// later row. An endpoint that answers 400 or 413 to everything is
+// misconfigured, not picky: nothing is skipped and delivery waits for it like
+// for any other outage. Delivery is at-least-once: a row can be sent twice,
+// for example when the process dies between the endpoint's 2xx and the position
+// update, so each payload carries the row id and hash for the receiver to drop
+// repeats.
 
 const (
 	// webhookCursorKey is the config-table key holding the delivery position.
@@ -40,6 +44,10 @@ const (
 	webhookPoll       = 5 * time.Second
 	webhookBackoffMin = time.Second
 	webhookBackoffMax = 30 * time.Second
+
+	// webhookRefusedMax is how many refused rows one pass tries in a row
+	// before it takes the endpoint for misconfigured.
+	webhookRefusedMax = 10
 )
 
 // webhookCursor is the JSON value stored under webhookCursorKey. LastID is
@@ -151,7 +159,9 @@ func countUndeliveredBefore(ctx context.Context, tx *sql.Tx, cutoffStr string) (
 
 // runDurable is Start for a durable sink.
 func (s *WebhookSink) runDurable(ctx context.Context) {
+	var refusedWait time.Duration
 	for {
+		s.sendUnstored(ctx)
 		delivered, err := s.deliverPending(ctx)
 		if err != nil && ctx.Err() == nil {
 			// Driver errors can contain credentials or SQL values.
@@ -161,26 +171,83 @@ func (s *WebhookSink) runDurable(ctx context.Context) {
 			s.releaseLease(ctx)
 			return
 		}
+		if s.refusing {
+			// New rows do not cut this wait short: each pass repeats every
+			// refused row.
+			refusedWait = min(max(refusedWait*2, s.tuning.backoffMin), s.tuning.backoffMax)
+			select {
+			case <-ctx.Done():
+			case <-time.After(refusedWait):
+			}
+			continue
+		}
+		refusedWait = 0
 		if delivered && err == nil {
 			continue // more rows may be waiting
+		}
+		// An unstored event that failed waits for the next poll; later ones
+		// stay buffered behind it.
+		unstored := s.ch
+		if s.unstored != nil {
+			unstored = nil
 		}
 		select {
 		case <-ctx.Done():
 			s.releaseLease(ctx)
 			return
-		case e := <-s.ch:
-			s.post(ctx, e)
+		case e := <-unstored:
+			s.unstored = &e
 		case <-s.wake:
 		case <-time.After(s.tuning.poll):
 		}
 	}
 }
 
+// sendUnstored ships the events that have no row to deliver from, oldest
+// first. The first one that fails is kept for the next pass: this process
+// holds the only copy, so it is retried for as long as the process lives.
+func (s *WebhookSink) sendUnstored(ctx context.Context) {
+	for ctx.Err() == nil {
+		if s.unstored == nil {
+			select {
+			case e := <-s.ch:
+				s.unstored = &e
+			default:
+				return
+			}
+		}
+		if s.post(ctx, *s.unstored) == deliveryRetry {
+			return
+		}
+		s.unstored = nil
+	}
+}
+
+// deliveryPass is one run over the waiting rows under the delivery lease.
+type deliveryPass struct {
+	sink *WebhookSink
+	raw  string // stored cursor value, for the compare-and-swap
+	cur  webhookCursor
+	// refused holds the rows answered 400 or 413 since the last accepted one.
+	// The saved position stays before them until they are settled.
+	refused []webhookRow
+	// recheck means the endpoint may have changed since it refused those
+	// rows, so they are sent again before any of them is skipped.
+	recheck bool
+	moved   bool // the position moved
+}
+
+// errLeaseLost ends a pass quietly: another replica changed the position.
+var errLeaseLost = errors.New("audit webhook delivery taken over")
+
 // deliverPending ships one batch of rows past the saved position, under the
-// delivery lease. It reports whether it delivered or skipped at least one row.
+// delivery lease. It reports whether the position moved.
+//
 // A row that keeps failing is retried for as long as this replica holds the
-// lease, and later rows wait behind it. Only a row the endpoint refuses for
-// good (deliveryRejected) is skipped; the position moves past it as if sent.
+// lease, and later rows wait behind it. A row the endpoint refuses
+// (deliveryRejected) is skipped only once the endpoint accepts a later row,
+// which proves that the refusal is about that row. When nothing is accepted,
+// s.refusing is set and the position stays before the refused rows.
 func (s *WebhookSink) deliverPending(ctx context.Context) (bool, error) {
 	raw, cur, ok, err := s.loadCursor(ctx)
 	if err != nil || !ok {
@@ -188,43 +255,153 @@ func (s *WebhookSink) deliverPending(ctx context.Context) (bool, error) {
 	}
 	if cur.Holder != "" && cur.Holder != s.holder {
 		if until, perr := time.Parse(time.RFC3339, cur.LeaseUntil); perr == nil && until.After(time.Now().UTC()) {
+			s.refusing = false
 			return false, nil // another replica delivers
 		}
 	}
 	events, err := s.pendingEvents(ctx, cur.LastID)
-	if err != nil || len(events) == 0 {
+	if err != nil {
 		return false, err
 	}
+	if len(events) == 0 {
+		s.refusing = false
+		return false, nil
+	}
+	p := &deliveryPass{sink: s, raw: raw, cur: cur, recheck: s.refusing}
 	// Take or renew the lease only when there is something to send, so an
 	// idle sink does not write to the database on every poll.
-	if raw, ok, err = s.saveCursor(ctx, raw, cur.LastID); err != nil || !ok {
-		return false, err
+	if err = p.save(ctx, cur.LastID); err == nil {
+		err = p.run(ctx, events)
 	}
-	delivered := false
+	s.refusing = len(p.refused) > 0
+	if errors.Is(err, errLeaseLost) {
+		err = nil
+	}
+	return p.moved, err
+}
+
+func (p *deliveryPass) run(ctx context.Context, events []webhookRow) error {
 	for _, e := range events {
 		if err := ctx.Err(); err != nil {
-			return delivered, err
+			return err
 		}
-		backoff := s.tuning.backoffMin
-		for s.deliver(ctx, e.Event, e.hash) == deliveryRetry {
-			select {
-			case <-ctx.Done():
-				return delivered, ctx.Err()
-			case <-time.After(backoff):
-			}
-			backoff = min(backoff*2, s.tuning.backoffMax)
-			// Renew before every retry; stop when another replica took over.
-			if raw, ok, err = s.saveCursor(ctx, raw, cur.LastID); err != nil || !ok {
-				return delivered, err
-			}
+		result, err := p.send(ctx, e)
+		if err != nil {
+			return err
 		}
-		cur.LastID = e.ID
-		delivered = true
-		if raw, ok, err = s.saveCursor(ctx, raw, cur.LastID); err != nil || !ok {
-			return delivered, err
+		if result == deliverySent {
+			if err := p.settle(ctx); err != nil {
+				return err
+			}
+			if err := p.save(ctx, e.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		p.refused = append(p.refused, e)
+		if len(p.refused) == webhookRefusedMax {
+			break
 		}
 	}
-	return delivered, nil
+	if len(p.refused) == 0 {
+		return nil
+	}
+	// Look past a long run of refused rows once, at the newest row, so such a
+	// run cannot stop delivery for good. An accepted newest row is sent again
+	// when its turn comes.
+	if len(p.refused) == webhookRefusedMax {
+		newest, err := p.sink.newestEvent(ctx)
+		if err != nil {
+			return err
+		}
+		if newest.ID > p.refused[len(p.refused)-1].ID {
+			result, err := p.send(ctx, newest)
+			if err != nil {
+				return err
+			}
+			if result == deliverySent {
+				return p.settle(ctx)
+			}
+		}
+	}
+	webhookEvents.WithLabelValues("failed").Add(float64(len(p.refused)))
+	slog.Error("audit webhook refuses every event; keeping them until it accepts one",
+		"firstID", p.refused[0].ID, "tried", len(p.refused))
+	return nil
+}
+
+// send delivers one row, retrying with backoff until the endpoint accepts or
+// refuses it.
+func (p *deliveryPass) send(ctx context.Context, e webhookRow) (deliveryResult, error) {
+	s := p.sink
+	if e.hash != "" && e.hash == s.lastSent {
+		return deliverySent, nil // accepted before, but its position was not saved
+	}
+	backoff := s.tuning.backoffMin
+	for {
+		result := s.deliver(ctx, e.Event, e.hash)
+		if result != deliveryRetry {
+			if result == deliverySent {
+				s.lastSent = e.hash
+			}
+			return result, nil
+		}
+		p.recheck = true
+		select {
+		case <-ctx.Done():
+			return deliveryRetry, ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, s.tuning.backoffMax)
+		// Renew before every retry; stop when another replica took over.
+		if err := p.save(ctx, p.cur.LastID); err != nil {
+			return deliveryRetry, err
+		}
+	}
+}
+
+// settle moves the position past the refused rows, after the endpoint has
+// accepted a later one. A single refusal right before that acceptance is
+// final. Otherwise the endpoint may have been repaired in between, so each row
+// gets one more attempt first.
+func (p *deliveryPass) settle(ctx context.Context) error {
+	recheck := p.recheck || len(p.refused) > 1
+	accepted := p.sink.lastSent
+	for len(p.refused) > 0 {
+		e := p.refused[0]
+		result := deliveryRejected
+		if recheck {
+			var err error
+			if result, err = p.send(ctx, e); err != nil {
+				return err
+			}
+		}
+		if result == deliveryRejected {
+			webhookEvents.WithLabelValues("rejected").Inc()
+			slog.Error("audit webhook refused event but accepts others; skipping it", "id", e.ID)
+		}
+		if err := p.save(ctx, e.ID); err != nil {
+			return err
+		}
+		p.refused = p.refused[1:]
+	}
+	p.sink.lastSent = accepted
+	p.recheck = false
+	return nil
+}
+
+// save stores the position and renews the lease.
+func (p *deliveryPass) save(ctx context.Context, lastID int64) error {
+	raw, ok, err := p.sink.saveCursor(ctx, p.raw, lastID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errLeaseLost
+	}
+	p.moved = p.moved || lastID != p.cur.LastID
+	p.raw, p.cur.LastID = raw, lastID
+	return nil
 }
 
 func (s *WebhookSink) loadCursor(ctx context.Context) (string, webhookCursor, bool, error) {
@@ -289,10 +466,26 @@ type webhookRow struct {
 	hash string
 }
 
+const webhookRowColumns = `id, ts, actor, method, path, target, status, ip, reason, source, hash`
+
+// pendingEvents returns the next batch of rows past the position, in id order.
 func (s *WebhookSink) pendingEvents(ctx context.Context, after int64) ([]webhookRow, error) {
-	rows, err := s.store.DB.QueryContext(ctx,
-		`SELECT id, ts, actor, method, path, target, status, ip, reason, source, hash
-		   FROM audit_events WHERE id > ? ORDER BY id LIMIT ?`, after, webhookBatch)
+	return s.readEvents(ctx,
+		`SELECT `+webhookRowColumns+` FROM audit_events WHERE id > ? ORDER BY id LIMIT ?`, after, webhookBatch)
+}
+
+// newestEvent returns the newest stored row, or a zero row when there is none.
+func (s *WebhookSink) newestEvent(ctx context.Context) (webhookRow, error) {
+	rows, err := s.readEvents(ctx,
+		`SELECT `+webhookRowColumns+` FROM audit_events ORDER BY id DESC LIMIT 1`)
+	if err != nil || len(rows) == 0 {
+		return webhookRow{}, err
+	}
+	return rows[0], nil
+}
+
+func (s *WebhookSink) readEvents(ctx context.Context, query string, args ...any) ([]webhookRow, error) {
+	rows, err := s.store.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read undelivered audit events: %w", err)
 	}

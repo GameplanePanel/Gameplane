@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 )
 
 // minimalIssuer serves just enough OIDC discovery for NewOIDC to build a
@@ -46,8 +47,8 @@ func oidcRoutesRegistry(t *testing.T, issuerURL string) *auth.Registry {
 		`{"providers":[{"name":"local","kind":"local","enabled":true},
 		 {"name":"corp","kind":"oidc","enabled":true,"issuer":%q,"clientID":"gameplane"}]}`, issuerURL))
 	if _, err := store.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES ('general', ?, datetime('now'))`,
-		`{"instanceName":"t","externalURL":"https://gameplane.example","defaultNamespace":"games"}`); err != nil {
+		`INSERT INTO config(key, value, updated_at) VALUES ('general', ?, ?)`,
+		`{"instanceName":"t","externalURL":"https://gameplane.example","defaultNamespace":"games"}`, db.NowTimestamp()); err != nil {
 		t.Fatalf("seed general: %v", err)
 	}
 	secrets := func(_ context.Context, name string) (map[string][]byte, error) {
