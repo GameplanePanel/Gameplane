@@ -413,10 +413,11 @@ flowchart TD
 ```
 
 After a release, set the version that the upgrade tests start from to that
-release, in three places: `FROM_VERSION` in `deploy/kind/upgrade.sh`,
-`defaultUpgradeFromVersion` in `test/e2e/upgrade_e2e_test.go` and
-`GAMEPLANE_UPGRADE_FROM` of the arm64 upgrade job in `ci.yaml`. The amd64 job
-keeps its older version on purpose, to cover old migrations.
+release: `FROM_VERSION` in `deploy/kind/upgrade.sh`,
+`defaultUpgradeFromVersion` in `test/e2e/upgrade_e2e_test.go` and, in
+`ci.yaml`, `GAMEPLANE_UPGRADE_FROM` of the arm64 upgrade job and of both
+upgrade steps of the PostgreSQL job. The amd64 upgrade job keeps its older
+version on purpose, to cover old migrations.
 
 Before tagging, fold the files in `changelog/unreleased/` into a
 `## [x.y.z]` section of `CHANGELOG.md` and delete them (keep the folder's
