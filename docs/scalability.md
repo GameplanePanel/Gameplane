@@ -91,7 +91,9 @@ restart at 1000 the operator's memory peaked at 513 MiB.
    each 20 s, starts a pass, so 1000 servers need 50 passes per second.
    At 1000 a pass took 0.4 s, which is more than 8 workers can serve, and
    up to 842 servers waited in the queue. The operator used 0.9 of its 2
-   CPUs, so more CPU for the operator alone would not have helped.
+   CPUs, so more CPU for the operator alone would not have helped. At that
+   size the Kubernetes API server, the operator and the API together used
+   3.2 of the test machine's 4 CPUs, so part of this limit is the machine's.
 
 ## What to do today
 
