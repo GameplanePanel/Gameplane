@@ -88,10 +88,10 @@ specs/055-ha-postgres-default/
 ```text
 charts/gameplane/
 ├── templates/_database.tpl          # new: the database choice, one helper used by all templates
-├── templates/database.yaml          # new: Cluster, network policy, major version guard
-├── templates/database-backup.yaml   # new: volume, backup and restore jobs
+├── templates/database.yaml          # new: the Cluster
+├── templates/database-*.yaml        # new: backup and restore jobs, network policy, version guard, alerts
 ├── templates/{api,validate,crd-apply-hook,NOTES}  # read the helper instead of .Values.api.db
-├── templates/{servicemonitors,platform-rules}.yaml # database metrics and three alerts
+├── templates/servicemonitors.yaml   # database metrics
 ├── files/db-{backup,restore}.sh     # new
 ├── examples/                        # driver written down for Argo CD and standalone
 └── values.yaml, values.schema.json
@@ -109,12 +109,14 @@ docs/                                # install, homelab, production, standalone-
 
 ## Delivery
 
-Four pull requests, each releasable without the next:
+Six stacked pull requests, each releasable without the next. Details and branches: [tasks.md](tasks.md).
 
 1. **API fixes.** CA reload, wait at start, no password in `--help`. They also help people on their own PostgreSQL today.
-2. **Bundled database as an opt-in.** `api.db.driver=postgres` without a connection creates it. Includes backup, restore, version guard, monitoring, network policy, documentation and bucket `bundled-db`. The default stays SQLite.
-3. **Proof.** Machine-loss tests, 1 copy, version moves, password recovery and key rotation on PostgreSQL, and the 24-hour run (FR-028, FR-030, FR-031).
-4. **The new default.** The empty `driver`, the SQLite upgrade tests by every method, all guides and example values, the "experimental" label removed, a `Breaking:` changelog entry for Argo CD users. It merges only after the 24-hour run passed.
+2. **Bundled database as an opt-in.** `api.db.driver=postgres` without a connection creates it, with its network policy, documentation and bucket `bundled-db`. The default stays SQLite.
+3. **Backup and restore**, S3 and the alerts.
+4. **Version guard** and the PostgreSQL and CloudNativePG upgrade procedures.
+5. **Proof.** One copy, password recovery and key rotation on PostgreSQL, and the 24-hour run (FR-028, FR-030, FR-031).
+6. **The new default.** The empty `driver`, the SQLite upgrade tests by every method, all guides and example values, the "experimental" label removed, a `Breaking:` changelog entry for Argo CD users. It merges only after the 24-hour run passed.
 
 A release may be cut after any of them.
 
