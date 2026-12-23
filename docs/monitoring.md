@@ -174,7 +174,7 @@ Use faster storage. SQLite has a single connection.
 
 An audit record was not written (critical). The action has no audit trail.
 Check the database, its free space and the API logs.
-Restore the database, then note the gap for your auditors. Records that only had to wait for the writer are written late and do not raise this alert.
+Restore the database, then note the gap for your auditors.
 
 ### GameplaneAuditDeliveryFailed
 

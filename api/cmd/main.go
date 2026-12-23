@@ -654,9 +654,6 @@ func main() {
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)
-	if !auditor.WaitLateWrites(shutCtx) {
-		logger.Warn("audit events were still waiting to be written at the shutdown deadline")
-	}
 	select {
 	case <-workersDone:
 	case <-shutCtx.Done():

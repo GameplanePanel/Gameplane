@@ -12,50 +12,35 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-var (
-	errChainFull = errors.New("audit writer queue is full")
-	// errChainBusy means the caller's turn did not come in time. Like
-	// errChainFull it guarantees that nothing was written.
-	errChainBusy = errors.New("audit writer is busy")
-)
+var errChainFull = errors.New("audit writer queue is full")
 
 var chainWrites = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "gameplane_audit_store_operations_total",
-	Help: "Audit database operations by operation and result (committed, deferred, rejected, timeout, canceled, failed).",
+	Help: "Audit database operations by operation and result (committed, rejected, timeout, canceled, failed).",
 }, []string{"operation", "result"})
 
-// chainTransaction runs one audit database operation and reports its result.
-func (a *Auditor) chainTransaction(ctx context.Context, operation string, budget time.Duration, write func(context.Context, *sql.Tx) error) error {
-	err := a.runChainTransaction(ctx, operation, budget, write)
-	reportChainWrite(operation, err)
-	return err
-}
-
-// reportChainWrite counts one finished operation and logs a failed one.
-func reportChainWrite(operation string, err error) {
-	result := "committed"
-	switch {
-	case errors.Is(err, errChainFull):
-		result = "rejected"
-	case errors.Is(err, context.DeadlineExceeded):
-		result = "timeout"
-	case errors.Is(err, context.Canceled):
-		result = "canceled"
-	case err != nil:
-		result = "failed"
-	}
-	chainWrites.WithLabelValues(operation, result).Inc()
-	if err != nil {
-		// Driver errors can contain credentials, SQL values or event details.
-		slog.Warn("audit database operation failed", "operation", operation, "result", result)
-	}
-}
-
-// runChainTransaction serializes append and retention in this API process. Only
+// chainTransaction serializes append and retention in this API process. Only
 // the current writer can request a connection. Waiters run in their caller's
-// goroutine and leave on cancellation. An attempt that reached the database is
-// never replayed, because its outcome can be unknown.
-func (a *Auditor) runChainTransaction(ctx context.Context, operation string, budget time.Duration, write func(context.Context, *sql.Tx) error) (err error) {
+// goroutine and leave on cancellation. Failed attempts are never replayed.
+func (a *Auditor) chainTransaction(ctx context.Context, operation string, budget time.Duration, write func(context.Context, *sql.Tx) error) (err error) {
+	defer func() {
+		result := "committed"
+		switch {
+		case errors.Is(err, errChainFull):
+			result = "rejected"
+		case errors.Is(err, context.DeadlineExceeded):
+			result = "timeout"
+		case errors.Is(err, context.Canceled):
+			result = "canceled"
+		case err != nil:
+			result = "failed"
+		}
+		chainWrites.WithLabelValues(operation, result).Inc()
+		if err != nil {
+			// Driver errors can contain credentials, SQL values or event details.
+			slog.Warn("audit database operation failed", "operation", operation, "result", result)
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -75,10 +60,7 @@ func (a *Auditor) runChainTransaction(ctx context.Context, operation string, bud
 	}
 	stopWaiting()
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fmt.Errorf("%w: %w", errChainBusy, err)
+		return err
 	}
 
 	txCtx, cancel := context.WithTimeout(ctx, budget)
