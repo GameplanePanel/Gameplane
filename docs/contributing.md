@@ -412,6 +412,12 @@ flowchart TD
     R --> GR["github-release: CHANGELOG section as notes, report attached"]
 ```
 
+After a release, set the version that the upgrade tests start from to that
+release, in three places: `FROM_VERSION` in `deploy/kind/upgrade.sh`,
+`defaultUpgradeFromVersion` in `test/e2e/upgrade_e2e_test.go` and
+`GAMEPLANE_UPGRADE_FROM` of the arm64 upgrade job in `ci.yaml`. The amd64 job
+stays on v0.3.0.
+
 Before tagging, fold the files in `changelog/unreleased/` into a
 `## [x.y.z]` section of `CHANGELOG.md` and delete them (keep the folder's
 `README.md`). The release workflow publishes that section as the GitHub
