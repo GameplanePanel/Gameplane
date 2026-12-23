@@ -308,7 +308,7 @@ tests:
       alertname: GameplaneRestoreFailed
       exp_alerts:
       - exp_labels: {server_namespace: gameplane-games, server: mc, severity: warning}
-        exp_annotations: {summary: A restore of gameplane-games/mc failed, description: 'Run kubectl get restores -A, then read the failed Restore status and its Job logs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanerestorefailed'}
+        exp_annotations: {summary: A restore of gameplane-games/mc failed, description: 'Run kubectl get restores -A, then read status.message of the failed Restore. Its events and Job logs are kept only for a short time.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanerestorefailed'}
     - eval_time: 40m
       alertname: GameplaneRestoreFailed
       exp_alerts: []
@@ -325,7 +325,7 @@ tests:
       alertname: GameplaneBackupScheduleStale
       exp_alerts:
       - exp_labels: {server_namespace: gameplane-games, schedule: nightly, server: mc, severity: warning}
-        exp_annotations: {summary: Backup schedule gameplane-games/nightly has not succeeded since its last run, description: 'Check the latest Backup of this schedule, its Job logs and the repository credentials.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanebackupschedulestale'}
+        exp_annotations: {summary: Backup schedule gameplane-games/nightly has not succeeded since its last run, description: 'Read status.message of the latest Backup of this schedule, then check the repository credentials, space and network. Its Job logs are already deleted.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanebackupschedulestale'}
   # succeeded or suspended schedules are quiet
   - interval: 1m
     input_series:
