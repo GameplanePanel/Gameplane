@@ -1,0 +1,127 @@
+# Research: New installs on a highly available PostgreSQL
+
+Tried on 2026-12-23 on a kind cluster (Kubernetes 1.34.3, 3 workers) with CloudNativePG 1.31.0, the released Gameplane v0.6.4 images and a prototype of the chart. **Tried** means it ran there. **Not tried** is said where it applies.
+
+## R1. How the chart chooses the database
+
+**Decision**: `api.db.driver` is empty by default. One helper decides, and every template asks that helper. The full table is in [contracts/database-choice.md](contracts/database-choice.md).
+
+**Rationale**: the data that exists is the only reliable sign of an existing install. Helm's stored values are not: `--reset-values` drops them.
+
+**Tried** with a v0.6.4 SQLite install that never set a database value: `helm upgrade` with no flag, `--reuse-values`, `--reset-values` and `--reset-then-reuse-values` all rendered SQLite. A real upgrade stayed on SQLite and created no bundled database. A second upgrade, and a new install over the kept volume, also rendered SQLite. A fresh cluster got the bundled database. Comparing populated data before and after was not tried and is FR-029's test.
+
+**Alternatives**: a new value `api.db.mode` (two settings that can disagree); `.Release.IsInstall` (wrong for a reinstall over kept data, and always true in `helm template`).
+
+### Renders that cannot see the cluster (OD-7)
+
+Argo CD and `helm template` render without cluster access, so the volume is invisible.
+
+- **A. Stop the render** and name the setting. The running panel is untouched. Every such render needs one more line, also for new installs.
+- **B. Render the bundled database** and let the panel check for a SQLite volume at start. The panel goes down when the admin forgot the line. The SQLite claim also leaves the rendered output, and Argo CD with pruning may then delete it: only `argoCD.enabled` adds `Prune=false`, and Helm's `keep` annotation maps to protection against deleting the application, not against pruning (`docs/argocd.md`). A standalone panel also has no Kubernetes access today and would need some for this check.
+
+**Decision**: A (OD-7). 43 lines in this repository's scripts and tests render or lint the chart offline; those that set no driver need one. Editing existing tests needs the maintainer's sign-off.
+
+## R2. The database object
+
+**Decision**: one `Cluster` named `gameplane-db` in the release namespace.
+
+| Setting | Value | Why |
+|---|---|---|
+| copies | 3 | OD-2 |
+| write confirmation | `synchronous: any 1`, `required`, from 3 copies; `preferred` with 2; none with 1 | FR-004. With 2 copies, `required` would stop writes whenever one is away. |
+| spread | preferred, by hostname | FR-003 |
+| disruption budget | off with 1 copy | With 1 copy the default budget blocks draining the machine. |
+| updates | copies first, then a switchover | Shorter gap than restarting the main copy. |
+| write-ahead log | `wal_keep_size` 128 MB, `max_wal_size` 512 MB, `max_slot_wal_keep_size` 1 GB | By default nothing limits what is kept for a copy that is away, and that can fill the disk. |
+| volume | 4 GiB | Room for the log above plus data. |
+| superuser access | off | The panel does not need it. |
+| kept on uninstall | `helm.sh/resource-policy: keep`; with `argoCD.enabled` also `Prune=false,Delete=false` | FR-017. Deleting a `Cluster` deletes its volumes. |
+
+**Tried**: 3 copies started with 2 confirming copies. Going from 1 to 3 copies took 50 seconds without losing the database. Uninstall kept the `Cluster` and its volumes, and a new install found the same user. The log limits were not tried.
+
+Writes, failover and memory were measured earlier with v0.6.4: 5 seconds without writes after a killed process, about 103 seconds after a frozen machine, no confirmed write lost, 55 to 68 MB per copy, about 30 MB for CloudNativePG.
+
+In commands, always write `clusters.postgresql.cnpg.io`: plain `cluster` means Gameplane's own `Cluster` kind.
+
+## R3. Encrypted and verified connection
+
+**Decision**: the API reads the connection from the Secret `gameplane-db-app` (key `uri`) that CloudNativePG creates, with `PGSSLMODE=verify-full` and `PGSSLROOTCERT` pointing to the mounted `ca.crt`. Only `ca.crt` is mounted, because the same Secret holds the CA's private key.
+
+**Rationale**: the generated address names no TLS mode, and the PostgreSQL driver takes the missing parts from these variables. `kubectl exec ... bootstrap-admin` gets them too. **Tried** with the unchanged v0.6.4 image: connections were TLS 1.3 and verified.
+
+**Problem found**: CloudNativePG's CA is valid for 90 days and renewed 7 days before. The API reads the file once at start, so a panel that runs long enough can no longer open connections. **Tried** by replacing the CA: every new connection of the running API failed with `failed to verify certificate`, its readiness check stayed green on the connections it still had, and a restart fixed it. **Fix**: read the file again for each new connection.
+
+**Alternatives**: certificates made by the chart (an offline render would make new ones each time); `sslmode=require` (does not check who answers, against FR-006).
+
+**Second problem found**: `/api bootstrap-admin --help` prints the whole connection string, password included, as the default of `--db-dsn`. The default must be read after parsing instead.
+
+**Start order**: the API starts before the database accepts connections and exits. It restarted 1 or 2 times and was ready 45 seconds after the install. It will wait up to 30 seconds before it exits, so that a normal install shows no crash.
+
+## R4. CloudNativePG is missing or too old
+
+**Decision**: when the bundled database is needed, stop the render unless the cluster serves `postgresql.cnpg.io/v1`, and `DatabaseRole` in it. That kind exists from 1.30.0 and not in 1.29.0, so it marks the oldest supported version without reading another product's Deployment. An offline render checks this only when capabilities are passed.
+
+**Tried**: without CloudNativePG, `helm install` stopped with the message and created nothing, not even the namespace.
+
+## R5. Default backups
+
+**Decision**: a daily `CronJob` runs `pg_dump` from the same PostgreSQL image into the volume `gameplane-db-backups`, checks that the file can be read, and deletes files older than 7 days. See [contracts/backup-restore.md](contracts/backup-restore.md).
+
+**Rationale**: no extra component, no stop, readable by any later PostgreSQL version, and about 47 kB for a small panel. **Tried**: a backup of the running panel finished within seconds.
+
+**Problem found**: most storage classes create a volume only when a Pod first uses it. Until the first nightly backup the claim stays `Pending`, and `helm install --wait` ends in an error after its timeout. **Fix**: a new install also renders one backup job that runs at once. It is rendered only when the choice is "new", because a Job cannot be changed by a later upgrade. An offline render has no such job, so Argo CD shows the claim as pending until the first night.
+
+**Alternatives**: CloudNativePG volume snapshots (need a snapshot driver, which k3s and many home clusters lack, and usually stay on the same storage); its Barman plugin (below).
+
+## R6. S3 backups
+
+**Decision**: when `api.db.bundled.backup.s3.existingSecret` is set, the same job also sends the file to S3 with restic, using the image and the Secret format game backups already use.
+
+**Rationale**: encrypted, keeps its own 7 days, one Secret format for the user. At most one day of changes is lost.
+
+**Alternative**: CloudNativePG's Barman Cloud plugin restores to any moment, but is another component to install and update, and its archive cannot be read by a newer PostgreSQL major version. Someone who needs that runs their own PostgreSQL, which has a tested procedure (`docs/panel-recovery.md`).
+
+**Not tried**: the S3 step. The prototype covered the local volume only.
+
+## R7. PostgreSQL versions
+
+**Decision**: the chart maps a major version to an image pinned by digest. New installs get 18. An existing database keeps its major version until `api.db.bundled.postgresVersion` is set.
+
+**Rationale**: changing the image to a higher major version makes CloudNativePG upgrade at once, with the database stopped. A Helm upgrade can read the live version. An offline render cannot, so an admission policy refuses a major version change unless the object also says it was asked for.
+
+**Tried**: 17 to 18 on request took 65 seconds until the new version answered and 104 seconds until 3 copies were back, with the data present. A later upgrade without the value stayed on 18. With the chart's default raised, a Helm upgrade kept the old version, and applying an offline render was refused with the policy's message.
+
+**Way back**: before the new version has started, set the old version again. After that, restore the backup taken before the move. Optimizer statistics are not carried over, so the procedure ends with `ANALYZE`.
+
+18 rather than 19, CloudNativePG's own default, because 19 has only its first release out. CI's API suite runs on 17 today and moves to 18; the move from 17 stays covered by the version test.
+
+## R8. Restore
+
+**Decision**: a second, suspended `CronJob` holds the restore. The admin stops the panel, starts the job by hand and starts the panel. It refuses to run while the panel is connected, saves the current content first, and replaces everything in one transaction.
+
+**Rationale**: the same steps work for a bad change, a lost database and a new cluster, because a new install only has to create an empty database first.
+
+**Tried**: deleted all users, the job refused while the panel ran, then restored in under 5 seconds with the user back. The audit log check after a restore was not tried and belongs to FR-022's test.
+
+## R9. Versions
+
+| CloudNativePG | End of support | Kubernetes, supported | Kubernetes, tested by them |
+|---|---|---|---|
+| 1.31 | about June 2027 | 1.35 to 1.37 | 1.33, 1.34 |
+| 1.30 | 10 March 2027 | 1.34 to 1.36 | 1.31 to 1.33, 1.37 |
+
+Source: `docs/src/supported_releases.md` in the 1.31.0 source. The documentation installs a pinned 1.31 chart. Dependabot does not see that pin, so the CI file that installs it is the one place, and a check compares the guides with it.
+
+## R10. Network policy
+
+**Decision**: only the API, the backup and restore jobs, the other copies, CloudNativePG (by its Pod label, in any namespace) and Prometheus where monitoring is on may connect. It also renders for a standalone panel.
+
+**Tried**: with the policy applied, the panel's backup worked and the cluster grew from 1 to 3 copies. **Not proven**: that others are blocked. The test cluster's network did not enforce policies, so a stranger got through. The end-to-end check runs on Cilium, as bucket `network-isolation` does.
+
+## R11. Monitoring
+
+CloudNativePG's Pods serve metrics on port 9187. With `serviceMonitors.enabled` the chart adds a `PodMonitor` and three alerts: fewer copies than asked for, no confirming copy, and last good backup older than 36 hours (from kube-state-metrics' last successful time of the job, as other alerts here already use that exporter). **Not tried.**
+
+## R12. Chart size
+
+The packaged chart grew from 184,570 to 187,415 bytes. The limit is about 196 kB.

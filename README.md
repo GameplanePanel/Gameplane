@@ -274,7 +274,7 @@ Guides for running it:
 | [Homelab install](docs/homelab.md) | You want one k3s machine with the panel and a few servers |
 | [Hardened multi-tenant hosting](docs/hardened-multi-tenant.md) | You host servers for people who do not trust each other |
 | [Sizing](docs/sizing.md) | You are choosing node sizes and quotas |
-| [Scalability](docs/scalability.md) | You plan to run more than about 100 servers |
+| [Scalability](docs/scalability.md) | You plan to run more than a few hundred servers |
 | [Stability](docs/stability.md) | You want to know how the panel holds up over time and after restarts |
 | [Version compatibility](docs/compatibility.md) | You need to know which Kubernetes, database and component versions go together |
 | [Disaster recovery runbook](docs/disaster-recovery.md) | You are planning backups, or something is lost |

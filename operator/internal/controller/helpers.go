@@ -5,7 +5,9 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -82,15 +84,37 @@ func EffectiveConsoleMode(tmpl *gameplanev1alpha1.GameTemplate) string {
 
 // enqueueTemplateForServer maps a GameServer change to a reconcile on
 // the GameTemplate it references, so the template's InUseCount is kept
-// up to date.
+// up to date. Only a change that can move the count does so: a server that
+// appears, goes away or names another template. Every other update, such as
+// an agent heartbeat in the status, is dropped.
 func enqueueTemplateForServer() handler.EventHandler {
-	return handler.EnqueueRequestsFromMapFunc(func(_ context.Context, obj client.Object) []reconcile.Request {
-		gs, ok := obj.(*gameplanev1alpha1.GameServer)
-		if !ok || gs.Spec.TemplateRef.Name == "" {
-			return nil
+	add := func(q workqueue.TypedRateLimitingInterface[reconcile.Request], objs ...client.Object) {
+		for _, obj := range objs {
+			if gs, ok := obj.(*gameplanev1alpha1.GameServer); ok && gs.Spec.TemplateRef.Name != "" {
+				q.Add(reconcile.Request{NamespacedName: types.NamespacedName{Name: gs.Spec.TemplateRef.Name}})
+			}
 		}
-		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: gs.Spec.TemplateRef.Name}}}
-	})
+	}
+	return handler.Funcs{
+		CreateFunc: func(_ context.Context, e event.CreateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			add(q, e.Object)
+		},
+		UpdateFunc: func(_ context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			if templateRefName(e.ObjectOld) != templateRefName(e.ObjectNew) {
+				add(q, e.ObjectOld, e.ObjectNew)
+			}
+		},
+		DeleteFunc: func(_ context.Context, e event.DeleteEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			add(q, e.Object)
+		},
+	}
+}
+
+func templateRefName(obj client.Object) string {
+	if gs, ok := obj.(*gameplanev1alpha1.GameServer); ok {
+		return gs.Spec.TemplateRef.Name
+	}
+	return ""
 }
 
 // templateHasRCON reports whether the game actually exposes an RCON

@@ -195,6 +195,8 @@ type GameServerReconciler struct {
 	// wipeLegacyChecked holds, by server key, the UID of each server that has
 	// no wipe worker without a UID label left (see loadWipeWorkers).
 	wipeLegacyChecked sync.Map
+	// wipeLegacyScans holds one *namespaceLegacyScan per namespace.
+	wipeLegacyScans sync.Map
 
 	// MetalLBNamespace is the namespace MetalLB's IPAddressPool custom
 	// resources (metallb.io/v1beta1, namespaced) live in. Used only when
