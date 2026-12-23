@@ -661,7 +661,7 @@ audit:read, config:read, config:manage (cluster-scoped)
 - `github.com/minio/minio-go/v7` v7.4.1 — S3-compatible client (audit sink)
 - `github.com/prometheus/client_golang` v1.25.0 — Prometheus metrics
 - `modernc.org/sqlite` v1.64.0 — SQLite driver (production, tested)
-- `golang.org/x/crypto` v0.61.0 — argon2id password hashing
+- `golang.org/x/crypto` v0.62.0 — argon2id password hashing
 - `golang.org/x/oauth2` v0.38.0 — OAuth2 token exchange (OIDC flow)
 - `k8s.io/api` v0.37.4, `k8s.io/apimachinery` v0.37.4, `k8s.io/client-go` v0.37.4 — Kubernetes API
 - `sigs.k8s.io/controller-runtime` v0.25.3 — K8s client (dynamic unstructured access)
