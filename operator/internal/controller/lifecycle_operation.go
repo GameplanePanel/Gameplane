@@ -236,7 +236,7 @@ func claimLifecycleOperation(ctx context.Context, c client.Client, reader client
 		}
 	} else {
 		if want.Kind != "Wipe" {
-			workers, err := wipeWorkers(ctx, reader, gs)
+			workers, err := wipeWorkers(ctx, reader, gs, false)
 			if err != nil || pendingWipe(gs) || workers.busy {
 				return false, err
 			}

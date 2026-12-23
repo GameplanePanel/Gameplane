@@ -29,10 +29,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -190,6 +192,10 @@ type GameServerReconciler struct {
 	portPoolMu       sync.Mutex
 	poolRolloutWaits sync.Map
 
+	// wipeLegacyChecked holds, by server key, the UID of each server that has
+	// no wipe worker without a UID label left (see loadWipeWorkers).
+	wipeLegacyChecked sync.Map
+
 	// MetalLBNamespace is the namespace MetalLB's IPAddressPool custom
 	// resources (metallb.io/v1beta1, namespaced) live in. Used only when
 	// AddressManager == "metallb" and a pool was requested: reconcileStatus
@@ -336,6 +342,9 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	var gs gameplanev1alpha1.GameServer
 	if err := r.Get(ctx, req.NamespacedName, &gs); err != nil {
+		if apierrors.IsNotFound(err) {
+			r.wipeLegacyChecked.Delete(req.NamespacedName)
+		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	// A child resource the apiserver rejects as invalid (422) fails the same
@@ -799,9 +808,16 @@ func (r *GameServerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
+// gameServerWorkers is how many GameServers are reconciled at once. One server
+// is never reconciled twice at the same time. Reconciler fields are shared by
+// all workers: do not put a pointer to one in an object that is sent to the
+// API server, because decoding the response writes through it.
+const gameServerWorkers = 8
+
 // SetupWithManager configures the controller manager to watch GameServer and its owned resources.
 func (r *GameServerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	b := ctrl.NewControllerManagedBy(mgr).
+		WithOptions(controller.Options{MaxConcurrentReconciles: gameServerWorkers}).
 		For(&gameplanev1alpha1.GameServer{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&appsv1.Deployment{}).
@@ -919,7 +935,7 @@ func (r *GameServerReconciler) reconcilePVC(
 			} else if tmpl.Spec.Storage.StorageClassName != nil {
 				pvc.Spec.StorageClassName = tmpl.Spec.Storage.StorageClassName
 			} else if r.DefaultStorageClassName != "" {
-				pvc.Spec.StorageClassName = &r.DefaultStorageClassName
+				pvc.Spec.StorageClassName = ptr.To(r.DefaultStorageClassName)
 			}
 			// Seed the volume from a CSI VolumeSnapshot when requested
 			// (this is how volume-snapshot Restores stand up a new server).

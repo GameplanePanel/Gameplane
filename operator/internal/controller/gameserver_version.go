@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/GameplanePanel/gameplane/gameversion"
@@ -291,7 +292,7 @@ func (r *GameServerReconciler) reconcileModPVC(
 			} else if tmpl.Spec.Storage.StorageClassName != nil {
 				pvc.Spec.StorageClassName = tmpl.Spec.Storage.StorageClassName
 			} else if r.DefaultStorageClassName != "" {
-				pvc.Spec.StorageClassName = &r.DefaultStorageClassName
+				pvc.Spec.StorageClassName = ptr.To(r.DefaultStorageClassName)
 			}
 		}
 		return controllerutil.SetControllerReference(gs, pvc, r.Scheme)

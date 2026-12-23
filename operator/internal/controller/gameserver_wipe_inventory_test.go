@@ -104,11 +104,13 @@ func TestGameServerReconcileInventoriesWipeWorkersOnce(t *testing.T) {
 		if workload.Spec.Replicas == nil || *workload.Spec.Replicas != 1 {
 			t.Fatal("ordinary reconcile did not produce a running workload")
 		}
-		if reader.jobGets != 1 || reader.podLists != 1 {
+		// Only the first pass searches the whole namespace for legacy workers.
+		// The next one lists this server's labeled workers once instead.
+		if reader.jobGets != 1 || reader.podLists != 1-pass {
 			t.Fatalf("full reconcile pass %d repeated its uncached worker inventory: Job GETs=%d Pod LISTs=%d", pass, reader.jobGets, reader.podLists)
 		}
-		if reader.filteredPodLists != pass || reader.sentinelPodLists != pass {
-			t.Fatalf("unexpected filtered inventories: all=%d sentinel=%d want=%d", reader.filteredPodLists, reader.sentinelPodLists, pass)
+		if reader.filteredPodLists != 2*pass || reader.sentinelPodLists != pass {
+			t.Fatalf("unexpected filtered inventories: all=%d want=%d sentinel=%d want=%d", reader.filteredPodLists, 2*pass, reader.sentinelPodLists, pass)
 		}
 	}
 }
@@ -251,12 +253,13 @@ func TestWipeInventoryRechecksChangedServerBeforeWorkloadMutation(t *testing.T) 
 			if workload.Spec.Replicas == nil || *workload.Spec.Replicas != 0 {
 				t.Fatal("cached empty inventory allowed a concurrent wipe to start the workload")
 			}
-			wantLists := 2
+			// The recheck after the first inventory lists labeled workers only.
+			wantFiltered := 1
 			if guarded {
-				wantLists = 1
+				wantFiltered = 0
 			}
-			if reader.podLists != wantLists || reader.filteredPodLists != 0 {
-				t.Fatalf("Pod LISTs=%d filtered=%d want %d unfiltered", reader.podLists, reader.filteredPodLists, wantLists)
+			if reader.podLists != 1 || reader.filteredPodLists != wantFiltered {
+				t.Fatalf("Pod LISTs=%d filtered=%d want 1 unfiltered and %d filtered", reader.podLists, reader.filteredPodLists, wantFiltered)
 			}
 		})
 	}
