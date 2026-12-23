@@ -3,6 +3,8 @@ ark-survival-ascended
 ark-survival-evolved
 arma-reforger
 beammp
+conan-exiles
+core-keeper
 cs2
 dayz
 dont-starve-together
@@ -13,6 +15,7 @@ farming-simulator-25
 fivem
 garrys-mod
 left-4-dead-2
+minecraft-bedrock
 minecraft-java
 minecraft-proxy
 mount-and-blade-2-bannerlord
@@ -26,5 +29,7 @@ team-fortress-2
 terraria
 the-isle
 tmodloader
+unturned
 valheim
+vintage-story
 v-rising

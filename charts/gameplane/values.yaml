@@ -1109,6 +1109,8 @@ defaultModuleSource:
       - ark-survival-evolved
       - arma-reforger
       - beammp
+      - conan-exiles
+      - core-keeper
       - cs2
       - dayz
       - dont-starve-together
@@ -1119,6 +1121,7 @@ defaultModuleSource:
       - fivem
       - garrys-mod
       - left-4-dead-2
+      - minecraft-bedrock
       - minecraft-java
       - minecraft-proxy
       - mount-and-blade-2-bannerlord
@@ -1132,7 +1135,9 @@ defaultModuleSource:
       - terraria
       - the-isle
       - tmodloader
+      - unturned
       - valheim
+      - vintage-story
       - v-rising
     # Reference to a kubernetes.io/dockerconfigjson Secret in the operator
     # namespace for private registries. Leave empty for public registries.
