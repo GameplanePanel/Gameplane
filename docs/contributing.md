@@ -413,10 +413,11 @@ flowchart TD
 ```
 
 After a release, set the version that the upgrade tests start from to that
-release, in three places: `FROM_VERSION` in `deploy/kind/upgrade.sh`,
-`defaultUpgradeFromVersion` in `test/e2e/upgrade_e2e_test.go` and
-`GAMEPLANE_UPGRADE_FROM` of the arm64 upgrade job in `ci.yaml`. The amd64 job
-keeps its older version on purpose, to cover old migrations.
+release: `FROM_VERSION` in `deploy/kind/upgrade.sh`,
+`defaultUpgradeFromVersion` in `test/e2e/upgrade_e2e_test.go` and, in
+`ci.yaml`, `GAMEPLANE_UPGRADE_FROM` of the arm64 upgrade job and of both
+upgrade steps of the PostgreSQL job. The amd64 upgrade job keeps its older
+version on purpose, to cover old migrations.
 
 Before tagging, fold the files in `changelog/unreleased/` into a
 `## [x.y.z]` section of `CHANGELOG.md` and delete them (keep the folder's
@@ -445,6 +446,10 @@ corrected later. To get a complete one:
    `gh workflow run release-report.yaml --ref master`. The run's summary page shows the report
    as it would be now. The published images are missing from it, because they
    do not exist yet.
+   The long-running stability test is listed as not run unless it ran on that
+   same commit: start it there with
+   `gh workflow run stability.yaml --ref master -f duration=4h` (see
+   [stability](stability.md)); it takes as long as the duration asks for.
 2. Tag once CI has passed on that commit. If CI still runs, the release waits up
    to 60 minutes for it, then reports it as not finished. A later push to `master`
    cancels the CI run of the tagged commit, and the report then says so.

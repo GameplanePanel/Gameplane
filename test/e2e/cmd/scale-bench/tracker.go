@@ -99,6 +99,28 @@ func (t *tracker) runningAt(name string) (time.Time, bool) {
 	return at, ok
 }
 
+// runningNow reports whether the server is Running at this moment.
+func (t *tracker) runningNow(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, stuck := t.stuck[name]
+	return t.present[name] && !stuck
+}
+
+// stopped reports whether the server exists and has come to rest.
+func (t *tracker) stopped(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	phase, _, _ := strings.Cut(t.stuck[name], ":")
+	return phase == "Stopped" || phase == "Suspended"
+}
+
+func (t *tracker) podExists(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.pods[name]
+}
+
 func (t *tracker) podReadyAt(name string) (time.Time, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

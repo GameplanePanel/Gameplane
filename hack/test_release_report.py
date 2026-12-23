@@ -251,6 +251,36 @@ class CollectTest(unittest.TestCase):
         # The drill runs in this fake CI, so only the benchmark is left to a person.
         self.assertEqual(data["manual"], [{"name": "Panel scalability benchmark", "doc": "docs/scalability.md"}])
 
+    def test_stability_workflow_does_not_hide_the_benchmark(self):
+        workflow = self.root / ".github/workflows/stability.yaml"
+        workflow.write_text("steps:\n  - run: ./test/e2e/cmd/scale-bench/run.sh up\n"
+                            "  - run: ./test/e2e/cmd/scale-bench/run.sh run --label x --soak 4h\n", encoding="utf-8")
+        with patch.object(release_report, "gh", self.fake):
+            data = collect(self.root, "example/gameplane", "v1.2.0", SHA, 2, 0)
+        self.assertEqual(data["manual"], [{"name": "Panel scalability benchmark", "doc": "docs/scalability.md"}])
+        self.assertEqual(data["on_demand"], [{"name": "Long-running stability test", "doc": None, "run": None}])
+        workflow.write_text("steps:\n  - run: ./test/e2e/cmd/scale-bench/run.sh run --label x\n", encoding="utf-8")
+        with patch.object(release_report, "gh", self.fake):
+            self.assertEqual(collect(self.root, "example/gameplane", "v1.2.0", SHA, 2, 0)["manual"], [])
+
+    def test_stability_counts_only_with_a_run_on_the_commit(self):
+        ran = {"id": 4, "name": "stability", "path": ".github/workflows/stability.yaml", "event": "workflow_dispatch",
+               "status": "completed", "conclusion": "success", "run_attempt": 1, "head_sha": SHA,
+               "html_url": "https://ci.example/stability", "created_at": "2026-12-22T16:00:00Z"}
+        other = {**ran, "id": 5, "status": "in_progress", "conclusion": None}
+        check = release_report.on_demand(self.root, [ran, other], "stability.yaml", "Stability", "docs/none.md")
+        self.assertEqual(check["run"]["url"], "https://ci.example/stability")
+        self.assertIsNone(release_report.on_demand(self.root, [other], "stability.yaml", "Stability", "x.md")["run"])
+        data = evidence()
+        data["on_demand"] = [{"name": "Stability", "doc": "docs/stability.md", "run": None}]
+        self.assertIn("**Stability.** Not run on this commit.", "\n".join(not_tested(data)))
+        self.assertIn("| Stability | **not run** |", "\n".join(report(data)))
+        data["on_demand"][0]["run"] = check["run"]
+        self.assertNotIn("Stability", "\n".join(not_tested(data)))
+        self.assertIn("| Stability | passed ([run](https://ci.example/stability)) |", "\n".join(report(data)))
+        data["on_demand"][0]["run"] = {**check["run"], "result": "failure"}
+        self.assertIn("**Stability**: [", "\n".join(not_tested(data)))
+
     def test_from_json_renders_the_same_report(self):
         data, out = evidence(), self.root / "out"
         saved = self.root / "saved.json"

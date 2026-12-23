@@ -1,6 +1,7 @@
 // Command scale-bench measures how the Gameplane operator, API and the
-// kube-apiserver behave as the number of GameServers grows. It is a load
-// test for disposable clusters; see README.md.
+// kube-apiserver behave as the number of GameServers grows, or, with --soak,
+// over hours at one size. It is a load test for disposable clusters; see
+// README.md.
 package main
 
 import (
@@ -96,7 +97,11 @@ func run(ctx context.Context, args []string) error {
 	if len(existing) > 0 {
 		return fmt.Errorf("%d benchmark GameServers already exist; run --cleanup-only first", len(existing))
 	}
-	runErr := b.measure(ctx)
+	measure := b.measure
+	if cfg.soak > 0 {
+		measure = b.runSoak
+	}
+	runErr := measure(ctx)
 	if runErr != nil {
 		progress("measuring stopped: %s", firstLine(runErr))
 		b.result.Errors = append(b.result.Errors, firstLine(runErr))
@@ -108,6 +113,9 @@ func run(ctx context.Context, args []string) error {
 		if cleanErr = b.teardown(context.WithoutCancel(ctx)); cleanErr != nil {
 			b.result.Errors = append(b.result.Errors, "teardown: "+cleanErr.Error())
 		}
+		if cleanErr == nil && b.result.Soak != nil && ctx.Err() == nil {
+			b.checkLeftovers(ctx)
+		}
 		b.save()
 	}
 	stopWatch()
@@ -116,6 +124,11 @@ func run(ctx context.Context, args []string) error {
 	for _, s := range b.result.Steps {
 		if s.status() != "ok" {
 			runErr = errors.Join(runErr, fmt.Errorf("step N=%d: %s", s.N, s.status()))
+		}
+	}
+	if k := b.result.Soak; k != nil {
+		if n := len(k.problems()); n > 0 {
+			runErr = errors.Join(runErr, fmt.Errorf("stability test: %d problems", n))
 		}
 	}
 	return errors.Join(runErr, cleanErr)

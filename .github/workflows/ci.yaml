@@ -2783,14 +2783,14 @@ jobs:
       - name: replace the PITR cluster with the previous release on PostgreSQL
         env:
           # The previous published version, as in the arm64 e2e upgrade job.
-          GAMEPLANE_UPGRADE_FROM: 0.5.0
+          GAMEPLANE_UPGRADE_FROM: 0.6.4
           GAMEPLANE_UPGRADE_DB: postgres
         run: |
           ./deploy/kind/e2e.sh down "$CLUSTER"
           ./deploy/kind/upgrade.sh up gameplane-postgres-upgrade e2e
       - name: run go e2e (postgres-upgrade)
         env:
-          GAMEPLANE_UPGRADE_FROM: 0.5.0
+          GAMEPLANE_UPGRADE_FROM: 0.6.4
         run: |
           RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-upgrade)"
           cd test/e2e
