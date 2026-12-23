@@ -484,18 +484,13 @@ func computeHash(prevHash string, e Event) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// insertChained appends one row to audit_events, chaining it to the
+// insertChainedEvent appends one row to audit_events, chaining it to the
 // previous row's hash so a later DB-level UPDATE or DELETE against
 // audit_events is detectable via Verify. It also upserts audit.head (see
 // headConfigKey) in the same transaction, so the newest-row anchor Verify
 // checks against is never out of sync with what was actually committed.
 //
 // chainTransaction bounds local waiters and serializes PostgreSQL writers across API replicas.
-func (a *Auditor) insertChained(ctx context.Context, ts, actor, method, path, target, reason string, status int, ip string) error {
-	return a.insertChainedEvent(ctx, Event{TS: ts, Actor: actor, Method: method, Path: path, Target: target, Status: status, IP: ip, Reason: reason})
-}
-
-// insertChainedEvent is insertChained for a fully populated Event (including Source).
 func (a *Auditor) insertChainedEvent(ctx context.Context, e Event) error {
 	return a.chainTransaction(ctx, "insert", insertBudget, func(ctx context.Context, tx *sql.Tx) error {
 		return a.appendEvent(ctx, tx, e)
