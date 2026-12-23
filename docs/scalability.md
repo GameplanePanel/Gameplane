@@ -15,9 +15,9 @@ With chart defaults, on the test machine described below:
 
 - **Up to 250 running servers** the panel kept up. At 250 the operator used a
   quarter of a CPU and a new server reached `Running` in 21 s.
-- **At 500** the operator ran at its 500m CPU limit and came within 14 MiB of
-  its 256Mi memory limit after a restart. A new server took 36 s, at worst
-  99 s.
+- **At 500** the operator ran at its 500m CPU limit, and after a restart its
+  process memory was sampled at up to 242 MiB, against a 256Mi limit. A new
+  server took 36 s, at worst 99 s.
 - **Going from 500 to 1000** the operator was killed for exceeding its memory
   limit once about 930 servers were running, and kept restarting.
 
@@ -46,6 +46,11 @@ Operator and API: one replica each, limits 500m CPU and 256Mi memory.
 "Workers busy" is how many of the GameServer controller's 8 workers were
 working on average. Of the 21 s, 20 s is the wait for the agent's first
 heartbeat. After the restart at 500 the operator's memory peaked at 242 MiB.
+
+Memory figures on this page are the process memory that the operator and the
+API report about themselves, sampled every 2 to 10 s. The container limit
+counts a little more than that, and a short peak between two samples is
+missed.
 
 | Servers | Server list, p50 / p95 | Server list size | One server's page, p50 / p95 | API CPU / memory |
 | --- | --- | --- | --- | --- |
