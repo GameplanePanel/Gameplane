@@ -15,8 +15,8 @@ With chart defaults, on the test machine described below:
 
 - **Up to 250 running servers** the panel kept up. At 250 the operator used a
   quarter of a CPU and a new server reached `Running` in 21 s.
-- **At 500** the operator ran at its 500m CPU limit and came within a few MiB
-  of its 256Mi memory limit after a restart. A new server took 36 s, at worst
+- **At 500** the operator ran at its 500m CPU limit and came within 14 MiB of
+  its 256Mi memory limit after a restart. A new server took 36 s, at worst
   99 s.
 - **Going from 500 to 1000** the operator was killed for exceeding its memory
   limit once about 930 servers were running, and kept restarting.
@@ -24,8 +24,8 @@ With chart defaults, on the test machine described below:
 With limits of 2 CPU and 1Gi for the operator and the API:
 
 - **At 500** the panel kept up, and a new server took 22 s.
-- **At 1000** all servers ran, but the operator fell behind: all 8 of its workers were
-  busy and a new server took about 3 minutes.
+- **At 1000** all servers ran, but the operator fell behind: all 8 of its
+  workers were busy and a new server took about 3 minutes.
 
 Before [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) the
 operator fell behind between 100 and 250 servers whatever its limits. The
