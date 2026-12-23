@@ -80,7 +80,7 @@ spec:
           labels: { severity: warning }
           annotations:
             summary: Audit events were lost by the {{`{{ $labels.sink }}`}} sink
-            description: The external audit copy has a gap; the database still has the events. Check the receiver and the gameplane-api logs.
+            description: The external audit copy has a gap. The database has the events unless audit retention removed them. Check the receiver and the gameplane-api logs.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed
         # The webhook and S3 sinks retry "failed" deliveries, so only a sustained failure alerts.
         - alert: GameplaneAuditDeliveryFailed

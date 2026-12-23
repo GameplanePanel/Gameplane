@@ -168,9 +168,9 @@ tests:
       alertname: GameplaneAuditDeliveryFailed
       exp_alerts:
       - exp_labels: {namespace: gameplane-system, sink: webhook, result: rejected, severity: warning}
-        exp_annotations: {summary: Audit events were lost by the webhook sink, description: The external audit copy has a gap; the database still has the events. Check the receiver and the gameplane-api logs., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
+        exp_annotations: {summary: Audit events were lost by the webhook sink, description: The external audit copy has a gap. The database has the events unless audit retention removed them. Check the receiver and the gameplane-api logs., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
       - exp_labels: {namespace: gameplane-system, sink: s3, result: dropped, severity: warning}
-        exp_annotations: {summary: Audit events were lost by the s3 sink, description: The external audit copy has a gap; the database still has the events. Check the receiver and the gameplane-api logs., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
+        exp_annotations: {summary: Audit events were lost by the s3 sink, description: The external audit copy has a gap. The database has the events unless audit retention removed them. Check the receiver and the gameplane-api logs., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
     - eval_time: 28m
       alertname: GameplaneAuditDeliveryFailed
       exp_alerts: []
