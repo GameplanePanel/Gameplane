@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft; OD-1 to OD-4 are settled, OD-5 (raised by the plan, Docker Compose host port) is open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-5 are settled (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "No plain HTTP anywhere, internal links included. All communication between Gameplane parts is mTLS, and each part gets its own certificate from a single CA. Each part also checks who is calling. The Kubernetes API, players, RCON and outside services stay as they are."
 
