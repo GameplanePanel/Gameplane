@@ -2,7 +2,7 @@
 
 **Branch**: `spec/057-encrypt-internal-connections` | **Date**: 2026-12-23 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/057-encrypt-internal-connections/spec.md` (OD-1 to OD-4 settled by the maintainer on 2026-12-23). Planning raised one new decision, OD-5 (the port the Docker Compose panel publishes on the host). It is open; the plan is written for the recommended answer and nothing else depends on it.
+**Input**: Feature specification from `specs/057-encrypt-internal-connections/spec.md` (OD-1 to OD-4 settled by the maintainer on 2026-12-23). Planning raised one new decision, OD-5 (the port the Docker Compose panel publishes on the host), settled the same day: HTTPS there too.
 
 ## Summary
 
