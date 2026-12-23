@@ -36,8 +36,8 @@ switches starts with an empty database. Game servers are not affected.
 reserves about 0.2 CPU cores and 150 MiB. The games decide the rest. Work out the
 node count with [a first estimate](sizing.md#a-first-estimate) and keep room for
 the largest server to start on another node. In a benchmark with chart defaults
-the panel kept up with 100 running servers and fell behind at 250. Read
-[scalability](scalability.md) if you plan for more than 100.
+the panel kept up with 500 running servers and needed higher limits at 1000.
+Read [scalability](scalability.md) if you plan for more than 500.
 
 ## 1. Prepare the cluster
 
