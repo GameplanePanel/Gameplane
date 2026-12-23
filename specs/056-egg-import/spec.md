@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Specified (OD-1 to OD-3 settled by the maintainer on 2026-12-23; see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
+**Status**: Planned (OD-1 to OD-3 settled by the maintainer on 2026-12-23, OD-4 open; [plan](plan.md); see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
 
 **Input**: User description: "easy import of pterodactyl egg as gameplane template"
 
@@ -159,7 +159,7 @@ The admin raises the default memory, exports the template as a module to share i
 - **FR-004**: Links MUST be encrypted, limited in size and time, and never lead to an internal address, redirects included.
 - **FR-005**: Before anything is created, a summary MUST show the name, author, description, images, start command, settings, whole install script, suggested ports and sizes, and the import report. Leaving it MUST leave nothing behind.
 - **FR-006**: The admin MUST be asked only for what the egg does not contain: ports (number, protocol, purpose, public or not), storage size, and memory and processor. Each MUST have a suggestion except a main port that nothing in the egg hints at. A main port and at least one protocol are required.
-- **FR-007**: The import MUST also be available from the module authoring command-line tool, offline, with the same result and the same report.
+- **FR-007**: The import MUST also be available from the module authoring command-line tool, offline, with the same result and the same report. Looking up an image's exact content needs a connection; without one the images stay unfixed and the report says so.
 
 **What the template contains**
 
@@ -264,4 +264,4 @@ Read on 2026-12-23:
 - [Public egg library](https://eggs.pterodactyl.io/)
 - The Paper egg as shipped by Pterodactyl (`PTDL_v2`, JSON) and by Pelican (`PLCN_v3`, YAML)
 
-The older formats (`PTDL_v1`, `PLCN_v1`, `PLCN_v2`) were not read yet; the plan checks them.
+The older formats (`PTDL_v1`, `PLCN_v1`, `PLCN_v2`) were not available as files while planning; one real file of each is collected before the reader is written ([research R1](research.md#r1-formats)).

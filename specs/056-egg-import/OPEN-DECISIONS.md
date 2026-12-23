@@ -1,6 +1,6 @@
 # Open decisions: Pterodactyl egg import (spec 056)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-3 are settled. OD-4 came up in the plan and is open.
 
 ## OD-1: Which rights does an egg's install script get inside its container? (SETTLED: A, maintainer 2026-12-23)
 
@@ -31,3 +31,14 @@ Affects FR-002 and the out-of-scope list.
 **Settled (maintainer picked "No, templates only" on the decision card, 2026-12-23):** no server is moved by this feature; the guide explains moving files by SFTP.
 
 Affects the out-of-scope list and FR-037.
+
+## OD-4: Does Gameplane publish an install image for eggs whose own image lacks tools? (OPEN, asked 2026-12-23)
+
+This is the number OD-1 asked the plan to bring back. 85 of 253 public game eggs call a package manager in their install script, which needs root. For 32 of them the packages are already in their image. The other 53 (21%) ask for something missing ([research R3 and R5](research.md#r5-packages-without-root-od-4)).
+
+- A. One extra image, `egg-installer`, with the packages scripts ask for most. It is used only when an egg's own image lacks something, and the report says so. About 4% of the public game eggs still need root. (Recommended: keeps OD-1 and makes 25 of 30 reachable. The cost is one more image to build, scan and update.)
+- B. Only the egg's own image. Nothing new to maintain. At least 5 of the 30 sample eggs cannot install on a default panel, so every other one would have to work.
+
+The plan is written for A. B removes the image and one conversion rule.
+
+Affects FR-014, FR-028 and SC-002.
