@@ -408,7 +408,8 @@ flowchart TD
     V --> TG["oras tag: attach release tags"]
     TG --> CH["chart: helm push, cosign sign, verify"]
     CH --> Q["consumer: qualify-release.yaml as anonymous pull"]
-    Q --> GR["github-release: CHANGELOG section as notes"]
+    Q --> R["report: qualification report from the CI results"]
+    R --> GR["github-release: CHANGELOG section as notes, report attached"]
 ```
 
 Before tagging, fold the files in `changelog/unreleased/` into a
@@ -418,6 +419,29 @@ release notes and falls back to generated notes when it is missing. Write its
 links as absolute URLs to the new tag
 (`https://github.com/GameplanePanel/Gameplane/blob/vX.Y.Z/docs/...`), because
 relative links do not resolve on the release page.
+
+### Qualification report
+
+Every release carries `qualification-report.md` and the same evidence as
+`qualification-report.json`, and its notes end with a short table from it. The
+report says what CI tested for the tagged commit, with which versions, and
+what has no passing result: jobs that failed or never finished, end-to-end tests
+that did not run, the oldest supported Kubernetes version, the upgrade
+from the previous release. `hack/release_report.py` reads all of it from the
+jobs and logs of GitHub Actions. Never edit the report. To close a gap, make CI
+test it.
+
+The report describes the release and does not block it: red CI is
+published as red. Releases are immutable, so a published report cannot be
+corrected later. To get a complete one:
+
+1. Before tagging, run the `release report` workflow on `master`:
+   `gh workflow run release-report.yaml --ref master`. The run's summary page shows the report
+   as it would be now. The published images are missing from it, because they
+   do not exist yet.
+2. Tag once CI has passed on that commit. If CI still runs, the release waits up
+   to 60 minutes for it, then reports it as not finished. A later push to `master`
+   cancels the CI run of the tagged commit, and the report then says so.
 
 Signing is **mandatory and fail-closed**: if `COSIGN_PRIVATE_KEY` is not
 configured, the release job fails before anything is pushed. A one-time key

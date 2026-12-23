@@ -298,6 +298,8 @@ jobs:
               - 'hack/test_check_changed_coverage.py'
               - 'hack/move_parity.py'
               - 'hack/test_move_parity.py'
+              - 'hack/release_report.py'
+              - 'hack/test_release_report.py'
               - 'hack/check-ci-report-coverage.sh'
               - 'hack/test-check-ci-report-coverage.sh'
               - 'hack/testdata/check-ci-report-coverage/**'

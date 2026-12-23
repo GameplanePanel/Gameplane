@@ -9,6 +9,10 @@ and is not verified.
 The values on this page describe the current chart. When they change, the
 source named in the last column changes first.
 
+This page describes what CI is set up to test. What it did test for one release,
+with exact versions and the gaps, is in the `qualification-report.md` attached to
+that release on GitHub, for releases after v0.6.4.
+
 ## Platform
 
 | Dependency | Required | Tested in CI | Source |
