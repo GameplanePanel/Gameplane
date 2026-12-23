@@ -25,6 +25,8 @@ const (
 	benchLabel     = "gameplane.local/scale-bench"
 	benchSelector  = benchLabel + "=true"
 	fixtureName    = "scale-bench"
+	realTemplate   = "scale-bench-real"
+	realPrefix     = "sb-real-"
 	serversPerNode = 50
 	parallelism    = 32
 )
@@ -104,18 +106,73 @@ func (c *cluster) ensureBase(ctx context.Context) error {
 			}},
 		},
 	}}
-	_, err := c.dyn.Resource(templateGVR).Create(ctx, tmpl, metav1.CreateOptions{})
-	if err = ignoreExists(err); err != nil {
-		return fmt.Errorf("create GameTemplate: %w", err)
+	if err := c.createTemplate(ctx, tmpl); err != nil {
+		return err
 	}
 	mode := storagev1.VolumeBindingImmediate
-	_, err = c.kube.StorageV1().StorageClasses().Create(ctx, &storagev1.StorageClass{
+	_, err := c.kube.StorageV1().StorageClasses().Create(ctx, &storagev1.StorageClass{
 		ObjectMeta:        benchMeta(fixtureName),
 		Provisioner:       "kubernetes.io/no-provisioner",
 		VolumeBindingMode: &mode,
 	}, metav1.CreateOptions{})
 	if err = ignoreExists(err); err != nil {
 		return fmt.Errorf("create StorageClass: %w", err)
+	}
+	return nil
+}
+
+func (c *cluster) createTemplate(ctx context.Context, tmpl *unstructured.Unstructured) error {
+	_, err := c.dyn.Resource(templateGVR).Create(ctx, tmpl, metav1.CreateOptions{})
+	if err = ignoreExists(err); err != nil {
+		return fmt.Errorf("create GameTemplate %s: %w", tmpl.GetName(), err)
+	}
+	return nil
+}
+
+func realServerName(i int) string { return fmt.Sprintf("%s%d", realPrefix, i) }
+
+// createRealServers makes count servers that run on the cluster's own nodes with
+// the real agent. Their "game" is a shell that writes one log line per second.
+func (c *cluster) createRealServers(ctx context.Context, count int) error {
+	tmpl := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gameplane.local/v1alpha1",
+		"kind":       "GameTemplate",
+		"metadata":   map[string]any{"name": realTemplate, "labels": map[string]any{benchLabel: "true"}},
+		"spec": map[string]any{
+			"displayName": "Stability run",
+			"game":        realTemplate,
+			"version":     "1",
+			"image":       "busybox:1.36",
+			"command":     []any{"sh", "-c", "(while true; do date >> /data/game.log; sleep 1; done) & exec sh"},
+			"consoleMode": "pty",
+			"logPath":     "/data/game.log",
+			"security": map[string]any{
+				"runAsUser": int64(1000), "runAsGroup": int64(1000), "fsGroup": int64(1000),
+			},
+			"ports": []any{map[string]any{
+				"name": "game", "containerPort": int64(25565), "advertise": true, "protocol": "TCP",
+			}},
+		},
+	}}
+	if err := c.createTemplate(ctx, tmpl); err != nil {
+		return err
+	}
+	for i := range count {
+		name := realServerName(i)
+		gs := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "gameplane.local/v1alpha1",
+			"kind":       "GameServer",
+			"metadata": map[string]any{
+				"name": name, "namespace": c.namespace, "labels": map[string]any{benchLabel: "true"},
+			},
+			"spec": map[string]any{
+				"templateRef": map[string]any{"name": realTemplate},
+				"storage":     map[string]any{"size": "1Gi"},
+			},
+		}}
+		if _, err := c.dyn.Resource(serverGVR).Namespace(c.namespace).Create(ctx, gs, metav1.CreateOptions{}); err != nil {
+			return fmt.Errorf("create GameServer %s: %w", name, err)
+		}
 	}
 	return nil
 }
@@ -241,7 +298,8 @@ func (c *cluster) deleteVolumes(ctx context.Context, server, id string) error {
 	}
 	var names []string
 	for _, p := range list.Items {
-		if p.Spec.StorageClassName != nil && *p.Spec.StorageClassName == fixtureName && strings.HasPrefix(p.Name, "sb-") {
+		fake := p.Spec.StorageClassName != nil && *p.Spec.StorageClassName == fixtureName && strings.HasPrefix(p.Name, "sb-")
+		if fake || strings.HasPrefix(p.Name, realPrefix) {
 			names = append(names, p.Name)
 		}
 	}
@@ -291,6 +349,7 @@ func (c *cluster) deleteBase(ctx context.Context) error {
 	}
 	errs = append(errs,
 		ignoreNotFound(c.dyn.Resource(templateGVR).Delete(ctx, fixtureName, metav1.DeleteOptions{})),
+		ignoreNotFound(c.dyn.Resource(templateGVR).Delete(ctx, realTemplate, metav1.DeleteOptions{})),
 		ignoreNotFound(c.kube.StorageV1().StorageClasses().Delete(ctx, fixtureName, metav1.DeleteOptions{})))
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("delete base fixtures: %w", err)

@@ -52,6 +52,13 @@ It was one of three `go.work` modules without CI lint coverage until this featur
 kind cluster, with game pods simulated by KWOK and agent heartbeats sent by the tool. It is opt-in: no bucket and no CI
 job runs it, and CI only compiles it and runs its unit tests. Measured results are in `docs/scalability.md`.
 
+With `--soak <duration>` the same tool runs a stability test instead: a fixed fleet (simulated servers plus a few with a
+real pod and agent) under a repeating load of dashboard polling, server create/delete and stop/start, and console, log,
+event and file connections that are opened and dropped. After each cycle it reads, while the panel is idle, the
+goroutines, open files and memory of the operator, the API and the agents and the stored object counts, and at the end
+judges whether any of them keeps growing. It then restarts the Kubernetes API server, the API and the operator under
+load and times the recovery, deletes everything and checks that no object is left. Results are in `docs/stability.md`.
+
 ### Modpack drills (spec 035)
 
 `TestGameServer_Modpack_CurseForgeThenModrinth`, `TestGameServer_Modpack_PinSurvivesRestarts` and

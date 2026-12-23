@@ -21,11 +21,12 @@ Chart defaults for a combined install, one replica each:
 
 The API also needs a volume for its SQLite database unless you use PostgreSQL.
 These requests were chosen as safe floors. In a benchmark with simulated game
-pods the defaults kept up with 100 running servers but not with 250, where the
-operator fell behind for a reason that more CPU does not fix. See
-[Scalability](scalability.md) for the figures. Watch the operator and API with
-`kubectl top` as your server count grows and raise `operator.resources` and
-`api.resources` when they come close to their limits.
+pods the defaults kept up with 250 running servers. At 500 the operator ran at
+its CPU limit and close to its memory limit, and limits of 2 CPU and 1Gi for
+the operator and the API kept up. See [Scalability](scalability.md) for the
+figures. Watch the operator and API with `kubectl top` as your server count
+grows and raise `operator.resources` and `api.resources` when they come close
+to their limits.
 
 ## What each server adds
 
@@ -95,6 +96,7 @@ method to repeat. None of them is a capacity claim.
 | Cold starts | A burst of clients joining sleeping servers, with join time and retries per target. | [Wake qualification](wake-qualification.md) |
 | Relay throughput | frp UDP over a loopback route: 1,024 packets per second met a budget of 0.1% loss and 5 ms p99 round trip and jitter. Cross-node, WAN and hosted routes are not measured. | [Relay health](relay-health.md) |
 | Panel load by server count | Operator, API and Kubernetes API load, and dashboard response times, at 10 to 1000 servers with simulated game pods. Run by hand, not in CI. | [Scalability](scalability.md) |
+| Panel stability over time | Idle goroutines, open files and memory of the operator, API and agents under repeated connections and server operations, and recovery from restarts of the Kubernetes API server, the API and the operator. Run by hand, not in CI. | [Stability](stability.md) |
 | Panel recovery time | Time to restore a SQLite panel database and pass the acceptance checks, recorded per CI run. | [Panel recovery](panel-recovery.md#automated-ci-drill-and-measured-results) |
 
 ## Qualify your own tier

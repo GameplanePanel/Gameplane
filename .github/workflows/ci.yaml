@@ -298,6 +298,8 @@ jobs:
               - 'hack/test_check_changed_coverage.py'
               - 'hack/move_parity.py'
               - 'hack/test_move_parity.py'
+              - 'hack/release_report.py'
+              - 'hack/test_release_report.py'
               - 'hack/check-ci-report-coverage.sh'
               - 'hack/test-check-ci-report-coverage.sh'
               - 'hack/testdata/check-ci-report-coverage/**'
@@ -2427,7 +2429,7 @@ jobs:
       CTX: kind-gameplane-upgrade
       # The release to upgrade FROM. Bump at release time to the previous
       # published version. deploy/kind/upgrade.sh carries the same default.
-      GAMEPLANE_UPGRADE_FROM: 0.5.0
+      GAMEPLANE_UPGRADE_FROM: 0.6.4
     steps: *e2e-upgrade-steps
 
   e2e-web-live:

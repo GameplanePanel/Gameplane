@@ -17,6 +17,8 @@ type bench struct {
 	viewers []*apiSession
 	result  *Result
 	extra   int // single-op servers created so far
+	// lastStarts holds each process's start time at the last stability reading.
+	lastStarts map[string]float64
 }
 
 func serverName(i int) string { return fmt.Sprintf("sb-%04d", i) }
