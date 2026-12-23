@@ -446,8 +446,8 @@ behaves differently from the linked pages:
 
 ## What is not proven yet
 
-- **PostgreSQL** is experimental. CI upgrades one from a published release to
-  the current code, not every pair of releases.
+- **PostgreSQL** is experimental. CI upgrades one from v0.5.0 to the current
+  code, not every pair of releases.
 - **How many real games a node can run** has not been measured. The figures in
   [scalability](scalability.md) use simulated games and describe the panel only.
   Test your own mix: [qualify your own tier](sizing.md#qualify-your-own-tier).
