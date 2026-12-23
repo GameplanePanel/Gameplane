@@ -65,4 +65,4 @@ Numbers in the "after" column are proposals; the first task checks each is free 
 |---|---|---|
 | `pki` | none | new; writes `/pki/ca`, `/pki/web`, `/pki/api` |
 | `gameplane-api` | 8000 plain inside the Compose network | 8443 mTLS, health on 8081 |
-| `web` | `127.0.0.1:8080`, plain | `127.0.0.1:8443`, HTTPS with a certificate of the install CA (OD-5, recommended answer) |
+| `web` | `127.0.0.1:8080`, plain | `127.0.0.1:8443`, HTTPS with a certificate of the install CA (OD-5) |

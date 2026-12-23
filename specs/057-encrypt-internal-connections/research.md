@@ -125,7 +125,7 @@ The telemetry receiver's dashboard follows the same rule: HTTPS, its token as to
 
 **Decision.** A third service, `pki`, runs `gameplane-api pki files` from the API image. It creates the CA and the two certificates on a volume at first start and renews them in a loop. Web and API mount their own directory read-only and reload as in R6.
 
-**Open: OD-5.** Web publishes plain HTTP on `127.0.0.1:8080` today, for the admin's own reverse proxy on the same machine. "Web serves HTTPS only" (OD-3) would turn that port into HTTPS with a certificate of the install CA, and every Compose user would have to change their reverse proxy. The plan is written for that reading, which is the recommended one, and nothing else depends on the answer.
+**OD-5, settled as A (HTTPS there too).** Web publishes plain HTTP on `127.0.0.1:8080` today, for the admin's own reverse proxy on the same machine. "Web serves HTTPS only" (OD-3) would turn that port into HTTPS with a certificate of the install CA, and every Compose user would have to change their reverse proxy. The maintainer chose that on 2026-12-23, and the plan is written for it.
 
 ## R13: Developers and tests
 
