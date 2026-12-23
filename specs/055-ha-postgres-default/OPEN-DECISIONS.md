@@ -39,7 +39,9 @@ The maintainer chose option A on the decision card: "No, moving gets its own spe
 
 Affects FR-026.
 
-## OD-7: What happens when the chart is rendered without access to the cluster and no database is named? (OPEN)
+## OD-7: What happens when the chart is rendered without access to the cluster and no database is named? (SETTLED by the maintainer, 2026-12-23)
+
+The maintainer chose option A on the decision card: "They must write it down".
 
 Raised by the plan ([research R1](research.md#renders-that-cannot-see-the-cluster-od-7)). Argo CD and `helm template` cannot see whether SQLite data exists. Helm and Flux can, and are not affected.
 

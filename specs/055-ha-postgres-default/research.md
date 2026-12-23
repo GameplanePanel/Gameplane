@@ -19,7 +19,7 @@ Argo CD and `helm template` render without cluster access, so the volume is invi
 - **A. Stop the render** and name the setting. The running panel is untouched. Every such render needs one more line, also for new installs.
 - **B. Render the bundled database** and let the panel check for a SQLite volume at start. The panel goes down when the admin forgot the line. The SQLite claim also leaves the rendered output, and Argo CD with pruning may then delete it: only `argoCD.enabled` adds `Prune=false`, and Helm's `keep` annotation maps to protection against deleting the application, not against pruning (`docs/argocd.md`). A standalone panel also has no Kubernetes access today and would need some for this check.
 
-A is recommended. 43 lines in this repository's scripts and tests render or lint the chart offline; those that set no driver need one. Editing existing tests needs the maintainer's sign-off.
+**Decision**: A (OD-7). 43 lines in this repository's scripts and tests render or lint the chart offline; those that set no driver need one. Editing existing tests needs the maintainer's sign-off.
 
 ## R2. The database object
 

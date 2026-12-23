@@ -2,7 +2,7 @@
 
 **Branch**: `spec/055-ha-postgres-default` | **Date**: 2026-12-23 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/055-ha-postgres-default/spec.md` (OD-1 to OD-6 settled by the maintainer on 2026-12-23). Planning raised one new decision, OD-7 (what a render that cannot see the cluster does).
+**Input**: Feature specification from `specs/055-ha-postgres-default/spec.md` (OD-1 to OD-6 settled by the maintainer on 2026-12-23). Planning raised one new decision, OD-7 (what a render that cannot see the cluster does), settled the same day: it stops until the database is named.
 
 ## Summary
 

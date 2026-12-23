@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft; OD-1 to OD-6 are settled, OD-7 is open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-7 are settled (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "All new Helm installs, combined and standalone, store panel data in a highly available PostgreSQL by default: 3 copies run by CloudNativePG, which the user installs first. The homelab guide uses 1 copy. Docker Compose stays on SQLite, and SQLite stays available as a setting. An upgrade never moves an existing SQLite install or makes it look empty. The bundled database has a documented and tested backup, restore and upgrade path."
 
@@ -52,7 +52,7 @@ An admin whose panel runs on SQLite upgrades to the release with the new default
 **Acceptance Scenarios**:
 
 1. **Given** an existing SQLite install with no database value set, **When** it is upgraded with Helm, with or without its old values, **Then** it stays on SQLite with all its data, and no bundled database is created.
-2. **Given** the same install delivered by a tool that renders the chart without seeing the cluster (Argo CD, `helm template`), **When** the new version is applied without a database value, **Then** the panel never starts on an empty database: it stays on its data, or the upgrade stops with the setting to add.
+2. **Given** the same install delivered by a tool that renders the chart without seeing the cluster (Argo CD, `helm template`), **When** the new version is applied without a database value, **Then** the render stops with the setting to add, and the running panel keeps working on its data.
 3. **Given** an uninstalled release whose SQLite volume was kept, **When** the chart is installed again without a database value, **Then** the kept data is used, not a new empty database.
 4. **Given** an install on its own PostgreSQL, **When** it is upgraded, **Then** it keeps using that server and no bundled database is created.
 5. **Given** an install on the bundled database, **When** it is later upgraded or reinstalled over its kept database, **Then** the same database and data are used.
@@ -146,7 +146,7 @@ An admin keeps PostgreSQL and CloudNativePG current by following the documentati
 
 **New default**
 
-- **FR-001**: A new Helm install with no database value MUST store panel data in the bundled database, for combined and standalone installs.
+- **FR-001**: A new Helm install with no database value MUST store panel data in the bundled database, for combined and standalone installs. A tool that renders the chart without access to the cluster needs one value that names the database (FR-014).
 - **FR-002**: The bundled database MUST have 3 copies by default, each on its own volume. The number of copies, volume size, storage class and resource limits MUST be settings.
 - **FR-003**: Copies MUST be spread over different workers when there are enough, and MUST still all start when there are not.
 - **FR-004**: With 3 copies, the panel MUST confirm a write only once a second copy holds it.
@@ -165,8 +165,8 @@ An admin keeps PostgreSQL and CloudNativePG current by following the documentati
 
 - **FR-012**: An upgrade MUST NOT move an existing SQLite install to another database, copy its data or delete its volume.
 - **FR-013**: An existing SQLite install with no database value MUST stay on SQLite after a `helm upgrade`, without the admin adding a value.
-- **FR-014**: When the chart is rendered without access to the cluster, applying it MUST NOT start the panel on an empty database while SQLite data exists. The panel MUST refuse to start in that case and name the setting to add.
-- **FR-015**: The upgrade notes, and the Argo CD and Flux guides and example values, MUST tell existing installs which setting to write down before upgrading.
+- **FR-014**: When the chart is rendered without access to the cluster and no value names the database, the render MUST stop with a message that names the setting, for new and existing installs. A running panel is not touched (OD-7).
+- **FR-015**: The upgrade notes, and the Argo CD and Flux guides and example values, MUST tell existing installs which setting to write down before upgrading, and new Argo CD installs which value to set.
 - **FR-016**: Installs on their own PostgreSQL MUST keep working unchanged and MUST NOT get a bundled database.
 - **FR-017**: Uninstalling MUST keep the bundled database and its volumes. A later install under the same name MUST use them again.
 
