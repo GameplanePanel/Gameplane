@@ -1,6 +1,6 @@
 # Open decisions: Encrypt every internal connection (spec 057)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-4 are settled. OD-5, raised by the plan, is open.
 
 Already settled by the maintainer on 2026-12-23, and not asked again: every connection between Gameplane parts is mTLS, each part has its own certificate from a single CA, each part checks who is calling, and the Kubernetes API, players, RCON and outside services stay as they are.
 
@@ -50,3 +50,14 @@ Running installs have an agent CA, one certificate per game server signed by it,
 **Settled (maintainer picked "New CA, both trusted for a release" on the decision card, 2026-12-23):** an upgraded install gets a new CA. For one release every part trusts the old authorities and the new one while certificates are re-issued in the background. The release after drops the old ones.
 
 Affects FR-021 to FR-026, SC-005, User Story 3.
+
+## OD-5: Does the Docker Compose panel also publish HTTPS on the host? (OPEN)
+
+Raised by the plan ([research R12](research.md#r12-docker-compose-fr-032)). The Compose panel publishes web on `127.0.0.1:8080` as plain HTTP today. That port is reachable only from the same machine, and the admin's own reverse proxy (Caddy, nginx, Traefik) connects to it. OD-3 made web serve HTTPS only towards an Ingress controller.
+
+- A. HTTPS there too. The port becomes `127.0.0.1:8443` with a certificate of the install CA. Every Compose user changes one line in their reverse proxy, and the guide gives it for the common ones. (Recommended: one rule everywhere, and web has a single listener to test.)
+- B. Keep plain HTTP on the loopback port for Compose only. Nothing changes for Compose users. Web then has a plain listener in one install type, which FR-035 does not allow as written.
+
+The plan is written for A. Nothing else depends on the answer.
+
+Affects FR-032, FR-035, the Compose rows of `contracts/ports.md`.

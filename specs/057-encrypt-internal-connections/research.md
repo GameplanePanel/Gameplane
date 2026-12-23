@@ -1,0 +1,154 @@
+# Research: Encrypt every internal connection (spec 057)
+
+Checked on master `1e142bf` (v0.6.4) by reading the code, the chart and the split repositories. Nothing here was run on a cluster. What still has to be measured is listed in [R14](#r14-not-measured-yet) and is the first work of the implementation.
+
+## R1: Who issues certificates
+
+**Found.** The chart creates the agent CA, the shared client certificate and all DNS certificates with Helm's own crypto at install time (`templates/mtls.yaml`, `templates/dns-tls.yaml`), valid 10 years and never renewed. A render that cannot see the cluster would make new unrelated ones each time, which is why `argoCD.enabled` forces the user to supply the CA and client Secrets and refuses `dns.enabled` (`templates/validate-argocd.yaml:13`, `validate-dns.yaml:24`). The operator already reads the CA key and issues one server certificate per game server, valid a year and renewed 30 days before its end (`operator/internal/controller/agent_certs.go`).
+
+**Decision.** Certificates are issued while the install runs, never by the chart.
+
+- The operator issues every certificate of its cluster: the per-server ones as today, and one per control-plane part, from a list the chart writes into a ConfigMap.
+- A chart without an operator (the standalone panel) runs the same issuing loop as a small Deployment `gameplane-pki`, from the API image with its own ServiceAccount.
+- The Docker Compose panel runs the same code as a `pki` service that writes files to a volume.
+- The code lives in one new Go module, `pki/`, used by the operator and the API binary.
+
+**Why.** It satisfies FR-011, FR-024, FR-028 and FR-031 with one mechanism, removes the Argo CD and DNS restrictions above, and adds no Pod to a normal install (SC-007). The operator must hold the CA key anyway to sign per-server certificates at the rate the scalability tests need.
+
+**Alternatives.** cert-manager: refused by the spec's assumption of no new dependency. A hook Job plus a CronJob: cannot serve the expiry metrics of FR-029 or bring a deleted Secret back at once. One issuer Pod that also signs per-server certificates: puts a network hop or a watch delay into every server creation.
+
+## R2: What a certificate says about its holder
+
+**Found.** Three styles exist today: agents check nothing but the CA (`agent/internal/auth/auth.go:190`), DNS managers check the common name (`dns/internal/managerapi/tls.go:35`), the gateway checks one exact URI (`gateway.peerURI`).
+
+**Decision.** One URI name per certificate, in the subject alternative names:
+
+```text
+spiffe://gameplane.internal/ns/<release namespace>/part/<role>
+spiffe://gameplane.internal/ns/<server namespace>/server/<server name>/part/<role>
+```
+
+The URI has the SPIFFE shape so that standard tools read it, but no SPIFFE runtime is used. Server certificates also keep their DNS names. Keys are ECDSA P-256. The full list is in [contracts/identities.md](contracts/identities.md).
+
+**Why.** A URI carries the role and the server without parsing a free-text name, and Go, nginx and Prometheus can all present such a certificate. ECDSA makes issuing a per-server certificate much cheaper than generating the RSA 2048 key used today, which matters at 500 to 1000 servers.
+
+**Alternatives.** Common names as the DNS managers do: no room for the server and namespace. One intermediate CA per role: the standard library cannot limit a client certificate by CA per route, and it multiplies the keys to protect.
+
+## R3: Where the caller check happens
+
+**Decision.** In the TLS handshake (`VerifyConnection`), as the DNS managers do, so that a refused caller never sends a request (FR-015). One shared function in `pki/` takes the allowed roles and returns the server configuration, with the reload behaviour of R6 built in.
+
+The list is per port, with one exception. The agent's port is used by the API, the operator and the gateway for different routes, so the agent checks the role again per route group (FR-017): the operator's routes (`/v2/pods/…`, `/lifecycle/…`), the gateway's prefix (`/v1/targets/…`) and everything else for the API. The table is [contracts/allowed-callers.md](contracts/allowed-callers.md).
+
+The split repositories (sftp, audit-syslog-bridge, capture-sidecar, tunnel, dns) are separate Go modules and cannot import `pki/`. Each gets its own copy of the small check (about 60 lines). The shared repository of spec 051 would be the place for it once it exists; this feature does not wait for it.
+
+## R4: The single CA and the old authorities (OD-1, OD-4)
+
+**Found.** Upgraded installs have `gameplane-agent-ca` (or a CA the user supplied), `gameplane-agent-client`, and for DNS `gameplane-dns-ca` plus one Secret per DNS part. The link from the central API to a remote gateway uses Secrets the user creates (`gateway.serverTLSSecret`, `gateway.centralClientCASecret`), not the agent CA.
+
+**Decision.**
+
+- New Secret `gameplane-ca` holds the install CA. The operator creates it when it is missing. A CA the user supplies (`pki.caSecretRef`, with `api.agentMTLS.caSecretRef` kept as an alias) is used as it is and is never replaced.
+- The transition chart keeps rendering the old Secrets exactly as they are and never generates new ones. Helm would delete them if their template disappeared, and that deletion is what the closing release uses to remove the old private keys (FR-022c).
+- The gateway link stays as it is (OD-1). The gateway gets its own certificate for calling agents and stops mounting the shared client certificate.
+
+## R5: How old and new work side by side
+
+Two facts shape the transition.
+
+1. Every release already restarts each game Pod once, because the agent image changes (`docs/troubleshooting.md:187`). So after the transition upgrade, every server that follows the default agent image runs an agent that can check callers. Only servers with a pinned older agent image do not.
+2. An agent without the caller check accepts any certificate of the CA it trusts. If such an agent trusted the new CA, the web part's certificate could open its console.
+
+**Decision.**
+
+- An agent, capture sidecar or other per-server part stays entirely on the old authority until the operator has seen that it checks callers. The agent says so in its answer to the identity call the operator already makes (`GET /v2/pods/{uid}/identity`, new field `callerCheck`). Then the operator replaces that server's Secret in one step: certificate from the install CA, trust in the install CA only. The agent picks it up without a restart (R6).
+- Callers hold both: the API, the operator, the gateway and the DNS hub mount their new certificate and the old client certificate, trust both authorities, and present the one the server asks for. A TLS server names the authorities it accepts in the handshake, and Go gives that list to `GetClientCertificate`. No per-server bookkeeping is needed in the callers.
+- A new receiver accepts a certificate of an old authority only on a connection that is valid today and only under the old name (`gameplane-api-client` on agents, `gameplane-dns-hub` on DNS managers). The links this feature adds trust the install CA alone (FR-022a).
+- The operator writes what still depends on an old authority into the ConfigMap `gameplane-pki-status` and exports it as a metric (FR-022b).
+- A server that is stopped or asleep keeps its old Secret during the transition. The closing release issues from the install CA for every server without asking, because by then no supported agent lacks the check.
+
+**Consequence.** An agent image pinned to a release older than the transition release (`operator.agentImage`, or `spec.agent.image` in a GameTemplate) keeps working during the transition and is refused by the closing release. The preflight of R10 lists such servers.
+
+## R6: Reloading without dropping connections (FR-028)
+
+**Found.** Agents and capture sidecars already read certificate, key and CA again for each new handshake, from one consistent generation of the mounted Secret, and refuse to fall back when the new material is broken (`agent/internal/auth/auth.go:120`). Open connections are not touched. The API reads its client certificate at start only (`gameplane.mtlsChecksum` rolls the Deployment instead).
+
+**Decision.** The `pki/` loader gives every Go part that behaviour, for serving and for calling. nginx cannot reload a certificate by itself, so the web image gets a small watcher in its entrypoint that runs `nginx -s reload` when the mounted files change. A reload starts new workers and lets the old ones finish their open connections, so a console WebSocket or an upload survives it.
+
+Lifetimes: CA 10 years, every other certificate 90 days, renewed when 30 days are left (a third of its life, FR-028). The alert of FR-029 fires at 14 days.
+
+## R7: Web to API, and nginx
+
+**Found.** nginx resolves the API per request through a variable in `proxy_pass` (`web/nginx.conf.template:12`), which rules out kept-alive upstream connections. With TLS that would mean a full handshake for every request. The web image is `nginxinc/nginx-unprivileged:1.31`, which can resolve an `upstream` server at run time (`resolve`), so an upstream block with `keepalive` is possible without bringing back the start-up race the variable was added for.
+
+**Decision.** nginx talks to `gameplane-api` port 8443 with its own certificate, verifies the API's certificate and name, and keeps connections open. TLS session tickets stay off on the Go side, as on agents, so that trust is checked on every new connection.
+
+**The API's ports.** The main port accepts mTLS only (FR-006). `/healthz` and `/readyz` move to a health port (R9). The API takes the browser's address from forwarded headers only when the peer is the web part, in addition to today's `api.trustedProxies` rule (FR-019).
+
+## R8: Mixed versions during a rollout (User Story 3)
+
+**Found.** A Service port that targets a named container port only selects the Pods that define that name. Combined installs with several API replicas roll one Pod at a time, so old web Pods and new API Pods run together for a while.
+
+**Decision.** Every listener that changes protocol gets a new port name and number, and in the transition release the Service keeps both entries. Old callers then reach only old Pods and new callers only new Pods, with no plain listener in any new Pod. The closing release removes the old entries. The ports are in [contracts/ports.md](contracts/ports.md).
+
+With one API replica (the default, `Recreate`) there is a gap while the API restarts, as in every upgrade today. The change from the Ingress controller to web cannot be made gap-free in the same way, because the Ingress object and the web Pods change at the same moment: the dashboard is unreachable until the first new web Pod is ready. SC-005 compares the total with an upgrade between two releases today, and the upgrade test measures it.
+
+## R9: Metrics and health checks (OD-2)
+
+**Decision.**
+
+- Every metrics port serves mTLS and accepts only the role `monitoring`. The operator issues `gameplane-monitoring-tls` in the release namespace, and the chart's `ServiceMonitor` objects use it (`scheme: https` with `tlsConfig`). Per-server certificates carry one fixed extra DNS name per role, so that one scrape setting verifies every agent.
+- The operator and the DNS hub use controller-runtime's metrics server, which takes a TLS configuration: both get the same caller check.
+- Health checks move to a port that serves only that. Each answers `200` or `503` with the body `ok` or `not ok`, to `GET` only, on fixed paths. The API's readiness detail (today a JSON body) stays in the logs and metrics.
+- The tunnel serves health and metrics on one port today (8091); they are separated.
+
+**Breaking.** Someone who scrapes with their own settings must add the certificate. The upgrade notes give the snippet.
+
+## R10: The closing release and its guard (FR-022c)
+
+**Decision.** The closing chart has a hook Job `gameplane-pki-preflight` (`pre-upgrade` for Helm, `PreSync` for Argo CD) that reads `gameplane-pki-status` and fails, before anything changes, when:
+
+- the status object does not exist while an old authority Secret does (the transition release was skipped), or
+- any part is still listed as depending on an old authority.
+
+The message names the parts and the step. A hook is used, and not a `lookup` in the templates, because a render without cluster access must be stopped too.
+
+## R11: Ingress controller to web (OD-3)
+
+**Decision.** nginx in the web Pod serves HTTPS on 8443 with a certificate of the install CA and asks for no client certificate. The chart's Ingress objects point at the new port and set `nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"`. The documentation gives the equivalent for Traefik and for a Gateway API controller, how to make the controller verify web's certificate (the CA is published in a ConfigMap), and a client certificate for the controller as an optional step.
+
+With `web.enabled=false` the API opens a second port, HTTPS without client certificate, that serves the routes a browser uses and is the Ingress backend. The mTLS port is unchanged.
+
+The telemetry receiver's dashboard follows the same rule: HTTPS, its token as today, and its `/metrics` moves to the mTLS metrics port.
+
+## R12: Docker Compose (FR-032)
+
+**Decision.** A third service, `pki`, runs `gameplane-api pki files` from the API image. It creates the CA and the two certificates on a volume at first start and renews them in a loop. Web and API mount their own directory read-only and reload as in R6.
+
+**Open: OD-5.** Web publishes plain HTTP on `127.0.0.1:8080` today, for the admin's own reverse proxy on the same machine. "Web serves HTTPS only" (OD-3) would turn that port into HTTPS with a certificate of the install CA, and every Compose user would have to change their reverse proxy. The plan is written for that reading, which is the recommended one, and nothing else depends on the answer.
+
+## R13: Developers and tests
+
+**Found.** The end-to-end suite forwards a local port to `svc/gameplane-api` port 80 and speaks plain HTTP (`test/e2e/env.go:510`). `make web-dev` proxies Vite to the API in the same way.
+
+**Decision.** Both go through the web Service over HTTPS and verify it with the CA from the cluster. That is the path real users take, and it needs no test-only certificate or switch in the product (FR-003). Tests that must call the API as a specific part mount that part's Secret in a helper Pod. Changing the shared helper touches most API tests in one place; the change to existing tests needs the maintainer's sign-off first.
+
+## R14: Not measured yet
+
+Each is a task before the code that depends on it.
+
+| Question | Why it matters |
+|---|---|
+| Time from `helm install` to all Pods ready when Pods wait for Secrets the operator creates | Install time, `helm install --wait`. A Pod whose Secret is missing retries the mount with a growing delay. |
+| Cost of mTLS between web and API with kept-alive connections | SC-007 (5%). |
+| Memory of the issuing loop in the operator, and of `gameplane-pki` | SC-007 (30 MiB). |
+| Time for a changed Secret to reach a running Pod on k3s and kind | The waits in the CA replacement, SC-008. |
+| Dashboard gap during the transition upgrade | SC-005. |
+| Packaged chart size | About 12 kB were left before Helm's limit in December 2026, and spec 055 uses part of it. |
+
+## R15: Smaller findings
+
+- The chart deploys the MCP server in cluster mode only, where it talks to the Kubernetes API. Per-user mode is run by users against the panel's public address. So no certificate is issued for it, and it is on no allowed-caller list until the chart can run it in the cluster.
+- The SFTP endpoint's `--allow-insecure-api` switch and the agent's start without certificates (`agent/cmd/main.go:363`) are removed (FR-003). The agent's bearer-token fallback for local development (`--api-token-file`) goes with it.
+- The operator already has write access to Secrets in the namespaces it manages. The release namespace needs a Role for the named part Secrets; the CA Secret stays readable by the issuer only (FR-012).
+- TLS 1.3 everywhere on new connections (FR-007). Connections to parts still on an old authority stay at TLS 1.2 or newer until they move; that is the one written exception.
