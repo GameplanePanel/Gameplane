@@ -142,9 +142,9 @@ what it missed when it is back. Changes made in that time wait.
 
 | | |
 | --- | --- |
-| Date and version | 2026-12-23, master at `de80673d`, after v0.6.4 |
-| Machine | Cloud VM, 4 vCPU, 16 GB memory, everything on it |
-| Cluster | kind, Kubernetes v1.34.3, one real node, SQLite database |
+| Date and version | 2026-12-23, `9f6e6d34` (master at `543d4005` plus the fix to the test's setup), after v0.6.4 |
+| Machine | GitHub-hosted runner, 4 CPUs, 16 GB memory, everything on it ([run 51400507125](https://github.com/GameplanePanel/Gameplane/actions/runs/51400507125)) |
+| Cluster | kind, Kubernetes v1.37.0, one real node, SQLite database |
 | Fleet | 25 servers simulated by [KWOK](https://kwok.sigs.k8s.io/), 2 with a real pod and agent |
 | Load | 5 dashboard users, and the connections and server operations listed above |
 

@@ -65,13 +65,15 @@ up() {
     # pulled image but only this machine's layers, and `kind load docker-image`
     # then fails on the layers it does not have ("content digest ... not
     # found"). An archive of this machine's platform alone loads everywhere.
-    local archive arch
-    archive="$(mktemp)"
-    arch="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
-    docker save --platform "${arch}" -o "${archive}" "${GAME_IMAGE}" 2>/dev/null \
-        || docker save -o "${archive}" "${GAME_IMAGE}"
-    kind load image-archive "${archive}" --name "${CLUSTER}"
-    rm -f "${archive}"
+    # In a subshell, so that the archive is removed also when a step fails.
+    (
+        archive="$(mktemp)"
+        trap 'rm -f "${archive}"' EXIT
+        arch="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')"
+        docker save --platform "${arch}" -o "${archive}" "${GAME_IMAGE}" 2>/dev/null \
+            || docker save -o "${archive}" "${GAME_IMAGE}"
+        kind load image-archive "${archive}" --name "${CLUSTER}"
+    )
 
     k apply -f "${KWOK_URL}/kwok.yaml"
     k apply -f "${KWOK_URL}/stage-fast.yaml"
