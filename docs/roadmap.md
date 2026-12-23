@@ -157,8 +157,8 @@ Every Gameplane-shipped game module now has a recorded, verified coverage
 status for its join-protocol E2E testing. See [`docs/game-coverage.md`](game-coverage.md) for the
 canonical per-module status:
 
-- **2 modules** have real join coverage in CI (`minecraft-java`, `terraria`).
-- **25 modules** are blocked on undocumented or partially-documented
+- **3 modules** have real join coverage in CI (`minecraft-java`, `minecraft-bedrock`, `terraria`).
+- **29 modules** are blocked on undocumented or partially-documented
   wire-protocol formats, each with a named unblocking artifact (packet capture,
   reverse-engineering session, or anti-cheat analysis). They are candidates for
   future protocol work once documentation becomes available.
@@ -167,7 +167,7 @@ canonical per-module status:
   `dayz` requires BattlEye anti-cheat validation before join completion;
   `minecraft-proxy` only forwards logins to a backend server, so it has no join test of its own).
 
-Total: 30 modules.
+Total: 35 modules.
 
 ---
 
@@ -444,7 +444,7 @@ it on a genuine connection attempt. Opt-in per server via `spec.idle.wakeOnConne
 - Costs one small pod per sleeping server, which is why it is opt-in.
 
 **Honest limitations:** Only Minecraft and Terraria get real parsing; tModLoader
-also declares the Terraria parser. The other 27 of the 30 catalog modules use the
+also declares the Terraria parser. The other 32 of the 35 catalog modules use the
 `generic` default (they hold no connection to parse), and hostport is asymmetric as described.
 
 #### Read-only MCP server (PR #105) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->

@@ -71,10 +71,10 @@ verified.
 ### Row (f): Game template distribution
 
 **Source ID**: G-f  
-**Cell**: OCI, git, HTTP, local or upload module sources; cosign verification for OCI (on by default for the official catalog). 30 official templates: 29 games plus Minecraft Proxy.  
-**Evidence**: operator/api/v1alpha1/modulesource_types.go:40, 74-79; charts/gameplane/values.yaml:1101-1133, 1146-1147; FEATURES.md:96; docs/module-authoring.md § Verifying and pinning bundles (lines 442-524)  
+**Cell**: OCI, git, HTTP, local or upload module sources; cosign verification for OCI (on by default for the official catalog). 35 official templates: 34 games plus Minecraft Proxy.  
+**Evidence**: operator/api/v1alpha1/modulesource_types.go:40, 74-79; charts/gameplane/values.yaml:1101-1141, 1151-1152; FEATURES.md:96; docs/module-authoring.md § Verifying and pinning bundles (lines 442-524)  
 **Checked on**: 2026-12-22  
-**What was verified**: ModuleSource types are oci, git, http, local and upload. Cosign verification applies to OCI sources only and is on by default for the official catalog. The chart's default source lists 30 module names: 29 games plus Minecraft Proxy.  
+**What was verified**: ModuleSource types are oci, git, http, local and upload. Cosign verification applies to OCI sources only and is on by default for the official catalog. The chart's default source lists 35 module names: 34 games plus Minecraft Proxy.  
 **Last-known URL**: https://github.com/GameplanePanel/Gameplane/tree/master/modules
 
 <a id="gameplane-row-g"></a>
