@@ -45,7 +45,8 @@ up() {
     fi
 
     local img
-    for img in operator api; do
+    # The agent runs in the real pods of the stability run (--soak).
+    for img in operator api agent; do
         if [ "${SCALE_BENCH_SKIP_BUILD:-}" != 1 ]; then
             docker build -t "${REGISTRY}/${img}:${TAG}" -f "${REPO}/${img}/Dockerfile" "${REPO}"
         fi

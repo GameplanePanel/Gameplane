@@ -107,6 +107,7 @@ type Result struct {
 	Nodes       []Node       `json:"nodes"`
 	Deployments []Deployment `json:"deployments"`
 	Steps       []Step       `json:"steps"`
+	Soak        *Soak        `json:"soak,omitempty"`
 	Teardown    *Teardown    `json:"teardown,omitempty"`
 	Errors      []string     `json:"errors,omitempty"`
 }
@@ -141,7 +142,7 @@ func writeFileAtomic(path string, data []byte) error {
 	return nil
 }
 
-// write saves result.json and result.md in dir.
+// write saves result.json and result.md in dir (soak.* for a stability run).
 func (r *Result) write(dir string) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
@@ -150,10 +151,16 @@ func (r *Result) write(dir string) error {
 	if err != nil {
 		return fmt.Errorf("marshal result: %w", err)
 	}
-	if err := writeFileAtomic(filepath.Join(dir, "result.json"), data); err != nil {
+	name, text := "result", ""
+	if r.Soak != nil {
+		name, text = "soak", renderSoak(r)
+	} else {
+		text = renderMarkdown(r)
+	}
+	if err := writeFileAtomic(filepath.Join(dir, name+".json"), data); err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, "result.md"), []byte(renderMarkdown(r)))
+	return writeFileAtomic(filepath.Join(dir, name+".md"), []byte(text))
 }
 
 const (

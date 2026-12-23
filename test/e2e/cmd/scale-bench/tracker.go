@@ -99,6 +99,20 @@ func (t *tracker) runningAt(name string) (time.Time, bool) {
 	return at, ok
 }
 
+// runningNow reports whether the server is Running at this moment.
+func (t *tracker) runningNow(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, stuck := t.stuck[name]
+	return t.present[name] && !stuck
+}
+
+func (t *tracker) podExists(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.pods[name]
+}
+
 func (t *tracker) podReadyAt(name string) (time.Time, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
