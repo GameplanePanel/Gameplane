@@ -14,6 +14,9 @@
 #   deploy/kind/upgrade.sh up   [cluster-name] [tag]
 #   deploy/kind/upgrade.sh install <existing-kind-cluster> [tag]
 #   deploy/kind/upgrade.sh down [cluster-name]
+#
+# GAMEPLANE_UPGRADE_DB=postgres installs the old release on the PostgreSQL
+# fixture (deploy/kind/postgres.yaml) instead of its default SQLite database.
 
 set -euo pipefail
 
@@ -102,6 +105,22 @@ up|install)
             verify_release_image "$FROM_REGISTRY/gameplane/$component" "$FROM_VERSION" "$previous_commit" "$GAMEPLANE_PREVIOUS_RELEASE_DIGESTS" "$FROM_KEY"
         done
     fi
+    db_args=()
+    case "${GAMEPLANE_UPGRADE_DB:-sqlite}" in
+    sqlite) ;;
+    postgres)
+        kubectl create namespace gameplane-system --dry-run=client -o yaml |
+            kubectl --context "kind-${CLUSTER}" apply -f -
+        kubectl --context "kind-${CLUSTER}" apply -f "${HERE}/postgres.yaml"
+        kubectl --context "kind-${CLUSTER}" --namespace gameplane-system rollout status \
+            statefulset/gameplane-postgres --timeout=180s
+        db_args=(--set api.db.driver=postgres --set api.db.existingSecret=gameplane-postgres)
+        ;;
+    *)
+        echo "unknown GAMEPLANE_UPGRADE_DB '${GAMEPLANE_UPGRADE_DB}' (want sqlite or postgres)" >&2
+        exit 2
+        ;;
+    esac
     echo "installing PUBLISHED chart ${CHART_REF}, version ${FROM_VERSION}"
     # Value overrides mirror e2e.sh's, and are all about the harness rather
     # than the version under test:
@@ -127,6 +146,7 @@ up|install)
         --set "api.resources.limits.memory=1Gi" \
         --set "operator.leaderElect=false" \
         --set "defaultModuleSource.enabled=false" \
+        "${db_args[@]}" \
         --wait --timeout 6m
 
     echo

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 // bareStore is a migrated store with no telemetry config row. Migrate seeds
@@ -15,14 +16,7 @@ import (
 // before.
 func bareStore(ctx context.Context, t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(ctx, "sqlite", "file:"+filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(ctx, t, "file:"+filepath.Join(t.TempDir(), "t.db"))
 	if _, err := store.DB.ExecContext(ctx, `DELETE FROM config WHERE key = 'telemetry'`); err != nil {
 		t.Fatalf("delete telemetry: %v", err)
 	}

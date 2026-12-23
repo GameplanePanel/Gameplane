@@ -1,11 +1,11 @@
 package rbac
 
 import (
-	"context"
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -43,14 +43,7 @@ func loadRolePerms(t *testing.T, store *db.Store, role string) map[string]struct
 
 func migratedStore(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t.Context(), t, ":memory:")
 	return store
 }
 
