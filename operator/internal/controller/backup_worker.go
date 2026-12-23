@@ -385,7 +385,7 @@ func (r *BackupReconciler) reconcilePreparedRestic(ctx context.Context, b *gamep
 	}
 	releaseRepository()
 	if jobPermanentlyFailed(&job) {
-		return r.abortResticCopy(ctx, b, "backup job reported Failed")
+		return r.abortResticCopy(ctx, b, r.backupJobFailure(ctx, &job))
 	}
 	if job.Status.Succeeded > 0 {
 		if b.Annotations[backupAuthorizedWorkerAnnotation] == "" {
