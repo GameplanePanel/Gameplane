@@ -1242,7 +1242,7 @@ Because delivery is push-based and decoupled from the request path, an
 attacker who compromises the database after the fact cannot retroactively
 alter what was already shipped to those destinations. The audit webhook
 delivers from a saved position in the audit table and retries until the
-receiver accepts each event (except one it answers with `400` or `413`, which
+receiver accepts each event (except one it answers with `400` or `413` while it accepts later events, which
 is logged, counted as `rejected` and skipped), so a receiver outage or an API restart delays
 events instead of dropping them, unless audit retention (`api.audit.retentionDays`, off by default) deletes an undelivered event first. `api.audit.retentionKeepUndelivered: true` prevents that only while a durable webhook is active; with the webhook unconfigured or disabled, retention can still delete such events. An event can be delivered twice; drop
 repeats on the receiver with the `id` and `hash` fields. The S3 sink and

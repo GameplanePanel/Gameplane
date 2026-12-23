@@ -298,6 +298,8 @@ jobs:
               - 'hack/test_check_changed_coverage.py'
               - 'hack/move_parity.py'
               - 'hack/test_move_parity.py'
+              - 'hack/release_report.py'
+              - 'hack/test_release_report.py'
               - 'hack/check-ci-report-coverage.sh'
               - 'hack/test-check-ci-report-coverage.sh'
               - 'hack/testdata/check-ci-report-coverage/**'
@@ -1843,9 +1845,10 @@ jobs:
 
   # The api's PostgreSQL backend (--db-driver=postgres) is compiled only
   # with -tags postgres, so the `go` matrix and `lint` never build it. This
-  # job builds and vets api with the tag and runs database and standalone
-  # management storage tests against a real PostgreSQL service; these tests skip
-  # unless GAMEPLANE_TEST_POSTGRES_DSN is set. The server keeps the image's
+  # job builds and vets api with the tag and runs the whole API suite, envtest
+  # included, against a real PostgreSQL service. Tests that open their store
+  # through internal/db/dbtest use PostgreSQL when GAMEPLANE_TEST_POSTGRES_DSN is
+  # set; tests that only make sense on PostgreSQL skip without it. The server keeps the image's
   # default (non-C) locale on purpose: TestPostgres_TextOrderingIsByteWise
   # checks the migrations' COLLATE "C" columns sort byte-wise regardless.
   # The name must not start with "go (" or the report's `go` matcher would
@@ -1855,7 +1858,7 @@ jobs:
     needs: [changes]
     if: (contains(fromJSON(needs.changes.outputs.modules), 'api')) || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'api-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     services:
@@ -1897,11 +1900,20 @@ jobs:
       - name: go vet -tags postgres
         working-directory: api
         run: go vet -tags postgres ./...
-      - name: test database and standalone management storage against PostgreSQL
+      - name: envtest assets cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/kubebuilder-envtest
+          key: envtest-1.36.2-${{ runner.os }}-${{ runner.arch }}
+      - name: test the whole API against PostgreSQL
         working-directory: api
         env:
           GAMEPLANE_TEST_POSTGRES_DSN: postgres://postgres@localhost:5432/gameplane_test?sslmode=disable
-        run: go test -tags postgres -count=1 ./internal/db/... ./internal/controlplane/... ./cmd
+        run: |
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.24
+          KUBEBUILDER_ASSETS=$("$HOME"/go/bin/setup-envtest use 1.36.2 -p path)
+          export KUBEBUILDER_ASSETS
+          go test -tags postgres,envtest -count=1 -timeout 15m ./...
 
   # ---------------------------------------------------------------------
   # kind e2e — one job per suite, each with its own throwaway cluster on
@@ -2417,7 +2429,7 @@ jobs:
       CTX: kind-gameplane-upgrade
       # The release to upgrade FROM. Bump at release time to the previous
       # published version. deploy/kind/upgrade.sh carries the same default.
-      GAMEPLANE_UPGRADE_FROM: 0.5.0
+      GAMEPLANE_UPGRADE_FROM: 0.6.4
     steps: *e2e-upgrade-steps
 
   e2e-web-live:
@@ -2685,7 +2697,7 @@ jobs:
     needs: [changes, build-images]
     if: (needs.changes.outputs.e2e == 'true') || contains(fromJSON(needs.changes.outputs.ci-jobs || '[]'), 'e2e-postgres')
     runs-on: ubuntu-latest
-    timeout-minutes: 105 # Sequential singleton/PITR and isolated multi-worker failover drills.
+    timeout-minutes: 120 # Sequential singleton/PITR, published upgrade and isolated multi-worker failover drills.
     permissions:
       contents: read
     env:
@@ -2768,9 +2780,32 @@ jobs:
           context: ${{ env.CTX }}
           namespaces: "gameplane-system,gameplane-games"
           include-previous-logs: "true"
-      - name: replace the PITR cluster with an isolated HA cluster
+      - name: replace the PITR cluster with the previous release on PostgreSQL
+        env:
+          # The previous published version, as in the arm64 e2e upgrade job.
+          GAMEPLANE_UPGRADE_FROM: 0.5.0
+          GAMEPLANE_UPGRADE_DB: postgres
         run: |
           ./deploy/kind/e2e.sh down "$CLUSTER"
+          ./deploy/kind/upgrade.sh up gameplane-postgres-upgrade e2e
+      - name: run go e2e (postgres-upgrade)
+        env:
+          GAMEPLANE_UPGRADE_FROM: 0.5.0
+        run: |
+          RUN_REGEX="$(./test/e2e/buckets.sh regex postgres-upgrade)"
+          cd test/e2e
+          GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CLUSTER=gameplane-postgres-upgrade \
+            go test -tags=e2e -timeout 15m -v -parallel 1 -run "$RUN_REGEX" ./...
+      - name: dump the upgrade cluster on failure
+        if: failure()
+        uses: ./.github/actions/dump-cluster-state
+        with:
+          context: kind-gameplane-postgres-upgrade
+          namespaces: "gameplane-system,gameplane-games"
+          include-previous-logs: "true"
+      - name: replace the upgrade cluster with an isolated HA cluster
+        run: |
+          ./deploy/kind/upgrade.sh down gameplane-postgres-upgrade
           ./deploy/kind/e2e.sh up gameplane-postgres-ha e2e postgres-ha
       - name: run go e2e (postgres-ha)
         run: |
@@ -3317,6 +3352,8 @@ jobs:
                 if (availability && availability.conclusion === 'success') bucketSet.add('postgres-availability');
                 const pitr = j.steps.find((s) => s.name === 'run go e2e (postgres-pitr)');
                 if (pitr && pitr.conclusion === 'success') bucketSet.add('postgres-pitr');
+                const pgUpgrade = j.steps.find((s) => s.name === 'run go e2e (postgres-upgrade)');
+                if (pgUpgrade && pgUpgrade.conclusion === 'success') bucketSet.add('postgres-upgrade');
                 const ha = j.steps.find((s) => s.name === 'run go e2e (postgres-ha)');
                 if (ha && ha.conclusion === 'success') bucketSet.add('postgres-ha');
               }

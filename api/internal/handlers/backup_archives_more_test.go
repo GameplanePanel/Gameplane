@@ -23,6 +23,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -32,14 +33,7 @@ import (
 // handler tests share a named in-memory database, which parallel tests must not use.
 func backupMoreStore(t *testing.T) *db.Store {
 	t.Helper()
-	store, err := db.Open(t.Context(), "sqlite", "file:"+filepath.Join(t.TempDir(), "audit.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(t.Context()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t.Context(), t, "file:"+filepath.Join(t.TempDir(), "audit.db"))
 	return store
 }
 
@@ -47,9 +41,7 @@ func backupMoreStore(t *testing.T) *db.Store {
 // branches of the handlers run.
 func backupMoreDropAudit(t *testing.T, store *db.Store) {
 	t.Helper()
-	if _, err := store.DB.ExecContext(t.Context(), `DROP TABLE audit_events`); err != nil {
-		t.Fatalf("drop audit_events: %v", err)
-	}
+	dbtest.DropTable(t.Context(), t, store, "audit_events")
 }
 
 // backupMoreFail returns a reactor that fails the matched action with err.

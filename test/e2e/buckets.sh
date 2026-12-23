@@ -444,6 +444,8 @@ EOF
 }
 
 bucket_postgres_pitr() { printf '%s\n' TestPanel_PostgresPointInTimeRecovery; }
+# Starts from the previous PUBLISHED release on PostgreSQL; owns its cluster.
+bucket_postgres_upgrade() { printf '%s\n' TestUpgrade_PostgresFromPreviousRelease; }
 bucket_postgres_ha() { printf '%s\n' TestPanel_PostgresActiveActiveFailover; }
 
 # One sequential lifecycle test that runs `helm upgrade --reuse-values` (1m
@@ -596,7 +598,7 @@ EOF
 }
 
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns
 }
 
 list_bucket() {
@@ -614,6 +616,7 @@ list_bucket() {
 	upgrade) bucket_upgrade ;;
 	postgres-availability) bucket_postgres_availability ;;
 	postgres-pitr) bucket_postgres_pitr ;;
+	postgres-upgrade) bucket_postgres_upgrade ;;
 	postgres-ha) bucket_postgres_ha ;;
 	telemetry) bucket_telemetry ;;
 	capture-overhead) bucket_capture_overhead ;;

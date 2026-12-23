@@ -19,6 +19,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/telemetry"
@@ -41,15 +42,7 @@ var telemetryBundledDest = telemetry.Destination{
 // "default", basic and extended on, notice not shown).
 func newTelemetryRouter(t *testing.T, dest telemetry.Destination) (*chi.Mux, *db.Store) {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite",
-		"file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t.Context(), t, "file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
 	settings := TelemetrySettings{Dest: dest, Interval: time.Hour}
 	r := chi.NewRouter()
 	r.Use(rbac.Middleware(kube.NewRegistry("default")))
@@ -427,15 +420,7 @@ func TestTelemetryConfig_PutNeedsManagePermission(t *testing.T) {
 // tests that also need the reporter's Deps (version) or its destination URL.
 func newTelemetryRouterFor(t *testing.T, settings TelemetrySettings) (*chi.Mux, *db.Store) {
 	t.Helper()
-	store, err := db.Open(context.Background(), "sqlite",
-		"file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t.Context(), t, "file:"+uniqueResourceName("telemetry")+"?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
 	r := chi.NewRouter()
 	r.Use(rbac.Middleware(kube.NewRegistry("default")))
 	MountConfigWithTelemetry(r, store, nil, false, "", nil, settings)

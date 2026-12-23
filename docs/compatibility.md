@@ -9,6 +9,10 @@ and is not verified.
 The values on this page describe the current chart. When they change, the
 source named in the last column changes first.
 
+This page describes what CI is set up to test. What it did test for one release,
+with exact versions and the gaps, is in the `qualification-report.md` attached to
+that release on GitHub, for releases after v0.6.4.
+
 ## Platform
 
 | Dependency | Required | Tested in CI | Source |
@@ -61,7 +65,7 @@ between releases while the project is before v1. Breaking changes are marked
 
 | Path | Status |
 | --- | --- |
-| From the previous published release to the current one | Tested end to end on amd64 and arm64, with a populated SQLite database and a running server |
+| From the previous published release to the current one | Tested end to end with a populated SQLite database and a running server: on arm64 in CI, and on amd64 with the published artifacts before a release goes out. On amd64, CI upgrades from v0.3.0 instead, which covers old migrations. |
 | Skipping one or more releases | Not tested. Upgrade one release at a time. |
 | A PostgreSQL install from a previous release | Not tested as an upgrade. The PostgreSQL buckets run on the current chart only. |
 | Downgrade or `helm rollback` across a schema change | Not supported. The API refuses a newer schema unless `--allow-newer-schema` is set (see the row above). |

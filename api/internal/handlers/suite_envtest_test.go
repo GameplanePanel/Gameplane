@@ -24,6 +24,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -108,15 +109,11 @@ func TestMain(m *testing.M) {
 	// across every test in the package, plus lock contention from
 	// multiple *Store handles (each capped at 1 open conn) on one
 	// database. A distinct name gives this store its own database.
-	captureAuditStore, err = db.Open(context.Background(), "sqlite", "file:captureaudit?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
+	var closeAuditStore func() error
+	captureAuditStore, closeAuditStore, err = dbtest.OpenContext(context.Background(), "file:captureaudit?mode=memory&cache=shared&_pragma=journal_mode(WAL)")
 	if err != nil {
 		_ = testEnv.Stop()
 		panic("open capture audit store: " + err.Error())
-	}
-	if err := captureAuditStore.Migrate(context.Background()); err != nil {
-		_ = captureAuditStore.Close()
-		_ = testEnv.Stop()
-		panic("migrate capture audit store: " + err.Error())
 	}
 	captureAuditor := audit.New(captureAuditStore)
 
@@ -146,7 +143,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 
 	apiSrv.Close()
-	_ = captureAuditStore.Close()
+	_ = closeAuditStore()
 	_ = testEnv.Stop()
 	os.Exit(code)
 }
