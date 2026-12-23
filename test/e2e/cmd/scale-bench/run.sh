@@ -2,7 +2,8 @@
 # Run the Gameplane scalability benchmark on a disposable kind cluster.
 #
 #   run.sh up                 create the cluster, build and install Gameplane and KWOK
-#   run.sh run [flags...]     run scale-bench (flags are passed to the tool)
+#   run.sh run [flags...]     run scale-bench (flags are passed to the tool; --soak 24h
+#                             runs the stability test instead of the size steps)
 #   run.sh down               delete the cluster
 #
 # Environment:
@@ -105,5 +106,5 @@ case "${1:-}" in
 up) up ;;
 run) shift; run "$@" ;;
 down) need kind; kind delete cluster --name "${CLUSTER}" ;;
-*) sed -n '2,17p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+*) sed -n '2,18p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac

@@ -1,7 +1,8 @@
 # scale-bench
 
 An opt-in load test. It measures how the Gameplane operator, the API and the
-kube-apiserver behave as the number of GameServers grows. CI does not run it.
+kube-apiserver behave as the number of GameServers grows, or, with `--soak`,
+whether they stay healthy at one size for hours. CI does not run it.
 
 **Use a disposable cluster only.** It creates many cluster-scoped objects and
 fake nodes, restarts the operator, and creates and deletes user accounts.
@@ -45,6 +46,59 @@ variables. `run` passes its flags on; `go run . -h` lists them.
 A step takes about 8 minutes, and longer once the operator is overloaded.
 Ctrl-C cleans up; press it twice to stop at once. `--cleanup-only` removes
 what an interrupted run left behind, and `--keep` leaves everything in place.
+
+## Stability run
+
+`--soak` runs a different test: one fixed size for hours, to find what only
+shows with time, such as leaked memory, connections that are never closed,
+objects left behind, or work that piles up.
+
+    ./run.sh up
+    ./run.sh run --label defaults --soak 24h
+    ./run.sh down
+
+It keeps `--soak-servers` simulated servers (25) and `--real-servers` servers
+with a real pod and the real agent (2) running. Each `--soak-cycle` (10 min) has
+two parts:
+
+1. **Load.** The simulated dashboard users poll and stream. One server after
+   another is created and deleted, and another is stopped and started with the
+   dashboard's buttons. On the real servers a console is opened, a command is
+   typed and its output awaited, and the live log, the event stream and the file
+   list are opened and closed, over and over. Every second console and log
+   connection is cut without a closing handshake, like a laptop that went to sleep.
+2. **Quiet** (`--soak-quiet`, 150 s). All load stops, and the tool reads how
+   many goroutines, open files and how much memory the operator, the API and each
+   agent hold, and how many objects of each kind the cluster stores. It takes the
+   lowest of four readings.
+
+Something that leaks makes these idle readings rise from cycle to cycle. At the
+end the tool fits a line through them, leaving out the first quarter of the run
+as warm-up, and marks a reading `GROWING` when the rise is above its limit
+(`limits` in `checkpoint.go`) and most checkpoints are above the ones before.
+A verdict needs 5 checkpoints after the warm-up, so 7 cycles in all.
+
+After the last cycle it restarts, under load, the Kubernetes API server (twice,
+by killing its process), the Gameplane API and the operator. For each it times
+how long the dashboard and a live log took to work again with the same sign-in,
+how long until every server was `Running` with nothing queued, and creates one
+more server. `--skip-restart` leaves this part out. Killing the API server needs
+a privileged pod on the control plane node, so it only works on kind and similar
+clusters.
+
+Last, it deletes everything and compares the number of stored objects of every
+kind with the numbers from before the run.
+
+The result is `soak.md` and `soak.json`, rewritten after each cycle. The run
+fails, with a line under Problems, when a request, connection or server
+operation fails, a process restarts by itself, a server leaves `Running`, a real
+agent's heartbeat is older than a minute, a reading keeps growing, a restart is
+not recovered from, or an object is left behind.
+
+What the simulation cannot show applies here too. In addition, a fake node's
+pods are marked unready when the Kubernetes API is down for longer than about
+40 s, and unlike a kubelet nothing marks them ready again. The tool does that
+itself and counts those pods in the recovery table.
 
 ## Reading the result
 

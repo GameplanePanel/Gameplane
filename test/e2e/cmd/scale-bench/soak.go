@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,7 +10,10 @@ import (
 	"time"
 )
 
-const lifecycleTimeout = 5 * time.Minute
+const (
+	lifecycleTimeout = 5 * time.Minute
+	countRefresh     = 70 * time.Second
+)
 
 // Cycle is one load phase followed by one quiet phase.
 type Cycle struct {
@@ -79,6 +81,11 @@ func (b *bench) runSoak(ctx context.Context) error {
 	k := &Soak{Servers: b.cfg.soakServers, Real: b.cfg.realServers, Viewers: b.cfg.viewers, Before: map[string]float64{}}
 	b.result.Soak = k
 	b.describe(ctx)
+	// The API server refreshes its object counts about once a minute.
+	progress("counting the stored objects")
+	if !pause(ctx, countRefresh) {
+		return ctx.Err()
+	}
 	samples, err := b.c.scrapeAPIServer(ctx)
 	if err != nil {
 		return err
@@ -100,6 +107,11 @@ func (b *bench) runSoak(ctx context.Context) error {
 	if err := b.waitReal(ctx); err != nil {
 		return err
 	}
+	_, starts, err := b.readOnce(ctx)
+	if err != nil {
+		return fmt.Errorf("first reading: %w", err)
+	}
+	b.lastStarts = starts
 	k.started = time.Now()
 	for n := 1; time.Since(k.started)+b.cfg.soakCycle <= b.cfg.soak+time.Minute; n++ {
 		if err := b.soakCycle(ctx, n); err != nil {
@@ -136,7 +148,13 @@ func (b *bench) soakCycle(ctx context.Context, n int) error {
 	k.Cycles = append(k.Cycles, Cycle{Number: n})
 	c := &k.Cycles[len(k.Cycles)-1]
 	for _, s := range append([]*apiSession{b.admin}, b.viewers...) {
-		if err := s.refresh(ctx); err != nil {
+		var err error
+		for range 6 {
+			if err = s.refresh(ctx); err == nil || !pause(ctx, 20*time.Second) {
+				break
+			}
+		}
+		if err != nil {
 			return fmt.Errorf("sign in again: %w", err)
 		}
 	}
@@ -169,13 +187,18 @@ func (b *bench) soakCycle(ctx context.Context, n int) error {
 		return nil
 	}
 	scrape()
+	if w.failures > 0 {
+		c.problem("the operator could not be read: %s", w.lastErr)
+	}
 	for _, v := range sumBy(counterDeltas(w.scrapes), "controller_runtime_reconcile_errors_total", byLabel("controller")) {
 		c.ReconcileErrors += v
 	}
-	if len(k.Checkpoints) > 0 {
-		for _, name := range restarted(k.Checkpoints[len(k.Checkpoints)-1], cp) {
-			c.problem("%s restarted by itself", name)
-		}
+	for _, name := range restarted(Checkpoint{Starts: b.lastStarts}, cp) {
+		c.problem("%s restarted by itself", name)
+	}
+	b.lastStarts = cp.Starts
+	if h := b.hb.take(); h.Errors > 0 || h.Late > 0 {
+		c.problem("simulated heartbeats while quiet: %d errors, %d late %s", h.Errors, h.Late, h.LastError)
 	}
 	for _, p := range b.serverProblems(ctx) {
 		c.problem("%s", p)
@@ -204,57 +227,70 @@ func (b *bench) judgeLoad(c *Cycle, fleet FleetCheck) {
 }
 
 // churn creates and deletes a server, then stops and starts one, until the
-// deadline. An operation that has begun is always finished.
+// deadline. An operation that has begun is always finished, and a failed one
+// does not end the load.
 func (b *bench) churn(ctx context.Context, c *Cycle, until time.Time) {
 	for i := c.Number; time.Now().Before(until) && ctx.Err() == nil; i++ {
 		id := fmt.Sprintf("x%04d", b.extra)
 		b.extra++
 		created, deleted, err := b.singleOp(ctx, id, "sb-"+id)
-		if err != nil && ctx.Err() == nil {
-			c.problem("create and delete sb-%s: %s", id, firstLine(err))
+		switch {
+		case ctx.Err() != nil:
 			return
+		case err != nil:
+			c.problem("create and delete sb-%s: %s", id, firstLine(err))
+		default:
+			c.CreateSeconds = append(c.CreateSeconds, created.Seconds())
+			c.DeleteSeconds = append(c.DeleteSeconds, deleted.Seconds())
 		}
-		c.CreateSeconds = append(c.CreateSeconds, created.Seconds())
-		c.DeleteSeconds = append(c.DeleteSeconds, deleted.Seconds())
-		if ctx.Err() != nil || !time.Now().Before(until) {
+		if !time.Now().Before(until) {
 			return
 		}
 		name := serverName(i % b.cfg.soakServers)
 		stopped, started, err := b.stopStart(ctx, name)
-		if err != nil && ctx.Err() == nil {
-			c.problem("stop and start %s: %s", name, firstLine(err))
+		switch {
+		case ctx.Err() != nil:
 			return
+		case err != nil:
+			c.problem("stop and start %s: %s", name, firstLine(err))
+			// Do not leave it stopped for the rest of the run.
+			if err := b.press(ctx, name, "start"); err != nil {
+				c.problem("start %s again: %s", name, firstLine(err))
+			}
+			pause(ctx, 10*time.Second)
+		default:
+			c.StopSeconds = append(c.StopSeconds, stopped.Seconds())
+			c.StartSeconds = append(c.StartSeconds, started.Seconds())
 		}
-		c.StopSeconds = append(c.StopSeconds, stopped.Seconds())
-		c.StartSeconds = append(c.StartSeconds, started.Seconds())
 	}
 }
 
-// stopStart uses the dashboard's buttons.
+// press uses one of the dashboard's buttons.
+func (b *bench) press(ctx context.Context, name, action string) error {
+	status, body, _, err := b.admin.do(ctx, http.MethodPost,
+		"/servers/"+name+":"+action+"?namespace="+url.QueryEscape(b.cfg.namespace), nil)
+	if err != nil {
+		return err
+	}
+	if status < 200 || status > 299 {
+		return fmt.Errorf("%s: status %d: %s", action, status, body)
+	}
+	return nil
+}
+
 func (b *bench) stopStart(ctx context.Context, name string) (stopped, started time.Duration, err error) {
 	ctx, cancel := context.WithTimeout(ctx, lifecycleTimeout)
 	defer cancel()
-	press := func(action string) error {
-		status, body, _, err := b.admin.do(ctx, http.MethodPost,
-			"/servers/"+name+":"+action+"?namespace="+url.QueryEscape(b.cfg.namespace), nil)
-		if err != nil {
-			return err
-		}
-		if status < 200 || status > 299 {
-			return fmt.Errorf("%s: status %d: %s", action, status, body)
-		}
-		return nil
-	}
 	begin := time.Now()
-	if err := press("stop"); err != nil {
+	if err := b.press(ctx, name, "stop"); err != nil {
 		return 0, 0, err
 	}
-	if err := waitFor(ctx, 200*time.Millisecond, func() bool { return !b.tr.podExists(name) && !b.tr.runningNow(name) }); err != nil {
+	if err := waitFor(ctx, 200*time.Millisecond, func() bool { return !b.tr.podExists(name) && b.tr.stopped(name) }); err != nil {
 		return 0, 0, fmt.Errorf("wait for stop: %w", err)
 	}
 	stopped = time.Since(begin)
 	begin = time.Now()
-	if err := press("start"); err != nil {
+	if err := b.press(ctx, name, "start"); err != nil {
 		return stopped, 0, err
 	}
 	if err := waitFor(ctx, 200*time.Millisecond, func() bool { return b.tr.podExists(name) && b.tr.runningNow(name) }); err != nil {
@@ -300,13 +336,14 @@ func trends(cps []Checkpoint) []Trend {
 func (b *bench) checkLeftovers(ctx context.Context) {
 	k := b.result.Soak
 	progress("checking for leftovers")
-	var left []string
+	left := []string{"could not be checked"}
 	ctx, cancel := context.WithTimeout(ctx, lifecycleTimeout)
 	defer cancel()
 	// The API server refreshes these counts about once a minute.
-	err := waitFor(ctx, 20*time.Second, func() bool {
+	_ = waitFor(ctx, 20*time.Second, func() bool {
 		samples, err := b.c.scrapeAPIServer(ctx)
 		if err != nil {
+			left = []string{"could not be checked: " + firstLine(err)}
 			return false
 		}
 		after := map[string]float64{}
@@ -314,9 +351,6 @@ func (b *bench) checkLeftovers(ctx context.Context) {
 		left = leftovers(k.Before, after)
 		return len(left) == 0
 	})
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		b.result.Errors = append(b.result.Errors, "leftovers: "+err.Error())
-	}
 	k.Leftovers = left
 }
 

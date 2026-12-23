@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -107,8 +106,14 @@ func (s *apiSession) logSession(ctx context.Context, server, namespace string, a
 		return err
 	}
 	defer hangUp(conn, abrupt)
-	if _, _, err := conn.Read(ctx); err != nil {
+	_, data, err := conn.Read(ctx)
+	if err != nil {
 		return fmt.Errorf("read live log: %w", err)
+	}
+	// The API reports an unreachable agent as a frame, after accepting.
+	var f terminalFrame
+	if json.Unmarshal(data, &f) == nil && f.Kind == "err" {
+		return fmt.Errorf("live log: %s", f.Body)
 	}
 	return nil
 }
@@ -198,7 +203,7 @@ func (b *bench) startSessions(ctx context.Context, count *sessionCounter) (stop 
 	var wg sync.WaitGroup
 	record := func(kind string, err error) {
 		// A session cut by the end of the phase says nothing.
-		if ctx.Err() == nil || (err != nil && !errors.Is(err, context.Canceled)) {
+		if ctx.Err() == nil {
 			count.add(kind, err)
 		}
 	}

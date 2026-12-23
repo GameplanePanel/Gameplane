@@ -18,13 +18,15 @@ const (
 	apiServerRestarts = 2
 	// Long enough for an operator that is waiting to be restarted.
 	faultTimeout = 10 * time.Minute
-	killerName   = "scale-bench-restart-apiserver"
+	// settleHold is how long everything must stay healthy to count as settled.
+	settleHold = time.Minute
+	killerName = "scale-bench-restart-apiserver"
 )
 
 // Fault is one deliberate restart and how the panel came back from it.
 type Fault struct {
 	Name             string  `json:"name"`
-	DashboardSeconds float64 `json:"dashboardSeconds"` // until list and console worked again
+	DashboardSeconds float64 `json:"dashboardSeconds"` // until list and live log worked again
 	SettledSeconds   float64 `json:"settledSeconds"`   // until every server was Running and no work was queued
 	CreateSeconds    float64 `json:"createSeconds"`    // a new server afterwards
 	// RevivedPods counts simulated pods whose fake node missed its heartbeat
@@ -56,7 +58,7 @@ func (b *bench) faults(ctx context.Context) error {
 		if err != nil {
 			last.problem("%v", err)
 		} else {
-			for _, p := range raised(before, cp) {
+			for _, p := range append(raised(before, cp), b.serverProblems(ctx)...) {
 				last.problem("%s", p)
 			}
 		}
@@ -123,24 +125,46 @@ func (b *bench) fault(ctx context.Context, name string, inject func(context.Cont
 		return
 	}
 	f.DashboardSeconds = time.Since(start).Seconds()
-	if err := waitFor(limit, 2*time.Second, func() bool {
+	// What the tool sees may be from before the outage, and an operator that
+	// lost its lease exits a little later. So the calm has to last.
+	var calmSince time.Time
+	var startsAfter map[string]float64
+	calm := func() bool {
 		revived, err := b.c.reviveFakePods(limit)
 		f.RevivedPods += revived
+		switch {
+		case err != nil:
+			last = firstLine(err)
+			return false
+		case revived > 0:
+			last = "simulated pods were unready"
+			return false
+		case !b.settled(limit, &last):
+			return false
+		}
+		_, starts, err := b.readOnce(limit)
 		if err != nil {
 			last = firstLine(err)
 			return false
 		}
-		return b.settled(limit, &last)
+		startsAfter = starts
+		return true
+	}
+	if err := waitFor(limit, 2*time.Second, func() bool {
+		if !calm() {
+			calmSince = time.Time{}
+			return false
+		}
+		if calmSince.IsZero() {
+			calmSince = time.Now()
+		}
+		return time.Since(calmSince) >= settleHold
 	}); err != nil {
 		f.problem("did not settle: %s", last)
 		return
 	}
-	f.SettledSeconds = time.Since(start).Seconds()
-	if _, startsAfter, err := b.readOnce(limit); err != nil {
-		f.problem("%s", firstLine(err))
-	} else {
-		f.Restarted = restarted(Checkpoint{Starts: startsBefore}, Checkpoint{Starts: startsAfter})
-	}
+	f.SettledSeconds = calmSince.Sub(start).Seconds()
+	f.Restarted = restarted(Checkpoint{Starts: startsBefore}, Checkpoint{Starts: startsAfter})
 	id := fmt.Sprintf("x%04d", b.extra)
 	b.extra++
 	created, _, err := b.singleOp(ctx, id, "sb-"+id)
@@ -273,7 +297,7 @@ func (b *bench) restartAPIServer(ctx context.Context) error {
 		removeErr = remove(ctx)
 		return removeErr == nil
 	}); err != nil {
-		return fmt.Errorf("remove %s: %w (%v)", killerName, err, removeErr)
+		return fmt.Errorf("remove %s: %w", killerName, errors.Join(err, removeErr))
 	}
 	return nil
 }

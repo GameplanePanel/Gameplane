@@ -1,6 +1,7 @@
 // Command scale-bench measures how the Gameplane operator, API and the
-// kube-apiserver behave as the number of GameServers grows. It is a load
-// test for disposable clusters; see README.md.
+// kube-apiserver behave as the number of GameServers grows, or, with --soak,
+// over hours at one size. It is a load test for disposable clusters; see
+// README.md.
 package main
 
 import (
@@ -125,9 +126,9 @@ func run(ctx context.Context, args []string) error {
 			runErr = errors.Join(runErr, fmt.Errorf("step N=%d: %s", s.N, s.status()))
 		}
 	}
-	if k := b.result.Soak; k != nil && runErr == nil {
+	if k := b.result.Soak; k != nil {
 		if n := len(k.problems()); n > 0 {
-			runErr = fmt.Errorf("stability test: %d problems", n)
+			runErr = errors.Join(runErr, fmt.Errorf("stability test: %d problems", n))
 		}
 	}
 	return errors.Join(runErr, cleanErr)

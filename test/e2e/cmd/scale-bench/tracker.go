@@ -107,6 +107,14 @@ func (t *tracker) runningNow(name string) bool {
 	return t.present[name] && !stuck
 }
 
+// stopped reports whether the server exists and has come to rest.
+func (t *tracker) stopped(name string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	phase, _, _ := strings.Cut(t.stuck[name], ":")
+	return phase == "Stopped" || phase == "Suspended"
+}
+
 func (t *tracker) podExists(name string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
