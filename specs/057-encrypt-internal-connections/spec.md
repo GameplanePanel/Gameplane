@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft; OD-1 to OD-4 are open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 is settled, OD-2 to OD-4 are open (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "No plain HTTP anywhere, internal links included. All communication between Gameplane parts is mTLS, and each part gets its own certificate from a single CA. Each part also checks who is calling. The Kubernetes API, players, RCON and outside services stay as they are."
 
@@ -20,7 +20,7 @@ Words used below:
 
 - **Part**: a Gameplane process with its own role: web (nginx), API, operator, agent, capture sidecar, archive worker, gateway, SFTP endpoint, syslog bridge, telemetry receiver, DNS hub, DNS manager, tunnel, sentinel, MCP server.
 - **Internal connection**: a network connection where both ends are Gameplane parts.
-- **Install CA**: the single certificate authority of one cluster's Gameplane install.
+- **Install CA**: the single certificate authority of one cluster's Gameplane install. Each cluster has its own (OD-1).
 - **Caller check**: the receiving part reads the name in the caller's certificate and refuses a caller that is not on its own list.
 
 ### State today, checked on master `1e142bf` (v0.6.4)
@@ -162,14 +162,14 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 - **FR-002**: No part MUST listen for plain HTTP on any address another Pod can reach. Metrics and health check ports follow OD-2.
 - **FR-003**: There MUST be no setting that turns mTLS off for an internal connection, and no fallback to plain HTTP when a certificate is missing or invalid. A part without a usable certificate MUST refuse to start, with a message that names what is missing.
 - **FR-004**: The connections that are plain today MUST be covered: web to API, SFTP endpoint to API in the same cluster, API to syslog bridge, API to the bundled telemetry receiver, and web to API in the Docker Compose panel.
-- **FR-005**: The connections that already use mTLS (contracts 8 to 13 and 19) MUST move to the same CA, certificate and caller-check rules, within the limits of OD-1 for connections between clusters.
+- **FR-005**: The connections that already use mTLS (contracts 8 to 13 and 19) MUST move to the same CA, certificate and caller-check rules. The connection from the central API to a remote gateway (contract 12) crosses two clusters: it keeps the trust set up when the cluster is registered and its check of the caller's exact identity (OD-1).
 - **FR-006**: The API's main port MUST accept mTLS only. A request that reaches it MUST come from a part on its allowed-caller list.
 - **FR-007**: Internal connections MUST use TLS 1.3. The plan may keep TLS 1.2 on a named connection only with a written reason.
 - **FR-008**: A part that calls another MUST verify that the certificate it receives belongs to the part and, where there is one per game server, to the server it meant to reach.
 
 **One CA, one certificate per part**
 
-- **FR-009**: One install MUST have one CA for its internal connections. The separate agent CA and DNS CA MUST end. Whether "one install" spans several clusters is OD-1.
+- **FR-009**: One install MUST have one CA for its internal connections. The separate agent CA and DNS CA MUST end. Each cluster has its own CA; no CA private key is shared between clusters (OD-1).
 - **FR-010**: Each part MUST have its own certificate and private key, with a name that says which part it is and, for per-server parts, which server and namespace. No two parts MUST share a private key. The API and the operator MUST stop sharing a client certificate.
 - **FR-011**: Certificates MUST be created without any action or value from the admin, on a new install and on an upgrade.
 - **FR-012**: The CA's private key MUST be readable only by the part that issues certificates and by cluster administrators. Parts that only use a certificate MUST NOT be able to read it.

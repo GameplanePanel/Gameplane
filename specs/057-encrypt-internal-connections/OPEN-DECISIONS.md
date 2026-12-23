@@ -1,15 +1,17 @@
 # Open decisions: Encrypt every internal connection (spec 057)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-4 are open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 is settled; OD-2 to OD-4 are open.
 
 Already settled by the maintainer on 2026-12-23, and not asked again: every connection between Gameplane parts is mTLS, each part has its own certificate from a single CA, each part checks who is calling, and the Kubernetes API, players, RCON and outside services stay as they are.
 
-## OD-1: Does "a single CA" mean one per cluster, or one for the panel and all its remote clusters? (OPEN)
+## OD-1: Does "a single CA" mean one per cluster, or one for the panel and all its remote clusters? (SETTLED: A, maintainer 2026-12-23)
 
 Today each cluster that runs game servers creates its own agent CA. A central panel reaches a remote cluster only through that cluster's gateway, and that one connection uses a dedicated CA with a check of the caller's exact identity.
 
 - A. One CA per cluster. Inside each cluster every part uses that cluster's CA. The connection from the central API to a remote gateway keeps its own trust, set up when the cluster is registered, as today. (Recommended: a stolen CA key opens one cluster, not all of them, and no private key has to travel between clusters.)
 - B. One CA for the panel and every remote cluster. Simplest to describe. The CA's private key, or a way to get certificates signed by the central panel, must reach every remote cluster, and one leak opens every cluster.
+
+**Settled (maintainer picked "One CA per cluster" on the decision card, 2026-12-23):** each cluster has its own CA for all its parts. The connection from the central API to a remote gateway keeps the trust set up when the cluster is registered.
 
 Affects FR-005, FR-009, FR-014, FR-026.
 
