@@ -135,7 +135,7 @@ The admin raises the default memory, exports the template as a module to share i
 - **Several servers from one egg**: they do not compete for a port.
 - **Game that must know its public port**: the report says so when the egg passes the main port to the game, and the ports page explains the difference between inner and outer port.
 - **Image that no longer exists, or not for this processor type**: said during import, not at first start.
-- **Image or script that needs administrator rights inside its container**: see OD-1.
+- **Script that needs administrator rights inside its container** (to install packages, for example): on a default panel the report warns before the import, and the install fails with that reason. It works where an admin turned the restricted security setting off (OD-1).
 - **Game that needs an accepted licence** (Minecraft EULA): the person creating the server is asked once; the panel never accepts for them.
 - **Game that needs a Steam account**: name and password are secret settings. A Steam Guard code asked in the middle of an install cannot be answered; the failure says so.
 - **Install interrupted** by a node failure or panel update: it starts again from the beginning. It never counts as done.
@@ -192,7 +192,7 @@ The admin raises the default memory, exports the template as a module to share i
 **Safety**
 
 - **FR-027**: The install step MUST be isolated like the game itself: its own server's storage only; no access to the cluster, the panel, other servers, internal networks or secrets that are not the server's own settings. It MUST have processor, memory and time limits.
-- **FR-028**: Which rights the install step and the game get inside their containers is OD-1. Whatever is chosen, an egg MUST NOT get more rights than the panel's security settings allow, and the report MUST say when an egg probably needs more.
+- **FR-028**: The install script MUST run as a normal user, without administrator rights in its container. Only on a panel where an admin has turned the restricted security setting off MUST it run as administrator, as in Pterodactyl (OD-1). An egg MUST NOT be able to ask for more rights itself, and the report MUST say when a script probably needs administrator rights and whether this panel allows them.
 - **FR-029**: Reading an egg MUST never run any part of it. Everything shown from an egg MUST be treated as text.
 - **FR-030**: Imports, updates and reinstalls MUST be in the audit log with the person and the egg's source.
 

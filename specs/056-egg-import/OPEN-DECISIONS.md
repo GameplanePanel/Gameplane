@@ -2,13 +2,15 @@
 
 Each decision is asked on a decision card; only the maintainer's answer settles one.
 
-## OD-1: Which rights does an egg's install script get inside its container? (OPEN)
+## OD-1: Which rights does an egg's install script get inside its container? (SETTLED: A, maintainer 2026-12-23)
 
 Pterodactyl runs install scripts as administrator (root) inside their own container, and some of them install packages that way. Gameplane's default security settings (`podSecurity.enforceRestricted=true`) refuse root containers next to game servers.
 
 - A. Never root by default. Scripts run as a normal user. Where an admin has already turned the restricted setting off for the panel, the script runs as root. The report warns when a script looks like it needs root. (Recommended: no new hole in the default setup. The cost is that some eggs fail to install on a default panel.)
 - B. Root for the install step only, in a separate locked-down place, on every panel. Most eggs work, but scripts from strangers run as root in the cluster by default, and the server's storage must be reachable from that place.
 - C. Never root, on any panel. Simplest and strictest; the eggs that need root never work.
+
+**Settled (maintainer picked "Only if admin relaxed security" on the decision card, 2026-12-23):** a normal user by default; root only where an admin turned the restricted setting off for the panel.
 
 Affects FR-028 and SC-002. How many sample eggs need root is measured in the plan; if A cannot reach SC-002 on a default panel, the plan comes back with the number.
 
