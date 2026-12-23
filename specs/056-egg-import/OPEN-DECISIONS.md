@@ -1,6 +1,6 @@
 # Open decisions: Pterodactyl egg import (spec 056)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one.
+Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
 
 ## OD-1: Which rights does an egg's install script get inside its container? (SETTLED: A, maintainer 2026-12-23)
 
@@ -23,9 +23,11 @@ Affects FR-028 and SC-002. How many sample eggs need root is measured in the pla
 
 Affects FR-002 and the out-of-scope list.
 
-## OD-3: Does this feature also move existing Pterodactyl servers? (OPEN)
+## OD-3: Does this feature also move existing Pterodactyl servers? (SETTLED: A, maintainer 2026-12-23)
 
 - A. No, templates only, plus a guide on moving files by SFTP. (Recommended: it is what was asked, and moving servers deserves its own spec.)
 - B. Also one server at a time: after the import, connect to a Pterodactyl panel, copy that server's files and settings into a new Gameplane server.
+
+**Settled (maintainer picked "No, templates only" on the decision card, 2026-12-23):** no server is moved by this feature; the guide explains moving files by SFTP.
 
 Affects the out-of-scope list and FR-037.

@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft (OD-1 to OD-3 open; see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
+**Status**: Specified (OD-1 to OD-3 settled by the maintainer on 2026-12-23; see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
 
 **Input**: User description: "easy import of pterodactyl egg as gameplane template"
 
@@ -211,7 +211,7 @@ The admin raises the default memory, exports the template as a module to share i
 
 ### Out of scope
 
-- Moving a whole Pterodactyl panel: servers, users, databases, allocations or backups. How far a first step should go is OD-3.
+- Moving a whole Pterodactyl panel: servers, users, databases, allocations or backups. Moving servers would be its own spec (OD-3).
 - Browsing or searching the public egg library inside Gameplane; it can follow later (OD-2).
 - Exporting a Gameplane template as an egg.
 - Creating databases for eggs that expect one from the panel. The connection can be filled in as settings.
