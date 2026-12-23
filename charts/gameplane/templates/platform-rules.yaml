@@ -76,21 +76,21 @@ spec:
           expr: |
             sum by (namespace, sink, result) (label_replace(((gameplane_audit_webhook_events_total{result=~"rejected|dropped"} unless gameplane_audit_webhook_events_total{result=~"rejected|dropped"} offset 15m) > 0 or increase(gameplane_audit_webhook_events_total{result=~"rejected|dropped"}[15m]) > 0), "sink", "webhook", "", ""))
             or
-            sum by (namespace, sink, result) (label_replace(((gameplane_audit_s3_events_total{result=~"failed|dropped"} unless gameplane_audit_s3_events_total{result=~"failed|dropped"} offset 15m) > 0 or increase(gameplane_audit_s3_events_total{result=~"failed|dropped"}[15m]) > 0), "sink", "s3", "", ""))
+            sum by (namespace, sink, result) (label_replace(((gameplane_audit_s3_events_total{result="dropped"} unless gameplane_audit_s3_events_total{result="dropped"} offset 15m) > 0 or increase(gameplane_audit_s3_events_total{result="dropped"}[15m]) > 0), "sink", "s3", "", ""))
           labels: { severity: warning }
           annotations:
             summary: Audit events were lost by the {{`{{ $labels.sink }}`}} sink
             description: The external audit copy has a gap; the database still has the events. Check the receiver and the gameplane-api logs.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed
-        # The durable webhook retries "failed" deliveries, so only a sustained failure alerts.
+        # The webhook and S3 sinks retry "failed" deliveries, so only a sustained failure alerts.
         - alert: GameplaneAuditDeliveryFailed
           expr: |
-            sum by (namespace) (increase(gameplane_audit_webhook_events_total{result="failed"}[5m])) > 0
+            sum by (namespace, sink) (label_replace(increase(gameplane_audit_webhook_events_total{result="failed"}[5m]), "sink", "webhook", "", "") or label_replace(increase(gameplane_audit_s3_events_total{result="failed"}[5m]), "sink", "s3", "", "")) > 0
           for: 15m
-          labels: { severity: warning, sink: webhook }
+          labels: { severity: warning }
           annotations:
-            summary: Audit webhook deliveries keep failing
-            description: The webhook has refused or missed every retry for 15 minutes. Check the receiver URL, credentials and network.
+            summary: Audit {{`{{ $labels.sink }}`}} deliveries keep failing
+            description: The {{`{{ $labels.sink }}`}} has refused or missed every retry for 15 minutes. Check the receiver URL, credentials and network.
             runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed
         - alert: GameplaneNotificationFailed
           expr: |

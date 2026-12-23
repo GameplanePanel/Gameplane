@@ -162,14 +162,14 @@ tests:
   - interval: 1m
     input_series:
     - {series: 'gameplane_audit_webhook_events_total{namespace="gameplane-system",pod="api-0",result="rejected"}', values: _x5 1x30}
-    - {series: 'gameplane_audit_s3_events_total{namespace="gameplane-system",pod="api-0",result="failed"}', values: _x5 3x30}
+    - {series: 'gameplane_audit_s3_events_total{namespace="gameplane-system",pod="api-0",result="dropped"}', values: _x5 3x30}
     alert_rule_test:
     - eval_time: 7m
       alertname: GameplaneAuditDeliveryFailed
       exp_alerts:
       - exp_labels: {namespace: gameplane-system, sink: webhook, result: rejected, severity: warning}
         exp_annotations: {summary: Audit events were lost by the webhook sink, description: The external audit copy has a gap; the database still has the events. Check the receiver and the gameplane-api logs., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
-      - exp_labels: {namespace: gameplane-system, sink: s3, result: failed, severity: warning}
+      - exp_labels: {namespace: gameplane-system, sink: s3, result: dropped, severity: warning}
         exp_annotations: {summary: Audit events were lost by the s3 sink, description: The external audit copy has a gap; the database still has the events. Check the receiver and the gameplane-api logs., runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
     - eval_time: 28m
       alertname: GameplaneAuditDeliveryFailed
@@ -196,6 +196,27 @@ tests:
       exp_alerts:
       - exp_labels: {namespace: gameplane-system, severity: warning, sink: webhook}
         exp_annotations: {summary: Audit webhook deliveries keep failing, description: 'The webhook has refused or missed every retry for 15 minutes. Check the receiver URL, credentials and network.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
+  # one S3 retry is quiet
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_audit_s3_events_total{namespace="gameplane-system",pod="api-0",result="failed"}', values: _x5 3x40}
+    alert_rule_test:
+    - eval_time: 8m
+      alertname: GameplaneAuditDeliveryFailed
+      exp_alerts: []
+    - eval_time: 30m
+      alertname: GameplaneAuditDeliveryFailed
+      exp_alerts: []
+  # S3 retries keep failing
+  - interval: 1m
+    input_series:
+    - {series: 'gameplane_audit_s3_events_total{namespace="gameplane-system",pod="api-0",result="failed"}', values: 0+2x40}
+    alert_rule_test:
+    - eval_time: 25m
+      alertname: GameplaneAuditDeliveryFailed
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning, sink: s3}
+        exp_annotations: {summary: Audit s3 deliveries keep failing, description: 'The s3 has refused or missed every retry for 15 minutes. Check the receiver URL, credentials and network.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplaneauditdeliveryfailed'}
   # first failed notification
   - interval: 1m
     input_series:
