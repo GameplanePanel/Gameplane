@@ -20,7 +20,7 @@ source named in the last column changes first.
 | Storage | A default StorageClass with ReadWriteOnce volumes | Kind's local-path provisioner | [`install.md`](install.md#prerequisites) |
 | CSI volume snapshots | Optional. Only for the `volume-snapshot` backup strategy. | Not in the default suites | [`operator-operations.md`](operator-operations.md) |
 | Network plugin | One that enforces NetworkPolicy, for the isolation the chart renders | Cilium, in the `network-isolation` and `monitoring` buckets. The other suites run on kindnet, which does not enforce NetworkPolicy. | [`networking.md`](networking.md#networkpolicy-isolation-and-migration) |
-| Ingress controller | Optional. The chart's annotations and the upload and share-link Ingresses are written for ingress-nginx, which has had no releases or security fixes since March 2026. Traefik 3.8 with its ingress-nginx provider was checked by hand: see [production install](production.md#ingress-controller). | ingress-nginx | `ingress.*` in `values.yaml` |
+| Ingress controller | Optional. The chart's annotations and the upload and share-link Ingresses are written for ingress-nginx, which has had no releases or security fixes since March 2026. Traefik 3.8 with its ingress-nginx provider was checked by hand: see [production install](production.md#ingress-controller). | ingress-nginx installs and starts; no traffic is sent through it | `ingress.*` in `values.yaml` |
 | Load balancer address pools | Optional. MetalLB or Cilium LB IPAM. | MetalLB | [`networking.md`](networking.md#choosing-a-load-balancer-implementation) |
 
 Controllers that do not read ingress-nginx annotations can route the dashboard,

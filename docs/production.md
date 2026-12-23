@@ -88,8 +88,8 @@ The dashboard works only over HTTPS, because the session cookie is marked
 ### Ingress controller
 
 The chart's annotations (upload size, long-lived connections, rate limits, no
-access log for share links) are written for ingress-nginx, and that is what CI
-tests. But the Kubernetes project
+access log for share links) are written for ingress-nginx. CI installs that
+controller but does not test the annotations through it. The Kubernetes project
 [retired ingress-nginx in March 2026](https://www.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/).
 It gets no more releases and no more security fixes, so do not put a new
 internet-facing panel behind it.
