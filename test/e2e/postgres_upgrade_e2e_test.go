@@ -20,6 +20,7 @@ import (
 // settings, a live session and the audit chain must all survive the
 // migrations, and the API must still run on PostgreSQL.
 func TestUpgrade_PostgresFromPreviousRelease(t *testing.T) {
+	t.Parallel()
 	if envInstance.ClusterName != "gameplane-postgres-upgrade" {
 		t.Skip("requires the dedicated postgres-upgrade kind cluster")
 	}

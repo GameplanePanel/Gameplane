@@ -109,7 +109,8 @@ up|install)
     case "${GAMEPLANE_UPGRADE_DB:-sqlite}" in
     sqlite) ;;
     postgres)
-        kubectl --context "kind-${CLUSTER}" create namespace gameplane-system
+        kubectl create namespace gameplane-system --dry-run=client -o yaml |
+            kubectl --context "kind-${CLUSTER}" apply -f -
         kubectl --context "kind-${CLUSTER}" apply -f "${HERE}/postgres.yaml"
         kubectl --context "kind-${CLUSTER}" --namespace gameplane-system rollout status \
             statefulset/gameplane-postgres --timeout=180s
