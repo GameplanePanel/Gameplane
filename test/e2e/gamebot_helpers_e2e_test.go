@@ -423,6 +423,7 @@ func createGameBotServer(t *testing.T, env *Env, s gameBotSpec) (gsName, namespa
 		_ = env.Dyn.Resource(gameServerGVR).Namespace(ns).
 			Delete(context.Background(), gsName, metav1.DeleteOptions{})
 	})
+	t.Cleanup(func() { logGameContainerOnFailure(t, gsName) })
 
 	// Wait for the server to reach Running phase.
 	env.Eventually(t, s.ReadyTimeout, func() (bool, string) {

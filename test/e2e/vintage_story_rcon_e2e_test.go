@@ -58,7 +58,6 @@ func TestGameServer_VintageStory_RCON(t *testing.T) {
 			map[string]any{"id": "server-stats", "displayName": "Server stats", "command": "stats"},
 		},
 	})
-	t.Cleanup(func() { logGameContainerOnFailure(t, gs) })
 	// The game port opens before the RCON mod starts to listen, so RCON gets
 	// longer than the default. The 7 comes from VS_CFG_MAX_CLIENTS, so this
 	// also proves settings apply.
