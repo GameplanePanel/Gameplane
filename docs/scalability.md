@@ -92,7 +92,9 @@ restart at 1000 the operator's memory peaked at 513 MiB.
    its CPU limit at about 500 servers and its memory limit before 1000.
 2. **Live reads.** Each pass still makes about 14 single reads from the
    Kubernetes API, one list of the server's own data-wipe pods, one update of
-   the StatefulSet and one status update. Every running server's heartbeat,
+   the StatefulSet and one status update. A server's first pass after an
+   operator restart lists every pod in the namespace instead, and so does
+   every pass while a data-wipe pod from an older release still exists. Every running server's heartbeat,
    each 20 s, starts a pass, so 1000 servers need 50 passes per second.
    At 1000 a pass took 0.4 s, which is more than 8 workers can serve, and
    up to 842 servers waited in the queue. The operator used 0.9 of its 2
