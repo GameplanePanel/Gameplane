@@ -240,7 +240,7 @@ func (s *S3Sink) pushBatch(parentCtx context.Context, events []Event) {
 		lastErr = err
 		// Check if it's a permanent error (4xx). Stop retrying immediately.
 		if respErr := minio.ToErrorResponse(err); respErr.StatusCode >= 400 && respErr.StatusCode < 500 {
-			s3Events.WithLabelValues("failed").Add(float64(len(events)))
+			s3Events.WithLabelValues(s.lostResult()).Add(float64(len(events)))
 			slog.Warn("audit s3 batch failed (permanent)", "err", lastErr, "endpoint", s.endpoint,
 				"bucket", s.bucket, "key", key, "events", len(events), "status", respErr.StatusCode)
 			return
@@ -251,10 +251,21 @@ func (s *S3Sink) pushBatch(parentCtx context.Context, events []Event) {
 		}
 	}
 
-	// Final failure: count all events as failed.
-	s3Events.WithLabelValues("failed").Add(float64(len(events)))
+	// Final failure: the events are given up.
+	s3Events.WithLabelValues(s.lostResult()).Add(float64(len(events)))
 	slog.Warn("audit s3 batch failed", "err", lastErr, "endpoint", s.endpoint,
 		"bucket", s.bucket, "key", key, "events", len(events))
+}
+
+// lostResult is the counter result for a batch pushBatch gives up. A durable
+// sink counts "failed" for attempts it repeats, so events it loses for good,
+// which have no row to deliver from, count as "dropped". A sink without a
+// store keeps "failed".
+func (s *S3Sink) lostResult() string {
+	if s.durable() {
+		return "dropped"
+	}
+	return "failed"
 }
 
 // putObject makes one upload attempt, bounded by s3UploadTimeout.

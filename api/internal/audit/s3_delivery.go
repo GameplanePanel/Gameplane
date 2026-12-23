@@ -240,13 +240,15 @@ func encodeRows(rows []storedRow) ([]storedRow, []byte) {
 }
 
 // rowsKey returns the object key of a batch:
-// <prefix>/<YYYY>/<MM>/<DD>/<HHMMSS>-<firstID>-<lastID>.ndjson
+// <prefix>/<YYYY>/<MM>/<DD>/<HHMMSS>-<firstID>-<lastID>-<count>.ndjson
 // with the first row's time, so uploading the same batch again overwrites it.
+// Rows are only ever removed from an id range (retention), never added, so the
+// count tells a batch from a smaller one with the same first and last row.
 func (s *S3Sink) rowsKey(rows []storedRow) string {
 	at, err := time.Parse(time.RFC3339, rows[0].TS)
 	if err != nil {
 		at = time.Now()
 	}
-	return s.withPrefix(fmt.Sprintf("%s-%d-%d.ndjson",
-		at.UTC().Format("2006/01/02/150405"), rows[0].ID, rows[len(rows)-1].ID))
+	return s.withPrefix(fmt.Sprintf("%s-%d-%d-%d.ndjson",
+		at.UTC().Format("2006/01/02/150405"), rows[0].ID, rows[len(rows)-1].ID, len(rows)))
 }

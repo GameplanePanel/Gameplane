@@ -165,8 +165,14 @@ func (h *heldPosition) save(ctx context.Context, lastID int64) error {
 func (l deliveryLease) swap(ctx context.Context, prev string, next deliveryCursor) (bool, error) {
 	// The position must survive a cancelled worker context: a delivered row
 	// whose position is not saved is sent again after restart.
+	// A deadline is kept, so the last pass at shutdown stays in its budget.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	if deadline, ok := ctx.Deadline(); ok {
+		var stop context.CancelFunc
+		writeCtx, stop = context.WithDeadline(writeCtx, deadline)
+		defer stop()
+	}
 	var n int64
 	res, err := l.store.DB.ExecContext(writeCtx,
 		`UPDATE config SET value = ?, updated_at = ? WHERE key = ? AND value = ?`,

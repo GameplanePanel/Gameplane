@@ -16,15 +16,15 @@ func TestDurableS3_RowsKey(t *testing.T) {
 		{Event: Event{ID: 12, TS: "2026-07-01T09:00:01Z"}},
 	}
 	sink := newDurableS3(t, "http://127.0.0.1:1", newStore(t))
-	if got, want := sink.rowsKey(batch), "audit/2026/06/29/230203-7-12.ndjson"; got != want {
+	if got, want := sink.rowsKey(batch), "audit/2026/06/29/230203-7-12-3.ndjson"; got != want {
 		t.Errorf("key = %q, want %q", got, want)
 	}
 	sink.prefix = ""
-	if got, want := sink.rowsKey(batch), "2026/06/29/230203-7-12.ndjson"; got != want {
+	if got, want := sink.rowsKey(batch), "2026/06/29/230203-7-12-3.ndjson"; got != want {
 		t.Errorf("key without prefix = %q, want %q", got, want)
 	}
 	batch[0].TS = "not a time"
-	if got := sink.rowsKey(batch); !regexp.MustCompile(`^\d{4}/\d{2}/\d{2}/\d{6}-7-12\.ndjson$`).MatchString(got) {
+	if got := sink.rowsKey(batch); !regexp.MustCompile(`^\d{4}/\d{2}/\d{2}/\d{6}-7-12-3\.ndjson$`).MatchString(got) {
 		t.Errorf("key with an unreadable time = %q", got)
 	}
 }
@@ -83,6 +83,25 @@ func TestDurableS3_UploadsEventWithoutRow(t *testing.T) {
 	_, hasHash := line["hash"]
 	if line["path"] != "/unstored" || hasID || hasHash {
 		t.Errorf("line = %v, want /unstored without id and hash", line)
+	}
+}
+
+// An event without a row that S3 refuses for good is lost: it counts as
+// "dropped", not as a "failed" attempt that is repeated.
+func TestDurableS3_RefusedEventWithoutRowCountsDropped(t *testing.T) {
+	recv, url := newS3Receiver(t, http.StatusForbidden)
+	sink := newDurableS3(t, url, newStore(t))
+	dropped, failed := s3CounterValue(t, "dropped"), s3CounterValue(t, "failed")
+	stop := startDurableS3(t, sink)
+
+	sink.Enqueue(unstoredEvent())
+	waitUntil(t, "the refused upload", func() bool { return recv.tried() >= 1 })
+	stop()
+	if d := s3CounterValue(t, "dropped") - dropped; d != 1 {
+		t.Errorf("dropped delta = %v, want 1", d)
+	}
+	if d := s3CounterValue(t, "failed") - failed; d != 0 {
+		t.Errorf("failed delta = %v, want 0", d)
 	}
 }
 
