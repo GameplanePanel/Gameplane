@@ -225,7 +225,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 
 - **FR-033**: Every metrics port MUST be served over mTLS and MUST accept only the monitoring identity. The chart MUST issue a certificate for monitoring, and the shipped `ServiceMonitor` and NetworkPolicy objects MUST work with it out of the box. The upgrade notes MUST tell users with their own scrape settings what to add.
 - **FR-034**: Health checks MAY stay on plain HTTP, on a port that serves nothing else. That port MUST answer only whether the part is healthy or ready, as a status with no body content beyond a fixed word, MUST accept no input that changes anything, and MUST NOT share a port with metrics, the API or any other route. Where a part's health and metrics share a port today (tunnel), they MUST be separated.
-- **FR-034a**: The telemetry receiver's dashboard port, which serves its metrics, follows FR-033.
+- **FR-034a**: The telemetry receiver serves its metrics on the same port as its dashboard, which people open in a browser through their own Ingress. Its metrics MUST follow FR-033. The dashboard itself MUST no longer be served over plain HTTP and follows the answer to OD-3, since its caller is the user's Ingress controller.
 
 **Ingress** (depends on OD-3)
 
