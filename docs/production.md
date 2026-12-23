@@ -36,8 +36,8 @@ switches starts with an empty database. Game servers are not affected.
 reserves about 0.2 CPU cores and 150 MiB. The games decide the rest. Work out the
 node count with [a first estimate](sizing.md#a-first-estimate) and keep room for
 the largest server to start on another node. In a benchmark with chart defaults
-the panel kept up with 100 running servers and fell behind at 250. Read
-[scalability](scalability.md) if you plan for more than 100.
+v0.6.4 kept up with 100 running servers and fell behind at 250. The next release
+keeps up with 250. Read [scalability](scalability.md) if you plan for more.
 
 ## 1. Prepare the cluster
 
@@ -439,14 +439,15 @@ behaves differently from the linked pages:
 | Change | In v0.6.4 |
 | --- | --- |
 | Alerts such as `GameplaneAPIDown`, `GameplaneRestoreFailed` and `GameplaneBackupScheduleStale`, and the Overview, API, Game Servers and Backups dashboards | You get the Operator and Workloads dashboards and the alerts listed under [other alerts](monitoring.md#other-alerts). The setup in step 6 works and adds the rest after the upgrade. Until then, watch the panel's address with a check of your own. |
+| The panel keeps up with 250 running servers | It falls behind somewhere between 100 and 250, and a larger CPU limit does not help. |
 | A new backup repository is prepared by one job at a time | Two first backups that start together can break a new repository. Run one backup by hand and wait for it, then add schedules. |
 | Finished backup and restore jobs are deleted after 10 minutes | An old job can keep a deleted server's volume in use. Delete the job by hand. |
 | A world uploaded as an archive is restored as the server's own user | The restored server can fail with "permission denied" on storage such as k3s `local-path`. |
 
 ## What is not proven yet
 
-- **PostgreSQL** is experimental. CI upgrades one from v0.5.0 to the current
-  code, not every pair of releases.
+- **PostgreSQL** is experimental. CI upgrades one from a published release to
+  the current code, not every pair of releases.
 - **How many real games a node can run** has not been measured. The figures in
   [scalability](scalability.md) use simulated games and describe the panel only.
   Test your own mix: [qualify your own tier](sizing.md#qualify-your-own-tier).
