@@ -2,7 +2,7 @@
 
 **Status:** pre-v1 (v0.6.4)  
 **Module / package:** github.com/GameplanePanel/gameplane/operator  
-**Go version:** 1.27.0
+**Go version:** 1.27.3
 
 ## Purpose
 
@@ -1004,7 +1004,7 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 | sigs.k8s.io/controller-runtime | v0.25.3 | Reconciler framework (Manager, Builder, Reconciler interface). |
 | github.com/GameplanePanel/gameplane/netguard | local | SSRF dial guard (permissive policy for module fetches from private registries), used via bundlefetch. |
 | github.com/GameplanePanel/gameplane/bundlefetch | local | OCI client, cosign verify core, git/HTTP/local fetch (spec 043). |
-| github.com/go-git/go-git/v5 | v5.19.4 | Git operations (clone, fetch) for ModuleSources. |
+| github.com/go-git/go-git/v5 | v5.19.5 | Git operations (clone, fetch) for ModuleSources. |
 | github.com/go-git/go-billy/v5 (indirect) | v5.9.2 | VCS filesystem abstraction for go-git. |
 | github.com/google/go-containerregistry | v0.22.1 | OCI image operations (push, pull, digest). |
 | github.com/kubernetes-csi/external-snapshotter/client/v8 | v8.7.0 | VolumeSnapshot API types. |
@@ -1012,9 +1012,9 @@ Forgetting codegen leaves the YAML out of sync with types — CI's `make manifes
 | github.com/opencontainers/image-spec (indirect) | v1.1.1 | OCI image spec types. |
 | github.com/prometheus/client_golang | v1.25.0 | Prometheus metrics registration & exposition. |
 | github.com/robfig/cron/v3 | v3.0.1 | Cron expression parsing (BackupSchedule). |
-| github.com/sigstore/cosign/v3 | v3.1.6 | cosign signature verification (module bundles). |
-| github.com/sigstore/sigstore-go | v1.4.1 | Sigstore trusted-root (TUF) loading for keyless verification (Fulcio roots, certificate chains). |
-| golang.org/x/crypto | v0.61.0 | Cryptographic primitives (TLS, X.509). |
+| github.com/sigstore/cosign/v3 | v3.1.7 | cosign signature verification (module bundles). |
+| github.com/sigstore/sigstore-go | v1.4.2 | Sigstore trusted-root (TUF) loading for keyless verification (Fulcio roots, certificate chains). |
+| golang.org/x/crypto | v0.62.0 | Cryptographic primitives (TLS, X.509). |
 | golang.org/x/mod | v0.44.0 | Semantic versioning (semver package). |
 | oras.land/oras-go/v2 | v2.7.1 | OCI artifact pull (module bundles). |
 | sigs.k8s.io/yaml | v1.6.0 | YAML marshaling (CRD manifests). |
