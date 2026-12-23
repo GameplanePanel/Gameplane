@@ -1,0 +1,82 @@
+# The stability test holds a small fleet under a repeating load for hours and
+# checks that the operator, the API and the agents neither leak nor lose
+# anything, then restarts them and the Kubernetes API server under load
+# (test/e2e/cmd/scale-bench --soak, results page docs/stability.md). It takes
+# hours, so no pull request runs it: start it by hand before a release
+# (Actions > stability > Run workflow). The result is the job summary and the
+# `stability` artifact.
+name: stability
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: "Length of the load part, for example 4h (the job limit allows about 5h)"
+        required: true
+        default: 4h
+      ref:
+        description: "Branch, tag or commit to test"
+        required: true
+        default: master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stability-${{ inputs.ref }}
+  cancel-in-progress: false
+
+env:
+  GOPROXY: https://proxy.golang.org,https://goproxy.io,direct
+  # Docker Hub refuses pulls that present a stale login; see ci.yaml.
+  DOCKER_CONFIG: /tmp/gameplane-ci-docker-config
+
+jobs:
+  soak:
+    name: stability run
+    runs-on: ubuntu-latest
+    # The load part alone runs for hours; 355 is just under the 6-hour limit of a hosted runner.
+    timeout-minutes: 355
+    env:
+      SCALE_BENCH_OUT: ${{ github.workspace }}/tmp/stability
+      DURATION: ${{ inputs.duration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/go-cache
+        with:
+          key-suffix: stability
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - name: check the duration
+        run: |
+          [[ "$DURATION" =~ ^([0-9]+h)?([0-9]+m)?$ && -n "$DURATION" ]] || { echo "duration must look like 4h or 90m" >&2; exit 1; }
+      - name: create the cluster and install Gameplane
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          ./test/e2e/cmd/scale-bench/run.sh up
+      - name: stability run
+        run: ./test/e2e/cmd/scale-bench/run.sh run --label "${GITHUB_REF_NAME}-${DURATION}" --soak "$DURATION"
+      - name: summary
+        if: always()
+        run: |
+          if [ -f "$SCALE_BENCH_OUT/soak.md" ]; then
+            cat "$SCALE_BENCH_OUT/soak.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The run wrote no result." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: drop the tool's binary from the result
+        if: always()
+        run: rm -f "$SCALE_BENCH_OUT/scale-bench"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: stability
+          path: ${{ env.SCALE_BENCH_OUT }}
+          retention-days: 30
+          if-no-files-found: warn

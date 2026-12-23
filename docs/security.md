@@ -1343,6 +1343,8 @@ justification comments:
 - **design-export.yaml**: the `export` job runs at 90 minutes (no inline justification comment yet).
 - **qualify-release.yaml**: the `consumer` job runs at 50 minutes (no inline justification comment yet).
 - **race-weekly.yaml**: the `race` job runs at 45 minutes (no inline justification comment yet).
+- **stability.yaml**: the `soak` job runs at 355 minutes. It is started by hand only, and its
+  load phase alone lasts as long as the `duration` input asks for, by default 4 hours.
 
 ### Diagnostics redaction and secret confinement
 

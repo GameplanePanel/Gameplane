@@ -26,6 +26,7 @@ OUT="${SCALE_BENCH_OUT:-${REPO}/tmp/scale-bench}"
 KWOK_VERSION=v0.7.0
 KWOK_URL="https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK_VERSION}"
 NODE_PORT=30080
+GAME_IMAGE=busybox:1.36
 
 k() { kubectl --context "${CONTEXT}" "$@"; }
 
@@ -53,6 +54,14 @@ up() {
         fi
         kind load docker-image "${REGISTRY}/${img}:${TAG}" --name "${CLUSTER}"
     done
+
+    # The image of the simulated and real game pods. Loading it here spares the
+    # node a pull from Docker Hub, which refuses anonymous pulls at times.
+    docker image inspect "${GAME_IMAGE}" >/dev/null 2>&1 || docker pull "${GAME_IMAGE}" || {
+        docker pull "mirror.gcr.io/library/${GAME_IMAGE}"
+        docker tag "mirror.gcr.io/library/${GAME_IMAGE}" "${GAME_IMAGE}"
+    }
+    kind load docker-image "${GAME_IMAGE}" --name "${CLUSTER}"
 
     k apply -f "${KWOK_URL}/kwok.yaml"
     k apply -f "${KWOK_URL}/stage-fast.yaml"
