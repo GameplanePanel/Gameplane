@@ -66,6 +66,8 @@ type Auditor struct {
 	// admitted bounds all chain writers, including the one holding chain.
 	admitted chan struct{}
 	chain    chan struct{}
+
+	late lateWrites // request events waiting for a turn to be written
 }
 
 // Option configures an Auditor.
@@ -133,6 +135,11 @@ type WebhookSink struct {
 	holder string
 	wake   chan struct{}
 	tuning webhookTuning
+
+	// Owned by the delivery worker, never touched by another goroutine.
+	refusing bool   // the endpoint refused every row of the last pass
+	lastSent string // chain hash of the newest row the endpoint accepted
+	unstored *Event // rowless event waiting for its next attempt
 }
 
 // NewWebhookSink returns a sink that POSTs audit events as JSON to url.
@@ -142,9 +149,24 @@ func NewWebhookSink(url, authHeader string) *WebhookSink {
 	return &WebhookSink{
 		url:    url,
 		auth:   authHeader,
-		client: &http.Client{Timeout: 5 * time.Second},
+		client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: keepPOST},
 		ch:     make(chan Event, webhookBuffer),
 	}
+}
+
+// keepPOST follows only the redirects that repeat the POST (307, 308). The
+// client turns a redirected POST into a GET without a body on 301, 302 and
+// 303: the page behind it, such as a login form, can answer 200 to that GET
+// and the event would count as sent. Such an answer is returned as it is, so
+// it counts as a failed attempt.
+func keepPOST(req *http.Request, via []*http.Request) error {
+	if req.Method != http.MethodPost {
+		return http.ErrUseLastResponse
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 // RequireHTTPS refuses a webhook URL that is not https and makes every
@@ -197,6 +219,10 @@ func (s *WebhookSink) Start(ctx context.Context) {
 func (s *WebhookSink) drain(ctx context.Context) {
 	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
+	if s.unstored != nil {
+		s.post(drainCtx, *s.unstored)
+		s.unstored = nil
+	}
 	for {
 		select {
 		case e := <-s.ch:
@@ -220,8 +246,13 @@ func (s *WebhookSink) drain(ctx context.Context) {
 // shutdown path. Re-apply ctx's own deadline (if any) to the detached
 // context so drain's bound still holds; the normal Start path has no
 // deadline on ctx, so this is a no-op there.
-func (s *WebhookSink) post(ctx context.Context, e Event) {
-	s.deliver(ctx, e, "")
+func (s *WebhookSink) post(ctx context.Context, e Event) deliveryResult {
+	result := s.deliver(ctx, e, "")
+	if result == deliveryRejected {
+		webhookEvents.WithLabelValues("rejected").Inc()
+		slog.Error("audit webhook refused an event that has no stored row; skipping it")
+	}
+	return result
 }
 
 // deliveryResult is the outcome of one delivery attempt.
@@ -232,8 +263,9 @@ const (
 	deliveryRetry deliveryResult = iota
 	// deliverySent means the endpoint accepted the event.
 	deliverySent
-	// deliveryRejected means the endpoint answered 400 or 413: it can never
-	// accept this event, so sending it again is pointless.
+	// deliveryRejected means the endpoint answered 400 or 413. Either it can
+	// never accept this event, or it is misconfigured and refuses all of them;
+	// deliverPending tells the two apart. The caller counts this outcome.
 	deliveryRejected
 )
 
@@ -282,8 +314,7 @@ func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) deliver
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusRequestEntityTooLarge {
-		webhookEvents.WithLabelValues("rejected").Inc()
-		slog.Error("audit webhook refused event; skipping it", "status", resp.StatusCode, "id", e.ID)
+		slog.Warn("audit webhook refused event", "status", resp.StatusCode, "id", e.ID)
 		return deliveryRejected
 	}
 	if resp.StatusCode >= 300 {
@@ -453,20 +484,15 @@ func computeHash(prevHash string, e Event) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// insertChained appends one row to audit_events, chaining it to the
+// insertChainedEvent appends one row to audit_events, chaining it to the
 // previous row's hash so a later DB-level UPDATE or DELETE against
 // audit_events is detectable via Verify. It also upserts audit.head (see
 // headConfigKey) in the same transaction, so the newest-row anchor Verify
 // checks against is never out of sync with what was actually committed.
 //
 // chainTransaction bounds local waiters and serializes PostgreSQL writers across API replicas.
-func (a *Auditor) insertChained(ctx context.Context, ts, actor, method, path, target, reason string, status int, ip string) error {
-	return a.insertChainedEvent(ctx, Event{TS: ts, Actor: actor, Method: method, Path: path, Target: target, Status: status, IP: ip, Reason: reason})
-}
-
-// insertChainedEvent is insertChained for a fully populated Event (including Source).
 func (a *Auditor) insertChainedEvent(ctx context.Context, e Event) error {
-	return a.chainTransaction(ctx, "insert", 2*time.Second, func(ctx context.Context, tx *sql.Tx) error {
+	return a.chainTransaction(ctx, "insert", insertBudget, func(ctx context.Context, tx *sql.Tx) error {
 		return a.appendEvent(ctx, tx, e)
 	})
 }
@@ -818,97 +844,112 @@ func Middleware(a *Auditor) func(http.Handler) http.Handler {
 			ctx = context.WithValue(ctx, unroutedKey{}, unrouted)
 			req = req.WithContext(ctx)
 			rw := &responseRecorder{ResponseWriter: w, status: 200}
+			// Record the request even when the handler panics: it may have
+			// changed something before that. The panic is not recovered here,
+			// so it reaches the Recoverer outside with its stack intact.
+			completed := false
+			defer func() {
+				if !completed {
+					rw.status = http.StatusInternalServerError
+				}
+				a.recordRequest(req, holder, rw.status, recorded.Load(), unrouted.Load())
+			}()
 			next.ServeHTTP(rw, req)
-			if !shouldLog(req) || recorded.Load() {
-				return
-			}
-			// Requests the router did not route (404/405 from NotFound or
-			// MethodNotAllowed, at the root or in a mounted subrouter) carry
-			// attacker-chosen paths and no business action; skip them so a
-			// flood of unknown paths cannot fill the audit table. An
-			// unauthenticated request under an authenticated group is
-			// answered 401 by Authenticate before routing and is still
-			// recorded as an anonymous attempt.
-			if unrouted.Load() {
-				return
-			}
-			actor := "anonymous"
-			if name := holder.Name(); name != "" {
-				actor = name
-			} else if u := auth.UserFromContext(ctx); u != nil && u.Username != "" {
-				// Fallback for callers that put the user directly on this
-				// context instead of via the actor holder. In the normal
-				// chain Authenticate fills the holder, so this never overrides
-				// it; in production the authenticated user lives on a child
-				// context the audit middleware can't see, so this stays nil.
-				actor = u.Username
-			}
-			// source is "sftp" for requests authenticated by an SFTP session (spec 040).
-			// A handler may record a more specific target (SFTP file routes name the
-			// cluster, namespace, server and paths); dashboard rows keep the ?name= query.
-			source := holder.Source()
-			target := req.URL.Query().Get("name")
-			if t := holder.Target(); t != "" {
-				target = t
-			}
-			// Stamp once so the DB row, stdout line, and webhook payload all
-			// agree on the event time.
-			ts := time.Now().UTC().Format(time.RFC3339)
-
-			// Extract the client IP from context (set by ClientIPFromXFF middleware).
-			// Fall back to the host portion of RemoteAddr if not set, so audit
-			// records stay consistent when the middleware is absent (e.g., in tests).
-			clientIP := middleware.GetClientIP(ctx)
-			if clientIP == "" {
-				// Fallback: extract host from RemoteAddr. net.SplitHostPort handles
-				// both IPv4:port and [IPv6]:port forms correctly; for bare addresses
-				// (no port), it returns an error and we use the original.
-				host, _, err := net.SplitHostPort(req.RemoteAddr)
-				if err != nil {
-					// No port separator found, use the whole RemoteAddr as the client IP.
-					clientIP = req.RemoteAddr
-				} else {
-					clientIP = host
-				}
-			}
-
-			// Redact share link tokens from the path for audit logging.
-			// Share tokens are credentials; record the request structure without the token.
-			path := truncateUTF8(redactShareToken(req.URL.Path), maxAuditPathBytes)
-			target = truncateUTF8(target, maxAuditTargetBytes)
-
-			// The handler has already run. Keep its audit attempt on client
-			// disconnect, but never extend the request's original deadline.
-			writeCtx := context.WithoutCancel(ctx)
-			if deadline, ok := ctx.Deadline(); ok {
-				var cancel context.CancelFunc
-				writeCtx, cancel = context.WithDeadline(writeCtx, deadline)
-				defer cancel()
-			}
-			ev := Event{
-				TS: ts, Actor: actor, Method: req.Method, Path: path,
-				Target: target, Status: rw.status, IP: clientIP, Source: source,
-			}
-			var insertErr error
-			if source == "" {
-				insertErr = a.insertChained(writeCtx, ts, actor, req.Method, path, target, "", rw.status, clientIP)
-			} else {
-				insertErr = a.insertChainedEvent(writeCtx, ev)
-			}
-			if a.sink != nil {
-				attrs := []any{
-					"actor", actor, "method", req.Method, "path", path,
-					"target", target, "status", rw.status, "ip", clientIP}
-				if source != "" {
-					attrs = append(attrs, "source", source)
-				}
-				a.sink.Info("audit", attrs...)
-			}
-			a.notifyWebhook(ev, insertErr == nil)
-			if a.s3 != nil {
-				a.s3.Enqueue(ev)
-			}
+			completed = true
 		})
+	}
+}
+
+// recordRequest writes the generic audit row of one finished request and hands
+// the event to the external sinks. recorded and unrouted are the flags set by
+// MarkRecorded and MarkUnrouted.
+func (a *Auditor) recordRequest(req *http.Request, holder *auth.ActorHolder, status int, recorded, unrouted bool) {
+	ctx := req.Context()
+	if !shouldLog(req) || recorded {
+		return
+	}
+	// Requests the router did not route (404/405 from NotFound or
+	// MethodNotAllowed, at the root or in a mounted subrouter) carry
+	// attacker-chosen paths and no business action; skip them so a
+	// flood of unknown paths cannot fill the audit table. An
+	// unauthenticated request under an authenticated group is
+	// answered 401 by Authenticate before routing and is still
+	// recorded as an anonymous attempt.
+	if unrouted {
+		return
+	}
+	actor := "anonymous"
+	if name := holder.Name(); name != "" {
+		actor = name
+	} else if u := auth.UserFromContext(ctx); u != nil && u.Username != "" {
+		// Fallback for callers that put the user directly on this
+		// context instead of via the actor holder. In the normal
+		// chain Authenticate fills the holder, so this never overrides
+		// it; in production the authenticated user lives on a child
+		// context the audit middleware can't see, so this stays nil.
+		actor = u.Username
+	}
+	// source is "sftp" for requests authenticated by an SFTP session (spec 040).
+	// A handler may record a more specific target (SFTP file routes name the
+	// cluster, namespace, server and paths); dashboard rows keep the ?name= query.
+	source := holder.Source()
+	target := req.URL.Query().Get("name")
+	if t := holder.Target(); t != "" {
+		target = t
+	}
+	// Stamp once so the DB row, stdout line, and webhook payload all
+	// agree on the event time.
+	ts := time.Now().UTC().Format(time.RFC3339)
+
+	// Extract the client IP from context (set by ClientIPFromXFF middleware).
+	// Fall back to the host portion of RemoteAddr if not set, so audit
+	// records stay consistent when the middleware is absent (e.g., in tests).
+	clientIP := middleware.GetClientIP(ctx)
+	if clientIP == "" {
+		// Fallback: extract host from RemoteAddr. net.SplitHostPort handles
+		// both IPv4:port and [IPv6]:port forms correctly; for bare addresses
+		// (no port), it returns an error and we use the original.
+		host, _, err := net.SplitHostPort(req.RemoteAddr)
+		if err != nil {
+			// No port separator found, use the whole RemoteAddr as the client IP.
+			clientIP = req.RemoteAddr
+		} else {
+			clientIP = host
+		}
+	}
+
+	// Redact share link tokens from the path for audit logging.
+	// Share tokens are credentials; record the request structure without the token.
+	path := truncateUTF8(redactShareToken(req.URL.Path), maxAuditPathBytes)
+	target = truncateUTF8(target, maxAuditTargetBytes)
+
+	// The handler has already run. Keep its audit attempt on client
+	// disconnect, but never extend the request's original deadline.
+	writeCtx := context.WithoutCancel(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		writeCtx, cancel = context.WithDeadline(writeCtx, deadline)
+		defer cancel()
+	}
+	ev := Event{
+		TS: ts, Actor: actor, Method: req.Method, Path: path,
+		Target: target, Status: status, IP: clientIP, Source: source,
+	}
+	outcome := a.insertOrDefer(writeCtx, ev)
+	if a.sink != nil {
+		attrs := []any{
+			"actor", actor, "method", req.Method, "path", path,
+			"target", target, "status", status, "ip", clientIP}
+		if source != "" {
+			attrs = append(attrs, "source", source)
+		}
+		a.sink.Info("audit", attrs...)
+	}
+	if outcome != writeDeferred {
+		a.notifyWebhook(ev, outcome == writeStored)
+	}
+	if a.s3 != nil {
+		a.s3.Enqueue(ev)
 	}
 }
 
