@@ -1,0 +1,98 @@
+# An S3-compatible object store for the audit delivery test
+# (TestOptionalComponents_S3AuditDelivery): one MinIO server on https, because
+# the API refuses a plain-http S3 endpoint. It serves the e2e fixture
+# certificate (deploy/kind/e2e.sh), which covers
+# e2e-s3-store.gameplane-system.svc for the API and 127.0.0.1 for the test
+# process. The data is an emptyDir on purpose: scaling the store to 0 and back
+# also loses the bucket, which the test uses as a second kind of outage.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: e2e-s3-store-credentials
+  namespace: gameplane-system
+  labels: { app.kubernetes.io/name: e2e-s3-store }
+# The test process signs in with the same pair (s3_audit_delivery_e2e_test.go).
+stringData:
+  access-key: e2e-s3-access
+  secret-key: e2e-s3-secret-0123456789
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: e2e-s3-store
+  namespace: gameplane-system
+  labels: { app.kubernetes.io/name: e2e-s3-store }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: e2e-s3-store }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: e2e-s3-store }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: minio
+          # Chainguard's MinIO build of 2026-12-22 (index digest, amd64 and
+          # arm64). MinIO's own images can no longer be pulled anonymously from
+          # Docker Hub or quay.io, and this registry publishes no version tags.
+          image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+          args: ["server", "--address", ":9000", "--certs-dir", "/certs", "/data"]
+          env:
+            - name: MINIO_ROOT_USER
+              valueFrom: { secretKeyRef: { name: e2e-s3-store-credentials, key: access-key } }
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: e2e-s3-store-credentials, key: secret-key } }
+            # No web console and no update check: only the S3 API is used.
+            - { name: MINIO_BROWSER, value: "off" }
+            - { name: MINIO_UPDATE, value: "off" }
+            # MinIO creates its (unused) config directory under HOME.
+            - { name: HOME, value: /tmp }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          # Requests without limits, like restic-server.yaml: not Best-Effort,
+          # so node pressure does not evict the store in the middle of a phase.
+          resources:
+            requests: { cpu: 25m, memory: 128Mi }
+          ports:
+            - { name: https, containerPort: 9000, protocol: TCP }
+          readinessProbe:
+            httpGet: { path: /minio/health/ready, port: https, scheme: HTTPS }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+            - { name: tls, mountPath: /certs, readOnly: true }
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: tls
+          secret:
+            secretName: gameplane-e2e-fixture-tls
+            items:
+              - { key: tls.crt, path: public.crt }
+              - { key: tls.key, path: private.key }
+              # MinIO creates CAs/ in its certs directory at startup and exits
+              # when it cannot: provide it, since the mount is read-only.
+              - { key: tls.crt, path: CAs/public.crt }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: e2e-s3-store
+  namespace: gameplane-system
+  labels: { app.kubernetes.io/name: e2e-s3-store }
+spec:
+  selector: { app.kubernetes.io/name: e2e-s3-store }
+  ports:
+    - { name: https, port: 9000, targetPort: https, protocol: TCP }

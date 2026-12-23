@@ -275,6 +275,10 @@ cluster because it runs `helm upgrade`. It checks that the MCP server, the
 audit-syslog bridge and the tunnel are absent by default, then enables them
 and checks each one. Its fixtures are `test/e2e/fixtures/frps.yaml` and
 `test/e2e/fixtures/syslog-sink.yaml`.
+`TestOptionalComponents_S3AuditDelivery` runs in the same bucket: it points the
+S3 audit sink at an in-cluster MinIO (`test/e2e/fixtures/s3-store.yaml`) and
+checks that audit events arrive, also after a store outage, an API restart and
+a lost bucket.
 
 The `e2e postgres / amd64 (kind)` job runs the API against PostgreSQL. It
 boots the cluster with `./deploy/kind/e2e.sh up "$CLUSTER" e2e postgres`,
