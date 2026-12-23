@@ -32,7 +32,7 @@ share links) have no effect on them. Set the equivalents yourself.
 | Driver | Status | Tested in CI | API replicas |
 | --- | --- | --- | --- |
 | SQLite (default) | Production-tested | Every API and end-to-end suite | Exactly 1 |
-| PostgreSQL | Experimental | PostgreSQL 17: database tests, the auth, roles and RBAC end-to-end buckets, and the `postgres-availability`, `postgres-pitr` and `postgres-ha` buckets | 1, or 2 and more with `api.postgresHA.enabled` on a combined install |
+| PostgreSQL | Experimental | PostgreSQL 17: database tests, the auth, roles and RBAC end-to-end buckets, and the `postgres-availability`, `postgres-pitr`, `postgres-upgrade` and `postgres-ha` buckets | 1, or 2 and more with `api.postgresHA.enabled` on a combined install |
 
 The release API image contains both drivers. The exact conditions for more
 than one API replica are in
@@ -63,7 +63,7 @@ between releases while the project is before v1. Breaking changes are marked
 | --- | --- |
 | From the previous published release to the current one | Tested end to end on amd64 and arm64, with a populated SQLite database and a running server |
 | Skipping one or more releases | Not tested. Upgrade one release at a time. |
-| A PostgreSQL install from a previous release | Not tested as an upgrade. The PostgreSQL buckets run on the current chart only. |
+| A PostgreSQL install from a previous release | Tested end to end on amd64, from v0.5.0 with a populated database |
 | Downgrade or `helm rollback` across a schema change | Not supported. The API refuses a newer schema unless `--allow-newer-schema` is set (see the row above). |
 
 Details: [what upgrades are tested](install.md#what-upgrades-are-tested).

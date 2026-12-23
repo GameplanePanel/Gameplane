@@ -184,7 +184,7 @@ Who may run which operation at the same time is described in
 | A message that starts with "First upgrade at api.replicas=1" or "Wait for the HA-capable PostgreSQL singleton rollout" | PostgreSQL high availability is enabled in two steps. See [API rollout and PostgreSQL availability](install.md#api-rollout-and-postgresql-availability). |
 | "api requires api.replicas=1 unless native PostgreSQL HA is enabled" | More than one API replica needs `api.postgresHA.enabled`. |
 | The CRD apply hook Job fails | The cluster cannot pull `crds.autoApply.image`, or the hook cannot be scheduled. See [Helm CRD caveat](install.md#helm-crd-caveat). |
-| Game Pods restart after the upgrade | Expected, once per server: each release brings a new agent image, and the agent runs in every game Pod. A server that keeps restarting has another cause: see [server fails or crashes](#server-fails-or-crashes). |
+| Game Pods restart after the upgrade | Expected, once per server, when the agent image changed: each release brings a new one, and the agent runs in every game Pod. If you pin the agent image (`operator.agentImage`, or `spec.agent.image` in the GameTemplate) and did not change it, or if a server keeps restarting, look for another cause: see [server fails or crashes](#server-fails-or-crashes). |
 
 ## Asking for help
 

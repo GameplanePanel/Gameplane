@@ -65,9 +65,18 @@ kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}'
 
 If this prints nothing, look in your network plugin's settings.
 
+Create the panel's namespace, because some steps below put Secrets in it before
+the install:
+
+```sh
+kubectl create namespace gameplane-system
+```
+
 For separate management and game nodes, resource bounds and quotas, label and
-taint the nodes and add the
-[example placement profile](../charts/gameplane/values-production.example.yaml).
+taint the nodes, save the
+[example placement profile](../charts/gameplane/values-production.example.yaml)
+as `values-placement.yaml` and add it to the commands in step 5. Without it
+nothing can start on the tainted nodes.
 Its limits are examples: a game that needs more than 8 GiB is refused until you
 raise them. See [management workers](production-placement.md#management-workers).
 
@@ -88,12 +97,31 @@ internet-facing panel behind it.
 [Traefik](https://doc.traefik.io/traefik/reference/install-configuration/providers/kubernetes/kubernetes-ingress-nginx/)
 can read the same annotations, so the chart needs no changes:
 
+```yaml
+# traefik-values.yaml
+providers:
+  kubernetesIngressNGINX:
+    enabled: true
+service:
+  spec:
+    externalTrafficPolicy: Local
+deployment:
+  replicas: 2
+podDisruptionBudget: { enabled: true, maxUnavailable: 1 }
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+    nodeTaintsPolicy: Honor
+    labelSelector:
+      matchLabels: { app.kubernetes.io/name: traefik }
+```
+
 ```sh
 helm upgrade --install traefik traefik \
   --repo https://traefik.github.io/charts \
   --namespace traefik --create-namespace \
-  --set providers.kubernetesIngressNGINX.enabled=true \
-  --set service.spec.externalTrafficPolicy=Local
+  -f traefik-values.yaml
 
 kubectl apply -f - <<'EOF'
 apiVersion: networking.k8s.io/v1
@@ -110,10 +138,10 @@ v0.6.4: sign-in, visitor addresses, the raised body limit on the file upload
 route, the 512 MB limit on other routes, the request rate limit, and share links
 staying out of the access log. CI does not cover it.
 
-`externalTrafficPolicy=Local` keeps the visitor's address. Without it, visitors
+`externalTrafficPolicy: Local` keeps the visitor's address. Without it, visitors
 can appear under the address of one of your nodes, and then they share one
 sign-in limit and look the same in the audit log. With `Local`, only nodes that
-run a controller Pod accept traffic, so run more than one.
+run a controller Pod accept traffic, so the values run two on different nodes.
 
 With another controller, set the equivalents of those annotations yourself. See
 `ingress.*` in the [values reference](install.md#values-reference).
@@ -159,15 +187,13 @@ upgrades and while that Pod moves. Games keep running. If the volume is
 node-local, the panel cannot move at all when its node fails.
 
 **PostgreSQL** is the only way to run two or more API Pods. It is marked
-experimental: CI tests PostgreSQL 17, failover and point-in-time recovery, but
-not the upgrade of a PostgreSQL install from one release to the next. Gameplane
-does not run the database for you. High availability, backups and failover are
+experimental: CI tests PostgreSQL 17, failover, point-in-time recovery and an
+upgrade from an older release. Gameplane does not run the database for you. High availability, backups and failover are
 the job of your PostgreSQL service.
 
 Put the whole connection string in a Secret:
 
 ```sh
-kubectl create namespace gameplane-system
 kubectl -n gameplane-system create secret generic gameplane-postgres \
   --from-literal=dsn="$GAMEPLANE_DSN"
 ```
@@ -216,7 +242,8 @@ operator:
   topologySpreadConstraints:
     - maxSkew: 1
       topologyKey: kubernetes.io/hostname
-      whenUnsatisfiable: ScheduleAnyway
+      whenUnsatisfiable: DoNotSchedule
+      nodeTaintsPolicy: Honor           # ignore nodes these Pods cannot use
       labelSelector:
         matchLabels: { app.kubernetes.io/name: gameplane-operator }
   gameDataStorage:
@@ -228,7 +255,8 @@ web:
   topologySpreadConstraints:
     - maxSkew: 1
       topologyKey: kubernetes.io/hostname
-      whenUnsatisfiable: ScheduleAnyway
+      whenUnsatisfiable: DoNotSchedule
+      nodeTaintsPolicy: Honor           # ignore nodes these Pods cannot use
       labelSelector:
         matchLabels: { app.kubernetes.io/name: gameplane-web }
 
@@ -290,8 +318,11 @@ helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
   --wait --timeout 10m
 ```
 
-With PostgreSQL, add `-f values-postgres.yaml` to both commands, here and in
-every later upgrade.
+Add your optional files to both commands, here and in every later upgrade:
+
+- With PostgreSQL: `-f values-postgres.yaml`.
+- With separate management and game nodes: `-f values-placement.yaml`, placed
+  before `-f values-production.yaml` so that your own values win.
 
 Then create the first administrator. The password needs at least 12 characters:
 
@@ -390,7 +421,8 @@ kind of loss.
 3. Back up the panel database and the servers. Once a new release has changed
    the database, restoring this backup is the only supported way back.
 4. Pick a quiet time. **Running game servers restart once**, because each
-   release brings a new version of the agent that runs next to every game.
+   release brings a new version of the agent that runs next to every game. Only
+   servers with a pinned agent image can keep running.
 5. Download the new `image-digests.yaml`, then run the command from step 5 with
    the new version and all your values files. The chart updates its CRDs itself.
 6. Go through the first six points of the checklist again.
@@ -413,8 +445,8 @@ behaves differently from the linked pages:
 
 ## What is not proven yet
 
-- **PostgreSQL** is experimental, and upgrades of a PostgreSQL install are not
-  tested.
+- **PostgreSQL** is experimental. CI upgrades one from v0.5.0 to the current
+  code, not every pair of releases.
 - **How many real games a node can run** has not been measured. The figures in
   [scalability](scalability.md) use simulated games and describe the panel only.
   Test your own mix: [qualify your own tier](sizing.md#qualify-your-own-tier).
