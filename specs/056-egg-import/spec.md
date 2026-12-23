@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Planned (OD-1 to OD-4 settled by the maintainer on 2026-12-23; [plan](plan.md); see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
+**Status**: Planned, tasks ready (OD-1 to OD-4 settled by the maintainer on 2026-12-23; [plan](plan.md); see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
 
 **Input**: User description: "easy import of pterodactyl egg as gameplane template"
 

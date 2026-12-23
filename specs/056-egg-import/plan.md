@@ -74,7 +74,8 @@ specs/056-egg-import/
 │   ├── config-edits.md        # line-level edits per format
 │   ├── rest-api.md            # panel routes, rights, audit
 │   └── cli.md                 # gp-module import-egg
-└── tasks.md                   # /speckit-tasks, on the maintainer's command
+├── sample.csv                 # the 30 sample eggs with checksums
+└── tasks.md
 ```
 
 ### Source Code
@@ -113,7 +114,7 @@ Delivered as stacked pull requests, each green and useful by itself.
 | 2. Template abilities | Install step, start script, config edits, ready text, stop signal: CRD, operator, agent, chart, validator, builder | US2, with a hand-written module |
 | 3. Reading and converting | `eggpkg`, `gp-module import-egg`, `egg-installer` image | US3 and US4 without a panel |
 | 4. Wizard | API routes, dashboard, audit, remote clusters | US1 |
-| 5. Update and guide | Three-way update, export, documentation | US5, US6 |
+| 5. Update and guide | Three-way update, export, documentation | US5 |
 | 6. Sample run | All 30 eggs on a default panel, a person or bot joins each | SC-002 to SC-004 |
 
 Phase 6 needs game clients. Several sample games already have a join test in `test/e2e`; the rest need a person who owns the game.
