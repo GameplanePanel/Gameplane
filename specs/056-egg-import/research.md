@@ -83,13 +83,13 @@ No player joined any of them. SC-002 is therefore not proven by this plan; phase
 
 ## R5. Packages without root (OD-4)
 
-**Decision (recommended, waits for OD-4)**: publish one image, `egg-installer`: Pterodactyl's own Debian tools plus the packages scripts ask for most (`xz`, `bzip2`, `file`, `p7zip`, `rsync`, `zstd`, `dos2unix`, `git-lfs`, `python3`, `xq`, a Java runtime and others). `apt`, `apt-get` and `apk` are replaced by a small program that says whether the package is already there. The converter uses it only when the egg's script asks for a package that its own image lacks and `egg-installer` has. The report shows the change, and the admin can switch back.
+**Decision (OD-4, settled 2026-12-23)**: publish one image, `egg-installer`: Pterodactyl's own Debian tools plus the packages scripts ask for most (`xz`, `bzip2`, `file`, `p7zip`, `rsync`, `zstd`, `dos2unix`, `git-lfs`, `python3`, `xq`, a Java runtime and others). `apt`, `apt-get` and `apk` are replaced by a small program that says whether the package is already there. The converter uses it only when the egg's script asks for a package that its own image lacks and `egg-installer` has. The report shows the change, and the admin can switch back.
 
 *Measured* by reading the scripts: 85 of 253 eggs call a package manager; for 32 the packages are already in their image. **53 (21%)** ask for something missing. With the image, **10 (4%)** remain: AssaultCube, BetterCrewLink, Clusterio, LeviLamina, LiteLoader Bedrock, Open Fortress, OpenRCT2, Path of Titans, PocketMine and SuperTuxKart, mostly because they compile. Some of the 53 finish anyway. *Measured* by running a trial image: Factorio, OpenTTD, Fabric and Forge installed; StarMade was downloading when time ended; the Modrinth egg got past its package check and then asked for its project ID; NeoForge still lacked `xq`, which the final image must include.
 
 The trial image was 0.96 GB on disk; the final one should be smaller without the full installer base.
 
-**Alternatives considered**: root for the install step (refused in OD-1). Unpacking packages without installing them: fragile, scripts call the package manager themselves. Only the egg's image: the other answer to OD-4.
+**Alternatives considered**: root for the install step (refused in OD-1). Unpacking packages without installing them: fragile, scripts call the package manager themselves. Only the egg's image: refused in OD-4.
 
 ## R6. Start command and user text
 
@@ -212,7 +212,7 @@ Fixed for SC-002 to SC-004. The library's files change, so phase 0 stores a chec
 | 29 | Sons of the Forest | Wine | Ctrl+C | json | no | |
 | 30 | Astroneer | Proton | Ctrl+C | ini | no | needs address, owner name and ID |
 
-The sample was chosen for spread, not for success. With the other answer to OD-4, five of these (Fabric, Forge, NeoForge, Factorio, OpenTTD) cannot install on a default panel. Then all 25 others would have to work to reach SC-002, and Vintage Story and Valheim already show problems.
+The sample was chosen for spread, not for success. Without the image of OD-4, five of these (Fabric, Forge, NeoForge, Factorio, OpenTTD) cannot install on a default panel. All 25 others would then have to work to reach SC-002, and Vintage Story and Valheim already show problems.
 
 ## Sources
 

@@ -2,7 +2,7 @@
 
 **Branch**: `spec-055/egg-import` (the branch kept its first name) | **Date**: 2026-12-23 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/056-egg-import/spec.md` (OD-1 to OD-3 settled by the maintainer 2026-12-23). Planning raised one new decision, OD-4 (a Gameplane install image). This plan is written for its recommended answer; the other answer removes one image and changes one conversion rule, nothing else.
+**Input**: Feature specification from `specs/056-egg-import/spec.md` (OD-1 to OD-3 settled by the maintainer 2026-12-23). Planning raised one new decision, OD-4 (a Gameplane install image), settled the same day: yes.
 
 ## Summary
 

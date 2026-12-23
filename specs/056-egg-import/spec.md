@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Planned (OD-1 to OD-3 settled by the maintainer on 2026-12-23, OD-4 open; [plan](plan.md); see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
+**Status**: Planned (OD-1 to OD-4 settled by the maintainer on 2026-12-23; [plan](plan.md); see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
 
 **Input**: User description: "easy import of pterodactyl egg as gameplane template"
 
@@ -172,7 +172,7 @@ The admin raises the default memory, exports the template as a module to share i
 
 **Running the server**
 
-- **FR-014**: A template MUST be able to declare an install step: an image, a script and a time limit. It runs once per server, before the first start, on the server's own storage, with the server's settings available. The default limit is 60 minutes and an admin can change it per template.
+- **FR-014**: A template MUST be able to declare an install step: an image, a script and a time limit. It runs once per server, before the first start, on the server's own storage, with the server's settings available. The default limit is 60 minutes and an admin can change it per template. When an egg's own install image lacks a package its script installs, Gameplane's install image MUST be used instead if it has it (OD-4); the report says so and the admin can switch back.
 - **FR-015**: Installing MUST be a visible state of the server, with live output that stays readable afterwards. Failure MUST be shown with its reason and MUST NOT be repeated without end.
 - **FR-016**: Anyone who may change a server's settings and restart it MUST be able to retry a failed install or reinstall. Reinstalling an installed server MUST ask for confirmation, offer a backup and be in the audit log.
 - **FR-017**: The start command MUST be the one of the egg, with the values it refers to filled in: settings, memory limit, main port and address. They MUST follow later changes to the server. The game MUST find its files at the place the egg expects.
