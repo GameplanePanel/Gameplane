@@ -1206,11 +1206,14 @@ and `TAG` set to the published tag, run
 consumer, which uses the tagged publisher's component list and reports chart and image digests
 in its Actions summary. Omit `published_release` to run the ordinary full CI suite.
 
-See `test/e2e/upgrade_e2e_test.go`. What this does **not** yet cover: upgrades
-that skip several releases at once. The `postgres-availability` bucket tests a
+See `test/e2e/upgrade_e2e_test.go`. The amd64 CI job starts from
+v0.3.0 instead of the previous release, so one jump over several <!-- doc-versions: historical -->
+releases is covered. Other jumps are not tested: upgrade one release at a time.
+
+The `postgres-upgrade` bucket upgrades a populated PostgreSQL install from the
+previous published release, on amd64. The `postgres-availability` bucket tests a
 PostgreSQL combined-install deployment-strategy change and outage recovery
-using the working-tree chart. It does not test an upgrade from a previous
-release. Postgres remains an experimental driver (see [`roadmap.md`](roadmap.md)).
+using the working-tree chart. Postgres remains an experimental driver (see [`roadmap.md`](roadmap.md)).
 Take a backup before upgrading production either way.
 
 ### SQLite database adoption (Kestrel → Gameplane)

@@ -417,7 +417,8 @@ kind of loss.
 
 1. Read the [changelog](../CHANGELOG.md), above all the entries that start with
    `Breaking:`.
-2. Go one release at a time. Skipping releases is not tested.
+2. Go one release at a time. CI tests only one jump over several releases, from
+   v0.3.0 to the current code.
 3. Back up the panel database and the servers. Once a new release has changed
    the database, restoring this backup is the only supported way back.
 4. Pick a quiet time. **Running game servers restart once**, because each
@@ -445,8 +446,8 @@ behaves differently from the linked pages:
 
 ## What is not proven yet
 
-- **PostgreSQL** is experimental. CI upgrades one from v0.5.0 to the current
-  code, not every pair of releases.
+- **PostgreSQL** is experimental. CI upgrades one from the previous release to
+  the current code, not every pair of releases.
 - **How many real games a node can run** has not been measured. The figures in
   [scalability](scalability.md) use simulated games and describe the panel only.
   Test your own mix: [qualify your own tier](sizing.md#qualify-your-own-tier).
