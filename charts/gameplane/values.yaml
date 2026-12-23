@@ -339,13 +339,13 @@ api:
   # audit_events table doesn't grow unbounded on long-lived installs.
   audit:
     retentionDays: 0
-    # When true, retentionDays never deletes an event the webhook below has
-    # not delivered yet, however old: a long receiver outage grows the audit
+    # When true, retentionDays never deletes an event the webhook or S3 sink
+    # has not delivered yet, however old: a long outage grows the audit
     # table instead of losing events (counted as "retained", not "dropped").
     # For installs whose compliance rules require every event to reach the
-    # receiver. An event skipped after a 400 or 413 answer counts as
-    # handled and can be deleted. No effect without webhook.url or
-    # syslogBridge.
+    # receiver. An event the webhook skipped after a 400 or 413 answer counts
+    # as handled. No effect without webhook.url,
+    # syslogBridge or s3.
     retentionKeepUndelivered: false
     # When true, the API also emits each audit event as a structured JSON
     # line on stdout, so a cluster log aggregator (Loki/ELK/CloudWatch) can
@@ -410,9 +410,9 @@ api:
         resources: {}
     # Native S3-compatible audit sink. When endpoint and bucket are set, the API
     # batches audit events as NDJSON and uploads them to S3 (or MinIO, Backblaze,
-    # etc.). Best-effort delivery: events always land in the database regardless,
-    # and S3 acts as an external mirror. Batching thresholds: 100 events, 1 MiB,
-    # or 5 seconds (whichever comes first). Retries 3 times on transient errors.
+    # etc.). Events wait in the database until S3 accepts them; failed uploads
+    # are retried. Delivery is at-least-once. Batching thresholds: 100 events,
+    # 1 MiB, or 5 seconds (whichever comes first).
     s3:
       endpoint: ""        # S3-compatible endpoint host:port (e.g., "minio:9000" or "s3.amazonaws.com")
       bucket: ""          # S3 bucket name (required when endpoint is set)

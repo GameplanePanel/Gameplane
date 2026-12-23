@@ -614,11 +614,11 @@ a slow or down sink never blocks or fails a request.
 - `api.audit.retentionDays` — prune events older than N days (`0` = keep
   forever, the default).
 - `api.audit.retentionKeepUndelivered` — set `true` so retention never deletes
-  an event the audit webhook has not delivered yet, however old. A long
-  receiver outage then grows the audit table instead of losing events; they
-  are counted as `retained`. An event that was skipped after a `400` or `413`
-  answer counts as handled and can be deleted. Off by default; no effect without
-  a webhook.
+  an event the audit webhook or the S3 sink has not delivered yet, however old.
+  A long outage then grows the audit table instead of losing events; they are
+  counted as `retained`. An event the webhook skipped after a `400` or `413`
+  answer counts as handled by the webhook. Off by default; no effect without a
+  webhook or S3 sink.
 - `api.audit.stdout` — also emit each event as a structured JSON log line, for a
   cluster log aggregator (Loki/ELK/CloudWatch) scraping the pod's stdout.
 - `api.audit.webhook.url` — POST each event as JSON to an HTTPS receiver (a log
@@ -661,11 +661,31 @@ a slow or down sink never blocks or fails a request.
   ```
 
 - `api.audit.s3.*` — native S3-compatible sink for batching audit events as
-  NDJSON objects. Events are buffered in memory and flushed when ANY of three
-  thresholds are hit: 100 events, 1 MiB, or 5 seconds. Upload uses S3 `PutObject`
-  with retries (immediate/+2s/+8s); watch `gameplane_audit_s3_events_total`
-  for delivery health. Works with AWS S3, MinIO, Backblaze, Wasabi, or any
-  S3-compatible endpoint.
+  NDJSON objects. Events are read in order from the audit table and uploaded
+  when ANY of three thresholds are hit: 100 events, 1 MiB, or 5 seconds. They
+  wait in the table until S3 accepted them, so an API restart, an S3 outage,
+  wrong credentials or a missing bucket delay events instead of losing them. A
+  failed upload (S3 `PutObject`) is retried with a pause that grows from 1 to 30
+  seconds, and later events wait behind it. Turning the sink on does not upload
+  the history already stored: delivery starts with the first event recorded
+  after it was enabled. With several API replicas only one uploads at a time. On
+  shutdown the API makes one last upload attempt of about 2 seconds, and what is
+  left goes out after the next start. Only an event whose database write failed
+  can still miss S3: it is sent from memory with 3 tries.
+
+  Objects are named
+  `<prefix>/<YYYY>/<MM>/<DD>/<HHMMSS>-<firstID>-<lastID>.ndjson`, with the date
+  and time (UTC) of the first event in the object and the audit row ids.
+  Delivery is at-least-once: uploading the same batch again overwrites the same
+  object, but after a crash the same events can appear in two objects. Each line
+  carries the row `id` and `hash` so a consumer can drop repeats.
+
+  Watch `gameplane_audit_s3_events_total` on `/metrics` for delivery health: a
+  growing `failed` count means uploads are failing and events are waiting,
+  `dropped` includes events that `api.audit.retentionDays` removed before S3
+  took them, and `retained` counts events a retention sweep kept because
+  `api.audit.retentionKeepUndelivered` is on. Works with AWS S3, MinIO,
+  Backblaze, Wasabi, or any S3-compatible endpoint.
   - `api.audit.s3.endpoint` — S3 endpoint `host:port` (e.g.,
     `minio:9000` for a local MinIO, `s3.amazonaws.com` for AWS). The API
     always connects over https with verified TLS; for a private CA, set

@@ -1244,9 +1244,11 @@ alter what was already shipped to those destinations. The audit webhook
 delivers from a saved position in the audit table and retries until the
 receiver accepts each event (except one it answers with `400` or `413` while it accepts later events, which
 is logged, counted as `rejected` and skipped), so a receiver outage or an API restart delays
-events instead of dropping them, unless audit retention (`api.audit.retentionDays`, off by default) deletes an undelivered event first. `api.audit.retentionKeepUndelivered: true` prevents that only while a durable webhook is active; with the webhook unconfigured or disabled, retention can still delete such events. An event can be delivered twice; drop
-repeats on the receiver with the `id` and `hash` fields. The S3 sink and
-stdout stay best-effort. Treat the hash chain
+events instead of dropping them, unless audit retention (`api.audit.retentionDays`, off by default) deletes an undelivered event first. `api.audit.retentionKeepUndelivered: true` prevents that only while a durable webhook or S3 sink is active; with a sink unconfigured or disabled, retention can still delete events it has not delivered. An event can be delivered twice; drop
+repeats on the receiver with the `id` and `hash` fields. The S3 sink delivers
+from its own saved position in the same way, retries until S3 accepts each
+upload, and its lines carry the same `id` and `hash` fields. Stdout stays
+best-effort, as does an event whose database write failed. Treat the hash chain
 as tamper-*evidence* for common-case tampering and corruption, and the
 external sinks as the actual tamper-*proof* trail.
 
