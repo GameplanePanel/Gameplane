@@ -93,8 +93,9 @@ and the runtime behavior in
 What CI covers today: the `api (postgres)` job runs the tests of
 `api/internal/db`, `api/internal/controlplane` and `api/cmd` against a real
 PostgreSQL server, and the `e2e-postgres` job runs the auth,
-roles and RBAC e2e buckets on it, plus three PostgreSQL buckets on the
-working-tree chart: `postgres-availability` (a deployment-strategy change and
+roles and RBAC e2e buckets on it, plus four PostgreSQL buckets:
+`postgres-upgrade` (an upgrade of a populated install from the previous published
+release) and, on the working-tree chart, `postgres-availability` (a deployment-strategy change and
 outage recovery), `postgres-pitr` (point-in-time recovery to a named WAL
 restore point) and `postgres-ha` (a two-replica rolling upgrade, session
 revocation on either replica, worker election after a replica is lost, loss of
@@ -104,8 +105,6 @@ It stays **experimental** until the rest lands:
 
 - the handler, auth and audit test suites run against Postgres, not only the
   packages and the e2e buckets above;
-- an upgrade of a PostgreSQL install from a previous published release is
-  tested (the PostgreSQL buckets use the working-tree chart only);
 - the high-availability mode is qualified beyond the CI fixture: database
   failover on a real PostgreSQL platform and a longer run under load. Known
   limits of the current design: a crash between reserving and delivering a
@@ -367,7 +366,9 @@ one. Note the caveat's own docs were stale and are corrected: the chart's
 while, but [`install.md`](install.md#helm-crd-caveat) still told users to run
 `kubectl apply` by hand.
 
-Not yet covered: upgrades skipping several releases at once, and Postgres [experimental].
+The amd64 job starts from v0.3.0, the arm64 job from the previous release. Not <!-- doc-versions: historical -->
+yet covered: any other jump over several releases. PostgreSQL [experimental] has
+its own upgrade test, the `postgres-upgrade` bucket.
 
 #### Idle auto-sleep (backend PR #180, dashboard PR #182) (shipped v0.2.0-beta.8) <!-- doc-versions: historical -->
 
