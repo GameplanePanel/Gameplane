@@ -1,0 +1,3 @@
+# Audit events sent to S3 survive outages and restarts
+
+Audit events for the S3 sink now wait in the database until S3 accepts them, so an API crash or restart, an S3 outage, wrong credentials or a missing bucket no longer lose them; only an event whose database write failed is still sent best effort. You do not need to do anything when you upgrade, but object names changed to `<HHMMSS>-<firstID>-<lastID>.ndjson` and an event can appear twice, so drop repeats by the `id` and `hash` of each line. `api.audit.retentionKeepUndelivered` now also covers S3; see the [install guide](../../docs/install.md#audit-log). [PR #1379](https://github.com/GameplanePanel/Gameplane/pull/1379)
