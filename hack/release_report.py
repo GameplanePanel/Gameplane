@@ -174,6 +174,8 @@ def pick_ci_run(repo, runs):
     """The newest full CI run of the commit, else its newest pull request run.
 
     A run that only qualified a published release skips `detect changes`: it is no suite run.
+    The newest run counts even when it has not finished and an older one has: a second run
+    was started for a reason, and hiding its open jobs behind the older result would mislead.
     """
     found = sorted((run for run in runs if run["path"] == CI), key=lambda run: run["id"], reverse=True)
     found.sort(key=lambda run: run["event"] == "pull_request")
@@ -185,12 +187,13 @@ def pick_ci_run(repo, runs):
 
 
 def previous_release(tags, release):
-    """The highest published version below release (pre-releases do not count)."""
+    """The highest published version below release (pre-releases do not count).
+
+    A preview has no version yet, so its predecessor is the highest one of all.
+    """
     base = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", release)
-    if not base:
-        return None
     versions = [(tuple(map(int, match.groups())), tag) for tag in tags if (match := VERSION.match(tag))]
-    older = [item for item in versions if item[0] < tuple(map(int, base.groups()))]
+    older = [item for item in versions if not base or item[0] < tuple(map(int, base.groups()))]
     return max(older)[1] if older else None
 
 
@@ -290,13 +293,18 @@ def architecture(job):
     return "arm64" if "arm64" in job["name"] else "amd64"
 
 
-def test_results(jobs):
-    """Worst result of every Go end-to-end test over all jobs, and why the others skipped."""
+def test_results(jobs, suite):
+    """Worst result of every end-to-end test over all jobs, and why the others skipped.
+
+    Logs of Go unit test jobs name failed tests too. Those are not in suite and do not count.
+    """
     results, reasons = {}, {}
     for job in jobs:
         for test, result in facts_of(job).get("tests", {}).items():
-            results.setdefault(test, set()).add(result)
-        reasons.update(facts_of(job).get("skipped", {}))
+            if test in suite:
+                results.setdefault(test, set()).add(result)
+        reasons.update({test: reason for test, reason in facts_of(job).get("skipped", {}).items()
+                        if test.partition("/")[0] in suite})
     worst = {test: next(result for result in ("FAIL", "PASS", "SKIP") if result in seen)
              for test, seen in results.items()}
     return worst, reasons
@@ -369,7 +377,7 @@ def not_tested(data):
         items.append(f"**The upgrade from {previous}**, the previous release. See [Upgrades](#upgrades) for the "
                      "versions that were tested.")
 
-    results, reasons = test_results(jobs_of(ci))
+    results, reasons = test_results(jobs_of(ci), data["suite"])
     missing = {}
     for test, bucket in data["suite"].items():
         if test not in results:
@@ -401,7 +409,7 @@ def suite_line(run):
 
 def glance(data):
     ci, published = jobs_of(data["ci"]), jobs_of(data["release_run"])
-    results, _ = test_results(ci)
+    results, _ = test_results(ci, data["suite"])
     tally = {name: sum(1 for result in results.values() if result == name) for name in ("PASS", "FAIL", "SKIP")}
     missing = sum(1 for test in data["suite"] if test not in results)
     rows = [["CI suite", suite_line(data["ci"])],

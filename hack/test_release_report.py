@@ -147,8 +147,14 @@ class NotTestedTest(unittest.TestCase):
 class ResultsTest(unittest.TestCase):
     def test_one_failing_architecture_fails_the_test(self):
         results, _ = go_results([job("a", facts={"tests": {"TestA": "PASS", "TestB": "SKIP"}}),
-                                 job("b", facts={"tests": {"TestA": "FAIL", "TestB": "PASS"}}), job("c")])
+                                 job("b", facts={"tests": {"TestA": "FAIL", "TestB": "PASS"}}), job("c")],
+                                {"TestA": "operator", "TestB": "operator"})
         self.assertEqual(results, {"TestA": "FAIL", "TestB": "PASS"})
+
+    def test_unit_tests_are_not_end_to_end_results(self):
+        results, reasons = go_results([job("go (api / amd64)", "failure", facts={
+            "tests": {"TestUnit": "FAIL"}, "skipped": {"TestUnit/x": "why"}})], {"TestA": "operator"})
+        self.assertEqual((results, reasons), ({}, {}))
 
     def test_an_upgrade_job_without_a_test_result_did_not_pass(self):
         data = evidence()
@@ -160,7 +166,7 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(previous_release(tags, "v0.10.1"), "v0.10.0")
         self.assertEqual(previous_release(tags, "v0.11.0-beta.2"), "v0.10.1")
         self.assertIsNone(previous_release(tags, "v0.9.0"))
-        self.assertIsNone(previous_release(tags, "preview"))
+        self.assertEqual(previous_release(tags, "preview"), "v0.11.0")
 
 
 class PickCIRunTest(unittest.TestCase):
