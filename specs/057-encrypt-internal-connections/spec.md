@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft; OD-1 and OD-2 are settled, OD-3 and OD-4 are open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-3 are settled, OD-4 is open (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "No plain HTTP anywhere, internal links included. All communication between Gameplane parts is mTLS, and each part gets its own certificate from a single CA. Each part also checks who is calling. The Kubernetes API, players, RCON and outside services stay as they are."
 
@@ -124,7 +124,7 @@ No certificate needs an admin to remember a date. Each one is renewed well befor
 
 ### User Story 5 - Metrics, health checks and the Ingress follow the same rule (Priority: P2)
 
-The ports that serve metrics and health checks, and the hop from the Ingress controller to web, no longer answer plain HTTP either. Metrics move to mTLS, with a certificate the chart issues for monitoring. Health checks are the one named exception: the kubelet cannot present a certificate, so each part keeps a plain port that says only whether it is healthy (OD-2). The Ingress hop depends on OD-3.
+The ports that serve metrics and health checks, and the hop from the Ingress controller to web, no longer answer plain HTTP either. Metrics move to mTLS, with a certificate the chart issues for monitoring. Health checks are the one named exception: the kubelet cannot present a certificate, so each part keeps a plain port that says only whether it is healthy (OD-2). The Ingress controller is the user's, not a Gameplane part: it reaches web over HTTPS and is not asked for a certificate (OD-3).
 
 **Why this priority**: they carry less than User Story 1. They still fall under "no plain HTTP anywhere", with the one exception the maintainer chose.
 
@@ -136,7 +136,9 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 2. **Given** a Pod without the monitoring certificate, **When** it requests any part's metrics, **Then** it is refused.
 3. **Given** a default install, **When** Kubernetes checks the health of each part, **Then** the checks pass on a port that answers only healthy or not healthy.
 4. **Given** a health check port, **When** any other path or method is requested, or a request body is sent, **Then** nothing but a status is returned: no version, name, count, metric or error text.
-5. **Given** the chart's Ingress with ingress-nginx, **When** a browser opens the dashboard, **Then** the Ingress controller reaches web over HTTPS, as decided in OD-3.
+5. **Given** the chart's Ingress with ingress-nginx, **When** a browser opens the dashboard, **Then** the Ingress controller reaches web over HTTPS, with no setting added by the admin.
+6. **Given** an install with Traefik or another documented Ingress controller, **When** the admin applies the documented setting, **Then** the dashboard works over HTTPS to web, and before that the failure message in the upgrade notes matches what they see.
+7. **Given** any Pod in the cluster, **When** it sends plain HTTP to web's port, **Then** it gets no dashboard page and no proxied API answer.
 
 ---
 
@@ -146,7 +148,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 - A short-lived part (archive worker, file Pod for a stopped server, backup helper) starts in the middle of a CA replacement.
 - The clock of one machine is wrong by minutes or hours: the error must say that the certificate is not valid yet or expired, not "connection refused".
 - A part restarts while its certificate is being replaced on disk.
-- `web.enabled=false`: the Ingress points at the API directly (see OD-3).
+- `web.enabled=false`: the Ingress points at the API directly. The API then serves a second, HTTPS-only port for the Ingress controller, separate from its mTLS port (OD-3).
 - Two Gameplane installs in one cluster, or two clusters with the same namespace and Service names: a certificate of one must not be accepted by the other.
 - An admin copies the install CA's private key out of the cluster: this spec cannot prevent it; the documentation must say which Secret to protect and who can read it.
 - A part's certificate Secret is deleted by hand: it must come back without a reinstall.
@@ -165,7 +167,7 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 - **FR-003**: There MUST be no setting that turns mTLS off for an internal connection, and no fallback to plain HTTP when a certificate is missing or invalid. A part without a usable certificate MUST refuse to start, with a message that names what is missing.
 - **FR-004**: The connections that are plain today MUST be covered: web to API, SFTP endpoint to API in the same cluster, API to syslog bridge, API to the bundled telemetry receiver, and web to API in the Docker Compose panel.
 - **FR-005**: The connections that already use mTLS (contracts 8 to 13 and 19) MUST move to the same CA, certificate and caller-check rules. The connection from the central API to a remote gateway (contract 12) crosses two clusters: it keeps the trust set up when the cluster is registered and its check of the caller's exact identity (OD-1).
-- **FR-006**: The API's main port MUST accept mTLS only. A request that reaches it MUST come from a part on its allowed-caller list.
+- **FR-006**: The API's main port MUST accept mTLS only. A request that reaches it MUST come from a part on its allowed-caller list. Only when `web.enabled=false` does the API open a second port for the Ingress controller, under the rules of FR-035.
 - **FR-007**: Internal connections MUST use TLS 1.3. The plan may keep TLS 1.2 on a named connection only with a written reason.
 - **FR-008**: A part that calls another MUST verify that the certificate it receives belongs to the part and, where there is one per game server, to the server it meant to reach.
 
@@ -185,7 +187,8 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 
 | Receiver | Allowed callers |
 |---|---|
-| API main port | web, SFTP endpoint, MCP server in per-user mode when it runs in the cluster; the Ingress controller per OD-3 |
+| API main port | web, SFTP endpoint, MCP server in per-user mode when it runs in the cluster |
+| Web port; API's Ingress port when `web.enabled=false` | anyone over HTTPS, no client certificate asked (OD-3); users are checked by their session as today |
 | Agent | API, operator, gateway of the same cluster |
 | Capture sidecar, diagnostic capture Pod | API, operator, gateway of the same cluster |
 | Archive worker, file Pod of a stopped server | API, gateway of the same cluster |
@@ -227,9 +230,11 @@ The ports that serve metrics and health checks, and the hop from the Ingress con
 - **FR-034**: Health checks MAY stay on plain HTTP, on a port that serves nothing else. That port MUST answer only whether the part is healthy or ready, as a status with no body content beyond a fixed word, MUST accept no input that changes anything, and MUST NOT share a port with metrics, the API or any other route. Where a part's health and metrics share a port today (tunnel), they MUST be separated.
 - **FR-034a**: The telemetry receiver serves its metrics on the same port as its dashboard, which people open in a browser through their own Ingress. Its metrics MUST follow FR-033. The dashboard itself MUST no longer be served over plain HTTP and follows the answer to OD-3, since its caller is the user's Ingress controller.
 
-**Ingress** (depends on OD-3)
+**Ingress** (OD-3)
 
-- **FR-035**: The web part MUST serve HTTPS only, and the chart's Ingress MUST reach it over HTTPS with the supported Ingress controllers.
+- **FR-035**: The web part MUST serve HTTPS only, with a certificate of the install CA, and MUST NOT require a certificate from its caller. The chart's Ingress MUST reach it over HTTPS with ingress-nginx without any value from the admin.
+- **FR-035a**: The documentation MUST give the setting for the other common Ingress controllers (at least Traefik and a Gateway API controller), how the controller can verify web's certificate, and, as optional hardening, how to give the controller a client certificate. The upgrade notes MUST tell users of other controllers what to set before upgrading.
+- **FR-035b**: With `web.enabled=false`, the API's port for the Ingress controller MUST follow FR-035 and MUST serve only the routes a browser uses.
 
 **Proof**
 

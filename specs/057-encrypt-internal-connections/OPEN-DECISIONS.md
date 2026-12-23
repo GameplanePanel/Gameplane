@@ -1,6 +1,6 @@
 # Open decisions: Encrypt every internal connection (spec 057)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 and OD-2 are settled; OD-3 and OD-4 are open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-3 are settled; OD-4 is open.
 
 Already settled by the maintainer on 2026-12-23, and not asked again: every connection between Gameplane parts is mTLS, each part has its own certificate from a single CA, each part checks who is calling, and the Kubernetes API, players, RCON and outside services stay as they are.
 
@@ -27,13 +27,15 @@ Prometheus and the kubelet are not Gameplane parts. Prometheus can be given a cl
 
 Affects FR-002, FR-033, FR-034, SC-002, the allowed-caller table.
 
-## OD-3: How far does the rule go on the hop from the Ingress controller to web? (OPEN)
+## OD-3: How far does the rule go on the hop from the Ingress controller to web? (SETTLED: A, maintainer 2026-12-23)
 
 The Ingress controller belongs to the user (ingress-nginx, Traefik, a Gateway API controller, a cloud load balancer). Gameplane can make web serve HTTPS only, and can set the annotations that make ingress-nginx talk HTTPS to it. Making the controller present a Gameplane certificate needs settings that differ per controller, and some cannot do it.
 
 - A. Web serves HTTPS only, with a certificate of the install CA. The chart's Ingress talks HTTPS to it for ingress-nginx, and the documentation gives the setting for the other common controllers. Web does not ask the controller for a certificate. A client certificate for the controller is documented as an optional hardening step. With `web.enabled=false` the API gets the same treatment on a port for the Ingress. (Recommended: the hop is encrypted for everyone, and no user's Ingress stops working on upgrade.)
 - B. As A, and web also requires a certificate from the controller. Strictest. Installs whose controller cannot present one lose access to the dashboard until they change controller or settings.
 - C. Leave this hop as it is; only connections between two Gameplane parts change.
+
+**Settled (maintainer picked "HTTPS, no client certificate" on the decision card, 2026-12-23):** web serves HTTPS only and does not ask the Ingress controller for a certificate. A certificate for the controller is documented as optional hardening.
 
 Affects FR-006, FR-035, the allowed-caller table, User Story 5.
 
