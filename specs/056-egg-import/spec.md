@@ -154,7 +154,7 @@ The admin raises the default memory, exports the template as a module to share i
 **Giving Gameplane an egg**
 
 - **FR-001**: Panel users who may manage modules MUST be able to import an egg from the Modules page; nobody else can. No new permission is added.
-- **FR-002**: An egg MUST be accepted as a file, as pasted text, or as a link to the file. Whether the public library can be browsed inside Gameplane is OD-2.
+- **FR-002**: An egg MUST be accepted as a file, as pasted text, or as a link to the file. The import window MUST link to the public library's site.
 - **FR-003**: The export formats of Pterodactyl (versions 1 and 2) and Pelican (versions 1 to 3, JSON and YAML) MUST be recognised by themselves. An unknown version MUST be refused by name, never guessed.
 - **FR-004**: Links MUST be encrypted, limited in size and time, and never lead to an internal address, redirects included.
 - **FR-005**: Before anything is created, a summary MUST show the name, author, description, images, start command, settings, whole install script, suggested ports and sizes, and the import report. Leaving it MUST leave nothing behind.
@@ -212,6 +212,7 @@ The admin raises the default memory, exports the template as a module to share i
 ### Out of scope
 
 - Moving a whole Pterodactyl panel: servers, users, databases, allocations or backups. How far a first step should go is OD-3.
+- Browsing or searching the public egg library inside Gameplane; it can follow later (OD-2).
 - Exporting a Gameplane template as an egg.
 - Creating databases for eggs that expect one from the panel. The connection can be filled in as settings.
 - Pterodactyl's automatic fix pop-ups (wrong Java version, process limit and similar) and its protected-files list. Both are named in the report.

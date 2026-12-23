@@ -14,12 +14,14 @@ Pterodactyl runs install scripts as administrator (root) inside their own contai
 
 Affects FR-028 and SC-002. How many sample eggs need root is measured in the plan; if A cannot reach SC-002 on a default panel, the plan comes back with the number.
 
-## OD-2: Can admins browse the public egg library inside Gameplane? (OPEN)
+## OD-2: Can admins browse the public egg library inside Gameplane? (SETTLED: A, maintainer 2026-12-23)
 
 - A. File, pasted text or link first; browsing the library is a later step. (Recommended: smaller, no dependency on a third party's site, and importing one downloaded file is already quick.)
 - B. Browse and search the library in the import window from the start. Easiest for the user. Gameplane then depends on that site's structure and contacts it, only when an admin opens the list.
 
-Affects FR-002.
+**Settled (maintainer picked "Later: file, paste or link first" on the decision card, 2026-12-23):** no browsing in this spec.
+
+Affects FR-002 and the out-of-scope list.
 
 ## OD-3: Does this feature also move existing Pterodactyl servers? (OPEN)
 
