@@ -13,91 +13,91 @@ games a node can run. That is the subject of
 
 With chart defaults, on the test machine described below:
 
-- **Up to 100 running servers** the panel kept up. The operator was busy 39% of
-  the time and a new server reached `Running` in 21 s.
-- **At 250** the operator could not keep up. It was busy all the time, and a new
-  server took about 2 minutes. The dashboard still answered every request.
-- **At 500** a new server was not `Running` after 5 minutes. Servers that were
-  already running stayed up.
-- **Going from 500 to 1000** the operator was killed twice for exceeding its
-  256Mi memory limit, and 313 of the 500 new servers were `Running` after 30
-  minutes.
+- **Up to 250 running servers** the panel kept up. At 250 the operator used a
+  quarter of a CPU and a new server reached `Running` in 21 s.
+- **At 500** the operator ran at its 500m CPU limit and came within a few MiB
+  of its 256Mi memory limit after a restart. A new server took 36 s, at worst
+  99 s.
+- **Going from 500 to 1000** the operator was killed for exceeding its memory
+  limit once about 930 servers were running, and kept restarting.
 
-The limit lies between 100 and 250. No size in between was measured.
+With limits of 2 CPU and 1Gi for the operator and the API:
+
+- **At 500** the panel kept up, and a new server took 22 s.
+- **At 1000** all servers ran, but the operator fell behind: all 8 of its workers were
+  busy and a new server took about 3 minutes.
+
+Before [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) the
+operator fell behind between 100 and 250 servers whatever its limits. The
+[earlier results](#before-1370) are kept below for comparison.
 
 ## Results with chart defaults
 
 Operator and API: one replica each, limits 500m CPU and 256Mi memory.
 
-| Servers | Operator busy | Operator CPU / memory | One new server to `Running`, median | Operator restart until caught up |
+| Servers | Workers busy, of 8 | Operator CPU / memory | One new server to `Running`, median | Operator restart until caught up |
 | --- | --- | --- | --- | --- |
-| 10 | 3% | 0.01 / 79 MiB | 21 s | 18 s |
-| 50 | 14% | 0.05 / 85 MiB | 21 s | 21 s |
-| 100 | 39% | 0.16 / 93 MiB | 21 s | 28 s |
-| 250 | 100% | 0.45 / 132 MiB | 119 s | not within 5 min |
-| 500 | 100% | 0.47 / 196 MiB | not within 5 min | not within 5 min |
+| 10 | 0.03 | 0.01 / 83 MiB | 21 s | 21 s |
+| 50 | 0.2 | 0.05 / 89 MiB | 21 s | 20 s |
+| 100 | 0.4 | 0.09 / 97 MiB | 21 s | 22 s |
+| 250 | 1.3 | 0.23 / 121 MiB | 21 s | 38 s |
+| 500 | 7.7 | 0.48 / 186 MiB | 36 s | 107 s |
 
-"Operator busy" is the share of time its GameServer controller spent working.
-Of the 21 s, 20 s is the wait for the agent's first heartbeat.
+"Workers busy" is how many of the GameServer controller's 8 workers were
+working on average. Of the 21 s, 20 s is the wait for the agent's first
+heartbeat. After the restart at 500 the operator's memory peaked at 242 MiB.
 
 | Servers | Server list, p50 / p95 | Server list size | One server's page, p50 / p95 | API CPU / memory |
 | --- | --- | --- | --- | --- |
-| 10 | 12 / 15 ms | 0.05 MB | 5 / 7 ms | 0.02 / 247 MiB |
-| 50 | 29 / 39 ms | 0.26 MB | 5 / 7 ms | 0.04 / 80 MiB |
-| 100 | 87 / 230 ms | 0.53 MB | 6 / 11 ms | 0.08 / 91 MiB |
-| 250 | 313 / 636 ms | 1.3 MB | 11 / 118 ms | 0.20 / 118 MiB |
-| 500 | 736 / 1847 ms | 2.6 MB | 35 / 256 ms | 0.36 / 185 MiB |
+| 10 | 13 / 17 ms | 0.05 MB | 6 / 7 ms | 0.02 / 256 MiB |
+| 50 | 35 / 45 ms | 0.26 MB | 6 / 8 ms | 0.05 / 89 MiB |
+| 100 | 67 / 144 ms | 0.53 MB | 5 / 14 ms | 0.08 / 100 MiB |
+| 250 | 274 / 449 ms | 1.3 MB | 5 / 55 ms | 0.19 / 122 MiB |
+| 500 | 816 / 2868 ms | 2.6 MB | 16 / 278 ms | 0.38 / 174 MiB |
 
 Five users had the dashboard open. It asks for the whole server list every
-5 s. No request failed at any size measured. The API's 247 MiB at 10 servers
+5 s. No request failed at any size measured. The API's 256 MiB at 10 servers
 follows the sign-ins at the start of the run, because hashing a password
 takes about 64 MiB. It is not a cost per server.
 
-Adding many servers at once ran at 0.3 to 0.7 servers per second up to 250, and
-0.4 per second from 250 to 500.
+Adding many servers at once ran at 1.2 to 1.9 servers per second from 10 to
+500. From 500 to 1000, 430 of the 500 new servers were `Running` after 20
+minutes, and the operator had been killed 6 times.
 
-## Does more CPU help?
+## With 2 CPU and 1Gi
 
-The same test with limits of 2 CPU and 1Gi for both:
+The same test with those limits for the operator and the API:
 
-| Servers | Operator busy | Operator CPU | One new server, median | Server list p95 |
-| --- | --- | --- | --- | --- |
-| 100 | 36% | 0.15 | 21 s | 96 ms |
-| 250 | 100% | 0.49 | 104 s | 243 ms |
-| 500 | 100% | 0.71 | not within 5 min | 631 ms |
+| Servers | Workers busy, of 8 | Operator CPU / memory | One new server, median | Operator restart until caught up | Server list p95 |
+| --- | --- | --- | --- | --- | --- |
+| 100 | 0.3 | 0.09 / 96 MiB | 21 s | 23 s | 86 ms |
+| 250 | 1.1 | 0.21 / 121 MiB | 21 s | 26 s | 228 ms |
+| 500 | 3.3 | 0.46 / 172 MiB | 22 s | 44 s | 422 ms |
+| 1000 | 8.0 | 0.90 / 304 MiB | 169 s | not within 5 min | 1631 ms |
 
-It helps the API: the list of 500 servers arrived three times faster. It does
-not help the operator, which left most of its CPU unused.
+After the restart at 500 the operator's memory peaked at 275 MiB, more than
+the default limit. Adding many servers at once ran at 2.2 to 2.5 servers per
+second, and going from 500 to 1000 took 3.6 minutes. The 1000 row comes from a
+separate run that created all 1000 servers at once, in 5.3 minutes. After the
+restart at 1000 the operator's memory peaked at 513 MiB.
 
-## What limits the operator
+## What limits the operator now
 
-1. **One worker.** The GameServer controller handles one server at a time.
-   Every running server's heartbeat, each 20 s, puts that server in the same
-   queue as new servers and changes.
-2. **Live reads.** Each pass makes about 14 single reads from the Kubernetes API
-   and one list of every pod in the namespace. That list grows with the number of
-   servers, so a pass took 53 ms at 10 servers and 238 ms at 500. During the
-   500-server run below, the pod list took 135 ms on average, about half of
-   the time spent on the reads that were compared.
-
-An experimental build with 8 workers, not part of any release, shows how much
-the first point matters (2 CPU and 1Gi limits):
-
-| Servers | Queue backlog | Workers busy, of 8 | One new server, median | Operator memory |
-| --- | --- | --- | --- | --- |
-| 100 | none | 0.5 | 21 s | 106 MiB |
-| 250 | none | 2.5 | 22 s | 151 MiB |
-| 500 | up to 384 | 8.0 | 134 s | 288 MiB |
-
-Eight workers remove the backlog at 250 but not at 500, where the pod list
-dominates. That build also needed more memory than the default limit at 500.
-Running several workers has not been reviewed for safety.
+1. **Its CPU and memory limits.** With chart defaults the operator reaches
+   its CPU limit at about 500 servers and its memory limit before 1000.
+2. **Live reads.** Each pass still makes about 14 single reads from the
+   Kubernetes API, one list of the server's own data-wipe pods, one update of
+   the StatefulSet and one status update. Every running server's heartbeat,
+   each 20 s, starts a pass, so 1000 servers need 50 passes per second.
+   At 1000 a pass took 0.4 s, which is more than 8 workers can serve, and
+   up to 842 servers waited in the queue. The operator used 0.9 of its 2
+   CPUs, so more CPU for the operator alone would not have helped.
 
 ## What to do today
 
-- Up to about 100 running servers, chart defaults are enough for the panel.
-- Above that, raise `api.resources.limits.cpu` if the server list feels slow, and
-  raise `operator.resources.limits.memory` well before 1000 servers.
+- Up to about 250 running servers, chart defaults are enough for the panel.
+- From there, raise `operator.resources.limits` and `api.resources.limits`.
+  2 CPU and 1Gi each kept up with 500 servers on the test machine.
 - Watch `workqueue_depth{name="gameserver"}` on the operator. A value that
   never returns to zero means that the operator has fallen behind. The
   `GameplaneOperatorWorkqueueBacklog` alert in the chart covers this. See
@@ -105,11 +105,30 @@ Running several workers has not been reviewed for safety.
 
 Sleeping servers send no heartbeats. The benchmark does not measure them.
 
+## Before #1370
+
+Until [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) the
+GameServer controller handled one server at a time, and each pass listed
+every pod in the namespace. Measured on 2026-12-22 on the same machine, at
+`af4bfb7f`:
+
+| Servers | Limits | Operator busy | One new server, median |
+| --- | --- | --- | --- |
+| 100 | defaults | 39% | 21 s |
+| 250 | defaults | 100% | 119 s |
+| 500 | defaults | 100% | not within 5 min |
+| 250 | 2 CPU, 1Gi | 100% | 104 s |
+| 500 | 2 CPU, 1Gi | 100% | not within 5 min |
+
+Going from 500 to 1000 with chart defaults, 313 of the 500 new servers were
+`Running` after 30 minutes, and the operator was killed twice for exceeding
+its memory limit.
+
 ## How it was measured
 
 | | |
 | --- | --- |
-| Date and version | 2026-12-22, master at `af4bfb7f`, after v0.6.4 |
+| Date and version | 2026-12-23, master at `de80673d` with the changes of #1370, after v0.6.4 |
 | Machine | Cloud VM, 4 vCPU (Intel Xeon 2.30 GHz), 16 GB memory, everything on it |
 | Cluster | kind, Kubernetes v1.34.3, one real node, SQLite database |
 | Game pods | Simulated by [KWOK](https://kwok.sigs.k8s.io/); the tool sends the agents' heartbeats |
