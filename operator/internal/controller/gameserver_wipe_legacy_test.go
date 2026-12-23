@@ -226,3 +226,30 @@ type failingPodLister struct{ client.Reader }
 func (failingPodLister) List(context.Context, client.ObjectList, ...client.ListOption) error {
 	return errors.New("list failed")
 }
+
+func TestWipeNamespaceScanRemembersJobWithoutPod(t *testing.T) {
+	s := wipeScheme(t)
+	gs := wipeGameServer(false, "")
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs).Build()
+	other := secondWipeServer(t, c, gs)
+	// A Job from before Pods carried the UID label, between two Pods.
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: other.Name + "-wipe", Namespace: other.Namespace, UID: "old-job"}}
+	if err := c.Create(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	reader := &wipeInventoryReader{Reader: c}
+	r := &GameServerReconciler{Client: c, APIReader: reader, Scheme: s}
+	if busy, full := scanWipeWorkers(t, r, reader, gs); busy || !full {
+		t.Fatalf("first server of the namespace: busy=%t full=%t", busy, full)
+	}
+	// The Job makes its Pod and goes away before the other server's first pass.
+	if err := c.Create(t.Context(), legacyWipePod(other, corev1.PodRunning)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	if busy, full := scanWipeWorkers(t, r, reader, other); !busy || !full {
+		t.Fatalf("server whose legacy Job made a Pod after the namespace list: busy=%t full=%t", busy, full)
+	}
+}

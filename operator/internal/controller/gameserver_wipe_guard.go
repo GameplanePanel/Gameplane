@@ -54,10 +54,10 @@ func (s *wipeWorkerState) matches(gs *gameplanev1alpha1.GameServer) bool {
 // live GameServer. Callers must discard this inventory after the reconcile.
 // A worker from before the UID label existed can only be found by listing
 // every Pod in the namespace. This operator process does that once per
-// namespace and remembers which wipe Jobs had such Pods (wipeLegacyScan). A
-// server with none lists its labeled workers only: every wipe Job this
-// operator creates labels its Pods, and a Job that does not is seen by name,
-// so no unlabeled worker can appear unnoticed later. A server with one keeps
+// namespace and remembers which wipe Jobs had such Pods or could still make
+// one (wipeLegacyScan). A server with none lists its labeled workers only:
+// every wipe Job this operator creates labels its Pods, and a Job that does
+// not is seen by name, so no unlabeled worker can appear unnoticed later. A server with one keeps
 // listing every Pod until a list finds none.
 func (r *GameServerReconciler) loadWipeWorkers(ctx context.Context, gs *gameplanev1alpha1.GameServer, state *wipeWorkerState) error {
 	if state.matches(gs) {
@@ -76,7 +76,12 @@ func (r *GameServerReconciler) loadWipeWorkers(ctx context.Context, gs *gameplan
 		} else {
 			// Servers that wait here use the result instead of listing again.
 			defer scan.mu.Unlock()
-			seen = scan.record
+			// Jobs first: a Job listed here that makes its Pod later is known.
+			var jobs batchv1.JobList
+			if err := r.wipeReader().List(ctx, &jobs, client.InNamespace(gs.Namespace)); err != nil {
+				return err
+			}
+			seen = func(pods []corev1.Pod) { scan.record(pods, jobs.Items) }
 		}
 	}
 	var err error
@@ -100,8 +105,9 @@ func (r *GameServerReconciler) loadWipeWorkers(ctx context.Context, gs *gameplan
 	return nil
 }
 
-// namespaceLegacyScan is the result of one list of every Pod in a namespace:
-// the names of the Jobs that control a Pod without a server UID label.
+// namespaceLegacyScan is the result of one list of every Job and Pod in a
+// namespace: the names of the Jobs that can have a Pod without a server UID
+// label, because they control one or because their Pod template has none.
 type namespaceLegacyScan struct {
 	mu   sync.Mutex
 	done bool
@@ -118,9 +124,14 @@ func (r *GameServerReconciler) wipeLegacyScan(namespace string) *namespaceLegacy
 	return fresh
 }
 
-// record is called with mu held, with every Pod of the namespace.
-func (s *namespaceLegacyScan) record(pods []corev1.Pod) {
+// record is called with mu held, with every Pod and Job of the namespace.
+func (s *namespaceLegacyScan) record(pods []corev1.Pod, jobs []batchv1.Job) {
 	s.jobs = map[string]bool{}
+	for i := range jobs {
+		if jobs[i].Spec.Template.Labels[wipeUIDLabel] == "" {
+			s.jobs[jobs[i].Name] = true
+		}
+	}
 	for i := range pods {
 		if owner := metav1.GetControllerOf(&pods[i]); owner != nil && owner.Kind == "Job" && pods[i].Labels[wipeUIDLabel] == "" {
 			s.jobs[owner.Name] = true
