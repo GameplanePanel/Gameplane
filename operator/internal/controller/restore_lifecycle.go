@@ -79,7 +79,7 @@ func (r *RestoreReconciler) claimRestoreTarget(ctx context.Context, rs *gameplan
 		return false, fmt.Errorf("restore target changed identity")
 	}
 	*gs = live
-	workers, err := wipeWorkers(ctx, r.apiReader(), gs)
+	workers, err := wipeWorkers(ctx, r.apiReader(), gs, false)
 	if err != nil {
 		return false, err
 	}

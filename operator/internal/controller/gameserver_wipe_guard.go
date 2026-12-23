@@ -34,6 +34,7 @@ type wipeWorkerState struct {
 	jobs     []*batchv1.Job
 	livePods bool
 	busy     bool
+	legacy   bool
 	token    string
 	server   client.ObjectKey
 	uid      types.UID
@@ -50,13 +51,27 @@ func (s *wipeWorkerState) matches(gs *gameplanev1alpha1.GameServer) bool {
 
 // Preserve uncached orphan detection but avoid repeating it for an unchanged
 // live GameServer. Callers must discard this inventory after the reconcile.
+// The first inventory of a server in this operator process lists every Pod in
+// the namespace. Once that finds no worker from before the UID label existed,
+// later ones list this server's labeled workers only: every wipe Job this
+// operator creates labels its Pods, so no new unlabeled worker can appear.
 func (r *GameServerReconciler) loadWipeWorkers(ctx context.Context, gs *gameplanev1alpha1.GameServer, state *wipeWorkerState) error {
 	if state.matches(gs) {
 		return nil
 	}
+	key := client.ObjectKeyFromObject(gs)
+	checked, ok := r.wipeLegacyChecked.Load(key)
 	var err error
-	*state, err = wipeWorkers(ctx, r.wipeReader(), gs)
-	return err
+	*state, err = wipeWorkers(ctx, r.wipeReader(), gs, ok && gs.UID != "" && checked == gs.UID)
+	if err != nil {
+		return err
+	}
+	if state.legacy {
+		r.wipeLegacyChecked.Delete(key)
+	} else {
+		r.wipeLegacyChecked.Store(key, gs.UID)
+	}
+	return nil
 }
 
 // Direct lifecycle callers get an isolated inventory; the main reconcile passes
@@ -93,7 +108,9 @@ func (r *GameServerReconciler) settledWipeFailure(ctx context.Context, gs *gamep
 // owned Job UID, or conservatively the fixed Job owner name and target PVC.
 // A replacement Job at the same name must not hide old legacy worker pods.
 // Labels never authorize deleting a Job.
-func wipeWorkers(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer) (wipeWorkerState, error) {
+// labeledOnly skips the search for legacy pods. It is ignored while the
+// fixed-name Job creates pods without this server's UID label.
+func wipeWorkers(ctx context.Context, reader client.Reader, gs *gameplanev1alpha1.GameServer, labeledOnly bool) (wipeWorkerState, error) {
 	state := wipeWorkerState{}
 	var job batchv1.Job
 	err := reader.Get(ctx, types.NamespacedName{Namespace: gs.Namespace, Name: gs.Name + "-wipe"}, &job)
@@ -103,6 +120,7 @@ func wipeWorkers(ctx context.Context, reader client.Reader, gs *gameplanev1alpha
 	ownedUIDs := map[types.UID]bool{}
 	if err == nil {
 		state.job = &job
+		state.legacy = job.Spec.Template.Labels[wipeUIDLabel] != string(gs.UID)
 	}
 	if state.job != nil && metav1.IsControlledBy(&job, gs) {
 		state.jobs = append(state.jobs, &job)
@@ -120,20 +138,23 @@ func wipeWorkers(ctx context.Context, reader client.Reader, gs *gameplanev1alpha
 	// A legacy pod can outlive its Job without carrying a guard or UID label.
 	// Restricting this list by labels (even when the Job is absent) would hide
 	// that writer on operator restart and permit a premature workload start.
-	if err := reader.List(ctx, &pods, client.InNamespace(gs.Namespace)); err != nil {
+	opts := []client.ListOption{client.InNamespace(gs.Namespace)}
+	if labeledOnly && !state.legacy {
+		opts = append(opts, client.MatchingLabels{wipeUIDLabel: string(gs.UID)})
+	}
+	if err := reader.List(ctx, &pods, opts...); err != nil {
 		return state, err
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if !liveRestorePod(pod) {
-			continue
-		}
 		owner := metav1.GetControllerOf(pod)
 		owned := gs.UID != "" && pod.Labels[wipeUIDLabel] == string(gs.UID)
-		if owner != nil && owner.Kind == "Job" {
-			owned = owned || ownedUIDs[owner.UID] || (owner.Name == gs.Name+"-wipe" && pod.Labels[wipeUIDLabel] == "" && podMountsRestoreTarget(pod, gs.Name))
+		if !owned && owner != nil && owner.Kind == "Job" {
+			owned = ownedUIDs[owner.UID] || (owner.Name == gs.Name+"-wipe" && pod.Labels[wipeUIDLabel] == "" && podMountsRestoreTarget(pod, gs.Name))
+			// A finished legacy pod counts too: it is live again while terminating.
+			state.legacy = state.legacy || owned
 		}
-		if owned {
+		if owned && liveRestorePod(pod) {
 			state.livePods, state.busy = true, true
 			if state.token == "" {
 				state.token = pod.Labels[wipeTokenLabel]

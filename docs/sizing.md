@@ -21,11 +21,12 @@ Chart defaults for a combined install, one replica each:
 
 The API also needs a volume for its SQLite database unless you use PostgreSQL.
 These requests were chosen as safe floors. In a benchmark with simulated game
-pods the defaults kept up with 100 running servers but not with 250, where the
-operator fell behind for a reason that more CPU does not fix. See
-[Scalability](scalability.md) for the figures. Watch the operator and API with
-`kubectl top` as your server count grows and raise `operator.resources` and
-`api.resources` when they come close to their limits.
+pods the defaults kept up with 250 running servers. At 500 the operator ran at
+its CPU limit and close to its memory limit, and limits of 2 CPU and 1Gi for
+the operator and the API kept up. See [Scalability](scalability.md) for the
+figures. Watch the operator and API with `kubectl top` as your server count
+grows and raise `operator.resources` and `api.resources` when they come close
+to their limits.
 
 ## What each server adds
 
