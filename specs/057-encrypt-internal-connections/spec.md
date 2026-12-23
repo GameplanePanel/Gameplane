@@ -99,14 +99,14 @@ An admin upgrades a panel with running game servers. They add no setting and cre
 **Acceptance Scenarios**:
 
 1. **Given** a v0.6.4 install with running game servers, **When** it is upgraded to the transition release with Helm and no new value, **Then** it gets a new install CA, no game server restarts because of this feature, and every connection of this spec works on mTLS afterwards.
-1a. **Given** the transition release running, **When** nobody acts, **Then** every part, running game servers included, ends up with a certificate of the new CA, and the admin can see how many parts still use an old one.
-1b. **Given** an install where every part uses the new CA, **When** it is upgraded to the closing release, **Then** the old authorities are no longer trusted anywhere and their private keys are removed.
-1c. **Given** an install where some part still depends on an old authority, or an install that skipped the transition release, **When** an upgrade to the closing release is tried, **Then** it stops before changing anything, and the message names the parts and the step to take.
-2. **Given** an upgrade in progress, where old and new versions of parts run side by side, **When** the dashboard is used, **Then** consoles, files and backups keep working.
-3. **Given** an install whose admin supplied their own CA and client certificate through the existing settings, **When** it is upgraded, **Then** it keeps working, and the upgrade notes say what, if anything, the admin must supply now.
-4. **Given** an install delivered by a tool that renders the chart without seeing the cluster (Argo CD, `helm template`), **When** the new version is applied, **Then** certificates are not replaced by new unrelated ones on each render, and the parts keep trusting each other.
-5. **Given** an install with remote clusters behind gateways, **When** the central panel and the remote clusters are upgraded in either order, **Then** the remote servers stay reachable.
-6. **Given** an install on the transition release, **When** it is rolled back to the previous release, **Then** the previous release works, because the old authorities and their certificates are still there.
+2. **Given** the transition release running, **When** nobody acts, **Then** every part, running game servers included, ends up with a certificate of the new CA, and the admin can see how many parts still use an old one.
+3. **Given** an install where every part uses the new CA, **When** it is upgraded to the closing release, **Then** the old authorities are no longer trusted anywhere and their private keys are removed.
+4. **Given** an install where some part still depends on an old authority, or an install that skipped the transition release, **When** an upgrade to the closing release is tried, **Then** it stops before changing anything, and the message names the parts and the step to take.
+5. **Given** an upgrade in progress, where old and new versions of parts run side by side, **When** the dashboard is used, **Then** consoles, files and backups keep working.
+6. **Given** an install whose admin supplied their own CA and client certificate through the existing settings, **When** it is upgraded, **Then** it keeps working, and the upgrade notes say what, if anything, the admin must supply now.
+7. **Given** an install delivered by a tool that renders the chart without seeing the cluster (Argo CD, `helm template`), **When** the new version is applied, **Then** certificates are not replaced by new unrelated ones on each render, and the parts keep trusting each other.
+8. **Given** an install with remote clusters behind gateways, **When** the central panel and the remote clusters are upgraded in either order, **Then** the remote servers stay reachable.
+9. **Given** an install on the transition release, **When** it is rolled back to the previous release, **Then** the previous release works, because the old authorities and their certificates are still there.
 
 ---
 
