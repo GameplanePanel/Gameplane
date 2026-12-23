@@ -38,3 +38,12 @@ The maintainer chose option A on the decision card: "No, moving gets its own spe
 - B. Yes, a command the admin runs with the panel stopped. Existing users can get the new protection, and this feature ships later.
 
 Affects FR-026.
+
+## OD-7: What happens when the chart is rendered without access to the cluster and no database is named? (OPEN)
+
+Raised by the plan ([research R1](research.md#renders-that-cannot-see-the-cluster-od-7)). Argo CD and `helm template` cannot see whether SQLite data exists. Helm and Flux can, and are not affected.
+
+- A. The render stops and names the setting. (Recommended: the running panel is not touched. The cost is one more line for new Argo CD installs too.)
+- B. The render assumes a new install, and the panel refuses to start when it finds a SQLite volume. New installs need nothing extra. An existing one that forgets the line has a stopped panel, and pruning could delete its SQLite volume.
+
+Affects FR-001, FR-014, FR-015 and User Story 2.

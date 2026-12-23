@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-23
 
-**Status**: Draft; OD-1 to OD-6 are settled (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-6 are settled, OD-7 is open (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "All new Helm installs, combined and standalone, store panel data in a highly available PostgreSQL by default: 3 copies run by CloudNativePG, which the user installs first. The homelab guide uses 1 copy. Docker Compose stays on SQLite, and SQLite stays available as a setting. An upgrade never moves an existing SQLite install or makes it look empty. The bundled database has a documented and tested backup, restore and upgrade path."
 
