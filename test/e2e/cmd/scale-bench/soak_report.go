@@ -79,7 +79,7 @@ func renderSoak(r *Result) string {
 		work = append(work, []string{op.name, fmt.Sprint(d.Count), "-", f1(d.P50), f1(d.Max)})
 	}
 	table(&b, "Work done", []string{"what", "times", "failed", "median s", "longest s"}, work)
-	table(&b, "Cycles", []string{"cycle", "connections", "requests", "created", "restarted", "create p95 s",
+	table(&b, "Cycles", []string{"cycle", "connections", "requests", "created", "stopped and started", "create p95 s",
 		"start p95 s", "reconcile errors", "problems"}, cycles)
 
 	if len(k.Faults) > 0 {
