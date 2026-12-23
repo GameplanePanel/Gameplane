@@ -7,8 +7,11 @@ installation, with an operator and a local game cluster.
 
 For an offline Helm renderer, see the [Argo CD delivery guide](argocd.md). For Flux, see the [Flux CD delivery guide](flux.md).
 
-For a single machine at home, the [homelab install](homelab.md) is the short
-path. For hosting other people's servers, read
+For an install that other people depend on, follow the
+[production install](production.md): it goes from an empty cluster to a checked,
+monitored and backed-up panel. For a single machine at home, the
+[homelab install](homelab.md) is the short path. For hosting other people's
+servers, read
 [hardened multi-tenant hosting](hardened-multi-tenant.md) as well. Supported
 versions are listed in [version compatibility](compatibility.md).
 
@@ -17,7 +20,10 @@ versions are listed in [version compatibility](compatibility.md).
 - Kubernetes 1.30+ with ValidatingAdmissionPolicy and PodSecurity admission enabled
 - Helm 3.13+
 - A default StorageClass (any RWO CSI driver works)
-- Optional: an ingress controller (nginx-ingress by default) + cert-manager for TLS
+- Optional: an ingress controller and cert-manager for TLS. The chart's
+  annotations are written for ingress-nginx, which its project retired in March
+  2026. See [ingress controller](production.md#ingress-controller) for a
+  maintained one that reads the same annotations
 
 ## One-shot install
 
@@ -1145,6 +1151,11 @@ helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
 
 CRDs are brought up to date automatically by the chart's pre-install/pre-upgrade hook —
 see [Helm CRD caveat](#helm-crd-caveat).
+
+**Running game servers restart once after an upgrade.** Each release brings a new
+agent image, and the agent runs in every game Pod. The world on the volume is
+kept. Servers whose GameTemplate pins `spec.agent.image` keep their agent and
+restart only when something else in their Pod changes.
 
 **A caution on `--reuse-values`:** it replays your previous values *and skips
 the new chart's defaults*, so any value key introduced since your last upgrade

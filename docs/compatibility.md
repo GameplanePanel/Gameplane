@@ -24,11 +24,11 @@ that release on GitHub, for releases after v0.6.4.
 | Storage | A default StorageClass with ReadWriteOnce volumes | Kind's local-path provisioner | [`install.md`](install.md#prerequisites) |
 | CSI volume snapshots | Optional. Only for the `volume-snapshot` backup strategy. | Not in the default suites | [`operator-operations.md`](operator-operations.md) |
 | Network plugin | One that enforces NetworkPolicy, for the isolation the chart renders | Cilium, in the `network-isolation` and `monitoring` buckets. The other suites run on kindnet, which does not enforce NetworkPolicy. | [`networking.md`](networking.md#networkpolicy-isolation-and-migration) |
-| Ingress controller | Optional. The chart's annotations and the upload and share-link Ingresses are written for ingress-nginx. | ingress-nginx | `ingress.*` in `values.yaml` |
+| Ingress controller | Optional. The chart's annotations and the upload and share-link Ingresses are written for ingress-nginx, which has had no releases or security fixes since March 2026. Traefik 3.8 with its ingress-nginx provider was checked by hand: see [production install](production.md#ingress-controller). | ingress-nginx installs and starts; no traffic is sent through it | `ingress.*` in `values.yaml` |
 | Load balancer address pools | Optional. MetalLB or Cilium LB IPAM. | MetalLB | [`networking.md`](networking.md#choosing-a-load-balancer-implementation) |
 
-Other ingress controllers can route the dashboard, but the nginx-specific
-annotations (body size, timeouts, rate limits, access-log suppression for
+Controllers that do not read ingress-nginx annotations can route the dashboard,
+but the annotations (body size, timeouts, rate limits, access-log suppression for
 share links) have no effect on them. Set the equivalents yourself.
 
 ## Database
@@ -36,7 +36,7 @@ share links) have no effect on them. Set the equivalents yourself.
 | Driver | Status | Tested in CI | API replicas |
 | --- | --- | --- | --- |
 | SQLite (default) | Production-tested | Every API and end-to-end suite | Exactly 1 |
-| PostgreSQL | Experimental | PostgreSQL 17: database tests, the auth, roles and RBAC end-to-end buckets, and the `postgres-availability`, `postgres-pitr` and `postgres-ha` buckets | 1, or 2 and more with `api.postgresHA.enabled` on a combined install |
+| PostgreSQL | Experimental | PostgreSQL 17: database tests, the auth, roles and RBAC end-to-end buckets, and the `postgres-availability`, `postgres-pitr`, `postgres-upgrade` and `postgres-ha` buckets | 1, or 2 and more with `api.postgresHA.enabled` on a combined install |
 
 The release API image contains both drivers. The exact conditions for more
 than one API replica are in
@@ -67,7 +67,7 @@ between releases while the project is before v1. Breaking changes are marked
 | --- | --- |
 | From the previous published release to the current one | Tested end to end with a populated SQLite database and a running server: on arm64 in CI, and on amd64 with the published artifacts before a release goes out. On amd64, CI upgrades from v0.3.0 instead, which covers old migrations. |
 | Skipping one or more releases | Not tested. Upgrade one release at a time. |
-| A PostgreSQL install from a previous release | Not tested as an upgrade. The PostgreSQL buckets run on the current chart only. |
+| A PostgreSQL install from a previous release | Tested end to end on amd64, from v0.5.0 with a populated database |
 | Downgrade or `helm rollback` across a schema change | Not supported. The API refuses a newer schema unless `--allow-newer-schema` is set (see the row above). |
 
 Details: [what upgrades are tested](install.md#what-upgrades-are-tested).
