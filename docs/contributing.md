@@ -445,6 +445,10 @@ corrected later. To get a complete one:
    `gh workflow run release-report.yaml --ref master`. The run's summary page shows the report
    as it would be now. The published images are missing from it, because they
    do not exist yet.
+   The long-running stability test is listed as not run unless it ran on that
+   same commit: start it there with
+   `gh workflow run stability.yaml --ref master -f duration=4h` (see
+   [stability](stability.md)); it takes as long as the duration asks for.
 2. Tag once CI has passed on that commit. If CI still runs, the release waits up
    to 60 minutes for it, then reports it as not finished. A later push to `master`
    cancels the CI run of the tagged commit, and the report then says so.

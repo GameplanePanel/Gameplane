@@ -5,6 +5,12 @@
 # hours, so no pull request runs it: start it by hand before a release
 # (Actions > stability > Run workflow). The result is the job summary and the
 # `stability` artifact.
+#
+# It always tests the commit it was started on, so that the run GitHub records
+# for a commit is the run that tested it: the release qualification report
+# (hack/release_report.py) counts a stability run by that commit. To test
+# another branch or tag, start the workflow on it (`--ref`), never check out
+# something else here.
 name: stability
 
 on:
@@ -14,16 +20,12 @@ on:
         description: "Length of the load part, for example 4h (the job limit allows about 5h)"
         required: true
         default: 4h
-      ref:
-        description: "Branch, tag or commit to test"
-        required: true
-        default: master
 
 permissions:
   contents: read
 
 concurrency:
-  group: stability-${{ inputs.ref }}
+  group: stability-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -43,7 +45,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: ./.github/actions/go-cache
         with:
@@ -61,10 +62,16 @@ jobs:
           mkdir -p "$DOCKER_CONFIG"
           ./test/e2e/cmd/scale-bench/run.sh up
       - name: stability run
-        run: ./test/e2e/cmd/scale-bench/run.sh run --label "${GITHUB_REF_NAME}-${DURATION}" --soak "$DURATION"
+        run: ./test/e2e/cmd/scale-bench/run.sh run --label "${GITHUB_REF_NAME}-${GITHUB_SHA::12}-${DURATION}" --soak "$DURATION"
       - name: summary
         if: always()
         run: |
+          # The tested commit goes into the result itself, next to the numbers.
+          mkdir -p "$SCALE_BENCH_OUT"
+          tested="$(git rev-parse HEAD)"
+          printf '%s\n' "$tested" > "$SCALE_BENCH_OUT/commit.txt"
+          echo "Tested commit: \`$tested\` (\`$GITHUB_REF_NAME\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
           if [ -f "$SCALE_BENCH_OUT/soak.md" ]; then
             cat "$SCALE_BENCH_OUT/soak.md" >> "$GITHUB_STEP_SUMMARY"
           else

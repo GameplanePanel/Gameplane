@@ -29,9 +29,13 @@ WEEKLY = {"race-weekly.yaml": "Go tests with the race detector",
           "vuln-weekly.yaml": "Known vulnerabilities in Go code"}
 # Checks a person runs. Each is listed as not run while no workflow mentions its command.
 MANUAL = [
-    ("Panel scalability benchmark", r"scale-bench run|scale-bench/run\.sh", "docs/scalability.md"),
+    # A stability run (--soak) uses the same tool and is no benchmark.
+    ("Panel scalability benchmark", r"scale-bench(?:/run\.sh)? run\b(?![^\n]*--soak)", "docs/scalability.md"),
     ("Disaster recovery drill", r"make dr-drill|disaster-recovery-drill\.sh", "docs/disaster-recovery.md"),
 ]
+# Checks a person starts as a workflow. Only a run on the released commit counts: without one the
+# check is listed as not run, and the workflow file alone proves nothing.
+ON_DEMAND = {"stability.yaml": ("Long-running stability test", "docs/stability.md")}
 # Jobs whose logs hold facts the report uses.
 LOG_JOBS = re.compile(r"^e2e (?!bucket coverage)|^ingress-nginx|^web e2e|^api \(postgres\)|^vuln \(images\)"
                       r"|^go \((operator|api) /|^build & push images|verify published chart")
@@ -220,6 +224,14 @@ def brief(run):
             "url": run["html_url"], "date": run["created_at"][:10], "commit": run["head_sha"]}
 
 
+def on_demand(root, runs, path, title, doc):
+    """The newest finished run of one on-demand workflow among the runs of the commit, if any."""
+    found = sorted((run for run in runs if run["path"] == f".github/workflows/{path}"
+                    and run["status"] == "completed"), key=lambda run: run["id"])
+    return {"name": title, "doc": doc if (root / doc).exists() else None,
+            "run": brief(found[-1]) if found else None}
+
+
 def collect(root, repo, release, sha, own_run, wait):
     runs = wait_for_runs(repo, sha, own_run, wait)
     ci_run, ci_jobs = pick_ci_run(repo, runs)
@@ -249,6 +261,7 @@ def collect(root, repo, release, sha, own_run, wait):
                        if run["path"] not in (CI, RELEASE) and run["event"] != "pull_request" and run["id"] != own_run],
         "weekly": weekly,
         "suite": suite_tests(root),
+        "on_demand": [on_demand(root, runs, path, title, doc) for path, (title, doc) in ON_DEMAND.items()],
         "manual": [{"name": name, "doc": doc if (root / doc).exists() else None} for name, command, doc in MANUAL
                    if not re.search(command, workflows)],
     }
@@ -389,6 +402,13 @@ def not_tested(data):
                      f"{', '.join(f'`{test}`' for test in sorted(tests))}.")
     for test, reason in sorted(reasons.items()):
         items.append(f"**`{test}`** was skipped{': ' + reason.rstrip('.') if reason else ''}.")
+    for check in data.get("on_demand", []):
+        address = f"https://github.com/{data['repository']}/blob/{data['commit']}/{check['doc']}"
+        see = f" See [{check['doc']}]({address})." if check["doc"] else ""
+        if not check["run"]:
+            items.append(f"**{check['name']}.** Not run on this commit. A person starts it, CI does not." + see)
+        elif check["run"]["result"] != "success":
+            items.append(f"**{check['name']}**: [{word(check['run']['result'])}]({check['run']['url']}).")
     for check in data["manual"]:
         address = f"https://github.com/{data['repository']}/blob/{data['commit']}/{check['doc']}"
         items.append(f"**{check['name']}.** A person runs it, CI does not."
@@ -427,6 +447,9 @@ def glance(data):
     rows.append(["Upgrades that passed", ", ".join(f"from {version} ({arch})" for version, arch in passed)
                  or "**none**"])
     rows.append(["Kubernetes", ", ".join(gather(ci + published, "kubernetes")) or "**not recorded**"])
+    for check in data.get("on_demand", []):
+        rows.append([check["name"], f"{word(check['run']['result'])} ([run]({check['run']['url']}))"
+                     if check["run"] else "**not run**"])
     return table(["Check", "Result"], rows)
 
 

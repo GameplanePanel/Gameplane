@@ -161,5 +161,12 @@ counts as a problem.
 
 On GitHub, the `stability` workflow does the same on a hosted runner: Actions,
 then **stability**, then **Run workflow**, with a duration of up to about 5
-hours. The result is the job summary and the `stability` artifact. No pull
-request and no schedule runs it.
+hours (`gh workflow run stability.yaml --ref master -f duration=4h`). The
+result is the job summary and the `stability` artifact. No pull request and no
+schedule runs it.
+
+A run always tests the commit it was started on, and writes that commit into
+the summary and into `commit.txt` in the artifact. The
+[release qualification report](contributing.md) lists the stability test as
+**not run** unless a run exists for the released commit itself, so for a
+release, start the workflow on the commit that will be tagged.
