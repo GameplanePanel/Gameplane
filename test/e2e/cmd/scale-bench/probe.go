@@ -19,6 +19,9 @@ type apiSession struct {
 	hc   *http.Client
 	csrf string
 
+	username, password string
+	loggedIn           time.Time
+
 	mu      sync.Mutex
 	cookies map[string]string
 }
@@ -80,6 +83,14 @@ func (s *apiSession) do(ctx context.Context, method, path string, body any) (int
 	return resp.StatusCode, data, resp.Header, nil
 }
 
+// refresh signs in again before the session reaches the API's 12-hour limit.
+func (s *apiSession) refresh(ctx context.Context) error {
+	if time.Since(s.loggedIn) < 10*time.Hour {
+		return nil
+	}
+	return s.login(ctx, s.username, s.password)
+}
+
 // login signs in, waiting out 429 replies.
 func (s *apiSession) login(ctx context.Context, username, password string) error {
 	for {
@@ -111,6 +122,7 @@ func (s *apiSession) login(ctx context.Context, username, password string) error
 			return fmt.Errorf("decode login reply: %w", err)
 		}
 		s.csrf = out.CSRF
+		s.username, s.password, s.loggedIn = username, password, time.Now()
 		return nil
 	}
 }

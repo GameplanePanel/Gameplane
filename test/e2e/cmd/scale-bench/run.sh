@@ -2,7 +2,8 @@
 # Run the Gameplane scalability benchmark on a disposable kind cluster.
 #
 #   run.sh up                 create the cluster, build and install Gameplane and KWOK
-#   run.sh run [flags...]     run scale-bench (flags are passed to the tool)
+#   run.sh run [flags...]     run scale-bench (flags are passed to the tool; --soak 24h
+#                             runs the stability test instead of the size steps)
 #   run.sh down               delete the cluster
 #
 # Environment:
@@ -25,6 +26,7 @@ OUT="${SCALE_BENCH_OUT:-${REPO}/tmp/scale-bench}"
 KWOK_VERSION=v0.7.0
 KWOK_URL="https://github.com/kubernetes-sigs/kwok/releases/download/${KWOK_VERSION}"
 NODE_PORT=30080
+GAME_IMAGE=busybox:1.36
 
 k() { kubectl --context "${CONTEXT}" "$@"; }
 
@@ -45,12 +47,21 @@ up() {
     fi
 
     local img
-    for img in operator api; do
+    # The agent runs in the real pods of the stability run (--soak).
+    for img in operator api agent; do
         if [ "${SCALE_BENCH_SKIP_BUILD:-}" != 1 ]; then
             docker build -t "${REGISTRY}/${img}:${TAG}" -f "${REPO}/${img}/Dockerfile" "${REPO}"
         fi
         kind load docker-image "${REGISTRY}/${img}:${TAG}" --name "${CLUSTER}"
     done
+
+    # The image of the simulated and real game pods. Loading it here spares the
+    # node a pull from Docker Hub, which refuses anonymous pulls at times.
+    docker image inspect "${GAME_IMAGE}" >/dev/null 2>&1 || docker pull "${GAME_IMAGE}" || {
+        docker pull "mirror.gcr.io/library/${GAME_IMAGE}"
+        docker tag "mirror.gcr.io/library/${GAME_IMAGE}" "${GAME_IMAGE}"
+    }
+    kind load docker-image "${GAME_IMAGE}" --name "${CLUSTER}"
 
     k apply -f "${KWOK_URL}/kwok.yaml"
     k apply -f "${KWOK_URL}/stage-fast.yaml"
@@ -104,5 +115,5 @@ case "${1:-}" in
 up) up ;;
 run) shift; run "$@" ;;
 down) need kind; kind delete cluster --name "${CLUSTER}" ;;
-*) sed -n '2,17p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+*) sed -n '2,18p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac
