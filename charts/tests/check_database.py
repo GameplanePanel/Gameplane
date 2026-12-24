@@ -355,6 +355,15 @@ def check_backup_scripts():
         assert name and name != "gameplane-20260101T000000Z.dump" and (root / "a" / "backups" / name).exists(), name
         result = run("db-backup.sh", "a", STEP="s3")
         assert result.returncode == 0 and f"backups/{name}" in made("a", "restic"), result.stdout + result.stderr
+        # The unfinished file of a job that was killed goes after a day, and
+        # the one of a job that may still run stays.
+        old, fresh = (root / "a" / "backups" / f"gameplane-2025010{n}T000000Z.dump.part" for n in (1, 2))
+        old.write_text("half")
+        fresh.write_text("half")
+        os.utime(old, (old.stat().st_atime, old.stat().st_mtime - 2 * 86400))
+        result = run("db-backup.sh", "a", STEP="prune")
+        assert result.returncode == 0 and not old.exists() and fresh.exists(), result.stdout + result.stderr
+        assert (root / "a" / "backups" / name).exists(), result.stdout
 
 
 def main():

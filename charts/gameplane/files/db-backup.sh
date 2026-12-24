@@ -71,6 +71,9 @@ case "$STEP" in prune | all)
   # Never the newest backup, whatever its age.
   find . -maxdepth 1 \( -name 'gameplane-*.dump' -o -name 'before-restore-*.dump' \) \
     -mmin "+$((KEEP_DAYS * 1440))" ! -name "$(newest)" -delete
+  # A job that was killed leaves its unfinished file behind. No job runs for
+  # a day, so an older one belongs to no job.
+  find . -maxdepth 1 -name '*.dump.part' -mmin +1440 -delete
   ls -l
   ;;
 esac

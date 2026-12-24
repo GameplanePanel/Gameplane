@@ -8,7 +8,7 @@ Both jobs run the database's own PostgreSQL image as user 26, with a read-only r
 2. Read its table of contents. A file that cannot be read fails the job.
 3. Rename it to its final name.
 4. If S3 is set: send the file that this job wrote, and no other, with restic and remove snapshots older than `keepDays`. A job that wrote no file sends nothing and removes no snapshot.
-5. Delete local files older than `keepDays`, never the newest.
+5. Delete local files older than `keepDays`, never the newest. An unfinished file that a killed job left behind goes after a day.
 
 A database without a user writes no file: the job succeeds when the volume holds no backup yet (a new install), and fails when it holds one (the database was created again and not restored), so that a good run always means a new, checked file or an install that never had a user. A failed job deletes nothing that was there before. Two backups never run at once: every step of a backup job (dump, S3, prune) holds a lock on the backup volume, so a second job, also one started by hand, waits for the first. A lock left by a killed job is taken over after two hours. The panel keeps running.
 
