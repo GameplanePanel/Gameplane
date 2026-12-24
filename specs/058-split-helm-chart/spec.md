@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Draft; OD-1 to OD-4 are settled (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-4 are settled, OD-5 (raised by the plan) is open (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 
