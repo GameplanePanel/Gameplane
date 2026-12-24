@@ -166,7 +166,8 @@ stay below 150 MiB, drains the node's database Pod to show that no disruption
 budget blocks it, then runs the default three copies on that one node below
 350 MiB, each with the same data.
 The profile starts on the previous CloudNativePG version
-(`deploy/kind/cnpg.sh previous-chart`), the oldest supported one, and
+(`deploy/kind/cnpg.sh previous-chart`), the newest patch of the oldest
+supported minor version, and
 `TestBundledDB_CloudNativePGUpgrade` moves to the pinned version while users
 are created. `TestBundledDB_ImageUpdate` replaces the image of the copies by
 another of the same major version, and `TestBundledDB_PostgresVersion` moves a
