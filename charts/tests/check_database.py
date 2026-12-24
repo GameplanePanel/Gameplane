@@ -1,5 +1,10 @@
 """CI-only checks for the panel database choice and the bundled PostgreSQL (spec 055)."""
+import os
+import pathlib
+import re
+import shutil
 import subprocess
+import tempfile
 
 from check_gateway import CHART, one, render
 
@@ -267,6 +272,77 @@ def check_backups(base):
         assert result.returncode == 0, result.stderr
 
 
+STUBS = {
+    "psql": '''case "$*" in
+*"-f "*) for a; do last=$a; done; cp "$last" "$STUB/applied" ;;
+*pg_stat_activity*) echo 0 ;;
+*to_regclass*) echo t ;;
+*"from users"*) echo "$STUB_USERS" ;;
+*) echo 1 ;;
+esac''',
+    "pg_dump": '''while [ "$1" != -f ]; do shift; done
+echo dump >"$2"''',
+    "pg_restore": '''case "$*" in *--list*) exit 0 ;; esac
+while [ "$1" != -f ]; do shift; done
+printf '%s\n' 'CREATE SCHEMA public;' 'CREATE TABLE users ();' '-- PostgreSQL database dump complete' >"$2"''',
+    "restic": '''echo "$*" >>"$STUB/restic"''',
+    "grep": '''[ -z "${STUB_GREP_FAILS:-}" ] || { echo 'CREATE TABLE half'; exit 2; }
+exec REALGREP "$@"''',
+}
+
+
+def check_backup_scripts():
+    """Runs the two scripts with stand-ins for the database and S3 tools."""
+    with tempfile.TemporaryDirectory() as root:
+        root = pathlib.Path(root)
+        (root / "bin").mkdir()
+        for name, body in STUBS.items():
+            stub = root / "bin" / name
+            stub.write_text("#!/bin/sh\n" + body.replace("REALGREP", shutil.which("grep")) + "\n")
+            stub.chmod(0o755)
+
+        def run(script, volume, **env):
+            (root / volume / "backups").mkdir(parents=True, exist_ok=True)
+            (root / volume / "tmp").mkdir(exist_ok=True)
+            # The scripts' two fixed folders become folders of this run.
+            text = re.sub(r"(?<![\w/])/(backups|tmp)\b", lambda m: f"{root}/{volume}/{m.group(1)}", (CHART / "files" / script).read_text())
+            env = {"PATH": f"{root}/bin:{os.environ['PATH']}", "STUB": f"{root}/{volume}", "DSN": "x", "KEEP_DAYS": "7", "STUB_USERS": "1", **env}
+            return subprocess.run(["sh", "-ceu", text], capture_output=True, text=True, check=False, env=env)
+
+        def made(volume, name):
+            path = root / volume / name
+            return path.read_text() if path.exists() else ""
+
+        # A restore applies the whole backup in one script.
+        (root / "a" / "backups").mkdir(parents=True)
+        (root / "a" / "backups" / "gameplane-20260101T000000Z.dump").write_text("dump")
+        result = run("db-restore.sh", "a", STEP="restore", BACKUP="")
+        assert result.returncode == 0, result.stdout + result.stderr
+        applied = made("a", "applied").splitlines()
+        assert applied == ["drop schema public cascade; create schema public;", "CREATE TABLE users ();", "-- PostgreSQL database dump complete"], applied
+        # A step that fails while the script is written leaves the database alone.
+        (root / "a" / "applied").unlink()
+        result = run("db-restore.sh", "a", STEP="restore", BACKUP="", STUB_GREP_FAILS="1")
+        assert result.returncode != 0 and not made("a", "applied"), result.stdout + result.stderr
+
+        # An empty database with older backups on the volume is not a good run,
+        # and the S3 step of a job that wrote no file sends nothing.
+        result = run("db-backup.sh", "a", STEP="dump", STUB_USERS="0")
+        assert result.returncode == 1 and "restore one" in result.stdout, result.stdout + result.stderr
+        result = run("db-backup.sh", "a", STEP="s3")
+        assert result.returncode == 0 and not made("a", "restic"), result.stdout + result.stderr
+        # A new install has nothing to back up yet.
+        result = run("db-backup.sh", "b", STEP="dump", STUB_USERS="0")
+        assert result.returncode == 0 and not list((root / "b" / "backups").glob("*.dump")), result.stdout + result.stderr
+        # The S3 step sends the file that its own job wrote.
+        result = run("db-backup.sh", "a", STEP="dump")
+        assert result.returncode == 0, result.stdout + result.stderr
+        name = made("a", "tmp/dumped").strip()
+        assert name and name != "gameplane-20260101T000000Z.dump" and (root / "a" / "backups" / name).exists(), name
+        result = run("db-backup.sh", "a", STEP="s3")
+        assert result.returncode == 0 and f"backups/{name}" in made("a", "restic"), result.stdout + result.stderr
+
+
 def main():
     check_other_databases_get_no_cluster()
     check_bundled_database({})
@@ -277,6 +353,7 @@ def main():
     check_postgres_ha()
     check_backups({})
     check_backups(STANDALONE)
+    check_backup_scripts()
 
 
 if __name__ == "__main__":
