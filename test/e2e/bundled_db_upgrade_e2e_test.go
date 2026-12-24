@@ -327,6 +327,15 @@ func TestBundledDB_RenewedCA(t *testing.T) {
 	requireBundledDB(t)
 	ctx := t.Context()
 	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
+	// The test before this one replaced every copy. The panel's readiness
+	// check asks the database, so the test starts when the panel reaches it.
+	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
+		api, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		return api.Status.ReadyReplicas > 0 && api.Status.ReadyReplicas == api.Status.Replicas, fmt.Sprintf("API: %d of %d Pods ready", api.Status.ReadyReplicas, api.Status.Replicas)
+	})
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.APIClient(t, adminUsername, adminPassword)
 	defer admin.Close()
