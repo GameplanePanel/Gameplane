@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Draft; OD-1 to OD-3 are settled, OD-4 is open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-4 are settled (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 
@@ -179,7 +179,8 @@ Every guide that tells the reader to set an old setting tells them to install th
 
 **Moving existing installs**
 
-- **FR-014**: An upgrade of the main chart to the split release MUST NOT remove a feature that is on without the admin being told first. How the upgrade behaves is decided in OD-4.
+- **FR-014**: An upgrade of the main chart to the split release MUST stop, before changing anything, while an old setting of a moved feature is still on (OD-4). The split ships in one release: there is no release in which a feature can be installed both ways.
+- **FR-014a**: Once the admin has removed the old settings, the upgrade MUST go through, and each feature MUST come back when its add-on is installed. A feature may be off between those two steps; its kept data MUST NOT be touched meanwhile.
 - **FR-015**: The message MUST name each feature in use, its add-on chart and the upgrade guide, and MUST also appear when the settings come from `--reuse-values`.
 - **FR-016**: The move MUST NOT lose or change: DNS zones, record sets, credentials, the cluster identity and published records; the SFTP host key and service address; the bridge's token; the telemetry receiver's stored history; capture storage; any Secret the admin created for these features.
 - **FR-017**: Data that the main chart would delete when a feature's files leave it (the telemetry receiver's volume today) MUST be protected before or during the upgrade, without a manual step that is easy to forget.

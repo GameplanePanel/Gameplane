@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain
+- [x] No [NEEDS CLARIFICATION] markers remain
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
@@ -31,7 +31,7 @@
 
 ## Notes
 
-- The spec carries no inline [NEEDS CLARIFICATION] marker, but one decision is open in `OPEN-DECISIONS.md` (OD-4 the upgrade). FR-014 points at it. OD-1 (scope), OD-2 (the bundled PostgreSQL) and OD-3 (separate installs only) follow the maintainer's answers of 2026-12-24 (FR-001, FR-001a, FR-005, FR-013). The first item stays unticked until the maintainer answers it on its decision card.
+- OD-1 to OD-4 were asked on decision cards and follow the maintainer's answers of 2026-12-24 (`OPEN-DECISIONS.md`): FR-001, FR-001a, FR-005, FR-013, FR-014 and FR-014a.
 - Helm, charts, `helm install`, k3s, Argo CD, Flux and the 262,144-byte limit are named because the request is about them and admins type them. They are the product's subject, not implementation choices.
 - The "State today" table cites settings and measured sizes so that the plan starts from verified facts. The sizes were measured by packaging the chart with and without each feature's files on master `4d4ef80`; they are estimates within a few hundred bytes.
 - FR-007 and FR-008 (the panel finds add-ons without a setting in the main install) are the spec's own reading of the request and are listed under Assumptions.

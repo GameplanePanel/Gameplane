@@ -1,6 +1,6 @@
 # Open decisions: Split the Helm chart (spec 058)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-3 are settled; OD-4 is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
 
 Already settled by the maintainer on 2026-12-24, and not asked again: every feature that is optional today moves from an on/off setting in the main chart to a separate `helm install`, to reduce the chart's size, and the work is built after 0.7.0 merges.
 
@@ -38,12 +38,14 @@ The first message on this subject asked for charts that are "all installed from 
 
 Affects FR-006, FR-013.
 
-## OD-4: How does a panel with optional features on get through the upgrade? (OPEN)
+## OD-4: How does a panel with optional features on get through the upgrade? (SETTLED: A, maintainer 2026-12-24)
 
 Helm deletes what a chart no longer contains. If nothing is done, upgrading the main chart removes DNS, SFTP and the others, and deletes the telemetry receiver's data volume.
 
 - A. One release, and the upgrade refuses. The main chart of the split release stops when an old setting is still on and names the add-on command for each. The admin removes the old settings, upgrades, then installs the add-ons, which take over the kept data. Each feature is off for the minutes in between. (Recommended: one clear break, no release where both forms exist, and nothing is removed silently. Published DNS records stay at the provider meanwhile.)
 - B. Two releases. In the first, the old settings still work with a warning and the add-on charts exist, so each feature is moved with no time off. The next release removes the old settings. No interruption; the main chart only gets smaller one release later, and for one release every feature has two forms to test.
 - C. One release, and the upgrade moves things by itself. The main chart hands the feature's objects over and installs nothing: the features are off until the admin installs the add-ons, with only a note at the end of the upgrade. Fewest steps; a feature can disappear for someone who does not read the note.
+
+**Settled (maintainer picked "One release, upgrade refuses" on the decision card, 2026-12-24):** the split ships in one release. The main chart's upgrade stops while an old setting is on and names each add-on command. The admin removes the old settings, upgrades, then installs the add-ons, which take over the kept data. A feature is off between those two steps.
 
 Affects FR-014, FR-015, FR-017, FR-018, FR-020, SC-004.
