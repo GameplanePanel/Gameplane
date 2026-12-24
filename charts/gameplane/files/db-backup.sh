@@ -40,6 +40,10 @@ case "$STEP" in dump | all)
   users=0
   [ "$tables" != t ] || users=$(psql "$DSN" -Atc 'select count(*) from users')
   if [ "$users" = 0 ]; then
+    # Backups of an earlier database on the volume mean that this one was
+    # created again and not restored yet. That run is not a good backup, so
+    # it fails and the alert on old backups can fire.
+    [ -z "$(newest)" ] || { echo "the database is empty but the volume holds backups: restore one, see docs/panel-recovery.md"; exit 1; }
     echo "the panel has no user yet: nothing to back up"
     exit 0
   fi
@@ -47,15 +51,20 @@ case "$STEP" in dump | all)
   # A file that cannot be read is not a backup.
   pg_restore --list "$name.part" >/dev/null
   mv "$name.part" "$name"
+  # The S3 step sends this file and no other.
+  echo "$name" >/tmp/dumped
   echo "backup written: $name"
   ;;
 esac
 if [ "$STEP" = s3 ]; then
-  [ -n "$(newest)" ] || { echo "no backup to send"; exit 0; }
+  # Only the file that this job wrote: an older one on the volume must not
+  # reach S3 again as a new snapshot.
+  [ -s /tmp/dumped ] || { echo "this job wrote no backup: nothing to send"; exit 0; }
+  sent=/backups/$(cat /tmp/dumped)
   # Creates the bucket and the repository the first time. It refuses one
   # that exists, and a real fault shows in the backup below.
   restic init >/dev/null 2>&1 || true
-  restic backup --host gameplane-db --tag gameplane-db "/backups/$(newest)"
+  restic backup --host gameplane-db --tag gameplane-db "$sent"
   restic forget --host gameplane-db --tag gameplane-db --group-by host,tags --keep-within "${KEEP_DAYS}d" --prune
 fi
 case "$STEP" in prune | all)
