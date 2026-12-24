@@ -87,8 +87,18 @@ Its backups are off (api.db.bundled.backup.enabled=false): back it up yourself.
 {{- $nodes := 0 }}
 {{- range (dig "items" (list) (lookup "v1" "Node" "" "" | default dict)) }}
 {{- $blocked := dig "spec" "unschedulable" false . }}
-{{- /* A toleration may cover a taint, so taints only count without any. */}}
-{{- if not $b.tolerations }}{{- range (dig "spec" "taints" (list) .) }}{{- if has .effect (list "NoSchedule" "NoExecute") }}{{- $blocked = true }}{{- end }}{{- end }}{{- end }}
+{{- /* A taint that keeps Pods away blocks the machine unless a toleration of the database covers it. */}}
+{{- range $taint := (dig "spec" "taints" (list) .) }}
+{{- if has $taint.effect (list "NoSchedule" "NoExecute") }}
+{{- $tolerated := false }}
+{{- range $t := $b.tolerations }}
+{{- $exists := eq ($t.operator | default "Equal") "Exists" }}
+{{- $key := or (and $exists (not $t.key)) (and (eq ($t.key | default "") $taint.key) (or $exists (eq ($t.value | default "") ($taint.value | default "")))) }}
+{{- if and $key (or (not $t.effect) (eq $t.effect $taint.effect)) }}{{- $tolerated = true }}{{- end }}
+{{- end }}
+{{- if not $tolerated }}{{- $blocked = true }}{{- end }}
+{{- end }}
+{{- end }}
 {{- $labels := dig "metadata" "labels" (dict) . }}
 {{- range $k, $v := $b.nodeSelector }}{{- if ne (get $labels $k | toString) (toString $v) }}{{- $blocked = true }}{{- end }}{{- end }}
 {{- if not $blocked }}{{- $nodes = add1 $nodes }}{{- end }}

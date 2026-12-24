@@ -56,10 +56,12 @@ spec:
       ports:
         - { protocol: TCP, port: 5432 }
         - { protocol: TCP, port: 8000 }
-    {{- with (and .Values.serviceMonitors.enabled .Values.serviceMonitors.scrapeNamespaceSelector) }}
+    {{- if .Values.serviceMonitors.enabled }}
     # Metrics of each copy, for the Prometheus namespace named for the agents.
+    # Without that name any namespace may read them: the PodMonitor exists,
+    # and metrics that cannot be read would raise the "copies missing" alert.
     - from:
-        - namespaceSelector: {{- toYaml . | nindent 12 }}
+        - namespaceSelector: {{- toYaml (.Values.serviceMonitors.scrapeNamespaceSelector | default dict) | nindent 12 }}
       ports:
         - { protocol: TCP, port: 9187 }
     {{- end }}
