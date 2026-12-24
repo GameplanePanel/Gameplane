@@ -306,6 +306,26 @@ api:
     # For postgres, provision the full connection string there. The release API includes both drivers.
     existingSecret: ""
     secretKey: dsn
+    # driver: postgres with no existingSecret and no PostgreSQL dsn makes the
+    # chart create the panel database itself: the Cluster gameplane-db, run by
+    # CloudNativePG 1.30 or newer, which must be installed first. It is kept
+    # on uninstall. See docs/install.md#database.
+    bundled:
+      # Copies of the database, each on its own machine when there are enough.
+      # 3 survive the loss of one machine. 1 fits a single machine and relies
+      # on backups.
+      instances: 3
+      # PostgreSQL major version. Empty keeps the version of an existing
+      # database and gives a new one the chart's default (18).
+      postgresVersion: ""
+      storage:
+        size: 4Gi
+        storageClassName: ""
+      resources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 512Mi }
+      nodeSelector: {}
+      tolerations: []
 
   # Standalone encryption keys use separate storage configured under panelKey.
   panelKey:

@@ -1,4 +1,5 @@
 {{- $rbac := include "gameplane.nativeRBAC" . | fromJson -}}
+{{- $db := include "gameplane.database" . | fromJson -}}
 {{- if not (eq (include "gameplane.apiEnabled" .) "true") }}
 {{- $livePVC := lookup "v1" "PersistentVolumeClaim" .Release.Namespace "gameplane-api-data" }}
 {{- if and $livePVC (ne (index ($livePVC.metadata.annotations | default dict) "helm.sh/resource-policy") "keep") }}
@@ -193,7 +194,7 @@ subjects:
   Safety guard: If switching an existing install to existingClaim, ensure the
   live gameplane-api-data PVC won't be pruned and destroyed by Helm.
 */}}
-{{- if and (eq .Values.api.db.driver "sqlite") .Values.api.storage.existingClaim }}
+{{- if and (eq $db.driver "sqlite") .Values.api.storage.existingClaim }}
   {{- $livePVC := lookup "v1" "PersistentVolumeClaim" .Release.Namespace "gameplane-api-data" }}
   {{- if $livePVC }}
     {{- $annotations := $livePVC.metadata.annotations | default dict }}
@@ -202,7 +203,7 @@ subjects:
     {{- end }}
   {{- end }}
 {{- end }}
-{{- if and (eq .Values.api.db.driver "sqlite") (not .Values.api.storage.existingClaim) }}
+{{- if and (eq $db.driver "sqlite") (not .Values.api.storage.existingClaim) }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -266,7 +267,7 @@ spec:
       {{- if not .Values.api.standalone }}
       annotations:
         checksum/mtls: {{ include "gameplane.mtlsChecksum" . }}
-        {{- if eq .Values.api.db.driver "postgres" }}
+        {{- if eq $db.driver "postgres" }}
         gameplane.local/postgres-ha-protocol: "1"
         {{- end }}
       {{- end }}
@@ -317,9 +318,9 @@ spec:
             - --panel-key-provisioned
             {{- end }}
             {{- end }}
-            - --db-driver={{ .Values.api.db.driver }}
-            {{- if not .Values.api.db.existingSecret }}
-            - --db-dsn={{ .Values.api.db.dsn }}
+            - --db-driver={{ $db.driver }}
+            {{- if not $db.secret }}
+            - --db-dsn={{ $db.dsn }}
             {{- end }}
             {{- if .Values.api.oidc.enabled }}
             - {{ printf "--oidc-issuer=%s" .Values.api.oidc.issuer | quote }}
@@ -447,15 +448,22 @@ spec:
             # they don't see the container args, so without these they fall
             # back to the SQLite default even on a PostgreSQL install.
             - name: GAMEPLANE_DB_DRIVER
-              value: {{ .Values.api.db.driver | quote }}
+              value: {{ $db.driver | quote }}
+            {{- if $db.bundled }}
+            # The connection string CloudNativePG generates names no TLS mode.
+            # The PostgreSQL driver takes it from here, also for
+            # `kubectl exec ... bootstrap-admin`.
+            - { name: PGSSLMODE, value: verify-full }
+            - { name: PGSSLROOTCERT, value: /etc/gameplane/db-ca/ca.crt }
+            {{- end }}
             - name: GAMEPLANE_DB_DSN
-              {{- if .Values.api.db.existingSecret }}
+              {{- if $db.secret }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.api.db.existingSecret | quote }}
-                  key: {{ .Values.api.db.secretKey | default "dsn" | quote }}
+                  name: {{ $db.secret | quote }}
+                  key: {{ $db.key | quote }}
               {{- else }}
-              value: {{ .Values.api.db.dsn | quote }}
+              value: {{ $db.dsn | quote }}
               {{- end }}
             {{- if and (not .Values.api.standalone) .Values.clusterOps.enabled }}
             - name: GAMEPLANE_CLUSTER_OPS
@@ -609,14 +617,17 @@ spec:
           {{- end }}
           # The DB ping has a 2s deadline. Tolerate brief contention on SQLite's
           # single connection before removing the only API endpoint.
-          readinessProbe: { httpGet: { path: {{ ternary "/readyz/postgres-ha" "/readyz" (and (not .Values.api.standalone) (eq .Values.api.db.driver "postgres")) }}, port: http }, initialDelaySeconds: 5, timeoutSeconds: 3, periodSeconds: 5, failureThreshold: 3 }
+          readinessProbe: { httpGet: { path: {{ ternary "/readyz/postgres-ha" "/readyz" (and (not .Values.api.standalone) (eq $db.driver "postgres")) }}, port: http }, initialDelaySeconds: 5, timeoutSeconds: 3, periodSeconds: 5, failureThreshold: 3 }
           resources: {{ toYaml .Values.api.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           volumeMounts:
-            {{- if or (not .Values.api.standalone) (eq .Values.api.db.driver "sqlite") }}
+            {{- if $db.bundled }}
+            - { name: db-ca, mountPath: /etc/gameplane/db-ca, readOnly: true }
+            {{- end }}
+            {{- if or (not .Values.api.standalone) (eq $db.driver "sqlite") }}
             - { name: data, mountPath: /data }
             {{- end }}
             {{- if .Values.api.standalone }}
@@ -634,9 +645,15 @@ spec:
             - { name: trusted-ca, mountPath: /etc/gameplane/trusted-ca, readOnly: true }
             {{- end }}
       volumes:
-        {{- if or (not .Values.api.standalone) (eq .Values.api.db.driver "sqlite") }}
+        {{- if $db.bundled }}
+        # Only ca.crt: the same Secret holds the CA's private key. No subPath,
+        # so the kubelet updates the file when CloudNativePG renews the CA.
+        - name: db-ca
+          secret: { secretName: gameplane-db-ca, items: [{ key: ca.crt, path: ca.crt }] }
+        {{- end }}
+        {{- if or (not .Values.api.standalone) (eq $db.driver "sqlite") }}
         - name: data
-          {{- if eq .Values.api.db.driver "sqlite" }}
+          {{- if eq $db.driver "sqlite" }}
           persistentVolumeClaim: { claimName: {{ .Values.api.storage.existingClaim | default "gameplane-api-data" }} }
           {{- else }}
           emptyDir: {}
