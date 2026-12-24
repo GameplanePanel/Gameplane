@@ -36,66 +36,87 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
+        description: Module is an installed instance of a Gameplane module bundle.
         properties:
           apiVersion:
+            description: APIVersion defines the versioned schema of this representation of an object.
             type: string
           kind:
+            description: Kind is a string value representing the REST resource this object represents.
             type: string
           metadata:
             type: object
           spec:
+            description: ModuleSpec is the user-facing install request for a module.
             properties:
               digest:
+                description: Digest, when set, pins the exact bundle content (an OCI manifest digest like "sha256:…", "git:<sha>", or a sha256 content hash).
                 type: string
               name:
+                description: Name is the module's logical name within the source.
                 minLength: 1
                 type: string
               source:
+                description: Source references the ModuleSource this module is pulled from.
                 properties:
                   name:
-                    default: ""
+                    default: ''
+                    description: Name of the referent.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
               version:
+                description: Version pins a specific bundle version (semver).
                 type: string
             required:
             - name
             - source
             type: object
           status:
+            description: ModuleStatus reports the state of a module install.
             properties:
               appliedDigest:
+                description: AppliedDigest is the OCI manifest digest of the bundle that produced the current GameTemplate, for auditability.
                 type: string
               appliedTemplate:
+                description: AppliedTemplate is the name of the GameTemplate this Module owns.
                 type: string
               appliedVersion:
+                description: AppliedVersion is the bundle version currently materialized into the GameTemplate.
                 type: string
               conditions:
+                description: Conditions tracks Ready, Pulling, and any uninstall blockers.
                 items:
+                  description: Condition contains details for one aspect of the current state of this API Resource.
                   properties:
                     lastTransitionTime:
+                      description: lastTransitionTime is the last time the condition transitioned from one status to another.
                       format: date-time
                       type: string
                     message:
+                      description: message is a human readable message indicating details about the transition.
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: observedGeneration represents the .metadata.generation that the condition was set based upon.
                       format: int64
                       minimum: 0
                       type: integer
                     reason:
+                      description: reason contains a programmatic identifier indicating the reason for the condition's last transition.
                       maxLength: 1024
                       minLength: 1
                       pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                       type: string
                     status:
+                      description: status of the condition, one of True, False, Unknown.
                       enum:
-                      - "True"
-                      - "False"
+                      - 'True'
+                      - 'False'
                       - Unknown
                       type: string
                     type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
@@ -108,11 +129,13 @@ spec:
                   type: object
                 type: array
               lastError:
+                description: LastError is a short human-readable message for the most recent failed reconcile.
                 type: string
               observedGeneration:
                 format: int64
                 type: integer
               phase:
+                description: Phase is a coarse, UI-friendly summary.
                 enum:
                 - Pending
                 - Pulling
@@ -120,12 +143,16 @@ spec:
                 - Failed
                 type: string
               previousDigest:
+                description: PreviousDigest is the bundle digest that backed PreviousVersion.
                 type: string
               previousVersion:
+                description: PreviousVersion is the version that was applied before the current AppliedVersion.
                 type: string
               verifiedDigest:
+                description: VerifiedDigest is the bundle digest that was actually signature-checked by cosign.Verify, recorded at install time.
                 type: string
               verifyPolicy:
+                description: VerifyPolicy is the verification mode ("keyed" or "keyless") that produced VerifiedDigest.
                 enum:
                 - keyed
                 - keyless

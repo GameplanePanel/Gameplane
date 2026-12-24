@@ -37,34 +37,44 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
+        description: NetworkCapture represents a single packet-capture session initiated by an admin user.
         properties:
           apiVersion:
+            description: APIVersion defines the versioned schema of this representation of an object.
             type: string
           kind:
+            description: Kind is a string value representing the REST resource this object represents.
             type: string
           metadata:
             type: object
           spec:
+            description: NetworkCaptureSpec is the desired state of a packet capture session.
             properties:
               filter:
+                description: Filter is a pcap-filter(7) expression restricting captured packets.
                 maxLength: 1024
                 type: string
               maxDuration:
+                description: MaxDuration is the maximum runtime for the capture, expressed as a Go duration.
                 type: string
               maxSize:
                 anyOf:
                 - type: integer
                 - type: string
+                description: MaxSize is the maximum file size for the capture (e.g. 100Mi, 5Gi).
                 pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                 x-kubernetes-int-or-string: true
               serverRef:
+                description: ServerRef is the GameServer being captured.
                 properties:
                   name:
-                    default: ""
+                    default: ''
+                    description: Name of the referent.
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
               ttlSecondsAfterFinished:
+                description: TTLSecondsAfterFinished is the auto-expiration window after the capture completes, in seconds.
                 format: int32
                 maximum: 604800
                 minimum: 60
@@ -75,41 +85,52 @@ spec:
             - serverRef
             type: object
           status:
+            description: NetworkCaptureStatus is the observed state of a packet capture session.
             properties:
               bytesWritten:
                 anyOf:
                 - type: integer
                 - type: string
+                description: BytesWritten is the total size of the captured file, in bytes.
                 pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                 x-kubernetes-int-or-string: true
               completionTime:
+                description: CompletionTime is the RFC3339 timestamp when the capture stopped (phase transitioned to Completed or Failed).
                 format: date-time
                 type: string
               conditions:
+                description: Conditions contains structured reasons for current phase state.
                 items:
+                  description: Condition contains details for one aspect of the current state of this API Resource.
                   properties:
                     lastTransitionTime:
+                      description: lastTransitionTime is the last time the condition transitioned from one status to another.
                       format: date-time
                       type: string
                     message:
+                      description: message is a human readable message indicating details about the transition.
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: observedGeneration represents the .metadata.generation that the condition was set based upon.
                       format: int64
                       minimum: 0
                       type: integer
                     reason:
+                      description: reason contains a programmatic identifier indicating the reason for the condition's last transition.
                       maxLength: 1024
                       minLength: 1
                       pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                       type: string
                     status:
+                      description: status of the condition, one of True, False, Unknown.
                       enum:
-                      - "True"
-                      - "False"
+                      - 'True'
+                      - 'False'
                       - Unknown
                       type: string
                     type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
@@ -122,12 +143,15 @@ spec:
                   type: object
                 type: array
               message:
+                description: Message is a human-readable status or error message.
                 maxLength: 512
                 type: string
               packetsWritten:
+                description: PacketsWritten is the number of packets captured and written to the output file.
                 format: int64
                 type: integer
               phase:
+                description: Phase is the current lifecycle phase of the capture.
                 enum:
                 - Pending
                 - Running
@@ -136,6 +160,7 @@ spec:
                 - Expired
                 type: string
               startTime:
+                description: StartTime is the RFC3339 timestamp when the capture started (phase transitioned from Pending to Running).
                 format: date-time
                 type: string
             required:

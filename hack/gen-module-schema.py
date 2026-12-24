@@ -21,7 +21,7 @@ from pathlib import Path
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent
-# The copy with field descriptions: crd-manifests/ carries none.
+# The copy with the full field descriptions: crd-manifests/ shortens them.
 CRD = REPO / "charts/gameplane/charts/gameplane-crds/crds/gameplane.local_gametemplates.yaml"
 OUT = REPO / "modules/.schema/gametemplate.schema.json"
 

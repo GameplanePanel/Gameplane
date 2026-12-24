@@ -34,30 +34,42 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
+        description: GameTemplate is a cluster-scoped blueprint for a specific game.
         properties:
           apiVersion:
+            description: APIVersion defines the versioned schema of this representation of an object.
             type: string
           kind:
+            description: Kind is a string value representing the REST resource this object represents.
             type: string
           metadata:
             type: object
           spec:
+            description: GameTemplateSpec defines a reusable blueprint for a game server.
             properties:
               accentColor:
+                description: AccentColor is an optional brand color (CSS hex, e.g. "#3b82f6") the dashboard uses to tint this game's icon and accents.
                 pattern: ^#[0-9a-fA-F]{6}$
                 type: string
               agent:
+                description: Agent tunes the sidecar deployed alongside the game container.
                 properties:
                   image:
+                    description: Image overrides the default agent image.
                     type: string
                   resources:
+                    description: Resources overrides agent resources.
                     properties:
                       claims:
+                        description: Claims lists the names of resources, defined in spec.resourceClaims, that are used by this container.
                         items:
+                          description: ResourceClaim references one entry in PodSpec.ResourceClaims.
                           properties:
                             name:
+                              description: Name must match the name of one entry in pod.spec.resourceClaims of the Pod where this field is used.
                               type: string
                             request:
+                              description: Request is the name chosen for a request in the referenced claim.
                               type: string
                           required:
                           - name
@@ -73,6 +85,7 @@ spec:
                           - type: string
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
+                        description: Limits describes the maximum amount of compute resources allowed.
                         type: object
                       requests:
                         additionalProperties:
@@ -81,6 +94,7 @@ spec:
                           - type: string
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
+                        description: Requests describes the minimum amount of compute resources required.
                         type: object
                     type: object
                 type: object
@@ -89,61 +103,83 @@ spec:
                   type: string
                 type: array
               capabilities:
+                description: Capabilities declares the game-specific console commands behind agent features (player moderation, backup quiesce).
                 properties:
                   actions:
+                    description: Actions declares named operator actions surfaced as buttons on the server detail page.
                     items:
+                      description: ServerActionSpec declares a named operator action surfaced as a button on the server detail page.
                       properties:
                         command:
+                          description: Command is a Go text/template rendered with .Params (each declared parameter name mapped to its resolved value) and sent over RCON, e.g. "say {{.Params.message}}".
                           minLength: 1
                           type: string
                         commands:
+                          description: Commands runs several console commands in order (mutually exclusive with Command).
                           items:
                             type: string
                           maxItems: 16
                           type: array
                         confirm:
+                          description: Confirm, when true, makes the dashboard require explicit confirmation before running the action.
                           type: boolean
                         danger:
+                          description: Danger marks a destructive action so the dashboard styles it distinctly (e.g. a red button).
                           type: boolean
                         description:
+                          description: Description explains the action; shown in the confirmation dialog.
                           type: string
                         displayName:
+                          description: DisplayName is the button label.
                           minLength: 1
                           type: string
                         group:
+                          description: Group labels a section on the server detail page (e.g. "World").
                           maxLength: 24
                           type: string
                         icon:
+                          description: Icon is an optional lucide-react icon name (e.g. "megaphone").
                           type: string
                         id:
+                          description: ID is a stable identifier, unique within the template's actions.
                           maxLength: 63
                           pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                           type: string
                         params:
+                          description: Params declares inputs collected from the user before running.
                           items:
+                            description: ActionParamSpec is a single input collected before running an action.
                             properties:
                               currentFrom:
+                                description: CurrentFrom names a status metric (spec.capabilities.status.metrics[].id) whose live value pre-fills this input in the dashboard dialog, so a "set" action opens on the current setting.
                                 maxLength: 63
                                 pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                                 type: string
                               default:
+                                description: Default is the pre-filled value (as a string).
                                 type: string
                               description:
+                                description: Description explains the input.
                                 type: string
                               displayName:
+                                description: DisplayName labels the input in the UI.
                                 type: string
                               enum:
+                                description: Enum restricts valid values when Type=enum.
                                 items:
                                   type: string
                                 type: array
                               name:
+                                description: Name is the parameter identifier referenced in the command template as {{.Params.<name>}}.
                                 maxLength: 63
                                 pattern: ^[a-zA-Z_][a-zA-Z0-9_]*$
                                 type: string
                               required:
+                                description: Required, when true, blocks running until the input is set.
                                 type: boolean
                               type:
                                 default: string
+                                description: Type controls the input widget and validation.
                                 enum:
                                 - string
                                 - int
@@ -157,6 +193,7 @@ spec:
                           maxItems: 16
                           type: array
                         transport:
+                          description: Transport selects how the commands reach the game.
                           enum:
                           - rcon
                           - stdin
@@ -167,17 +204,19 @@ spec:
                       type: object
                       x-kubernetes-validations:
                       - message: set exactly one of command or commands
-                        rule: has(self.command) != (has(self.commands) && size(self.commands)
-                          > 0)
+                        rule: has(self.command) != (has(self.commands) && size(self.commands) > 0)
                     maxItems: 32
                     type: array
                   backupFlush:
+                    description: BackupFlush requests an acknowledged checkpoint without disabling writes.
                     enum:
                     - minecraft-save-all
                     type: string
                   lifecycle:
+                    description: Lifecycle configures graceful lifecycle transitions the agent drives over RCON — currently the in-game stop sequence the operator runs before scaling the server down, so the world is saved and shut down cleanly instead of relying on a container SIGTERM.
                     properties:
                       stop:
+                        description: Stop runs, in order, to shut the game down cleanly before the operator scales the server to zero (e.g. ["stop"] for Minecraft, or a warn-then-shutdown sequence).
                         items:
                           type: string
                         maxItems: 16
@@ -187,44 +226,55 @@ spec:
                     - stop
                     type: object
                   mods:
+                    description: Mods declares how the dashboard manages this game's mods/plugins.
                     properties:
                       extensions:
+                        description: Extensions optionally restricts which files in Path are treated as mods (e.g. [".jar"]).
                         items:
                           type: string
                         type: array
                       extract:
+                        description: Extract is the resolved per-loader Extract flag (the operator copies it from the active loader).
                         type: boolean
                       idList:
+                        description: 'IDList declares that this game installs mods by ID rather than by file: the server downloads its own mods given a list of ids, so the operator projects the GameServer''s selected ids into a game-container env var instead of the agent downloading files into a mods directory.'
                         properties:
                           env:
+                            description: Env is the game-container environment variable the rendered id list is projected into (e.g. "ASA_START_PARAMS", "MOD_IDS").
                             maxLength: 64
                             minLength: 1
                             type: string
                           format:
                             default: '{{ids}}'
+                            description: Format renders the joined id list into the env value.
                             maxLength: 128
                             type: string
                           mode:
                             default: replace
+                            description: 'Mode is how the rendered value is applied to Env: "replace" (default) sets Env to the rendered value; "append" concatenates the rendered value onto Env''s existing value (used when the same env also carries user-supplied launch params).'
                             enum:
                             - replace
                             - append
                             type: string
                           separator:
                             default: ','
+                            description: Separator joins the ids.
                             maxLength: 4
                             type: string
                         required:
                         - env
                         type: object
                       install:
+                        description: Install, when set, lets the dashboard add new mods by downloading them into the resolved mods directory.
                         properties:
                           allowedHosts:
+                            description: 'AllowedHosts is the allowlist of hosts the agent may download from: an exact hostname ("cdn.modrinth.com") or a leading-dot suffix (".modrinth.com") matching that host and its subdomains.'
                             items:
                               type: string
                             minItems: 1
                             type: array
                           maxSizeMB:
+                            description: MaxSizeMB caps the download size in mebibytes.
                             format: int32
                             maximum: 4096
                             minimum: 1
@@ -234,44 +284,54 @@ spec:
                         type: object
                       loaders:
                         additionalProperties:
+                          description: ModLoaderSpec is the mods directory for one loader / server-type, selected by the active GameVersion.loader.
                           properties:
                             displayName:
+                              description: DisplayName labels this volume in the Mods tab, e.g. "Plugins (Paper)".
                               type: string
                             extensions:
+                              description: Extensions optionally restricts which files are treated as mods for this loader (e.g. [".jar"], [".dll"]).
                               items:
                                 type: string
                               type: array
                             extract:
+                              description: 'Extract, when true, tells the agent to treat downloaded mods as archives (e.g. Thunderstore .zip): each install unpacks into its own folder under the mods dir so the loader (e.g. BepInEx, which scans recursively) finds the contained files.'
                               type: boolean
                             path:
+                              description: Path is this loader's mods/plugins directory, relative to storage.mountPath (e.g. "plugins", "mods", "bepinex/plugins", "ModPacks").
                               maxLength: 128
                               minLength: 1
                               type: string
                               x-kubernetes-validations:
-                              - message: path must be relative to the data mount and
-                                  must not contain '..'
+                              - message: path must be relative to the data mount and must not contain '..'
                                 rule: '!self.startsWith(''/'') && !self.contains(''..'')'
                           required:
                           - path
                           type: object
+                        description: Loaders maps a loader id (from GameVersion.loader) to its mods directory.
                         maxProperties: 16
                         type: object
                       path:
+                        description: Path is the single shared mods directory, relative to storage.mountPath (e.g. "mods" for Forge/Fabric, "plugins" for Bukkit/Paper).
                         maxLength: 256
                         type: string
                         x-kubernetes-validations:
-                        - message: path must be relative to the data mount and must
-                            not contain '..'
+                        - message: path must be relative to the data mount and must not contain '..'
                           rule: '!self.startsWith(''/'') && !self.contains(''..'')'
                       registry:
+                        description: Registry, when set, lets the dashboard browse and search an external mod registry for this game (in addition to install-by-URL).
                         properties:
                           providers:
+                            description: Providers is the ordered list of registries to offer.
                             items:
+                              description: ModProvider configures one registry engine for a game.
                               properties:
                                 community:
+                                  description: Community is the Thunderstore community slug whose package index to search, e.g. "valheim" (required by the thunderstore provider), or the Nexus Mods game domain slug, e.g. "skyrimspecialedition" (required by the nexus provider).
                                   maxLength: 64
                                   type: string
                                 credentialsSecretRef:
+                                  description: CredentialsSecretRef references a Secret in the GameServer's namespace that holds registry download credentials.
                                   properties:
                                     name:
                                       maxLength: 253
@@ -281,16 +341,20 @@ spec:
                                   - name
                                   type: object
                                 curseforgeGameID:
+                                  description: 'CurseForgeGameID is the numeric CurseForge game the browser searches (Minecraft is 432; ARK: Survival Ascended is 83374 — from CurseForge''s own /v1/games).'
                                   format: int32
                                   type: integer
                                 github:
+                                  description: GitHub binds this provider to one repository's Releases.
                                   properties:
                                     owner:
+                                      description: Owner is the repository owner (user or organization login).
                                       maxLength: 39
                                       minLength: 1
                                       pattern: ^[A-Za-z0-9][A-Za-z0-9-]*$
                                       type: string
                                     repo:
+                                      description: Repo is the repository name.
                                       maxLength: 100
                                       minLength: 1
                                       pattern: ^[A-Za-z0-9._-]+$
@@ -303,71 +367,92 @@ spec:
                                   - repo
                                   type: object
                                 modpacks:
+                                  description: Modpacks, when set, surfaces a Modpacks browser for this provider and declares how installing one is applied.
                                   properties:
                                     adoptVersionFile:
+                                      description: AdoptVersionFile says where the image records the installed pack version, so legacy unpinned packs can be adopted with their version.
                                       properties:
                                         field:
+                                          description: Field is the top-level JSON field holding the version (e.g. "versionId").
                                           maxLength: 64
                                           minLength: 1
                                           type: string
                                         path:
+                                          description: Path is the JSON file, relative to the data mount (e.g. ".modrinth-modpack-manifest.json").
                                           maxLength: 128
                                           minLength: 1
                                           type: string
                                           x-kubernetes-validations:
-                                          - message: path must be relative to the
-                                              data mount and must not contain '..'
+                                          - message: path must be relative to the data mount and must not contain '..'
                                             rule: '!self.startsWith(''/'') && !self.contains(''..'')'
                                       required:
                                       - field
                                       - path
                                       type: object
                                     apiKeyEnv:
+                                      description: APIKeyEnv is the game-image env that receives the shared CurseForge API key (e.g. "CF_API_KEY") through a secretKeyRef to a server-owned Secret, while the admin has key sharing on.
                                       maxLength: 64
                                       pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                                       type: string
                                     env:
+                                      description: 'Env are additional fixed env applied alongside RefEnv when a modpack is active, e.g. {TYPE: MODRINTH} to switch the itzg image into Modrinth-modpack mode.'
                                       items:
+                                        description: EnvVar represents an environment variable present in a Container.
                                         properties:
                                           name:
+                                            description: Name of the environment variable.
                                             type: string
                                           value:
+                                            description: Variable references $(VAR_NAME) are expanded using the previously defined environment variables in the container and any service environment variables.
                                             type: string
                                           valueFrom:
+                                            description: Source for the environment variable's value.
                                             properties:
                                               configMapKeyRef:
+                                                description: Selects a key of a ConfigMap.
                                                 properties:
                                                   key:
+                                                    description: The key to select from the ConfigMap's Data field.
                                                     type: string
                                                   name:
-                                                    default: ""
+                                                    default: ''
+                                                    description: Name of the referent.
                                                     type: string
                                                   optional:
+                                                    description: Specify whether the ConfigMap or its key must be defined
                                                     type: boolean
                                                 required:
                                                 - key
                                                 type: object
                                                 x-kubernetes-map-type: atomic
                                               fieldRef:
+                                                description: 'Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels[''<KEY>'']`, `metadata.annotations[''<KEY>'']`, spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.'
                                                 properties:
                                                   apiVersion:
+                                                    description: Version of the schema the FieldPath is written in terms of, defaults to "v1".
                                                     type: string
                                                   fieldPath:
+                                                    description: Path of the field to select in the specified API version.
                                                     type: string
                                                 required:
                                                 - fieldPath
                                                 type: object
                                                 x-kubernetes-map-type: atomic
                                               fileKeyRef:
+                                                description: FileKeyRef selects a key of the env file.
                                                 properties:
                                                   key:
+                                                    description: The key within the env file.
                                                     type: string
                                                   optional:
                                                     default: false
+                                                    description: Specify whether the file or its key must be defined.
                                                     type: boolean
                                                   path:
+                                                    description: The path within the volume from which to select the file.
                                                     type: string
                                                   volumeName:
+                                                    description: The name of the volume mount containing the env file.
                                                     type: string
                                                 required:
                                                 - key
@@ -376,29 +461,37 @@ spec:
                                                 type: object
                                                 x-kubernetes-map-type: atomic
                                               resourceFieldRef:
+                                                description: 'Selects a resource of the container: only resources limits and requests (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.'
                                                 properties:
                                                   containerName:
+                                                    description: 'Container name: required for volumes, optional for env vars'
                                                     type: string
                                                   divisor:
                                                     anyOf:
                                                     - type: integer
                                                     - type: string
+                                                    description: Specifies the output format of the exposed resources, defaults to "1"
                                                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                                     x-kubernetes-int-or-string: true
                                                   resource:
+                                                    description: 'Required: resource to select'
                                                     type: string
                                                 required:
                                                 - resource
                                                 type: object
                                                 x-kubernetes-map-type: atomic
                                               secretKeyRef:
+                                                description: Selects a key of a secret in the pod's namespace
                                                 properties:
                                                   key:
+                                                    description: The key of the secret to select from.
                                                     type: string
                                                   name:
-                                                    default: ""
+                                                    default: ''
+                                                    description: Name of the referent.
                                                     type: string
                                                   optional:
+                                                    description: Specify whether the Secret or its key must be defined
                                                     type: boolean
                                                 required:
                                                 - key
@@ -411,6 +504,7 @@ spec:
                                       maxItems: 16
                                       type: array
                                     installMarkers:
+                                      description: InstallMarkers lists files, relative to the data mount, in which the image records a finished pack install without checking that the mods are still there (e.g. ".ftb-installed").
                                       items:
                                         maxLength: 128
                                         minLength: 1
@@ -418,33 +512,37 @@ spec:
                                       maxItems: 4
                                       type: array
                                       x-kubernetes-validations:
-                                      - message: installMarkers entries must be relative
-                                          to the data mount and must not contain '..'
+                                      - message: installMarkers entries must be relative to the data mount and must not contain '..'
                                         rule: self.all(p, !p.startsWith('/') && !p.contains('..'))
                                     missingFilesPath:
+                                      description: MissingFilesPath is the file, relative to the data mount, where the image lists files that need a manual download (e.g. "MODS_NEED_DOWNLOAD.txt").
                                       maxLength: 128
                                       type: string
                                       x-kubernetes-validations:
-                                      - message: missingFilesPath must be relative
-                                          to the data mount and must not contain '..'
+                                      - message: missingFilesPath must be relative to the data mount and must not contain '..'
                                         rule: '!self.startsWith(''/'') && !self.contains(''..'')'
                                     needsKeyImageTags:
+                                      description: NeedsKeyImageTags lists image tags (the part after ":" and before "@") that have no built-in CurseForge key.
                                       items:
                                         maxLength: 64
                                         type: string
                                       maxItems: 8
                                       type: array
                                     refEnv:
+                                      description: RefEnv, when set, is the game-image env the operator points at the chosen modpack reference (slug/URL) — e.g. "MODRINTH_MODPACK" for the itzg image.
                                       maxLength: 64
                                       type: string
                                     versionEnv:
+                                      description: VersionEnv is the game-image env the operator sets to the pinned pack version id (e.g. "MODRINTH_VERSION", "CF_FILE_ID", "FTB_MODPACK_VERSION_ID").
                                       maxLength: 64
                                       pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                                       type: string
                                   type: object
                                 modpacksOnly:
+                                  description: 'ModpacksOnly hides this provider from the Mods tab: it is offered only in the Modpacks tab (e.g. "ftb", whose registry has packs but no single-mod listing).'
                                   type: boolean
                                 provider:
+                                  description: 'Provider names the built-in registry engine: "modrinth" (Minecraft mods/plugins, keyless), "thunderstore" (BepInEx games, keyless, per-community), "curseforge" (mods/modpacks for the game identified by CurseForgeGameID, needs an API key), "hangar" (PaperMC plugins, keyless), "factorio" (the official Factorio mod portal; browse is keyless, downloads need the player''s own factorio.com credentials so installs hand off to the from-URL form), "steam" (Steam Workshop browse, needs a Steam Web API key; see SteamAppID — Workshop content has no download URL, so it''s a preview-only browser wired to modpacks.refEnv for collection-based games like Garry''s Mod/CS2), "nexus" (Nexus Mods, needs an API key, browse-only for the same reason as steam — see Community for its per-game domain slug), "spigot" (SpigotMC plugins via the Spiget API, keyless), "github" (one repository''s Releases stand in for versions, keyless but rate-limited — see GitHub), or "umod" (Rust/Hurtworld/7 Days to Die''s Oxide/uMod plugin ecosystem, keyless), or "ftb" (Feed The Beast modpacks, keyless, modpack-only: it has no single-mod browse).'
                                   enum:
                                   - modrinth
                                   - thunderstore
@@ -459,6 +557,7 @@ spec:
                                   - ftb
                                   type: string
                                 steamAppID:
+                                  description: SteamAppID is the Steam application id this provider browses (e.g. 4000 for Garry's Mod, 730 for Counter-Strike 2) — it facets the Workshop search to that app's items/collections.
                                   format: int32
                                   minimum: 1
                                   type: integer
@@ -467,18 +566,13 @@ spec:
                               type: object
                               x-kubernetes-validations:
                               - message: steamAppID is required when provider is steam
-                                rule: self.provider != 'steam' || (has(self.steamAppID)
-                                  && self.steamAppID > 0)
+                                rule: self.provider != 'steam' || (has(self.steamAppID) && self.steamAppID > 0)
                               - message: github is required when provider is github
                                 rule: self.provider != 'github' || has(self.github)
-                              - message: curseforgeGameID is required when provider
-                                  is curseforge
-                                rule: self.provider != 'curseforge' || (has(self.curseforgeGameID)
-                                  && self.curseforgeGameID > 0)
-                              - message: modpacks.apiKeyEnv is only valid when provider
-                                  is curseforge
-                                rule: '!has(self.modpacks) || !has(self.modpacks.apiKeyEnv)
-                                  || self.provider == ''curseforge'''
+                              - message: curseforgeGameID is required when provider is curseforge
+                                rule: self.provider != 'curseforge' || (has(self.curseforgeGameID) && self.curseforgeGameID > 0)
+                              - message: modpacks.apiKeyEnv is only valid when provider is curseforge
+                                rule: '!has(self.modpacks) || !has(self.modpacks.apiKeyEnv) || self.provider == ''curseforge'''
                             maxItems: 8
                             minItems: 1
                             type: array
@@ -487,20 +581,23 @@ spec:
                         type: object
                     type: object
                     x-kubernetes-validations:
-                    - message: mods requires path, at least one loaders entry, or
-                        idList
-                      rule: has(self.path) || (has(self.loaders) && size(self.loaders)
-                        > 0) || has(self.idList)
+                    - message: mods requires path, at least one loaders entry, or idList
+                      rule: has(self.path) || (has(self.loaders) && size(self.loaders) > 0) || has(self.idList)
                   players:
+                    description: Players configures the moderation actions on the Players tab.
                     properties:
                       ban:
+                        description: Ban bans a player.
                         type: string
                       banList:
+                        description: BanList configures reading the current ban list.
                         properties:
                           command:
+                            description: Command prints the ban list (e.g. "banlist players").
                             minLength: 1
                             type: string
                           entryRegex:
+                            description: EntryRegex matches one banned player per output line, using the named groups "name" (required), "source" and "reason" (optional).
                             minLength: 1
                             type: string
                         required:
@@ -508,27 +605,34 @@ spec:
                         - entryRegex
                         type: object
                       kick:
+                        description: Kick disconnects a player, e.g. "kick {{.Player}}{{if .Reason}} {{.Reason}}{{end}}".
                         type: string
                       list:
+                        description: List configures how the online player list is read.
                         properties:
                           command:
+                            description: Command is the console/RCON command that prints the online players (e.g. "list").
                             maxLength: 256
                             minLength: 1
                             type: string
                           entryRegex:
+                            description: EntryRegex optionally extracts one player name per match from the command output (first capture group, or whole match if no group).
                             maxLength: 512
                             type: string
                         required:
                         - command
                         type: object
                       query:
+                        description: Query reads the online player count from a server query protocol instead of the console, for games with no console that lists players (Valheim has no RCON at all).
                         properties:
                           port:
+                            description: 'Port is the UDP port, inside the pod, that answers the query: for Valheim, 2457 (the game port plus one).'
                             format: int32
                             maximum: 65535
                             minimum: 1
                             type: integer
                           protocol:
+                            description: Protocol is the query protocol.
                             enum:
                             - a2s
                             type: string
@@ -537,19 +641,25 @@ spec:
                         - protocol
                         type: object
                       unban:
+                        description: Unban lifts a ban, e.g. "pardon {{.Player}}".
                         type: string
                       whitelist:
+                        description: Whitelist configures the allow-list management actions on the Players tab (list / add / remove).
                         properties:
                           add:
+                            description: Add adds a player, e.g. "whitelist add {{.Player}}".
                             minLength: 1
                             type: string
                           list:
+                            description: List prints the current whitelist (e.g. "whitelist list").
                             minLength: 1
                             type: string
                           listRegex:
+                            description: ListRegex extracts whitelisted names from the List output.
                             minLength: 1
                             type: string
                           remove:
+                            description: Remove removes a player, e.g. "whitelist remove {{.Player}}".
                             minLength: 1
                             type: string
                         required:
@@ -560,15 +670,19 @@ spec:
                         type: object
                     type: object
                   quiesce:
+                    description: Quiesce configures how in-flight game state is flushed to disk before a backup snapshot (and resumed afterwards).
                     properties:
                       failurePattern:
+                        description: FailurePattern, when it matches a quiesce command's output (case-insensitive regex), treats the step as failed even though the command itself returned successfully.
                         type: string
                       quiesce:
+                        description: Quiesce runs before the snapshot, in order (e.g. ["save-off", "save-all flush"]).
                         items:
                           type: string
                         minItems: 1
                         type: array
                       unquiesce:
+                        description: Unquiesce runs after the snapshot (e.g. ["save-on"]).
                         items:
                           type: string
                         minItems: 1
@@ -578,23 +692,31 @@ spec:
                     - unquiesce
                     type: object
                   status:
+                    description: Status declares game-specific live metrics shown on the Overview tab, each read via an RCON command parsed by a named-group regex.
                     properties:
                       metrics:
+                        description: Metrics are the per-game readouts.
                         items:
+                          description: StatusMetricSpec reads one live metric from an RCON command's output.
                           properties:
                             command:
+                              description: Command is the RCON command whose output is parsed.
                               minLength: 1
                               type: string
                             displayName:
+                              description: DisplayName labels the metric in the UI.
                               minLength: 1
                               type: string
                             id:
+                              description: ID is a stable identifier, unique within the template's metrics.
                               maxLength: 63
                               pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                               type: string
                             performance:
+                              description: Performance opts this existing readout into cached numeric monitoring.
                               properties:
                                 degradedThreshold:
+                                  description: DegradedThreshold is a finite nonnegative decimal string in the input unit.
                                   maxLength: 16
                                   pattern: ^(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$
                                   type: string
@@ -615,15 +737,14 @@ spec:
                               - unit
                               type: object
                               x-kubernetes-validations:
-                              - message: duration requires seconds/milliseconds; rates
-                                  require per_second
-                                rule: 'self.signal == ''tick_duration'' ? self.unit
-                                  in [''seconds'', ''milliseconds''] : self.unit ==
-                                  ''per_second'''
+                              - message: duration requires seconds/milliseconds; rates require per_second
+                                rule: 'self.signal == ''tick_duration'' ? self.unit in [''seconds'', ''milliseconds''] : self.unit == ''per_second'''
                             regex:
+                              description: 'Regex extracts the value via the named group "value", e.g. `TPS: (?P<value>[0-9.]+)`.'
                               minLength: 1
                               type: string
                             unit:
+                              description: Unit is an optional suffix shown after the value (e.g. "ms", "TPS").
                               type: string
                           required:
                           - command
@@ -639,6 +760,7 @@ spec:
                 - message: choose a flush-only checkpoint or a write-freeze declaration
                   rule: '!(has(self.backupFlush) && has(self.quiesce))'
               categories:
+                description: Categories group this game in the dashboard's catalog and Create Server picker (e.g. ["Survival", "Sandbox"]).
                 items:
                   maxLength: 32
                   minLength: 1
@@ -646,21 +768,25 @@ spec:
                 maxItems: 8
                 type: array
               command:
+                description: Command / Args override the container image entrypoint when set.
                 items:
                   type: string
                 type: array
               configFiles:
+                description: ConfigFiles declares files the operator renders from the resolved config values and places under Storage.MountPath before the game starts.
                 items:
+                  description: ConfigFile is a single operator-rendered file on the game's data volume.
                   properties:
                     path:
+                      description: Path is where the rendered file lands, relative to Storage.MountPath (e.g. "serverconfig.txt", "cfg/server.cfg").
                       maxLength: 512
                       minLength: 1
                       type: string
                       x-kubernetes-validations:
-                      - message: path must be relative to the data mount and must
-                          not contain '..'
+                      - message: path must be relative to the data mount and must not contain '..'
                         rule: '!self.startsWith(''/'') && !self.contains(''..'')'
                     template:
+                      description: Template is a Go text/template rendered with `.Values` (every configSchema field name mapped to its resolved value, "" when an optional field is unset) and `.Server` (`.Name`, `.Namespace`).
                       minLength: 1
                       type: string
                   required:
@@ -670,6 +796,7 @@ spec:
                 maxItems: 32
                 type: array
               configSchema:
+                description: ConfigSchema declares user-tunable fields surfaced in the Create Server wizard.
                 items:
                   anyOf:
                   - properties:
@@ -679,12 +806,16 @@ spec:
                   - properties:
                       name:
                         pattern: ^[-._a-zA-Z0-9]+$
+                  description: ConfigField is a single user-tunable setting surfaced in the wizard.
                   properties:
                     applyOnRestart:
+                      description: ApplyOnRestart stages this environment value for the next container start.
                       type: boolean
                     autoFromMemoryLimit:
+                      description: 'AutoFromMemoryLimit, when set, computes this field''s value from the game container''s effective memory limit whenever neither GameServer.spec.config nor Default provides one: floor(limit × percent / 100), rendered as whole mebibytes with an "M" suffix (e.g. "6144M").'
                       properties:
                         percent:
+                          description: Percent of the memory limit the computed value takes.
                           format: int32
                           maximum: 100
                           minimum: 1
@@ -693,44 +824,57 @@ spec:
                       - percent
                       type: object
                     default:
+                      description: Default is the default value (as a string) rendered in the wizard.
                       type: string
                     description:
+                      description: Description explains the field to end users.
                       type: string
                     displayName:
+                      description: DisplayName is shown in the UI.
                       type: string
                     enum:
+                      description: Enum restricts valid values when Type=enum.
                       items:
                         type: string
                       type: array
                     envName:
+                      description: EnvName, when set, is the env var name the value is exported as instead of Name (Target "env" only).
                       maxLength: 253
                       pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                       type: string
                     max:
+                      description: Max is the maximum numeric value for int-typed fields.
                       format: int64
                       type: integer
                     maxLength:
+                      description: MaxLength is the maximum string length for string and password-typed fields.
                       format: int32
                       type: integer
                     min:
+                      description: Min is the minimum numeric value for int-typed fields.
                       format: int64
                       type: integer
                     minLength:
+                      description: MinLength is the minimum string length for string and password-typed fields.
                       format: int32
                       type: integer
                     name:
+                      description: Name is the field identifier and the key in GameServer.spec.config.
                       minLength: 1
                       type: string
                     required:
+                      description: Required, when true, blocks wizard submission if unset.
                       type: boolean
                     target:
                       default: env
+                      description: Target controls where the value is applied.
                       enum:
                       - env
                       - file
                       type: string
                     type:
                       default: string
+                      description: Type controls the input widget in the wizard.
                       enum:
                       - string
                       - int
@@ -744,34 +888,37 @@ spec:
                   type: object
                   x-kubernetes-validations:
                   - message: envName applies only to target env fields
-                    rule: '!has(self.envName) || !has(self.target) || self.target
-                      == ''env'''
+                    rule: '!has(self.envName) || !has(self.target) || self.target == ''env'''
                   - message: applyOnRestart requires an environment field
-                    rule: '!has(self.applyOnRestart) || !self.applyOnRestart || !has(self.target)
-                      || self.target == ''env'''
-                  - message: applyOnRestart requires a Secret key name of at most
-                      253 characters that is not '.' and does not start with '..'
-                    rule: '!has(self.applyOnRestart) || !self.applyOnRestart || (size(self.name)
-                      <= 253 && self.name != ''.'' && !self.name.startsWith(''..''))'
+                    rule: '!has(self.applyOnRestart) || !self.applyOnRestart || !has(self.target) || self.target == ''env'''
+                  - message: applyOnRestart requires a Secret key name of at most 253 characters that is not '.' and does not start with '..'
+                    rule: '!has(self.applyOnRestart) || !self.applyOnRestart || (size(self.name) <= 253 && self.name != ''.'' && !self.name.startsWith(''..''))'
                 type: array
               consoleMode:
+                description: ConsoleMode controls how the dashboard's Console tab attaches to the running game.
                 enum:
                 - rcon
                 - pty
                 - none
                 type: string
               customVersion:
+                description: 'CustomVersion, when set, lets a server run a game version that is not in Versions: the user types the version and picks a loader, and the operator resolves the image and env from this rule (spec 050).'
                 properties:
                   displayName:
+                    description: DisplayName labels the choice in the version picker.
                     maxLength: 64
                     type: string
                   images:
+                    description: 'Images maps release versions to images: the first entry whose Below is above the version wins; the last entry has no Below.'
                     items:
+                      description: CustomVersionImage is one image range of a custom version rule.
                       properties:
                         below:
+                          description: Below is the exclusive upper bound of the range (a release such as "1.17" or a weekly id such as "21w19").
                           maxLength: 32
                           type: string
                         image:
+                          description: Image is the pinned container reference for the range.
                           maxLength: 512
                           minLength: 1
                           type: string
@@ -782,54 +929,74 @@ spec:
                     minItems: 1
                     type: array
                   loaders:
+                    description: Loaders are the loaders a custom version can run with.
                     items:
+                      description: CustomVersionLoader is one loader offered for custom versions.
                       properties:
                         displayName:
+                          description: DisplayName labels the loader in the picker, e.g. "Forge".
                           maxLength: 64
                           minLength: 1
                           type: string
                         env:
+                          description: Env is applied for this loader before VersionEnv, e.g. TYPE=FORGE.
                           items:
+                            description: EnvVar represents an environment variable present in a Container.
                             properties:
                               name:
+                                description: Name of the environment variable.
                                 type: string
                               value:
+                                description: Variable references $(VAR_NAME) are expanded using the previously defined environment variables in the container and any service environment variables.
                                 type: string
                               valueFrom:
+                                description: Source for the environment variable's value.
                                 properties:
                                   configMapKeyRef:
+                                    description: Selects a key of a ConfigMap.
                                     properties:
                                       key:
+                                        description: The key to select from the ConfigMap's Data field.
                                         type: string
                                       name:
-                                        default: ""
+                                        default: ''
+                                        description: Name of the referent.
                                         type: string
                                       optional:
+                                        description: Specify whether the ConfigMap or its key must be defined
                                         type: boolean
                                     required:
                                     - key
                                     type: object
                                     x-kubernetes-map-type: atomic
                                   fieldRef:
+                                    description: 'Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels[''<KEY>'']`, `metadata.annotations[''<KEY>'']`, spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.'
                                     properties:
                                       apiVersion:
+                                        description: Version of the schema the FieldPath is written in terms of, defaults to "v1".
                                         type: string
                                       fieldPath:
+                                        description: Path of the field to select in the specified API version.
                                         type: string
                                     required:
                                     - fieldPath
                                     type: object
                                     x-kubernetes-map-type: atomic
                                   fileKeyRef:
+                                    description: FileKeyRef selects a key of the env file.
                                     properties:
                                       key:
+                                        description: The key within the env file.
                                         type: string
                                       optional:
                                         default: false
+                                        description: Specify whether the file or its key must be defined.
                                         type: boolean
                                       path:
+                                        description: The path within the volume from which to select the file.
                                         type: string
                                       volumeName:
+                                        description: The name of the volume mount containing the env file.
                                         type: string
                                     required:
                                     - key
@@ -838,29 +1005,37 @@ spec:
                                     type: object
                                     x-kubernetes-map-type: atomic
                                   resourceFieldRef:
+                                    description: 'Selects a resource of the container: only resources limits and requests (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.'
                                     properties:
                                       containerName:
+                                        description: 'Container name: required for volumes, optional for env vars'
                                         type: string
                                       divisor:
                                         anyOf:
                                         - type: integer
                                         - type: string
+                                        description: Specifies the output format of the exposed resources, defaults to "1"
                                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                         x-kubernetes-int-or-string: true
                                       resource:
+                                        description: 'Required: resource to select'
                                         type: string
                                     required:
                                     - resource
                                     type: object
                                     x-kubernetes-map-type: atomic
                                   secretKeyRef:
+                                    description: Selects a key of a secret in the pod's namespace
                                     properties:
                                       key:
+                                        description: The key of the secret to select from.
                                         type: string
                                       name:
-                                        default: ""
+                                        default: ''
+                                        description: Name of the referent.
                                         type: string
                                       optional:
+                                        description: Specify whether the Secret or its key must be defined
                                         type: boolean
                                     required:
                                     - key
@@ -873,6 +1048,7 @@ spec:
                           maxItems: 16
                           type: array
                         loader:
+                          description: Loader is the mod-loader key, as GameVersion.Loader.
                           maxLength: 40
                           pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                           type: string
@@ -887,19 +1063,25 @@ spec:
                     - loader
                     x-kubernetes-list-type: map
                   pattern:
+                    description: Pattern is an anchored regular expression the typed version must match.
                     maxLength: 512
                     minLength: 1
                     type: string
                   placeholder:
+                    description: Placeholder is the example shown in the empty version field, e.g. "1.7.10".
                     maxLength: 32
                     type: string
                   snapshotImages:
+                    description: SnapshotImages maps weekly snapshots (YYwNNx) to images, with bounds written as YYwNN.
                     items:
+                      description: CustomVersionImage is one image range of a custom version rule.
                       properties:
                         below:
+                          description: Below is the exclusive upper bound of the range (a release such as "1.17" or a weekly id such as "21w19").
                           maxLength: 32
                           type: string
                         image:
+                          description: Image is the pinned container reference for the range.
                           maxLength: 512
                           minLength: 1
                           type: string
@@ -909,6 +1091,7 @@ spec:
                     maxItems: 16
                     type: array
                   versionEnv:
+                    description: VersionEnv is the env var that receives the typed version, e.g. VERSION for itzg/minecraft-server.
                     maxLength: 128
                     pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                     type: string
@@ -919,52 +1102,71 @@ spec:
                 - versionEnv
                 type: object
               description:
+                description: Description is free-form markdown describing the template.
                 type: string
               displayName:
+                description: DisplayName is a human-friendly label shown in the dashboard.
                 minLength: 1
                 type: string
               env:
+                description: Env is the default environment for the game container.
                 items:
+                  description: EnvVar represents an environment variable present in a Container.
                   properties:
                     name:
+                      description: Name of the environment variable.
                       type: string
                     value:
+                      description: Variable references $(VAR_NAME) are expanded using the previously defined environment variables in the container and any service environment variables.
                       type: string
                     valueFrom:
+                      description: Source for the environment variable's value.
                       properties:
                         configMapKeyRef:
+                          description: Selects a key of a ConfigMap.
                           properties:
                             key:
+                              description: The key to select from the ConfigMap's Data field.
                               type: string
                             name:
-                              default: ""
+                              default: ''
+                              description: Name of the referent.
                               type: string
                             optional:
+                              description: Specify whether the ConfigMap or its key must be defined
                               type: boolean
                           required:
                           - key
                           type: object
                           x-kubernetes-map-type: atomic
                         fieldRef:
+                          description: 'Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels[''<KEY>'']`, `metadata.annotations[''<KEY>'']`, spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.'
                           properties:
                             apiVersion:
+                              description: Version of the schema the FieldPath is written in terms of, defaults to "v1".
                               type: string
                             fieldPath:
+                              description: Path of the field to select in the specified API version.
                               type: string
                           required:
                           - fieldPath
                           type: object
                           x-kubernetes-map-type: atomic
                         fileKeyRef:
+                          description: FileKeyRef selects a key of the env file.
                           properties:
                             key:
+                              description: The key within the env file.
                               type: string
                             optional:
                               default: false
+                              description: Specify whether the file or its key must be defined.
                               type: boolean
                             path:
+                              description: The path within the volume from which to select the file.
                               type: string
                             volumeName:
+                              description: The name of the volume mount containing the env file.
                               type: string
                           required:
                           - key
@@ -973,29 +1175,37 @@ spec:
                           type: object
                           x-kubernetes-map-type: atomic
                         resourceFieldRef:
+                          description: 'Selects a resource of the container: only resources limits and requests (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.'
                           properties:
                             containerName:
+                              description: 'Container name: required for volumes, optional for env vars'
                               type: string
                             divisor:
                               anyOf:
                               - type: integer
                               - type: string
+                              description: Specifies the output format of the exposed resources, defaults to "1"
                               pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                               x-kubernetes-int-or-string: true
                             resource:
+                              description: 'Required: resource to select'
                               type: string
                           required:
                           - resource
                           type: object
                           x-kubernetes-map-type: atomic
                         secretKeyRef:
+                          description: Selects a key of a secret in the pod's namespace
                           properties:
                             key:
+                              description: The key of the secret to select from.
                               type: string
                             name:
-                              default: ""
+                              default: ''
+                              description: Name of the referent.
                               type: string
                             optional:
+                              description: Specify whether the Secret or its key must be defined
                               type: boolean
                           required:
                           - key
@@ -1007,37 +1217,48 @@ spec:
                   type: object
                 type: array
               game:
+                description: Game is the canonical game identifier (e.g. "minecraft-java", "valheim", "factorio").
                 minLength: 1
                 type: string
               icon:
+                description: Icon is an optional URL or data URI shown in the catalog.
                 type: string
               image:
+                description: Image is the default container image (e.g. "itzg/minecraft-server:2025.1.0").
                 minLength: 1
                 type: string
               logPath:
+                description: LogPath is the file holding the game's primary log, as seen from inside the pod (e.g. "/data/logs/latest.log").
                 type: string
               ports:
+                description: Ports declares exposed ports on the game container.
                 items:
+                  description: GamePort is a single exposed port.
                   properties:
                     advertise:
                       default: true
+                      description: Advertise controls whether this port is exposed to users via GameServer.Spec.Networking.
                       type: boolean
                     containerPort:
+                      description: ContainerPort is the port the game listens on inside the pod.
                       format: int32
                       maximum: 65535
                       minimum: 1
                       type: integer
                     name:
+                      description: Name is a DNS-label port identifier (e.g. "game", "query", "rcon").
                       minLength: 1
                       type: string
                     protocol:
                       default: TCP
+                      description: Protocol is one of TCP, UDP.
                       enum:
                       - TCP
                       - UDP
                       type: string
                     wakeProtocol:
                       default: generic
+                      description: WakeProtocol selects the parser the wake sentinel applies to this port while the server is asleep.
                       enum:
                       - minecraft
                       - terraria
@@ -1050,43 +1271,58 @@ spec:
                   type: object
                 type: array
               probes:
+                description: Probes are the default readiness/liveness/startup probes for the game container.
                 properties:
                   liveness:
+                    description: Probe describes a health check to be performed against a container to determine whether it is alive or ready to receive traffic.
                     properties:
                       exec:
+                        description: Exec specifies a command to execute in the container.
                         properties:
                           command:
+                            description: Command is the command line to execute inside the container, the working directory for the command is root ('/') in the container's filesystem.
                             items:
                               type: string
                             type: array
                             x-kubernetes-list-type: atomic
                         type: object
                       failureThreshold:
+                        description: Minimum consecutive failures for the probe to be considered failed after having succeeded.
                         format: int32
                         type: integer
                       grpc:
+                        description: GRPC specifies a GRPC HealthCheckRequest.
                         properties:
                           mode:
+                            description: mode specifies the connection mode for the gRPC health probe.
                             type: string
                           port:
+                            description: Port number of the gRPC service.
                             format: int32
                             type: integer
                           service:
-                            default: ""
+                            default: ''
+                            description: Service is the name of the service to place in the gRPC HealthCheckRequest (see https://github.com/grpc/grpc/blob/master/doc/health-checking.md).
                             type: string
                         required:
                         - port
                         type: object
                       httpGet:
+                        description: HTTPGet specifies an HTTP GET request to perform.
                         properties:
                           host:
+                            description: Host name to connect to, defaults to the pod IP.
                             type: string
                           httpHeaders:
+                            description: Custom headers to set in the request.
                             items:
+                              description: HTTPHeader describes a custom header to be used in HTTP probes
                               properties:
                                 name:
+                                  description: The header field name.
                                   type: string
                                 value:
+                                  description: The header field value
                                   type: string
                               required:
                               - name
@@ -1095,92 +1331,116 @@ spec:
                             type: array
                             x-kubernetes-list-type: atomic
                           path:
+                            description: Path to access on the HTTP server.
                             type: string
                           port:
                             anyOf:
                             - type: integer
                             - type: string
+                            description: Name or number of the port to access on the container.
                             x-kubernetes-int-or-string: true
                           protocol:
+                            description: Protocol selects the wire protocol for the probe connection.
                             type: string
                           scheme:
+                            description: Scheme to use for connecting to the host.
                             type: string
                         required:
                         - port
                         type: object
                       initialDelaySeconds:
+                        description: Number of seconds after the container has started before liveness probes are initiated.
                         format: int32
                         type: integer
                       periodSeconds:
+                        description: How often (in seconds) to perform the probe.
                         format: int32
                         type: integer
                       successThreshold:
+                        description: Minimum consecutive successes for the probe to be considered successful after having failed.
                         format: int32
                         type: integer
                       tcpSocket:
+                        description: TCPSocket specifies a connection to a TCP port.
                         properties:
                           host:
+                            description: 'Optional: Host name to connect to, defaults to the pod IP.'
                             type: string
                           port:
                             anyOf:
                             - type: integer
                             - type: string
+                            description: Number or name of the port to access on the container.
                             x-kubernetes-int-or-string: true
                         required:
                         - port
                         type: object
                       terminationGracePeriodSeconds:
+                        description: Optional duration in seconds the pod needs to terminate gracefully upon probe failure.
                         format: int64
                         type: integer
                       timeoutSeconds:
+                        description: Number of seconds after which the probe times out.
                         format: int32
                         type: integer
                     type: object
                     x-kubernetes-validations:
                     - fieldPath: .httpGet.host
                       message: omit httpGet.host to probe the game pod
-                      rule: '!has(self.httpGet) || !has(self.httpGet.host) || self.httpGet.host
-                        == '''''
+                      rule: '!has(self.httpGet) || !has(self.httpGet.host) || self.httpGet.host == '''''
                     - fieldPath: .tcpSocket.host
                       message: omit tcpSocket.host to probe the game pod
-                      rule: '!has(self.tcpSocket) || !has(self.tcpSocket.host) ||
-                        self.tcpSocket.host == '''''
+                      rule: '!has(self.tcpSocket) || !has(self.tcpSocket.host) || self.tcpSocket.host == '''''
                   readiness:
+                    description: Probe describes a health check to be performed against a container to determine whether it is alive or ready to receive traffic.
                     properties:
                       exec:
+                        description: Exec specifies a command to execute in the container.
                         properties:
                           command:
+                            description: Command is the command line to execute inside the container, the working directory for the command is root ('/') in the container's filesystem.
                             items:
                               type: string
                             type: array
                             x-kubernetes-list-type: atomic
                         type: object
                       failureThreshold:
+                        description: Minimum consecutive failures for the probe to be considered failed after having succeeded.
                         format: int32
                         type: integer
                       grpc:
+                        description: GRPC specifies a GRPC HealthCheckRequest.
                         properties:
                           mode:
+                            description: mode specifies the connection mode for the gRPC health probe.
                             type: string
                           port:
+                            description: Port number of the gRPC service.
                             format: int32
                             type: integer
                           service:
-                            default: ""
+                            default: ''
+                            description: Service is the name of the service to place in the gRPC HealthCheckRequest (see https://github.com/grpc/grpc/blob/master/doc/health-checking.md).
                             type: string
                         required:
                         - port
                         type: object
                       httpGet:
+                        description: HTTPGet specifies an HTTP GET request to perform.
                         properties:
                           host:
+                            description: Host name to connect to, defaults to the pod IP.
                             type: string
                           httpHeaders:
+                            description: Custom headers to set in the request.
                             items:
+                              description: HTTPHeader describes a custom header to be used in HTTP probes
                               properties:
                                 name:
+                                  description: The header field name.
                                   type: string
                                 value:
+                                  description: The header field value
                                   type: string
                               required:
                               - name
@@ -1189,92 +1449,116 @@ spec:
                             type: array
                             x-kubernetes-list-type: atomic
                           path:
+                            description: Path to access on the HTTP server.
                             type: string
                           port:
                             anyOf:
                             - type: integer
                             - type: string
+                            description: Name or number of the port to access on the container.
                             x-kubernetes-int-or-string: true
                           protocol:
+                            description: Protocol selects the wire protocol for the probe connection.
                             type: string
                           scheme:
+                            description: Scheme to use for connecting to the host.
                             type: string
                         required:
                         - port
                         type: object
                       initialDelaySeconds:
+                        description: Number of seconds after the container has started before liveness probes are initiated.
                         format: int32
                         type: integer
                       periodSeconds:
+                        description: How often (in seconds) to perform the probe.
                         format: int32
                         type: integer
                       successThreshold:
+                        description: Minimum consecutive successes for the probe to be considered successful after having failed.
                         format: int32
                         type: integer
                       tcpSocket:
+                        description: TCPSocket specifies a connection to a TCP port.
                         properties:
                           host:
+                            description: 'Optional: Host name to connect to, defaults to the pod IP.'
                             type: string
                           port:
                             anyOf:
                             - type: integer
                             - type: string
+                            description: Number or name of the port to access on the container.
                             x-kubernetes-int-or-string: true
                         required:
                         - port
                         type: object
                       terminationGracePeriodSeconds:
+                        description: Optional duration in seconds the pod needs to terminate gracefully upon probe failure.
                         format: int64
                         type: integer
                       timeoutSeconds:
+                        description: Number of seconds after which the probe times out.
                         format: int32
                         type: integer
                     type: object
                     x-kubernetes-validations:
                     - fieldPath: .httpGet.host
                       message: omit httpGet.host to probe the game pod
-                      rule: '!has(self.httpGet) || !has(self.httpGet.host) || self.httpGet.host
-                        == '''''
+                      rule: '!has(self.httpGet) || !has(self.httpGet.host) || self.httpGet.host == '''''
                     - fieldPath: .tcpSocket.host
                       message: omit tcpSocket.host to probe the game pod
-                      rule: '!has(self.tcpSocket) || !has(self.tcpSocket.host) ||
-                        self.tcpSocket.host == '''''
+                      rule: '!has(self.tcpSocket) || !has(self.tcpSocket.host) || self.tcpSocket.host == '''''
                   startup:
+                    description: Probe describes a health check to be performed against a container to determine whether it is alive or ready to receive traffic.
                     properties:
                       exec:
+                        description: Exec specifies a command to execute in the container.
                         properties:
                           command:
+                            description: Command is the command line to execute inside the container, the working directory for the command is root ('/') in the container's filesystem.
                             items:
                               type: string
                             type: array
                             x-kubernetes-list-type: atomic
                         type: object
                       failureThreshold:
+                        description: Minimum consecutive failures for the probe to be considered failed after having succeeded.
                         format: int32
                         type: integer
                       grpc:
+                        description: GRPC specifies a GRPC HealthCheckRequest.
                         properties:
                           mode:
+                            description: mode specifies the connection mode for the gRPC health probe.
                             type: string
                           port:
+                            description: Port number of the gRPC service.
                             format: int32
                             type: integer
                           service:
-                            default: ""
+                            default: ''
+                            description: Service is the name of the service to place in the gRPC HealthCheckRequest (see https://github.com/grpc/grpc/blob/master/doc/health-checking.md).
                             type: string
                         required:
                         - port
                         type: object
                       httpGet:
+                        description: HTTPGet specifies an HTTP GET request to perform.
                         properties:
                           host:
+                            description: Host name to connect to, defaults to the pod IP.
                             type: string
                           httpHeaders:
+                            description: Custom headers to set in the request.
                             items:
+                              description: HTTPHeader describes a custom header to be used in HTTP probes
                               properties:
                                 name:
+                                  description: The header field name.
                                   type: string
                                 value:
+                                  description: The header field value
                                   type: string
                               required:
                               - name
@@ -1283,69 +1567,84 @@ spec:
                             type: array
                             x-kubernetes-list-type: atomic
                           path:
+                            description: Path to access on the HTTP server.
                             type: string
                           port:
                             anyOf:
                             - type: integer
                             - type: string
+                            description: Name or number of the port to access on the container.
                             x-kubernetes-int-or-string: true
                           protocol:
+                            description: Protocol selects the wire protocol for the probe connection.
                             type: string
                           scheme:
+                            description: Scheme to use for connecting to the host.
                             type: string
                         required:
                         - port
                         type: object
                       initialDelaySeconds:
+                        description: Number of seconds after the container has started before liveness probes are initiated.
                         format: int32
                         type: integer
                       periodSeconds:
+                        description: How often (in seconds) to perform the probe.
                         format: int32
                         type: integer
                       successThreshold:
+                        description: Minimum consecutive successes for the probe to be considered successful after having failed.
                         format: int32
                         type: integer
                       tcpSocket:
+                        description: TCPSocket specifies a connection to a TCP port.
                         properties:
                           host:
+                            description: 'Optional: Host name to connect to, defaults to the pod IP.'
                             type: string
                           port:
                             anyOf:
                             - type: integer
                             - type: string
+                            description: Number or name of the port to access on the container.
                             x-kubernetes-int-or-string: true
                         required:
                         - port
                         type: object
                       terminationGracePeriodSeconds:
+                        description: Optional duration in seconds the pod needs to terminate gracefully upon probe failure.
                         format: int64
                         type: integer
                       timeoutSeconds:
+                        description: Number of seconds after which the probe times out.
                         format: int32
                         type: integer
                     type: object
                     x-kubernetes-validations:
                     - fieldPath: .httpGet.host
                       message: omit httpGet.host to probe the game pod
-                      rule: '!has(self.httpGet) || !has(self.httpGet.host) || self.httpGet.host
-                        == '''''
+                      rule: '!has(self.httpGet) || !has(self.httpGet.host) || self.httpGet.host == '''''
                     - fieldPath: .tcpSocket.host
                       message: omit tcpSocket.host to probe the game pod
-                      rule: '!has(self.tcpSocket) || !has(self.tcpSocket.host) ||
-                        self.tcpSocket.host == '''''
+                      rule: '!has(self.tcpSocket) || !has(self.tcpSocket.host) || self.tcpSocket.host == '''''
                 type: object
               rcon:
+                description: RCON declares the remote-console protocol used by this game, if any.
                 properties:
                   authentication:
                     default: true
+                    description: Authentication reports whether the console requires a password.
                     type: boolean
                   passwordEnv:
+                    description: PasswordEnv is the environment variable the game container reads the RCON password from (e.g. "RCON_PASSWORD" for itzg/minecraft).
                     type: string
                   passwordFile:
+                    description: PasswordFile is the path, relative to the game data mount, of a password file the game image manages itself (e.g. "config/rconpw" for factorio).
                     maxLength: 255
                     pattern: ^([A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*$
                     type: string
                   passwordSecretRef:
+                    description: PasswordSecretRef references a Secret+key containing the RCON password.
                     properties:
                       key:
                         minLength: 1
@@ -1358,10 +1657,12 @@ spec:
                     - name
                     type: object
                   port:
+                    description: Port is the port RCON listens on inside the pod (TCP for source, telnet, websocket, satisfactory, and palworld; UDP for battleye).
                     format: int32
                     type: integer
                   protocol:
                     default: source
+                    description: Protocol is the wire protocol the agent speaks to the game's console port.
                     enum:
                     - source
                     - telnet
@@ -1376,23 +1677,26 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-validations:
-                - message: 'authentication: false cannot be combined with passwordSecretRef,
-                    passwordEnv or passwordFile'
-                  rule: '!has(self.authentication) || self.authentication || (!has(self.passwordSecretRef)
-                    && (!has(self.passwordEnv) || size(self.passwordEnv) == 0) &&
-                    (!has(self.passwordFile) || size(self.passwordFile) == 0))'
+                - message: 'authentication: false cannot be combined with passwordSecretRef, passwordEnv or passwordFile'
+                  rule: '!has(self.authentication) || self.authentication || (!has(self.passwordSecretRef) && (!has(self.passwordEnv) || size(self.passwordEnv) == 0) && (!has(self.passwordFile) || size(self.passwordFile) == 0))'
               requiredNodeArchitecture:
+                description: RequiredNodeArchitecture is the kubernetes.io/arch label required by the game executable (for example, amd64).
                 maxLength: 63
                 pattern: ^[a-z0-9]+$
                 type: string
               resources:
+                description: Resources are the default compute resources for the game container.
                 properties:
                   claims:
+                    description: Claims lists the names of resources, defined in spec.resourceClaims, that are used by this container.
                     items:
+                      description: ResourceClaim references one entry in PodSpec.ResourceClaims.
                       properties:
                         name:
+                          description: Name must match the name of one entry in pod.spec.resourceClaims of the Pod where this field is used.
                           type: string
                         request:
+                          description: Request is the name chosen for a request in the referenced claim.
                           type: string
                       required:
                       - name
@@ -1408,6 +1712,7 @@ spec:
                       - type: string
                       pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                       x-kubernetes-int-or-string: true
+                    description: Limits describes the maximum amount of compute resources allowed.
                     type: object
                   requests:
                     additionalProperties:
@@ -1416,84 +1721,107 @@ spec:
                       - type: string
                       pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                       x-kubernetes-int-or-string: true
+                    description: Requests describes the minimum amount of compute resources required.
                     type: object
                 type: object
               security:
+                description: Security overrides the pod/container security settings for games whose image refuses to run as root or expects a specific uid (e.g. ARK's image requires uid 25000 and cannot initialise Proton as root).
                 properties:
                   fsGroup:
+                    description: FSGroup makes the kubelet chown the mounted volumes to this gid on start, so a non-root game user can write to its PVC.
                     format: int64
                     maximum: 4294967295
                     minimum: 0
                     type: integer
                   risky:
+                    description: Risky marks the settings whose override a server owner should only make with care (the image works only with that id, or must start as root).
                     properties:
                       fsGroup:
+                        description: FSGroup marks the volume filesystem group as risky to override.
                         properties:
                           reason:
+                            description: Reason is shown to the server owner before they save the override.
                             maxLength: 200
                             type: string
                         type: object
                       runAsGroup:
+                        description: RunAsGroup marks the game container gid as risky to override.
                         properties:
                           reason:
+                            description: Reason is shown to the server owner before they save the override.
                             maxLength: 200
                             type: string
                         type: object
                       runAsUser:
+                        description: RunAsUser marks the game container uid as risky to override.
                         properties:
                           reason:
+                            description: Reason is shown to the server owner before they save the override.
                             maxLength: 200
                             type: string
                         type: object
                       volumeOwnershipCheck:
+                        description: VolumeOwnershipCheck marks the ownership check policy as risky to override.
                         properties:
                           reason:
+                            description: Reason is shown to the server owner before they save the override.
                             maxLength: 200
                             type: string
                         type: object
                     type: object
                   runAsGroup:
+                    description: RunAsGroup is the gid the GAME container runs as.
                     format: int64
                     maximum: 4294967295
                     minimum: 0
                     type: integer
                   runAsUser:
+                    description: RunAsUser is the uid the GAME container runs as.
                     format: int64
                     maximum: 4294967295
                     minimum: 0
                     type: integer
                   volumeOwnershipCheck:
+                    description: VolumeOwnershipCheck selects how the kubelet re-applies FSGroup to the mounted volume.
                     enum:
                     - EveryStart
                     - OnlyWhenWrong
                     type: string
                 type: object
               sentinelIsolation:
+                description: SentinelIsolation restricts a wake sentinel to its own server's advertised ports.
                 type: boolean
               srv:
+                description: SRV declares DNS SRV records Gameplane publishes for servers of this template (spec 046).
                 items:
+                  description: GameTemplateSRV declares one DNS SRV record for a template port.
                   properties:
                     port:
+                      description: Port is the name of an advertised spec.ports entry with the same protocol.
                       maxLength: 63
                       minLength: 1
                       type: string
                     priority:
                       default: 0
+                      description: Priority is the SRV priority.
                       format: int32
                       maximum: 65535
                       minimum: 0
                       type: integer
                     protocol:
+                      description: Protocol is the transport the SRV record names (_service._protocol).
                       enum:
                       - tcp
                       - udp
                       type: string
                     service:
+                      description: Service is the RFC 6335 service name without the leading underscore (for example "minecraft").
                       maxLength: 15
                       pattern: ^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$
                       type: string
                     weight:
                       default: 0
+                      description: Weight is the SRV weight.
                       format: int32
                       maximum: 65535
                       minimum: 0
@@ -1510,15 +1838,19 @@ spec:
                 - protocol
                 x-kubernetes-list-type: map
               storage:
+                description: Storage describes the default persistent storage layout.
                 properties:
                   dataSource:
+                    description: DataSource, when set on a GameServer, seeds the data PVC from an existing CSI VolumeSnapshot the first time the PVC is created.
                     properties:
                       kind:
                         default: VolumeSnapshot
+                        description: Kind is the data-source object kind.
                         enum:
                         - VolumeSnapshot
                         type: string
                       name:
+                        description: Name is the VolumeSnapshot object name in the GameServer's namespace.
                         maxLength: 253
                         minLength: 1
                         type: string
@@ -1527,18 +1859,23 @@ spec:
                     - name
                     type: object
                   extra:
+                    description: Extra declares additional persistent volumes beyond the primary data volume.
                     items:
+                      description: ExtraVolumeSpec declares one additional persistent volume beyond a GameTemplate's primary data volume (see GameStorageSpec.Extra).
                       properties:
                         backupRole:
+                          description: BackupRole declares recovery scope.
                           enum:
                           - data
                           - rebuildable
                           type: string
                         mountPath:
+                          description: MountPath is the absolute in-container path this volume is mounted at.
                           maxLength: 255
                           pattern: ^/.*
                           type: string
                         name:
+                          description: Name identifies the volume and forms part of its PVC name.
                           maxLength: 40
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                           type: string
@@ -1546,6 +1883,7 @@ spec:
                           anyOf:
                           - type: integer
                           - type: string
+                          description: Size is the requested capacity (e.g. "40Gi").
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
                       required:
@@ -1557,75 +1895,101 @@ spec:
                     type: array
                   mountPath:
                     default: /data
+                    description: MountPath is where the game persistent volume is mounted inside the game container (e.g. "/data").
                     type: string
                   size:
                     anyOf:
                     - type: integer
                     - type: string
+                    description: Size is the default PVC size (e.g. "10Gi").
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
                   storageClassName:
+                    description: StorageClassName, when set, pins the PVC to a specific StorageClass.
                     type: string
                 type: object
               terminationGracePeriodSeconds:
+                description: TerminationGracePeriodSeconds is how long Kubernetes waits after asking the game container to stop (SIGTERM) before killing it (SIGKILL).
                 format: int64
                 maximum: 600
                 minimum: 1
                 type: integer
               version:
+                description: Version is the template revision (e.g. "1.0.0").
                 minLength: 1
                 type: string
               versions:
+                description: Versions is an optional catalog of selectable game versions surfaced in the Create Server wizard.
                 items:
+                  description: GameVersion is one selectable entry in a template's version catalog.
                   properties:
                     default:
+                      description: Default marks the wizard's pre-selected entry.
                       type: boolean
                     displayName:
+                      description: DisplayName labels the entry in the version picker, e.g. "1.21.4 (Paper)".
                       maxLength: 128
                       minLength: 1
                       type: string
                     env:
+                      description: Env is appended when this version is selected (e.g. TYPE=PAPER, VERSION=1.21.4 for itzg).
                       items:
+                        description: EnvVar represents an environment variable present in a Container.
                         properties:
                           name:
+                            description: Name of the environment variable.
                             type: string
                           value:
+                            description: Variable references $(VAR_NAME) are expanded using the previously defined environment variables in the container and any service environment variables.
                             type: string
                           valueFrom:
+                            description: Source for the environment variable's value.
                             properties:
                               configMapKeyRef:
+                                description: Selects a key of a ConfigMap.
                                 properties:
                                   key:
+                                    description: The key to select from the ConfigMap's Data field.
                                     type: string
                                   name:
-                                    default: ""
+                                    default: ''
+                                    description: Name of the referent.
                                     type: string
                                   optional:
+                                    description: Specify whether the ConfigMap or its key must be defined
                                     type: boolean
                                 required:
                                 - key
                                 type: object
                                 x-kubernetes-map-type: atomic
                               fieldRef:
+                                description: 'Selects a field of the pod: supports metadata.name, metadata.namespace, `metadata.labels[''<KEY>'']`, `metadata.annotations[''<KEY>'']`, spec.nodeName, spec.serviceAccountName, status.hostIP, status.podIP, status.podIPs.'
                                 properties:
                                   apiVersion:
+                                    description: Version of the schema the FieldPath is written in terms of, defaults to "v1".
                                     type: string
                                   fieldPath:
+                                    description: Path of the field to select in the specified API version.
                                     type: string
                                 required:
                                 - fieldPath
                                 type: object
                                 x-kubernetes-map-type: atomic
                               fileKeyRef:
+                                description: FileKeyRef selects a key of the env file.
                                 properties:
                                   key:
+                                    description: The key within the env file.
                                     type: string
                                   optional:
                                     default: false
+                                    description: Specify whether the file or its key must be defined.
                                     type: boolean
                                   path:
+                                    description: The path within the volume from which to select the file.
                                     type: string
                                   volumeName:
+                                    description: The name of the volume mount containing the env file.
                                     type: string
                                 required:
                                 - key
@@ -1634,29 +1998,37 @@ spec:
                                 type: object
                                 x-kubernetes-map-type: atomic
                               resourceFieldRef:
+                                description: 'Selects a resource of the container: only resources limits and requests (limits.cpu, limits.memory, limits.ephemeral-storage, requests.cpu, requests.memory and requests.ephemeral-storage) are currently supported.'
                                 properties:
                                   containerName:
+                                    description: 'Container name: required for volumes, optional for env vars'
                                     type: string
                                   divisor:
                                     anyOf:
                                     - type: integer
                                     - type: string
+                                    description: Specifies the output format of the exposed resources, defaults to "1"
                                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                                     x-kubernetes-int-or-string: true
                                   resource:
+                                    description: 'Required: resource to select'
                                     type: string
                                 required:
                                 - resource
                                 type: object
                                 x-kubernetes-map-type: atomic
                               secretKeyRef:
+                                description: Selects a key of a secret in the pod's namespace
                                 properties:
                                   key:
+                                    description: The key of the secret to select from.
                                     type: string
                                   name:
-                                    default: ""
+                                    default: ''
+                                    description: Name of the referent.
                                     type: string
                                   optional:
+                                    description: Specify whether the Secret or its key must be defined
                                     type: boolean
                                 required:
                                 - key
@@ -1668,16 +2040,20 @@ spec:
                         type: object
                       type: array
                     gameVersion:
+                      description: GameVersion is the upstream game-version token the dashboard passes to an external mod registry to filter results to this version (e.g. Modrinth's "game_versions" facet), e.g. "1.21.4".
                       maxLength: 32
                       type: string
                     id:
+                      description: ID is the stable selector stored in GameServer.spec.version.
                       maxLength: 40
                       pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
                       type: string
                     image:
+                      description: Image is the full container reference for this version.
                       minLength: 1
                       type: string
                     loader:
+                      description: Loader is the mod-loader / server-type key (e.g. "paper", "forge", "fabric", "vanilla", "bepinex", "tmodloader").
                       maxLength: 40
                       pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                       type: string
@@ -1695,46 +2071,48 @@ spec:
             - version
             type: object
             x-kubernetes-validations:
-            - message: consoleMode 'rcon' requires spec.rcon with a protocol other
-                than 'none'
-              rule: '!has(self.consoleMode) || self.consoleMode != ''rcon'' || (has(self.rcon)
-                && (!has(self.rcon.protocol) || self.rcon.protocol != ''none''))'
-            - message: capabilities.mods.loaders requires a non-empty spec.versions
-                catalog (a mod loader is selected by versions[].loader)
-              rule: '!has(self.capabilities) || !has(self.capabilities.mods) || !has(self.capabilities.mods.loaders)
-                || size(self.capabilities.mods.loaders) == 0 || (has(self.versions)
-                && size(self.versions) > 0)'
+            - message: consoleMode 'rcon' requires spec.rcon with a protocol other than 'none'
+              rule: '!has(self.consoleMode) || self.consoleMode != ''rcon'' || (has(self.rcon) && (!has(self.rcon.protocol) || self.rcon.protocol != ''none''))'
+            - message: capabilities.mods.loaders requires a non-empty spec.versions catalog (a mod loader is selected by versions[].loader)
+              rule: '!has(self.capabilities) || !has(self.capabilities.mods) || !has(self.capabilities.mods.loaders) || size(self.capabilities.mods.loaders) == 0 || (has(self.versions) && size(self.versions) > 0)'
             - message: backupFlush requires Minecraft Java with RCON enabled
-              rule: '!has(self.capabilities) || !has(self.capabilities.backupFlush)
-                || (self.game == ''minecraft-java'' && has(self.rcon) && (!has(self.rcon.protocol)
-                || self.rcon.protocol != ''none''))'
+              rule: '!has(self.capabilities) || !has(self.capabilities.backupFlush) || (self.game == ''minecraft-java'' && has(self.rcon) && (!has(self.rcon.protocol) || self.rcon.protocol != ''none''))'
           status:
+            description: GameTemplateStatus is intentionally minimal — templates are mostly static configuration.
             properties:
               conditions:
+                description: Conditions carry detailed state.
                 items:
+                  description: Condition contains details for one aspect of the current state of this API Resource.
                   properties:
                     lastTransitionTime:
+                      description: lastTransitionTime is the last time the condition transitioned from one status to another.
                       format: date-time
                       type: string
                     message:
+                      description: message is a human readable message indicating details about the transition.
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: observedGeneration represents the .metadata.generation that the condition was set based upon.
                       format: int64
                       minimum: 0
                       type: integer
                     reason:
+                      description: reason contains a programmatic identifier indicating the reason for the condition's last transition.
                       maxLength: 1024
                       minLength: 1
                       pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                       type: string
                     status:
+                      description: status of the condition, one of True, False, Unknown.
                       enum:
-                      - "True"
-                      - "False"
+                      - 'True'
+                      - 'False'
                       - Unknown
                       type: string
                     type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
@@ -1747,6 +2125,7 @@ spec:
                   type: object
                 type: array
               inUseCount:
+                description: InUseCount is the number of GameServers currently referencing this template.
                 format: int32
                 type: integer
               observedGeneration:

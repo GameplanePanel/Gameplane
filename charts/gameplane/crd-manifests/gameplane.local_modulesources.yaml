@@ -34,75 +34,98 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
+        description: ModuleSource is a store that Gameplane pulls module bundles from.
         properties:
           apiVersion:
+            description: APIVersion defines the versioned schema of this representation of an object.
             type: string
           kind:
+            description: Kind is a string value representing the REST resource this object represents.
             type: string
           metadata:
             type: object
           spec:
+            description: ModuleSourceSpec configures one store that hosts Gameplane modules.
             properties:
               allow:
+                description: Allow restricts which discovered module names this source exposes.
                 items:
                   type: string
                 type: array
               git:
+                description: Git configures a git-type source.
                 properties:
                   ref:
                     default: master
+                    description: Ref is the branch or tag to index.
                     type: string
                   secretRef:
+                    description: 'SecretRef references a Secret in the operator namespace holding credentials: either "token" (or "username"+"password") for https, or "ssh-privatekey" (+ optional "known_hosts") for ssh.'
                     properties:
                       name:
-                        default: ""
+                        default: ''
+                        description: Name of the referent.
                         type: string
                     type: object
                     x-kubernetes-map-type: atomic
                   subPath:
+                    description: SubPath limits scanning to a subdirectory of the repository (e.g. "modules").
                     type: string
                     x-kubernetes-validations:
                     - message: subPath must be relative and must not contain '..'
                       rule: '!self.startsWith(''/'') && !self.contains(''..'')'
                   url:
+                    description: URL is the clone URL (https://... or ssh://git@...).
                     minLength: 1
                     type: string
                 required:
                 - url
                 type: object
               http:
+                description: HTTP configures an http-type source.
                 properties:
                   insecure:
+                    description: Insecure allows plain http URLs.
                     type: boolean
                   secretRef:
+                    description: SecretRef references a Secret in the operator namespace holding "token" (sent as a bearer token) or "username"+"password" (basic auth).
                     properties:
                       name:
-                        default: ""
+                        default: ''
+                        description: Name of the referent.
                         type: string
                     type: object
                     x-kubernetes-map-type: atomic
                   url:
+                    description: URL of the archive (.tar.gz/.tgz/.zip).
                     minLength: 1
                     type: string
                 required:
                 - url
                 type: object
               local:
+                description: Local configures a local-type source.
                 properties:
                   path:
+                    description: Path is resolved relative to the operator's --module-local-root.
                     type: string
                     x-kubernetes-validations:
                     - message: path must be relative and must not contain '..'
                       rule: '!self.startsWith(''/'') && !self.contains(''..'')'
                 type: object
               oci:
+                description: OCI configures an oci-type source.
                 properties:
                   insecure:
+                    description: Insecure allows plain HTTP (no TLS) to the registry.
                     type: boolean
                   modules:
+                    description: Modules is the explicit list of modules served by this source.
                     items:
+                      description: ModuleRef identifies a module within a ModuleSource by its logical name.
                       properties:
                         name:
+                          description: Name is the module identifier within this source.
                           minLength: 1
                           type: string
                       required:
@@ -111,13 +134,16 @@ spec:
                     minItems: 1
                     type: array
                   pullSecretRef:
+                    description: PullSecretRef references a kubernetes.io/dockerconfigjson Secret in the operator namespace.
                     properties:
                       name:
-                        default: ""
+                        default: ''
+                        description: Name of the referent.
                         type: string
                     type: object
                     x-kubernetes-map-type: atomic
                   url:
+                    description: URL is the registry/repository prefix that holds module bundles (e.g. "ghcr.io/gameplanepanel/gameplane-modules").
                     minLength: 1
                     type: string
                 required:
@@ -126,9 +152,11 @@ spec:
                 type: object
               refreshInterval:
                 default: 1h
+                description: RefreshInterval is how often the controller re-indexes the source.
                 type: string
               type:
                 default: oci
+                description: 'Type selects where this source pulls modules from:'
                 enum:
                 - oci
                 - git
@@ -137,20 +165,26 @@ spec:
                 - upload
                 type: string
               verify:
+                description: Verify, when set, requires every module bundle installed from this source to carry a valid cosign signature.
                 properties:
                   key:
+                    description: Key references a Secret in the operator namespace holding a PEM cosign public key under the "cosign.pub" data key, for keyed verification.
                     properties:
                       name:
-                        default: ""
+                        default: ''
+                        description: Name of the referent.
                         type: string
                     type: object
                     x-kubernetes-map-type: atomic
                   keyless:
+                    description: Keyless verifies a Fulcio-issued (keyless) signature against a pinned OIDC issuer and certificate identity.
                     properties:
                       identity:
+                        description: Identity is the certificate SAN identity that must have produced the signature (e.g. a GitHub Actions workflow URL or a signer email).
                         minLength: 1
                         type: string
                       issuer:
+                        description: Issuer is the OIDC issuer URL embedded in the signing certificate (e.g. "https://token.actions.githubusercontent.com").
                         minLength: 1
                         type: string
                     required:
@@ -158,6 +192,7 @@ spec:
                     - issuer
                     type: object
                   requireTransparencyLog:
+                    description: RequireTransparencyLog additionally requires each signature to carry valid Sigstore transparency-log (Rekor) inclusion evidence, proving the signing event was publicly recorded and making misuse of a stolen key detectable.
                     type: boolean
                 type: object
                 x-kubernetes-validations:
@@ -184,32 +219,41 @@ spec:
             - message: spec.verify is only valid when spec.type is oci
               rule: '!has(self.verify) || self.type == ''oci'''
           status:
+            description: ModuleSourceStatus is populated by the operator from a successful source index.
             properties:
               conditions:
+                description: Conditions tracks Synced (last index attempt succeeded) and Ready (a complete catalog is available).
                 items:
+                  description: Condition contains details for one aspect of the current state of this API Resource.
                   properties:
                     lastTransitionTime:
+                      description: lastTransitionTime is the last time the condition transitioned from one status to another.
                       format: date-time
                       type: string
                     message:
+                      description: message is a human readable message indicating details about the transition.
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: observedGeneration represents the .metadata.generation that the condition was set based upon.
                       format: int64
                       minimum: 0
                       type: integer
                     reason:
+                      description: reason contains a programmatic identifier indicating the reason for the condition's last transition.
                       maxLength: 1024
                       minLength: 1
                       pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                       type: string
                     status:
+                      description: status of the condition, one of True, False, Unknown.
                       enum:
-                      - "True"
-                      - "False"
+                      - 'True'
+                      - 'False'
                       - Unknown
                       type: string
                     type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
@@ -222,12 +266,16 @@ spec:
                   type: object
                 type: array
               lastSync:
+                description: LastSync is the time of the most recent successful index pull.
                 format: date-time
                 type: string
               modules:
+                description: Modules is the cached catalog for this source.
                 items:
+                  description: ModuleEntry is one module's catalog snapshot from the source.
                   properties:
                     categories:
+                      description: Categories are the catalog groupings from module.yaml (e.g. ["Survival", "Sandbox"]).
                       items:
                         maxLength: 32
                         minLength: 1
@@ -235,22 +283,31 @@ spec:
                       maxItems: 8
                       type: array
                     digest:
+                      description: 'Digest identifies the exact content backing LatestVersion: the OCI manifest digest, "git:<commit sha>", or a sha256 content hash over the module directory.'
                       type: string
                     displayName:
+                      description: DisplayName is the human-readable label from module.yaml.
                       type: string
                     game:
+                      description: Game is the game-family identifier from module.yaml.
                       type: string
                     icon:
+                      description: Icon is either a relative filename (resolved against the bundle) or a URL/data URI passed straight through to the UI.
                       type: string
                     latestVersion:
+                      description: LatestVersion is Versions[0] when populated.
                       type: string
                     name:
+                      description: Name is the logical module name.
                       type: string
                     reference:
+                      description: 'Reference locates this module within its source: the registry repo path for oci (e.g. "ghcr.io/gameplanepanel/gameplane-modules/minecraft-java"), or "<type>:<location>/<dir>" for the other source types.'
                       type: string
                     summary:
+                      description: Summary is the one-line catalog blurb from module.yaml.
                       type: string
                     versions:
+                      description: Versions lists the available versions, semver-sorted descending.
                       items:
                         type: string
                       type: array

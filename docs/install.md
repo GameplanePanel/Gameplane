@@ -1097,10 +1097,11 @@ as well as in the hook doubled its packaged size. So `crds.autoApply`
 (enabled by default) ships a **pre-install/pre-upgrade hook Job** that runs
 `kubectl apply --server-side --field-manager=helm` over
 `charts/gameplane/crd-manifests/` on every `helm install` and `helm upgrade`.
-That copy carries no field descriptions, to keep the chart small enough to
-embed in a k3s `HelmChart`: `kubectl explain` then lists fields and types
-without text. The separately published `gameplane-crds` chart keeps the
-descriptions, and applying it afterwards brings them back.
+That copy keeps only the first sentence of each field description, to keep
+the chart small enough to embed in a k3s `HelmChart`: `kubectl explain` then
+shows a one-sentence text for each field. The separately published
+`gameplane-crds` chart keeps the full descriptions, and applying it
+afterwards brings them back.
 The `Cluster` CRD, and every other Gameplane CRD, stays in step with the chart
 automatically. **No manual `kubectl apply` step is needed.** Every install
 and upgrade pulls the hook's `kubectl` image, so mirror

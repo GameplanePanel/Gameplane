@@ -33,26 +33,34 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
+        description: Backup represents a one-shot backup of a GameServer's data volume.
         properties:
           apiVersion:
+            description: APIVersion defines the versioned schema of this representation of an object.
             type: string
           kind:
+            description: Kind is a string value representing the REST resource this object represents.
             type: string
           metadata:
             type: object
           spec:
+            description: BackupSpec is the desired state of a one-shot backup.
             properties:
               origin:
+                description: Origin records which BackupSchedule generated this Backup and which GameServer it captured, by UID.
                 properties:
                   scheduleName:
+                    description: ScheduleName is the BackupSchedule's name when it fired.
                     maxLength: 253
                     minLength: 1
                     type: string
                   scheduleUID:
+                    description: ScheduleUID is the UID of the BackupSchedule that fired.
                     maxLength: 128
                     minLength: 1
                     type: string
                   serverUID:
+                    description: ServerUID is the UID of the GameServer named by spec.serverRef when the schedule fired.
                     maxLength: 128
                     type: string
                 required:
@@ -60,14 +68,17 @@ spec:
                 - scheduleUID
                 type: object
               powerPolicy:
+                description: PowerPolicy preserves power by default; stop-copy-restart temporarily stops under lifecycle ownership.
                 enum:
                 - preserve
                 - stop-copy-restart
                 type: string
               quiesce:
                 default: true
+                description: Quiesce, when true, asks the agent to flush/pause the game before the snapshot (via RCON "save-all" or game-specific hook) and resume after.
                 type: boolean
               repoRef:
+                description: RepoRef points at a Secret containing the restic repository URL and credentials.
                 properties:
                   key:
                     minLength: 1
@@ -80,6 +91,7 @@ spec:
                 - name
                 type: object
               serverRef:
+                description: ServerRef is the GameServer whose data volume should be backed up.
                 properties:
                   name:
                     minLength: 1
@@ -89,20 +101,24 @@ spec:
                 type: object
               strategy:
                 default: restic-snapshot
+                description: Strategy controls how the data is captured.
                 enum:
                 - restic-snapshot
                 - volume-snapshot
                 type: string
               tags:
+                description: Tags are attached to the restic snapshot for filtering.
                 items:
                   type: string
                 type: array
               volumePolicy:
+                description: VolumePolicy captures primary-only by default; all-data includes classified persistent data.
                 enum:
                 - primary-only
                 - all-data
                 type: string
               volumeSnapshotClassName:
+                description: VolumeSnapshotClassName names the VolumeSnapshotClass to use when Strategy=volume-snapshot.
                 maxLength: 253
                 type: string
             required:
@@ -112,43 +128,52 @@ spec:
             - message: repoRef is required for the restic-snapshot strategy
               rule: self.strategy == 'volume-snapshot' || has(self.repoRef)
             - message: stopped and all-data policies require restic-snapshot
-              rule: self.strategy != 'volume-snapshot' || ((!has(self.powerPolicy)
-                || self.powerPolicy == 'preserve') && (!has(self.volumePolicy) ||
-                self.volumePolicy == 'primary-only'))
+              rule: self.strategy != 'volume-snapshot' || ((!has(self.powerPolicy) || self.powerPolicy == 'preserve') && (!has(self.volumePolicy) || self.volumePolicy == 'primary-only'))
           status:
+            description: BackupStatus is the observed state of a Backup.
             properties:
               bytesAdded:
                 anyOf:
                 - type: integer
                 - type: string
+                description: BytesAdded is the packed data Restic added during this backup.
                 pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                 x-kubernetes-int-or-string: true
               captureManifest:
+                description: CaptureManifest is recorded once, before the first capture worker starts.
                 properties:
                   formatVersion:
+                    description: FormatVersion 2 uses validated disjoint roots.
                     format: int32
                     type: integer
                   gameVersion:
                     type: string
                   layoutSource:
+                    description: LayoutSource identifies the frozen workload used for mount paths.
                     type: string
                   quiesceOutcome:
+                    description: QuiesceOutcome records verified-freeze, already-stopped, flush-only or a weaker observation independently of copy success.
                     type: string
                   recordedAt:
                     format: date-time
                     type: string
                   runtime:
+                    description: Runtime records the game image and available installed-build evidence.
                     properties:
                       gameBuild:
+                        description: GameBuild identifies the installed game independently of its wrapper image.
                         type: string
                       image:
+                        description: Image is the game container's image reference, including a server override.
                         type: string
                       imageID:
+                        description: ImageID is the runtime's opaque image identifier for the observed game container.
                         type: string
                     type: object
                   serverUID:
                     type: string
                   state:
+                    description: State is Recorded for new captures, LegacyUnknown for an existing worker whose original layout was never recorded.
                     enum:
                     - Recorded
                     - LegacyUnknown
@@ -163,12 +188,15 @@ spec:
                     type: string
                   volumes:
                     items:
+                      description: BackupVolumeCoverage describes one persistent claim.
                       properties:
                         claimName:
                           type: string
                         claimUID:
+                          description: ClaimUID is empty if the claim did not yet exist at admission.
                           type: string
                         classification:
+                          description: Classification records the module/server declaration at admission; it does not prove that the volume can actually be reconstructed.
                           enum:
                           - data
                           - rebuildable
@@ -177,6 +205,7 @@ spec:
                         included:
                           type: boolean
                         logicalName:
+                          description: LogicalName identifies the primary, declared extra, or active loader volume.
                           type: string
                         mountPaths:
                           items:
@@ -185,8 +214,10 @@ spec:
                         reason:
                           type: string
                         recoveryPrerequisite:
+                          description: RecoveryPrerequisite explains excluded content that must be reconstructed.
                           type: string
                         snapshotRoot:
+                          description: SnapshotRoot is the explicit disjoint archive root; never a glob.
                           type: string
                       required:
                       - claimName
@@ -202,30 +233,38 @@ spec:
                 format: date-time
                 type: string
               conditions:
+                description: Conditions carry detailed state transitions.
                 items:
+                  description: Condition contains details for one aspect of the current state of this API Resource.
                   properties:
                     lastTransitionTime:
+                      description: lastTransitionTime is the last time the condition transitioned from one status to another.
                       format: date-time
                       type: string
                     message:
+                      description: message is a human readable message indicating details about the transition.
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: observedGeneration represents the .metadata.generation that the condition was set based upon.
                       format: int64
                       minimum: 0
                       type: integer
                     reason:
+                      description: reason contains a programmatic identifier indicating the reason for the condition's last transition.
                       maxLength: 1024
                       minLength: 1
                       pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
                       type: string
                     status:
+                      description: status of the condition, one of True, False, Unknown.
                       enum:
-                      - "True"
-                      - "False"
+                      - 'True'
+                      - 'False'
                       - Unknown
                       type: string
                     type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
                       maxLength: 316
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
                       type: string
@@ -241,14 +280,17 @@ spec:
                 anyOf:
                 - type: integer
                 - type: string
+                description: 'DataSize is the size of the server''s data when the backup was captured: Restic''s total bytes processed, or the agent''s game data directory usage for a CSI snapshot.'
                 pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                 x-kubernetes-int-or-string: true
               message:
+                description: Message is a human-readable reason when Phase=Failed.
                 type: string
               observedGeneration:
                 format: int64
                 type: integer
               phase:
+                description: BackupPhase is a high-level state for a Backup job.
                 enum:
                 - Pending
                 - Running
@@ -259,22 +301,24 @@ spec:
                 anyOf:
                 - type: integer
                 - type: string
+                description: Size is the logical size reported by the driver (total bytes processed for Restic, restore size for a CSI snapshot).
                 pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                 x-kubernetes-int-or-string: true
               snapshotID:
+                description: SnapshotID is the restic snapshot ID (or CSI VolumeSnapshot name) for use in restore operations.
                 type: string
               startTime:
+                description: StartTime / CompletionTime bracket the actual backup run.
                 format: date-time
                 type: string
               volumeSnapshotContentName:
+                description: VolumeSnapshotContentName is the cluster-scoped VolumeSnapshotContent bound to status.snapshotID, recorded once the VolumeSnapshot reports readyToUse.
                 type: string
             type: object
         type: object
         x-kubernetes-validations:
         - message: spec.origin can only be set when the Backup is created and is immutable
-          rule: (has(oldSelf.spec) && has(oldSelf.spec.origin)) == (has(self.spec)
-            && has(self.spec.origin)) && (!has(oldSelf.spec) || !has(oldSelf.spec.origin)
-            || self.spec.origin == oldSelf.spec.origin)
+          rule: (has(oldSelf.spec) && has(oldSelf.spec.origin)) == (has(self.spec) && has(self.spec.origin)) && (!has(oldSelf.spec) || !has(oldSelf.spec.origin) || self.spec.origin == oldSelf.spec.origin)
     served: true
     storage: true
     subresources:
