@@ -621,13 +621,20 @@ EOF
 # TestBundledDB_UninstallKeepsDatabase replaces the API Pod and comes after
 # the drills that need the first one. TestStandaloneBundledDB_Lifecycle
 # installs a panel-only release with its own database in e2e-standalone-panel.
-# Login tally: four e2e-admin logins and one against the standalone panel's
-# own limiter. amd64 only, like sftp.
+# TestBundledDB_Backup restores a backup, which starts a new API Pod, and
+# TestBundledDB_Recovery deletes the database twice and restores it with the
+# commands of docs/panel-recovery.md, the second time from an S3 server in
+# the cluster; it comes after every test that needs the first database.
+# Login tally: nine e2e-admin logins over about half an hour, five of them
+# against an API Pod that just started, and one against the standalone
+# panel's own limiter. amd64 only, like sftp.
 bucket_bundled_db() { cat <<'EOF'
+TestBundledDB_Backup
 TestBundledDB_NewInstall
 TestBundledDB_SurvivesLosingCopies
 TestBundledDB_RenewedCA
 TestBundledDB_UninstallKeepsDatabase
+TestBundledDB_Recovery
 TestStandaloneBundledDB_Lifecycle
 EOF
 }

@@ -168,6 +168,13 @@ valid backup.
 database platform. Schedule base backups with WAL retention and test them. See
 [PostgreSQL physical recovery](panel-recovery.md#postgresql-physical-recovery).
 
+**The bundled database** (`api.db.driver=postgres` with no connection of its
+own) backs itself up every day, but to a volume in the same cluster: a lost
+cluster loses those backups. Set `api.db.bundled.backup.s3.existingSecret` and
+keep that Secret's `RESTIC_PASSWORD` outside the cluster, as
+[Bundled database: backup and restore](panel-recovery.md#bundled-database-backup-and-restore)
+describes.
+
 ## Choose the procedure
 
 ```mermaid
@@ -186,6 +193,7 @@ flowchart TD
 | --- | --- |
 | One server's data | [Restore one server](#restore-one-server) |
 | Panel database or management key | [Panel recovery](panel-recovery.md) |
+| The bundled panel database (`gameplane-db`) | [Bundled database: backup and restore](panel-recovery.md#bundled-database-backup-and-restore) |
 | A deleted server or a lost volume | [Restore a deleted server or a lost volume](#restore-a-deleted-server-or-a-lost-volume) |
 | A destroyed node | [Replace what a destroyed node held](#replace-what-a-destroyed-node-held) |
 | A game worker pool whose nodes still run | [Recovering volumes on a former game worker pool](production-placement.md#recovering-volumes-on-a-former-game-worker-pool) |
@@ -420,6 +428,11 @@ Keep the API stopped until step 5.
 **PostgreSQL.** Restore the database on your platform, fence the old primary,
 and keep every API replica stopped. Follow
 [PostgreSQL physical recovery](panel-recovery.md#postgresql-physical-recovery).
+
+**The bundled database.** Install CloudNativePG first, then the release, and
+follow [Restore](panel-recovery.md#restore) with `BACKUP=s3:latest`. The
+backups on the volume `gameplane-db-backups` went with the cluster, so this
+needs the S3 copy and its `RESTIC_PASSWORD`.
 
 If you have no database backup, skip this step and create a new administrator
 with `bootstrap-admin` as in [first-time setup](install.md#first-time-setup).

@@ -258,6 +258,32 @@ which most CSI drivers provide. `hostPath` and k3s `local-path` volumes share th
 node's disk and report none; there the Game Servers dashboard compares use with the
 requested size, and `GameplaneNodePressure` covers the node.
 
+### GameplaneDatabaseCopiesMissing
+
+Fewer copies of the bundled panel database answer than `api.db.bundled.instances`
+asks for, for 15 minutes. This alert and the next two are in the rule
+`gameplane-database`, which a standalone panel ships too; the first two need
+`serviceMonitors.enabled`.
+Check `kubectl -n gameplane-system get cluster,pods -l cnpg.io/cluster=gameplane-db`,
+the nodes and volumes of the missing copies, and that CloudNativePG runs.
+Bring the node back or free its disk; CloudNativePG builds a lost copy again by itself.
+
+### GameplaneDatabaseNoConfirmingCopy
+
+The main copy of the bundled database has no copy that follows it, for 5 minutes
+(critical). With three copies the panel cannot save changes until one is back;
+with two it saves them on one copy only.
+Check the same Pods and the CloudNativePG logs, and the network between the nodes.
+Restore the copies; if none can come back, [restore the last backup](panel-recovery.md#restore).
+
+### GameplaneDatabaseBackupStale
+
+The last good backup of the bundled database is older than 36 hours.
+Check `kubectl -n gameplane-system get jobs` and the logs of the newest
+`gameplane-db-backup` job, the free space on the volume `gameplane-db-backups`,
+and the S3 Secret when one is set. The alert needs kube-state-metrics.
+Fix the cause, then [take a backup by hand](panel-recovery.md#what-is-backed-up-and-where).
+
 ### Other alerts
 
 | Alert | Meaning |

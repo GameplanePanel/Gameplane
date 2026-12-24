@@ -244,8 +244,24 @@ Settings, all under `api.db.bundled`:
 `api.postgresHA.enabled` (more than one API replica) works with the bundled
 database as it does with your own server.
 
-The bundled database has no backup of its own yet: until it has, back it up
-with CloudNativePG's own tools or `pg_dump` before you rely on it.
+The bundled database is backed up every day to a volume of its own in the same
+cluster, and files older than 7 days are removed. **A lost cluster loses these
+backups too**: set `backup.s3.existingSecret` to also send each one to
+S3-compatible storage. Taking a backup by hand, the S3 Secret and the restore
+procedure are in [panel recovery](panel-recovery.md#bundled-database-backup-and-restore).
+
+| Value under `api.db.bundled.backup` | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | `false` removes the backup and restore jobs; back the database up yourself. |
+| `schedule` | `17 3 * * *` | When the daily backup runs (cron, cluster time zone). |
+| `keepDays` | `7` | Backups older than this are removed, never the newest. |
+| `storage.size` | `2Gi` | Size of the backup volume. |
+| `storage.storageClassName` | `""` | StorageClass of the backup volume; empty uses the cluster default. |
+| `s3.existingSecret` | `""` | Secret of a restic repository that also receives every backup. |
+
+With `serviceMonitors.enabled` and `prometheusRules.enabled` the chart also
+scrapes the copies and ships three alerts for the database, described in
+[monitoring](monitoring.md#gameplanedatabasecopiesmissing).
 
 ### Removing the bundled database
 
