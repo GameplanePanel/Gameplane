@@ -27,18 +27,18 @@ T065 to T067 follow after the merges.
 
 ## Phase 1: Setup
 
-- [ ] T001 Create the first branch from current `master`. Check whether PR #1237 (spec 039) merged; if so, compare its `charts/gameplane/values.yaml`, `charts/gameplane/templates/api.yaml` and `api/internal/db/db_postgres.go` with the paths and names below and correct this file.
-- [ ] T002 Post one decision card for pull request 1 with the new and changed test files of T003 to T007 (`api/internal/db/`, `api/cmd/`), as the sign-off rule asks. Do the same at the start of each later pull request.
+- [X] T001 Create the first branch from current `master`. Check whether PR #1237 (spec 039) merged; if so, compare its `charts/gameplane/values.yaml`, `charts/gameplane/templates/api.yaml` and `api/internal/db/db_postgres.go` with the paths and names below and correct this file.
+- [X] T002 Post one decision card for pull request 1 with the new and changed test files of T003 to T007 (`api/internal/db/`, `api/cmd/`), as the sign-off rule asks. Do the same at the start of each later pull request.
 
 ## Phase 2: Foundational, PostgreSQL connection fixes (blocks every story)
 
 These also help everyone who runs their own PostgreSQL today.
 
-- [ ] T003 `api/internal/db/db_postgres.go`: parse the connection string again for each new connection, so that a renewed CA file (`sslrootcert` in the string or `PGSSLROOTCERT`) is used without a restart. A string that cannot be parsed still fails at start. An unreadable file fails that connection only.
-- [ ] T004 `api/internal/db/db_postgres.go` and its caller in `api/cmd/main.go`: when the database does not accept connections at start, try again for up to 30 seconds before exiting. Do not retry a wrong password or a failed certificate check.
-- [ ] T005 [P] `api/cmd/main.go` and `api/cmd/bootstrap.go`: stop using the value of `GAMEPLANE_DB_DSN` as the printed default of `--db-dsn`; read it after parsing when the flag is not given. `--help` must print no connection string from the environment. Check every other subcommand in `api/cmd/` for the same pattern.
-- [ ] T006 [P] Tests for T003 and T004 in the new file `api/internal/db/db_postgres_connect_test.go` (build tag `postgres`): a local TLS server whose CA is replaced while the pool is open, a server that starts late, a wrong password that fails at once.
-- [ ] T007 [P] Test for T005 in the new file `api/cmd/dsn_help_test.go`: help output of each subcommand with a password in the environment.
+- [X] T003 `api/internal/db/db_postgres.go`: a renewed CA file (`sslrootcert` in the string or `PGSSLROOTCERT`) is used by the next new connection without a restart. Done: the driver already parses the string for each connection, so this is a comment and a guarding test, with no change in behaviour (see `research.md` R3). A string that cannot be parsed fails at start, before any wait.
+- [X] T004 `api/internal/db/db_postgres.go` and its caller in `api/cmd/main.go`: when the database does not accept connections at start, try again for up to 30 seconds before exiting. Do not retry a wrong password or a failed certificate check.
+- [X] T005 [P] `api/cmd/main.go` and `api/cmd/bootstrap.go`: `--help` must print no connection string from the environment. Check every other subcommand in `api/cmd/` for the same pattern. Done with a flag type that never prints its value, also for `--oidc-client-secret`, `--curseforge-api-key` and `--audit-webhook-url`.
+- [X] T006 [P] Tests for T003 and T004 in the new file `api/internal/db/db_postgres_connect_test.go` (build tag `postgres`): a local TLS server whose CA is replaced while the pool is open, a server that starts late, a wrong password that fails at once.
+- [X] T007 [P] Test for T005 in the new file `api/cmd/dsn_help_test.go`: help output of each subcommand with a password in the environment.
 - [ ] T008 Update `api/specs.md`, and add `changelog/unreleased/<PR>-postgres-connection.md`. The password in `--help` is a security fix and says so.
 
 **Checkpoint**: a panel on PostgreSQL survives a CA renewal.
