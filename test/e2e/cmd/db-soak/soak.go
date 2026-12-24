@@ -29,7 +29,6 @@ type soak struct {
 	res     *result
 
 	runID        string
-	writes       int
 	confirmed    []string
 	lost         map[string]bool
 	checkAt      time.Time
@@ -125,9 +124,10 @@ func (s *soak) run(ctx context.Context) (*result, error) {
 	return s.res, nil
 }
 
-// record counts one request of the load and, when it failed, decides whether
-// the last loss of the main copy explains it.
-func (s *soak) record(err error) {
+// record counts one request of the load that began at started. A failed one
+// is laid to the last loss of the main copy when it came soon after it, or
+// while writes had not worked again since.
+func (s *soak) record(err error, started time.Time, write bool) {
 	now := time.Now()
 	index := int(now.Sub(s.res.Started) / time.Hour)
 	for len(s.res.Hours) <= index {
@@ -135,22 +135,22 @@ func (s *soak) record(err error) {
 	}
 	h := &s.res.Hours[index]
 	h.Requests++
+	last := s.lastKill()
 	if err == nil {
+		if write && last != nil {
+			last.succeeded(now)
+		}
 		return
 	}
 	h.Failed++
-	last := s.lastKill()
-	if last == nil || now.Sub(last.At) > afterKill {
+	if last == nil || (now.Sub(last.At) > afterKill && !last.failing) {
 		h.FailedInSteady++
 		progress("request failed in steady use: %v", err)
 		return
 	}
-	if last.firstFail.IsZero() {
-		last.firstFail = now
+	if write {
+		last.failed(started, now)
 	}
-	last.lastFail = now
-	last.FailedWrites++
-	last.OutageSeconds = (last.lastFail.Sub(last.firstFail) + s.cfg.writeEvery).Seconds()
 }
 
 func (s *soak) lastKill() *kill {
@@ -163,19 +163,21 @@ func (s *soak) lastKill() *kill {
 // write creates one account. The panel's answer confirms the write, and every
 // confirmed name must still be there after each loss.
 func (s *soak) write(ctx context.Context) {
-	s.writes++
-	name := fmt.Sprintf("soak-%s-%06d", s.runID, s.writes)
+	s.res.Writes++
+	name := fmt.Sprintf("soak-%s-%06d", s.runID, s.res.Writes)
+	started := time.Now()
 	err := s.panel.createUser(ctx, name)
-	s.record(err)
 	if err == nil {
 		s.confirmed = append(s.confirmed, name)
 		s.res.ConfirmedWrites = len(s.confirmed)
 	}
+	s.record(err, started, true)
 }
 
 func (s *soak) login(ctx context.Context) {
+	started := time.Now()
 	err := s.panel.login(ctx, s.cfg.username, s.cfg.password)
-	s.record(err)
+	s.record(err, started, false)
 	s.res.Logins++
 	if err != nil {
 		s.res.FailedLogins++
@@ -229,7 +231,7 @@ func (s *soak) lose(ctx context.Context) {
 		return
 	}
 	now := time.Now()
-	s.res.Kills = append(s.res.Kills, &kill{At: now, Pod: pod})
+	s.res.Kills = append(s.res.Kills, &kill{At: now, Pod: pod, ConfirmedBefore: len(s.confirmed)})
 	s.checkAt = now.Add(checkAfterKill)
 	s.checkTries = 0
 	progress("loss %d: main copy %s stopped", len(s.res.Kills), pod)

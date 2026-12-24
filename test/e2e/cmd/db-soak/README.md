@@ -25,7 +25,8 @@ every 30 minutes and creates about 17,000 accounts in the panel it tests.
 | Confirmed writes lost | 0 |
 | Failed requests more than 2 minutes after a loss | the last third of the run shows at most 2 more than the first third |
 | Open database connections of the API | the median of the last third is at most 3 above the first third |
-| Requests failing after one loss | at most 90 seconds |
+| Writes without a working one after a loss | at most 90 seconds, from the start of the first write that failed to the end of the first one that worked again |
+| Writes that the panel confirmed | at least 90 percent of all writes, and at least one before and after every loss |
 | Copies ready again before the next loss | every time |
 | API restarts | 0 |
 

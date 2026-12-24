@@ -19,6 +19,10 @@ const (
 	// steadyFailureSlack is how many more failed requests of steady use the
 	// last third of the run may show than the first third.
 	steadyFailureSlack = 2
+	// minConfirmed is the share, in percent, of the writes that the panel
+	// must confirm. A loss every 30 minutes that keeps writes failing for 90
+	// seconds costs 5 percent.
+	minConfirmed = 90
 	// connectionSlack is how many more open connections the last third of the
 	// run may hold than the first third, on the median reading.
 	connectionSlack = 3
@@ -35,15 +39,43 @@ type hour struct {
 type kill struct {
 	At  time.Time `json:"at"`
 	Pod string    `json:"pod"`
-	// OutageSeconds is the time from the first to the last failed request
-	// after the loss.
+	// OutageSeconds is the time from the start of the first write that failed
+	// after the loss to the end of the first write that worked after the last
+	// failed one. While no write has worked again it runs to the end of the
+	// last failed one.
 	OutageSeconds float64 `json:"outageSeconds"`
-	FailedWrites  int     `json:"failedRequests"`
+	FailedWrites  int     `json:"failedWrites"`
+	// ConfirmedBefore is the number of confirmed writes of the run when the
+	// loss started, and ConfirmedAfter the number confirmed after it, up to
+	// the next loss or the end of the run.
+	ConfirmedBefore int `json:"confirmedWritesBefore"`
+	ConfirmedAfter  int `json:"confirmedWritesAfter"`
 	// CopiesBack is false when the copies were not all ready again before the
 	// next loss or the end of the run.
 	CopiesBack bool `json:"copiesBack"`
 
-	firstFail, lastFail time.Time
+	firstFail time.Time
+	// failing is true from a failed write to the next one that works.
+	failing bool
+}
+
+// failed notes a write that began at started and failed at now.
+func (k *kill) failed(started, now time.Time) {
+	if k.firstFail.IsZero() {
+		k.firstFail = started
+	}
+	k.failing = true
+	k.FailedWrites++
+	k.OutageSeconds = now.Sub(k.firstFail).Seconds()
+}
+
+// succeeded notes a write that worked at now.
+func (k *kill) succeeded(now time.Time) {
+	k.ConfirmedAfter++
+	if k.failing {
+		k.failing = false
+		k.OutageSeconds = now.Sub(k.firstFail).Seconds()
+	}
 }
 
 // result is everything the run measured.
@@ -55,6 +87,7 @@ type result struct {
 	Copies          int       `json:"copies"`
 	Logins          int       `json:"logins"`
 	FailedLogins    int       `json:"failedLogins"`
+	Writes          int       `json:"writes"`
 	ConfirmedWrites int       `json:"confirmedWrites"`
 	LostWrites      []string  `json:"lostWrites"`
 	Checks          int       `json:"checksOfConfirmedWrites"`
@@ -130,6 +163,10 @@ func (r *result) problems() []string {
 	if len(r.LostWrites) > 0 {
 		out = append(out, fmt.Sprintf("%d confirmed write(s) are gone", len(r.LostWrites)))
 	}
+	// A run without writes has nothing to lose, so it proves nothing.
+	if r.ConfirmedWrites == 0 || r.ConfirmedWrites*100 < r.Writes*minConfirmed {
+		out = append(out, fmt.Sprintf("the panel confirmed only %d of %d writes, fewer than %d percent", r.ConfirmedWrites, r.Writes, minConfirmed))
+	}
 	if r.Checks == 0 || r.FailedChecks > 0 {
 		out = append(out, fmt.Sprintf("%d of %d checks of the confirmed writes could not read the panel", r.FailedChecks, r.Checks+r.FailedChecks))
 	}
@@ -148,12 +185,19 @@ func (r *result) problems() []string {
 		out = append(out, fmt.Sprintf("%d loss(es) of the main copy could not be started, %d were", r.FailedKills, len(r.Kills)))
 	}
 	for _, k := range r.Kills {
+		at := k.At.UTC().Format("15:04")
+		if k.ConfirmedBefore == 0 {
+			out = append(out, fmt.Sprintf("no write was confirmed before the loss at %s", at))
+		}
+		if k.ConfirmedAfter == 0 || k.failing {
+			out = append(out, fmt.Sprintf("writes did not work again after the loss at %s", at))
+		}
 		if !k.CopiesBack {
-			out = append(out, fmt.Sprintf("after the loss at %s the copies were not all ready again in time", k.At.UTC().Format("15:04")))
+			out = append(out, fmt.Sprintf("after the loss at %s the copies were not all ready again in time", at))
 		}
 	}
 	if outage := r.longestOutage(); outage > maxOutage {
-		out = append(out, fmt.Sprintf("one loss kept requests failing for %s, more than %s", outage.Round(time.Second), maxOutage))
+		out = append(out, fmt.Sprintf("one loss kept writes failing for %s, more than %s", outage.Round(time.Second), maxOutage))
 	}
 	if r.APIRestarts > 0 {
 		out = append(out, fmt.Sprintf("the API restarted %d time(s)", r.APIRestarts))
@@ -176,8 +220,8 @@ func (r *result) summary() string {
 		r.Started.UTC().Format(time.RFC3339), r.Ended.UTC().Format(time.RFC3339), r.Planned, r.Copies)
 	fmt.Fprintf(&b, "Sign-ins: %d, failed %d.\n", r.Logins, r.FailedLogins)
 	fmt.Fprintf(&b, "Requests: %d, failed %d, of which %d in steady use (more than %s after a loss).\n", requests, failed, steady, afterKill)
-	fmt.Fprintf(&b, "Confirmed writes: %d, lost %d, checked %d time(s).\n", r.ConfirmedWrites, len(r.LostWrites), r.Checks)
-	fmt.Fprintf(&b, "Losses of the main copy: %d, longest time with failing requests %s.\n", len(r.Kills), r.longestOutage().Round(time.Second))
+	fmt.Fprintf(&b, "Writes: %d, confirmed %d, lost %d, checked %d time(s).\n", r.Writes, r.ConfirmedWrites, len(r.LostWrites), r.Checks)
+	fmt.Fprintf(&b, "Losses of the main copy: %d, longest time without a working write %s.\n", len(r.Kills), r.longestOutage().Round(time.Second))
 	fmt.Fprintf(&b, "Open database connections of the API (median): %d in the first third, %d in the last third.\n", firstConns, lastConns)
 	fmt.Fprintf(&b, "API restarts: %d.\n", r.APIRestarts)
 	for _, p := range problems {

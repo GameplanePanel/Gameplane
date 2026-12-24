@@ -11,12 +11,12 @@ func passing() *result {
 	start := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
 	r := &result{
 		Started: start, Ended: start.Add(6 * time.Hour), Planned: "6h0m0s", Finished: true,
-		Copies: 3, Logins: 360, ConfirmedWrites: 4300, Checks: 12,
+		Copies: 3, Logins: 360, Writes: 4320, ConfirmedWrites: 4300, Checks: 12,
 		Connections: []int{4, 5, 4, 5, 4, 5},
 	}
 	for i := range 6 {
 		r.Hours = append(r.Hours, hour{Requests: 780, Failed: 4})
-		r.Kills = append(r.Kills, &kill{At: start.Add(time.Duration(i) * time.Hour), Pod: "gameplane-db-1", OutageSeconds: 10, CopiesBack: true})
+		r.Kills = append(r.Kills, &kill{At: start.Add(time.Duration(i) * time.Hour), Pod: "gameplane-db-1", OutageSeconds: 10, ConfirmedBefore: 700 * (i + 1), ConfirmedAfter: 700, CopiesBack: true})
 	}
 	return r
 }
@@ -46,7 +46,13 @@ func TestProblems(t *testing.T) {
 		"no loss":              {func(r *result) { r.Kills = nil }, "0 were"},
 		"loss not started":     {func(r *result) { r.FailedKills = 2 }, "2 loss(es) of the main copy could not be started"},
 		"copies not back":      {func(r *result) { r.Kills[2].CopiesBack = false }, "the copies were not all ready again"},
-		"long outage":          {func(r *result) { r.Kills[1].OutageSeconds = 200 }, "kept requests failing for 3m20s"},
+		"long outage":          {func(r *result) { r.Kills[1].OutageSeconds = 200 }, "kept writes failing for 3m20s"},
+		"no write at all":      {func(r *result) { r.Writes, r.ConfirmedWrites = 0, 0 }, "confirmed only 0 of 0 writes"},
+		"no write confirmed":   {func(r *result) { r.ConfirmedWrites = 0 }, "confirmed only 0 of 4320 writes"},
+		"writes mostly fail":   {func(r *result) { r.ConfirmedWrites = 3000 }, "confirmed only 3000 of 4320 writes"},
+		"none before a loss":   {func(r *result) { r.Kills[0].ConfirmedBefore = 0 }, "no write was confirmed before the loss at 00:00"},
+		"none after a loss":    {func(r *result) { r.Kills[3].ConfirmedAfter = 0 }, "writes did not work again after the loss at 03:00"},
+		"still failing":        {func(r *result) { r.Kills[5].failing = true }, "writes did not work again after the loss at 05:00"},
 		"API restarted":        {func(r *result) { r.APIRestarts = 1 }, "the API restarted 1 time(s)"},
 		"steady failures even": {func(r *result) { r.Hours[0].FailedInSteady, r.Hours[5].FailedInSteady = 1, 3 }, ""},
 	}
@@ -106,5 +112,27 @@ func TestParseFlags(t *testing.T) {
 	t.Setenv(passwordEnv, "")
 	if _, err := parseFlags([]string{"--api=http://x", "--namespace=soak"}); err == nil {
 		t.Error("an empty password gave no error")
+	}
+}
+
+// A loss is measured from the start of the first write that failed to the end
+// of the first one that worked again, however slowly the failed ones ended.
+func TestOutageOfALoss(t *testing.T) {
+	at := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	k := &kill{At: at}
+	for i := range 6 {
+		started := at.Add(time.Duration(i) * 15 * time.Second)
+		k.failed(started, started.Add(15*time.Second))
+	}
+	if k.OutageSeconds != 90 || !k.failing || k.FailedWrites != 6 {
+		t.Fatalf("while failing: %v s, failing %v, %d failed", k.OutageSeconds, k.failing, k.FailedWrites)
+	}
+	k.succeeded(at.Add(97 * time.Second))
+	if k.OutageSeconds != 97 || k.failing || k.ConfirmedAfter != 1 {
+		t.Fatalf("after the first working write: %v s, failing %v, %d confirmed", k.OutageSeconds, k.failing, k.ConfirmedAfter)
+	}
+	k.succeeded(at.Add(102 * time.Second))
+	if k.OutageSeconds != 97 || k.ConfirmedAfter != 2 {
+		t.Fatalf("a later working write changed the outage: %v s", k.OutageSeconds)
 	}
 }
