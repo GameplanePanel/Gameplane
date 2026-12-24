@@ -364,7 +364,6 @@ func TestBundledDB_RenewedCA(t *testing.T) {
 	if err := os.WriteFile(caFile, newCA.Data["ca.crt"], 0o600); err != nil {
 		t.Fatal(err)
 	}
-	primary := bundledDBPrimary(t)
 	envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
 		server, err := secrets.Get(ctx, bundledDBName+"-server", metav1.GetOptions{})
 		if err != nil {
@@ -377,14 +376,25 @@ func TestBundledDB_RenewedCA(t *testing.T) {
 		verified, err := exec.CommandContext(ctx, "openssl", "verify", "-CAfile", caFile, certFile).CombinedOutput()
 		return err == nil, "server certificate is not signed by the new CA yet: " + string(verified)
 	})
-	// Give each copy time to load the new server certificate.
+	// Each copy loads the new server certificate. CloudNativePG 1.31 restarts
+	// the copies for it, with another copy as the main one afterwards, so the
+	// main copy is looked up each time below.
 	time.Sleep(30 * time.Second)
+	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 10*time.Minute)
 
 	// Close every connection of the panel, again and again, until a request
 	// that needed a new connection succeeds. The kubelet takes about a minute
 	// to update the CA file in the API Pod; until then new connections fail,
 	// and that is the fail-closed half of verify-full.
 	envInstance.Eventually(t, 6*time.Minute, func() (bool, string) {
+		cluster, err := bundledDBGet(ctx, bundledDBNamespace)
+		if err != nil {
+			return false, err.Error()
+		}
+		primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+		if primary == "" {
+			return false, "the database has no main copy"
+		}
 		out, err := bundledDBQuery(ctx, bundledDBNamespace, primary,
 			"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = 'gameplane' AND pid <> pg_backend_pid()")
 		if err != nil {
