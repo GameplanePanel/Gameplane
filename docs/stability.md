@@ -9,16 +9,15 @@ were simulated, so this page says nothing about how a game behaves over days.
 
 ## Summary
 
-- **Nothing leaked and nothing failed in the runs so far.** Under constant use,
-  the idle goroutines, open files and memory of the operator, the API and the
-  agents stayed level, all 10,000 connections and 216 server operations
-  succeeded, no process restarted by itself, and after cleanup no object was
-  left in the cluster.
-- **The longest run so far lasted 35 minutes.** That is enough to catch a leak
-  per connection or per server operation, because thousands of them fit in it.
-  It is not enough to catch what grows by the hour. The
-  [`stability` workflow](#run-it-yourself) does the same run for hours and has
-  not been run yet.
+- **Nothing leaked and nothing failed in 4 hours of constant use.** The idle
+  goroutines, open files and memory of the operator, the API and the agents
+  stayed level, all 87,000 connections and 1,900 server operations succeeded,
+  no process restarted by itself, and after cleanup no object was left in the
+  cluster.
+- **Four hours is the longest run so far.** It catches a leak per connection
+  or per server operation, and growth by the hour. It does not catch what
+  takes days to show. The [`stability` workflow](#run-it-yourself) repeats the
+  run.
 - **After a Kubernetes API outage the operator can be away for a minute or
   more.** It exits when it cannot renew its leader lease, as designed, and
   Kubernetes waits longer before each further restart. Running servers and the
@@ -52,51 +51,58 @@ what it stored before the test.
 ## Results
 
 Chart defaults: one operator and one API, limits 500m CPU and 256Mi memory,
-SQLite. Seven cycles of 3 minutes of load and 2 minutes of quiet.
+SQLite. A GitHub-hosted runner with 4 CPUs and 16 GB, Kubernetes 1.37 in kind,
+on 2026-12-23. 23 cycles of 7.5 minutes of load and 2.5 minutes of quiet, 3.9
+hours in all.
 
 ### Idle readings
 
-The first two cycles are warm-up. The table shows cycles 3 and 7.
+The first quarter of the run is warm-up. The table shows the first reading
+after it and the last one, 3 hours apart.
 
 | Process | Goroutines | Open files | Go heap | Memory |
 | --- | --- | --- | --- | --- |
-| Operator | 424 and 424 | 11 and 11 | 20.2 and 19.5 MiB | 79.8 and 80.3 MiB |
-| API | 61 and 61 | 16 and 16 | 12.0 and 13.1 MiB | 75.2 and 75.6 MiB |
-| Agent, first server | 14 and 14 | 12 and 12 | 4.3 and 4.6 MiB | 24.8 and 24.9 MiB |
-| Agent, second server | 14 and 14 | 12 and 12 | 4.5 and 3.3 MiB | 24.4 and 25.1 MiB |
+| Operator | 431 and 431 | 10 and 10 | 21.4 and 23.8 MiB | 86.1 and 86.4 MiB |
+| API | 61 and 61 | 15 and 15 | 12.9 and 12.8 MiB | 89.1 and 93.2 MiB |
+| Agent, first server | 14 and 14 | 11 and 11 | 4.6 and 3.7 MiB | 25.8 and 26.4 MiB |
+| Agent, second server | 14 and 14 | 11 and 11 | 4.4 and 4.0 MiB | 25.9 and 26.2 MiB |
 
-Goroutines and open files did not move by one in any cycle. Heap and memory
-moved by about 1 MiB in both directions, with no trend. The operator's work
-queues were empty at every reading. No kind of stored object grew.
+Goroutines and open files of the operator and the agents did not move by one
+in any cycle; the API's moved between 61 and 63 goroutines and 15 and 16 files
+and came back. The fitted trend of memory was under 1 MiB per hour for every
+process (API 0.6, operator 0.5, agents 0.1 to 0.3), inside the limit of the
+test, and the Go heap did not grow at all. The operator's work queues were
+empty at every reading. No kind of stored object grew.
 
 ### Work done without a failure
 
 | What | Times | Failed |
 | --- | --- | --- |
-| Console opened, command answered, closed | 4,678 | 0 |
-| Live log opened, first line read, closed | 2,297 | 0 |
-| Event stream opened and dropped | 1,663 | 0 |
-| File list read through the agent | 1,663 | 0 |
-| Dashboard requests | 3,294 | 0 |
-| Server created, then deleted | 57 | 0 |
-| Server stopped, then started | 51 | 0 |
+| Console opened, command answered, closed | 40,549 | 0 |
+| Live log opened, first line read, closed | 19,154 | 0 |
+| Event stream opened and dropped | 13,680 | 0 |
+| File list read through the agent | 13,680 | 0 |
+| Dashboard requests | 27,076 | 0 |
+| Server created, then deleted | 483 | 0 |
+| Server stopped, then started | 460 | 0 |
 
 A new server was `Running` after 21 s in every cycle (20 s of that is the wait
-for the agent's first heartbeat), a stop took 0.6 s and a start 0.6 s. None of
-these times changed over the run.
+for the agent's first heartbeat), a stop took 0.4 s and a start 0.6 s. None of
+these times changed over the run: the slowest create of the first cycle took
+21.1 s and of the last 21.2 s.
 
-An earlier run with 10-minute cycles was cut short in its fourth cycle when the
-test machine restarted. Its three complete cycles showed the same: 11,500
-connections and 246 server operations without a failure, and level readings.
+Two shorter runs on another machine before this one, of 35 and 30 minutes,
+showed the same: 21,800 connections and 462 server operations without a
+failure, and level readings.
 
 ### Recovery from restarts
 
 | Restart | Dashboard and live log work again | Everything settled | A new server afterwards |
 | --- | --- | --- | --- |
-| Kubernetes API server, first | 7 s | 15 s | 21 s |
-| Kubernetes API server, second | 16 s | 40 s | 21 s |
-| Gameplane API | 10 s | 10 s | 21 s |
-| Operator | 14 s | 22 s | 21 s |
+| Kubernetes API server, first | 4 s | 8 s | 21 s |
+| Kubernetes API server, second | 14 s | 32 s | 21 s |
+| Gameplane API | 7 s | 7 s | 21 s |
+| Operator | 12 s | 18 s | 21 s |
 
 "Settled" means that every server is `Running`, the operator has no work
 queued, and both stayed so for a minute. The same dashboard sign-in kept
@@ -122,8 +128,8 @@ what it missed when it is back. Changes made in that time wait.
 
 ## Limits of these results
 
-- 35 minutes is a short run. The readings prove little about slow growth.
-- One machine, one run. Small differences mean nothing.
+- Four hours. Growth that takes days to show was not tested.
+- One long run. Small differences mean nothing.
 - 27 servers. Stability at several hundred servers was not tested.
 - Backups, restores, mods, SFTP, tunnels and sleeping servers were not part of
   the load.
@@ -136,9 +142,9 @@ what it missed when it is back. Changes made in that time wait.
 
 | | |
 | --- | --- |
-| Date and version | 2026-12-23, master at `de80673d`, after v0.6.4 |
-| Machine | Cloud VM, 4 vCPU, 16 GB memory, everything on it |
-| Cluster | kind, Kubernetes v1.34.3, one real node, SQLite database |
+| Date and version | 2026-12-23, `9f6e6d34` (master at `543d4005` plus the fix to the test's setup), after v0.6.4 |
+| Machine | GitHub-hosted runner, 4 CPUs, 16 GB memory, everything on it ([run 51400507125](https://github.com/GameplanePanel/Gameplane/actions/runs/51400507125)) |
+| Cluster | kind, Kubernetes v1.37.0, one real node, SQLite database |
 | Fleet | 25 servers simulated by [KWOK](https://kwok.sigs.k8s.io/), 2 with a real pod and agent |
 | Load | 5 dashboard users, and the connections and server operations listed above |
 

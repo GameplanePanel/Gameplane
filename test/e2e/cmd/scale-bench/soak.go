@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,6 +14,10 @@ import (
 const (
 	lifecycleTimeout = 5 * time.Minute
 	countRefresh     = 70 * time.Second
+	// The counts are taken as settled after countSettled reads in a row that
+	// equal the one before, and after countReads reads in any case.
+	countSettled = 2
+	countReads   = 8
 )
 
 // Cycle is one load phase followed by one quiet phase.
@@ -81,16 +86,12 @@ func (b *bench) runSoak(ctx context.Context) error {
 	k := &Soak{Servers: b.cfg.soakServers, Real: b.cfg.realServers, Viewers: b.cfg.viewers, Before: map[string]float64{}}
 	b.result.Soak = k
 	b.describe(ctx)
-	// The API server refreshes its object counts about once a minute.
 	progress("counting the stored objects")
-	if !pause(ctx, countRefresh) {
-		return ctx.Err()
-	}
-	samples, err := b.c.scrapeAPIServer(ctx)
+	before, err := b.settledCounts(ctx)
 	if err != nil {
 		return err
 	}
-	objectReadings(samples, k.Before)
+	k.Before = before
 	if err := b.c.ensureBase(ctx); err != nil {
 		return err
 	}
@@ -333,19 +334,55 @@ func trends(cps []Checkpoint) []Trend {
 }
 
 // checkLeftovers compares the stored objects with those from before the run.
+// settledCounts reads how many objects of each kind the cluster stores, once
+// the counts have stopped moving. The API server refreshes each count on its
+// own schedule, about once a minute, and what the installation just created
+// can take two refreshes to show: a count read too early is too low, and
+// everything above it would later be reported as left behind.
+func (b *bench) settledCounts(ctx context.Context) (map[string]float64, error) {
+	var last map[string]float64
+	same := 0
+	for range countReads {
+		if !pause(ctx, countRefresh) {
+			return nil, ctx.Err()
+		}
+		samples, err := b.c.scrapeAPIServer(ctx)
+		if err != nil {
+			return nil, err
+		}
+		now := map[string]float64{}
+		objectReadings(samples, now)
+		if maps.Equal(now, last) {
+			same++
+		} else {
+			same = 0
+		}
+		last = now
+		if same == countSettled {
+			break
+		}
+	}
+	return last, nil
+}
+
 func (b *bench) checkLeftovers(ctx context.Context) {
 	k := b.result.Soak
 	progress("checking for leftovers")
 	left := []string{"could not be checked"}
+	checked := false
 	ctx, cancel := context.WithTimeout(ctx, lifecycleTimeout)
 	defer cancel()
 	// The API server refreshes these counts about once a minute.
 	_ = waitFor(ctx, 20*time.Second, func() bool {
 		samples, err := b.c.scrapeAPIServer(ctx)
 		if err != nil {
-			left = []string{"could not be checked: " + firstLine(err)}
+			// A list from an earlier read says more than the error of a later one.
+			if !checked {
+				left = []string{"could not be checked: " + firstLine(err)}
+			}
 			return false
 		}
+		checked = true
 		after := map[string]float64{}
 		objectReadings(samples, after)
 		left = leftovers(k.Before, after)
