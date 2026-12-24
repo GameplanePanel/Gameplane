@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Draft; OD-1 is settled, OD-2 to OD-4 are open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 and OD-2 are settled, OD-3 and OD-4 are open (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 
@@ -164,7 +164,7 @@ Every guide that tells the reader to set an old setting tells them to install th
 - **FR-002**: The main chart alone MUST install a complete panel: sign-in, servers, files, console, backups, modules, themes and everything that works today with every optional feature off.
 - **FR-003**: An add-on MUST offer every setting its feature has today. A setting may be renamed only if the upgrade guide maps old name to new name.
 - **FR-004**: An add-on MUST keep the feature's behaviour, defaults, permissions and network reach as they are today. This feature changes where a feature is installed from, not what it does.
-- **FR-005**: The bundled PostgreSQL of spec 055 is placed as OD-2 decides.
+- **FR-005**: The bundled PostgreSQL of spec 055 MUST stay in the main chart (OD-2).
 
 **Installing and removing add-ons**
 
@@ -218,7 +218,7 @@ Every guide that tells the reader to set an old setting tells them to install th
 
 ### Measurable Outcomes
 
-- **SC-001**: The packaged main chart of the split release is at least 30,000 bytes under the embed limit with spec 055's database included (or 40,000 bytes if OD-2 moves it out).
+- **SC-001**: The packaged main chart of the split release is at least 30,000 bytes under the embed limit, with spec 055's database included.
 - **SC-002**: In the upgrade test, 100% of DNS zones, DNS records, SFTP host key fingerprints, telemetry history rows and admin-created Secrets are the same before and after the move.
 - **SC-003**: No DNS record published at a provider is deleted, changed or duplicated during the move.
 - **SC-004**: An admin who follows only the upgrade guide moves a panel with every in-scope feature on in under 30 minutes.
@@ -238,7 +238,7 @@ Every guide that tells the reader to set an old setting tells them to install th
 - FR-007 and FR-008 (the panel finds add-ons by itself) are this spec's reading of "separate helm install": a feature that still needed a switch in the main install would keep the flag this feature removes. How the panel finds an add-on is for the plan.
 - Chart names follow `gameplane-<feature>` and charts are published under `oci://ghcr.io/gameplanepanel/charts/`, next to `gameplane` and `gameplane-crds`. The add-on charts live in the Gameplane repository, since the images of the split components are still built there.
 - Spec 057 (encrypt internal connections) changes most of the same chart files and also waits for spec 039. Its plan has the operator hand out certificates at run time, which suits add-ons installed later. Which of 057 and 058 lands first is a plan question; whichever is second is written against the other.
-- Spec 055's stack (#1392 to #1398) continues as planned unless OD-2 says otherwise.
+- Spec 055's stack (#1392 to #1398) continues as planned (OD-2).
 - The Docker Compose panel is unchanged.
 - Only moves from the last release before the split are supported. An older panel upgrades to that release first.
 - The project is before v1, so a breaking chart change is acceptable when the upgrade guide and the upgrade test cover it.

@@ -1,6 +1,6 @@
 # Open decisions: Split the Helm chart (spec 058)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 is settled; OD-2 to OD-4 are open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 and OD-2 are settled; OD-3 and OD-4 are open.
 
 Already settled by the maintainer on 2026-12-24, and not asked again: every feature that is optional today moves from an on/off setting in the main chart to a separate `helm install`, to reduce the chart's size, and the work is built after 0.7.0 merges.
 
@@ -16,12 +16,14 @@ Already settled by the maintainer on 2026-12-24, and not asked again: every feat
 
 Affects FR-001, FR-002, FR-012, SC-001.
 
-## OD-2: Does the bundled PostgreSQL of spec 055 become an add-on? (OPEN)
+## OD-2: Does the bundled PostgreSQL of spec 055 become an add-on? (SETTLED: A, maintainer 2026-12-24)
 
 Spec 055 puts a 3-copy PostgreSQL in the main chart and turns it on by default for new installs. Its stack (#1392 to #1398) is being built now and leaves about 3,600 bytes of room, which is spec 055's OD-8.
 
 - A. It stays in the main chart. (Recommended: it is on by default, so it is not an optional feature, and a new install stays one command after CloudNativePG. The split frees about ten times what the database costs.)
 - B. It becomes an add-on. A new install with the default database needs three commands (CloudNativePG, the database add-on, the main chart) in that order, and spec 055's remaining pull requests are reworked.
+
+**Settled (maintainer picked "It stays in the main chart" on the decision card, 2026-12-24):** the bundled PostgreSQL stays in the main chart and spec 055's stack continues as planned.
 
 Affects FR-005, SC-001, and spec 055.
 

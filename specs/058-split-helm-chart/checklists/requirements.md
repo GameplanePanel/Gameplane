@@ -31,7 +31,7 @@
 
 ## Notes
 
-- The spec carries no inline [NEEDS CLARIFICATION] marker, but three decisions are open in `OPEN-DECISIONS.md` (OD-2 the bundled PostgreSQL, OD-3 one command or several, OD-4 the upgrade). FR-005, FR-013 and FR-014 point at them. OD-1 (scope) follows the maintainer's answer of 2026-12-24 (FR-001, FR-001a). The first item stays unticked until the maintainer answers each on its decision card.
+- The spec carries no inline [NEEDS CLARIFICATION] marker, but two decisions are open in `OPEN-DECISIONS.md` (OD-3 one command or several, OD-4 the upgrade). FR-013 and FR-014 point at them. OD-1 (scope) and OD-2 (the bundled PostgreSQL) follow the maintainer's answers of 2026-12-24 (FR-001, FR-001a, FR-005). The first item stays unticked until the maintainer answers each on its decision card.
 - Helm, charts, `helm install`, k3s, Argo CD, Flux and the 262,144-byte limit are named because the request is about them and admins type them. They are the product's subject, not implementation choices.
 - The "State today" table cites settings and measured sizes so that the plan starts from verified facts. The sizes were measured by packaging the chart with and without each feature's files on master `4d4ef80`; they are estimates within a few hundred bytes.
 - FR-007 and FR-008 (the panel finds add-ons without a setting in the main install) are the spec's own reading of the request and are listed under Assumptions.
