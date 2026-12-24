@@ -14,6 +14,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -166,7 +167,7 @@ func TestBundledDB_PostgresVersion(t *testing.T) {
 	if version := query("SHOW server_version_num"); !strings.HasPrefix(version, "17") {
 		t.Fatalf("server_version_num = %s, want PostgreSQL 17", version)
 	}
-	bundledDBBackupNow(t, ns)
+	preMove := bundledDBBackupNow(t, ns)
 
 	// An upgrade that names no version keeps 17, though the chart's default is 18.
 	mustHelm("upgrade", "--wait", "--timeout", "10m")
@@ -236,7 +237,18 @@ func TestBundledDB_PostgresVersion(t *testing.T) {
 	mustHelm("upgrade", "--set", "api.db.bundled.postgresVersion=17", "--timeout", "10m")
 	bundledDBWaitHealthy(t, ns, 3, 10*time.Minute)
 	bundledDBScaleAPI(t, ns, 0)
-	if ok, logs := bundledDBJob(t, ns, bundledDBRestoreJob, "bundled-db-restore-now", nil); !ok {
+	// The backup from before the move by name: a nightly one written during
+	// the test would be newer.
+	named := func(spec *batchv1.JobSpec) {
+		for i := range spec.Template.Spec.Containers {
+			for j := range spec.Template.Spec.Containers[i].Env {
+				if spec.Template.Spec.Containers[i].Env[j].Name == "BACKUP" {
+					spec.Template.Spec.Containers[i].Env[j].Value = preMove
+				}
+			}
+		}
+	}
+	if ok, logs := bundledDBJob(t, ns, bundledDBRestoreJob, "bundled-db-restore-now", named); !ok || !strings.Contains(logs, "restored /backups/"+preMove) {
 		t.Fatalf("restore on the way back failed:\n%s", logs)
 	}
 	bundledDBScaleAPI(t, ns, 1)
