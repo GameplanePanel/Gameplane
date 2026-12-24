@@ -9,11 +9,20 @@ every 30 minutes and creates about 17,000 accounts in the panel it tests.
 
 ## What it does
 
+- Before the time of the run starts it reads the Cluster object of the
+  database and waits, for up to 10 minutes, until every copy the Cluster asks
+  for is ready, a copy confirms each change, and every API Pod runs the
+  expected panel image. If that does not happen, or if it cannot tell what it
+  is testing, it stops with an error and measures nothing.
 - Signs in once a minute and creates one account every 5 seconds. An account
   the panel confirmed is a confirmed write.
 - Every 30 minutes it deletes the Pod of the main database copy without a
-  grace period. Five minutes later it reads all accounts back and looks for
-  every confirmed one.
+  grace period. It does so only while every copy is ready and a copy confirms
+  each change, by the main copy's own count: a loss it has to skip fails the
+  run. Five minutes later it reads all accounts back and looks for every
+  confirmed one.
+- Once a minute it compares the Cluster object and the API Pods with what the
+  run started from.
 - Once a minute it reads the open database connections of the API from the
   API's metrics port.
 - Every hour it writes the result so far into the ConfigMap `db-soak-result`.
@@ -25,16 +34,33 @@ every 30 minutes and creates about 17,000 accounts in the panel it tests.
 | Confirmed writes lost | 0 |
 | Failed requests more than 2 minutes after a loss | the last third of the run shows at most 2 more than the first third |
 | Open database connections of the API | the median of the last third is at most 3 above the first third |
-| Writes without a working one after a loss | at most 90 seconds, from the start of the first write that failed to the end of the first one that worked again |
+| Writes without a working one after a loss | at most 90 seconds, from the start of the first write that failed to the end of the first one that worked again. Writes that fail again later are another interruption, measured on its own; all interruptions after one loss together are at most 90 seconds too |
+| Writes at the end of the run | working: a run that ends during an interruption fails |
 | Writes that the panel confirmed | at least 90 percent of the writes sent and of the writes planned for the whole run, and at least one before and after every loss |
 | Failed requests more than 2 minutes after a loss, whole run | at most 1 percent of all requests |
 | Readings of the open database connections | at least 3, and more that worked than failed |
 | Copies ready again before the next loss | every time |
 | API restarts | 0 |
+| API Pods | the same Pods from start to end: a Pod that is gone or new fails the run, also when it never restarted |
+| Database configuration | copies, image and confirming copies of the Cluster object unchanged from start to end |
 
 Requests that fail in the 2 minutes after a loss are counted and reported, and
 do not fail the run: a loss of the main copy interrupts writes for a few
 seconds by design.
+
+## What the result records
+
+The result names what was tested, so that it can be compared with another run:
+the commit of the tool, the panel image it expected and the digests the nodes
+resolved for the API Pods, the version the chart wrote on the database, the
+PostgreSQL image with its digests and major version, the CloudNativePG version
+that manages the copies, how many copies must confirm a change, the size of a
+copy's volume, the copies configured, and the copies ready and confirming when
+the run started. Each loss records how many copies confirmed just before it.
+
+The chart's commit is not written on the cluster. The commands below install
+the chart from the same checkout that names the tool and the panel image, and
+that is what ties the three together.
 
 ## Run it
 
@@ -52,12 +78,17 @@ helm install gameplane-soak charts/gameplane --namespace gameplane-soak --create
 kubectl -n gameplane-soak create secret generic db-soak-admin --from-literal=password="$(openssl rand -hex 16)"
 kubectl -n gameplane-soak get secret db-soak-admin -o jsonpath='{.data.password}' | base64 -d \
   | kubectl -n gameplane-soak exec -i deploy/gameplane-api -c api -- /api bootstrap-admin --username=admin --password-stdin --force
-kubectl apply -f test/e2e/cmd/db-soak/job.yaml
+sed "s/GAMEPLANE_COMMIT/$(git rev-parse HEAD)/" test/e2e/cmd/db-soak/job.yaml | kubectl apply -f -
 ```
 
-The Job builds the tool from `master`; set `GAMEPLANE_REF` in `job.yaml` to
-the same commit when `master` has moved on. The result names the image the
-panel ran, by digest. Follow the run and read the result:
+The last command puts the commit of the checkout into the Job. The Job builds
+the tool from exactly that commit and expects the API Pods to run
+`ghcr.io/gameplanepanel/gameplane/api:sha-<short commit>` of it; it refuses a
+branch name, and it refuses to start when the panel runs anything else. Next
+to the Job, `job.yaml` creates a service account that may read Pods, delete
+them, keep the result and read the one Cluster object `gameplane-db`, and a
+NetworkPolicy that lets the Job's Pod read the metrics port of the database
+copies. Follow the run and read the result:
 
 ```sh
 kubectl -n gameplane-soak logs -f job/db-soak

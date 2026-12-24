@@ -43,12 +43,21 @@ type hour struct {
 type kill struct {
 	At  time.Time `json:"at"`
 	Pod string    `json:"pod"`
-	// OutageSeconds is the time from the start of the first write that failed
-	// after the loss to the end of the first write that worked after the last
-	// failed one. While no write has worked again it runs to the end of the
-	// last failed one.
+	// OutageSeconds is the longest time without a working write after the
+	// loss: from the start of the first write that failed to the end of the
+	// first one that worked again. Writes that fail again later are another
+	// interruption, counted on its own. While no write has worked again an
+	// interruption runs to the end of the last failed write.
 	OutageSeconds float64 `json:"outageSeconds"`
-	FailedWrites  int     `json:"failedWrites"`
+	// Interruptions is the number of such times, and FailingSeconds the sum
+	// of their lengths.
+	Interruptions  int     `json:"interruptions"`
+	FailingSeconds float64 `json:"failingSeconds"`
+	FailedWrites   int     `json:"failedWrites"`
+	// Confirming is the number of copies that confirmed each change when the
+	// loss started, by the main copy's own count; -1 with one copy, which
+	// has none.
+	Confirming int `json:"confirmingCopiesBefore"`
 	// ConfirmedBefore is the number of confirmed writes of the run when the
 	// loss started, and ConfirmedAfter the number confirmed after it, up to
 	// the next loss or the end of the run.
@@ -58,28 +67,67 @@ type kill struct {
 	// next loss or the end of the run.
 	CopiesBack bool `json:"copiesBack"`
 
+	// firstFail is the start of the interruption that runs now, and closed
+	// the sum of those that are over.
 	firstFail time.Time
+	closed    float64
 	// failing is true from a failed write to the next one that works.
 	failing bool
 }
 
 // failed notes a write that began at started and failed at now.
 func (k *kill) failed(started, now time.Time) {
-	if k.firstFail.IsZero() {
+	if !k.failing {
 		k.firstFail = started
+		k.failing = true
+		k.Interruptions++
 	}
-	k.failing = true
 	k.FailedWrites++
-	k.OutageSeconds = now.Sub(k.firstFail).Seconds()
+	k.measure(now)
 }
 
-// succeeded notes a write that worked at now.
+// succeeded notes a write that worked at now. It ends the interruption that
+// runs, so that the next failed write starts another one.
 func (k *kill) succeeded(now time.Time) {
 	k.ConfirmedAfter++
 	if k.failing {
+		k.measure(now)
+		k.closed = k.FailingSeconds
 		k.failing = false
-		k.OutageSeconds = now.Sub(k.firstFail).Seconds()
 	}
+}
+
+// measure sets the lengths with the running interruption ending at now.
+func (k *kill) measure(now time.Time) {
+	current := now.Sub(k.firstFail).Seconds()
+	k.OutageSeconds = max(k.OutageSeconds, current)
+	k.FailingSeconds = k.closed + current
+}
+
+// build says what was tested. A run that cannot establish it does not start.
+type build struct {
+	// ToolCommit is the Gameplane commit the tool was built from.
+	ToolCommit string `json:"toolCommit"`
+	// PanelImage is the image the run was told to expect, and PanelImageIDs
+	// what the nodes resolved it to for the API Pods at the start.
+	PanelImage    string   `json:"panelImage"`
+	PanelImageIDs []string `json:"panelImageIDs"`
+	// Chart is the version the chart that created the database wrote on it.
+	// The chart's commit is the checkout the panel was installed from, which
+	// the README makes the commit of the tool and of the panel image.
+	Chart string `json:"chart"`
+	// PostgresImage is the image of the database copies, PostgresImageIDs
+	// what the nodes resolved it to, and PostgresMajor the major version
+	// the chart noted.
+	PostgresImage    string   `json:"postgresImage"`
+	PostgresImageIDs []string `json:"postgresImageIDs"`
+	PostgresMajor    string   `json:"postgresMajor"`
+	// CloudNativePG is the version of the operator that manages the copies.
+	CloudNativePG string `json:"cloudNativePG"`
+	// Synchronous is how many copies must confirm a change, as configured:
+	// "any 1 required", or "none" with one copy.
+	Synchronous string `json:"synchronous"`
+	Storage     string `json:"storage"`
 }
 
 // result is everything the run measured.
@@ -88,9 +136,15 @@ type result struct {
 	Ended    time.Time `json:"ended"`
 	Planned  string    `json:"plannedDuration"`
 	Finished bool      `json:"finished"`
-	Copies   int       `json:"copies"`
-	// PanelImages names the images the API Pods ran at the start, by digest.
-	PanelImages  []string `json:"panelImages"`
+	Build    build     `json:"build"`
+	// Copies is the number of database copies the Cluster asks for, and
+	// CopiesReady and Confirming what was observed when the run started.
+	Copies      int `json:"copies"`
+	CopiesReady int `json:"copiesReadyAtStart"`
+	Confirming  int `json:"confirmingCopiesAtStart"`
+	// Changes lists what changed in the database's configuration during the
+	// run.
+	Changes      []string `json:"configurationChanges"`
 	Logins       int      `json:"logins"`
 	FailedLogins int      `json:"failedLogins"`
 	// PlannedWrites is the number of writes the run sends when none is slow.
@@ -106,6 +160,11 @@ type result struct {
 	Connections     []int    `json:"openConnections"`
 	FailedReadings  int      `json:"failedReadingsOfOpenConnections"`
 	APIRestarts     int      `json:"apiRestarts"`
+	// APIPods is the number of API Pods at the start, APIPodsGone how many of
+	// them are no longer there, and APIPodsNew how many came since.
+	APIPods     int `json:"apiPodsAtStart"`
+	APIPodsGone int `json:"apiPodsGone"`
+	APIPodsNew  int `json:"apiPodsNew"`
 }
 
 func (r *result) json() (string, error) {
@@ -163,6 +222,16 @@ func (r *result) longestOutage() time.Duration {
 	return time.Duration(longest * float64(time.Second))
 }
 
+// mostFailing is the most time one loss kept writes failing, over all its
+// interruptions.
+func (r *result) mostFailing() time.Duration {
+	var most float64
+	for _, k := range r.Kills {
+		most = max(most, k.FailingSeconds)
+	}
+	return time.Duration(most * float64(time.Second))
+}
+
 // problems lists what keeps the run from passing. An empty list is a pass.
 func (r *result) problems() []string {
 	var out []string
@@ -212,9 +281,20 @@ func (r *result) problems() []string {
 	}
 	if outage := r.longestOutage(); outage > maxOutage {
 		out = append(out, fmt.Sprintf("one loss kept writes failing for %s, more than %s", outage.Round(time.Second), maxOutage))
+	} else if failing := r.mostFailing(); failing > maxOutage {
+		// Many short interruptions after one loss are no better than a long one.
+		out = append(out, fmt.Sprintf("one loss kept writes failing for %s in several interruptions, more than %s", failing.Round(time.Second), maxOutage))
 	}
 	if r.APIRestarts > 0 {
 		out = append(out, fmt.Sprintf("the API restarted %d time(s)", r.APIRestarts))
+	}
+	// The tool stops database Pods only. An API Pod that is replaced takes its
+	// restart count and its connections with it, and may run another image.
+	if r.APIPodsGone > 0 || r.APIPodsNew > 0 {
+		out = append(out, fmt.Sprintf("the API Pods changed during the run: %d of %d are gone, %d are new", r.APIPodsGone, r.APIPods, r.APIPodsNew))
+	}
+	for _, change := range r.Changes {
+		out = append(out, "the database's configuration changed during the run: "+change)
 	}
 	return out
 }
@@ -232,13 +312,22 @@ func (r *result) summary() string {
 	fmt.Fprintf(&b, "Database run: %s\n", verdict)
 	fmt.Fprintf(&b, "From %s to %s (planned %s), %d database copies.\n",
 		r.Started.UTC().Format(time.RFC3339), r.Ended.UTC().Format(time.RFC3339), r.Planned, r.Copies)
-	fmt.Fprintf(&b, "Panel image: %s.\n", strings.Join(r.PanelImages, ", "))
+	fmt.Fprintf(&b, "Ready at the start: %d copies, %d confirming each change (configured: %s).\n", r.CopiesReady, r.Confirming, r.Build.Synchronous)
+	fmt.Fprintf(&b, "Tool commit: %s.\n", r.Build.ToolCommit)
+	fmt.Fprintf(&b, "Panel image: %s, resolved to %s.\n", r.Build.PanelImage, strings.Join(r.Build.PanelImageIDs, ", "))
+	fmt.Fprintf(&b, "Chart version: %s. CloudNativePG: %s.\n", r.Build.Chart, r.Build.CloudNativePG)
+	fmt.Fprintf(&b, "PostgreSQL %s: %s, resolved to %s. Volume of each copy: %s.\n", r.Build.PostgresMajor, r.Build.PostgresImage, strings.Join(r.Build.PostgresImageIDs, ", "), r.Build.Storage)
 	fmt.Fprintf(&b, "Sign-ins: %d, failed %d.\n", r.Logins, r.FailedLogins)
 	fmt.Fprintf(&b, "Requests: %d, failed %d, of which %d in steady use (more than %s after a loss).\n", requests, failed, steady, afterKill)
 	fmt.Fprintf(&b, "Writes: %d of %d planned, confirmed %d, lost %d, checked %d time(s).\n", r.Writes, r.PlannedWrites, r.ConfirmedWrites, len(r.LostWrites), r.Checks)
-	fmt.Fprintf(&b, "Losses of the main copy: %d, longest time without a working write %s.\n", len(r.Kills), r.longestOutage().Round(time.Second))
+	interruptions := 0
+	for _, k := range r.Kills {
+		interruptions += k.Interruptions
+	}
+	fmt.Fprintf(&b, "Losses of the main copy: %d, with %d interruption(s) of writes; longest time without a working write %s, most failing time after one loss %s.\n",
+		len(r.Kills), interruptions, r.longestOutage().Round(time.Second), r.mostFailing().Round(time.Second))
 	fmt.Fprintf(&b, "Open database connections of the API (median): %d in the first third, %d in the last third, from %d reading(s), %d failed.\n", firstConns, lastConns, len(r.Connections), r.FailedReadings)
-	fmt.Fprintf(&b, "API restarts: %d.\n", r.APIRestarts)
+	fmt.Fprintf(&b, "API restarts: %d. API Pods: %d at the start, %d gone, %d new.\n", r.APIRestarts, r.APIPods, r.APIPodsGone, r.APIPodsNew)
 	for _, p := range problems {
 		fmt.Fprintf(&b, "Problem: %s.\n", p)
 	}
