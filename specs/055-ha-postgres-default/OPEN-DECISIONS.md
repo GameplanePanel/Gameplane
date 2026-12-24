@@ -49,3 +49,12 @@ Raised by the plan ([research R1](research.md#renders-that-cannot-see-the-cluste
 - B. The render assumes a new install, and the panel refuses to start when it finds a SQLite volume. New installs need nothing extra. An existing one that forgets the line has a stopped panel, and pruning could delete its SQLite volume.
 
 Affects FR-001, FR-014, FR-015 and User Story 2.
+
+## OD-8: The chart no longer fits a k3s `HelmChart` that embeds it (SETTLED by the maintainer, 2026-12-24)
+
+The maintainer wrote: "for now spec 055 dont change a thing we will fix later on 0.7.0".
+
+Raised by the implementation ([research R12](research.md#r12-chart-size)). With the database backups the packaged chart is 199,119 bytes, and a k3s `HelmChart` with inline chart content holds 196,608. Removing the field help text from the chart's CRD copy (#1397) or splitting the chart would bring it back under the limit.
+
+- This feature does not change the chart for its size, and its chart check does not test the size.
+- The size has to be back under the limit before 0.7.0 is released. Until then a chart built from `master` cannot be embedded in a k3s `HelmChart`; installs from the registry are not affected.
