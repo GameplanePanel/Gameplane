@@ -127,3 +127,5 @@ CloudNativePG's Pods serve metrics on port 9187. With `serviceMonitors.enabled` 
 ## R12. Chart size
 
 The packaged chart grew from 184,570 to 187,415 bytes. The limit is about 196 kB.
+
+**After the backup part (2026-12-24).** Packaged with Helm 4, as CI and the release do, the chart is 199,119 bytes with the backups of PR 3, above the 196,608 bytes a k3s `HelmChart` can embed (262,144 bytes after base64). A `helm install` from the registry has no such limit. The maintainer decided on 2026-12-24 that this feature changes nothing for it and that the size is brought back under the limit for 0.7.0 ([OD-8](OPEN-DECISIONS.md)). So the chart check of this feature does not test the size.
