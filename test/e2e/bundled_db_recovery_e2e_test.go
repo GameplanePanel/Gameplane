@@ -92,9 +92,9 @@ func bundledDBTryDoc(t *testing.T, kubeconfig, name string, env ...string) (stri
 
 // bundledDBAPIReplicas returns the number of panel Pods asked for and the
 // number noted by the restore procedure ("" when there is no note).
-func bundledDBAPIReplicas(t *testing.T) (int32, string) {
+func bundledDBAPIReplicas(ctx context.Context, t *testing.T) (int32, string) {
 	t.Helper()
-	deployment, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(t.Context(), "gameplane-api", metav1.GetOptions{})
+	deployment, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(ctx, "gameplane-api", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get the panel Deployment: %v", err)
 	}
@@ -132,13 +132,13 @@ type bundledDBEnded struct {
 func bundledDBRestoreByGuide(t *testing.T, kubeconfig string, ended bundledDBEnded, failFirst bool) {
 	t.Helper()
 	ctx := t.Context()
-	want, _ := bundledDBAPIReplicas(t)
+	want, _ := bundledDBAPIReplicas(ctx, t)
 	if want == 0 {
 		t.Fatal("the panel is stopped before the restore")
 	}
 	stopped := func(step string) {
 		t.Helper()
-		replicas, noted := bundledDBAPIReplicas(t)
+		replicas, noted := bundledDBAPIReplicas(ctx, t)
 		if replicas != 0 || noted != strconv.Itoa(int(want)) {
 			t.Fatalf("after %s: %d panel Pods asked for (want 0), %q noted (want %d)", step, replicas, noted, want)
 		}
@@ -201,7 +201,7 @@ func bundledDBRestoreByGuide(t *testing.T, kubeconfig string, ended bundledDBEnd
 		}
 	}
 	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-start")
-	if replicas, noted := bundledDBAPIReplicas(t); replicas != want || noted != "" {
+	if replicas, noted := bundledDBAPIReplicas(ctx, t); replicas != want || noted != "" {
 		t.Fatalf("after the start: %d panel Pods asked for (want %d), note %q left", replicas, want, noted)
 	}
 	// The panel answers, and refuses the sign-in and the token of before.
