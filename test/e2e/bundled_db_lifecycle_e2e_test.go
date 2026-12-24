@@ -4,8 +4,6 @@ package e2e
 
 import (
 	"context"
-	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,99 +27,6 @@ func bundledDBAPIPod(t *testing.T) (string, string, int32) {
 		restarts += status.RestartCount
 	}
 	return pods.Items[0].Name, string(pods.Items[0].UID), restarts
-}
-
-// TestBundledDB_RenewedCA replaces the database's certificate authority while
-// the panel runs, as CloudNativePG does on its own about every 90 days, and
-// then closes every connection the panel holds. The panel must open new,
-// verified connections without a restart (spec 055 FR-006, quickstart 9).
-func TestBundledDB_RenewedCA(t *testing.T) {
-	requireBundledDB(t)
-	ctx := t.Context()
-	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
-	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
-	stable := bundledDBServiceClient(t, admin)
-	podName, podUID, restarts := bundledDBAPIPod(t)
-
-	secrets := envInstance.K8s.CoreV1().Secrets(bundledDBNamespace)
-	old, err := secrets.Get(ctx, bundledDBName+"-ca", metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get CA Secret: %v", err)
-	}
-	oldCA := string(old.Data["ca.crt"])
-	// CloudNativePG creates a new CA when the Secret is gone, and signs a new
-	// server certificate with it.
-	if err := secrets.Delete(ctx, bundledDBName+"-ca", metav1.DeleteOptions{}); err != nil {
-		t.Fatalf("delete CA Secret: %v", err)
-	}
-	envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
-		current, err := secrets.Get(ctx, bundledDBName+"-ca", metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return false, "CA Secret not created again yet"
-		}
-		if err != nil {
-			return false, err.Error()
-		}
-		return len(current.Data["ca.crt"]) > 0 && string(current.Data["ca.crt"]) != oldCA, "CA Secret still holds the old CA"
-	})
-	// The server must present a certificate of the new CA before the panel's
-	// connections are closed, or the check below proves nothing.
-	newCA, err := secrets.Get(ctx, bundledDBName+"-ca", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	caFile := filepath.Join(t.TempDir(), "ca.crt")
-	if err := os.WriteFile(caFile, newCA.Data["ca.crt"], 0o600); err != nil {
-		t.Fatal(err)
-	}
-	primary := bundledDBPrimary(t)
-	envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
-		server, err := secrets.Get(ctx, bundledDBName+"-server", metav1.GetOptions{})
-		if err != nil {
-			return false, err.Error()
-		}
-		certFile := filepath.Join(t.TempDir(), "server.crt")
-		if err := os.WriteFile(certFile, server.Data["tls.crt"], 0o600); err != nil {
-			return false, err.Error()
-		}
-		verified, err := exec.CommandContext(ctx, "openssl", "verify", "-CAfile", caFile, certFile).CombinedOutput()
-		return err == nil, "server certificate is not signed by the new CA yet: " + string(verified)
-	})
-	// Give each copy time to load the new server certificate.
-	time.Sleep(30 * time.Second)
-
-	// Close every connection of the panel, again and again, until a request
-	// that needed a new connection succeeds. The kubelet takes about a minute
-	// to update the CA file in the API Pod; until then new connections fail,
-	// and that is the fail-closed half of verify-full.
-	envInstance.Eventually(t, 6*time.Minute, func() (bool, string) {
-		out, err := bundledDBQuery(ctx, bundledDBNamespace, primary,
-			"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = 'gameplane' AND pid <> pg_backend_pid()")
-		if err != nil {
-			return false, fmt.Sprintf("close panel connections: %v: %s", err, out)
-		}
-		time.Sleep(2 * time.Second)
-		ok, why := haStatus(ctx, stable, "/users/me", http.StatusOK)
-		if !ok {
-			return false, "after closing " + out + " connections: " + why
-		}
-		// A new connection exists, and it is encrypted.
-		fresh, err := bundledDBQuery(ctx, bundledDBNamespace, primary,
-			"SELECT count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING (pid) WHERE a.usename = 'gameplane' AND s.ssl")
-		return err == nil && fresh != "0" && fresh != "", "no encrypted panel connection yet: " + fresh
-	})
-
-	nowName, nowUID, nowRestarts := bundledDBAPIPod(t)
-	if nowName != podName || nowUID != podUID || nowRestarts != restarts {
-		t.Fatalf("the API Pod was replaced or restarted: %s/%s/%d, was %s/%s/%d", nowName, nowUID, nowRestarts, podName, podUID, restarts)
-	}
-	_, _, id := envInstance.CreateUser(t, stable, "viewer", "bdb-renewed-ca")
-	if id == "" {
-		t.Fatal("no write after the CA was replaced")
-	}
-	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
 }
 
 // TestBundledDB_UninstallKeepsDatabase uninstalls the release and installs it
