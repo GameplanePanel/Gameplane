@@ -93,21 +93,29 @@ database gets.
 gameplane.databaseMajor is the PostgreSQL major version of the bundled
 database: the one asked for, else the one of the database that exists (a newer
 chart default must never move it), else the chart's default. A version lower
-than the running one stops the render.
+than the one the data is on stops the render. That is the version
+CloudNativePG reports for the data directory, not the one last asked for: a
+move that failed before the new version ran is undone by asking for the old
+version again.
 */ -}}
 {{- define "gameplane.databaseMajor" -}}
 {{- $asked := (include "gameplane.databaseBundled" . | fromJson).postgresVersion -}}
 {{- $live := "" -}}
+{{- $data := 0 -}}
 {{- if .Capabilities.APIVersions.Has "postgresql.cnpg.io/v1" -}}
-{{- $live = dig "metadata" "annotations" "gameplane.local/postgres-major" "" (lookup "postgresql.cnpg.io/v1" "Cluster" .Release.Namespace "gameplane-db" | default dict) -}}
+{{- $cluster := lookup "postgresql.cnpg.io/v1" "Cluster" .Release.Namespace "gameplane-db" | default dict -}}
+{{- $live = dig "metadata" "annotations" "gameplane.local/postgres-major" "" $cluster -}}
+{{- $data = dig "status" "pgDataImageInfo" "majorVersion" 0 $cluster | int -}}
 {{- end -}}
+{{- /* Until CloudNativePG has reported it, the version last asked for stands in. */ -}}
+{{- $floor := $data | default (int $live) -}}
 {{- $major := $asked | default $live | default (include "gameplane.databaseDefaultMajor" .) -}}
 {{- $images := include "gameplane.databaseImages" . | fromJson -}}
 {{- if not (hasKey $images $major) -}}
 {{- fail (printf "api.db.bundled.postgresVersion %q is not supported. Supported: %s" $major (keys $images | sortAlpha | join ", ")) -}}
 {{- end -}}
-{{- if and $live (lt (int $major) (int $live)) -}}
-{{- fail (printf "api.db.bundled.postgresVersion %s is lower than the PostgreSQL %s the database runs, and PostgreSQL cannot go back. Set %s, or restore a backup into a new database on the old version." $major $live $live) -}}
+{{- if and $floor (lt (int $major) $floor) -}}
+{{- fail (printf "api.db.bundled.postgresVersion %s is lower than the PostgreSQL %d the database runs, and PostgreSQL cannot go back. Set %d, or restore a backup into a new database on the old version." $major $floor $floor) -}}
 {{- end -}}
 {{- $major -}}
 {{- end -}}

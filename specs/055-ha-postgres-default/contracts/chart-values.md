@@ -39,7 +39,7 @@ api:
 | `driver: postgres` with neither `existingSecret` nor a PostgreSQL `dsn` | not an error any more: selects the bundled database |
 | `instances` is at least 1 | schema error |
 | `postgresVersion` is empty or a version the chart has an image for | stop: list the versions |
-| `postgresVersion` lower than the live version | stop: a move back needs a restore |
+| `postgresVersion` lower than the version the data is on (CloudNativePG's `status.pgDataImageInfo`) | stop: a move back needs a restore |
 | `api.postgresHA.enabled` with the bundled database | allowed; `existingSecret` is then not required |
 | `api.enabled: false` | no database is rendered |
 
