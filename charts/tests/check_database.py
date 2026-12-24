@@ -170,6 +170,83 @@ def check_postgres_ha():
            failure="api.postgresHA.enabled requires native API mode")
 
 
+def job_pod(objects, name):
+    return one(objects, "CronJob", name)["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+
+
+def check_backups(base):
+    """Backups are on by default, on their own kept volume, with a suspended restore and no Kubernetes token."""
+    objects = render(merged(base, BUNDLED), api_versions=CNPG)
+    claim = one(objects, "PersistentVolumeClaim", "gameplane-db-backups")
+    assert claim["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+    assert claim["spec"]["resources"]["requests"]["storage"] == "2Gi"
+    backup, restore = one(objects, "CronJob", "gameplane-db-backup"), one(objects, "CronJob", "gameplane-db-restore")
+    assert backup["spec"]["schedule"] == "17 3 * * *" and backup["spec"]["suspend"] is False
+    assert backup["spec"]["concurrencyPolicy"] == "Forbid"
+    assert restore["spec"]["suspend"] is True
+    # An offline render cannot know that the database is new: no job that runs at once.
+    assert not [job for job in kinds(objects, "Job") if job["metadata"]["name"].startswith("gameplane-db-")]
+    image = one(objects, "Cluster", "gameplane-db")["spec"]["imageName"]
+    for name, steps in (("gameplane-db-backup", ["all"]), ("gameplane-db-restore", ["restore"])):
+        pod = job_pod(objects, name)
+        assert pod["automountServiceAccountToken"] is False and pod["restartPolicy"] == "Never"
+        assert pod["securityContext"]["runAsUser"] == 26 and pod["securityContext"]["runAsNonRoot"] is True
+        assert [c["name"] for c in pod["containers"]] == steps and "initContainers" not in pod, pod
+        for container in pod["containers"]:
+            assert container["image"] == image, container["image"]
+            assert container["securityContext"] == {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+                                                    "capabilities": {"drop": ["ALL"]}}
+            assert env(container, "DSN")["valueFrom"]["secretKeyRef"] == {"name": "gameplane-db-app", "key": "uri"}
+            assert env(container, "PGSSLMODE")["value"] == "verify-full"
+            assert "envFrom" not in container
+    assert env(job_pod(objects, "gameplane-db-backup")["containers"][0], "KEEP_DAYS")["value"] == "7"
+    assert env(job_pod(objects, "gameplane-db-restore")["containers"][0], "BACKUP")["value"] == ""
+    # The jobs' labels are the ones the database's network policy lets in.
+    rule = one(objects, "NetworkPolicy", "gameplane-db")["spec"]["ingress"][1]
+    allowed = rule["from"][0]["podSelector"]["matchExpressions"][0]["values"]
+    for name in ("gameplane-db-backup", "gameplane-db-restore"):
+        labels = one(objects, "CronJob", name)["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
+        assert labels["app.kubernetes.io/name"] in allowed, (labels, allowed)
+    assert [port["port"] for port in rule["ports"]] == [5432]
+
+    # Settings.
+    custom = {"api": {"db": {"bundled": {"backup": {"schedule": "5 1 * * *", "keepDays": 30,
+                                                     "storage": {"size": "10Gi", "storageClassName": "slow"}}}}}}
+    objects = render(merged(base, BUNDLED, custom), api_versions=CNPG)
+    claim = one(objects, "PersistentVolumeClaim", "gameplane-db-backups")
+    assert claim["spec"]["storageClassName"] == "slow" and claim["spec"]["resources"]["requests"]["storage"] == "10Gi"
+    assert one(objects, "CronJob", "gameplane-db-backup")["spec"]["schedule"] == "5 1 * * *"
+    assert env(job_pod(objects, "gameplane-db-backup")["containers"][0], "KEEP_DAYS")["value"] == "30"
+    render(merged(BUNDLED, {"api": {"db": {"bundled": {"backup": {"keepDays": 0}}}}}), api_versions=CNPG,
+           failure="api.db.bundled.backup.keepDays must be a whole number, 1 or more")
+
+    # Off: no volume and no job, and the database itself is unchanged.
+    off = render(merged(base, BUNDLED, {"api": {"db": {"bundled": {"backup": {"enabled": False}}}}}), api_versions=CNPG)
+    assert not kinds(off, "CronJob") and not [c for c in kinds(off, "PersistentVolumeClaim") if c["metadata"]["name"] == "gameplane-db-backups"]
+    assert one(off, "Cluster", "gameplane-db")
+    # SQLite and an own server get none of it.
+    for values in ({}, {"api": {"db": {"driver": "postgres", "existingSecret": "own"}}}):
+        assert not [c for c in kinds(render(merged(base, values)), "CronJob") if c["metadata"]["name"].startswith("gameplane-db-")]
+
+    # S3: the dump, then restic with the Secret's variables, then the local clean-up.
+    s3 = {"api": {"db": {"bundled": {"backup": {"s3": {"existingSecret": "db-s3"}}}}}}
+    objects = render(merged(base, BUNDLED, s3), api_versions=CNPG)
+    pod = job_pod(objects, "gameplane-db-backup")
+    assert [c["name"] for c in pod["initContainers"]] == ["dump", "s3"] and [c["name"] for c in pod["containers"]] == ["prune"]
+    restic = pod["initContainers"][1]
+    assert restic["image"] == "restic/restic:0.19.1", restic["image"]
+    assert restic["envFrom"] == [{"secretRef": {"name": "db-s3"}}]
+    # The S3 step never sees the database's password, and the dump never sees the S3 keys.
+    assert not [e for e in restic["env"] if e["name"] == "DSN"] and "envFrom" not in pod["initContainers"][0]
+    pod = job_pod(objects, "gameplane-db-restore")
+    assert [c["name"] for c in pod["initContainers"]] == ["fetch"] and [c["name"] for c in pod["containers"]] == ["restore"]
+    render(merged(BUNDLED, s3, {"operator": {"resticImage": ""}}), api_versions=CNPG, failure="needs operator.resticImage")
+
+    for script in ("db-backup.sh", "db-restore.sh"):
+        result = subprocess.run(["sh", "-n", str(CHART / "files" / script)], capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stderr
+
+
 def check_package_size():
     """The packaged chart must still fit a k3s HelmChart."""
     with tempfile.TemporaryDirectory() as directory:
@@ -188,6 +265,8 @@ def main():
     check_settings()
     check_cloudnativepg_requirement()
     check_postgres_ha()
+    check_backups({})
+    check_backups(STANDALONE)
     check_package_size()
 
 

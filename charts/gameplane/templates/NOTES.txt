@@ -76,6 +76,14 @@ It is kept when you uninstall. Watch it start with:
 If it stays in "Setting up primary", its volumes cannot be created: check
   kubectl -n {{ .Release.Namespace }} get pvc,events
 and docs/troubleshooting.md.
+{{- if $b.backup.enabled }}
+It is backed up every day to the volume "gameplane-db-backups"{{ if $b.backup.s3Secret }} and to S3{{ else }}, in this
+cluster only: a lost cluster loses these backups too. Set
+api.db.bundled.backup.s3.existingSecret to also send them to S3{{ end }}.
+Restore: docs/panel-recovery.md.
+{{- else }}
+Its backups are off (api.db.bundled.backup.enabled=false): back it up yourself.
+{{- end }}
 {{- $nodes := 0 }}
 {{- range (dig "items" (list) (lookup "v1" "Node" "" "" | default dict)) }}
 {{- $blocked := dig "spec" "unschedulable" false . }}

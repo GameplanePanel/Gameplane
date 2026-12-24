@@ -14,17 +14,7 @@ uninstall, because deleting the Cluster deletes its volumes.
 {{- end }}
 {{- $b := include "gameplane.databaseBundled" . | fromJson }}
 {{- $images := include "gameplane.databaseImages" . | fromJson }}
-{{- $major := $b.postgresVersion }}
-{{- if and (not $major) $cnpg }}
-{{- /* Keep the major version of the database that exists: a newer chart
-       default must never move it. */ -}}
-{{- $live := lookup "postgresql.cnpg.io/v1" "Cluster" .Release.Namespace "gameplane-db" }}
-{{- $major = dig "metadata" "annotations" "gameplane.local/postgres-major" "" ($live | default dict) }}
-{{- end }}
-{{- $major = $major | default (include "gameplane.databaseDefaultMajor" .) }}
-{{- if not (hasKey $images $major) }}
-{{- fail (printf "api.db.bundled.postgresVersion %q is not supported. Supported: %s" $major (keys $images | sortAlpha | join ", ")) }}
-{{- end }}
+{{- $major := include "gameplane.databaseMajor" . }}
 {{- $n := int $b.instances }}
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster

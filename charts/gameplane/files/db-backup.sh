@@ -1,0 +1,43 @@
+# Backup of the bundled panel database (spec 055). STEP is dump, s3, prune or
+# all (dump and prune). Runs under `sh -ceu`.
+umask 077
+cd /backups
+newest() { ls -1 gameplane-*.dump 2>/dev/null | sort | tail -1; }
+case "$STEP" in dump | all)
+  name=gameplane-$(date -u +%Y%m%dT%H%M%SZ).dump
+  # A failure removes only its own unfinished file.
+  trap 'rm -f "$name.part"' EXIT
+  # The first backup of a new install can start before the database does.
+  end=$(($(date +%s) + ${WAIT:-0}))
+  until psql "$DSN" -Atc 'select 1' >/dev/null 2>&1; do
+    [ "$(date +%s)" -lt "$end" ] || { echo "the database does not answer"; exit 1; }
+    sleep 5
+  done
+  # A new or just recreated database must not become the newest backup: a
+  # restore takes the newest one.
+  if [ "$(psql "$DSN" -Atc 'select count(*) from users' 2>/dev/null || echo 0)" = 0 ]; then
+    echo "the panel has no user yet: nothing to back up"
+    exit 0
+  fi
+  pg_dump -d "$DSN" -Fc --no-owner --no-privileges -f "$name.part"
+  # A file that cannot be read is not a backup.
+  pg_restore --list "$name.part" >/dev/null
+  mv "$name.part" "$name"
+  echo "backup written: $name"
+  ;;
+esac
+if [ "$STEP" = s3 ]; then
+  [ -n "$(newest)" ] || { echo "no backup to send"; exit 0; }
+  # Creates the bucket and the repository the first time. It refuses one
+  # that exists, and a real fault shows in the backup below.
+  restic init >/dev/null 2>&1 || true
+  restic backup --host gameplane-db --tag gameplane-db "/backups/$(newest)"
+  restic forget --host gameplane-db --tag gameplane-db --group-by host,tags --keep-within "${KEEP_DAYS}d" --prune
+fi
+case "$STEP" in prune | all)
+  # Never the newest backup, whatever its age.
+  find . -maxdepth 1 \( -name 'gameplane-*.dump' -o -name 'before-restore-*.dump' \) \
+    -mmin "+$((KEEP_DAYS * 1440))" ! -name "$(newest)" -delete
+  ls -l
+  ;;
+esac
