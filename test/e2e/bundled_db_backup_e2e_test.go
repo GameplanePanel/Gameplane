@@ -263,30 +263,25 @@ func TestBundledDB_Backup(t *testing.T) {
 		t.Fatalf("files after a failed backup = %v, want only %s", files, first)
 	}
 
-	// Files older than keepDays go with the next backup.
+	// Files older than keepDays go before the next backup is written, never
+	// the newest backup: until the new one is written and read back, that is
+	// the only good one.
 	const oldRestore = "before-restore-20200101T000000Z.dump"
 	bundledDBOnVolume(t, bundledDBNamespace, ": > /backups/"+oldRestore+"; touch -d '2020-01-01 00:00:00' /backups/"+oldRestore+" /backups/"+first)
+	middle := bundledDBBackupNow(t, bundledDBNamespace)
+	if files := bundledDBBackupFiles(t, bundledDBNamespace); !slices.Equal(files, []string{first, middle}) {
+		t.Fatalf("files after the next backup = %v, want %s and %s", files, first, middle)
+	}
+	// With a newer backup on the volume the old one goes, and again the
+	// newest stays whatever its age.
+	bundledDBOnVolume(t, bundledDBNamespace, "touch -d '2020-01-01 00:00:00' /backups/"+middle)
 	second := bundledDBBackupNow(t, bundledDBNamespace)
-	if files := bundledDBBackupFiles(t, bundledDBNamespace); !slices.Equal(files, []string{second}) {
-		t.Fatalf("files after the next backup = %v, want only %s", files, second)
+	if files := bundledDBBackupFiles(t, bundledDBNamespace); !slices.Equal(files, []string{middle, second}) {
+		t.Fatalf("files after a third backup = %v, want %s and %s", files, middle, second)
 	}
-	// The newest backup stays, whatever its age.
-	bundledDBOnVolume(t, bundledDBNamespace, "touch -d '2020-01-01 00:00:00' /backups/"+second)
-	ok, logs = bundledDBJob(t, bundledDBNamespace, bundledDBBackupJob, "bundled-db-backup-prune", func(spec *batchv1.JobSpec) {
-		for i := range spec.Template.Spec.Containers {
-			for j := range spec.Template.Spec.Containers[i].Env {
-				if spec.Template.Spec.Containers[i].Env[j].Name == "STEP" {
-					spec.Template.Spec.Containers[i].Env[j].Value = "prune"
-				}
-			}
-		}
-		spec.Template.Spec.InitContainers = nil
-	})
-	if !ok {
-		t.Fatalf("removing old backups failed:\n%s", logs)
-	}
-	if files := bundledDBBackupFiles(t, bundledDBNamespace); !slices.Equal(files, []string{second}) {
-		t.Fatalf("files after removing old backups = %v, want %s kept", files, second)
+	// No job left the lock of the volume or an unfinished file behind.
+	if left := strings.Fields(bundledDBOnVolume(t, bundledDBNamespace, "ls -1a /backups")); slices.Contains(left, ".lock") || slices.ContainsFunc(left, func(name string) bool { return strings.HasSuffix(name, ".part") }) {
+		t.Fatalf("left on the backup volume: %v", left)
 	}
 
 	// After the backup: one user leaves, one arrives, a setting changes.
@@ -340,8 +335,8 @@ func TestBundledDB_Backup(t *testing.T) {
 	}
 	postgresAuditChecked(t, admin)
 	// What the database held before the restore was saved beside the backup.
-	if files := bundledDBBackupFiles(t, bundledDBNamespace); len(files) != 2 || !strings.HasPrefix(files[0], "before-restore-") || files[1] != second {
-		t.Fatalf("files after the restore = %v, want a before-restore file and %s", files, second)
+	if files := bundledDBBackupFiles(t, bundledDBNamespace); len(files) != 3 || !strings.HasPrefix(files[0], "before-restore-") || files[1] != middle || files[2] != second {
+		t.Fatalf("files after the restore = %v, want a before-restore file, %s and %s", files, middle, second)
 	}
 	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
 }

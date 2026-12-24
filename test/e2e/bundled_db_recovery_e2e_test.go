@@ -4,9 +4,11 @@ package e2e
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,12 +38,20 @@ func bundledDBDocCommands(t *testing.T, name string) string {
 	if !found {
 		t.Fatalf("docs/panel-recovery.md has no block marked e2e:%s", name)
 	}
-	_, after, opened := strings.Cut(after, "```sh\n")
+	before, after, opened := strings.Cut(after, "```sh\n")
 	block, _, closed := strings.Cut(after, "```")
 	if !opened || !closed || strings.TrimSpace(block) == "" {
 		t.Fatalf("docs/panel-recovery.md: no shell block after the marker e2e:%s", name)
 	}
-	return block
+	// A block inside a list is indented like its fence. A reader who copies
+	// it from the rendered page gets it without, and a here-document ends
+	// only at a line that starts with its word.
+	indent := before[strings.LastIndex(before, "\n")+1:]
+	lines := strings.Split(block, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimPrefix(line, indent)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // bundledDBKubeconfig writes a kubeconfig whose only context is the test
@@ -61,15 +71,146 @@ func bundledDBKubeconfig(t *testing.T) string {
 
 // bundledDBRunDoc runs documented commands with a kubeconfig whose only
 // context is the test cluster, so that they need no change.
-func bundledDBRunDoc(t *testing.T, kubeconfig, commands string) {
+// The documented block marked e2e:<name> is run; env holds the variables that
+// the guide asks the reader to set.
+func bundledDBRunDoc(t *testing.T, kubeconfig, name string, env ...string) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "sh", "-eu", "-c", commands)
-	cmd.Env = append(os.Environ(), "KUBECONFIG="+kubeconfig)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("documented commands failed: %v\n%s\n%s", err, commands, out)
+	if out, err := bundledDBTryDoc(t, kubeconfig, name, env...); err != nil {
+		t.Fatalf("documented commands e2e:%s failed: %v\n%s", name, err, out)
 	}
-	t.Logf("documented commands:\n%s", out)
+}
+
+// bundledDBTryDoc is bundledDBRunDoc for a block that may fail.
+func bundledDBTryDoc(t *testing.T, kubeconfig, name string, env ...string) (string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", "-eu", "-c", bundledDBDocCommands(t, name))
+	cmd.Env = append(append(os.Environ(), "KUBECONFIG="+kubeconfig), env...)
+	out, err := cmd.CombinedOutput()
+	t.Logf("documented commands e2e:%s:\n%s", name, out)
+	return string(out), err
+}
+
+// bundledDBAPIReplicas returns the number of panel Pods asked for and the
+// number noted by the restore procedure ("" when there is no note).
+func bundledDBAPIReplicas(t *testing.T) (int32, string) {
+	t.Helper()
+	deployment, err := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace).Get(t.Context(), "gameplane-api", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get the panel Deployment: %v", err)
+	}
+	if deployment.Spec.Replicas == nil {
+		t.Fatal("the panel Deployment has no replica count")
+	}
+	return *deployment.Spec.Replicas, deployment.Annotations["gameplane.local/replicas-before-restore"]
+}
+
+// bundledDBCount runs a count on the main copy.
+func bundledDBCount(t *testing.T, sql string) string {
+	t.Helper()
+	out, err := bundledDBQuery(t.Context(), bundledDBNamespace, bundledDBPrimary(t), sql)
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", sql, err, out)
+	}
+	return out
+}
+
+// bundledDBEnded is what a backup brings back although it was ended or
+// removed after the backup was made.
+type bundledDBEnded struct {
+	account, accountID string     // removed after the backup
+	session            *APIClient // of that account, signed in before the backup
+	token              string     // personal MCP token of that account
+	granted, role      string     // account whose grant of role was removed after the backup
+}
+
+// bundledDBRestoreByGuide runs steps 3 to 6 of the guide's restore procedure
+// as they stand there and checks what each step promises: a restore that
+// fails leaves the panel stopped, a second run keeps the number of panel
+// Pods of before, the panel is still stopped when the sign-ins are ended and
+// the accounts reviewed, and nothing that was ended or removed since the
+// backup can be used once the panel runs again.
+func bundledDBRestoreByGuide(t *testing.T, kubeconfig string, ended bundledDBEnded, failFirst bool) {
+	t.Helper()
+	ctx := t.Context()
+	want, _ := bundledDBAPIReplicas(t)
+	if want == 0 {
+		t.Fatal("the panel is stopped before the restore")
+	}
+	stopped := func(step string) {
+		t.Helper()
+		replicas, noted := bundledDBAPIReplicas(t)
+		if replicas != 0 || noted != strconv.Itoa(int(want)) {
+			t.Fatalf("after %s: %d panel Pods asked for (want 0), %q noted (want %d)", step, replicas, noted, want)
+		}
+		pods, err := envInstance.K8s.CoreV1().Pods(bundledDBNamespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=gameplane-api"})
+		if err != nil || len(pods.Items) != 0 {
+			t.Fatalf("after %s: panel Pods are there (%v)", step, err)
+		}
+	}
+	if failFirst {
+		// A backup that does not exist: the job fails and the step with it.
+		if _, err := envInstance.Kubectl(ctx, "-n", bundledDBNamespace, "set", "env", "cronjob/"+bundledDBRestoreJob, "--containers=*", "BACKUP=gameplane-19990101T000000Z.dump"); err != nil {
+			t.Fatalf("name a missing backup: %v", err)
+		}
+		out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore")
+		if err == nil || !strings.Contains(out, "no backup file") {
+			t.Fatalf("restore of a missing backup: %v\n%s", err, out)
+		}
+		stopped("a failed restore")
+		if _, err := envInstance.Kubectl(ctx, "-n", bundledDBNamespace, "set", "env", "cronjob/"+bundledDBRestoreJob, "--containers=*", "BACKUP="); err != nil {
+			t.Fatalf("name the newest backup again: %v", err)
+		}
+	}
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore")
+	stopped("the restore")
+	// The backup brought everything back, usable if the panel ran now.
+	for sql, count := range map[string]string{
+		"SELECT count(*) FROM sessions":                                                     "",
+		"SELECT count(*) FROM users WHERE username = '" + ended.account + "'":               "1",
+		"SELECT count(*) FROM mcp_tokens WHERE revoked_at IS NULL":                          "",
+		"SELECT count(*) FROM share_links WHERE id = 'bdb-recovery' AND revoked_at IS NULL": "1",
+		"SELECT count(*) FROM sftp_sessions WHERE id = 990001 AND revoked_at IS NULL":       "1",
+		"SELECT count(*) FROM user_role_bindings WHERE role_name = '" + ended.role + "' AND user_id IN (SELECT id FROM users WHERE username = '" + ended.granted + "')": "1",
+	} {
+		if got := bundledDBCount(t, sql); got == "0" || (count != "" && got != count) {
+			t.Fatalf("after the restore, %s: %s", sql, got)
+		}
+	}
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-cleanup")
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-review")
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-remove-grant", "ACCOUNT="+ended.granted, "ROLE="+ended.role)
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-remove-account", "ACCOUNT="+ended.account)
+	if out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore-remove-account", "ACCOUNT="+ended.account); err == nil {
+		t.Fatalf("removing an account that is not there succeeded:\n%s", out)
+	}
+	stopped("the review")
+	for _, sql := range []string{
+		"SELECT count(*) FROM sessions",
+		"SELECT count(*) FROM api_tokens",
+		"SELECT count(*) FROM share_links WHERE revoked_at IS NULL",
+		"SELECT count(*) FROM mcp_tokens WHERE revoked_at IS NULL",
+		"SELECT count(*) FROM sftp_sessions WHERE revoked_at IS NULL",
+		"SELECT count(*) FROM users WHERE username = '" + ended.account + "'",
+		"SELECT count(*) FROM mcp_tokens WHERE user_id = " + ended.accountID,
+		"SELECT count(*) FROM sftp_sessions WHERE user_id = " + ended.accountID,
+		"SELECT count(*) FROM user_role_bindings WHERE user_id = " + ended.accountID,
+		"SELECT count(*) FROM user_role_bindings WHERE role_name = '" + ended.role + "' AND user_id IN (SELECT id FROM users WHERE username = '" + ended.granted + "')",
+	} {
+		if got := bundledDBCount(t, sql); got != "0" {
+			t.Fatalf("before the panel starts, %s: %s, want 0", sql, got)
+		}
+	}
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-start")
+	if replicas, noted := bundledDBAPIReplicas(t); replicas != want || noted != "" {
+		t.Fatalf("after the start: %d panel Pods asked for (want %d), note %q left", replicas, want, noted)
+	}
+	// The panel answers, and refuses the sign-in and the token of before.
+	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
+		return haStatus(ctx, ended.session, "/users/me", http.StatusUnauthorized)
+	})
+	if status, body := mcpTokenReadsCall(t, ended.session.BaseURL, ended.token, http.MethodGet, "/users/me"); status != http.StatusUnauthorized {
+		t.Fatalf("the personal MCP token of before the backup after the restore: %d %s", status, body)
+	}
 }
 
 // bundledDBLose deletes the database and its volumes, and with backups also
@@ -160,8 +301,35 @@ func TestBundledDB_Recovery(t *testing.T) {
 	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	username, _, _ := envInstance.CreateUser(t, admin, "viewer", "bdb-recovery")
-	admin.Close()
+	username, _, userID := envInstance.CreateUser(t, admin, "viewer", "bdb-recovery")
+	// What the backup holds and the lost database no longer held: an account
+	// with a sign-in, a personal MCP token, a share link and an SFTP session,
+	// and a grant of the first user. All are removed right after the backup.
+	gone, gonePhrase, goneID := envInstance.CreateUser(t, admin, "viewer", "bdb-gone")
+	ended := bundledDBEnded{account: gone, accountID: goneID, granted: username, role: "operator"}
+	resp, body, err := admin.Post("/users/"+userID+"/bindings", map[string]any{"roleName": ended.role, "namespace": "gameplane-games"})
+	if err != nil {
+		t.Fatalf("grant a role: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("grant a role: status=%d body=%s", resp.StatusCode, body)
+	}
+	signedIn := envInstance.APIClient(t, gone, gonePhrase)
+	_, ended.token = mcpTokenReadsCreate(t, signedIn, "bdb-recovery")
+	ended.session = bundledDBServiceClient(t, signedIn)
+	signedIn.Close()
+	if status, body := mcpTokenReadsCall(t, ended.session.BaseURL, ended.token, http.MethodGet, "/users/me"); status != http.StatusOK {
+		t.Fatalf("the personal MCP token before the backup: %d %s", status, body)
+	}
+	for _, sql := range []string{
+		"INSERT INTO share_links (id, namespace, server_name, created_by, token_hash, expires_at, created_at) VALUES ('bdb-recovery', 'gameplane-games', 'none', " + goneID + ", 'bdb-recovery', '2099-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+		"INSERT INTO sftp_sessions (id, user_id, cluster, credential, digest, session_epoch, expires_at) VALUES (990001, " + goneID + ", 'local', 'password', 'bdb-recovery', 0, '2099-01-01T00:00:00Z')",
+	} {
+		if out, err := bundledDBQuery(ctx, bundledDBNamespace, bundledDBPrimary(t), sql); err != nil {
+			t.Fatalf("%s: %v\n%s", sql, err, out)
+		}
+	}
 
 	// An S3 server in the cluster, and the Secret the chart reads.
 	t.Cleanup(func() {
@@ -210,6 +378,21 @@ func TestBundledDB_Recovery(t *testing.T) {
 	}
 	install()
 	bundledDBBackupNow(t, bundledDBNamespace)
+	// Removed after the backup: the restore brings them back.
+	for _, path := range []string{"/users/" + goneID, "/users/" + userID + "/bindings/" + ended.role + "/gameplane-games"} {
+		resp, body, err := admin.Delete(path)
+		if err != nil {
+			t.Fatalf("DELETE %s: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			t.Fatalf("DELETE %s: status=%d body=%s", path, resp.StatusCode, body)
+		}
+	}
+	admin.Close()
+	if ok, detail := haStatus(ctx, ended.session, "/users/me", http.StatusUnauthorized); !ok {
+		t.Fatalf("the sign-in of a removed account: %s", detail)
+	}
 
 	kubeconfig := bundledDBKubeconfig(t)
 
@@ -217,14 +400,14 @@ func TestBundledDB_Recovery(t *testing.T) {
 	start := time.Now()
 	bundledDBLose(t, false)
 	install()
-	bundledDBRunDoc(t, kubeconfig, bundledDBDocCommands(t, "bundled-db-restore"))
+	bundledDBRestoreByGuide(t, kubeconfig, ended, true)
 	bundledDBRecovered(t, username, "the backup volume", start)
 
 	// Everything is lost but the S3 copy.
 	start = time.Now()
 	bundledDBLose(t, true)
 	install()
-	bundledDBRunDoc(t, kubeconfig, bundledDBDocCommands(t, "bundled-db-restore-from-s3"))
-	bundledDBRunDoc(t, kubeconfig, bundledDBDocCommands(t, "bundled-db-restore"))
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-from-s3")
+	bundledDBRestoreByGuide(t, kubeconfig, ended, false)
 	bundledDBRecovered(t, username, "S3", start)
 }

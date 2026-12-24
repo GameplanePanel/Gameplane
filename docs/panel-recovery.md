@@ -57,20 +57,39 @@ described above.
 
 ### What is backed up, and where
 
-Every day at 03:17 the CronJob `gameplane-db-backup` writes one dump of the
-panel database to the volume `gameplane-db-backups`, checks that the file can
-be read, and removes files older than 7 days (`api.db.bundled.backup.keepDays`),
-never the newest. A backup that fails removes nothing. The panel keeps running
-during a backup. A new install has nothing to back up until the panel has its
-first user; its first backup is then written the following night, or when you
-take one by hand. A database that is empty while the volume holds earlier
-backups was created again and not restored: its backup fails until you
-restore one, so that the alert on old backups can tell you.
+Every day at 03:17 the CronJob `gameplane-db-backup` first removes files
+older than 7 days (`api.db.bundled.backup.keepDays`) from the volume
+`gameplane-db-backups`, never the newest backup, and then writes one dump of
+the panel database there. It reads the new file back to its end before it
+keeps it: a file that was cut short is removed and the job fails. The panel
+keeps running during a backup. A new install has nothing to back up until the
+panel has its first user; its first backup is then written the following
+night, or when you take one by hand. A database that is empty while the
+volume, or S3 when it is set, holds earlier backups was created again and not
+restored: its backup fails until you restore one, so that the alert on old
+backups can tell you.
+
+The volume is 2Gi by default (`api.db.bundled.backup.storage.size`). It holds
+one file per day for `keepDays` days and one more for each restore, which
+saves what the database held first. Give it at least ten times the size of
+one backup, which the log of each backup lists. When it is full, the backup
+fails with `If the volume is full` in its log and the newest good backup
+stays; a restore then refuses to start, because it has no room for its own
+copy. To get room, set a larger size where the storage class can grow a
+volume, set fewer `keepDays`, or delete files by hand from a Pod that mounts
+the volume, oldest first and never the newest `gameplane-*.dump`. Kubernetes
+reports how full a volume is only while a Pod uses it, which these jobs do
+for seconds a day, so there is no alert on free space: the alert on old
+backups fires instead, 36 hours after the last good one.
 
 **That volume is in the same cluster as the database. A lost cluster loses
 these backups too.** To keep a copy elsewhere, name a Secret that describes a
 [restic](https://restic.net) repository in S3-compatible storage; every backup
-is then also sent there, and snapshots older than `keepDays` are removed:
+is then also sent there, and snapshots older than `keepDays` are removed.
+The file on the volume is written and old files are removed before S3 is
+contacted, so an S3 outage does not stop either. The job fails while S3 is
+away, and each new try of that job sends the same file again instead of
+writing another:
 
 ```sh
 kubectl -n gameplane-system create secret generic gameplane-db-s3 \
@@ -124,27 +143,136 @@ after the whole cluster was lost. Game servers keep running throughout.
    from before the loss. The same holds for `s3:latest` after the cluster was
    lost: list the snapshots with `restic snapshots --tag gameplane-db` and
    name the one from before the loss as `s3:<snapshot id>`.
-3. Stop the panel, restore, and start the panel again:
+3. Stop the panel and restore. The panel stays stopped afterwards:
 
    <!-- e2e:bundled-db-restore -->
    ```sh
    kubectl -n gameplane-system wait --for=condition=Ready clusters.postgresql.cnpg.io/gameplane-db --timeout=10m
-   replicas=$(kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.spec.replicas}')
+   kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.metadata.annotations.gameplane\.local/replicas-before-restore}' | grep -q . ||
+     kubectl -n gameplane-system annotate deployment gameplane-api gameplane.local/replicas-before-restore="$(kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.spec.replicas}')"
    kubectl -n gameplane-system scale deployment/gameplane-api --replicas=0
    kubectl -n gameplane-system wait --for=delete pod -l app.kubernetes.io/name=gameplane-api --timeout=5m
    kubectl -n gameplane-system delete job gameplane-db-restore-now --ignore-not-found
    kubectl -n gameplane-system create job --from=cronjob/gameplane-db-restore gameplane-db-restore-now
-   kubectl -n gameplane-system wait --for=condition=complete job/gameplane-db-restore-now --timeout=15m
+   until kubectl -n gameplane-system get job gameplane-db-restore-now -o jsonpath='{.status.conditions[*].type}' | grep -Eq 'Complete|Failed'; do sleep 5; done
    kubectl -n gameplane-system logs job/gameplane-db-restore-now --all-containers
-   kubectl -n gameplane-system scale deployment/gameplane-api --replicas="$replicas"
-   kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=5m
+   kubectl -n gameplane-system wait --for=condition=complete job/gameplane-db-restore-now --timeout=10s
    ```
 
-   The log ends with `restored` and the name of the backup. If the `wait` for
-   the job ends with a timeout, read the same log: the job says why it
-   stopped. It refuses to run while the panel is still connected, and when the
-   backup it was asked for does not exist. A restore that fails leaves the
-   database as it was.
+   The second command notes how many panel Pods ran, on the Deployment
+   itself, so that step 6 starts as many again, also when this step is run a
+   second time. Go on only when the log ends with `restored` and the name of
+   the backup, and the last command succeeds. Otherwise the log says why the
+   job stopped: it refuses to run while the panel is still connected, when
+   the backup it was asked for does not exist or cannot be read to its end,
+   when another backup or restore still runs, and when the backup volume has
+   no room to save what the database holds now. A restore that fails leaves
+   the database as it was and the panel stopped: fix the cause and run this
+   step again. Do not run `helm upgrade` before step 6: it would start the
+   panel.
+4. End every sign-in that the backup brought back. A backup holds the
+   sign-ins, personal MCP tokens, SFTP sessions and share links as they were
+   when it was made, also those that were ended since. With the panel
+   stopped, nobody can use them yet:
+
+   <!-- e2e:bundled-db-restore-cleanup -->
+   ```sh
+   kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- psql -d gameplane -v ON_ERROR_STOP=1 <<'SQL'
+   DO $cleanup$
+   DECLARE
+     ended text := to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
+   BEGIN
+     DELETE FROM sessions;
+     DELETE FROM api_tokens;
+     UPDATE share_links SET revoked_at = ended WHERE revoked_at IS NULL;
+     IF to_regclass('mcp_tokens') IS NOT NULL THEN
+       UPDATE mcp_tokens SET revoked_at = ended WHERE revoked_at IS NULL;
+     END IF;
+     IF to_regclass('sftp_sessions') IS NOT NULL THEN
+       UPDATE sftp_sessions SET revoked_at = ended WHERE revoked_at IS NULL;
+     END IF;
+   END
+   $cleanup$;
+   SQL
+   ```
+
+   It is one statement: when it fails, nothing is changed and the panel
+   stays stopped. A backup made before personal MCP tokens or SFTP existed
+   has no table for them, which the command allows for. Everybody signs in
+   again afterwards, and creates share links and personal MCP tokens again.
+5. Review the accounts and what they may do. The backup also brought back
+   accounts and grants that were removed since:
+
+   <!-- e2e:bundled-db-restore-review -->
+   ```sh
+   kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+     psql -d gameplane -c "SELECT u.username, u.role, b.role_name, b.namespace FROM users u LEFT JOIN user_role_bindings b ON b.user_id = u.id ORDER BY 1, 3, 4;"
+   ```
+
+   Compare the list with what you intend today, as step 3 of
+   [the recovery order](#database-loss-and-recovery-order) describes. Remove
+   an account that must not be back, with its name in `ACCOUNT`:
+
+   <!-- e2e:bundled-db-restore-remove-account -->
+   ```sh
+   kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+     psql -d gameplane -q -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT to the name of the account}" <<'SQL'
+   SELECT set_config('recovery.account', :'account', false) AS removing;
+   DO $remove$
+   DECLARE
+     account bigint := (SELECT id FROM users WHERE username = current_setting('recovery.account'));
+     owned text;
+   BEGIN
+     IF account IS NULL THEN
+       RAISE EXCEPTION 'no account has this name';
+     END IF;
+     UPDATE share_links SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+       WHERE created_by = account AND revoked_at IS NULL;
+     FOREACH owned IN ARRAY ARRAY['oidc_links', 'user_preferences', 'sessions', 'api_tokens', 'mcp_tokens',
+       'sftp_ssh_keys', 'sftp_passwords', 'sftp_sessions', 'user_installed_themes', 'user_role_bindings',
+       'telemetry_notice_acks']
+     LOOP
+       IF to_regclass(owned) IS NOT NULL THEN
+         EXECUTE format('DELETE FROM %I WHERE user_id = $1', owned) USING account;
+       END IF;
+     END LOOP;
+     DELETE FROM users WHERE id = account;
+   END
+   $remove$;
+   SQL
+   ```
+
+   This removes what the panel removes with an account: its sign-ins,
+   tokens, SFTP passwords and keys, grants and settings. Its share links are
+   ended.
+
+   Remove a grant that must not be back, with the account's name in
+   `ACCOUNT` and the role's name in `ROLE`:
+
+   <!-- e2e:bundled-db-restore-remove-grant -->
+   ```sh
+   kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+     psql -d gameplane -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT to the name of the account}" -v role="${ROLE:?set ROLE to the name of the role}" <<'SQL'
+   DELETE FROM user_role_bindings WHERE role_name = :'role' AND user_id IN (SELECT id FROM users WHERE username = :'account');
+   SQL
+   ```
+
+   SFTP passwords, SSH keys and service tokens that were removed or revoked
+   since the backup are back as well (`sftp_passwords`, `sftp_ssh_keys`,
+   `sftp_service_tokens`): remove them again in the same way. Review single
+   sign-on access at your provider too.
+6. Start the panel again, with as many Pods as before:
+
+   <!-- e2e:bundled-db-restore-start -->
+   ```sh
+   replicas=$(kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.metadata.annotations.gameplane\.local/replicas-before-restore}')
+   kubectl -n gameplane-system scale deployment/gameplane-api --replicas="${replicas:?step 3 did not stop the panel}"
+   kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=5m
+   kubectl -n gameplane-system annotate deployment gameplane-api gameplane.local/replicas-before-restore-
+   ```
+
+   Check users, roles and grants once more in the dashboard, as steps 6 and
+   7 of the recovery order describe.
 
 The restore job first saves what the database held to
 `before-restore-<time>.dump` on the backup volume, so a restore of the wrong
@@ -152,41 +280,19 @@ backup can be undone by restoring that file. A backup made by an older
 Gameplane is accepted: the panel brings it up to date when it starts. A backup
 made by a newer Gameplane is not supported.
 
-A backup brings back the accounts, roles, grants, sign-ins and share links as
-they were when it was made, also those removed or ended since. Deal with them
-before the last two lines of step 3, while the panel is still stopped. Once
-the panel runs again, an account that was removed or a sign-in that was ended
-after the backup is accepted until you have done so.
+A backup, its S3 step, the cleanup of old files and a restore never run at the
+same time: each waits up to ten minutes for the other and then fails. The
+nightly backup can therefore stay on during a recovery. While the database is
+empty and backups exist, on the volume or on S3, the nightly backup fails on
+purpose, so that it cannot replace them.
 
-First end every sign-in, personal MCP token, SFTP session and share link.
-Every backup of the bundled database holds these tables, and the command
-changes nothing when one statement fails:
-
-```sh
-kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
-  psql -d gameplane -c "BEGIN; DELETE FROM sessions; DELETE FROM api_tokens; UPDATE share_links SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; UPDATE mcp_tokens SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; UPDATE sftp_sessions SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; COMMIT;"
-```
-
-Then list the accounts and their grants, and compare them with what you intend
-today, as step 3 of [the recovery order](#database-loss-and-recovery-order)
-describes:
-
-```sh
-kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
-  psql -d gameplane -c "SELECT u.username, u.role, b.role_name, b.namespace FROM users u LEFT JOIN user_role_bindings b ON b.user_id = u.id ORDER BY 1, 3, 4;"
-```
-
-Remove an account that must not be back with
-`DELETE FROM users WHERE username = '<name>';` in the same way, and a grant
-with a `DELETE` on `user_role_bindings`. SFTP passwords and SSH keys that
-were removed since the backup are back as well: remove them again from
-`sftp_passwords` and `sftp_ssh_keys`. Review single sign-on access at your
-provider too. After the panel runs again, check users, roles and grants once
-more in the dashboard, as steps 6 and 7 of the recovery order describe.
-
-CI runs the two marked command blocks as they stand here, after it deleted the
+CI runs the marked command blocks as they stand here, after it deleted the
 database and its volumes, and again from S3 after it also deleted the backup
-volume (`TestBundledDB_Recovery`).
+volume. It checks that the panel stays stopped when the restore fails, that
+it starts with as many Pods as before, and that a sign-in, a personal MCP
+token, a share link, an SFTP session, an account and a grant from the backup
+that were ended or removed since cannot be used afterwards
+(`TestBundledDB_Recovery`).
 
 ## Database outage
 
