@@ -5,6 +5,7 @@ package db
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
@@ -42,8 +43,15 @@ func openPostgres(ctx context.Context, dsn string, wait time.Duration) (*Store, 
 // It returns the last error. A wait of zero means one attempt. A connection
 // string that cannot be parsed fails on the first attempt and ends the wait:
 // the driver parses it when it connects, and its error redacts the password.
+// With a wait, no attempt outlives it: a server that accepts the connection
+// and then never answers must not hold the start for ever.
 func pingUntilReady(ctx context.Context, ping func(context.Context) error, wait, interval time.Duration) error {
 	deadline := time.Now().Add(wait)
+	if wait > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
 	logged := false
 	for {
 		err := ping(ctx)
@@ -68,18 +76,46 @@ func pingUntilReady(ctx context.Context, ping func(context.Context) error, wait,
 
 // permanentConnectError reports a connection failure that trying again does
 // not fix: the server refused the login (SQLSTATE class 28), its certificate
-// failed verification, or the connection settings cannot be parsed.
+// failed verification, or the connection settings cannot be parsed. pgx joins
+// the errors of every host it tried, so one such error anywhere in the tree
+// is enough.
 func permanentConnectError(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return strings.HasPrefix(pgErr.Code, "28")
-	}
 	var certErr *tls.CertificateVerificationError
 	if errors.As(err, &certErr) {
 		return true
 	}
+	// sslmode=verify-ca checks the chain in a callback, whose x509 errors
+	// arrive without the TLS wrapper.
+	var unknownAuthority x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	var hostname x509.HostnameError
+	if errors.As(err, &unknownAuthority) || errors.As(err, &invalid) || errors.As(err, &hostname) {
+		return true
+	}
 	var parseErr *pgconn.ParseConfigError
-	return errors.As(err, &parseErr)
+	if errors.As(err, &parseErr) {
+		return true
+	}
+	return loginRefused(err)
+}
+
+// loginRefused reports whether any server in err's tree refused the login.
+// errors.As stops at the first PgError, which can be another host's "still
+// starting", so the branches of a joined error are looked at one by one.
+func loginRefused(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "28") {
+		return true
+	}
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) {
+		for _, branch := range joined.Unwrap() {
+			if loginRefused(branch) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pgxConn is the set of database/sql driver interfaces pgx's stdlib *Conn

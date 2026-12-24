@@ -241,6 +241,17 @@ func TestPingUntilReady(t *testing.T) {
 		}
 	})
 
+	t.Run("an attempt that never answers ends with the wait", func(t *testing.T) {
+		start := time.Now()
+		err := pingUntilReady(t.Context(), func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}, 200*time.Millisecond, 20*time.Millisecond)
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+			t.Fatalf("err = %v after %s", err, time.Since(start))
+		}
+	})
+
 	t.Run("stops when the context ends", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		calls := 0
@@ -271,6 +282,12 @@ func TestPermanentConnectError(t *testing.T) {
 		{"too many connections", &pgconn.PgError{Code: "53300"}, false},
 		{"certificate failed verification", fmt.Errorf("tls error: %w", &tls.CertificateVerificationError{Err: errors.New("unknown authority")}), true},
 		{"connection string cannot be parsed", parseErr, true},
+		{"unknown authority without the TLS wrapper (verify-ca)", fmt.Errorf("tls error: %w", x509.UnknownAuthorityError{}), true},
+		{"expired certificate without the TLS wrapper", fmt.Errorf("tls error: %w", x509.CertificateInvalidError{Reason: x509.Expired}), true},
+		{"wrong host name without the TLS wrapper", fmt.Errorf("tls error: %w", x509.HostnameError{Host: "db"}), true},
+		{"second host refuses the login", errors.Join(fmt.Errorf("host a: %w", &pgconn.PgError{Code: "57P03"}), fmt.Errorf("host b: %w", &pgconn.PgError{Code: "28P01"})), true},
+		{"second host fails verification", fmt.Errorf("connect: %w", errors.Join(&pgconn.PgError{Code: "57P03"}, &tls.CertificateVerificationError{Err: errors.New("unknown authority")})), true},
+		{"every host still starting", errors.Join(&pgconn.PgError{Code: "57P03"}, &pgconn.PgError{Code: "57P03"}), false},
 		{"connection refused", &net.OpError{Op: "dial", Err: errors.New("connection refused")}, false},
 		{"deadline", context.DeadlineExceeded, false},
 	}
