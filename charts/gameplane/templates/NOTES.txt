@@ -33,6 +33,11 @@ See docs/monitoring.md and docs/examples/monitoring for a complete configuration
 External scrape policies are selected: this setting opens no network access.
 Ensure your policies allow the scraper to agent TCP 9090 and tunnel TCP 8091.
 {{- end }}
+{{- if and (include "gameplane.database" . | fromJson).bundled (ne (include "gameplane.databaseScraped" .) "true") }}
+The metrics of the panel database are not collected, and its "copies missing"
+alerts are off: name the namespace of Prometheus in
+serviceMonitors.scrapeNamespaceSelector to open them to it.
+{{- end }}
 {{- end }}
 {{- if .Values.api.standalone }}
 

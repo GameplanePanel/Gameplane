@@ -5,7 +5,8 @@
 {{- $b := include "gameplane.databaseBundled" . | fromJson }}
 {{- $ns := .Release.Namespace }}
 {{- $docs := "https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md" }}
-{{- if or .Values.serviceMonitors.enabled $b.backup.enabled }}
+{{- $scraped := eq (include "gameplane.databaseScraped" .) "true" }}
+{{- if or $scraped $b.backup.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -20,7 +21,7 @@ spec:
   groups:
     - name: gameplane.database
       rules:
-{{- if .Values.serviceMonitors.enabled }}
+{{- if $scraped }}
         - alert: GameplaneDatabaseCopiesMissing
           expr: |
             (count(cnpg_collector_up{namespace="{{ $ns }}",cluster="gameplane-db"} == 1) or vector(0)) < {{ $b.instances }}
