@@ -1,6 +1,6 @@
 # Open decisions: Split the Helm chart (spec 058)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 and OD-2 are settled; OD-3 and OD-4 are open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-3 are settled; OD-4 is open.
 
 Already settled by the maintainer on 2026-12-24, and not asked again: every feature that is optional today moves from an on/off setting in the main chart to a separate `helm install`, to reduce the chart's size, and the work is built after 0.7.0 merges.
 
@@ -27,12 +27,14 @@ Spec 055 puts a 3-copy PostgreSQL in the main chart and turns it on by default f
 
 Affects FR-005, SC-001, and spec 055.
 
-## OD-3: Is there also one command that installs the panel with its add-ons? (OPEN)
+## OD-3: Is there also one command that installs the panel with its add-ons? (SETTLED: A, maintainer 2026-12-24)
 
 The first message on this subject asked for charts that are "all installed from one helm install"; the request that followed asks for a "separate helm install" per feature. They can both be true or not.
 
 - A. Separate installs only. Each add-on is its own command and its own release. (Recommended: it is the request as last worded, and it is the only form that keeps every chart under the embed limit.)
 - B. Separate installs, plus one bundle chart that installs the main chart and chosen add-ons in one command. Convenient for a first install. The bundle contains every chart, so it is over the embed limit and cannot be used where the chart is embedded, and there are two supported ways to install every feature.
+
+**Settled (maintainer picked "Separate installs only" on the decision card, 2026-12-24):** each add-on is its own `helm install` and its own release. There is no bundle chart.
 
 Affects FR-006, FR-013.
 

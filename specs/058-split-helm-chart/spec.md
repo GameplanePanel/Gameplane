@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Draft; OD-1 and OD-2 are settled, OD-3 and OD-4 are open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-3 are settled, OD-4 is open (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 
@@ -175,7 +175,7 @@ Every guide that tells the reader to set an old setting tells them to install th
 - **FR-010**: Add-ons MUST work in any combination, and none may require another add-on unless its feature requires that feature today.
 - **FR-011**: With network rules on, an add-on MUST bring the rules its feature needs, and the main install MUST accept its traffic without a manual rule and without opening those paths when the add-on is absent.
 - **FR-012**: Add-ons that work on a remote cluster today (operator without the API) MUST work there after the split.
-- **FR-013**: Whether there is also a single command that installs the main chart with chosen add-ons is decided in OD-3.
+- **FR-013**: Each add-on MUST be its own release with its own command. There MUST NOT be a bundle chart that installs the main chart and add-ons together (OD-3).
 
 **Moving existing installs**
 
