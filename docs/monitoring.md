@@ -285,6 +285,10 @@ The last good backup of the bundled database is older than 36 hours.
 Check `kubectl -n gameplane-system get jobs` and the logs of the newest
 `gameplane-db-backup` job, the free space on the volume `gameplane-db-backups`,
 and the S3 Secret when one is set. The alert needs kube-state-metrics.
+A backup also fails, on purpose, while the database is empty and the volume
+holds earlier backups: the database was created again and
+[must be restored](panel-recovery.md). Only an install that never had a
+user succeeds without writing a file.
 Fix the cause, then [take a backup by hand](panel-recovery.md#what-is-backed-up-and-where).
 
 ### Other alerts

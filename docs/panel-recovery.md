@@ -63,7 +63,9 @@ be read, and removes files older than 7 days (`api.db.bundled.backup.keepDays`),
 never the newest. A backup that fails removes nothing. The panel keeps running
 during a backup. A new install has nothing to back up until the panel has its
 first user; its first backup is then written the following night, or when you
-take one by hand.
+take one by hand. A database that is empty while the volume holds earlier
+backups was created again and not restored: its backup fails until you
+restore one, so that the alert on old backups can tell you.
 
 **That volume is in the same cluster as the database. A lost cluster loses
 these backups too.** To keep a copy elsewhere, name a Secret that describes a
