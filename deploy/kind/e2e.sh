@@ -452,7 +452,9 @@ EOF
     fi
     HELM_TIMEOUT=5m
     if [[ "${PROFILE}" == bundled-db ]]; then
-        "${HERE}/cnpg.sh" install
+        # The previous CloudNativePG version: the bucket's drills then also
+        # prove the oldest supported one, and one of them upgrades it.
+        "${HERE}/cnpg.sh" install "$("${HERE}/cnpg.sh" previous-chart)"
         DB_SETS=(--set api.db.driver=postgres)
         # The API is ready only after the nodes pulled the PostgreSQL image
         # and the first copy of the database started.

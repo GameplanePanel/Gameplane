@@ -91,18 +91,22 @@ database gets.
 {{- /*
 gameplane.databaseMajor is the PostgreSQL major version of the bundled
 database: the one asked for, else the one of the database that exists (a newer
-chart default must never move it), else the chart's default.
+chart default must never move it), else the chart's default. A version lower
+than the running one stops the render.
 */ -}}
 {{- define "gameplane.databaseMajor" -}}
-{{- $major := (include "gameplane.databaseBundled" . | fromJson).postgresVersion -}}
-{{- if and (not $major) (.Capabilities.APIVersions.Has "postgresql.cnpg.io/v1") -}}
-{{- $live := lookup "postgresql.cnpg.io/v1" "Cluster" .Release.Namespace "gameplane-db" -}}
-{{- $major = dig "metadata" "annotations" "gameplane.local/postgres-major" "" ($live | default dict) -}}
+{{- $asked := (include "gameplane.databaseBundled" . | fromJson).postgresVersion -}}
+{{- $live := "" -}}
+{{- if .Capabilities.APIVersions.Has "postgresql.cnpg.io/v1" -}}
+{{- $live = dig "metadata" "annotations" "gameplane.local/postgres-major" "" (lookup "postgresql.cnpg.io/v1" "Cluster" .Release.Namespace "gameplane-db" | default dict) -}}
 {{- end -}}
-{{- $major = $major | default (include "gameplane.databaseDefaultMajor" .) -}}
+{{- $major := $asked | default $live | default (include "gameplane.databaseDefaultMajor" .) -}}
 {{- $images := include "gameplane.databaseImages" . | fromJson -}}
 {{- if not (hasKey $images $major) -}}
 {{- fail (printf "api.db.bundled.postgresVersion %q is not supported. Supported: %s" $major (keys $images | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- if and $live (lt (int $major) (int $live)) -}}
+{{- fail (printf "api.db.bundled.postgresVersion %s is lower than the PostgreSQL %s the database runs, and PostgreSQL cannot go back. Set %s, or restore a backup into a new database on the old version." $major $live $live) -}}
 {{- end -}}
 {{- $major -}}
 {{- end -}}

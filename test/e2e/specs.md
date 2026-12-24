@@ -150,6 +150,13 @@ its own bundled database (`TestStandaloneBundledDB_Lifecycle`).
 backup volume, and each time gets the panel back by running the two command
 blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there, the
 second time from the S3 server of `fixtures/s3-store.yaml`.
+The profile starts on the previous CloudNativePG version
+(`deploy/kind/cnpg.sh previous-chart`), the oldest supported one, and
+`TestBundledDB_CloudNativePGUpgrade` moves to the pinned version while users
+are created. `TestBundledDB_ImageUpdate` replaces the image of the copies by
+another of the same major version, and `TestBundledDB_PostgresVersion` moves a
+second panel in `e2e-db-version` from PostgreSQL 17 to 18 on request, checks
+that an unasked change is refused, and goes back by restoring a backup.
 `TestNetworkIsolation_BundledDatabase` runs in the `network-isolation` bucket,
 whose CI leg installs CloudNativePG, and `TestBundledDB_MissingCloudNativePG`
 in the `standalone` bucket, whose cluster has none.

@@ -44,6 +44,21 @@ func bundledDBDocCommands(t *testing.T, name string) string {
 	return block
 }
 
+// bundledDBKubeconfig writes a kubeconfig whose only context is the test
+// cluster, for commands that take the current context.
+func bundledDBKubeconfig(t *testing.T) string {
+	t.Helper()
+	raw, err := envInstance.Kubectl(t.Context(), "config", "view", "--raw", "--minify", "--flatten")
+	if err != nil {
+		t.Fatalf("read the kubeconfig of the test cluster: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // bundledDBRunDoc runs documented commands with a kubeconfig whose only
 // context is the test cluster, so that they need no change.
 func bundledDBRunDoc(t *testing.T, kubeconfig, commands string) {
@@ -156,16 +171,9 @@ func TestBundledDB_Recovery(t *testing.T) {
 			"--set", "api.db.bundled.backup.s3.existingSecret="+bundledDBS3Secret, "--timeout", "8m")
 	}
 	install()
-	bundledDBBackupNow(t)
+	bundledDBBackupNow(t, bundledDBNamespace)
 
-	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
-	raw, err := envInstance.Kubectl(ctx, "config", "view", "--raw", "--minify", "--flatten")
-	if err != nil {
-		t.Fatalf("write a kubeconfig for the documented commands: %v", err)
-	}
-	if err := os.WriteFile(kubeconfig, []byte(raw), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	kubeconfig := bundledDBKubeconfig(t)
 	verify := func(from string, start time.Time) {
 		t.Helper()
 		bundledDBWaitHealthy(t, bundledDBNamespace, 3, 10*time.Minute)

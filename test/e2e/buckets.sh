@@ -625,7 +625,12 @@ EOF
 # TestBundledDB_Recovery deletes the database twice and restores it with the
 # commands of docs/panel-recovery.md, the second time from an S3 server in
 # the cluster; it comes after every test that needs the first database.
-# Login tally: nine e2e-admin logins over about half an hour, five of them
+# The profile installs the previous CloudNativePG version, so every test up to
+# TestBundledDB_CloudNativePGUpgrade runs on the oldest supported one; that
+# test upgrades to the pinned version under writes. TestBundledDB_ImageUpdate
+# replaces the image of the copies and TestBundledDB_PostgresVersion moves a
+# second panel, in e2e-db-version, from PostgreSQL 17 to 18 and back.
+# Login tally: eleven e2e-admin logins over about an hour, five of them
 # against an API Pod that just started, and one against the standalone
 # panel's own limiter. amd64 only, like sftp.
 bucket_bundled_db() { cat <<'EOF'
@@ -635,6 +640,9 @@ TestBundledDB_SurvivesLosingCopies
 TestBundledDB_RenewedCA
 TestBundledDB_UninstallKeepsDatabase
 TestBundledDB_Recovery
+TestBundledDB_ImageUpdate
+TestBundledDB_PostgresVersion
+TestBundledDB_CloudNativePGUpgrade
 TestStandaloneBundledDB_Lifecycle
 EOF
 }

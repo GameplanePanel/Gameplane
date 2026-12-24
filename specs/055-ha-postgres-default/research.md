@@ -91,6 +91,8 @@ In commands, always write `clusters.postgresql.cnpg.io`: plain `cluster` means G
 
 **Tried**: 17 to 18 on request took 65 seconds until the new version answered and 104 seconds until 3 copies were back, with the data present. A later upgrade without the value stayed on 18. With the chart's default raised, a Helm upgrade kept the old version, and applying an offline render was refused with the policy's message.
 
+**Tried again** (PR 4, one copy): 17 to 18 on request answered after 36 seconds with the data present; a hand edit of the image and an applied offline render were both refused with the policy's message; a later upgrade without the value stayed on 18; asking for 17 on a database that runs 18 stops the upgrade. The policy reads the major version from the image tag, so it also holds for an image named by hand. CI repeats this on three copies and adds the way back by restore (`TestBundledDB_PostgresVersion`).
+
 **Way back**: before the new version has started, set the old version again. After that, restore the backup taken before the move. Optimizer statistics are not carried over, so the procedure ends with `ANALYZE`.
 
 18 rather than 19, CloudNativePG's own default, because 19 has only its first release out. CI's API suite runs on 17 today and moves to 18; the move from 17 stays covered by the version test.
