@@ -31,5 +31,5 @@ pg_dump -d "$DSN" -Fc --no-owner --no-privileges -f "/backups/before-restore-$(d
 {
   echo 'drop schema public cascade; create schema public;'
   grep -v '^CREATE SCHEMA public;' /tmp/restore.sql
-} | psql "$DSN" -q -v ON_ERROR_STOP=1 -1
+} | psql "$DSN" -q -o /dev/null -v ON_ERROR_STOP=1 -1
 echo "restored $file"

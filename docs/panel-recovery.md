@@ -10,6 +10,8 @@ This runbook extends [standalone storage and key recovery](standalone-panel.md#s
 Standalone SQL storage was introduced in PR [#630](https://github.com/GameplanePanel/Gameplane/pull/630).
 PR [#707](https://github.com/GameplanePanel/Gameplane/pull/707) added PostgreSQL-backed
 E2E coverage; it does not provide PostgreSQL backup, PITR or failover automation.
+The database the chart creates is the exception: it has a daily backup and one
+restore procedure, in [Bundled database: backup and restore](#bundled-database-backup-and-restore).
 
 ## Backup inventory and targets
 
@@ -45,6 +47,118 @@ data, and prevent split-brain writes before switching the API's DSN. Stop all AP
 writers for offline credential invalidation and start one API process first
 after recovery. An install with `api.postgresHA.enabled` returns to its
 configured replica count once that process is verified. The SQLite CI drill does not certify a PostgreSQL service's PITR/RTO.
+
+## Bundled database: backup and restore
+
+This section is for the database the chart creates (`api.db.driver=postgres`
+with no connection of its own, see [Database](install.md#database)). A
+PostgreSQL server you run yourself is backed up by its own platform, as
+described above.
+
+### What is backed up, and where
+
+Every day at 03:17 the CronJob `gameplane-db-backup` writes one dump of the
+panel database to the volume `gameplane-db-backups`, checks that the file can
+be read, and removes files older than 7 days (`api.db.bundled.backup.keepDays`),
+never the newest. A backup that fails removes nothing. The panel keeps running
+during a backup. A new install has nothing to back up until the panel has its
+first user; its first backup is then written the following night, or when you
+take one by hand.
+
+**That volume is in the same cluster as the database. A lost cluster loses
+these backups too.** To keep a copy elsewhere, name a Secret that describes a
+[restic](https://restic.net) repository in S3-compatible storage; every backup
+is then also sent there, and snapshots older than `keepDays` are removed:
+
+```sh
+kubectl -n gameplane-system create secret generic gameplane-db-s3 \
+  --from-literal=RESTIC_REPOSITORY=s3:https://s3.example.com/my-bucket/gameplane \
+  --from-literal=RESTIC_PASSWORD='a long password of your own' \
+  --from-literal=AWS_ACCESS_KEY_ID='the access key' \
+  --from-literal=AWS_SECRET_ACCESS_KEY='the secret key'
+helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane -n gameplane-system \
+  --reuse-values --set api.db.bundled.backup.s3.existingSecret=gameplane-db-s3
+```
+
+Keep `RESTIC_PASSWORD` outside the cluster: without it the S3 copy cannot be
+read. If the S3 server uses a private CA, add the CA to the same Secret
+(`--from-file=ca.crt=...`) with `--from-literal=RESTIC_CACERT=/s3/ca.crt`; the
+Secret is mounted at `/s3`. The backup does not hold the standalone encryption
+key, which must be [kept apart](standalone-panel.md#storage-and-recovery).
+
+Take a backup by hand at any time, for example before an upgrade:
+
+```sh
+kubectl -n gameplane-system delete job gameplane-db-backup-now --ignore-not-found
+kubectl -n gameplane-system create job --from=cronjob/gameplane-db-backup gameplane-db-backup-now
+kubectl -n gameplane-system wait --for=condition=complete job/gameplane-db-backup-now --timeout=15m
+kubectl -n gameplane-system logs job/gameplane-db-backup-now --all-containers
+```
+
+The log ends with the list of the files on the volume.
+
+### Restore
+
+The procedure is the same after a mistake, after the database was lost and
+after the whole cluster was lost. Game servers keep running throughout.
+
+1. Only when the database or the cluster is gone: install CloudNativePG and
+   run your usual `helm upgrade --install` with the same values. This creates
+   a new, empty database. A standalone panel needs its
+   [encryption key](#missing-or-wrong-management-key) back first.
+2. Only to restore from S3, or from a file other than the newest on the
+   volume, say which backup. `s3:latest` is the newest S3 snapshot,
+   `s3:<snapshot id>` another one, and a file name such as
+   `gameplane-20270105T031700Z.dump` a file on the volume:
+
+   <!-- e2e:bundled-db-restore-from-s3 -->
+   ```sh
+   kubectl -n gameplane-system set env cronjob/gameplane-db-restore --containers='*' BACKUP=s3:latest
+   ```
+
+   The next `helm upgrade` sets it back to the newest file on the volume.
+3. Stop the panel, restore, and start the panel again:
+
+   <!-- e2e:bundled-db-restore -->
+   ```sh
+   kubectl -n gameplane-system wait --for=condition=Ready cluster/gameplane-db --timeout=10m
+   replicas=$(kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.spec.replicas}')
+   kubectl -n gameplane-system scale deployment/gameplane-api --replicas=0
+   kubectl -n gameplane-system wait --for=delete pod -l app.kubernetes.io/name=gameplane-api --timeout=5m
+   kubectl -n gameplane-system delete job gameplane-db-restore-now --ignore-not-found
+   kubectl -n gameplane-system create job --from=cronjob/gameplane-db-restore gameplane-db-restore-now
+   kubectl -n gameplane-system wait --for=condition=complete job/gameplane-db-restore-now --timeout=15m
+   kubectl -n gameplane-system logs job/gameplane-db-restore-now --all-containers
+   kubectl -n gameplane-system scale deployment/gameplane-api --replicas="$replicas"
+   kubectl -n gameplane-system rollout status deployment/gameplane-api --timeout=5m
+   ```
+
+   The log ends with `restored` and the name of the backup. If the `wait` for
+   the job ends with a timeout, read the same log: the job says why it
+   stopped. It refuses to run while the panel is still connected, and when the
+   backup it was asked for does not exist. A restore that fails leaves the
+   database as it was.
+
+The restore job first saves what the database held to
+`before-restore-<time>.dump` on the backup volume, so a restore of the wrong
+backup can be undone by restoring that file. A backup made by an older
+Gameplane is accepted: the panel brings it up to date when it starts. A backup
+made by a newer Gameplane is not supported.
+
+A backup brings back the sign-ins and share links that were valid when it was
+made, also those ended since. To end them all, run this before the last two
+lines of step 3, or at once after them:
+
+```sh
+kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+  psql -d gameplane -c "BEGIN; DELETE FROM sessions; DELETE FROM api_tokens; UPDATE share_links SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; COMMIT;"
+```
+
+Then check users, roles and grants against what you intend today, as steps 3,
+6 and 7 of [the recovery order](#database-loss-and-recovery-order) describe.
+CI runs the two marked command blocks as they stand here, after it deleted the
+database and its volumes, and again from S3 after it also deleted the backup
+volume (`TestBundledDB_Recovery`).
 
 ## Database outage
 

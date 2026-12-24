@@ -145,6 +145,11 @@ two copies under continuous writes (`TestBundledDB_SurvivesLosingCopies`), a
 replaced certificate authority (`TestBundledDB_RenewedCA`), uninstall and
 reinstall (`TestBundledDB_UninstallKeepsDatabase`) and a panel-only release on
 its own bundled database (`TestStandaloneBundledDB_Lifecycle`).
+`TestBundledDB_Backup` covers the daily backup and its restore, and
+`TestBundledDB_Recovery` deletes the database and its volumes, then also the
+backup volume, and each time gets the panel back by running the two command
+blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there, the
+second time from the S3 server of `fixtures/s3-store.yaml`.
 `TestNetworkIsolation_BundledDatabase` runs in the `network-isolation` bucket,
 whose CI leg installs CloudNativePG, and `TestBundledDB_MissingCloudNativePG`
 in the `standalone` bucket, whose cluster has none.
