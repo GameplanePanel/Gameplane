@@ -280,11 +280,6 @@ func bundledDBPauseNode(t *testing.T, node string) func() {
 func bundledDBKeepAPIOff(t *testing.T, nodes ...string) func() {
 	t.Helper()
 	ctx := t.Context()
-	for _, node := range nodes {
-		if out, err := envInstance.Kubectl(ctx, "cordon", node); err != nil {
-			t.Fatalf("cordon %s: %v: %s", node, err, out)
-		}
-	}
 	var once sync.Once
 	uncordon := func() {
 		once.Do(func() {
@@ -295,7 +290,14 @@ func bundledDBKeepAPIOff(t *testing.T, nodes ...string) func() {
 			}
 		})
 	}
+	// Registered first, so a cordon that fails part-way still gives the
+	// nodes back to the tests that follow.
 	t.Cleanup(uncordon)
+	for _, node := range nodes {
+		if out, err := envInstance.Kubectl(ctx, "cordon", node); err != nil {
+			t.Fatalf("cordon %s: %v: %s", node, err, out)
+		}
+	}
 	selector := metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=gameplane-api"}
 	pods, err := envInstance.K8s.CoreV1().Pods(bundledDBNamespace).List(ctx, selector)
 	if err != nil {

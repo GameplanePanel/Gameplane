@@ -240,6 +240,7 @@ Settings, all under `api.db.bundled`:
 | `storage.storageClassName` | `""` | StorageClass of the volumes; empty uses the cluster default. |
 | `resources` | small requests | Requests and limits per copy. |
 | `nodeSelector`, `tolerations` | none | Where the copies may run. |
+| `operatorNamespace` | `cnpg-system` | Namespace CloudNativePG runs in. Where NetworkPolicy is enforced, only its Pods there may reach the database besides the panel, so set it when CloudNativePG is installed elsewhere. |
 
 `api.postgresHA.enabled` (more than one API replica) works with the bundled
 database as it does with your own server.

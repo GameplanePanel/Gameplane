@@ -87,7 +87,10 @@ Its backups are off (api.db.bundled.backup.enabled=false): back it up yourself.
 {{- $nodes := 0 }}
 {{- range (dig "items" (list) (lookup "v1" "Node" "" "" | default dict)) }}
 {{- $blocked := dig "spec" "unschedulable" false . }}
-{{- range (dig "spec" "taints" (list) .) }}{{- if has .effect (list "NoSchedule" "NoExecute") }}{{- $blocked = true }}{{- end }}{{- end }}
+{{- /* A toleration may cover a taint, so taints only count without any. */}}
+{{- if not $b.tolerations }}{{- range (dig "spec" "taints" (list) .) }}{{- if has .effect (list "NoSchedule" "NoExecute") }}{{- $blocked = true }}{{- end }}{{- end }}{{- end }}
+{{- $labels := dig "metadata" "labels" (dict) . }}
+{{- range $k, $v := $b.nodeSelector }}{{- if ne (get $labels $k | toString) (toString $v) }}{{- $blocked = true }}{{- end }}{{- end }}
 {{- if not $blocked }}{{- $nodes = add1 $nodes }}{{- end }}
 {{- end }}
 {{- if and (gt $nodes 0) (lt $nodes (int $b.instances)) }}
