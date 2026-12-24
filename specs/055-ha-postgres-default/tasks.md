@@ -39,7 +39,7 @@ These also help everyone who runs their own PostgreSQL today.
 - [X] T005 [P] `api/cmd/main.go` and `api/cmd/bootstrap.go`: `--help` must print no connection string from the environment. Check every other subcommand in `api/cmd/` for the same pattern. Done with a flag type that never prints its value, also for `--oidc-client-secret`, `--curseforge-api-key` and `--audit-webhook-url`.
 - [X] T006 [P] Tests for T003 and T004 in the new file `api/internal/db/db_postgres_connect_test.go` (build tag `postgres`): a local TLS server whose CA is replaced while the pool is open, a server that starts late, a wrong password that fails at once.
 - [X] T007 [P] Test for T005 in the new file `api/cmd/dsn_help_test.go`: help output of each subcommand with a password in the environment.
-- [ ] T008 Update `api/specs.md`, and add `changelog/unreleased/<PR>-postgres-connection.md`. The password in `--help` is a security fix and says so.
+- [X] T008 Update `api/specs.md`, and add `changelog/unreleased/<PR>-postgres-connection.md`. The password in `--help` is a security fix and says so.
 
 **Checkpoint**: a panel on PostgreSQL survives a CA renewal.
 
