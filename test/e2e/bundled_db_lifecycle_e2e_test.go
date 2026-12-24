@@ -78,14 +78,13 @@ func TestBundledDB_RenewedCA(t *testing.T) {
 	}
 	primary := bundledDBPrimary(t)
 	envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
-		out, err := envInstance.Kubectl(ctx, "get", "secret", "-n", bundledDBNamespace, bundledDBName+"-server", "-o", "jsonpath={.data.tls\\.crt}")
+		server, err := secrets.Get(ctx, bundledDBName+"-server", metav1.GetOptions{})
 		if err != nil {
 			return false, err.Error()
 		}
 		certFile := filepath.Join(t.TempDir(), "server.crt")
-		decoded, err := exec.CommandContext(ctx, "sh", "-c", "printf %s \"$1\" | base64 -d > \"$2\"", "sh", strings.TrimSpace(out), certFile).CombinedOutput()
-		if err != nil {
-			return false, fmt.Sprintf("decode server certificate: %v: %s", err, decoded)
+		if err := os.WriteFile(certFile, server.Data["tls.crt"], 0o600); err != nil {
+			return false, err.Error()
 		}
 		verified, err := exec.CommandContext(ctx, "openssl", "verify", "-CAfile", caFile, certFile).CombinedOutput()
 		return err == nil, "server certificate is not signed by the new CA yet: " + string(verified)
