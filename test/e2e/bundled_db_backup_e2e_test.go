@@ -201,6 +201,15 @@ func TestBundledDB_Backup(t *testing.T) {
 		}
 		return claim.Status.Phase == corev1.ClaimBound, "backup volume is " + string(claim.Status.Phase)
 	})
+	// That job must be over before the first user exists, or it would write
+	// a backup this test does not count.
+	envInstance.Eventually(t, 10*time.Minute, func() (bool, string) {
+		first, err := envInstance.K8s.BatchV1().Jobs(bundledDBNamespace).Get(ctx, "gameplane-db-first-backup", metav1.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		return first.Status.Succeeded > 0, fmt.Sprintf("the first backup job has %d succeeded Pods", first.Status.Succeeded)
+	})
 	restore, err := envInstance.K8s.BatchV1().CronJobs(bundledDBNamespace).Get(ctx, bundledDBRestoreJob, metav1.GetOptions{})
 	if err != nil || restore.Spec.Suspend == nil || !*restore.Spec.Suspend {
 		t.Fatalf("the restore CronJob must exist and be suspended: %v", err)
