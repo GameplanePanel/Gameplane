@@ -147,9 +147,16 @@ reinstall (`TestBundledDB_UninstallKeepsDatabase`) and a panel-only release on
 its own bundled database (`TestStandaloneBundledDB_Lifecycle`).
 `TestBundledDB_Backup` covers the daily backup and its restore, and
 `TestBundledDB_Recovery` deletes the database and its volumes, then also the
-backup volume, and each time gets the panel back by running the two command
-blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there, the
-second time from the S3 server of `fixtures/s3-store.yaml`.
+backup volume, and each time gets the panel back by running the command
+blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there (stop and
+restore, end the restored sign-ins, review, remove a grant and an account,
+start), the second time from the S3 server of `fixtures/s3-store.yaml`. It
+checks that a restore that fails leaves the panel stopped, that the panel
+starts with as many Pods as before, and that a sign-in, a personal MCP token,
+a share link, an SFTP session, an account and a grant that were ended or
+removed after the backup cannot be used afterwards. `TestBundledDB_NewInstall`
+also reads the metric behind the alert on a confirming copy from the database
+Pods.
 The profile starts on the previous CloudNativePG version
 (`deploy/kind/cnpg.sh previous-chart`), the newest patch of the oldest
 supported minor version, and

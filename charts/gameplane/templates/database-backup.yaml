@@ -2,7 +2,7 @@
 Backups of the bundled panel database (spec 055): a dump every day on a volume
 of its own, optionally sent to S3 with restic, and a suspended CronJob that
 holds the restore. No job has a Kubernetes token. The steps are in
-files/db-backup.sh and files/db-restore.sh.
+files/db-backup.sh and files/db-restore.sh, each after files/db-lock.sh.
 */ -}}
 {{- define "gameplane.databaseJob" -}}
 {{- $b := .b -}}
@@ -11,7 +11,8 @@ files/db-backup.sh and files/db-restore.sh.
 {{- if eq .job "restore" -}}
 {{- $steps = ternary (list "fetch" "restore") (list "restore") (ne $s3 "") -}}
 {{- else if $s3 -}}
-{{- $steps = list "dump" "s3" "prune" -}}
+{{- /* The dump and the cleanup of the volume first: they must not wait for S3. */ -}}
+{{- $steps = list "all" "s3" -}}
 {{- end -}}
 backoffLimit: {{ ternary 0 2 (eq .job "restore") }}
 activeDeadlineSeconds: 3600
@@ -46,10 +47,12 @@ template:
         image: {{ ternary $.root.Values.operator.resticImage $.image $restic | quote }}
         command: [sh, -ceu]
         args:
-          - {{ $.root.Files.Get (printf "files/db-%s.sh" (ternary "restore" "backup" (eq $.job "restore"))) | quote }}
+          - {{ printf "%s\n%s" ($.root.Files.Get "files/db-lock.sh") ($.root.Files.Get (printf "files/db-%s.sh" (ternary "restore" "backup" (eq $.job "restore")))) | quote }}
         env:
           - { name: STEP, value: {{ $step }} }
           - { name: KEEP_DAYS, value: {{ $b.backup.keepDays | quote }} }
+          # Names the job to its second try, which sends the dump of the first.
+          - { name: JOB, valueFrom: { fieldRef: { fieldPath: "metadata.labels['batch.kubernetes.io/controller-uid']" } } }
           {{- if eq $.job "restore" }}
           - { name: BACKUP, value: "" }
           {{- end }}

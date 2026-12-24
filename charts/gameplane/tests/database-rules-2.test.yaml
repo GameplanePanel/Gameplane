@@ -1,0 +1,41 @@
+# Two copies: a missing confirming copy does not stop writes, and the alert says so. The expression is the
+# one of three copies, whose cases are in database-rules.test.yaml.
+rule_files: [database-rules-2.yaml]
+evaluation_interval: 1m
+tests:
+  # Healthy: two copies answer, one confirms.
+  - interval: 1m
+    input_series:
+    - {series: 'cnpg_collector_up{namespace="gameplane-system",cluster="gameplane-db",pod="gameplane-db-1"}', values: 1x60}
+    - {series: 'cnpg_collector_up{namespace="gameplane-system",cluster="gameplane-db",pod="gameplane-db-2"}', values: 1x60}
+    - {series: 'cnpg_gameplane_replication_confirming{namespace="gameplane-system",pod="gameplane-db-1"}', values: '1x60'}
+    alert_rule_test:
+    - {eval_time: 30m, alertname: GameplaneDatabaseCopiesMissing, exp_alerts: []}
+    - {eval_time: 30m, alertname: GameplaneDatabaseNoConfirmingCopy, exp_alerts: []}
+  # One of two copies gone.
+  - interval: 1m
+    input_series:
+    - {series: 'cnpg_collector_up{namespace="gameplane-system",cluster="gameplane-db",pod="gameplane-db-1"}', values: 1x60}
+    - {series: 'cnpg_gameplane_replication_confirming{namespace="gameplane-system",pod="gameplane-db-1"}', values: '0x60'}
+    alert_rule_test:
+    - eval_time: 20m
+      alertname: GameplaneDatabaseCopiesMissing
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: The panel database runs with fewer copies than asked for, description: 'Fewer than 2 copies of gameplane-db answer. Check its Pods, their nodes and their volumes, and that CloudNativePG runs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasecopiesmissing'}
+    - eval_time: 20m
+      alertname: GameplaneDatabaseNoConfirmingCopy
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: critical}
+        exp_annotations: {summary: No second copy of the panel database confirms changes, description: 'No copy of gameplane-db is known to confirm changes. Either none follows the main copy in step, or the main copy does not answer. Without a confirming copy changes are saved on one copy only.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasenoconfirmingcopy'}
+  # The main copy does not answer: no series is not "healthy".
+  - interval: 1m
+    input_series:
+    - {series: 'cnpg_pg_replication_streaming_replicas{namespace="gameplane-system",pod="gameplane-db-2"}', values: 0x60}
+    alert_rule_test:
+    - {eval_time: 3m, alertname: GameplaneDatabaseNoConfirmingCopy, exp_alerts: []}
+    - eval_time: 10m
+      alertname: GameplaneDatabaseNoConfirmingCopy
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: critical}
+        exp_annotations: {summary: No second copy of the panel database confirms changes, description: 'No copy of gameplane-db is known to confirm changes. Either none follows the main copy in step, or the main copy does not answer. Without a confirming copy changes are saved on one copy only.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasenoconfirmingcopy'}

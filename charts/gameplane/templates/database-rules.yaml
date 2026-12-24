@@ -32,22 +32,30 @@ spec:
             description: Fewer than {{ $b.instances }} copies of gameplane-db answer. Check its Pods, their nodes and their volumes, and that CloudNativePG runs.
             runbook_url: {{ $docs }}#gameplanedatabasecopiesmissing
 {{- if gt (int $b.instances) 1 }}
+        {{- /* The main copy counts the copies that confirm each change (the
+               query in database.yaml). No answer counts as none: a main copy
+               that is away or not read must not look healthy. */}}
         - alert: GameplaneDatabaseNoConfirmingCopy
           expr: |
-            max(cnpg_pg_replication_streaming_replicas{namespace="{{ $ns }}",pod=~"gameplane-db-[0-9]+"}) < 1
+            (max(cnpg_gameplane_replication_confirming{namespace="{{ $ns }}",pod=~"gameplane-db-[0-9]+"}) or vector(-1)) < 1
           for: 5m
           labels: { severity: critical, namespace: {{ $ns | quote }} }
           annotations:
             summary: No second copy of the panel database confirms changes
-            description: The main copy of gameplane-db has no copy that follows it.{{ if gt (int $b.instances) 2 }} The panel cannot save changes until one is back.{{ else }} Changes are saved on one copy only.{{ end }}
+            description: No copy of gameplane-db is known to confirm changes. Either none follows the main copy in step, or the main copy does not answer.{{ if gt (int $b.instances) 2 }} Without a confirming copy the panel cannot save changes.{{ else }} Without a confirming copy changes are saved on one copy only.{{ end }}
             runbook_url: {{ $docs }}#gameplanedatabasenoconfirmingcopy
 {{- end }}
 {{- end }}
 {{- if $b.backup.enabled }}
+        {{- /* A run is good when it wrote a backup that was read back to its
+               end (and sent it, with S3), or when a new install has nothing to
+               back up. A CronJob that kube-state-metrics does not know counts
+               as never run; without kube-state-metrics there is no alert. */}}
         - alert: GameplaneDatabaseBackupStale
           expr: |
-            time() - max(kube_cronjob_status_last_successful_time{namespace="{{ $ns }}",cronjob="gameplane-db-backup"}
-              or kube_cronjob_created{namespace="{{ $ns }}",cronjob="gameplane-db-backup"}) > 129600
+            time() - (max(kube_cronjob_status_last_successful_time{namespace="{{ $ns }}",cronjob="gameplane-db-backup"}
+              or kube_cronjob_created{namespace="{{ $ns }}",cronjob="gameplane-db-backup"})
+              or (vector(0) and on() count(kube_node_info) > 0)) > 129600
           for: 15m
           labels: { severity: warning, namespace: {{ $ns | quote }} }
           annotations:

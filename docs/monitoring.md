@@ -273,22 +273,34 @@ Bring the node back or free its disk; CloudNativePG builds a lost copy again by 
 
 ### GameplaneDatabaseNoConfirmingCopy
 
-The main copy of the bundled database has no copy that follows it, for 5 minutes
-(critical). With three copies the panel cannot save changes until one is back;
-with two it saves them on one copy only.
+For 5 minutes no copy of the bundled database is known to confirm changes
+(critical). The main copy counts the copies that it waits for before it
+confirms a change, with the query in the ConfigMap `gameplane-db-monitoring`
+(metric `cnpg_gameplane_replication_confirming`). The alert fires when that
+count is zero, and also when no main copy reports it: the main copy is down,
+a new one is not chosen yet, or its metrics are not read. A copy that follows
+the main copy but lags or is not waited for does not count. With three or more
+copies the panel cannot save changes while the count is zero; with two it
+saves them on one copy only. The alert does not exist with one copy.
+It works the same with CloudNativePG 1.30 and 1.31.
 Check the same Pods and the CloudNativePG logs, and the network between the nodes.
 Restore the copies; if none can come back, [restore the last backup](panel-recovery.md#restore).
 
 ### GameplaneDatabaseBackupStale
 
-The last good backup of the bundled database is older than 36 hours.
+The last good run of the backup job of the bundled database is older than 36
+hours, or kube-state-metrics does not know the CronJob `gameplane-db-backup`
+at all. A run is good when it wrote a backup, read it back to its end and,
+with S3 set, sent it there. A run on an install that never had a user is good
+too, without a file: nothing exists to back up. A run fails, on purpose, while
+the database is empty and the volume or S3 holds earlier backups: the database
+was created again and [must be restored](panel-recovery.md#restore).
+The alert needs kube-state-metrics; without it nothing fires. It does not
+prove that a backup can be restored into your panel: test a restore from time
+to time.
 Check `kubectl -n gameplane-system get jobs` and the logs of the newest
-`gameplane-db-backup` job, the free space on the volume `gameplane-db-backups`,
-and the S3 Secret when one is set. The alert needs kube-state-metrics.
-A backup also fails, on purpose, while the database is empty and the volume
-holds earlier backups: the database was created again and
-[must be restored](panel-recovery.md). Only an install that never had a
-user succeeds without writing a file.
+`gameplane-db-backup` job, the free space on the volume `gameplane-db-backups`
+(the log lists it), and the S3 Secret when one is set.
 Fix the cause, then [take a backup by hand](panel-recovery.md#what-is-backed-up-and-where).
 
 ### Other alerts

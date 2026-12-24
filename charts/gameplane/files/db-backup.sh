@@ -1,32 +1,14 @@
-# Backup of the bundled panel database (spec 055). STEP is dump, s3, prune or
-# all (dump and prune). Runs under `sh -ceu`.
+# Backup of the bundled panel database (spec 055), after db-lock.sh. STEP is
+# all (the cleanup of old files on the volume, then the dump) or s3 (send the
+# dump of this job to S3). Runs under `sh -ceu`.
 umask 077
 cd /backups
 newest() { ls -1 gameplane-*.dump 2>/dev/null | sort | tail -1; }
-# Two backups never run at once: every step holds the lock on the volume, so
-# one started by hand waits for the nightly one, in its S3 step too. A lock
-# left by a job that was killed is taken over after two hours. Only one of
-# the jobs that wait can move it away, and it checks what it moved.
-id=${HOSTNAME:-job}-$$
 name=
-end=$(($(date +%s) + 600))
-until mkdir .lock 2>/dev/null; do
-  if [ -n "$(find .lock -maxdepth 0 -mmin +120 2>/dev/null)" ] && mv -T .lock ".lock.$id" 2>/dev/null; then
-    if [ -n "$(find ".lock.$id" -maxdepth 0 -mmin +120 2>/dev/null)" ]; then
-      rm -rf ".lock.$id"
-    else
-      mv -T ".lock.$id" .lock 2>/dev/null || rm -rf ".lock.$id"
-    fi
-    continue
-  fi
-  [ "$(date +%s)" -lt "$end" ] || { echo "another backup is still running"; exit 1; }
-  sleep 5
-done
-echo "$id" >.lock/owner
+lock
 # A failure removes only its own unfinished file, and only its own lock.
-trap '[ -z "$name" ] || rm -f "$name.part"; [ "$(cat .lock/owner 2>/dev/null)" != "$id" ] || rm -rf .lock' EXIT
-case "$STEP" in dump | all)
-  name=gameplane-$(date -u +%Y%m%dT%H%M%SZ).dump
+trap '[ -z "$name" ] || rm -f "$name.part"; unlock' EXIT
+if [ "$STEP" = all ]; then
   # The first backup of a new install can start before the database does.
   end=$(($(date +%s) + ${WAIT:-0}))
   until psql "$DSN" -Atc 'select 1' >/dev/null 2>&1; do
@@ -42,35 +24,67 @@ case "$STEP" in dump | all)
   if [ "$users" = 0 ]; then
     # Backups of an earlier database on the volume mean that this one was
     # created again and not restored yet. That run is not a good backup, so
-    # it fails and the alert on old backups can fire.
+    # it fails and the alert on old backups can fire. The S3 step looks for
+    # earlier backups there.
     [ -z "$(newest)" ] || { echo "the database is empty but the volume holds backups: restore one, see docs/panel-recovery.md"; exit 1; }
     echo "the panel has no user yet: nothing to back up"
     exit 0
   fi
-  pg_dump -d "$DSN" -Fc --no-owner --no-privileges -f "$name.part"
-  # A file that cannot be read is not a backup.
-  pg_restore --list "$name.part" >/dev/null
-  mv "$name.part" "$name"
+  # Old files go first: before the new backup, so that a full volume gets
+  # room again, and whether or not S3 answers later. Never the newest backup,
+  # whatever its age.
+  find . -maxdepth 1 \( -name 'gameplane-*.dump' -o -name 'before-restore-*.dump' \) \
+    -mmin "+$((KEEP_DAYS * 1440))" ! -name "$(newest)" -delete
+  # A job that was killed leaves its unfinished file and its note behind. No
+  # job runs for a day, so an older one belongs to no job.
+  find . -maxdepth 1 \( -name '*.dump.part' -o -name '.job-*' \) -mmin +1440 -delete
+  # A second try of the same job (its S3 step failed) sends the dump of the
+  # first try: a new one for every try would fill the volume while S3 is away.
+  mark=.job-${JOB:-}
+  if [ -n "${JOB:-}" ] && [ -s "$mark" ] && [ -f "$(cat "$mark")" ]; then
+    kept=$(cat "$mark")
+    echo "backup of an earlier try of this job: $kept"
+  else
+    name=gameplane-$(date -u +%Y%m%dT%H%M%SZ).dump
+    run pg_dump -d "$DSN" -Fc --no-owner --no-privileges -f "$name.part" || {
+      echo "the backup could not be written. If the volume is full, enlarge it or remove files, see docs/panel-recovery.md"
+      space
+      exit 1
+    }
+    # A file that cannot be read to its end is not a backup. The list of its
+    # contents alone would accept a file that was cut short.
+    run pg_restore --no-owner --no-privileges -f /dev/null "$name.part"
+    mv "$name.part" "$name"
+    kept=$name
+    name=
+    [ -z "${JOB:-}" ] || echo "$kept" >"$mark"
+    echo "backup written: $kept"
+  fi
   # The S3 step sends this file and no other.
-  echo "$name" >/tmp/dumped
-  echo "backup written: $name"
-  ;;
-esac
+  echo "$kept" >/tmp/dumped
+  space
+fi
 if [ "$STEP" = s3 ]; then
+  if [ ! -s /tmp/dumped ]; then
+    # The database is empty and so is the volume. On a new install S3 is
+    # empty too. Backups there mean a lost cluster that was not restored
+    # yet: that run is not a good backup either.
+    # Asking a bucket that does not exist would wait for it for minutes, so
+    # the repository is created first, as below. A failure after that means
+    # that S3 could not be asked, which is not a good run.
+    restic init >/dev/null 2>&1 || true
+    found=$(restic snapshots --host gameplane-db --tag gameplane-db --json) || { echo "S3 could not be asked for earlier backups"; exit 1; }
+    case "$found" in *'"id"'*) echo "the database is empty but S3 holds backups: restore one, see docs/panel-recovery.md"; exit 1 ;; esac
+    echo "this job wrote no backup: nothing to send"
+    exit 0
+  fi
   # Only the file that this job wrote: an older one on the volume must not
   # reach S3 again as a new snapshot.
-  [ -s /tmp/dumped ] || { echo "this job wrote no backup: nothing to send"; exit 0; }
   sent=/backups/$(cat /tmp/dumped)
   # Creates the bucket and the repository the first time. It refuses one
   # that exists, and a real fault shows in the backup below.
   restic init >/dev/null 2>&1 || true
-  restic backup --host gameplane-db --tag gameplane-db "$sent"
-  restic forget --host gameplane-db --tag gameplane-db --group-by host,tags --keep-within "${KEEP_DAYS}d" --prune
+  run restic backup --host gameplane-db --tag gameplane-db "$sent"
+  run restic forget --host gameplane-db --tag gameplane-db --group-by host,tags --keep-within "${KEEP_DAYS}d" --prune
+  echo "backup sent to S3: $sent"
 fi
-case "$STEP" in prune | all)
-  # Never the newest backup, whatever its age.
-  find . -maxdepth 1 \( -name 'gameplane-*.dump' -o -name 'before-restore-*.dump' \) \
-    -mmin "+$((KEEP_DAYS * 1440))" ! -name "$(newest)" -delete
-  ls -l
-  ;;
-esac
