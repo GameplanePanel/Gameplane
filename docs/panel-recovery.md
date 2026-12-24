@@ -121,7 +121,7 @@ after the whole cluster was lost. Game servers keep running throughout.
 
    <!-- e2e:bundled-db-restore -->
    ```sh
-   kubectl -n gameplane-system wait --for=condition=Ready cluster/gameplane-db --timeout=10m
+   kubectl -n gameplane-system wait --for=condition=Ready clusters.postgresql.cnpg.io/gameplane-db --timeout=10m
    replicas=$(kubectl -n gameplane-system get deployment gameplane-api -o jsonpath='{.spec.replicas}')
    kubectl -n gameplane-system scale deployment/gameplane-api --replicas=0
    kubectl -n gameplane-system wait --for=delete pod -l app.kubernetes.io/name=gameplane-api --timeout=5m
