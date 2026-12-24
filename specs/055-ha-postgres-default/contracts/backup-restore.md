@@ -7,10 +7,10 @@ Both jobs run the database's own PostgreSQL image as user 26, with a read-only r
 1. Write a dump to `<name>.part`.
 2. Read its table of contents. A file that cannot be read fails the job.
 3. Rename it to its final name.
-4. If S3 is set: send it with restic and remove snapshots older than `keepDays`.
+4. If S3 is set: send the file that this job wrote, and no other, with restic and remove snapshots older than `keepDays`. A job that wrote no file sends nothing and removes no snapshot.
 5. Delete local files older than `keepDays`, never the newest.
 
-A failed job deletes nothing that was there before. Two backups never run at once: every step of a backup job (dump, S3, prune) holds a lock on the backup volume, so a second job, also one started by hand, waits for the first. A lock left by a killed job is taken over after two hours. The panel keeps running.
+A database without a user writes no file: the job succeeds when the volume holds no backup yet (a new install), and fails when it holds one (the database was created again and not restored), so that a good run always means a new, checked file or an install that never had a user. A failed job deletes nothing that was there before. Two backups never run at once: every step of a backup job (dump, S3, prune) holds a lock on the backup volume, so a second job, also one started by hand, waits for the first. A lock left by a killed job is taken over after two hours. The panel keeps running.
 
 By hand, at any time:
 
@@ -30,7 +30,7 @@ Suspended, so it runs only when an admin creates a job from it.
 
 1. Stop if the file is missing, or if the panel is still connected.
 2. Save the current content to `before-restore-<time>.dump`.
-3. In one transaction, remove everything and load the file. An error leaves the database as it was.
+3. Write the whole SQL script to a file and check that it is complete, before the database is touched. Then, in one transaction, remove everything and load it. An error leaves the database as it was.
 
 ## Documented procedure
 

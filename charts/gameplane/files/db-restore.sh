@@ -17,7 +17,17 @@ s3:*) file=$(ls -1 /tmp/s3/backups/gameplane-*.dump 2>/dev/null | sort | tail -1
 esac
 [ -n "$file" ] && [ -f "$file" ] || { echo "no backup file: ${file:-none found}"; exit 1; }
 # Everything that can fail without touching the database comes first.
-pg_restore --no-owner --no-privileges -f /tmp/restore.sql "$file"
+pg_restore --no-owner --no-privileges -f /tmp/dump.sql "$file"
+# The whole script is written and checked before the database is touched: a
+# step that fails here must not leave a script that only empties the database.
+{
+  echo 'drop schema public cascade; create schema public;'
+  grep -v '^CREATE SCHEMA public;' /tmp/dump.sql
+} >/tmp/restore.sql
+grep -q '^-- PostgreSQL database dump complete' /tmp/restore.sql || { echo "the backup file is not complete: $file"; exit 1; }
+skipped=$(grep -c '^CREATE SCHEMA public;' /tmp/dump.sql || true)
+[ "$(wc -l </tmp/restore.sql)" -eq "$(($(wc -l </tmp/dump.sql) + 1 - skipped))" ] || { echo "the restore script is not complete"; exit 1; }
+rm -f /tmp/dump.sql
 # A database that was just created again may still be starting.
 end=$(($(date +%s) + 300))
 until psql "$DSN" -Atc 'select 1' >/dev/null 2>&1; do
@@ -28,8 +38,5 @@ others=$(psql "$DSN" -Atc "select count(*) from pg_stat_activity where datname =
 [ "$others" = 0 ] || { echo "the panel is still connected: stop it first"; exit 1; }
 pg_dump -d "$DSN" -Fc --no-owner --no-privileges -f "/backups/before-restore-$(date -u +%Y%m%dT%H%M%SZ).dump"
 # One transaction: an error leaves the database as it was.
-{
-  echo 'drop schema public cascade; create schema public;'
-  grep -v '^CREATE SCHEMA public;' /tmp/restore.sql
-} | psql "$DSN" -q -o /dev/null -v ON_ERROR_STOP=1 -1
+psql "$DSN" -q -o /dev/null -v ON_ERROR_STOP=1 -1 -f /tmp/restore.sql
 echo "restored $file"
