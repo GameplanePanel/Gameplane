@@ -92,6 +92,24 @@ func bundledDBLose(t *testing.T, backups bool) {
 		t.Fatalf("delete the database volumes: %v", err)
 	}
 	if backups {
+		// Kubernetes keeps a claim while any Pod names it, a finished one
+		// too. A new cluster has no restore Job of an earlier day.
+		jobs := envInstance.K8s.BatchV1().Jobs(bundledDBNamespace)
+		list, err := jobs.List(ctx, metav1.ListOptions{})
+		if err != nil {
+			t.Fatalf("list the Jobs: %v", err)
+		}
+		background := metav1.DeletePropagationBackground
+		for _, job := range list.Items {
+			for _, volume := range job.Spec.Template.Spec.Volumes {
+				if volume.PersistentVolumeClaim == nil || volume.PersistentVolumeClaim.ClaimName != bundledDBBackupPVC {
+					continue
+				}
+				if err := jobs.Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: &background}); err != nil {
+					t.Fatalf("delete the Job %s: %v", job.Name, err)
+				}
+			}
+		}
 		if err := claims.Delete(ctx, bundledDBBackupPVC, metav1.DeleteOptions{}); err != nil {
 			t.Fatalf("delete the backup volume: %v", err)
 		}
