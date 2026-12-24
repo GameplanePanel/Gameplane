@@ -144,7 +144,8 @@ with `docker pause` and uninstall the release: a new install
 two copies under continuous writes (`TestBundledDB_SurvivesLosingCopies`), a
 replaced certificate authority (`TestBundledDB_RenewedCA`), uninstall and
 reinstall (`TestBundledDB_UninstallKeepsDatabase`) and a panel-only release on
-its own bundled database (`TestStandaloneBundledDB_Lifecycle`).
+its own bundled database, with a rotation of the panel key while a cluster is
+registered (`TestStandaloneBundledDB_Lifecycle`).
 `TestBundledDB_Backup` covers the daily backup and its restore, and
 `TestBundledDB_Recovery` deletes the database and its volumes, then also the
 backup volume, and each time gets the panel back by running the two command

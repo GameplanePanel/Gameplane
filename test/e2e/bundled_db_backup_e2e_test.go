@@ -34,9 +34,7 @@ var bundledDBWritten = regexp.MustCompile(`backup written: (gameplane-\d{8}T\d{6
 // waits for its end and returns whether it succeeded, with its log.
 func bundledDBJob(t *testing.T, namespace, from, name string, change func(*batchv1.JobSpec)) (bool, string) {
 	t.Helper()
-	ctx := t.Context()
-	jobs := envInstance.K8s.BatchV1().Jobs(namespace)
-	cron, err := envInstance.K8s.BatchV1().CronJobs(namespace).Get(ctx, from, metav1.GetOptions{})
+	cron, err := envInstance.K8s.BatchV1().CronJobs(namespace).Get(t.Context(), from, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get CronJob %s: %v", from, err)
 	}
@@ -44,6 +42,15 @@ func bundledDBJob(t *testing.T, namespace, from, name string, change func(*batch
 	if change != nil {
 		change(&spec)
 	}
+	return bundledDBRunJob(t, namespace, name, spec)
+}
+
+// bundledDBRunJob creates the Job, waits for its end and returns whether it
+// succeeded, with its log. An older Job of the same name is removed first.
+func bundledDBRunJob(t *testing.T, namespace, name string, spec batchv1.JobSpec) (bool, string) {
+	t.Helper()
+	ctx := t.Context()
+	jobs := envInstance.K8s.BatchV1().Jobs(namespace)
 	remove := func(ctx context.Context) {
 		background := metav1.DeletePropagationBackground
 		_ = jobs.Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &background})
