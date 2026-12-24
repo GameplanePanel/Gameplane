@@ -52,6 +52,11 @@ It was one of three `go.work` modules without CI lint coverage until this featur
 kind cluster, with game pods simulated by KWOK and agent heartbeats sent by the tool. It is opt-in: no bucket and no CI
 job runs it, and CI only compiles it and runs its unit tests. Measured results are in `docs/scalability.md`.
 
+`cmd/db-soak` is the 24-hour run of the bundled PostgreSQL database (spec 055, FR-030): steady sign-ins and writes
+against a panel while the main database copy is stopped every 30 minutes, with a verdict on lost confirmed writes,
+failed requests and open database connections. It runs as a Job next to the panel on a disposable cluster
+(`cmd/db-soak/README.md`); no bucket and no CI job runs it, and CI only compiles it and runs its unit tests.
+
 With `--soak <duration>` the same tool runs a stability test instead: a fixed fleet (simulated servers plus a few with a
 real pod and agent) under a repeating load of dashboard polling, server create/delete and stop/start, and console, log,
 event and file connections that are opened and dropped. After each cycle it reads, while the panel is idle, the

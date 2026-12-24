@@ -1,0 +1,81 @@
+# Runs db-soak next to a panel in the namespace gameplane-soak; see README.md.
+# The Job builds the tool from the Gameplane commit named in GAMEPLANE_REF.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: db-soak
+  namespace: gameplane-soak
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: db-soak
+  namespace: gameplane-soak
+rules:
+  # Find the database copies and the API Pods, and stop the main copy.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, delete]
+  # Keep the result.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [db-soak-result]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: db-soak
+  namespace: gameplane-soak
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: db-soak
+subjects:
+  - kind: ServiceAccount
+    name: db-soak
+    namespace: gameplane-soak
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-soak
+  namespace: gameplane-soak
+spec:
+  # A second attempt would start a new run and hide the first one's failure.
+  backoffLimit: 0
+  template:
+    spec:
+      serviceAccountName: db-soak
+      restartPolicy: Never
+      containers:
+        - name: db-soak
+          image: golang:1.27
+          env:
+            - name: GAMEPLANE_REF
+              value: master
+            - name: DB_SOAK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-soak-admin
+                  key: password
+          command:
+            - sh
+            - -ec
+            - |
+              git clone --quiet https://github.com/GameplanePanel/Gameplane /src
+              cd /src
+              git checkout --quiet "$GAMEPLANE_REF"
+              git log -1 --format='testing with the tool of commit %H'
+              cd test/e2e
+              go build -o /tmp/db-soak ./cmd/db-soak
+              exec /tmp/db-soak --api=http://gameplane-api.gameplane-soak.svc --namespace=gameplane-soak
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 3Gi
