@@ -11,16 +11,18 @@ every 30 minutes and creates about 17,000 accounts in the panel it tests.
 
 - Before the time of the run starts it reads the Cluster object of the
   database and waits, for up to 10 minutes, until every copy the Cluster asks
-  for is ready, a copy confirms each change, and every API Pod runs the
-  expected panel image. If that does not happen, or if it cannot tell what it
-  is testing, it stops with an error and measures nothing.
+  for is ready, every copy but the main one confirms each change (the main
+  copy's own count, which also sees a stopped copy whose Pod stays ready), and
+  every API Pod runs the expected panel image. If that does not happen, or if
+  it cannot tell what it is testing, it stops with an error and measures
+  nothing.
 - Signs in once a minute and creates one account every 5 seconds. An account
   the panel confirmed is a confirmed write.
 - Every 30 minutes it deletes the Pod of the main database copy without a
-  grace period. It does so only while every copy is ready and a copy confirms
-  each change, by the main copy's own count: a loss it has to skip fails the
-  run. Five minutes later it reads all accounts back and looks for every
-  confirmed one.
+  grace period. It does so only while every copy is ready and every copy but
+  the main one confirms each change: a loss it has to skip fails the run.
+  Five minutes later it reads all accounts back and looks for every confirmed
+  one.
 - Once a minute it compares the Cluster object and the API Pods with what the
   run started from.
 - Once a minute it reads the open database connections of the API from the

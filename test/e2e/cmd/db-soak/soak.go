@@ -64,13 +64,13 @@ func (s *soak) settled(ctx context.Context) (api apiState, confirming int, probl
 	if copies != s.want.copies || !hasMain {
 		return api, confirming, fmt.Errorf("%d of %d database copies are ready, main copy ready: %t", copies, s.want.copies, hasMain)
 	}
-	if s.want.confirming > 0 {
+	if want := s.want.following(); want > 0 {
 		confirming, err = s.db.confirming(ctx, s.metrics)
 		if err != nil {
 			return api, confirming, fmt.Errorf("the copies that confirm each change cannot be counted (is the NetworkPolicy of job.yaml applied?): %w", err)
 		}
-		if confirming < s.want.confirming {
-			return api, confirming, fmt.Errorf("%d copies confirm each change, the Cluster asks for %d", confirming, s.want.confirming)
+		if confirming != want {
+			return api, confirming, fmt.Errorf("%d copies confirm each change, %d do while every copy follows the main copy", confirming, want)
 		}
 	}
 	api, err = apiPods(ctx, s.kube, s.cfg.namespace)
@@ -313,14 +313,15 @@ func (s *soak) lose(ctx context.Context) {
 		progress("loss skipped: the database copies are not all ready")
 		return
 	}
-	// A loss while no copy confirms would test a database that was already
-	// degraded, and could lose a write for another reason than the loss.
+	// A loss while a copy does not follow would test a database that was
+	// already degraded, and could lose a write for another reason than the
+	// loss.
 	confirming := -1
-	if s.want.confirming > 0 {
+	if want := s.want.following(); want > 0 {
 		var err error
-		if confirming, err = s.db.confirming(ctx, s.metrics); err != nil || confirming < s.want.confirming {
+		if confirming, err = s.db.confirming(ctx, s.metrics); err != nil || confirming != want {
 			s.res.FailedKills++
-			progress("loss skipped: %d copies confirm each change, want %d (%v)", confirming, s.want.confirming, err)
+			progress("loss skipped: %d copies confirm each change, want %d (%v)", confirming, want, err)
 			return
 		}
 	}

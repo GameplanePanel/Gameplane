@@ -54,6 +54,16 @@ type settings struct {
 	major string
 }
 
+// following is the number of copies that confirm each change while every
+// copy is there: all but the main copy, or 0 where none has to confirm. A
+// stopped copy can keep its Pod ready, so the Pods alone do not show it.
+func (s settings) following() int {
+	if s.confirming < 1 {
+		return 0
+	}
+	return s.copies - 1
+}
+
 // changes lists what differs between two readings of the settings.
 func (s settings) changes(now settings) []string {
 	var out []string

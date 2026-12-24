@@ -184,6 +184,18 @@ func TestParseSettings(t *testing.T) {
 	}
 }
 
+func TestFollowingCopies(t *testing.T) {
+	for want, s := range map[int]settings{
+		2: {copies: 3, confirming: 1},
+		1: {copies: 2, confirming: 1},
+		0: {copies: 1},
+	} {
+		if got := s.following(); got != want {
+			t.Errorf("%+v: %d following, want %d", s, got, want)
+		}
+	}
+}
+
 func TestSettingsChanges(t *testing.T) {
 	start := settings{copies: 3, image: "a", synchronous: "any 1 required"}
 	if got := start.changes(start); len(got) != 0 {
