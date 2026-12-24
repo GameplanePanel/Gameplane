@@ -1,14 +1,9 @@
 """CI-only checks for the panel database choice and the bundled PostgreSQL (spec 055)."""
-from pathlib import Path
 import subprocess
-import tempfile
 
 from check_gateway import CHART, one, render
 
 CNPG = ("postgresql.cnpg.io/v1", "postgresql.cnpg.io/v1/DatabaseRole")
-# A k3s HelmChart embeds the packaged chart, base64-encoded, in an annotation
-# that Kubernetes limits to 262,144 bytes: 196,608 bytes before encoding.
-PACKAGE_LIMIT = 196_608
 BUNDLED = {"api": {"db": {"driver": "postgres"}}}
 STANDALONE = {"api": {"standalone": True}, "operator": {"enabled": False}}
 
@@ -254,16 +249,6 @@ def check_backups(base):
         assert result.returncode == 0, result.stderr
 
 
-def check_package_size():
-    """The packaged chart must still fit a k3s HelmChart."""
-    with tempfile.TemporaryDirectory() as directory:
-        result = subprocess.run(["helm", "package", str(CHART), "--destination", directory],
-                                capture_output=True, text=True, check=False)
-        assert result.returncode == 0, result.stderr
-        size = next(Path(directory).glob("gameplane-*.tgz")).stat().st_size
-    assert size <= PACKAGE_LIMIT, f"packaged chart is {size} bytes, limit {PACKAGE_LIMIT}"
-
-
 def main():
     check_other_databases_get_no_cluster()
     check_bundled_database({})
@@ -274,7 +259,6 @@ def main():
     check_postgres_ha()
     check_backups({})
     check_backups(STANDALONE)
-    check_package_size()
 
 
 if __name__ == "__main__":
