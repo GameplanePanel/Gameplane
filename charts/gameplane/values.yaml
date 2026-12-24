@@ -326,6 +326,9 @@ api:
         limits: { memory: 512Mi }
       nodeSelector: {}
       tolerations: []
+      # Namespace CloudNativePG runs in. Only its Pods there, the panel and the
+      # copies themselves may reach the database.
+      operatorNamespace: cnpg-system
       # A dump of the database every day, on its own volume in this cluster,
       # and files older than keepDays removed. A lost cluster loses these
       # backups too: name a Secret under s3 to also send each one to

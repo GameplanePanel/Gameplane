@@ -5,12 +5,19 @@ NetworkPolicy.
 */ -}}
 {{- $db := include "gameplane.database" . | fromJson }}
 {{- if $db.bundled }}
+{{- $b := include "gameplane.databaseBundled" . | fromJson }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: gameplane-db
   namespace: {{ .Release.Namespace }}
   labels: {{- include "gameplane.labels" . | nindent 4 }}
+  # Kept with the database it protects (database.yaml).
+  annotations:
+    helm.sh/resource-policy: keep
+    {{- if (.Values.argoCD | default dict).enabled }}
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    {{- end }}
 spec:
   podSelector:
     matchLabels:
@@ -38,9 +45,11 @@ spec:
       ports:
         - { protocol: TCP, port: 5432 }
         - { protocol: TCP, port: 8000 }
-    # CloudNativePG, in whatever namespace it is installed.
+    # CloudNativePG, in its own namespace only (api.db.bundled.operatorNamespace).
     - from:
-        - namespaceSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $b.operatorNamespace | quote }}
           podSelector:
             matchLabels:
               app.kubernetes.io/name: cloudnative-pg

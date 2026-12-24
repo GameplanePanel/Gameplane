@@ -108,6 +108,13 @@ def check_bundled_database(base):
     policy = one(objects, "NetworkPolicy", "gameplane-db")
     assert policy["spec"]["podSelector"] == {"matchLabels": {"cnpg.io/cluster": "gameplane-db"}}
     assert policy["spec"]["policyTypes"] == ["Ingress"]
+    # Kept with the database on uninstall, and CloudNativePG only from its namespace.
+    assert policy["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep", policy["metadata"]
+    operator = [peer for rule in policy["spec"]["ingress"] for peer in rule["from"] if "namespaceSelector" in peer]
+    assert operator == [{
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cnpg-system"}},
+        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "cloudnative-pg"}},
+    }], operator
     ports = {port["port"] for rule in policy["spec"]["ingress"] for port in rule["ports"]}
     assert ports == {5432, 8000}, ports
     api_rule = policy["spec"]["ingress"][0]

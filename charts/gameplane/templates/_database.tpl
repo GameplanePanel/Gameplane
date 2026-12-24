@@ -70,6 +70,7 @@ defaults filled in. Values stored by an older release (helm upgrade
   "resources" ($b.resources | default (dict "requests" (dict "cpu" "100m" "memory" "128Mi") "limits" (dict "memory" "512Mi")))
   "nodeSelector" ($b.nodeSelector | default dict)
   "tolerations" ($b.tolerations | default list)
+  "operatorNamespace" ($b.operatorNamespace | default "cnpg-system")
   | toJson -}}
 {{- end -}}
 
