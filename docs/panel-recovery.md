@@ -145,18 +145,34 @@ backup can be undone by restoring that file. A backup made by an older
 Gameplane is accepted: the panel brings it up to date when it starts. A backup
 made by a newer Gameplane is not supported.
 
-A backup brings back the sign-ins and share links that were valid when it was
-made, also those ended since. To end them all, run this before the last two
-lines of step 3, while the panel is still stopped. Once the panel runs again,
-a sign-in that was ended after the backup is accepted until you have run it:
+A backup brings back the accounts, roles, grants, sign-ins and share links as
+they were when it was made, also those removed or ended since. Deal with them
+before the last two lines of step 3, while the panel is still stopped. Once
+the panel runs again, an account that was removed or a sign-in that was ended
+after the backup is accepted until you have done so.
+
+First end every sign-in and share link:
 
 ```sh
 kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
   psql -d gameplane -c "BEGIN; DELETE FROM sessions; DELETE FROM api_tokens; UPDATE share_links SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; COMMIT;"
 ```
 
-Then check users, roles and grants against what you intend today, as steps 3,
-6 and 7 of [the recovery order](#database-loss-and-recovery-order) describe.
+Then list the accounts and their grants, and compare them with what you intend
+today, as step 3 of [the recovery order](#database-loss-and-recovery-order)
+describes:
+
+```sh
+kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+  psql -d gameplane -c "SELECT u.username, u.role, b.role_name, b.namespace FROM users u LEFT JOIN user_role_bindings b ON b.user_id = u.id ORDER BY 1, 3, 4;"
+```
+
+Remove an account that must not be back with
+`DELETE FROM users WHERE username = '<name>';` in the same way, and a grant
+with a `DELETE` on `user_role_bindings`. Review single sign-on access at your
+provider too. After the panel runs again, check users, roles and grants once
+more in the dashboard, as steps 6 and 7 of the recovery order describe.
+
 CI runs the two marked command blocks as they stand here, after it deleted the
 database and its volumes, and again from S3 after it also deleted the backup
 volume (`TestBundledDB_Recovery`).

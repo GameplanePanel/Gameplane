@@ -3,21 +3,30 @@
 umask 077
 cd /backups
 newest() { ls -1 gameplane-*.dump 2>/dev/null | sort | tail -1; }
-case "$STEP" in dump | all)
-  # Two backups never run at once: one started by hand waits for the nightly
-  # one. A lock left by a job that was killed is taken over after two hours.
-  end=$(($(date +%s) + 600))
-  until mkdir .lock 2>/dev/null; do
-    if [ -n "$(find .lock -maxdepth 0 -mmin +120 2>/dev/null)" ]; then
-      rmdir .lock 2>/dev/null || true
-      continue
+# Two backups never run at once: every step holds the lock on the volume, so
+# one started by hand waits for the nightly one, in its S3 step too. A lock
+# left by a job that was killed is taken over after two hours. Only one of
+# the jobs that wait can move it away, and it checks what it moved.
+id=${HOSTNAME:-job}-$$
+name=
+end=$(($(date +%s) + 600))
+until mkdir .lock 2>/dev/null; do
+  if [ -n "$(find .lock -maxdepth 0 -mmin +120 2>/dev/null)" ] && mv -T .lock ".lock.$id" 2>/dev/null; then
+    if [ -n "$(find ".lock.$id" -maxdepth 0 -mmin +120 2>/dev/null)" ]; then
+      rm -rf ".lock.$id"
+    else
+      mv -T ".lock.$id" .lock 2>/dev/null || rm -rf ".lock.$id"
     fi
-    [ "$(date +%s)" -lt "$end" ] || { echo "another backup is still running"; exit 1; }
-    sleep 5
-  done
+    continue
+  fi
+  [ "$(date +%s)" -lt "$end" ] || { echo "another backup is still running"; exit 1; }
+  sleep 5
+done
+echo "$id" >.lock/owner
+# A failure removes only its own unfinished file, and only its own lock.
+trap '[ -z "$name" ] || rm -f "$name.part"; [ "$(cat .lock/owner 2>/dev/null)" != "$id" ] || rm -rf .lock' EXIT
+case "$STEP" in dump | all)
   name=gameplane-$(date -u +%Y%m%dT%H%M%SZ).dump
-  # A failure removes only its own unfinished file.
-  trap 'rm -f "$name.part"; rmdir .lock 2>/dev/null || true' EXIT
   # The first backup of a new install can start before the database does.
   end=$(($(date +%s) + ${WAIT:-0}))
   until psql "$DSN" -Atc 'select 1' >/dev/null 2>&1; do
