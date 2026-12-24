@@ -42,6 +42,7 @@ func TestProblems(t *testing.T) {
 		"failed check":         {func(r *result) { r.FailedChecks = 1 }, "1 of 13 checks"},
 		"failures grow":        {func(r *result) { r.Hours[5].FailedInSteady = 3 }, "grew from 0 in the first third to 3"},
 		"connections grow":     {func(r *result) { r.Connections = []int{4, 4, 4, 4, 8, 8} }, "connections grew from 4 to 8"},
+		"no readings":          {func(r *result) { r.Connections = nil }, "only 0 reading(s)"},
 		"no loss":              {func(r *result) { r.Kills = nil }, "0 were"},
 		"loss not started":     {func(r *result) { r.FailedKills = 2 }, "2 loss(es) of the main copy could not be started"},
 		"copies not back":      {func(r *result) { r.Kills[2].CopiesBack = false }, "the copies were not all ready again"},

@@ -138,6 +138,9 @@ func (r *result) problems() []string {
 		out = append(out, fmt.Sprintf("failed requests of steady use grew from %d in the first third to %d in the last third", first, last))
 	}
 	firstConns, lastConns := r.connectionMedians()
+	if len(r.Connections) < 3 {
+		out = append(out, fmt.Sprintf("only %d reading(s) of the API's open database connections", len(r.Connections)))
+	}
 	if lastConns > firstConns+connectionSlack {
 		out = append(out, fmt.Sprintf("open database connections grew from %d to %d", firstConns, lastConns))
 	}
