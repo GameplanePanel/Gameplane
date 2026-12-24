@@ -70,8 +70,8 @@ func bundledDBLose(t *testing.T, backups bool) {
 		if _, err := bundledDBGet(ctx, bundledDBNamespace); !apierrors.IsNotFound(err) {
 			return false, "the database is still there"
 		}
-		pods := bundledDBPods(t, bundledDBNamespace)
-		return len(pods) == 0, "database Pods are still there"
+		pods, err := envInstance.K8s.CoreV1().Pods(bundledDBNamespace).List(ctx, metav1.ListOptions{LabelSelector: "cnpg.io/cluster=" + bundledDBName})
+		return err == nil && len(pods.Items) == 0, "database Pods are still there"
 	})
 	if err := claims.DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: "cnpg.io/cluster=" + bundledDBName}); err != nil {
 		t.Fatalf("delete the database volumes: %v", err)
@@ -93,6 +93,26 @@ func bundledDBLose(t *testing.T, backups bool) {
 		}
 		return true, ""
 	})
+}
+
+// bundledDBRecovered checks the panel after a restore: the administrator signs
+// in, the audit log verifies and the user of before the loss is there. It
+// fails when that took more than the 30 minutes of SC-005.
+func bundledDBRecovered(t *testing.T, username, from string, start time.Time) {
+	t.Helper()
+	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 10*time.Minute)
+	client := envInstance.APIClient(t, adminUsername, adminPassword)
+	defer client.Close()
+	postgresAuditChecked(t, client)
+	out, err := bundledDBQuery(t.Context(), bundledDBNamespace, bundledDBPrimary(t), "SELECT count(*) FROM users WHERE username = '"+username+"'")
+	if err != nil || out != "1" {
+		t.Fatalf("user %s after the restore from %s: %q (%v)", username, from, out, err)
+	}
+	took := time.Since(start)
+	t.Logf("panel back from %s %s after the loss", from, took.Round(time.Second))
+	if took > 30*time.Minute {
+		t.Fatalf("recovery from %s took %s, more than 30 minutes", from, took.Round(time.Second))
+	}
 }
 
 // TestBundledDB_Recovery loses the bundled database and gets the panel back
@@ -166,29 +186,12 @@ func TestBundledDB_Recovery(t *testing.T) {
 	if err := os.WriteFile(kubeconfig, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	verify := func(from string, start time.Time) {
-		t.Helper()
-		bundledDBWaitHealthy(t, bundledDBNamespace, 3, 10*time.Minute)
-		client := envInstance.APIClient(t, adminUsername, adminPassword)
-		defer client.Close()
-		postgresAuditChecked(t, client)
-		out, err := bundledDBQuery(ctx, bundledDBNamespace, bundledDBPrimary(t), "SELECT count(*) FROM users WHERE username = '"+username+"'")
-		if err != nil || out != "1" {
-			t.Fatalf("user %s after the restore from %s: %q (%v)", username, from, out, err)
-		}
-		took := time.Since(start)
-		t.Logf("panel back from %s %s after the loss", from, took.Round(time.Second))
-		if took > 30*time.Minute {
-			t.Fatalf("recovery from %s took %s, more than 30 minutes", from, took.Round(time.Second))
-		}
-	}
-
 	// The database and its volumes are lost; the backup volume is left.
 	start := time.Now()
 	bundledDBLose(t, false)
 	install()
 	bundledDBRunDoc(t, kubeconfig, bundledDBDocCommands(t, "bundled-db-restore"))
-	verify("the backup volume", start)
+	bundledDBRecovered(t, username, "the backup volume", start)
 
 	// Everything is lost but the S3 copy.
 	start = time.Now()
@@ -196,5 +199,5 @@ func TestBundledDB_Recovery(t *testing.T) {
 	install()
 	bundledDBRunDoc(t, kubeconfig, bundledDBDocCommands(t, "bundled-db-restore-from-s3"))
 	bundledDBRunDoc(t, kubeconfig, bundledDBDocCommands(t, "bundled-db-restore"))
-	verify("S3", start)
+	bundledDBRecovered(t, username, "S3", start)
 }
