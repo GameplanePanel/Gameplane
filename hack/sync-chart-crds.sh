@@ -11,6 +11,12 @@
 #   The hash covers every generated CRD file, so a schema change to ANY
 #   Gameplane CRD changes the stamp on all of them.
 #
+#   The crd-manifests/ copy carries no field descriptions. They are two
+#   thirds of the CRDs' packaged size and nothing reads them at run time,
+#   and the packaged chart has to stay under 196,608 bytes to be embedded in
+#   a k3s HelmChart (the 262,144-byte annotation limit after base64). The
+#   gameplane-crds chart keeps them, for `kubectl explain`.
+#
 # Usage:
 #   hack/sync-chart-crds.sh     (run by `make manifests`)
 #
@@ -55,12 +61,23 @@ for f in "${files[@]}"; do
     exit 1
   fi
   base=$(basename "$f")
-  for dir in charts/gameplane/charts/gameplane-crds/crds charts/gameplane/crd-manifests; do
-    awk -v line="    ${annotation}: ${hash}" '
-      { sub(/\r$/, ""); print }
-      /^  annotations:$/ && !done { print line; done = 1 }
-    ' "$f" > "$dir/$base"
-  done
+  awk -v line="    ${annotation}: ${hash}" '
+    { sub(/\r$/, ""); print }
+    /^  annotations:$/ && !done { print line; done = 1 }
+  ' "$f" > "charts/gameplane/charts/gameplane-crds/crds/$base"
+  # The copy inside the parent chart drops the field help texts: a
+  # `description:` key with a value, and the deeper-indented lines that
+  # continue it. A property that is itself named description has no value on
+  # its line and stays.
+  awk '
+    skip {
+      match($0, /^ */)
+      if ($0 ~ /^ *$/ || RLENGTH > indent) next
+      skip = 0
+    }
+    /^ *description: / { match($0, /^ */); indent = RLENGTH; skip = 1; next }
+    { print }
+  ' "charts/gameplane/charts/gameplane-crds/crds/$base" > "charts/gameplane/crd-manifests/$base"
 done
 
 echo "sync-chart-crds: stamped ${#files[@]} CRDs with ${annotation}=${hash}"
