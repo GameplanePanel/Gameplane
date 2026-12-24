@@ -150,8 +150,16 @@ func bundledDBScaleAPI(t *testing.T, namespace string, replicas int32) {
 		if err != nil {
 			return false, err.Error()
 		}
-		return int32(len(pods.Items)) == replicas && deployment.Status.ReadyReplicas == replicas,
-			fmt.Sprintf("API: %d Pods, %d ready, want %d", len(pods.Items), deployment.Status.ReadyReplicas, replicas)
+		// A finished Pod of a Job that borrowed the API's labels to reach the
+		// database (the key rotation) is not an API Pod.
+		var running int32
+		for _, pod := range pods.Items {
+			if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
+				running++
+			}
+		}
+		return running == replicas && deployment.Status.ReadyReplicas == replicas,
+			fmt.Sprintf("API: %d Pods, %d ready, want %d", running, deployment.Status.ReadyReplicas, replicas)
 	})
 }
 
