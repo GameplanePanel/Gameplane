@@ -40,6 +40,9 @@ const (
 type standalonePanel struct {
 	t        *testing.T
 	password string
+	// extraSets are further `helm install --set` values, such as the bundled
+	// database of spec 055.
+	extraSets []string
 }
 
 // TestStandalone_HelmPanelLifecycle installs the chart's panel-only profile
@@ -210,11 +213,19 @@ func (p *standalonePanel) install(allowed string) {
 			"--kube-context", envInstance.Context, "--wait", "--timeout", "2m").Run()
 		_ = envInstance.K8s.CoreV1().Namespaces().Delete(ctx, standaloneNamespace, metav1.DeleteOptions{})
 	})
-	cmd := exec.CommandContext(t.Context(), "helm", "install", standaloneRelease, chart,
+	args := []string{"install", standaloneRelease, chart,
 		"--namespace", standaloneNamespace, "--kube-context", envInstance.Context, "--create-namespace",
-		"--set", "image.registry=gameplane-test,image.tag="+tag+",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
-		"--set", "api.remoteAllowedCIDRs[0]="+allowed,
-		"--wait", "--timeout", "5m")
+		"--set", "image.registry=gameplane-test,image.tag=" + tag + ",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
+		"--set", "api.remoteAllowedCIDRs[0]=" + allowed}
+	for _, set := range p.extraSets {
+		args = append(args, "--set", set)
+	}
+	// A panel with the bundled database waits for its copies to start.
+	timeout := "5m"
+	if len(p.extraSets) > 0 {
+		timeout = "10m"
+	}
+	cmd := exec.CommandContext(t.Context(), "helm", append(args, "--wait", "--timeout", timeout)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("install standalone panel: %v: %s", err, out)
 	}
