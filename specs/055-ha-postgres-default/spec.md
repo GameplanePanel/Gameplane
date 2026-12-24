@@ -179,7 +179,7 @@ An admin keeps PostgreSQL and CloudNativePG current by following the documentati
 **Backup, restore and upgrade**
 
 - **FR-021**: The bundled database MUST have a backup that runs without stopping the panel. By default it MUST run every day from the first day, write to a volume separate from the database's own volumes in the same cluster, and keep 7 days. Sending backups to S3-compatible storage MUST be a setting. The install notes and the documentation MUST say that backups inside the cluster are lost with the cluster until that setting is used (OD-5).
-- **FR-022**: The documentation MUST give one complete restore procedure, tested in CI by running the documented commands, for a lost database in a working cluster and for a new cluster.
+- **FR-022**: The documentation MUST give one complete restore procedure, tested in CI by running the documented commands, for a lost database in a working cluster and for a new cluster. The new-cluster case is tested in the same test cluster after the database, its volumes and the backup volume are deleted, so that only the copy outside the cluster, the panel's key and CloudNativePG remain; a separate empty cluster is not part of the test (maintainer, 2026-12-24).
 - **FR-023**: The shipped monitoring MUST show whether the database has all its copies and the age of the last good backup, and MUST alert on both.
 - **FR-024**: A Gameplane upgrade MUST NOT change the PostgreSQL major version of an existing bundled database.
 - **FR-025**: The documentation MUST give tested procedures for a PostgreSQL patch update, a PostgreSQL major version move and a CloudNativePG upgrade.
