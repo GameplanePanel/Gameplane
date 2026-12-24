@@ -1,16 +1,18 @@
 # Open decisions: Split the Helm chart (spec 058)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-4 are open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 is settled; OD-2 to OD-4 are open.
 
 Already settled by the maintainer on 2026-12-24, and not asked again: every feature that is optional today moves from an on/off setting in the main chart to a separate `helm install`, to reduce the chart's size, and the work is built after 0.7.0 merges.
 
-## OD-1: Which features move out of the main chart? (OPEN)
+## OD-1: Which features move out of the main chart? (SETTLED: A, maintainer 2026-12-24)
 
 "Every currently optional feature" has a clear core and an unclear edge. Sizes are from the table in `spec.md`.
 
 - A. Add-on parts only: DNS, SFTP, MCP server, audit syslog bridge, telemetry receiver, monitoring (dashboards, alert rules, scraping) and the node diagnostics capture worker. About 35,000 bytes leave the chart. (Recommended: these are features a panel works without, each with parts of its own. What stays decides the shape of the install.)
 - B. A, plus what a remote or self-managed cluster uses: the remote cluster gateway, cluster operations and native Kubernetes roles. About 38,000 bytes. A remote cluster then always needs two installs, and the gateway is how the central panel reaches it at all.
 - C. Everything with an on/off setting, including the web dashboard, the Ingress and the network rules. Saves the most. The smallest working panel then takes several commands, and the network rules, a safety default, become something an admin can forget to install.
+
+**Settled (maintainer picked "Add-on parts only" on the decision card, 2026-12-24):** DNS, SFTP, the MCP server, the audit syslog bridge, the telemetry receiver, monitoring and the node diagnostics capture worker each become an add-on. The remote cluster gateway, cluster operations, native Kubernetes roles, the web dashboard, the Ingress and the network rules stay in the main chart.
 
 Affects FR-001, FR-002, FR-012, SC-001.
 

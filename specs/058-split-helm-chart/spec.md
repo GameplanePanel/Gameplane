@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Draft; OD-1 to OD-4 are open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 is settled, OD-2 to OD-4 are open (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 
@@ -159,7 +159,8 @@ Every guide that tells the reader to set an old setting tells them to install th
 
 **What moves**
 
-- **FR-001**: Each optional feature in scope (OD-1) MUST have its own add-on chart, and the main chart MUST no longer contain that feature's files or settings.
+- **FR-001**: Each of these features MUST have its own add-on chart, and the main chart MUST no longer contain its files or settings (OD-1): DNS record managers, SFTP access, the MCP server, the audit syslog bridge, the telemetry receiver, monitoring (Grafana dashboards, alert rules and metric scraping) and the node diagnostics capture worker.
+- **FR-001a**: The remote cluster gateway, cluster operations and native Kubernetes roles MUST stay settings of the main chart (OD-1).
 - **FR-002**: The main chart alone MUST install a complete panel: sign-in, servers, files, console, backups, modules, themes and everything that works today with every optional feature off.
 - **FR-003**: An add-on MUST offer every setting its feature has today. A setting may be renamed only if the upgrade guide maps old name to new name.
 - **FR-004**: An add-on MUST keep the feature's behaviour, defaults, permissions and network reach as they are today. This feature changes where a feature is installed from, not what it does.
@@ -229,7 +230,7 @@ Every guide that tells the reader to set an old setting tells them to install th
 ## Assumptions
 
 - "Once 0.7.0 merges" means after spec 039 (#1237) is merged. The build of this feature waits for it. Nothing here edits that pull request.
-- The request is about features that are off by default and add parts of their own. Settings that shape the install or its safety (operator, API, web, ingress, network rules, single sign-on, CRD install, default module and theme sources, pod security) stay in the main chart. OD-1 asks where the line is for the rest.
+- The request is about features that are off by default and add parts of their own. Settings that shape the install or its safety (operator, API, web, ingress, network rules, single sign-on, CRD install, default module and theme sources, pod security) stay in the main chart. OD-1 settled the rest: the gateway, cluster operations and native Kubernetes roles stay too.
 - "Reduce the size" is about the packaged chart and the embed limit, not about container images or memory.
 - CRDs stay where they are installed today, by the main install, including the CRDs used only by DNS and capture. Moving a CRD with its add-on would save about 4,700 bytes and would make the operator and the API depend on an add-on being present; the plan may revisit it.
 - Relay tunnels and per-server packet capture are not chart features with files of their own, so they do not move. The capture settings read by the API and the operator stay in the main chart.
