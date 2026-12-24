@@ -121,7 +121,9 @@ after the whole cluster was lost. Game servers keep running throughout.
    The next `helm upgrade` sets it back to the newest file on the volume.
    If an account was created in the new, empty panel and a night passed, the
    newest file on the volume is a backup of that empty panel: name the file
-   from before the loss.
+   from before the loss. The same holds for `s3:latest` after the cluster was
+   lost: list the snapshots with `restic snapshots --tag gameplane-db` and
+   name the one from before the loss as `s3:<snapshot id>`.
 3. Stop the panel, restore, and start the panel again:
 
    <!-- e2e:bundled-db-restore -->
@@ -156,11 +158,13 @@ before the last two lines of step 3, while the panel is still stopped. Once
 the panel runs again, an account that was removed or a sign-in that was ended
 after the backup is accepted until you have done so.
 
-First end every sign-in, personal MCP token and share link:
+First end every sign-in, personal MCP token, SFTP session and share link.
+Every backup of the bundled database holds these tables, and the command
+changes nothing when one statement fails:
 
 ```sh
 kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
-  psql -d gameplane -c "BEGIN; DELETE FROM sessions; DELETE FROM api_tokens; UPDATE share_links SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; UPDATE mcp_tokens SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; COMMIT;"
+  psql -d gameplane -c "BEGIN; DELETE FROM sessions; DELETE FROM api_tokens; UPDATE share_links SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; UPDATE mcp_tokens SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; UPDATE sftp_sessions SET revoked_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE revoked_at IS NULL; COMMIT;"
 ```
 
 Then list the accounts and their grants, and compare them with what you intend
@@ -250,6 +254,8 @@ flowchart TD
      WHERE revoked_at IS NULL;
    UPDATE mcp_tokens SET revoked_at = '<actual recovery time in RFC3339 UTC>'
      WHERE revoked_at IS NULL;
+   UPDATE sftp_sessions SET revoked_at = '<actual recovery time in RFC3339 UTC>'
+     WHERE revoked_at IS NULL;
    COMMIT;
    ```
 
@@ -258,7 +264,8 @@ flowchart TD
    recreate shares and personal MCP tokens. SFTP passwords and SSH keys come
    back as they were too: remove those that were removed since
    (`sftp_passwords`, `sftp_ssh_keys`). A backup from a release without
-   personal MCP tokens has no `mcp_tokens` table: leave that line out.
+   personal MCP tokens or SFTP has no `mcp_tokens` or `sftp_sessions` table:
+   leave that line out, or the whole transaction is undone.
    API-token issuance is not implemented; `api_tokens` is reserved.
    Do not run cleanup against the evidence archive.
 5. Mount the original standalone management key read-only from separate custody.

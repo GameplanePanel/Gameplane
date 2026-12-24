@@ -28,12 +28,12 @@ type soak struct {
 	metrics *http.Client
 	res     *result
 
-	runID        string
-	confirmed    []string
-	lost         map[string]bool
-	checkAt      time.Time
-	checkTries   int
-	baseRestarts int
+	runID      string
+	confirmed  []string
+	lost       map[string]bool
+	checkAt    time.Time
+	checkTries int
+	restarts   *restartCounter
 }
 
 func newSoak(cfg config, kube kubernetes.Interface) *soak {
@@ -60,11 +60,12 @@ func (s *soak) start(ctx context.Context) error {
 	if err := s.panel.login(ctx, s.cfg.username, s.cfg.password); err != nil {
 		return fmt.Errorf("first sign-in: %w", err)
 	}
-	_, restarts, err := apiPods(ctx, s.kube, s.cfg.namespace)
+	api, err := apiPods(ctx, s.kube, s.cfg.namespace)
 	if err != nil {
 		return err
 	}
-	s.baseRestarts = restarts
+	s.restarts = newRestartCounter(api.restarts)
+	s.res.PanelImages = api.images
 	s.res.Started = time.Now()
 	s.res.Ended = s.res.Started
 	s.res.Copies = copies
@@ -111,7 +112,7 @@ func (s *soak) run(ctx context.Context) (*result, error) {
 				s.lose(ctx)
 			}
 		case <-save.C:
-			s.save(ctx)
+			_ = s.save(ctx)
 		}
 		if running && !s.checkAt.IsZero() && time.Now().After(s.checkAt) {
 			s.check(ctx)
@@ -120,7 +121,9 @@ func (s *soak) run(ctx context.Context) (*result, error) {
 	// The caller's context may be cancelled; the last steps get their own time.
 	closing, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Minute)
 	defer cancel()
-	s.finish(closing)
+	if err := s.finish(closing); err != nil {
+		return s.res, err
+	}
 	return s.res, nil
 }
 
@@ -186,15 +189,15 @@ func (s *soak) login(ctx context.Context) {
 
 // sample reads the open database connections of all API Pods.
 func (s *soak) sample(ctx context.Context) {
-	addresses, restarts, err := apiPods(ctx, s.kube, s.cfg.namespace)
+	api, err := apiPods(ctx, s.kube, s.cfg.namespace)
 	if err != nil {
 		s.res.FailedReadings++
 		progress("reading skipped: %v", err)
 		return
 	}
-	s.res.APIRestarts = max(s.res.APIRestarts, restarts-s.baseRestarts)
+	s.res.APIRestarts = s.restarts.add(api.restarts)
 	total := 0
-	for _, address := range addresses {
+	for _, address := range api.addresses {
 		open, err := poolConnections(ctx, s.metrics, address, s.cfg.metricsPort)
 		if err != nil {
 			s.res.FailedReadings++
@@ -203,7 +206,7 @@ func (s *soak) sample(ctx context.Context) {
 		}
 		total += open
 	}
-	if len(addresses) > 0 {
+	if len(api.addresses) > 0 {
 		s.res.Connections = append(s.res.Connections, total)
 	}
 }
@@ -266,16 +269,21 @@ func (s *soak) check(ctx context.Context) bool {
 	return true
 }
 
-func (s *soak) save(ctx context.Context) {
+// save writes the result so far. The hourly one may fail: the next one, or
+// the last, replaces it.
+func (s *soak) save(ctx context.Context) error {
 	s.res.Ended = time.Now()
-	if err := saveResult(ctx, s.kube, s.cfg.namespace, s.cfg.result, s.res); err != nil {
+	err := saveResult(ctx, s.kube, s.cfg.namespace, s.cfg.result, s.res)
+	if err != nil {
 		progress("result not saved: %v", err)
 	}
+	return err
 }
 
 // finish waits for the copies of the last loss, reads the confirmed writes
-// one last time and saves the result.
-func (s *soak) finish(ctx context.Context) {
+// one last time and saves the result. A result that cannot be saved fails
+// the run: the ConfigMap would hold an earlier hour, or nothing.
+func (s *soak) finish(ctx context.Context) error {
 	deadline := time.Now().Add(quietEnd)
 	for !s.copiesBack(ctx) && time.Now().Before(deadline) {
 		if !sleep(ctx, 10*time.Second) {
@@ -289,7 +297,10 @@ func (s *soak) finish(ctx context.Context) {
 		}
 	}
 	s.sample(ctx)
-	s.save(ctx)
+	if err := s.save(ctx); err != nil {
+		return fmt.Errorf("save the final result: %w", err)
+	}
+	return nil
 }
 
 // sleep waits for d and reports false when ctx ended first.

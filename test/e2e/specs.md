@@ -57,7 +57,7 @@ against a panel while the main database copy is stopped every 30 minutes, with a
 failed requests and open database connections. It runs as a Job next to the panel on a disposable cluster
 (`cmd/db-soak/README.md`); no bucket and no CI job runs it, and CI only compiles it and runs its unit tests.
 
-With `--soak <duration>` the same tool runs a stability test instead: a fixed fleet (simulated servers plus a few with a
+With `--soak <duration>`, `cmd/scale-bench` runs a stability test instead: a fixed fleet (simulated servers plus a few with a
 real pod and agent) under a repeating load of dashboard polling, server create/delete and stop/start, and console, log,
 event and file connections that are opened and dropped. After each cycle it reads, while the panel is idle, the
 goroutines, open files and memory of the operator, the API and the agents and the stored object counts, and at the end

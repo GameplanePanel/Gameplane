@@ -87,23 +87,66 @@ func (d database) killMain(ctx context.Context) (string, error) {
 	return pods[0].Name, nil
 }
 
-// apiPods returns the address of every ready API Pod and the number of
-// container restarts of all API Pods.
-func apiPods(ctx context.Context, kube kubernetes.Interface, namespace string) (addresses []string, restarts int, err error) {
+// apiState is what one look at the API Pods shows.
+type apiState struct {
+	// addresses holds the address of every ready Pod.
+	addresses []string
+	// restarts holds the container restarts of each Pod, by its UID.
+	restarts map[string]int
+	// images holds the image of every container, as the node resolved it.
+	images []string
+}
+
+func apiPods(ctx context.Context, kube kubernetes.Interface, namespace string) (apiState, error) {
+	state := apiState{restarts: map[string]int{}}
 	list, err := kube.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: apiPodSelector})
 	if err != nil {
-		return nil, 0, fmt.Errorf("list the API Pods: %w", err)
+		return state, fmt.Errorf("list the API Pods: %w", err)
 	}
+	seen := map[string]bool{}
 	for i := range list.Items {
 		pod := &list.Items[i]
+		count := 0
 		for _, c := range pod.Status.ContainerStatuses {
-			restarts += int(c.RestartCount)
+			count += int(c.RestartCount)
+			if c.ImageID != "" && !seen[c.ImageID] {
+				seen[c.ImageID] = true
+				state.images = append(state.images, c.ImageID)
+			}
 		}
+		state.restarts[string(pod.UID)] = count
 		if podReady(pod) && pod.Status.PodIP != "" {
-			addresses = append(addresses, pod.Status.PodIP)
+			state.addresses = append(state.addresses, pod.Status.PodIP)
 		}
 	}
-	return addresses, restarts, nil
+	return state, nil
+}
+
+// restartCounter counts the container restarts of the API during the run. A
+// sum over the Pods of the moment would lose the restarts of a Pod that was
+// replaced, and with them hide those of the Pod that replaced it.
+type restartCounter struct {
+	// base holds what each Pod of the start had already counted.
+	base map[string]int
+	// highest holds the most restarts seen for each Pod.
+	highest map[string]int
+}
+
+func newRestartCounter(start map[string]int) *restartCounter {
+	return &restartCounter{base: start, highest: map[string]int{}}
+}
+
+// add takes one look at the Pods and returns the restarts since the start. A
+// Pod that was not there at the start counts from zero.
+func (c *restartCounter) add(now map[string]int) int {
+	total := 0
+	for uid, count := range now {
+		c.highest[uid] = max(c.highest[uid], count)
+	}
+	for uid, count := range c.highest {
+		total += max(0, count-c.base[uid])
+	}
+	return total
 }
 
 // poolConnections reads how many database connections one API Pod holds open,

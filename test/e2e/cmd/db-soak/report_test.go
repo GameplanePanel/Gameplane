@@ -44,6 +44,7 @@ func TestProblems(t *testing.T) {
 		"connections grow":     {func(r *result) { r.Connections = []int{4, 4, 4, 4, 8, 8} }, "connections grew from 4 to 8"},
 		"no readings":          {func(r *result) { r.Connections = nil }, "only 0 reading(s)"},
 		"readings mostly fail": {func(r *result) { r.FailedReadings = 7 }, "only 6 reading(s) of the API's open database connections, 7 failed"},
+		"readings half fail":   {func(r *result) { r.FailedReadings = 6 }, "only 6 reading(s) of the API's open database connections, 6 failed"},
 		"slow all day":         {func(r *result) { r.Writes, r.ConfirmedWrites = 1500, 1500 }, "confirmed only 1500 of 1500 writes (4320 planned)"},
 		"steady failures":      {func(r *result) { r.Hours[2].FailedInSteady = 60 }, "60 of 4680 requests failed in steady use"},
 		"no loss":              {func(r *result) { r.Kills = nil }, "0 were"},
@@ -137,5 +138,24 @@ func TestOutageOfALoss(t *testing.T) {
 	k.succeeded(at.Add(102 * time.Second))
 	if k.OutageSeconds != 97 || k.ConfirmedAfter != 2 {
 		t.Fatalf("a later working write changed the outage: %v s", k.OutageSeconds)
+	}
+}
+
+// A Pod that is replaced takes its restarts out of the list, and the Pod that
+// replaces it starts at zero.
+func TestRestartCounter(t *testing.T) {
+	c := newRestartCounter(map[string]int{"a": 2, "b": 0})
+	if got := c.add(map[string]int{"a": 2, "b": 0}); got != 0 {
+		t.Fatalf("nothing restarted: %d", got)
+	}
+	if got := c.add(map[string]int{"a": 3, "b": 0}); got != 1 {
+		t.Fatalf("one restart of a: %d", got)
+	}
+	// a is replaced by c, which restarts twice.
+	if got := c.add(map[string]int{"b": 0, "c": 2}); got != 3 {
+		t.Fatalf("a replaced by c with two restarts: %d, want 3", got)
+	}
+	if got := c.add(map[string]int{"b": 0, "c": 2}); got != 3 {
+		t.Fatalf("a second look changed the count: %d", got)
 	}
 }

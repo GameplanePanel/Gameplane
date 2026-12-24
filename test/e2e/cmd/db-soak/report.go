@@ -84,13 +84,15 @@ func (k *kill) succeeded(now time.Time) {
 
 // result is everything the run measured.
 type result struct {
-	Started      time.Time `json:"started"`
-	Ended        time.Time `json:"ended"`
-	Planned      string    `json:"plannedDuration"`
-	Finished     bool      `json:"finished"`
-	Copies       int       `json:"copies"`
-	Logins       int       `json:"logins"`
-	FailedLogins int       `json:"failedLogins"`
+	Started  time.Time `json:"started"`
+	Ended    time.Time `json:"ended"`
+	Planned  string    `json:"plannedDuration"`
+	Finished bool      `json:"finished"`
+	Copies   int       `json:"copies"`
+	// PanelImages names the images the API Pods ran at the start, by digest.
+	PanelImages  []string `json:"panelImages"`
+	Logins       int      `json:"logins"`
+	FailedLogins int      `json:"failedLogins"`
 	// PlannedWrites is the number of writes the run sends when none is slow.
 	PlannedWrites   int      `json:"plannedWrites"`
 	Writes          int      `json:"writes"`
@@ -187,7 +189,7 @@ func (r *result) problems() []string {
 		out = append(out, fmt.Sprintf("%d of %d requests failed in steady use, more than %d percent", steady, requests, maxSteadyFailed))
 	}
 	firstConns, lastConns := r.connectionMedians()
-	if len(r.Connections) < 3 || r.FailedReadings > len(r.Connections) {
+	if len(r.Connections) < 3 || r.FailedReadings >= len(r.Connections) {
 		out = append(out, fmt.Sprintf("only %d reading(s) of the API's open database connections, %d failed", len(r.Connections), r.FailedReadings))
 	}
 	if lastConns > firstConns+connectionSlack {
@@ -230,6 +232,7 @@ func (r *result) summary() string {
 	fmt.Fprintf(&b, "Database run: %s\n", verdict)
 	fmt.Fprintf(&b, "From %s to %s (planned %s), %d database copies.\n",
 		r.Started.UTC().Format(time.RFC3339), r.Ended.UTC().Format(time.RFC3339), r.Planned, r.Copies)
+	fmt.Fprintf(&b, "Panel image: %s.\n", strings.Join(r.PanelImages, ", "))
 	fmt.Fprintf(&b, "Sign-ins: %d, failed %d.\n", r.Logins, r.FailedLogins)
 	fmt.Fprintf(&b, "Requests: %d, failed %d, of which %d in steady use (more than %s after a loss).\n", requests, failed, steady, afterKill)
 	fmt.Fprintf(&b, "Writes: %d of %d planned, confirmed %d, lost %d, checked %d time(s).\n", r.Writes, r.PlannedWrites, r.ConfirmedWrites, len(r.LostWrites), r.Checks)

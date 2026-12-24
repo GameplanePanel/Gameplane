@@ -41,12 +41,14 @@ seconds by design.
 It needs CloudNativePG and a panel of its own in the namespace
 `gameplane-soak`, installed from a checkout of the commit under test with the
 bundled database. A panel-only install touches no other Gameplane on the
-cluster:
+cluster. The commit must be on `master`: its images are published under the
+tag `sha-<short commit>`, and `image.tag` names them. Without it a checkout
+runs the `edge` images, which follow `master` and can be another commit:
 
 ```sh
 helm install gameplane-soak charts/gameplane --namespace gameplane-soak --create-namespace \
   --set operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false \
-  --set api.db.driver=postgres --wait --timeout 10m
+  --set api.db.driver=postgres --set image.tag="sha-$(git rev-parse --short=7 HEAD)" --wait --timeout 10m
 kubectl -n gameplane-soak create secret generic db-soak-admin --from-literal=password="$(openssl rand -hex 16)"
 kubectl -n gameplane-soak get secret db-soak-admin -o jsonpath='{.data.password}' | base64 -d \
   | kubectl -n gameplane-soak exec -i deploy/gameplane-api -c api -- /api bootstrap-admin --username=admin --password-stdin --force
@@ -54,7 +56,8 @@ kubectl apply -f test/e2e/cmd/db-soak/job.yaml
 ```
 
 The Job builds the tool from `master`; set `GAMEPLANE_REF` in `job.yaml` to
-test with another commit. Follow it and read the result:
+the same commit when `master` has moved on. The result names the image the
+panel ran, by digest. Follow the run and read the result:
 
 ```sh
 kubectl -n gameplane-soak logs -f job/db-soak

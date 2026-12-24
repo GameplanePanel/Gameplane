@@ -111,10 +111,12 @@ func run(ctx context.Context, args []string) error {
 	}
 	s := newSoak(cfg, kube)
 	res, err := s.run(ctx)
+	if res != nil && !res.Started.IsZero() {
+		fmt.Println(res.summary())
+	}
 	if err != nil {
 		return err
 	}
-	fmt.Println(res.summary())
 	if problems := res.problems(); len(problems) > 0 {
 		return fmt.Errorf("the run found %d problem(s)", len(problems))
 	}
