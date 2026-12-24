@@ -43,7 +43,7 @@ func newSoak(cfg config, kube kubernetes.Interface) *soak {
 		db:      database{kube: kube, namespace: cfg.namespace, cluster: cfg.cluster},
 		panel:   newPanel(cfg.api),
 		metrics: &http.Client{Timeout: 5 * time.Second},
-		res:     &result{Planned: cfg.duration.String()},
+		res:     &result{Planned: cfg.duration.String(), PlannedWrites: int(cfg.duration / cfg.writeEvery)},
 		lost:    map[string]bool{},
 	}
 }
@@ -188,6 +188,7 @@ func (s *soak) login(ctx context.Context) {
 func (s *soak) sample(ctx context.Context) {
 	addresses, restarts, err := apiPods(ctx, s.kube, s.cfg.namespace)
 	if err != nil {
+		s.res.FailedReadings++
 		progress("reading skipped: %v", err)
 		return
 	}
@@ -196,6 +197,7 @@ func (s *soak) sample(ctx context.Context) {
 	for _, address := range addresses {
 		open, err := poolConnections(ctx, s.metrics, address, s.cfg.metricsPort)
 		if err != nil {
+			s.res.FailedReadings++
 			progress("reading skipped: %v", err)
 			return
 		}

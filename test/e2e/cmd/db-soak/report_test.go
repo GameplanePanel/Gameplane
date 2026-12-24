@@ -11,7 +11,7 @@ func passing() *result {
 	start := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
 	r := &result{
 		Started: start, Ended: start.Add(6 * time.Hour), Planned: "6h0m0s", Finished: true,
-		Copies: 3, Logins: 360, Writes: 4320, ConfirmedWrites: 4300, Checks: 12,
+		Copies: 3, Logins: 360, PlannedWrites: 4320, Writes: 4320, ConfirmedWrites: 4300, Checks: 12,
 		Connections: []int{4, 5, 4, 5, 4, 5},
 	}
 	for i := range 6 {
@@ -43,13 +43,16 @@ func TestProblems(t *testing.T) {
 		"failures grow":        {func(r *result) { r.Hours[5].FailedInSteady = 3 }, "grew from 0 in the first third to 3"},
 		"connections grow":     {func(r *result) { r.Connections = []int{4, 4, 4, 4, 8, 8} }, "connections grew from 4 to 8"},
 		"no readings":          {func(r *result) { r.Connections = nil }, "only 0 reading(s)"},
+		"readings mostly fail": {func(r *result) { r.FailedReadings = 7 }, "only 6 reading(s) of the API's open database connections, 7 failed"},
+		"slow all day":         {func(r *result) { r.Writes, r.ConfirmedWrites = 1500, 1500 }, "confirmed only 1500 of 1500 writes (4320 planned)"},
+		"steady failures":      {func(r *result) { r.Hours[2].FailedInSteady = 60 }, "60 of 4680 requests failed in steady use"},
 		"no loss":              {func(r *result) { r.Kills = nil }, "0 were"},
 		"loss not started":     {func(r *result) { r.FailedKills = 2 }, "2 loss(es) of the main copy could not be started"},
 		"copies not back":      {func(r *result) { r.Kills[2].CopiesBack = false }, "the copies were not all ready again"},
 		"long outage":          {func(r *result) { r.Kills[1].OutageSeconds = 200 }, "kept writes failing for 3m20s"},
-		"no write at all":      {func(r *result) { r.Writes, r.ConfirmedWrites = 0, 0 }, "confirmed only 0 of 0 writes"},
-		"no write confirmed":   {func(r *result) { r.ConfirmedWrites = 0 }, "confirmed only 0 of 4320 writes"},
-		"writes mostly fail":   {func(r *result) { r.ConfirmedWrites = 3000 }, "confirmed only 3000 of 4320 writes"},
+		"no write at all":      {func(r *result) { r.Writes, r.ConfirmedWrites = 0, 0 }, "confirmed only 0 of 0 writes (4320 planned)"},
+		"no write confirmed":   {func(r *result) { r.ConfirmedWrites = 0 }, "confirmed only 0 of 4320 writes (4320 planned)"},
+		"writes mostly fail":   {func(r *result) { r.ConfirmedWrites = 3000 }, "confirmed only 3000 of 4320 writes (4320 planned)"},
 		"none before a loss":   {func(r *result) { r.Kills[0].ConfirmedBefore = 0 }, "no write was confirmed before the loss at 00:00"},
 		"none after a loss":    {func(r *result) { r.Kills[3].ConfirmedAfter = 0 }, "writes did not work again after the loss at 03:00"},
 		"still failing":        {func(r *result) { r.Kills[5].failing = true }, "writes did not work again after the loss at 05:00"},
