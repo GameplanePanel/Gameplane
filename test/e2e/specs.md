@@ -151,6 +151,15 @@ registered (`TestStandaloneBundledDB_Lifecycle`).
 backup volume, and each time gets the panel back by running the two command
 blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there, the
 second time from the S3 server of `fixtures/s3-store.yaml`.
+`TestBundledDB_GrowsWithMachines` starts a third panel with one copy while two
+of the workers take no Pods, then lets them take Pods and grows the database to
+three copies, one per machine, each with the data of the first.
+The `bundled-db-single` bucket is the homelab case, on amd64 and arm64: a
+default one-node cluster with CloudNativePG added. `TestBundledDB_SingleMachine`
+runs one copy, reads from the kubelet that the copy and CloudNativePG together
+stay below 150 MiB, drains the node's database Pod to show that no disruption
+budget blocks it, then runs the default three copies on that one node below
+350 MiB, each with the same data.
 The profile starts on the previous CloudNativePG version
 (`deploy/kind/cnpg.sh previous-chart`), the oldest supported one, and
 `TestBundledDB_CloudNativePGUpgrade` moves to the pinned version while users
