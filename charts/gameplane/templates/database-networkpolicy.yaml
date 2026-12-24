@@ -23,6 +23,13 @@ spec:
               app.kubernetes.io/name: gameplane-api
       ports:
         - { protocol: TCP, port: 5432 }
+    # The backup and restore jobs (database-backup.yaml).
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [gameplane-db-backup, gameplane-db-restore] }
+      ports:
+        - { protocol: TCP, port: 5432 }
     # Replication between the copies, and their status port.
     - from:
         - podSelector:

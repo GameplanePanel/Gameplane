@@ -47,7 +47,22 @@ defaults filled in. Values stored by an older release (helm upgrade
 {{- end -}}
 {{- $instances = int $b.instances -}}
 {{- end -}}
+{{- $backup := $b.backup | default dict -}}
+{{- $keepDays := 7 -}}
+{{- if hasKey $backup "keepDays" -}}
+{{- if not (regexMatch "^[1-9][0-9]*$" (toString $backup.keepDays)) -}}
+{{- fail "api.db.bundled.backup.keepDays must be a whole number, 1 or more" -}}
+{{- end -}}
+{{- $keepDays = int $backup.keepDays -}}
+{{- end -}}
 {{- dict
+  "backup" (dict
+    "enabled" (ne (toString $backup.enabled) "false")
+    "schedule" ($backup.schedule | default "17 3 * * *")
+    "keepDays" $keepDays
+    "size" (($backup.storage | default dict).size | default "2Gi")
+    "storageClassName" (($backup.storage | default dict).storageClassName | default "")
+    "s3Secret" (($backup.s3 | default dict).existingSecret | default ""))
   "instances" $instances
   "postgresVersion" (toString ($b.postgresVersion | default ""))
   "storageSize" ($storage.size | default "4Gi")
@@ -72,3 +87,22 @@ database gets.
   | toJson -}}
 {{- end -}}
 {{- define "gameplane.databaseDefaultMajor" -}}18{{- end -}}
+
+{{- /*
+gameplane.databaseMajor is the PostgreSQL major version of the bundled
+database: the one asked for, else the one of the database that exists (a newer
+chart default must never move it), else the chart's default.
+*/ -}}
+{{- define "gameplane.databaseMajor" -}}
+{{- $major := (include "gameplane.databaseBundled" . | fromJson).postgresVersion -}}
+{{- if and (not $major) (.Capabilities.APIVersions.Has "postgresql.cnpg.io/v1") -}}
+{{- $live := lookup "postgresql.cnpg.io/v1" "Cluster" .Release.Namespace "gameplane-db" -}}
+{{- $major = dig "metadata" "annotations" "gameplane.local/postgres-major" "" ($live | default dict) -}}
+{{- end -}}
+{{- $major = $major | default (include "gameplane.databaseDefaultMajor" .) -}}
+{{- $images := include "gameplane.databaseImages" . | fromJson -}}
+{{- if not (hasKey $images $major) -}}
+{{- fail (printf "api.db.bundled.postgresVersion %q is not supported. Supported: %s" $major (keys $images | sortAlpha | join ", ")) -}}
+{{- end -}}
+{{- $major -}}
+{{- end -}}

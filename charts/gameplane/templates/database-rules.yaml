@@ -1,0 +1,58 @@
+{{- /* Alerts for the bundled panel database (spec 055), for combined and
+       standalone installs. Runbooks: docs/monitoring.md. */ -}}
+{{- $db := include "gameplane.database" . | fromJson }}
+{{- if and .Values.prometheusRules.enabled $db.bundled }}
+{{- $b := include "gameplane.databaseBundled" . | fromJson }}
+{{- $ns := .Release.Namespace }}
+{{- $docs := "https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md" }}
+{{- if or .Values.serviceMonitors.enabled $b.backup.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gameplane-database
+  namespace: {{ $ns }}
+  labels:
+    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRules.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: gameplane.database
+      rules:
+{{- if .Values.serviceMonitors.enabled }}
+        - alert: GameplaneDatabaseCopiesMissing
+          expr: |
+            (count(cnpg_collector_up{namespace="{{ $ns }}",cluster="gameplane-db"} == 1) or vector(0)) < {{ $b.instances }}
+          for: 15m
+          labels: { severity: warning, namespace: {{ $ns | quote }} }
+          annotations:
+            summary: The panel database runs with fewer copies than asked for
+            description: Fewer than {{ $b.instances }} copies of gameplane-db answer. Check its Pods, their nodes and their volumes, and that CloudNativePG runs.
+            runbook_url: {{ $docs }}#gameplanedatabasecopiesmissing
+{{- if gt (int $b.instances) 1 }}
+        - alert: GameplaneDatabaseNoConfirmingCopy
+          expr: |
+            max(cnpg_pg_replication_streaming_replicas{namespace="{{ $ns }}",pod=~"gameplane-db-[0-9]+"}) < 1
+          for: 5m
+          labels: { severity: critical, namespace: {{ $ns | quote }} }
+          annotations:
+            summary: No second copy of the panel database confirms changes
+            description: The main copy of gameplane-db has no copy that follows it.{{ if gt (int $b.instances) 2 }} The panel cannot save changes until one is back.{{ else }} Changes are saved on one copy only.{{ end }}
+            runbook_url: {{ $docs }}#gameplanedatabasenoconfirmingcopy
+{{- end }}
+{{- end }}
+{{- if $b.backup.enabled }}
+        - alert: GameplaneDatabaseBackupStale
+          expr: |
+            time() - max(kube_cronjob_status_last_successful_time{namespace="{{ $ns }}",cronjob="gameplane-db-backup"}
+              or kube_cronjob_created{namespace="{{ $ns }}",cronjob="gameplane-db-backup"}) > 129600
+          for: 15m
+          labels: { severity: warning, namespace: {{ $ns | quote }} }
+          annotations:
+            summary: The last good backup of the panel database is older than 36 hours
+            description: Check the jobs of CronJob gameplane-db-backup and their logs, and the volume gameplane-db-backups.
+            runbook_url: {{ $docs }}#gameplanedatabasebackupstale
+{{- end }}
+{{- end }}
+{{- end }}

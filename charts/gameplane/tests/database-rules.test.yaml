@@ -1,0 +1,76 @@
+rule_files: [database-rules.yaml]
+evaluation_interval: 1m
+tests:
+  # Healthy: three copies answer, two follow the main copy, last night's backup is good.
+  - interval: 1m
+    input_series:
+    - {series: 'cnpg_collector_up{namespace="gameplane-system",cluster="gameplane-db",pod="gameplane-db-1"}', values: 1x60}
+    - {series: 'cnpg_collector_up{namespace="gameplane-system",cluster="gameplane-db",pod="gameplane-db-2"}', values: 1x60}
+    - {series: 'cnpg_collector_up{namespace="gameplane-system",cluster="gameplane-db",pod="gameplane-db-3"}', values: 1x60}
+    - {series: 'cnpg_pg_replication_streaming_replicas{namespace="gameplane-system",pod="gameplane-db-1"}', values: 2x60}
+    - {series: 'cnpg_pg_replication_streaming_replicas{namespace="gameplane-system",pod="gameplane-db-2"}', values: 0x60}
+    - {series: 'kube_cronjob_status_last_successful_time{namespace="gameplane-system",cronjob="gameplane-db-backup"}', values: 0x60}
+    - {series: 'kube_cronjob_created{namespace="gameplane-system",cronjob="gameplane-db-backup"}', values: 0x60}
+    alert_rule_test:
+    - {eval_time: 30m, alertname: GameplaneDatabaseCopiesMissing, exp_alerts: []}
+    - {eval_time: 30m, alertname: GameplaneDatabaseNoConfirmingCopy, exp_alerts: []}
+    - {eval_time: 30m, alertname: GameplaneDatabaseBackupStale, exp_alerts: []}
+  # One copy gone, and one copy of another install does not count.
+  - interval: 1m
+    input_series:
+    - {series: 'cnpg_collector_up{namespace="gameplane-system",cluster="gameplane-db",pod="gameplane-db-1"}', values: 1x60}
+    - {series: 'cnpg_collector_up{namespace="gameplane-system",cluster="gameplane-db",pod="gameplane-db-2"}', values: 1x60}
+    - {series: 'cnpg_collector_up{namespace="other",cluster="gameplane-db",pod="gameplane-db-1"}', values: 1x60}
+    - {series: 'cnpg_pg_replication_streaming_replicas{namespace="gameplane-system",pod="gameplane-db-1"}', values: 1x60}
+    alert_rule_test:
+    - eval_time: 10m
+      alertname: GameplaneDatabaseCopiesMissing
+      exp_alerts: []
+    - eval_time: 20m
+      alertname: GameplaneDatabaseCopiesMissing
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: The panel database runs with fewer copies than asked for, description: 'Fewer than 3 copies of gameplane-db answer. Check its Pods, their nodes and their volumes, and that CloudNativePG runs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasecopiesmissing'}
+    - {eval_time: 20m, alertname: GameplaneDatabaseNoConfirmingCopy, exp_alerts: []}
+  # No copy answers at all: no series is not "healthy".
+  - interval: 1m
+    input_series:
+    - {series: 'cnpg_collector_up{namespace="other",cluster="gameplane-db",pod="gameplane-db-1"}', values: 1x60}
+    alert_rule_test:
+    - eval_time: 20m
+      alertname: GameplaneDatabaseCopiesMissing
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: The panel database runs with fewer copies than asked for, description: 'Fewer than 3 copies of gameplane-db answer. Check its Pods, their nodes and their volumes, and that CloudNativePG runs.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasecopiesmissing'}
+  # The main copy is alone.
+  - interval: 1m
+    input_series:
+    - {series: 'cnpg_pg_replication_streaming_replicas{namespace="gameplane-system",pod="gameplane-db-1"}', values: 0x60}
+    alert_rule_test:
+    - {eval_time: 3m, alertname: GameplaneDatabaseNoConfirmingCopy, exp_alerts: []}
+    - eval_time: 10m
+      alertname: GameplaneDatabaseNoConfirmingCopy
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: critical}
+        exp_annotations: {summary: No second copy of the panel database confirms changes, description: 'The main copy of gameplane-db has no copy that follows it. The panel cannot save changes until one is back.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasenoconfirmingcopy'}
+  # The last good backup is 37 hours old; and a job that never succeeded counts from its creation.
+  - interval: 1m
+    input_series:
+    - {series: 'kube_cronjob_status_last_successful_time{namespace="gameplane-system",cronjob="gameplane-db-backup"}', values: 0x2400}
+    - {series: 'kube_cronjob_created{namespace="gameplane-system",cronjob="gameplane-db-backup"}', values: 0x2400}
+    alert_rule_test:
+    - {eval_time: 35h, alertname: GameplaneDatabaseBackupStale, exp_alerts: []}
+    - eval_time: 38h
+      alertname: GameplaneDatabaseBackupStale
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: The last good backup of the panel database is older than 36 hours, description: 'Check the jobs of CronJob gameplane-db-backup and their logs, and the volume gameplane-db-backups.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasebackupstale'}
+  - interval: 1m
+    input_series:
+    - {series: 'kube_cronjob_created{namespace="gameplane-system",cronjob="gameplane-db-backup"}', values: 0x2400}
+    alert_rule_test:
+    - eval_time: 38h
+      alertname: GameplaneDatabaseBackupStale
+      exp_alerts:
+      - exp_labels: {namespace: gameplane-system, severity: warning}
+        exp_annotations: {summary: The last good backup of the panel database is older than 36 hours, description: 'Check the jobs of CronJob gameplane-db-backup and their logs, and the volume gameplane-db-backups.', runbook_url: 'https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanedatabasebackupstale'}
