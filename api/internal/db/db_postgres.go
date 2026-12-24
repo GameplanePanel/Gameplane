@@ -23,11 +23,6 @@ import (
 const startupRetryInterval = time.Second
 
 func openPostgres(ctx context.Context, dsn string, wait time.Duration) (*Store, error) {
-	// A connection string that cannot be parsed stays wrong, so it fails here
-	// and not after the wait. The error redacts the password.
-	if _, err := pgx.ParseConfig(dsn); err != nil {
-		return nil, fmt.Errorf("open postgres: %w", err)
-	}
 	connector, err := newRebindConnector(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
@@ -44,7 +39,9 @@ func openPostgres(ctx context.Context, dsn string, wait time.Duration) (*Store, 
 
 // pingUntilReady calls ping until it succeeds, fails with an error that
 // waiting cannot fix, or the next attempt would start after wait has passed.
-// It returns the last error. A wait of zero means one attempt.
+// It returns the last error. A wait of zero means one attempt. A connection
+// string that cannot be parsed fails on the first attempt and ends the wait:
+// the driver parses it when it connects, and its error redacts the password.
 func pingUntilReady(ctx context.Context, ping func(context.Context) error, wait, interval time.Duration) error {
 	deadline := time.Now().Add(wait)
 	logged := false
@@ -126,8 +123,9 @@ func newRebindConnector(dsn string) (driver.Connector, error) {
 // sslrootcert or PGSSLROOTCERT. A CA that is renewed while the API runs
 // (CloudNativePG does that about every 90 days) is therefore used by the next
 // new connection without a restart. Do not replace the base with a connector
-// built from a parsed config (stdlib.GetConnector, stdlib.RegisterConnConfig):
-// that would keep the CA read at start. TestConnectReadsRenewedCA guards this.
+// built from a parsed config (stdlib.GetConnector): that would keep the CA
+// read at start, as a name from stdlib.RegisterConnConfig does (only tests
+// pass one). TestConnectReadsRenewedCA guards this.
 func (c rebindConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	// database/sql can open a replacement using the pool's lifetime context.
 	// Bound that handshake even when the originating request has returned.
