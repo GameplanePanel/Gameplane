@@ -2,7 +2,7 @@
 
 **Branch**: `spec/058-split-helm-chart` | **Date**: 2026-12-24 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/058-split-helm-chart/spec.md` (OD-1 to OD-4 settled by the maintainer on 2026-12-24). Planning raised one new decision, OD-5 (whether this feature or spec 057 is built first), which is open.
+**Input**: Feature specification from `specs/058-split-helm-chart/spec.md` (OD-1 to OD-4 settled by the maintainer on 2026-12-24). Planning raised one new decision, OD-5 (whether this feature or spec 057 is built first), settled the same day: this feature first.
 
 ## Summary
 

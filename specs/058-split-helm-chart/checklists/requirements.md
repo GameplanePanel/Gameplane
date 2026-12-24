@@ -31,6 +31,7 @@
 
 ## Notes
 
+- OD-5 (this feature is built before spec 057) was raised by the plan and settled on its card the same day.
 - OD-1 to OD-4 were asked on decision cards and follow the maintainer's answers of 2026-12-24 (`OPEN-DECISIONS.md`): FR-001, FR-001a, FR-005, FR-013, FR-014 and FR-014a.
 - Helm, charts, `helm install`, k3s, Argo CD, Flux and the 262,144-byte limit are named because the request is about them and admins type them. They are the product's subject, not implementation choices.
 - The "State today" table cites settings and measured sizes so that the plan starts from verified facts. The sizes were measured by packaging the chart with and without each feature's files on master `4d4ef80`; they are estimates within a few hundred bytes.

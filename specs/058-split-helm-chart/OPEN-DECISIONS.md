@@ -1,6 +1,6 @@
 # Open decisions: Split the Helm chart (spec 058)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. OD-1 to OD-4 are settled; OD-5, raised by the plan, is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
 
 Already settled by the maintainer on 2026-12-24, and not asked again: every feature that is optional today moves from an on/off setting in the main chart to a separate `helm install`, to reduce the chart's size, and the work is built after 0.7.0 merges.
 
@@ -50,11 +50,13 @@ Helm deletes what a chart no longer contains. If nothing is done, upgrading the 
 
 Affects FR-014, FR-015, FR-017, FR-018, FR-020, SC-004.
 
-## OD-5: Is this feature built before or after spec 057? (OPEN)
+## OD-5: Is this feature built before or after spec 057? (SETTLED: A, maintainer 2026-12-24)
 
 Raised by the plan ([research R11](research.md#r11-order-with-specs-039-055-and-057)). Both features wait for spec 039, and both rewrite most of the same chart files: 057 changes how every part gets its certificate, over two releases; 058 moves seven features into charts of their own. The second one built has to be written against the first.
 
 - A. 058 first. The split moves today's files as they are, and frees about 39,000 bytes before 057 and the rest of 055 need room. 057's tasks then name add-on chart paths for the DNS, SFTP, bridge and telemetry parts, and its transition covers add-on charts too. (Recommended: a move is safest on the simple state, and the room is needed first.)
 - B. 057 first. 057 is built as its tasks are written today. The split then moves the new certificate handling, and a panel that moves during 057's transition release has old and new certificates to hand over, which makes the hand-over list longer and the upgrade test larger.
+
+**Settled (maintainer picked "058 first, then 057" on the decision card, 2026-12-24):** this feature is built first. Spec 057's tasks are then updated to name the add-on chart paths, in spec 057's own folder.
 
 Affects the hand-over list, FR-016, FR-029, and spec 057's tasks.

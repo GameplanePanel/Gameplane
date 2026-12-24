@@ -119,7 +119,7 @@ Alert rules and scraping for an add-on's own parts live in that add-on (`service
 
 - **039** (#1237): this feature is built after it merges. Never edited from here.
 - **055**: its database stays in the main chart (OD-2). Its stack is independent.
-- **057**: it rewrites certificate handling in most of the same templates and adds its own transition between two releases. Whichever of 057 and 058 is built second is written against the first. The plan assumes 058 first: it is a move of today's simple state, it frees the room 055 and 057 need, and the hand-over list is shortest now. 057's tasks then name add-on chart paths for the DNS, SFTP, bridge and telemetry parts. **This order is OD-5, asked on a card.**
+- **057**: it rewrites certificate handling in most of the same templates and adds its own transition between two releases. Whichever of 057 and 058 is built second is written against the first. 058 is built first (OD-5, settled by the maintainer on 2026-12-24): it is a move of today's simple state, it frees the room 055 and 057 need, and the hand-over list is shortest now. 057's tasks are then updated to name add-on chart paths for the DNS, SFTP, bridge and telemetry parts.
 - **Releases**: OD-4 allows no release in which a feature exists in both forms or in which only some features moved. The pull requests of this feature are therefore stacked and merged together between two releases.
 
 ## R12: Not measured yet

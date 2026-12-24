@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Draft; OD-1 to OD-4 are settled, OD-5 (raised by the plan) is open (see `OPEN-DECISIONS.md`)
+**Status**: Draft; OD-1 to OD-5 are settled (see `OPEN-DECISIONS.md`)
 
 **Input**: User description: "Every currently optional feature moves from a flag on/off to a separate helm install, to reduce the size. Like the main one, then DNS independent, and so on."
 
@@ -238,7 +238,7 @@ Every guide that tells the reader to set an old setting tells them to install th
 - The grafana dashboards, alert rules and metric scraping become one monitoring add-on, not three, because they are used together. Scraping an add-on's own metrics is a setting of that add-on.
 - FR-007 and FR-008 (the panel finds add-ons by itself) are this spec's reading of "separate helm install": a feature that still needed a switch in the main install would keep the flag this feature removes. How the panel finds an add-on is for the plan.
 - Chart names follow `gameplane-<feature>` and charts are published under `oci://ghcr.io/gameplanepanel/charts/`, next to `gameplane` and `gameplane-crds`. The add-on charts live in the Gameplane repository, since the images of the split components are still built there.
-- Spec 057 (encrypt internal connections) changes most of the same chart files and also waits for spec 039. Its plan has the operator hand out certificates at run time, which suits add-ons installed later. Which of 057 and 058 lands first is a plan question; whichever is second is written against the other.
+- Spec 057 (encrypt internal connections) changes most of the same chart files and also waits for spec 039. Its plan has the operator hand out certificates at run time, which suits add-ons installed later. This feature is built first and 057 is then written against the split charts (OD-5).
 - Spec 055's stack (#1392 to #1398) continues as planned (OD-2).
 - The Docker Compose panel is unchanged.
 - Only moves from the last release before the split are supported. An older panel upgrades to that release first.
