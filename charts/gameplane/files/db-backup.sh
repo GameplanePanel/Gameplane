@@ -4,9 +4,20 @@ umask 077
 cd /backups
 newest() { ls -1 gameplane-*.dump 2>/dev/null | sort | tail -1; }
 case "$STEP" in dump | all)
+  # Two backups never run at once: one started by hand waits for the nightly
+  # one. A lock left by a job that was killed is taken over after two hours.
+  end=$(($(date +%s) + 600))
+  until mkdir .lock 2>/dev/null; do
+    if [ -n "$(find .lock -maxdepth 0 -mmin +120 2>/dev/null)" ]; then
+      rmdir .lock 2>/dev/null || true
+      continue
+    fi
+    [ "$(date +%s)" -lt "$end" ] || { echo "another backup is still running"; exit 1; }
+    sleep 5
+  done
   name=gameplane-$(date -u +%Y%m%dT%H%M%SZ).dump
   # A failure removes only its own unfinished file.
-  trap 'rm -f "$name.part"' EXIT
+  trap 'rm -f "$name.part"; rmdir .lock 2>/dev/null || true' EXIT
   # The first backup of a new install can start before the database does.
   end=$(($(date +%s) + ${WAIT:-0}))
   until psql "$DSN" -Atc 'select 1' >/dev/null 2>&1; do
@@ -14,8 +25,12 @@ case "$STEP" in dump | all)
     sleep 5
   done
   # A new or just recreated database must not become the newest backup: a
-  # restore takes the newest one.
-  if [ "$(psql "$DSN" -Atc 'select count(*) from users' 2>/dev/null || echo 0)" = 0 ]; then
+  # restore takes the newest one. Empty means that the panel has not created
+  # its tables yet or has no user; a query that fails ends the job.
+  tables=$(psql "$DSN" -Atc "select to_regclass('users') is not null")
+  users=0
+  [ "$tables" != t ] || users=$(psql "$DSN" -Atc 'select count(*) from users')
+  if [ "$users" = 0 ]; then
     echo "the panel has no user yet: nothing to back up"
     exit 0
   fi

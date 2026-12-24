@@ -10,7 +10,7 @@ Both jobs run the database's own PostgreSQL image as user 26, with a read-only r
 4. If S3 is set: send it with restic and remove snapshots older than `keepDays`.
 5. Delete local files older than `keepDays`, never the newest.
 
-A failed job deletes nothing that was there before. Two backups never run at once. The panel keeps running.
+A failed job deletes nothing that was there before. Two backups never run at once: a lock on the backup volume makes a second job, also one started by hand, wait for the first. The panel keeps running.
 
 By hand, at any time:
 
