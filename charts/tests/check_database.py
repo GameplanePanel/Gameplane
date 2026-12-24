@@ -123,6 +123,12 @@ def check_bundled_database(base):
     assert metrics_rule == {"from": [{"namespaceSelector": scrape}], "ports": [{"protocol": "TCP", "port": 9187}]}, metrics_rule
     ports = {port["port"] for rule in one(monitored, "NetworkPolicy", "gameplane-db")["spec"]["ingress"] for port in rule["ports"]}
     assert ports == {5432, 8000, 9187}, ports
+    # With monitors on and no namespace named, the metrics stay readable: the
+    # PodMonitor is rendered either way.
+    unnamed = render(merged(base, BUNDLED, {"serviceMonitors": {"enabled": True}, "networkPolicies": {"enabled": False}}),
+                     api_versions=CNPG + ("monitoring.coreos.com/v1",))
+    metrics_rule = one(unnamed, "NetworkPolicy", "gameplane-db")["spec"]["ingress"][-1]
+    assert metrics_rule == {"from": [{"namespaceSelector": {}}], "ports": [{"protocol": "TCP", "port": 9187}]}, metrics_rule
 
 
 def check_copies():

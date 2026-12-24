@@ -147,7 +147,8 @@ made by a newer Gameplane is not supported.
 
 A backup brings back the sign-ins and share links that were valid when it was
 made, also those ended since. To end them all, run this before the last two
-lines of step 3, or at once after them:
+lines of step 3, while the panel is still stopped. Once the panel runs again,
+a sign-in that was ended after the backup is accepted until you have run it:
 
 ```sh
 kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
