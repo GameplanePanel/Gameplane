@@ -2132,8 +2132,8 @@ jobs:
             test_timeout: 30m # helm enable, BIND fixture, a 2-minute manager outage, a zone manager restart and a Minecraft boot (spec 046)
             job_timeout: 75 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: addons
-            parallel: 1
-            test_timeout: 20m # one add-on removed and installed again; the panel notices each change within 2 minutes (spec 058)
+            parallel: 2
+            test_timeout: 30m # one add-on removed and installed again, the panel noticing within 2 minutes; a panel-only release upgraded across the split (spec 058)
             job_timeout: 60 # Boots a kind cluster, installs the chart and the add-on, runs the bucket's suite.
           - bucket: bundled-db
             parallel: 1 # the drills stop database copies and whole workers, one after another

@@ -666,10 +666,13 @@ TestBundledDB_SingleMachine
 EOF
 }
 
-# addons owns its cluster: its test uninstalls and reinstalls an add-on
-# release (spec 058) that other buckets rely on. One admin login.
+# addons owns its cluster: one test uninstalls and reinstalls an add-on
+# release (spec 058) that other buckets rely on, the other installs a second,
+# panel-only release in its own namespace and upgrades it across the split.
+# One admin login.
 bucket_addons() { cat <<'EOF'
 TestAddon_TelemetryReceiver_InstallRemove
+TestAddon_UpgradeSplit_TelemetryReceiver
 EOF
 }
 
