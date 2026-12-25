@@ -363,7 +363,10 @@ spec:
 {{- if $backupEgress.enabled }}
 {{- $backupPeers := include "gameplane.peerSelectors" (dict "key" "backupEgress" "peers" $backupEgress.peerSelectors) | fromJsonArray }}
 {{- /* tenantIsolation never falls back to every address: peerSelectors alone are enough there. */ -}}
-{{- $backupCIDRs := $backupEgress.toCIDRs | default (ternary (list) (list "0.0.0.0/0") (and .Values.networkPolicies.tenantIsolation (not (empty $backupPeers)))) }}
+{{- $backupCIDRs := $backupEgress.toCIDRs }}
+{{- if not (or $backupCIDRs (and .Values.networkPolicies.tenantIsolation $backupPeers)) }}
+{{- $backupCIDRs = list "0.0.0.0/0" }}
+{{- end }}
 ---
 # Allow Backup/Restore restic Job pods to reach their configured
 # repository (F-215). Job pods carry no chart-managed label of their
