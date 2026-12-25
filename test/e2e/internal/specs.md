@@ -296,6 +296,7 @@ Each game's e2e test (`TestGameServer_<Game>Bot_<Depth>`) is registered in `test
   - `TestGameServer_MinecraftJavaBot_Joined`
   - `TestGameServer_TerrariaBot_Joined`
   - `TestGameServer_GarrysModBot_Query`
+  - `TestGameServer_ProjectZomboidBot_Joined` (runs the game's own test client, not a probe from this folder)
 
 - **Heavy set** (`bot-heavy` bucket) — **deliberately never runs in CI** — only on maintainer hand-run with `GAMEPLANE_E2E_GAMES=all`:
   - All other games. Reserved for `GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=… GAMEPLANE_E2E_GAMES=all make test-e2e-keep`.
