@@ -97,7 +97,7 @@ See [docs/roadmap.md](docs/roadmap.md) for what is planned and in progress.
 | Pin or verify module bundles with digests and signatures | beta | off | Sets a Module digest so only that exact bundle installs, and checks bundle signatures against a cosign public key or a keyless Sigstore identity before installing. | [module-authoring](docs/module-authoring.md#verifying-and-pinning-bundles) |
 | Use a Git repository, HTTP archive or local directory as a module source | beta | off | Reads module directories from a Git repository at a pinned ref, from a tar.gz or zip archive served over HTTP or HTTPS, or from a path mounted into the operator pod. | [module-authoring](docs/module-authoring.md#module-sources) |
 | Template reference (specs.md) for every official module | beta | n/a | Each of the 35 official modules carries a specs.md that documents its template configuration. | [module repository](https://github.com/GameplanePanel/module) |
-| Nuclear Option join through a load-balancer IP pool override | in progress | n/a | Lets Nuclear Option clients join through a load-balancer IP pool override; blocked until the server binding on UDP 7777 is documented. | [roadmap](docs/roadmap.md#in-progress) |
+| Nuclear Option join through a load-balancer IP pool override | in progress | n/a | The module and the address pool setting have shipped; an automated join test waits for a packet capture of a real client. | [coverage](docs/game-coverage.md) |
 
 ## Module authoring
 

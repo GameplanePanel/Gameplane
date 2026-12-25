@@ -25,7 +25,7 @@ Security findings that are not yet fixed are held off-git until their fix merges
 | F-017 | steamcmd base image referenced by a mutable `:latest` tag instead of a pinned digest | images/ | imported:SECURITY_AUDIT.md#4 | S3 | imported | #350 | | fixed in PR #350 (`images/common/steamcmd/Dockerfile:42`); digest since bumped again by PR #380 (Dependabot) — pin-by-digest control unaffected; confirm live in T049 |
 | F-018 | Tunnel credential Secret delete/update/mount lacked ownership checks | api/, operator/ | imported:SECURITY_AUDIT.md#5 | S1 | imported | #350 | | fixed together with F-012 in PR #350 (`api/internal/handlers/tunnelcreds.go`, `api/internal/handlers/resources.go`, `operator/internal/controller/gameserver_tunnel.go`); confirm live in T049 |
 | F-019 | Telemetry receiver had no ingress NetworkPolicy restricting senders to the API | charts/gameplane/ | imported:SECURITY_AUDIT.md#6 | S3 | imported | #350 | | fixed together with F-012 in PR #350 (`charts/gameplane/templates/telemetry-receiver.yaml`); confirm live in T049 |
-| F-020 | Nuclear Option's assumed UDP 7777 game-join port is not bound on the live server | modules/, docs/ | imported:specs/002-nuclear-option-ip-pool/spec.md | S4 | imported | | | believed not-a-defect: matches FR-004's documented contingency (see Justification); T049 confirms |
+| F-020 | Nuclear Option's assumed UDP 7777 game-join port is not bound on the live server | modules/, docs/ | imported:specs/done_002-nuclear-option-ip-pool/spec.md | S4 | imported | | | believed not-a-defect: matches FR-004's documented contingency (see Justification); T049 confirms |
 | F-021 | Helm-seeded OIDC role mappings documented while the feature sits under CHANGELOG Unreleased | docs/ | imported:specs/012-docs-refresh-and-outreach/OPEN-DECISIONS.md#OD-8 | S4 | imported | #340 | | believed fixed by #340: per OD-8's ruling, `docs/oidc.md:21` carries the unreleased qualifier; confirm in T049 |
 | F-022 | `cli` rcon.protocol semantics: confirm the implementation matches the recorded Option A ruling | operator/, agent/, web/ | imported:specs/done_015-top-steam-game-modules/OPEN-DECISIONS.md#1-cli-rconprotocol-semantics-t005-t019-t025 | S3 | imported | | | 015 OD §1 records "Resolution: Option A Confirmed"; T049 checks operator `resolveRCON`, agent and `rconAvailable` against it |
 | F-023 | Open question: Factorio template's `rcon.protocol: source` vs. an earlier contract claim of `none` | modules/ | imported:specs/done_015-top-steam-game-modules/OPEN-DECISIONS.md#2-factorio-protocol-finding-t005 | S3 | imported | | | shipped template retained pending final maintainer confirmation |
@@ -577,16 +577,16 @@ Control: the optional telemetry-receiver Service accepts ingress on port 8080 on
 ### F-020
 
 **Repro / observation**
-1. Read `specs/002-nuclear-option-ip-pool/spec.md` FR-004 and its "Network Footprint — AMENDED (2026-08-22)" note (line 200) and the live-verification section around line 237-246: the game port was assumed to be UDP 7777 per third-party documentation, but a live server shows UDP 7778 (query) bound and **UDP 7777 not bound**; server logs (`SteamGameServer.LogOnAnonymous`, `Set Advertise Server: True`) indicate player traffic routes through Steam's game-server networking instead.
+1. Read `specs/done_002-nuclear-option-ip-pool/spec.md` FR-004 and its "Network Footprint — AMENDED (2026-08-22)" note (line 200) and the live-verification section around line 237-246: the game port was assumed to be UDP 7777 per third-party documentation, but a live server shows UDP 7778 (query) bound and **UDP 7777 not bound**; server logs (`SteamGameServer.LogOnAnonymous`, `Set Advertise Server: True`) indicate player traffic routes through Steam's game-server networking instead.
 2. Read `docs/game-coverage.md:23` and confirm the `nuclear-option` row's join-coverage status.
 
 **Expected (per FR-004's own contingency):** if the assumed join port proves wrong or the protocol undocumented, the module is marked `blocked-doc` in `docs/game-coverage.md`, naming the specific artifact needed to unblock it, rather than shipping a broken or fabricated join test.
 
 **Actual:** `docs/game-coverage.md:23` already lists `nuclear-option` as `blocked-doc` with reason "Undocumented proprietary UDP protocol; join handshake format unknown" — exactly the contingency FR-004 called for. No further action needed; this is the spec's fallback working as designed, not a defect.
 
-**Justification:** FR-004 (`specs/002-nuclear-option-ip-pool/spec.md:139`) explicitly pre-authorizes a `blocked-doc` outcome when "the protocol proves undocumented or the port incorrect", and the live finding at `spec.md:237-246` is the trigger condition; `docs/game-coverage.md:23` shows the module already carries that status.
+**Justification:** FR-004 (`specs/done_002-nuclear-option-ip-pool/spec.md:139`) explicitly pre-authorizes a `blocked-doc` outcome when "the protocol proves undocumented or the port incorrect", and the live finding at `spec.md:237-246` is the trigger condition; `docs/game-coverage.md:23` shows the module already carries that status.
 
-**Evidence:** [../../002-nuclear-option-ip-pool/spec.md](../../002-nuclear-option-ip-pool/spec.md), [../../../docs/game-coverage.md](../../../docs/game-coverage.md)
+**Evidence:** [../../done_002-nuclear-option-ip-pool/spec.md](../../done_002-nuclear-option-ip-pool/spec.md), [../../../docs/game-coverage.md](../../../docs/game-coverage.md)
 
 ### F-021
 

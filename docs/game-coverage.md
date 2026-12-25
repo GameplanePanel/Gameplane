@@ -54,7 +54,7 @@ Currently empty. No modules are committed to deferred join coverage at this time
 
 ## Blocked
 
-These modules lack a join-protocol client. The reason is documented as temporary (documentation gap, needs a packet capture or reverse-engineering). Each is a candidate for future protocol work once the missing documentation or wire format is available.
+These modules lack a join-protocol client. The reason is documented as temporary (documentation gap, needs a packet capture or reverse-engineering). Each is a candidate for future protocol work once the missing documentation or wire format is available. Packet captures of a real client joining are collected in [#1419](https://github.com/GameplanePanel/Gameplane/issues/1419).
 
 ### Documentation Blockers (reversible)
 

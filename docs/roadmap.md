@@ -19,7 +19,6 @@ contains it.
 - **Disaster recovery drills** ([PR #1363](https://github.com/GameplanePanel/Gameplane/pull/1363)): a repeatable drill that destroys a cluster and rebuilds it from the [runbook](disaster-recovery.md), with the backup fixes it led to. Merged; ships in the next release.
 - **Tested capacity figures:** a 100-game tier under worker loss, cold starts and backup load ([#975](https://github.com/GameplanePanel/Gameplane/issues/975)), and packet loss and latency on relay routes ([#976](https://github.com/GameplanePanel/Gameplane/issues/976)). Until they are done, [the sizing guide](sizing.md) gives defaults and a method, not a tested number of servers. How the panel itself copes with many servers is measured on the [scalability page](scalability.md).
 - **Code cleanup for v1** ([spec 028](../specs/028-split-big-packages/spec.md)): splitting the largest packages and files, with no change in behaviour. The tooling is merged; the moves have not started.
-- **Nuclear Option join test** ([spec 002](../specs/002-nuclear-option-ip-pool/spec.md)): the module and the load-balancer address pool setting have shipped. The automated join test is blocked until a packet capture from a real game client documents the handshake.
 
 ---
 
@@ -161,7 +160,9 @@ canonical per-module status:
 - **29 modules** are blocked on undocumented or partially-documented
   wire-protocol formats, each with a named unblocking artifact (packet capture,
   reverse-engineering session, or anti-cheat analysis). They are candidates for
-  future protocol work once documentation becomes available.
+  future protocol work once documentation becomes available. Captures of a
+  real client joining are collected in
+  [#1419](https://github.com/GameplanePanel/Gameplane/issues/1419).
 - **3 modules** are permanently out-of-scope-by-design due to architectural
   constraints (`valheim` routes through Steam Datagram Relay;
   `dayz` requires BattlEye anti-cheat validation before join completion;

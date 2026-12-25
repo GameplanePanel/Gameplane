@@ -8,7 +8,7 @@
 
 Read in full: `svcutil/env.go`, `svcutil/env_test.go`, `svcutil/server.go`, `svcutil/server_test.go`, `svcutil/specs.md`, `svcutil/go.mod`, `svcutil/.testcoverage.yml`. That is every file in the module.
 
-To check the spec's consumer list I also read: `capture-sidecar/go.mod`, `capture-sidecar/cmd/main.go:75-100`, `capture-sidecar/specs.md:58,88`, `api/cmd/main.go:530-590`, `agent/cmd/main.go:245-280`, the `envOr` definitions in `audit-syslog-bridge/main.go:79` and `telemetry-receiver/main.go:57`, `specs/002-nuclear-option-ip-pool/tasks.md:252`, and a repo-wide grep for `svcutil` across `*.go`, `go.mod`, `*.md`, `Makefile`, `*.yml`/`*.yaml` and Dockerfiles.
+To check the spec's consumer list I also read: `capture-sidecar/go.mod`, `capture-sidecar/cmd/main.go:75-100`, `capture-sidecar/specs.md:58,88`, `api/cmd/main.go:530-590`, `agent/cmd/main.go:245-280`, the `envOr` definitions in `audit-syslog-bridge/main.go:79` and `telemetry-receiver/main.go:57`, `specs/done_002-nuclear-option-ip-pool/tasks.md:252`, and a repo-wide grep for `svcutil` across `*.go`, `go.mod`, `*.md`, `Makefile`, `*.yml`/`*.yaml` and Dockerfiles.
 
 Nothing was skipped.
 
@@ -36,7 +36,7 @@ Nothing was skipped.
 - **Observation / repro**:
   1. `grep -rln 'gameplane/svcutil' --include='*.go' .` returns no files. `grep -rn 'svcutil\.[A-Z]' --include='*.go'` outside `svcutil/` finds one hit, a comment at `capture-sidecar/cmd/main.go:85` saying `svcutil.RunHTTP` "must not be used here".
   2. No `go.mod` has a `require` for svcutil. `capture-sidecar/go.mod:11-13` has only a leftover `replace github.com/ValgulNecron/gameplane/svcutil => ../svcutil` with no matching `require`, and `capture-sidecar/Dockerfile:4-7` still copies `svcutil/` into the build for it.
-  3. The consumers the spec names keep their own copies: `api/cmd/main.go:533` (`envOr`), `:548` (`parseLogLevel`), `:564` (`envOrInt`); `agent/cmd/main.go:248` (`envOr`), `:257` (`parseLogLevel`); `audit-syslog-bridge/main.go:79` and `telemetry-receiver/main.go:57` (`envOr`). `specs/002-nuclear-option-ip-pool/tasks.md:252` confirms it: "`api` does **not** import `svcutil` today … this feature must not make it the first".
+  3. The consumers the spec names keep their own copies: `api/cmd/main.go:533` (`envOr`), `:548` (`parseLogLevel`), `:564` (`envOrInt`); `agent/cmd/main.go:248` (`envOr`), `:257` (`parseLogLevel`); `audit-syslog-bridge/main.go:79` and `telemetry-receiver/main.go:57` (`envOr`). `specs/done_002-nuclear-option-ip-pool/tasks.md:252` confirms it: "`api` does **not** import `svcutil` today … this feature must not make it the first".
   4. The spec says the opposite. `specs.md:101`: "**Consumers:** `operator/cmd/main.go`, `api/cmd/main.go`, `agent/cmd/main.go`, `audit-syslog-bridge/cmd/main.go`, `telemetry-receiver/cmd/main.go`, `capture-sidecar/cmd/main.go` — each uses `RunHTTP` for graceful startup/shutdown and environment parsing (Or, OrInt, ParseLogLevel)." `specs.md:103` says it is "imported by operator, api, agent, and sidecar components". `env.go:3-4` says it is "Used across operator, api, agent, audit-syslog-bridge, and telemetry-receiver". `capture-sidecar/specs.md:88` lists `svcutil v0.0.0` as a dependency. Two of the cited paths don't exist either: `audit-syslog-bridge/cmd/main.go` and `telemetry-receiver/cmd/main.go` (both binaries have `main.go` at the module root).
 - **Expected**: The spec's purpose (`specs.md:9`: "Reduces code duplication and enforces consistent startup and shutdown behavior across operator, api, agent, audit-syslog-bridge, and telemetry-receiver") holds: the listed binaries import svcutil. Otherwise the spec, package doc, README and capture-sidecar docs say the module has no consumers.
 - **Actual**: Nothing imports svcutil. The duplication the module exists to remove is still in five binaries, and the docs describe an adoption that never happened.
@@ -56,4 +56,4 @@ Nothing was skipped.
 
 ## Questions (not findings)
 
-- Should svcutil be adopted by the binaries its spec names, or removed together with the leftover `capture-sidecar` replace directive and Dockerfile copy? `specs/002-nuclear-option-ip-pool/tasks.md:252` tells new work not to import it, which suggests removal. That choice belongs to the maintainer.
+- Should svcutil be adopted by the binaries its spec names, or removed together with the leftover `capture-sidecar` replace directive and Dockerfile copy? `specs/done_002-nuclear-option-ip-pool/tasks.md:252` tells new work not to import it, which suggests removal. That choice belongs to the maintainer.

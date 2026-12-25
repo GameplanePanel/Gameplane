@@ -7,7 +7,7 @@
 
 ## Summary
 
-This document resolves the five **Verification Required Before Implementation** claims in `specs/002-nuclear-option-ip-pool/spec.md`, records the verified facts about the Nuclear Option protocol and platform, and consolidates load-balancer address-pool technical decisions.
+This document resolves the five **Verification Required Before Implementation** claims in `specs/done_002-nuclear-option-ip-pool/spec.md`, records the verified facts about the Nuclear Option protocol and platform, and consolidates load-balancer address-pool technical decisions.
 
 **Critical finding**: The Nuclear Option remote-command protocol (claim 3) is **completely unauthenticated** — no password, token, or handshake. This is a hard security constraint that drives the agent implementation to never expose the remote-command port externally.
 
