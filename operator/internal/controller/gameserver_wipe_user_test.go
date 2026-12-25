@@ -32,9 +32,22 @@ func TestPrepareWipeJobRunsAsGameUser(t *testing.T) {
 				t.Fatalf("prepareWipeJob: %v", err)
 			}
 			spec := &job.Spec.Template.Spec
-			assertBackupRunAs(t, spec, tc.user, tc.group)
-			if got := *spec.SecurityContext.FSGroup; got != tc.fsGroup {
-				t.Errorf("fsGroup = %d, want %d", got, tc.fsGroup)
+			sc := spec.SecurityContext
+			if *sc.RunAsUser != tc.user || *sc.RunAsGroup != tc.group || *sc.FSGroup != tc.fsGroup {
+				t.Errorf("pod runs as %d:%d with fsGroup %d, want %d:%d with %d",
+					*sc.RunAsUser, *sc.RunAsGroup, *sc.FSGroup, tc.user, tc.group, tc.fsGroup)
+			}
+			if !*sc.RunAsNonRoot {
+				t.Error("pod may run as root")
+			}
+			for _, container := range spec.Containers {
+				csc := container.SecurityContext
+				if csc.RunAsUser != nil && *csc.RunAsUser != tc.user {
+					t.Errorf("container %s runs as %d, want %d", container.Name, *csc.RunAsUser, tc.user)
+				}
+				if *csc.AllowPrivilegeEscalation {
+					t.Errorf("container %s allows privilege escalation", container.Name)
+				}
 			}
 		})
 	}
