@@ -521,6 +521,7 @@ export interface RemotePortMapping {
 export interface FrpTunnelSpec {
   serverAddr: string;
   serverPort?: number;
+  caCertificate?: string;
   remotePorts: RemotePortMapping[];
 }
 
