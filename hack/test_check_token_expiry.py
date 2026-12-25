@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Unit tests for check_token_expiry.py. No test reaches the network."""
+
+import contextlib
+import io
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_token_expiry as cte  # noqa: E402
+
+NOW = datetime(2027, 1, 21, 6, 0, tzinfo=timezone.utc)
+SECRET = "github_pat_do_not_print"
+REPO = "GameplanePanel/Gameplane"
+NAME = "SCREENSHOT_BOT_PAT"
+
+
+def expiring(day, hour=15):
+    return cte.TokenState("valid", datetime(2027, 1, day, hour, tzinfo=timezone.utc))
+
+
+class FakeAPI:
+    """Stands in for request(): records calls and serves the issue list."""
+
+    def __init__(self, issues=(), token_answer=(200, {}, {})):
+        self.issues = list(issues)
+        self.token_answer = token_answer
+        self.calls = []
+
+    def __call__(self, method, path, token, body=None):
+        self.calls.append((method, path, token, body))
+        if path == f"/repos/{REPO}":
+            return self.token_answer
+        if method == "GET":
+            page = int(path.rsplit("page=", 1)[1])
+            return 200, {}, self.issues[(page - 1) * 100 : page * 100]
+        if method == "PATCH":
+            return 200, {}, {}
+        return 201, {}, {"number": 99}
+
+    def writes(self):
+        return [(method, path) for method, path, _, _ in self.calls if method != "GET"]
+
+
+class ParseExpiry(unittest.TestCase):
+    def test_utc_and_offset(self):
+        want = datetime(2027, 1, 24, 15, 20, tzinfo=timezone.utc)
+        self.assertEqual(cte.parse_expiry("2027-01-24 15:20:00 UTC"), want)
+        self.assertEqual(cte.parse_expiry("2027-01-24 16:20:00 +0100"), want)
+
+    def test_unknown_format_is_an_error(self):
+        with self.assertRaises(ValueError):
+            cte.parse_expiry("soon")
+
+
+class TokenState(unittest.TestCase):
+    def state(self, answer, token=SECRET):
+        with mock.patch.object(cte, "request", FakeAPI(token_answer=answer)):
+            return cte.token_state(token, REPO)
+
+    def test_states(self):
+        header = {cte.EXPIRY_HEADER: "2027-01-24 15:00:00 UTC"}
+        self.assertEqual(self.state((200, header, {})), expiring(24))
+        self.assertEqual(self.state((200, {}, {})), cte.TokenState("valid"))
+        self.assertEqual(self.state((401, {}, None)), cte.TokenState("refused"))
+        self.assertEqual(self.state((200, {}, {}), token=""), cte.TokenState("missing"))
+
+    def test_other_failures_say_nothing_about_the_token(self):
+        for status in (403, 404, 502):
+            with self.subTest(status=status), self.assertRaises(RuntimeError):
+                self.state((status, {}, None))
+
+
+class NeedsIssue(unittest.TestCase):
+    def test_three_days_before(self):
+        self.assertFalse(cte.needs_issue(expiring(25, hour=0), NOW))
+        # More than 72 hours away, but the next daily run would be too late.
+        self.assertTrue(cte.needs_issue(expiring(24, hour=23), NOW))
+        self.assertTrue(cte.needs_issue(expiring(22), NOW))
+
+    def test_broken_and_unlimited_tokens(self):
+        self.assertTrue(cte.needs_issue(cte.TokenState("refused"), NOW))
+        self.assertTrue(cte.needs_issue(cte.TokenState("missing"), NOW))
+        self.assertFalse(cte.needs_issue(cte.TokenState("valid"), NOW))
+
+
+class SyncIssue(unittest.TestCase):
+    def sync(self, api, state):
+        with mock.patch.object(cte, "request", api):
+            return cte.sync_issue(NAME, state, NOW, REPO, "bot", "someone")
+
+    def test_opens_one_issue(self):
+        api = FakeAPI()
+        self.assertEqual(self.sync(api, expiring(24)), "opened issue #99")
+        _, _, _, body = api.calls[-1]
+        self.assertEqual(body["title"], f"CI token {NAME} expires on 2027-01-24")
+        self.assertIn(cte.marker(NAME), body["body"])
+        self.assertEqual(body["assignees"], ["someone"])
+
+    def test_no_duplicate(self):
+        # On the second page, and still found after the token has expired.
+        issues = [{"number": n, "body": None} for n in range(100)]
+        api = FakeAPI([*issues, {"number": 200, "body": cte.marker(NAME)}])
+        self.assertEqual(self.sync(api, cte.TokenState("refused")), "issue #200 is already open")
+        self.assertEqual(api.writes(), [])
+
+    def test_other_secret_and_pull_requests_do_not_count(self):
+        api = FakeAPI(
+            [
+                {"number": 1, "body": cte.marker("OTHER")},
+                {"number": 2, "body": cte.marker(NAME), "pull_request": {}},
+            ]
+        )
+        self.assertEqual(self.sync(api, expiring(24)), "opened issue #99")
+
+    def test_closes_after_renewal(self):
+        api = FakeAPI([{"number": 7, "body": cte.marker(NAME)}])
+        self.assertEqual(self.sync(api, expiring(31)), "closed issue #7")
+        self.assertEqual(
+            api.writes(),
+            [("POST", f"/repos/{REPO}/issues/7/comments"), ("PATCH", f"/repos/{REPO}/issues/7")],
+        )
+
+    def test_healthy_token_does_nothing(self):
+        api = FakeAPI()
+        self.assertEqual(self.sync(api, expiring(31)), "no issue needed")
+        self.assertEqual(api.writes(), [])
+
+
+class Main(unittest.TestCase):
+    def run_main(self, api, *argv):
+        env = {
+            "GITHUB_REPOSITORY": REPO,
+            "GITHUB_TOKEN": "bot",
+            "CHECK_TOKENS": NAME,
+            NAME: SECRET,
+        }
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(cte, "request", api),
+            contextlib.redirect_stdout(out),
+        ):
+            code = cte.main(argv)
+        return code, out.getvalue()
+
+    def test_token_never_leaves_the_check(self):
+        soon = datetime.now(timezone.utc) + timedelta(days=1)
+        api = FakeAPI(token_answer=(200, {cte.EXPIRY_HEADER: f"{soon:%Y-%m-%d %H:%M:%S} UTC"}, {}))
+        code, out = self.run_main(api)
+        self.assertEqual(code, 0)
+        self.assertIn("opened issue #99", out)
+        self.assertNotIn(SECRET, out)
+        for _, path, token, body in api.calls:
+            self.assertNotIn(SECRET, path + repr(body))
+            self.assertEqual(token == SECRET, path == f"/repos/{REPO}")
+
+    def test_dry_run_touches_no_issue(self):
+        api = FakeAPI(token_answer=(401, {}, None))
+        code, out = self.run_main(api, "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("refused", out)
+        self.assertEqual(len(api.calls), 1)
+
+    def test_unclear_answer_fails_the_run(self):
+        api = FakeAPI(token_answer=(503, {}, None))
+        code, out = self.run_main(api)
+        self.assertEqual(code, 1)
+        self.assertIn("::error", out)
+        self.assertEqual(api.writes(), [])
+
+
+class WorkflowsUsing(unittest.TestCase):
+    def test_lists_only_readers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for file, text in {
+                "a.yaml": "token: ${{ secrets.SCREENSHOT_BOT_PAT }}",
+                "b.yml": "token: ${{ secrets.SCREENSHOT_BOT_PAT_2 }}",
+                "token-expiry.yaml": "x: ${{ secrets.SCREENSHOT_BOT_PAT }}",
+            }.items():
+                (Path(tmp) / file).write_text(text, encoding="utf-8")
+            self.assertEqual(cte.workflows_using(NAME, Path(tmp)), ["a.yaml"])
+
+
+if __name__ == "__main__":
+    unittest.main()
