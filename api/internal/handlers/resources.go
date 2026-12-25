@@ -664,7 +664,8 @@ var errTemplateRefImmutable = errors.New(
 //     annotations reach the server's Service unchanged, and external-dns reads the DNS name
 //     and the address to publish from them.
 //   - spec.probes: A probe that runs a command requires admin privileges, because the command
-//     runs in the game container without console access. Other probe settings do not.
+//     runs in the game container without console access. The template's own command and the
+//     other probe settings do not.
 //   - spec.env: Non-admins cannot reference arbitrary Secrets (such as backup destination
 //     credentials or auth secrets) via valueFrom.secretKeyRef. Secret references are permitted
 //     only to server-owned Secrets (e.g. matching OwnerReference, gameplane.local/server-name
@@ -793,7 +794,7 @@ func validateAndProtectGameServer(
 		if err := protectServiceAnnotations(desired, live); err != nil {
 			return err
 		}
-		if err := protectProbeCommands(desired, live); err != nil {
+		if err := protectProbeCommands(ctx, k, desired, live); err != nil {
 			return err
 		}
 	}
@@ -1030,15 +1031,22 @@ func protectServiceAnnotations(desired, live *unstructured.Unstructured) error {
 // command a server's health probe runs.
 var errProbeCommandAdminOnly = errors.New("a spec.probes entry that runs a command requires admin privileges")
 
+// errProbeTemplateUnavailable means the server's template could not be read,
+// so a probe command could not be compared with it.
+var errProbeTemplateUnavailable = errors.New("the server's game template could not be read to check the probe command")
+
 // protectProbeCommands keeps a non-admin from adding, changing or removing the
 // command of a server's health probe: the kubelet runs it in the game
-// container. A request that leaves out a probe with a command keeps the live
-// probe; probes without a command are not restricted.
-func protectProbeCommands(desired, live *unstructured.Unstructured) error {
+// container. The template's own command is not restricted, because the
+// dashboard copies it into the server when a user edits only the timing of
+// that probe. A request that leaves out a probe with another command keeps the
+// live probe. Probes without a command are not restricted.
+func protectProbeCommands(ctx context.Context, k *kube.Client, desired, live *unstructured.Unstructured) error {
+	var tmpl *unstructured.Unstructured
 	for _, name := range []string{"readiness", "liveness", "startup"} {
 		want, _, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "probes", name, "exec")
 		if err != nil {
-			return fmt.Errorf("spec.probes.%s must be an object", name)
+			return fmt.Errorf("spec.probes.%s must be an object: %w", name, err)
 		}
 		var have any
 		if live != nil {
@@ -1046,20 +1054,46 @@ func protectProbeCommands(desired, live *unstructured.Unstructured) error {
 				return fmt.Errorf("read the live %s probe: %w", name, err)
 			}
 		}
-		if want == nil && have == nil {
+		if sameJSON(want, have) {
+			continue
+		}
+		if tmpl == nil {
+			if tmpl, err = probeTemplate(ctx, k, desired, live); err != nil {
+				return err
+			}
+		}
+		inherited, _, err := unstructured.NestedFieldNoCopy(tmpl.Object, "spec", "probes", name, "exec")
+		if err != nil {
+			return fmt.Errorf("read the template's %s probe: %w", name, err)
+		}
+		if (want == nil || sameJSON(want, inherited)) && (have == nil || sameJSON(have, inherited)) {
 			continue
 		}
 		if probe, _, _ := unstructured.NestedFieldNoCopy(desired.Object, "spec", "probes", name); probe != nil {
-			if !sameJSON(want, have) {
-				return errProbeCommandAdminOnly
-			}
-			continue
+			return errProbeCommandAdminOnly
 		}
 		if err := keepProbe(desired, live, name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// probeTemplate returns the template the server uses, or an empty one when it
+// does not exist, so that no command counts as the template's.
+func probeTemplate(ctx context.Context, k *kube.Client, desired, live *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	server := desired
+	if live != nil {
+		server = live
+	}
+	tmpl, err := k.EffectiveGameTemplate(ctx, server)
+	if apierrors.IsNotFound(err) {
+		return &unstructured.Unstructured{Object: map[string]any{}}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errProbeTemplateUnavailable, err)
+	}
+	return tmpl, nil
 }
 
 // keepProbe copies the live server's probe into desired.
