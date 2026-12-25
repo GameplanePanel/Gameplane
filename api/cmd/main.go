@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/GameplanePanel/gameplane/addon"
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
@@ -348,6 +349,12 @@ func main() {
 	authRegistry.AttachRoleDecisionCommitter(auditor.CommitRoleDecision)
 	sessions.AttachMCPAudit(auditor.WriteSync)
 	sessions.AttachSFTPAudit(auditor.WriteSync)
+	// Add-on charts (spec 058) announce themselves with a presence record that
+	// the chart mounts into this pod, so no Kubernetes access is needed and a
+	// standalone panel sees them too. Installing or removing an add-on takes
+	// effect without a restart.
+	addons := addon.NewReader(os.Getenv("GAMEPLANE_ADDONS_DIR"), Version, logger)
+	go addons.Run(ctx)
 	// Local SFTP endpoint (spec 040): the chart passes the service token its SFTP pod uses in
 	// this cluster. A seeding failure is logged, not fatal: the panel still starts.
 	if tok := os.Getenv("GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN"); tok != "" {
@@ -561,6 +568,7 @@ func main() {
 			handlers.MountClustersWithSFTP(p, reg, nil, credentialsNS, cfg.clusterOps, sftpMount)
 		}
 		handlers.MountInstallation(p, store, cfg.standalone, Version)
+		handlers.MountAddons(p, addons, Version, cmp.Or(os.Getenv("GAMEPLANE_NAMESPACE"), cfg.namespace))
 		handlers.MountEvents(p, reg)
 		handlers.MountDestinations(p, reg)
 		handlers.MountTunnelCredentials(p, reg)
