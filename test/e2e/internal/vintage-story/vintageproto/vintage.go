@@ -197,14 +197,19 @@ func (c *conn) identify(name string, v Version) error {
 // send writes one client packet of the given type. A bodyField of 0 sends no
 // body.
 func (c *conn) send(typ uint64, bodyField protowire.Number, body []byte) error {
-	b := make([]byte, 4)
-	b = protowire.AppendTag(b, 1, protowire.VarintType)
-	b = protowire.AppendVarint(b, typ)
+	msg := protowire.AppendTag(nil, 1, protowire.VarintType)
+	msg = protowire.AppendVarint(msg, typ)
 	if bodyField != 0 {
-		b = protowire.AppendTag(b, bodyField, protowire.BytesType)
-		b = protowire.AppendBytes(b, body)
+		msg = protowire.AppendTag(msg, bodyField, protowire.BytesType)
+		msg = protowire.AppendBytes(msg, body)
 	}
-	binary.BigEndian.PutUint32(b, uint32(len(b)-4))
+	n := len(msg)
+	if n > maxPayload {
+		return fmt.Errorf("vintagestory: packet type %d of %d bytes is over the %d byte limit", typ, n, maxPayload)
+	}
+	b := make([]byte, 4, 4+n)
+	binary.BigEndian.PutUint32(b, uint32(n))
+	b = append(b, msg...)
 	if _, err := c.c.Write(b); err != nil {
 		return fmt.Errorf("vintagestory: send packet type %d: %w", typ, err)
 	}
