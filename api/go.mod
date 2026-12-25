@@ -41,13 +41,13 @@ replace github.com/GameplanePanel/gameplane/i18n => ../i18n
 replace github.com/GameplanePanel/gameplane/gameversion => ../gameversion
 
 require (
+	github.com/GameplanePanel/gameplane/addon v0.0.0
 	github.com/GameplanePanel/gameplane/bundlefetch v0.0.0
 	github.com/GameplanePanel/gameplane/gameaction v0.0.0
 	github.com/GameplanePanel/gameplane/gameversion v0.0.0
 	github.com/GameplanePanel/gameplane/gp-module v0.0.0
 	github.com/GameplanePanel/gameplane/i18n v0.0.0
 	github.com/GameplanePanel/gameplane/netguard v0.0.0
-	github.com/GameplanePanel/gameplane/addon v0.0.0
 	github.com/GameplanePanel/gameplane/telemetryschema v0.0.0
 	github.com/GameplanePanel/gameplane/themepkg v0.0.0
 	github.com/coder/websocket v1.8.16
