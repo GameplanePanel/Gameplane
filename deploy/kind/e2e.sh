@@ -242,11 +242,13 @@ EOF
 
     if [ "${CNI}" = cilium ]; then
         # Pin the enforcing CNI; kindnet does not implement NetworkPolicy.
+        # Keep policyCIDRMatchMode at its default, as most installs do: node
+        # addresses then match no CIDR rule, so agents and sentinels reach the
+        # API server only through the chart's CiliumNetworkPolicies.
         # https://docs.cilium.io/en/stable/installation/kind/
         helm upgrade --install cilium cilium --repo https://helm.cilium.io/ \
             --version 1.20.3 --namespace kube-system \
             --set image.pullPolicy=IfNotPresent --set ipam.mode=kubernetes \
-            --set policyCIDRMatchMode=nodes \
             --set operator.replicas=1 --wait --timeout 5m
         kubectl wait nodes --all --for=condition=Ready --timeout=120s
     fi

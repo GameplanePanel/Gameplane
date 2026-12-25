@@ -46,7 +46,9 @@ API. Read [scalability](scalability.md) if you plan for more than 500.
   admission. [Version compatibility](compatibility.md) lists what CI runs.
 - **Helm 3.13 or newer** and `kubectl` on your machine.
 - **A network plugin that enforces NetworkPolicy**, for example Cilium or
-  Calico. Without one the chart's isolation rules exist but block nothing.
+  Calico. Without one the chart's isolation rules exist but block nothing. On
+  Cilium, a game gateway or backup repository inside the cluster needs
+  [two settings](networking.md#cilium).
 - **A StorageClass** with ReadWriteOnce volumes.
 - **IPv6 available in the node's kernel**, even if you do not use it. The
   dashboard's web server listens on both address families and does not start on a

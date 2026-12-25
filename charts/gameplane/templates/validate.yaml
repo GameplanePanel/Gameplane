@@ -12,8 +12,8 @@
 {{- end }}
 {{- end }}
 {{- $backup := $network.backupEgress | default (dict "enabled" true) }}
-{{- if and $backup.enabled (or (not $backup.ports) (not $backup.toCIDRs)) }}
-{{- fail "networkPolicies.tenantIsolation requires explicit backupEgress.toCIDRs and ports, or backupEgress.enabled=false" }}
+{{- if and $backup.enabled (or (not $backup.ports) (not (or $backup.toCIDRs $backup.peerSelectors))) }}
+{{- fail "networkPolicies.tenantIsolation requires explicit backupEgress.toCIDRs or peerSelectors, and ports, or backupEgress.enabled=false" }}
 {{- end }}
 {{- range $backup.toCIDRs }}
 {{- if hasSuffix "/0" (toString .) }}

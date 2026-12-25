@@ -78,6 +78,9 @@ spec:
       ports:
         - { protocol: TCP, port: 443 }
         - { protocol: TCP, port: 6443 }
+{{- /* The agents and the wake sentinels, whose own rule is allow-sentinel-to-apiserver below. */ -}}
+{{- include "gameplane.ciliumAPIServerPolicy" (dict "root" . "name" "allow-games-to-apiserver-cilium" "namespace" $namespace
+      "selector" (dict "matchExpressions" (list (dict "key" "app.kubernetes.io/name" "operator" "In" "values" (list "gameplane-game" "gameplane-waker"))))) }}
 {{- if not .Values.networkPolicies.tenantIsolation }}
 ---
 # A playit tunnel relay publishes its assigned address on the GameServer
@@ -103,6 +106,8 @@ spec:
       ports:
         - { protocol: TCP, port: 443 }
         - { protocol: TCP, port: 6443 }
+{{- include "gameplane.ciliumAPIServerPolicy" (dict "root" . "name" "allow-playit-tunnel-to-apiserver-cilium" "namespace" $namespace
+      "selector" (dict "matchLabels" (dict "app.kubernetes.io/name" "gameplane-tunnel" "gameplane.local/tunnel-provider" "playit"))) }}
 {{- end }}
 {{- end }}
 ---
@@ -356,6 +361,12 @@ spec:
        values.yaml defaults so upgraded clusters keep backup egress. */ -}}
 {{- $backupEgress := .Values.networkPolicies.backupEgress | default (dict "enabled" true "ports" (list (dict "protocol" "TCP" "port" 443) (dict "protocol" "TCP" "port" 22))) }}
 {{- if $backupEgress.enabled }}
+{{- $backupPeers := include "gameplane.peerSelectors" (dict "key" "backupEgress" "peers" $backupEgress.peerSelectors) | fromJsonArray }}
+{{- /* tenantIsolation never falls back to every address: peerSelectors alone are enough there. */ -}}
+{{- $backupCIDRs := $backupEgress.toCIDRs }}
+{{- if not (or $backupCIDRs (and .Values.networkPolicies.tenantIsolation $backupPeers)) }}
+{{- $backupCIDRs = list "0.0.0.0/0" }}
+{{- end }}
 ---
 # Allow Backup/Restore restic Job pods to reach their configured
 # repository (F-215). Job pods carry no chart-managed label of their
@@ -383,8 +394,11 @@ spec:
   policyTypes: [Egress]
   egress:
     - to:
-        {{- range ($backupEgress.toCIDRs | default (list "0.0.0.0/0")) }}
+        {{- range $backupCIDRs }}
         - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+        {{- with $backupPeers }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       ports:
         {{- range $backupEgress.ports }}
@@ -415,6 +429,9 @@ spec:
         {{- $ingressCidrs := (.Values.networkPolicies.gameIngress.fromCIDRs | default (list "0.0.0.0/0")) }}
         {{- range $ingressCidrs }}
         - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+        {{- with include "gameplane.peerSelectors" (dict "key" "gameIngress" "peers" .Values.networkPolicies.gameIngress.peerSelectors) | fromJsonArray }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- with .Values.networkPolicies.gameIngress.ports }}
       ports:

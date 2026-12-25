@@ -209,6 +209,8 @@ spec:
         - { targetLabel: gameplane_component, replacement: dns-hub }
 {{- end }}
 {{- if $networkPolicies }}
+{{- include "gameplane.ciliumAPIServerPolicy" (dict "root" . "name" "gameplane-dns-hub-apiserver-cilium" "namespace" $ns
+      "selector" (dict "matchLabels" (dict "app.kubernetes.io/name" "gameplane-dns-hub"))) }}
 ---
 # Hub: reachable only for kubelet probes and (when scraped) Prometheus on the HTTPS
 # metrics port. Egress is DNS, the kube-apiserver and the managers' mTLS port.
@@ -451,6 +453,8 @@ spec:
       {{- end }}
 {{- end }}
 {{- if $networkPolicies }}
+{{- include "gameplane.ciliumAPIServerPolicy" (dict "root" $ "name" (printf "%s-apiserver-cilium" $name) "namespace" $ns
+      "selector" (dict "matchLabels" (dict "app.kubernetes.io/name" $name))) }}
 ---
 # Ingress: the hub on the mTLS port, kubelet probes on the same port, and for the zone manager
 # port 53 from anywhere (the secondaries' addresses are not known here; the manager filters by
