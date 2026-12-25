@@ -1,0 +1,30 @@
+{{- include "gameplane-lib.preflight" (dict "root" . "requires" .Values.requires) }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{ include "gameplane-lib.presence" (dict "root" . "name" "sample" "data" .Values.presence) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gameplane-sample
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gameplane-sample
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
+  annotations:
+    test/games-namespaces: {{ $install.gamesNamespaces | quote }}
+    test/network-policies: {{ $install.networkPolicies | quote }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gameplane-sample
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gameplane-sample
+    spec:
+      securityContext: {{- include "gameplane-lib.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: sample
+          image: {{ include "gameplane-lib.image" (list . "sample" .Values.imageOverride) }}
+          imagePullPolicy: {{ include "gameplane-lib.imagePullPolicy" . }}
+          securityContext: {{- include "gameplane-lib.containerSecurityContext" . | nindent 12 }}
