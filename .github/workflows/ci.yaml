@@ -200,6 +200,8 @@ jobs:
               - 'operator/config/crd/**'
               - 'hack/sync-chart-crds.sh'
               - 'hack/chart_crd_descriptions.py'
+              - 'hack/check-chart-size.sh'
+              - 'hack/list-charts.sh'
             # Compose builds only API, its local module dependencies, and web.
             # Deployment prose and unrelated Go/chart changes need no smoke VM.
             standalone:
@@ -1255,6 +1257,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - run: helm lint charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh
+      # Add-on charts (spec 058): each brings charts/<name>/ci/lint-values.yaml,
+      # the main.* values that stand in for the install record without a cluster.
+      - name: helm lint add-on charts
+        run: |
+          mapfile -t addons < <(hack/list-charts.sh)
+          for chart in "${addons[@]}"; do
+            helm dependency build "$chart"
+            helm lint "$chart" --values "$chart/ci/lint-values.yaml"
+          done
       # Hosted runners come logged in to Docker Hub as 'githubactions'; when Docker Hub
       # rejects that login every docker.io pull fails. Pull anonymously, and fetch the
       # promtool image from Google's Docker Hub mirror first (falls back to Docker Hub).
@@ -1350,6 +1361,12 @@ jobs:
       - run: helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh > /tmp/rendered.yaml
       - name: check source chart image selection
         run: python3 charts/tests/check_source_chart.py
+      - name: packaged chart sizes stay under the embed limit
+        run: hack/check-chart-size.sh
+      - name: add-on library chart renders
+        run: python3 charts/tests/check_addon_lib.py
+      - name: install record chart renders
+        run: python3 charts/tests/check_install_record.py
       - name: deterministic offline native chart and upgrade renders
         run: python3 charts/tests/check_argocd.py
       - name: gateway isolation and API-disabled chart renders
