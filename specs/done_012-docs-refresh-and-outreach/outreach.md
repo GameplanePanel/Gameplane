@@ -53,7 +53,7 @@ drafts, and only where the venue accepts AI-written text.
 | [r/k3s](https://www.reddit.com/r/k3s/) | Main target platform, small community | Not found | Not found | unconfirmed | no |
 | [r/admincraft](https://www.reddit.com/r/admincraft/) | Minecraft server admins; Minecraft is the most complete module | One promotional text post a month about your own content, no server ads | Not found | 2026-11-23, unconfirmed | no |
 | [Home Operations Discord](https://discord.gg/home-operations) | About 8,600 members running Kubernetes at home, mostly GitOps | Read `#rules`; post once, in the showcase channel if there is one | Not found | unconfirmed | no |
-| [dev.to](https://dev.to) | A technical article keeps bringing readers | Real content, "not designed primarily for the purposes of promotion" | Disclose AI assistance; an AI-assisted article must not promote your own business, program or course | 2026-12-25, confirmed | no |
+| [dev.to](https://dev.to) | A technical article keeps bringing readers | Real content, "not designed primarily for the purposes of promotion" | Disclose AI assistance; an AI-assisted article must not promote your own business, program or course | 2026-12-25, confirmed | 2026-12-25: [Scaling game servers to zero without losing the player who wakes them](https://dev.to/valgulnecron/scaling-game-servers-to-zero-without-losing-the-player-who-wakes-them-3f7o) |
 
 ### Only in the maintainer's own words
 
