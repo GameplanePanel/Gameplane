@@ -134,6 +134,21 @@ set, and read the records back from the zone's authoritative name server.
 
 ### Standalone Helm panel
 
+The amd64 `bundled-db` bucket (spec 055) owns a kind cluster with three workers
+(profile `bundled-db` of `deploy/kind/e2e.sh`), CloudNativePG from
+`deploy/kind/cnpg.sh` and a release installed with `api.db.driver=postgres`, so
+the chart created the panel database. Its tests run one after another and only
+with `GAMEPLANE_E2E_BUNDLED_DB=1`, because they kill database Pods, stop workers
+with `docker pause` and uninstall the release: a new install
+(`TestBundledDB_NewInstall`), the loss of the main copy, of its machine and of
+two copies under continuous writes (`TestBundledDB_SurvivesLosingCopies`), a
+replaced certificate authority (`TestBundledDB_RenewedCA`), uninstall and
+reinstall (`TestBundledDB_UninstallKeepsDatabase`) and a panel-only release on
+its own bundled database (`TestStandaloneBundledDB_Lifecycle`).
+`TestNetworkIsolation_BundledDatabase` runs in the `network-isolation` bucket,
+whose CI leg installs CloudNativePG, and `TestBundledDB_MissingCloudNativePG`
+in the `standalone` bucket, whose cluster has none.
+
 The amd64 `standalone` bucket runs `TestStandalone_HelmPanelLifecycle` (spec 025,
 OD-6 and OD-7). It installs the chart's panel-only profile (`api.standalone=true`,
 `operator.enabled=false`, `web.enabled=false`) as a second Helm release in the

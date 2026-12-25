@@ -22,6 +22,12 @@
 #   3. The line or ±2 lines contain "# Example:" or "<!-- Example -->", OR
 #   4. The line contains "<!-- doc-versions: historical -->" (OD-14), OR
 #   5. The line contains "<!-- doc-versions: dependency -->" (OD-11): the version belongs to a dependency, not to Gameplane.
+#   6. The line names the cloudnative-pg chart and the version is the chart version that
+#      deploy/kind/cnpg.sh installs in CI (spec 055, FR-011).
+#
+# CloudNativePG (spec 055, FR-011):
+#   Every "CloudNativePG X.Y.Z" in an audited file must be the version deploy/kind/cnpg.sh
+#   installs, so the guides name the version CI tests.
 #
 #   Both bare v?0.X.Y and -(beta|rc).N pre-release versions are now matched (OD-011).
 #   Note: A candidate preceded by a digit, letter, or '.', or followed by a fourth numeric
@@ -30,6 +36,7 @@
 # Test overrides:
 #   DOC_VERSIONS_CHART: path to test Chart.yaml (default: charts/gameplane/Chart.yaml)
 #   DOC_VERSIONS_FILES: space-separated list of files to audit (default: 17 files below)
+#   DOC_VERSIONS_CNPG: path to the script that pins CloudNativePG (default: deploy/kind/cnpg.sh)
 #
 # Exit codes:
 #   0 = all version strings match current appVersion or are allowlisted
@@ -57,6 +64,15 @@ current_version=$(sed -n '6p' "$chart_file" | sed 's/^appVersion:[[:space:]]*"\?
 
 if [[ -z "$current_version" ]]; then
     echo "✗ Error: Could not extract appVersion from $chart_file:6"
+    exit 1
+fi
+
+# The CloudNativePG chart and application versions CI installs.
+cnpg_file="${DOC_VERSIONS_CNPG:-deploy/kind/cnpg.sh}"
+cnpg_chart_version=$(sed -n 's/^CNPG_CHART_VERSION="\(.*\)"$/\1/p' "$cnpg_file" 2>/dev/null || true)
+cnpg_version=$(sed -n 's/^CNPG_VERSION="\(.*\)"$/\1/p' "$cnpg_file" 2>/dev/null || true)
+if [[ -z "$cnpg_chart_version" || -z "$cnpg_version" ]]; then
+    echo "✗ Error: Could not read CNPG_CHART_VERSION and CNPG_VERSION from $cnpg_file"
     exit 1
 fi
 
@@ -138,6 +154,11 @@ for file in "${audited_files[@]}"; do
                 continue
             fi
 
+            # The cloudnative-pg chart version CI installs is current too.
+            if [[ "$match_normalized" == "$cnpg_chart_version" && "$line_content" == *cloudnative-pg* ]]; then
+                continue
+            fi
+
             # Match is not current version; check for allowlist markers
             is_allowlisted=0
 
@@ -168,6 +189,16 @@ for file in "${audited_files[@]}"; do
             fi
         done <<< "$version_matches"
     done < <(grep -nE '(^|[^0-9A-Za-z.])v?0\.[0-9]+\.[0-9]+' "$file" || true)
+
+    # Every full CloudNativePG version named in the file is the one CI installs.
+    while IFS= read -r line_data; do
+        line_num="${line_data%%:*}"
+        while IFS= read -r named; do
+            if [[ -n "$named" && "$named" != "$cnpg_version" ]]; then
+                version_errors+=("$file:$line_num: CloudNativePG $named ($cnpg_file installs $cnpg_version)")
+            fi
+        done < <(echo "${line_data#*:}" | grep -oE 'CloudNativePG [0-9]+\.[0-9]+\.[0-9]+' | sed 's/^CloudNativePG //')
+    done < <(grep -nE 'CloudNativePG [0-9]+\.[0-9]+\.[0-9]+' "$file" || true)
 done
 
 # Report results. Missing-file failures were already echoed as they were

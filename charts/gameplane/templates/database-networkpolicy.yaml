@@ -1,0 +1,50 @@
+{{- /*
+Only the panel, the other copies and CloudNativePG reach the bundled database
+(spec 055, FR-007). Enforced where the cluster's network plugin enforces
+NetworkPolicy.
+*/ -}}
+{{- $db := include "gameplane.database" . | fromJson }}
+{{- if $db.bundled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gameplane-db
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: gameplane-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gameplane-api
+      ports:
+        - { protocol: TCP, port: 5432 }
+    # Replication between the copies, and their status port.
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: gameplane-db
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 8000 }
+    # CloudNativePG, in whatever namespace it is installed.
+    - from:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 8000 }
+    {{- with (and .Values.serviceMonitors.enabled .Values.serviceMonitors.scrapeNamespaceSelector) }}
+    # Metrics of each copy, for the Prometheus namespace named for the agents.
+    - from:
+        - namespaceSelector: {{- toYaml . | nindent 12 }}
+      ports:
+        - { protocol: TCP, port: 9187 }
+    {{- end }}
+{{- end }}

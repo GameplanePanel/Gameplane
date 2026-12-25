@@ -560,7 +560,7 @@ EOF
 }
 
 bucket_network_isolation() {
-	printf '%s\n' TestNetworkIsolation_EnforcedAndUpgrade TestNetworkIsolation_ProbeOutput
+	printf '%s\n' TestNetworkIsolation_EnforcedAndUpgrade TestNetworkIsolation_ProbeOutput TestNetworkIsolation_BundledDatabase
 }
 
 # standalone owns its cluster (spec 025 OD-7): TestStandalone_HelmPanelLifecycle
@@ -574,6 +574,7 @@ bucket_network_isolation() {
 bucket_standalone() { cat <<'EOF'
 TestStandalone_HelmPanelLifecycle
 TestStandalone_ThemeSourceInstall
+TestBundledDB_MissingCloudNativePG
 EOF
 }
 
@@ -612,8 +613,27 @@ TestDNS_ProviderHetzner
 EOF
 }
 
+# bundled-db (spec 055) owns a kind cluster with three workers, CloudNativePG
+# (deploy/kind/cnpg.sh) and a release whose panel database the chart created
+# (profile bundled-db of deploy/kind/e2e.sh). The tests run one after another,
+# in this order: they kill database Pods, stop workers with `docker pause` and
+# uninstall the release, so they run only with GAMEPLANE_E2E_BUNDLED_DB=1.
+# TestBundledDB_UninstallKeepsDatabase replaces the API Pod and comes after
+# the drills that need the first one. TestStandaloneBundledDB_Lifecycle
+# installs a panel-only release with its own database in e2e-standalone-panel.
+# Login tally: four e2e-admin logins and one against the standalone panel's
+# own limiter. amd64 only, like sftp.
+bucket_bundled_db() { cat <<'EOF'
+TestBundledDB_NewInstall
+TestBundledDB_SurvivesLosingCopies
+TestBundledDB_RenewedCA
+TestBundledDB_UninstallKeepsDatabase
+TestStandaloneBundledDB_Lifecycle
+EOF
+}
+
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns bundled-db
 }
 
 list_bucket() {
@@ -647,6 +667,7 @@ list_bucket() {
 	sftp) bucket_sftp ;;
 	themes) bucket_themes ;;
 	dns) bucket_dns ;;
+	bundled-db) bucket_bundled_db ;;
 	monitoring) bucket_monitoring ;;
 	*)
 		echo "unknown bucket: $1 (known: $(bucket_names | tr '\n' ' '))" >&2

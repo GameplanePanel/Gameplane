@@ -65,3 +65,27 @@ WARNING: api.telemetry.receiver.persistence.enabled is false. The bundled
 telemetry receiver stores its aggregates in an emptyDir, so all of them are
 lost whenever its pod restarts.
 {{- end }}
+{{- $db := include "gameplane.database" . | fromJson }}
+{{- if $db.bundled }}
+{{- $b := include "gameplane.databaseBundled" . | fromJson }}
+
+Panel database: PostgreSQL with {{ $b.instances }} {{ ternary "copy" "copies" (eq (int $b.instances) 1) }}, run by CloudNativePG as
+"clusters.postgresql.cnpg.io/gameplane-db" (api.db.driver=postgres).
+It is kept when you uninstall. Watch it start with:
+  kubectl -n {{ .Release.Namespace }} get clusters.postgresql.cnpg.io gameplane-db
+If it stays in "Setting up primary", its volumes cannot be created: check
+  kubectl -n {{ .Release.Namespace }} get pvc,events
+and docs/troubleshooting.md.
+{{- $nodes := 0 }}
+{{- range (dig "items" (list) (lookup "v1" "Node" "" "" | default dict)) }}
+{{- $blocked := dig "spec" "unschedulable" false . }}
+{{- range (dig "spec" "taints" (list) .) }}{{- if has .effect (list "NoSchedule" "NoExecute") }}{{- $blocked = true }}{{- end }}{{- end }}
+{{- if not $blocked }}{{- $nodes = add1 $nodes }}{{- end }}
+{{- end }}
+{{- if and (gt $nodes 0) (lt $nodes (int $b.instances)) }}
+
+WARNING: this cluster has {{ $nodes }} machine(s) that can run the database and
+{{ $b.instances }} copies were asked for, so copies share a machine and do not survive
+its loss. On a single machine set api.db.bundled.instances=1 to save memory.
+{{- end }}
+{{- end }}

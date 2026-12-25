@@ -1,0 +1,86 @@
+{{- /*
+The bundled panel database (spec 055): one PostgreSQL cluster run by
+CloudNativePG, which the administrator installs first. It is kept on
+uninstall, because deleting the Cluster deletes its volumes.
+*/ -}}
+{{- $db := include "gameplane.database" . | fromJson }}
+{{- if $db.bundled }}
+{{- $cnpg := .Capabilities.APIVersions.Has "postgresql.cnpg.io/v1" }}
+{{- /* DatabaseRole exists from CloudNativePG 1.30.0, the oldest supported
+       version. A render that cannot see the cluster and was given no API
+       versions cannot check this. */ -}}
+{{- if and (or $cnpg (eq (include "gameplane.liveCluster" .) "true")) (not (.Capabilities.APIVersions.Has "postgresql.cnpg.io/v1/DatabaseRole")) }}
+{{- fail "The panel database needs CloudNativePG 1.30 or newer, which is not installed. Install it first (https://gameplane.net/docs/installation/#database), or set api.db.driver=sqlite." }}
+{{- end }}
+{{- $b := include "gameplane.databaseBundled" . | fromJson }}
+{{- $images := include "gameplane.databaseImages" . | fromJson }}
+{{- $major := $b.postgresVersion }}
+{{- if and (not $major) $cnpg }}
+{{- /* Keep the major version of the database that exists: a newer chart
+       default must never move it. */ -}}
+{{- $live := lookup "postgresql.cnpg.io/v1" "Cluster" .Release.Namespace "gameplane-db" }}
+{{- $major = dig "metadata" "annotations" "gameplane.local/postgres-major" "" ($live | default dict) }}
+{{- end }}
+{{- $major = $major | default (include "gameplane.databaseDefaultMajor" .) }}
+{{- if not (hasKey $images $major) }}
+{{- fail (printf "api.db.bundled.postgresVersion %q is not supported. Supported: %s" $major (keys $images | sortAlpha | join ", ")) }}
+{{- end }}
+{{- $n := int $b.instances }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: gameplane-db
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    {{- if (.Values.argoCD | default dict).enabled }}
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    {{- end }}
+    gameplane.local/postgres-major: {{ $major | quote }}
+spec:
+  instances: {{ $n }}
+  imageName: {{ index $images $major | quote }}
+  # The panel needs no superuser, so none can sign in over the network.
+  enableSuperuserAccess: false
+  bootstrap:
+    initdb: { database: gameplane, owner: gameplane }
+  # Update the copies first, then switch over: a shorter gap in writes than a
+  # restart of the main copy.
+  primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+  # With one copy the default budget would block draining its machine.
+  enablePDB: {{ gt $n 1 }}
+  storage:
+    size: {{ $b.storageSize | quote }}
+    {{- with $b.storageClassName }}
+    storageClass: {{ . | quote }}
+    {{- end }}
+  resources: {{- toYaml $b.resources | nindent 4 }}
+  affinity:
+    # Preferred, not required: on one machine every copy still starts.
+    enablePodAntiAffinity: true
+    podAntiAffinityType: preferred
+    topologyKey: kubernetes.io/hostname
+    {{- with $b.nodeSelector }}
+    nodeSelector: {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $b.tolerations }}
+    tolerations: {{- toYaml . | nindent 6 }}
+    {{- end }}
+  postgresql:
+    parameters:
+      # Bound the write-ahead log kept for a copy that is away. Without a
+      # limit it grows until the volume is full.
+      wal_keep_size: 128MB
+      max_wal_size: 512MB
+      max_slot_wal_keep_size: 1GB
+    {{- if gt $n 1 }}
+    # A write is confirmed only once a second copy has it. With two copies
+    # that is preferred, so one missing copy does not stop writes.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: {{ ternary "required" "preferred" (gt $n 2) }}
+    {{- end }}
+{{- end }}

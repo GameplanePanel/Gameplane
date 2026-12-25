@@ -112,8 +112,11 @@ def check_api_availability():
         assert term["labelSelector"]["matchLabels"]["app.kubernetes.io/name"] == "gameplane-api"
         assert one(objects, "PodDisruptionBudget", "gameplane-api")["spec"]["maxUnavailable"] == 1
         assert all("persistentVolumeClaim" not in volume for volume in pod["volumes"])
-    for driver in ("sqlite", "postgres"):
-        render({"api": {**ha, "db": {"driver": driver}}}, failure="requires native API mode")
+    # PostgreSQL with no connection of its own is the bundled database, which
+    # has a Secret; a connection string passed as a plain value has none.
+    for db in ({"driver": "sqlite"}, {"driver": "postgres", "dsn": "postgres://panel@db.example/panel"}):
+        render({"api": {**ha, "db": db}}, failure="requires native API mode")
+    render({"api": {**ha, "db": {"driver": "postgres"}}}, api_versions=("postgresql.cnpg.io/v1/Cluster",))
     render({"api": {**ha, "standalone": True}, "operator": {"enabled": False}}, failure="requires native API mode")
     for replicas in (0, 1, -1, 1.5):
         render({"api": {**ha, "replicas": replicas}}, failure="at least two integer")
