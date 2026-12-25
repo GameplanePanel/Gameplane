@@ -1,14 +1,15 @@
 """CI-only checks for the panel database choice and the bundled PostgreSQL (spec 055)."""
-from pathlib import Path
+import os
+import pathlib
+import re
+import shutil
 import subprocess
 import tempfile
+import time
 
 from check_gateway import CHART, one, render
 
 CNPG = ("postgresql.cnpg.io/v1", "postgresql.cnpg.io/v1/DatabaseRole")
-# A k3s HelmChart embeds the packaged chart, base64-encoded, in an annotation
-# that Kubernetes limits to 262,144 bytes: 196,608 bytes before encoding.
-PACKAGE_LIMIT = 196_608
 BUNDLED = {"api": {"db": {"driver": "postgres"}}}
 STANDALONE = {"api": {"standalone": True}, "operator": {"enabled": False}}
 
@@ -95,6 +96,13 @@ def check_bundled_database(base):
     policy = one(objects, "NetworkPolicy", "gameplane-db")
     assert policy["spec"]["podSelector"] == {"matchLabels": {"cnpg.io/cluster": "gameplane-db"}}
     assert policy["spec"]["policyTypes"] == ["Ingress"]
+    # Kept with the database on uninstall, and CloudNativePG only from its namespace.
+    assert policy["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep", policy["metadata"]
+    operator = [peer for rule in policy["spec"]["ingress"] for peer in rule["from"] if "namespaceSelector" in peer]
+    assert operator == [{
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cnpg-system"}},
+        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "cloudnative-pg"}},
+    }], operator
     ports = {port["port"] for rule in policy["spec"]["ingress"] for port in rule["ports"]}
     assert ports == {5432, 8000}, ports
     api_rule = policy["spec"]["ingress"][0]
@@ -108,6 +116,24 @@ def check_bundled_database(base):
     assert metrics_rule == {"from": [{"namespaceSelector": scrape}], "ports": [{"protocol": "TCP", "port": 9187}]}, metrics_rule
     ports = {port["port"] for rule in one(monitored, "NetworkPolicy", "gameplane-db")["spec"]["ingress"] for port in rule["ports"]}
     assert ports == {5432, 8000, 9187}, ports
+    assert one(monitored, "PodMonitor", "gameplane-db")
+    # With monitors on and no namespace named, the metrics port stays closed,
+    # and nothing that needs those metrics is rendered.
+    unnamed = render(merged(base, BUNDLED, {"serviceMonitors": {"enabled": True}, "networkPolicies": {"enabled": False},
+                                            "prometheusRules": {"enabled": True}}),
+                     api_versions=CNPG + ("monitoring.coreos.com/v1",))
+    ports = {port["port"] for rule in one(unnamed, "NetworkPolicy", "gameplane-db")["spec"]["ingress"] for port in rule["ports"]}
+    assert ports == {5432, 8000}, ports
+    assert not [d for d in unnamed if d["kind"] == "PodMonitor" and d["metadata"]["name"] == "gameplane-db"]
+    alerts = [rule["alert"] for group in one(unnamed, "PrometheusRule", "gameplane-database")["spec"]["groups"] for rule in group["rules"]]
+    assert alerts and "GameplaneDatabaseCopiesMissing" not in alerts, alerts
+    # Scrape policies the administrator brings open nothing here, and keep the alerts.
+    external = render(merged(base, BUNDLED, {"serviceMonitors": {"enabled": True, "externallyManagedPolicy": True},
+                                             "prometheusRules": {"enabled": True}}),
+                      api_versions=CNPG + ("monitoring.coreos.com/v1",))
+    ports = {port["port"] for rule in one(external, "NetworkPolicy", "gameplane-db")["spec"]["ingress"] for port in rule["ports"]}
+    assert ports == {5432, 8000}, ports
+    assert one(external, "PodMonitor", "gameplane-db")
 
 
 def check_copies():
@@ -170,14 +196,296 @@ def check_postgres_ha():
            failure="api.postgresHA.enabled requires native API mode")
 
 
-def check_package_size():
-    """The packaged chart must still fit a k3s HelmChart."""
-    with tempfile.TemporaryDirectory() as directory:
-        result = subprocess.run(["helm", "package", str(CHART), "--destination", directory],
-                                capture_output=True, text=True, check=False)
+def job_pod(objects, name):
+    return one(objects, "CronJob", name)["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+
+
+def check_backups(base):
+    """Backups are on by default, on their own kept volume, with a suspended restore and no Kubernetes token."""
+    objects = render(merged(base, BUNDLED), api_versions=CNPG)
+    claim = one(objects, "PersistentVolumeClaim", "gameplane-db-backups")
+    assert claim["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+    assert claim["spec"]["resources"]["requests"]["storage"] == "2Gi"
+    backup, restore = one(objects, "CronJob", "gameplane-db-backup"), one(objects, "CronJob", "gameplane-db-restore")
+    assert backup["spec"]["schedule"] == "17 3 * * *" and backup["spec"]["suspend"] is False
+    assert backup["spec"]["concurrencyPolicy"] == "Forbid"
+    assert restore["spec"]["suspend"] is True
+    # An offline render cannot know that the database is new: no job that runs at once.
+    assert not [job for job in kinds(objects, "Job") if job["metadata"]["name"].startswith("gameplane-db-")]
+    image = one(objects, "Cluster", "gameplane-db")["spec"]["imageName"]
+    for name, steps in (("gameplane-db-backup", ["all"]), ("gameplane-db-restore", ["restore"])):
+        pod = job_pod(objects, name)
+        assert pod["automountServiceAccountToken"] is False and pod["restartPolicy"] == "Never"
+        assert pod["securityContext"]["runAsUser"] == 26 and pod["securityContext"]["runAsNonRoot"] is True
+        assert [c["name"] for c in pod["containers"]] == steps and "initContainers" not in pod, pod
+        for container in pod["containers"]:
+            assert container["image"] == image, container["image"]
+            assert container["securityContext"] == {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+                                                    "capabilities": {"drop": ["ALL"]}}
+            assert env(container, "DSN")["valueFrom"]["secretKeyRef"] == {"name": "gameplane-db-app", "key": "uri"}
+            assert env(container, "PGSSLMODE")["value"] == "verify-full"
+            assert "envFrom" not in container
+    assert env(job_pod(objects, "gameplane-db-backup")["containers"][0], "KEEP_DAYS")["value"] == "7"
+    assert env(job_pod(objects, "gameplane-db-restore")["containers"][0], "BACKUP")["value"] == ""
+    # The jobs' labels are the ones the database's network policy lets in.
+    rule = one(objects, "NetworkPolicy", "gameplane-db")["spec"]["ingress"][1]
+    allowed = rule["from"][0]["podSelector"]["matchExpressions"][0]["values"]
+    for name in ("gameplane-db-backup", "gameplane-db-restore"):
+        labels = one(objects, "CronJob", name)["spec"]["jobTemplate"]["spec"]["template"]["metadata"]["labels"]
+        assert labels["app.kubernetes.io/name"] in allowed, (labels, allowed)
+    assert [port["port"] for port in rule["ports"]] == [5432]
+
+    # Settings.
+    custom = {"api": {"db": {"bundled": {"backup": {"schedule": "5 1 * * *", "keepDays": 30,
+                                                     "storage": {"size": "10Gi", "storageClassName": "slow"}}}}}}
+    objects = render(merged(base, BUNDLED, custom), api_versions=CNPG)
+    claim = one(objects, "PersistentVolumeClaim", "gameplane-db-backups")
+    assert claim["spec"]["storageClassName"] == "slow" and claim["spec"]["resources"]["requests"]["storage"] == "10Gi"
+    assert one(objects, "CronJob", "gameplane-db-backup")["spec"]["schedule"] == "5 1 * * *"
+    assert env(job_pod(objects, "gameplane-db-backup")["containers"][0], "KEEP_DAYS")["value"] == "30"
+    render(merged(BUNDLED, {"api": {"db": {"bundled": {"backup": {"keepDays": 0}}}}}), api_versions=CNPG,
+           failure="api.db.bundled.backup.keepDays must be a whole number, 1 or more")
+
+    # Off: no volume and no job, and the database itself is unchanged.
+    off = render(merged(base, BUNDLED, {"api": {"db": {"bundled": {"backup": {"enabled": False}}}}}), api_versions=CNPG)
+    assert not kinds(off, "CronJob") and not [c for c in kinds(off, "PersistentVolumeClaim") if c["metadata"]["name"] == "gameplane-db-backups"]
+    assert one(off, "Cluster", "gameplane-db")
+    # SQLite and an own server get none of it.
+    for values in ({}, {"api": {"db": {"driver": "postgres", "existingSecret": "own"}}}):
+        assert not [c for c in kinds(render(merged(base, values)), "CronJob") if c["metadata"]["name"].startswith("gameplane-db-")]
+
+    # S3: the clean-up of the volume and the dump first, so that neither waits for S3, then restic with the Secret's variables.
+    s3 = {"api": {"db": {"bundled": {"backup": {"s3": {"existingSecret": "db-s3"}}}}}}
+    objects = render(merged(base, BUNDLED, s3), api_versions=CNPG)
+    pod = job_pod(objects, "gameplane-db-backup")
+    assert [c["name"] for c in pod["initContainers"]] == ["all"] and [c["name"] for c in pod["containers"]] == ["s3"]
+    restic = pod["containers"][0]
+    # A second try of one job finds the backup of the first by the job's own id.
+    for container in pod["initContainers"] + pod["containers"]:
+        assert env(container, "JOB")["valueFrom"]["fieldRef"]["fieldPath"] == "metadata.labels['batch.kubernetes.io/controller-uid']"
+    assert restic["image"] == "restic/restic:0.19.1", restic["image"]
+    assert restic["envFrom"] == [{"secretRef": {"name": "db-s3"}}]
+    # The S3 step never sees the database's password, and the dump never sees the S3 keys.
+    assert not [e for e in restic["env"] if e["name"] == "DSN"] and "envFrom" not in pod["initContainers"][0]
+    pod = job_pod(objects, "gameplane-db-restore")
+    assert [c["name"] for c in pod["initContainers"]] == ["fetch"] and [c["name"] for c in pod["containers"]] == ["restore"]
+    render(merged(BUNDLED, s3, {"operator": {"resticImage": ""}}), api_versions=CNPG, failure="needs operator.resticImage")
+
+    # Every step runs the lock first and then its script, as one text.
+    for name, script in (("gameplane-db-backup", "db-backup.sh"), ("gameplane-db-restore", "db-restore.sh")):
+        pod = job_pod(objects, name)
+        for container in pod["initContainers"] + pod["containers"]:
+            assert container["args"] == [script_text(script)], container["name"]
+        result = subprocess.run(["sh", "-n"], input=script_text(script), capture_output=True, text=True, check=False)
         assert result.returncode == 0, result.stderr
-        size = next(Path(directory).glob("gameplane-*.tgz")).stat().st_size
-    assert size <= PACKAGE_LIMIT, f"packaged chart is {size} bytes, limit {PACKAGE_LIMIT}"
+
+
+def script_text(script):
+    """A job's script as the chart passes it: the lock of the backup volume, then the script."""
+    return (CHART / "files" / "db-lock.sh").read_text() + "\n" + (CHART / "files" / script).read_text()
+
+
+STUBS = {
+    "psql": """case "$*" in
+*"-f "*) for a; do last=$a; done; cp "$last" "$STUB/applied" ;;
+*pg_stat_activity*) echo 0 ;;
+*to_regclass*) echo t ;;
+*"from users"*) echo "$STUB_USERS" ;;
+*) echo 1 ;;
+esac""",
+    # STUB_DUMP: fails (no room), steal (another job takes the lock meanwhile), slow (to be stopped).
+    "pg_dump": """while [ "$1" != -f ]; do shift; done
+echo dump >"$2"
+case "${STUB_DUMP:-}" in
+fails) echo "pg_dump: error: could not write to output file: No space left on device" >&2; exit 1 ;;
+steal) echo other >"$(dirname "$2")/.lock/owner" ;;
+slow) exec sleep 60 ;;
+esac""",
+    # A file that is cut short has a good list of contents and cannot be read to its end.
+    "pg_restore": """case "$*" in *--list*) exit 0 ;; esac
+while [ "$1" != -f ]; do shift; done
+[ -z "${STUB_CUT:-}" ] || { echo "pg_restore: error: could not read from input file: end of file" >&2; exit 1; }
+[ "$2" = /dev/null ] || printf '%s\n' 'CREATE SCHEMA public;' 'CREATE TABLE users ();' '-- PostgreSQL database dump complete' >"$2\"""",
+    # STUB_S3: away (every command fails), holds (earlier snapshots exist).
+    "restic": """echo "$*" >>"$STUB/restic"
+[ "${STUB_S3:-}" != away ] || exit 1
+case "$1" in snapshots) [ "${STUB_S3:-}" != holds ] && echo '[]' || echo '[{"id":"abc"}]' ;; esac""",
+    "grep": """[ -z "${STUB_GREP_FAILS:-}" ] || { echo 'CREATE TABLE half'; exit 2; }
+exec REALGREP "$@\"""",
+}
+OLD = "gameplane-20260101T000000Z.dump"
+
+
+def check_backup_scripts():
+    """Runs the two scripts with stand-ins for the database and S3 tools."""
+    with tempfile.TemporaryDirectory() as root:
+        root = pathlib.Path(root)
+        (root / "bin").mkdir()
+        for name, body in STUBS.items():
+            stub = root / "bin" / name
+            stub.write_text("#!/bin/sh\n" + body.replace("REALGREP", shutil.which("grep")) + "\n")
+            stub.chmod(0o755)
+
+        def command(script, volume, **env):
+            (root / volume / "backups").mkdir(parents=True, exist_ok=True)
+            (root / volume / "tmp").mkdir(exist_ok=True)
+            # The scripts' two fixed folders become folders of this run.
+            text = re.sub(r"(?<![\w/])/(backups|tmp)\b", lambda m: f"{root}/{volume}/{m.group(1)}", script_text(script))
+            env = {"PATH": f"{root}/bin:{os.environ['PATH']}", "STUB": f"{root}/{volume}", "DSN": "x", "KEEP_DAYS": "7",
+                   "STUB_USERS": "1", "LOCK_WAIT": "0", "HOSTNAME": "job", **env}
+            return ["sh", "-ceu", text], env
+
+        def run(script, volume, **env):
+            args, env = command(script, volume, **env)
+            return subprocess.run(args, capture_output=True, text=True, check=False, env=env)
+
+        def made(volume, name):
+            path = root / volume / name
+            return path.read_text() if path.exists() else ""
+
+        def files(volume, pattern="*"):
+            return sorted(path.name for path in (root / volume / "backups").glob(pattern))
+
+        def aged(volume, name, days=0, hours=0, text="dump"):
+            path = root / volume / "backups" / name
+            path.mkdir() if name == ".lock" else path.write_text(text)
+            then = time.time() - days * 86400 - hours * 3600
+            os.utime(path, (then, then))
+
+        def free(volume):
+            """No lock and no unfinished file stay behind."""
+            return not files(volume, ".lock*") and not files(volume, "*.part")
+
+        # A restore applies the whole backup in one script, and first saves what the database holds.
+        (root / "a" / "backups").mkdir(parents=True)
+        (root / "a" / "backups" / OLD).write_text("dump")
+        result = run("db-restore.sh", "a", STEP="restore", BACKUP="")
+        assert result.returncode == 0, result.stdout + result.stderr
+        applied = made("a", "applied").splitlines()
+        assert applied == ["drop schema public cascade; create schema public;", "CREATE TABLE users ();", "-- PostgreSQL database dump complete"], applied
+        assert len(files("a", "before-restore-*.dump")) == 1 and free("a"), files("a")
+        # A step that fails while the script is written leaves the database alone.
+        (root / "a" / "applied").unlink()
+        result = run("db-restore.sh", "a", STEP="restore", BACKUP="", STUB_GREP_FAILS="1")
+        assert result.returncode != 0 and not made("a", "applied") and free("a"), result.stdout + result.stderr
+        # So does a backup file that cannot be read to its end, and a volume without room for the copy from before.
+        result = run("db-restore.sh", "a", STEP="restore", BACKUP="", STUB_CUT="1")
+        assert result.returncode != 0 and not made("a", "applied") and free("a"), result.stdout + result.stderr
+        result = run("db-restore.sh", "a", STEP="restore", BACKUP="", STUB_DUMP="fails")
+        assert result.returncode != 0 and "no room to save" in result.stdout and not made("a", "applied"), result.stdout + result.stderr
+        assert len(files("a", "before-restore-*.dump")) == 1 and free("a"), files("a")
+
+        # An empty database with older backups on the volume is not a good run,
+        # and the S3 step of a job that wrote no file sends nothing.
+        result = run("db-backup.sh", "a", STEP="all", STUB_USERS="0")
+        assert result.returncode == 1 and "restore one" in result.stdout and free("a"), result.stdout + result.stderr
+        result = run("db-backup.sh", "a", STEP="s3")
+        assert result.returncode == 0 and " backup " not in made("a", "restic") and free("a"), result.stdout + result.stderr
+        # A new install has nothing to back up yet: on the volume, and on S3.
+        result = run("db-backup.sh", "b", STEP="all", STUB_USERS="0")
+        assert result.returncode == 0 and not files("b", "*.dump") and free("b"), result.stdout + result.stderr
+        result = run("db-backup.sh", "b", STEP="s3")
+        assert result.returncode == 0 and "nothing to send" in result.stdout, result.stdout + result.stderr
+        # A lost cluster with an empty new volume, and backups on S3: not a good run, or the backups would grow old unseen.
+        result = run("db-backup.sh", "b", STEP="s3", STUB_S3="holds")
+        assert result.returncode == 1 and "S3 holds backups" in result.stdout and free("b"), result.stdout + result.stderr
+        # S3 that cannot be asked is not "nothing there".
+        result = run("db-backup.sh", "b", STEP="s3", STUB_S3="away")
+        assert result.returncode == 1 and "could not be asked" in result.stdout and free("b"), result.stdout + result.stderr
+
+        # The S3 step sends the file that its own job wrote.
+        result = run("db-backup.sh", "a", STEP="all", JOB="one")
+        assert result.returncode == 0 and free("a"), result.stdout + result.stderr
+        name = made("a", "tmp/dumped").strip()
+        assert name and name != OLD and name in files("a"), name
+        result = run("db-backup.sh", "a", STEP="s3")
+        assert result.returncode == 0 and f"backups/{name}" in made("a", "restic") and free("a"), result.stdout + result.stderr
+        # While S3 is away the job fails, and each new try sends the same file: the volume does not fill.
+        result = run("db-backup.sh", "a", STEP="s3", STUB_S3="away")
+        assert result.returncode != 0 and name in files("a") and free("a"), result.stdout + result.stderr
+        (root / "a" / "tmp" / "dumped").unlink()
+        time.sleep(1.1)
+        before = files("a", "gameplane-*.dump")
+        result = run("db-backup.sh", "a", STEP="all", JOB="one")
+        assert result.returncode == 0 and "earlier try" in result.stdout, result.stdout + result.stderr
+        assert files("a", "gameplane-*.dump") == before and made("a", "tmp/dumped").strip() == name, files("a")
+        # Another night is another job, with a backup of its own.
+        result = run("db-backup.sh", "a", STEP="all", JOB="two")
+        assert result.returncode == 0 and len(files("a", "gameplane-*.dump")) == len(before) + 1, files("a")
+
+        # A backup that cannot be read to its end is not kept, not named for S3, and nothing is deleted for it.
+        (root / "c" / "backups").mkdir(parents=True)
+        aged("c", OLD, days=30)
+        result = run("db-backup.sh", "c", STEP="all", JOB="three", STUB_CUT="1")
+        assert result.returncode != 0 and files("c") == [OLD] and not made("c", "tmp/dumped"), (result.stdout + result.stderr, files("c"))
+        result = run("db-backup.sh", "c", STEP="s3")
+        assert " backup " not in made("c", "restic"), made("c", "restic")
+        # A volume without room: a clear message, the good backup stays.
+        result = run("db-backup.sh", "c", STEP="all", STUB_DUMP="fails")
+        assert result.returncode != 0 and "If the volume is full" in result.stdout and files("c") == [OLD], (result.stdout + result.stderr, files("c"))
+
+        # Clean-up: files past the days to keep go, also those of a restore and those left by a
+        # killed job, before the new backup is written and whatever S3 does later.
+        aged("c", "gameplane-20260102T000000Z.dump", days=8)
+        aged("c", "gameplane-20260103T000000Z.dump", days=6)
+        aged("c", "before-restore-20260101T000000Z.dump", days=8)
+        aged("c", "before-restore-20260104T000000Z.dump", days=1)
+        aged("c", "gameplane-20260105T000000Z.dump.part", days=2)
+        aged("c", "gameplane-20260106T000000Z.dump.part", hours=1)
+        aged("c", ".job-old", days=2)
+        result = run("db-backup.sh", "c", STEP="all", JOB="four")
+        assert result.returncode == 0, result.stdout + result.stderr
+        kept = files("c")
+        new = made("c", "tmp/dumped").strip()
+        assert kept == sorted(["gameplane-20260103T000000Z.dump", "before-restore-20260104T000000Z.dump",
+                               "gameplane-20260106T000000Z.dump.part", new, ".job-four"]), kept
+        result = run("db-backup.sh", "c", STEP="s3", STUB_S3="away")
+        assert result.returncode != 0 and new in files("c"), result.stdout + result.stderr
+        # The newest backup stays whatever its age: here the database is empty, so the run fails and deletes nothing.
+        (root / "d" / "backups").mkdir(parents=True)
+        aged("d", OLD, days=30)
+        result = run("db-backup.sh", "d", STEP="all", STUB_USERS="0")
+        assert result.returncode == 1 and files("d") == [OLD], files("d")
+
+        # One lock for backup, S3 step and restore: none starts while another job holds it, and none removes it.
+        (root / "e" / "backups").mkdir(parents=True)
+        aged("e", OLD)
+        aged("e", ".lock")
+        (root / "e" / "backups" / ".lock" / "owner").write_text("other\n")
+        (root / "e" / "tmp").mkdir()
+        (root / "e" / "tmp" / "dumped").write_text(OLD + "\n")
+        for script, step in (("db-backup.sh", "all"), ("db-backup.sh", "s3"), ("db-restore.sh", "restore")):
+            result = run(script, "e", STEP=step, BACKUP="")
+            assert result.returncode == 1 and "still holds the backup volume" in result.stdout and "other" in result.stdout, (step, result.stdout + result.stderr)
+            assert made("e", "backups/.lock/owner") == "other\n" and files("e", "*.dump") == [OLD] and not made("e", "applied") and not made("e", "restic"), step
+        # The step that only fetches from S3 touches neither the volume nor the database, and needs no lock.
+        result = run("db-restore.sh", "e", STEP="fetch", BACKUP="s3:latest")
+        assert result.returncode == 0 and "restore latest" in made("e", "restic"), result.stdout + result.stderr
+        (root / "e" / "restic").unlink()
+        # A lock of a job that was killed is taken over after two hours, not before.
+        os.utime(root / "e" / "backups" / ".lock", (time.time() - 3600,) * 2)
+        result = run("db-restore.sh", "e", STEP="restore", BACKUP="")
+        assert result.returncode == 1 and not made("e", "applied"), result.stdout + result.stderr
+        os.utime(root / "e" / "backups" / ".lock", (time.time() - 3 * 3600,) * 2)
+        result = run("db-restore.sh", "e", STEP="restore", BACKUP="")
+        assert result.returncode == 0 and made("e", "applied") and free("e"), result.stdout + result.stderr
+        # A job whose lock was taken over meanwhile leaves the lock of the other job alone.
+        result = run("db-backup.sh", "e", STEP="all", STUB_DUMP="steal")
+        assert result.returncode == 0 and made("e", "backups/.lock/owner") == "other\n", result.stdout + result.stderr
+        shutil.rmtree(root / "e" / "backups" / ".lock")
+        (root / "e" / "applied").unlink()
+
+        # A job that is stopped ends at once, stops its command and frees the lock.
+        for script, step in (("db-backup.sh", "all"), ("db-restore.sh", "restore")):
+            args, env = command(script, "e", STEP=step, BACKUP=OLD, STUB_DUMP="slow")
+            with subprocess.Popen(args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as job:
+                end = time.time() + 10
+                while not files("e", "*.part") and time.time() < end:
+                    time.sleep(0.1)
+                assert files("e", "*.part") and files("e", ".lock"), files("e")
+                job.terminate()
+                assert job.wait(timeout=10) == 143, job.returncode
+            assert free("e") and not made("e", "applied"), (step, files("e"))
 
 
 def main():
@@ -188,7 +496,9 @@ def main():
     check_settings()
     check_cloudnativepg_requirement()
     check_postgres_ha()
-    check_package_size()
+    check_backups({})
+    check_backups(STANDALONE)
+    check_backup_scripts()
 
 
 if __name__ == "__main__":

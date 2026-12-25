@@ -326,6 +326,24 @@ api:
         limits: { memory: 512Mi }
       nodeSelector: {}
       tolerations: []
+      # Namespace CloudNativePG runs in. Only its Pods there, the panel and the
+      # copies themselves may reach the database.
+      operatorNamespace: cnpg-system
+      # A dump of the database every day, on its own volume in this cluster,
+      # and files older than keepDays removed. A lost cluster loses these
+      # backups too: name a Secret under s3 to also send each one to
+      # S3-compatible storage with restic. Its keys are RESTIC_REPOSITORY,
+      # RESTIC_PASSWORD, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. The
+      # Secret is also mounted at /s3, for a private CA (RESTIC_CACERT).
+      backup:
+        enabled: true
+        schedule: "17 3 * * *"
+        keepDays: 7
+        storage:
+          size: 2Gi
+          storageClassName: ""
+        s3:
+          existingSecret: ""
 
   # Standalone encryption keys use separate storage configured under panelKey.
   panelKey:

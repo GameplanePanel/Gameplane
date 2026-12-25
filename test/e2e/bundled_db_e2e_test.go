@@ -280,11 +280,6 @@ func bundledDBPauseNode(t *testing.T, node string) func() {
 func bundledDBKeepAPIOff(t *testing.T, nodes ...string) func() {
 	t.Helper()
 	ctx := t.Context()
-	for _, node := range nodes {
-		if out, err := envInstance.Kubectl(ctx, "cordon", node); err != nil {
-			t.Fatalf("cordon %s: %v: %s", node, err, out)
-		}
-	}
 	var once sync.Once
 	uncordon := func() {
 		once.Do(func() {
@@ -295,7 +290,14 @@ func bundledDBKeepAPIOff(t *testing.T, nodes ...string) func() {
 			}
 		})
 	}
+	// Registered first, so a cordon that fails part-way still gives the
+	// nodes back to the tests that follow.
 	t.Cleanup(uncordon)
+	for _, node := range nodes {
+		if out, err := envInstance.Kubectl(ctx, "cordon", node); err != nil {
+			t.Fatalf("cordon %s: %v: %s", node, err, out)
+		}
+	}
 	selector := metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=gameplane-api"}
 	pods, err := envInstance.K8s.CoreV1().Pods(bundledDBNamespace).List(ctx, selector)
 	if err != nil {
@@ -401,5 +403,35 @@ func TestBundledDB_NewInstall(t *testing.T) {
 	}
 	if out, err := bundledDBQuery(ctx, bundledDBNamespace, primary, "SHOW synchronous_standby_names"); err != nil || !strings.HasPrefix(out, "ANY 1") {
 		t.Fatalf("synchronous_standby_names = %q (%v), want ANY 1 (...)", out, err)
+	}
+
+	// The alert GameplaneDatabaseNoConfirmingCopy reads a metric that the
+	// chart asks the main copy for (ConfigMap gameplane-db-monitoring). The
+	// main copy serves it with both other copies confirming, and a copy that
+	// follows serves no such series: the alert must not read a stale one.
+	const confirming = "cnpg_gameplane_replication_confirming"
+	metrics := func(pod string) (string, error) {
+		return envInstance.Kubectl(ctx, "exec", "-n", bundledDBNamespace, pod, "-c", "postgres", "--", "bash", "-c",
+			`exec 3<>/dev/tcp/127.0.0.1/9187; printf 'GET /metrics HTTP/1.0\r\n\r\n' >&3; cat <&3`)
+	}
+	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
+		out, err := metrics(primary)
+		if err != nil {
+			return false, err.Error()
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, confirming+" ") {
+				return strings.TrimSpace(strings.TrimPrefix(line, confirming)) == "2", line
+			}
+		}
+		return false, "the main copy serves no " + confirming
+	})
+	following, err := envInstance.K8s.CoreV1().Pods(bundledDBNamespace).List(ctx, metav1.ListOptions{LabelSelector: "cnpg.io/cluster=" + bundledDBName + ",cnpg.io/instanceRole=replica"})
+	if err != nil || len(following.Items) != 2 {
+		t.Fatalf("copies that follow: %d (%v), want 2", len(following.Items), err)
+	}
+	out, err = metrics(following.Items[0].Name)
+	if err != nil || !strings.Contains(out, "cnpg_collector_up") || strings.Contains(out, "\n"+confirming+" ") {
+		t.Fatalf("metrics of the following copy %s (%v) must hold no %s:\n%.2000s", following.Items[0].Name, err, confirming, out)
 	}
 }

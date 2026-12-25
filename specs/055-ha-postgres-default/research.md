@@ -81,7 +81,7 @@ In commands, always write `clusters.postgresql.cnpg.io`: plain `cluster` means G
 
 **Alternative**: CloudNativePG's Barman Cloud plugin restores to any moment, but is another component to install and update, and its archive cannot be read by a newer PostgreSQL major version. Someone who needs that runs their own PostgreSQL, which has a tested procedure (`docs/panel-recovery.md`).
 
-**Not tried**: the S3 step. The prototype covered the local volume only.
+**Tried** (PR 3, a kind cluster with one copy and an S3 server in it): a backup sent to S3 on every run. With the database, its volume and the backup volume deleted, a new install plus a restore of `s3:latest` had the admin back 26 seconds after the restore was started. Three things changed on the way: the repository is created by `restic init` (asking first whether it exists retried for 15 minutes on a missing bucket), old snapshots are grouped by host and tag (the default groups by path, and every file has its own path), and a database whose panel has no user is not backed up, because the empty first backup of the new install had become the newest snapshot.
 
 ## R7. PostgreSQL versions
 
@@ -102,6 +102,8 @@ In commands, always write `clusters.postgresql.cnpg.io`: plain `cluster` means G
 **Rationale**: the same steps work for a bad change, a lost database and a new cluster, because a new install only has to create an empty database first.
 
 **Tried**: deleted all users, the job refused while the panel ran, then restored in under 5 seconds with the user back. The audit log check after a restore was not tried and belongs to FR-022's test.
+
+**Tried again** (PR 3): with the database and its volume deleted, the install command plus the command block of `docs/panel-recovery.md` had the panel back in 22 seconds on one copy. The block waits for the new database itself, because the restore started before a recreated database answered. CI measures the same on three copies against SC-005 (`TestBundledDB_Recovery` logs the time), and checks the audit log after each restore.
 
 ## R9. Versions
 
@@ -125,3 +127,5 @@ CloudNativePG's Pods serve metrics on port 9187. With `serviceMonitors.enabled` 
 ## R12. Chart size
 
 The packaged chart grew from 184,570 to 187,415 bytes. The limit is about 196 kB.
+
+**After the backup part (2026-12-24).** Packaged with Helm 4, as CI and the release do, the chart is 199,119 bytes with the backups of PR 3, above the 196,608 bytes a k3s `HelmChart` can embed (262,144 bytes after base64). A `helm install` from the registry has no such limit. The maintainer decided on 2026-12-24 that this feature changes nothing for it and that the size is brought back under the limit for 0.7.0 ([OD-8](OPEN-DECISIONS.md)). So the chart check of this feature does not test the size.
