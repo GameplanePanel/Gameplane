@@ -5,6 +5,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -776,8 +777,10 @@ func validateAndProtectGameServer(
 		}
 	}
 
-	// 3b. Validate spec.networking.dns.publicMappings
-	if !isAdmin {
+	// 3b. Validate spec.networking.dns.publicMappings. The wildcard must
+	// cover this server's cluster and namespace: one held on another cluster
+	// does not count, and one held on this namespace alone does.
+	if u == nil || (u.Role != "admin" && !u.Can("*", true, cl, ns)) {
 		if err := protectPublicMappings(desired, live); err != nil {
 			return err
 		}
@@ -964,7 +967,7 @@ func protectPublicMappings(desired, live *unstructured.Unstructured) error {
 	have, hasHave, _ := unstructured.NestedSlice(live.Object, fields...)
 	hasHave = hasHave && len(have) > 0
 	switch {
-	case hasWant && (!hasHave || !reflect.DeepEqual(want, have)):
+	case hasWant && (!hasHave || !sameJSON(want, have)):
 		return errPublicMappingsAdminOnly
 	case !hasWant && hasHave:
 		if err := unstructured.SetNestedSlice(desired.Object, have, fields...); err != nil {
@@ -972,4 +975,13 @@ func protectPublicMappings(desired, live *unstructured.Unstructured) error {
 		}
 	}
 	return nil
+}
+
+// sameJSON reports whether two decoded JSON values are equal once written
+// back as JSON. A request body carries its numbers as float64 and an object
+// read from Kubernetes as int64, so the values are not compared directly.
+func sameJSON(a, b any) bool {
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ja, jb)
 }

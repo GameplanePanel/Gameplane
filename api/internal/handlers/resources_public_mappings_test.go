@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 func serverBodyWithMappings(name string, mappings []any) map[string]any {
@@ -102,5 +105,62 @@ func TestProtectPublicMappingsKeepsAdminValue(t *testing.T) {
 
 	if err := protectPublicMappings(&unstructured.Unstructured{Object: serverBodyWithMappings("new", nil)}, nil); err != nil {
 		t.Fatalf("create without mappings refused: %v", err)
+	}
+}
+
+func userWithPerms(perms map[string]map[string]map[string]struct{}) *auth.User {
+	return &auth.User{ID: 7, Username: "carol", Role: "operator", Perms: perms}
+}
+
+// A user who is not an admin can save a server whose mappings an admin set:
+// the request carries the port as a JSON number, the stored object as an
+// integer, and the two are the same mapping.
+func TestResources_Security_UnchangedPublicMappingsAccepted(t *testing.T) {
+	live := &unstructured.Unstructured{Object: serverBodyWithMappings("alpha", publicMapping("203.0.113.5"))}
+	k := fakeKubeClient(live)
+	r := mountResourcesRouter(k)
+
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithMappings("alpha", publicMapping("203.0.113.5")), testOperatorUser())
+	if rr.Code != http.StatusOK {
+		t.Fatalf("operator PUT with unchanged publicMappings: got %d %s, want 200", rr.Code, rr.Body)
+	}
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithMappings("alpha", publicMapping("198.51.100.66")), testOperatorUser())
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("operator PUT with changed publicMappings: got %d %s, want 403", rr.Code, rr.Body)
+	}
+}
+
+func TestSameJSONComparesNumbersByValue(t *testing.T) {
+	fromRequest := []any{map[string]any{"port": "game", "address": "203.0.113.5", "publicPort": float64(40000)}}
+	if !sameJSON(fromRequest, publicMapping("203.0.113.5")) {
+		t.Fatal("a float64 port and the same int64 port compare as different")
+	}
+	if sameJSON(fromRequest, publicMapping("203.0.113.6")) {
+		t.Fatal("different addresses compare as equal")
+	}
+}
+
+// Every permission on the server's own namespace is enough; every permission
+// on another cluster is not.
+func TestResources_Security_PublicMappingsWildcardScope(t *testing.T) {
+	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
+	r := mountResourcesRouter(k)
+	body := serverBodyWithMappings("alpha", publicMapping("203.0.113.5"))
+
+	otherCluster := userWithPerms(map[string]map[string]map[string]struct{}{
+		"other-cluster":      {"*": {"*": {}}},
+		scope.DefaultCluster: {"gameplane-games": {"servers:read": {}, "servers:write": {}}},
+	})
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, otherCluster)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("PUT with * on another cluster: got %d %s, want 403", rr.Code, rr.Body)
+	}
+
+	namespaceAdmin := userWithPerms(map[string]map[string]map[string]struct{}{
+		scope.DefaultCluster: {"gameplane-games": {"*": {}}},
+	})
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, namespaceAdmin)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("PUT with * on the namespace: got %d %s, want 200", rr.Code, rr.Body)
 	}
 }
