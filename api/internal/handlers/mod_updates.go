@@ -83,6 +83,7 @@ type modUpdateKey struct {
 	provider    string
 	community   string
 	steamAppID  int32
+	curseforge  int32 // the template's numeric CurseForge game id
 	githubOwner string
 	githubRepo  string
 	projectID   string
@@ -256,6 +257,7 @@ func (h *modUpdatesHandler) updates(w http.ResponseWriter, req *http.Request) {
 			provider:    ref.Provider,
 			community:   cfg.community,
 			steamAppID:  cfg.steamAppID,
+			curseforge:  cfg.curseforgeGameID,
 			githubOwner: cfg.githubOwner,
 			githubRepo:  cfg.githubRepo,
 			projectID:   ref.ProjectID,
@@ -340,11 +342,12 @@ func (h *modUpdatesHandler) latestFor(ctx context.Context, key modUpdateKey) (re
 	defer func() { <-h.sem }()
 
 	p, ok := h.reg.For(ctx, registry.Config{
-		Provider:    key.provider,
-		Community:   key.community,
-		SteamAppID:  key.steamAppID,
-		GitHubOwner: key.githubOwner,
-		GitHubRepo:  key.githubRepo,
+		Provider:         key.provider,
+		Community:        key.community,
+		SteamAppID:       key.steamAppID,
+		CurseForgeGameID: key.curseforge,
+		GitHubOwner:      key.githubOwner,
+		GitHubRepo:       key.githubRepo,
 	})
 	if !ok {
 		return registry.Version{}, errNoRegistry
