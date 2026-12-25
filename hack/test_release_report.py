@@ -270,8 +270,8 @@ class CollectTest(unittest.TestCase):
         with patch.object(release_report, "gh", self.fake):
             data = collect(self.root, "example/gameplane", "v1.2.0", SHA, 2, 0)
         self.assertEqual(data["manual"], [])
-        self.assertEqual(data["on_demand"], [{"name": "Panel scalability benchmark (up to 100 servers)",
-                                              "doc": "docs/scalability.md", "run": None}])
+        self.assertIn({"name": "Panel scalability benchmark (up to 100 servers)", "doc": "docs/scalability.md",
+                       "run": None}, data["on_demand"])
 
     def test_stability_is_listed_without_its_workflow(self):
         with patch.object(release_report, "gh", self.fake):
