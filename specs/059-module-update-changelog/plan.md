@@ -2,7 +2,7 @@
 
 **Branch**: `spec/059-module-update-changelog` | **Date**: 2026-12-25 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/059-module-update-changelog/spec.md` (OD-1 and OD-2 settled). Planning raised one new decision, OD-3 (build now or after spec 039); it changes the order of work, not the design.
+**Input**: Feature specification from `specs/059-module-update-changelog/spec.md` (OD-1 to OD-3 settled). Building starts after spec 039 is on `master` (OD-3).
 
 ## Summary
 
@@ -188,7 +188,7 @@ PR 2 and the module repository change must be in the same Gameplane release, or 
 
 ### Spec 039 (OD-3)
 
-Spec 039 rewrites the Modules page, the server page, the module API handlers and part of the Module reconciler, and moves `gp-module/internal` to `gp-module/pkg`. If it lands first, the paths above and the permission of each new route are checked again before work starts. The rights in the contract are written as meaning ("may update modules", "may change this server") so they hold in both cases.
+Spec 039 rewrites the Modules page, the server page, the module API handlers and part of the Module reconciler, and moves `gp-module/internal` to `gp-module/pkg`. It lands first, so the paths above and the permission of each new route are checked again before work starts. The rights in the contract are written as meaning ("may update modules", "may change this server") so they carry over to the new permissions.
 
 ## Risks
 
