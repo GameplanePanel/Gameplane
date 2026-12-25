@@ -9,11 +9,12 @@ package factorioproto
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
-	"math/rand/v2"
+	"math"
 	"net"
 	"time"
 )
@@ -100,7 +101,11 @@ func Join(ctx context.Context, addr, name string, release Release) (*Map, error)
 	}
 	defer func() { _ = conn.Close() }()
 
-	c := &client{conn: conn, id: rand.Uint32(), incoming: map[uint16]*message{}}
+	var id [4]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, fmt.Errorf("make a client id: %w", err)
+	}
+	c := &client{conn: conn, id: binary.LittleEndian.Uint32(id[:]), incoming: map[uint16]*message{}}
 	serverID, blockSize, err := c.connect(ctx, release)
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
@@ -116,7 +121,7 @@ func Join(ctx context.Context, addr, name string, release Release) (*Map, error)
 	if err := c.download(ctx, world, blockSize); err != nil {
 		return nil, fmt.Errorf("download the map: %w", err)
 	}
-	return &Map{PeerID: peer, Size: int(world.size)}, nil
+	return &Map{PeerID: peer, Size: world.size}, nil
 }
 
 // connect exchanges the connection ids. The server tells its own version, so a
@@ -164,7 +169,7 @@ func loginMessage(clientID, serverID uint32, name string, release Release) []byt
 	b = append(b, 0, 0, 0) // no password hash, account key or key time
 	b = binary.LittleEndian.AppendUint32(b, release.CoreChecksum)
 	b = binary.LittleEndian.AppendUint32(b, release.PrototypeChecksum)
-	b = append(b, byte(len(release.Mods)))
+	b = append(b, byte(len(release.Mods)&math.MaxUint8))
 	for _, mod := range release.Mods {
 		b = appendString(b, mod.Name)
 		b = append(b, release.Version[:]...)
@@ -186,7 +191,7 @@ func parseLoginAnswer(body []byte) (uint16, error) {
 		return 0, fmt.Errorf("%w: status %d, its log names the reason", ErrDenied, status)
 	}
 	for range 3 { // game name, server hash, description
-		r.string()
+		r.skipString()
 	}
 	r.byte()    // latency
 	r.varUint() // updates per heartbeat
@@ -202,8 +207,8 @@ func parseLoginAnswer(body []byte) (uint16, error) {
 
 // announcement is what the server says about the map before the download.
 type announcement struct {
-	size      uint64 // the zipped save
-	extraSize uint64 // scenario data, which starts at the next whole block
+	size      int    // the zipped save
+	extraSize int    // scenario data, which starts at the next whole block
 	checksum  uint32 // CRC-32 of both
 }
 
@@ -241,13 +246,13 @@ func findAnnouncement(heartbeat []byte) (announcement, bool) {
 	if r.byte() != actionMapReadyForDownload {
 		return announcement{}, false
 	}
-	world := announcement{size: r.uint64(), extraSize: r.uint64(), checksum: r.uint32()}
+	world := announcement{size: r.mapSize(), extraSize: r.mapSize(), checksum: r.uint32()}
 	return world, r.err == nil
 }
 
 // download asks for every block of the map and checks the checksum.
 func (c *client) download(ctx context.Context, world announcement, blockSize int) error {
-	size, extraSize := int(world.size), int(world.extraSize)
+	size, extraSize := world.size, world.extraSize
 	extraStart := (size + blockSize - 1) / blockSize * blockSize
 	blocks := (extraStart + extraSize + blockSize - 1) / blockSize
 	data := make([]byte, blocks*blockSize)
@@ -268,11 +273,11 @@ func (c *client) download(ctx context.Context, world announcement, blockSize int
 			if p.kind != msgTransferBlock || len(p.body) < 4 {
 				continue
 			}
-			i := binary.LittleEndian.Uint32(p.body)
-			if uint64(i) >= uint64(blocks) || received[i] {
+			i := int(binary.LittleEndian.Uint32(p.body))
+			if i >= blocks || received[i] {
 				continue
 			}
-			start := int(i) * blockSize
+			start := i * blockSize
 			copy(data[start:start+blockSize], p.body[4:])
 			received[i] = true
 			missing--

@@ -3,6 +3,7 @@ package factorioproto
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 )
 
 var errShort = errors.New("message is too short")
@@ -46,19 +47,24 @@ func (r *reader) varUint16() uint16 {
 	return r.uint16()
 }
 
-func (r *reader) string() string {
+// mapSize reads a size. A size above the limit is returned as the limit plus one.
+func (r *reader) mapSize() int {
+	return int(min(r.uint64(), maxMapSize+1) & math.MaxInt32)
+}
+
+func (r *reader) skipString() {
 	n := r.varUint()
 	if r.err != nil || uint64(n) > uint64(len(r.b)) {
 		r.err = errShort
-		return ""
+		return
 	}
-	return string(r.take(int(n)))
+	r.b = r.b[n:]
 }
 
 // skipPlayers skips the list of connected players in a login answer.
 func (r *reader) skipPlayers() {
-	r.string() // server's own player name
-	r.byte()   // map saving progress
+	r.skipString() // server's own player name
+	r.byte()       // map saving progress
 	for range r.byte() {
 		r.varUint16() // peers the map is being saved for
 	}
@@ -66,8 +72,8 @@ func (r *reader) skipPlayers() {
 		if r.err != nil {
 			return
 		}
-		r.varUint16() // peer id
-		r.string()    // name
+		r.varUint16()  // peer id
+		r.skipString() // name
 		flags := r.byte()
 		for bit := range 5 { // one progress byte for each flag
 			if flags&(1<<bit) != 0 {
@@ -79,5 +85,5 @@ func (r *reader) skipPlayers() {
 
 // appendString writes a string shorter than 255 bytes.
 func appendString(b []byte, s string) []byte {
-	return append(append(b, byte(len(s))), s...)
+	return append(append(b, byte(len(s)&math.MaxUint8)), s...)
 }

@@ -41,10 +41,11 @@ func (r *reader) byte() byte {
 }
 
 func (r *reader) int32() int32 {
+	var v int32
 	if b := r.take(4); b != nil {
-		return int32(binary.LittleEndian.Uint32(b))
+		_, r.err = binary.Decode(b, binary.LittleEndian, &v)
 	}
-	return 0
+	return v
 }
 
 func (r *reader) string() string {

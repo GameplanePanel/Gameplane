@@ -63,7 +63,7 @@ func serverPackets(engine Engine, message []byte, compressed bool) [][]byte {
 // serve runs a server that lets the client in, or refuses it, and then sends packets.
 func serve(t *testing.T, engine Engine, refusal string, packets [][]byte) string {
 	t.Helper()
-	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	conn, err := new(net.ListenConfig).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}

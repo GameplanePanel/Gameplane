@@ -14,7 +14,7 @@ import (
 // answer, then sends packets, and reports every packet it reads.
 func serve(t *testing.T, answer func(request []byte) []byte, packets ...[]byte) (string, <-chan []byte) {
 	t.Helper()
-	server, err := net.ListenPacket("udp", "127.0.0.1:0")
+	server, err := new(net.ListenConfig).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}

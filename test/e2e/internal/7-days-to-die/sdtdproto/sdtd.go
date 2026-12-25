@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/GameplanePanel/gameplane/test/e2e/internal/protocol/litenet"
 )
@@ -231,10 +232,10 @@ type gamePackage struct {
 func envelope(id uint16, body []byte) []byte {
 	content := 2 + len(body)
 	b := []byte{0}
-	b = binary.LittleEndian.AppendUint32(b, uint32(4+content))
+	b = binary.LittleEndian.AppendUint32(b, uint32((4+content)&math.MaxUint32))
 	b = append(b, 0, 0) // not compressed, not encrypted
 	b = binary.LittleEndian.AppendUint16(b, 1)
-	b = binary.LittleEndian.AppendUint32(b, uint32(content))
+	b = binary.LittleEndian.AppendUint32(b, uint32(content&math.MaxUint32))
 	b = binary.LittleEndian.AppendUint16(b, id)
 	return append(b, body...)
 }

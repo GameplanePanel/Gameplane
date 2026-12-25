@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/klauspost/compress/snappy"
 )
@@ -35,8 +36,15 @@ func (r *bitReader) uint(bits int) uint64 {
 	return v
 }
 
+// byte, int and uint32 read a number that fits their type.
+func (r *bitReader) byte() byte { return byte(r.uint(8) & math.MaxUint8) }
+
+func (r *bitReader) uint32() uint32 { return uint32(r.uint(32) & math.MaxUint32) }
+
+func (r *bitReader) int(bits int) int { return int(r.uint(bits) & math.MaxInt32) }
+
 // varUint reads a number in groups of seven bits.
-func (r *bitReader) varUint() uint64 {
+func (r *bitReader) varUint() int {
 	var v uint64
 	for shift := 0; shift < 35; shift += 7 {
 		b := r.uint(8)
@@ -45,14 +53,14 @@ func (r *bitReader) varUint() uint64 {
 			break
 		}
 	}
-	return v
+	return int(v & math.MaxInt32)
 }
 
 // string reads up to a zero byte.
 func (r *bitReader) string() string {
 	var s []byte
 	for {
-		c := byte(r.uint(8))
+		c := r.byte()
 		if c == 0 {
 			return string(s)
 		}
@@ -64,7 +72,7 @@ func (r *bitReader) string() string {
 func (r *bitReader) rest() []byte {
 	b := make([]byte, 0, r.left()/8)
 	for r.left() >= 8 {
-		b = append(b, byte(r.uint(8)))
+		b = append(b, r.byte())
 	}
 	return b
 }

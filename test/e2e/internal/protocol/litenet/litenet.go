@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"slices"
 	"time"
@@ -188,7 +189,7 @@ func (c *Conn) connectRequest(data []byte) ([]byte, error) {
 	b = binary.LittleEndian.AppendUint32(b, protocolID)
 	b = binary.LittleEndian.AppendUint64(b, c.connectTime)
 	b = binary.LittleEndian.AppendUint32(b, 0) // local peer id
-	b = append(b, byte(len(socketAddress)))
+	b = append(b, byte(len(socketAddress)&math.MaxUint8))
 	b = append(b, socketAddress...)
 	return append(b, data...), nil
 }

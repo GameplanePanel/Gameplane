@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -79,6 +80,7 @@ const (
 
 // Packets of a connected client.
 const (
+	packetHeader  = 11 // two sequence numbers, flags, checksum
 	flagReliable  = 1 << 0
 	flagChoked    = 1 << 4
 	flagChallenge = 1 << 5
@@ -263,7 +265,7 @@ func (c *joinClient) waitForServerInfo(ctx context.Context) (*ServerInfo, error)
 		}
 		// Other negative sequence numbers mark connectionless and split
 		// packets. The server info arrives before the first split packet.
-		if len(packet) >= 4 && int32(binary.LittleEndian.Uint32(packet)) > 0 {
+		if len(packet) >= 4 && binary.LittleEndian.Uint32(packet) <= math.MaxInt32 {
 			info, err := c.handle(packet)
 			if info != nil || err != nil {
 				return info, err
@@ -299,18 +301,18 @@ func (c *joinClient) send(messages *bitWriter) error {
 // checksum folds a CRC-32 into 16 bits.
 func checksum(b []byte) uint16 {
 	sum := crc32.ChecksumIEEE(b)
-	return uint16(sum ^ sum>>16)
+	return uint16((sum ^ sum>>16) & math.MaxUint16)
 }
 
 func (c *joinClient) handle(packet []byte) (*ServerInfo, error) {
-	r := &bitReader{b: packet}
-	seq := uint32(r.uint(32))
-	r.uint(32) // the last packet of ours that the server has
-	flags := r.uint(8)
-	sum := uint16(r.uint(16))
-	if r.err != nil || sum != checksum(packet[11:]) {
+	if len(packet) < packetHeader || binary.LittleEndian.Uint16(packet[9:]) != checksum(packet[packetHeader:]) {
 		return nil, nil // damaged: the server sends it again
 	}
+	r := &bitReader{b: packet}
+	seq := r.uint32()
+	r.uint(32) // the last packet of ours that the server has
+	flags := r.uint(8)
+	r.uint(16) // checksum
 	c.inSeq = seq
 	r.uint(8) // the server's reliable state
 	if c.engine == GarrysMod {
@@ -348,8 +350,8 @@ func (c *joinClient) readFragments(r *bitReader, stream int) ([]byte, error) {
 	offset, length := 0, 0
 	single := r.uint(1) == 0
 	if !single {
-		offset = int(r.uint(fragmentBits)) * fragmentSize
-		length = int(r.uint(3)) * fragmentSize
+		offset = r.int(fragmentBits) * fragmentSize
+		length = r.int(3) * fragmentSize
 	}
 	if offset == 0 {
 		t = &transfer{}
@@ -364,10 +366,10 @@ func (c *joinClient) readFragments(r *bitReader, stream int) ([]byte, error) {
 		}
 		size := 0
 		if single {
-			size = int(r.varUint())
+			size = r.varUint()
 			length = size
 		} else {
-			size = int(r.uint(fileSizeBits))
+			size = r.int(fileSizeBits)
 		}
 		if size > maxStream {
 			return nil, fmt.Errorf("source: server announces a message of %d bytes", size)
@@ -380,7 +382,7 @@ func (c *joinClient) readFragments(r *bitReader, stream int) ([]byte, error) {
 	}
 	end := min(offset+length, len(t.data))
 	for i := offset; i < end; i++ {
-		t.data[i] = byte(r.uint(8))
+		t.data[i] = r.byte()
 	}
 	if r.err != nil {
 		return nil, fmt.Errorf("source: read fragment: %w", r.err)
@@ -439,7 +441,7 @@ func (c *joinClient) readServerInfo(r *bitReader) (*ServerInfo, error) {
 		r.uint(64) // second half
 	}
 	r.uint(8) // our player slot
-	info := &ServerInfo{MaxPlayers: byte(r.uint(8))}
+	info := &ServerInfo{MaxPlayers: r.byte()}
 	r.uint(32) // tick interval
 	r.uint(8)  // operating system
 	info.GameDir = r.string()
