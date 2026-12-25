@@ -1,3 +1,4 @@
+{{- include "gameplane.refuseOldSettings" . }}
 {{- $network := .Values.networkPolicies | default dict }}
 {{- if $network.tenantIsolation }}
 {{- if or (not $network.strict) (not ($network.probeIngress | default dict).enabled) $network.probePorts }}
