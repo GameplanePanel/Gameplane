@@ -312,6 +312,11 @@ jobs:
       - name: install real monitoring fixture
         if: matrix.bucket == 'monitoring' || matrix.bucket == 'network-isolation'
         run: bash deploy/kind/monitoring.sh
+      - name: install CloudNativePG for the database network test
+        if: matrix.bucket == 'network-isolation'
+        run: |
+          kubectl config use-context "$CTX"
+          bash deploy/kind/cnpg.sh install
       - name: run go e2e (${{ matrix.bucket }})
         env:
           E2E_BUCKET: ${{ matrix.bucket }}
@@ -344,7 +349,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || matrix.bucket == 'network-isolation' && 'gameplane-system,gameplane-games,e2e-standalone-panel,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-multicluster:
