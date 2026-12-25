@@ -2602,10 +2602,11 @@ jobs:
           install_only: true
       - name: load images
         uses: ./.github/actions/e2e-images
-      - name: free runner disk for Garry's Mod image
-        if: matrix.test == 'TestGameServer_GarrysModBot_Query'
-        # The pre-baked game image exhausts the standard runner while containerd
-        # unpacks it. These unused SDKs and the already-loaded archive share
+      - name: free runner disk for the Garry's Mod image and Project Zomboid files
+        if: contains(fromJSON('["TestGameServer_GarrysModBot_Query", "TestGameServer_ProjectZomboidBot_Joined"]'), matrix.test)
+        # The pre-baked Garry's Mod image exhausts the standard runner while
+        # containerd unpacks it, and the Project Zomboid server downloads about
+        # 7 GB from Steam when it starts. These unused SDKs and the already-loaded archive share
         # the node's host filesystem. Keep the real game/protocol test intact.
         run: |
           df -h /
@@ -2617,6 +2618,8 @@ jobs:
       - name: run go e2e (game bot)
         env:
           GAMEPLANE_E2E_WAKE_REPORTS: ${{ runner.temp }}/wake-burst-reports
+          # Project Zomboid is not in the default game scope, so name it.
+          GAMEPLANE_E2E_GAMES: ${{ matrix.test == 'TestGameServer_ProjectZomboidBot_Joined' && 'project-zomboid' || '' }}
         # Blocking. The bot runs as a Job inside the cluster and dials the game
         # Service directly, removing the `kubectl port-forward` hop this job's
         # flakiness was once blamed on. (That blame turned out to be wrong: the
