@@ -85,22 +85,9 @@ func (e *versionMismatchError) Error() string {
 }
 
 func connectOnce(ctx context.Context, addr, version string) (*Conn, *ConnectResult, error) {
-	d := net.Dialer{}
-	c, err := d.DialContext(ctx, "tcp", addr)
+	c, err := dialAndRequest(ctx, addr, version)
 	if err != nil {
-		return nil, nil, fmt.Errorf("terraria: dial: %w", err)
-	}
-	if dl, ok := ctx.Deadline(); ok {
-		_ = c.SetDeadline(dl)
-	} else {
-		_ = c.SetDeadline(time.Now().Add(20 * time.Second))
-	}
-
-	var payload bytes.Buffer
-	writeString(&payload, version)
-	if err := writeMessage(c, msgConnectRequest, payload.Bytes()); err != nil {
-		_ = c.Close()
-		return nil, nil, fmt.Errorf("terraria: send ConnectRequest: %w", err)
+		return nil, nil, err
 	}
 
 	typ, body, err := readMessage(c)
@@ -131,6 +118,29 @@ func connectOnce(ctx context.Context, addr, version string) (*Conn, *ConnectResu
 		_ = c.Close()
 		return nil, nil, fmt.Errorf("terraria: unexpected handshake reply: message type %d", typ)
 	}
+}
+
+// dialAndRequest dials addr and sends the ConnectRequest naming version. The
+// connection's deadline is ctx's, or 20 seconds when ctx has none.
+func dialAndRequest(ctx context.Context, addr, version string) (net.Conn, error) {
+	d := net.Dialer{}
+	c, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("terraria: dial: %w", err)
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(dl)
+	} else {
+		_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+	}
+
+	var payload bytes.Buffer
+	writeString(&payload, version)
+	if err := writeMessage(c, msgConnectRequest, payload.Bytes()); err != nil {
+		_ = c.Close()
+		return nil, fmt.Errorf("terraria: send ConnectRequest: %w", err)
+	}
+	return c, nil
 }
 
 // RequestWorldData asks for the world header (message 6) and waits until

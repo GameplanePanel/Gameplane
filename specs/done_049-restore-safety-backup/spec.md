@@ -1,7 +1,7 @@
 # Feature Specification: Restore recovery point and self-contained restores
 
 **Feature**: `049-restore-safety-backup`
-**Status**: Draft; decisions OD-1 to OD-5 settled by the maintainer on 2026-12-01; OD-4's repository order (own repository first, then namespace) is the maintainer's recommended option, being validated
+**Status**: Implemented in #1212 (merged 2026-12-01); decisions OD-1 to OD-5 settled by the maintainer on 2026-12-01, OD-4's repository order (own repository first, then namespace) on 2026-12-25
 **Audit items**: DI-2 (no recovery point before a restore overwrites a server), OO-2 (source Backup deletion aborts a long restore)
 
 ## Problem

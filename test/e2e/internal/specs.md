@@ -339,9 +339,8 @@ Note: this section is about the design of `fastGameSet` in
 `gamebot_helpers_e2e_test.go` — the default game scope for a local
 `GAMEPLANE_E2E_GAME_BOT=1` run — 6 games: minecraft-java, terraria,
 garrys-mod, factorio, tmodloader and beammp. The CI `bot-fast` bucket (see
-`buckets.sh`) is a narrower, 3-game subset of it — minecraft-java, terraria,
-garrys-mod only. factorio, tmodloader and beammp are part of `fastGameSet`
-but bucketed under `bot-heavy` instead of `bot-fast`, mainly to stay within
+`buckets.sh`) is a different set: it leaves out factorio and beammp, which are
+bucketed under `bot-heavy` instead of `bot-fast`, mainly to stay within
 the GitHub runner's CI disk budget (see `buckets.sh`'s `bot-heavy`
 comments) — not because they lack protocol variety.
 
@@ -352,7 +351,7 @@ Four of `fastGameSet`'s six games cover the essential depth variety:
 - **factorio (TCP, Lua):** hand-rolled TCP accept probe and *QUERY* depth (no headless join possible — Factorio uses in-game UI for multiplayer, no headless auth). Demonstrates that UDP diagnostics can deceive: the server exposes no UDP query surface despite listening on its game port.
 - **garrys-mod (UDP, Source engine):** shared Source family with cs2, exercises A2S query protocol.
 
-These four, plus their shared protocol families, give coverage: TCP state machines, UDP queries, TCP-only (non-protocol) probes, and the two depth tiers most games hit (JOINED or QUERY). tmodloader and beammp round out `fastGameSet`'s engine coverage without changing this depth-tier story. Adding Valheim, Palworld, 7-days-to-die, and Rust would triple CI boot time with no new protocol variety.
+These four, plus their shared protocol families, give coverage: TCP state machines, UDP queries, TCP-only (non-protocol) probes, and the two depth tiers most games hit (JOINED or QUERY). tmodloader is a second *JOINED* game, on Terraria's framing with its own version and mod handshake. beammp rounds out `fastGameSet`'s engine coverage without changing this depth-tier story. Adding Valheim, Palworld, 7-days-to-die, and Rust would triple CI boot time with no new protocol variety.
 
 ## Why the heavy set never runs in CI
 

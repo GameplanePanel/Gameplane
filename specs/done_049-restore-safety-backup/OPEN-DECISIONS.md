@@ -1,6 +1,6 @@
 # Open decisions: restore safety backup (spec 049)
 
-OD-1 to OD-5 are settled. OD-4's repository order (own repository first, then namespace) is the maintainer's recommended option and is implemented; the maintainer is still validating it.
+OD-1 to OD-5 are settled. The maintainer confirmed OD-4's repository order (own repository first, then namespace) on 2026-12-25.
 
 ## OD-1: Should a restore take a recovery point first? (SETTLED: A, maintainer 2026-12-01)
 
@@ -25,16 +25,16 @@ OD-1 to OD-5 are settled. OD-4's repository order (own repository first, then na
 
 **Settled (maintainer picked "Keep N days, chart setting", 2026-12-01):** `backups.preRestoreRecoveryPoint.keepDays`, default 7. 0 keeps them, like `api.audit.retentionDays: 0`. The removal does not depend on the Restore: each recovery point gets a suspended, unowned forget Job that the operator starts after N days.
 
-## OD-4: Should upload restores take a recovery point? (SETTLED: yes, own repository first, then namespace; maintainer 2026-12-01, order to be validated)
+## OD-4: Should upload restores take a recovery point? (SETTLED: yes, own repository first, then namespace; maintainer 2026-12-01, order confirmed 2026-12-25)
 
 Options as recorded when OD-4 was open (the card's exact wording of the options not picked is not recorded in this spec):
 
 - Yes, when a destination exists: snapshot into the namespace's backup destination; without one, proceed as before and say so. (Picked)
 - Require a recent Succeeded backup at the API confirm step instead (needs spec 039 permissions).
 
-**Settled (maintainer picked "Yes, when a destination exists", 2026-12-01; repository order "own repository first, then namespace" is the maintainer's recommended option, being validated):** an upload restore takes a recovery point into the server's own backup repository, the Secret named by `GameServer.spec.backupPolicy.repoRef`, when that Secret exists with `repo` and `password`. Otherwise it uses the namespace's backup destination when there is a usable one (labelled Secret with `repo` and `password`, first by name; modpack `backupFirst` uses the same label and order but does not skip incomplete Secrets). With neither it proceeds as before; the `RecoveryPoint` condition and the docs say so, and the condition names an own repository or labelled Secrets skipped for a missing key (for example destinations saved under the legacy `url` key).
+**Settled (maintainer picked "Yes, when a destination exists", 2026-12-01; repository order "own repository first, then namespace" picked on a second card, 2026-12-25):** an upload restore takes a recovery point into the server's own backup repository, the Secret named by `GameServer.spec.backupPolicy.repoRef`, when that Secret exists with `repo` and `password`. Otherwise it uses the namespace's backup destination when there is a usable one (labelled Secret with `repo` and `password`, first by name; modpack `backupFirst` uses the same label and order but does not skip incomplete Secrets). With neither it proceeds as before; the `RecoveryPoint` condition and the docs say so, and the condition names an own repository or labelled Secrets skipped for a missing key (for example destinations saved under the legacy `url` key).
 
-**Maintainer to validate:** the order "own repository first, then namespace". It puts the recovery point next to the server's own Backups and covers a server with its own backup policy but no destination in its namespace. If the validation rejects it, the destination-only rule is restored by dropping the own-repository lookup; nothing else depends on it.
+**Why this order:** it puts the recovery point next to the server's own Backups and covers a server with its own backup policy but no destination in its namespace. The option not picked was "Namespace destination only".
 
 ## OD-5: Should the safety backup be switchable, or always on? (SETTLED: C, chart setting, on by default; maintainer 2026-12-01)
 

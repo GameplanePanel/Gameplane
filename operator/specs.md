@@ -597,7 +597,7 @@ Primary reconcilers register with the manager in `cmd/main.go` and handle CRD li
 
 ### GameServer modpacks (spec 035)
 
-Source: `operator/internal/controller/gameserver_modpack.go`. Contract: `specs/035-curseforge-modpacks/contracts/operator-modpack.md`.
+Source: `operator/internal/controller/gameserver_modpack.go`. Contract: `specs/done_035-curseforge-modpacks/contracts/operator-modpack.md`.
 
 - **Desired and observed state:** the API writes only `spec.modpack` (provider, project, pinned version, display labels, `backupFirst`, `requestId`); the pack never lives in `spec.env`. Every install POST sets a fresh `spec.modpack.requestId` (removals use the id in the remove annotation); a change parked in BackingUp or BackupFailed is superseded only when `spec.modpack` or that request id differs from `status.modpack.target`/`requestId`, never by an unrelated spec edit. The operator reports `status.modpack` (`phase`, `applied`, `backupName`, `message`, `target` and `requestId` of the in-flight change) and the `ModpackReady` condition (True when `phase=Applied`; False with reason `BackingUp`, `Applying` or `BackupFailed`; absent for servers that never had a managed pack).
 - **Env rendering:** from the merged env (template, version, config, `spec.env`) the operator removes every env name any provider's `modpacks` block owns (`refEnv`, `versionEnv`, `apiKeyEnv`, each `env[].name`), so a stale `MODRINTH_MODPACK` in `spec.env` can never run a second pack. If `status.modpack.applied` is set it then appends that provider's fixed `env`, `refEnv=project` and, when `version` is set, `versionEnv=version`. While a change is not `Applied` the pod keeps rendering the previous `applied` pack.

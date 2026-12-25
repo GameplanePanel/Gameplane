@@ -2,7 +2,7 @@
 
 **Branch**: `spec-035/curseforge-modpacks` | **Date**: 2026-11-16 | **Spec**: [spec.md](./spec.md)
 
-**Input**: Feature specification from `specs/035-curseforge-modpacks/spec.md`
+**Input**: Feature specification from `specs/done_035-curseforge-modpacks/spec.md`
 
 ## Summary
 
@@ -55,7 +55,7 @@ Re-checked after Phase 1 design: no violations, Complexity Tracking empty.
 ### Documentation (this feature)
 
 ```text
-specs/035-curseforge-modpacks/
+specs/done_035-curseforge-modpacks/
 ├── spec.md
 ├── OPEN-DECISIONS.md
 ├── plan.md

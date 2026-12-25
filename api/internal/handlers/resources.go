@@ -660,6 +660,9 @@ var errTemplateRefImmutable = errors.New(
 //   - spec.networking.dns.publicMappings: Requires admin privileges. A mapping points the
 //     server's DNS records at an address the user types, so non-admins keep the mappings
 //     an admin set and cannot add, change or remove them.
+//   - spec.networking.serviceAnnotations: Requires admin privileges, for the same reason. The
+//     annotations reach the server's Service unchanged, and external-dns reads the DNS name
+//     and the address to publish from them.
 //   - spec.env: Non-admins cannot reference arbitrary Secrets (such as backup destination
 //     credentials or auth secrets) via valueFrom.secretKeyRef. Secret references are permitted
 //     only to server-owned Secrets (e.g. matching OwnerReference, gameplane.local/server-name
@@ -777,11 +780,15 @@ func validateAndProtectGameServer(
 		}
 	}
 
-	// 3b. Validate spec.networking.dns.publicMappings. The wildcard must
-	// cover this server's cluster and namespace: one held on another cluster
-	// does not count, and one held on this namespace alone does.
+	// 3b. Validate spec.networking.dns.publicMappings and
+	// spec.networking.serviceAnnotations. The wildcard must cover this
+	// server's cluster and namespace: one held on another cluster does not
+	// count, and one held on this namespace alone does.
 	if u == nil || (u.Role != "admin" && !u.Can("*", true, cl, ns)) {
 		if err := protectPublicMappings(desired, live); err != nil {
+			return err
+		}
+		if err := protectServiceAnnotations(desired, live); err != nil {
 			return err
 		}
 	}
@@ -972,6 +979,43 @@ func protectPublicMappings(desired, live *unstructured.Unstructured) error {
 	case !hasWant && hasHave:
 		if err := unstructured.SetNestedSlice(desired.Object, have, fields...); err != nil {
 			return fmt.Errorf("keep DNS public mappings: %w", err)
+		}
+	}
+	return nil
+}
+
+// errServiceAnnotationsAdminOnly is returned when a non-admin tries to change
+// the annotations of a server's Service.
+var errServiceAnnotationsAdminOnly = errors.New("spec.networking.serviceAnnotations requires admin privileges")
+
+// protectServiceAnnotations keeps a non-admin from adding, changing or
+// removing the annotations of a server's Service. A request that leaves the
+// field out, or sends it empty, keeps the live annotations.
+func protectServiceAnnotations(desired, live *unstructured.Unstructured) error {
+	fields := []string{"spec", "networking", "serviceAnnotations"}
+	want, _, err := unstructured.NestedFieldNoCopy(desired.Object, fields...)
+	if err != nil {
+		return errors.New("spec.networking must be an object")
+	}
+	wantMap, isMap := want.(map[string]any)
+	if want != nil && !isMap {
+		return errors.New("spec.networking.serviceAnnotations must be an object")
+	}
+	var have map[string]any
+	if live != nil {
+		if have, _, err = unstructured.NestedMap(live.Object, fields...); err != nil {
+			return fmt.Errorf("read the live service annotations: %w", err)
+		}
+	}
+	if len(wantMap) > 0 {
+		if !sameJSON(wantMap, have) {
+			return errServiceAnnotationsAdminOnly
+		}
+		return nil
+	}
+	if len(have) > 0 {
+		if err := unstructured.SetNestedMap(desired.Object, have, fields...); err != nil {
+			return fmt.Errorf("keep service annotations: %w", err)
 		}
 	}
 	return nil
