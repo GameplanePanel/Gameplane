@@ -86,11 +86,14 @@ changelog/unreleased/<PR>-safe-multivolume-restore.md
 
 ## Phases
 
+No phase starts before spec 039 (#1237) merges (OD-5 C); the build branches from master with 039 in it, and the file facts in research.md are checked again then.
+
+
 - **A. Agent worker** (no overlap with spec 039): journal, safety copy with staging-space check, roll-back in the copy run, `rollback` mode, termination message keys (contract). Unit tests after sign-off.
-- **B. Operator**: CRD status field (rule 7), staging size, RW staging mount, reading the new termination keys, roll-back Pods with 3 attempts, keeping the claim, the cleanup reconciler, messages and events. Envtests after sign-off. Overlaps 039 in `restore_upload.go`; built now, conflicts resolved by whichever merges second (OD-5 B).
+- **B. Operator**: CRD status field (rule 7), staging size, RW staging mount, reading the new termination keys, roll-back Pods with 3 attempts, keeping the claim, the cleanup reconciler, messages and events. Envtests after sign-off. Overlaps 039 in `restore_upload.go`.
 - **C. E2E**: two `backup-archives` cases (research R8).
 - **D. Design** (`design.fig`): the upload dialog's confirm note and the two failure screens (rolled back, kept), light and dark, mobile; `fig-export.ts`; valgul approves before phase E.
-- **E. Web + i18n**: new texts per the approved export; tests after sign-off. Overlaps 039 in `UploadBackupDialog.tsx` and `app.json`; built now (OD-5 B).
+- **E. Web + i18n**: new texts per the approved export; tests after sign-off. Overlaps 039 in `UploadBackupDialog.tsx` and `app.json`.
 - **F. Docs + spec 041 update + changelog**: 041 FR-014 and OD-7 note, `operator-operations.md`, website restore page, `agent/specs.md`, `operator/specs.md`, one changelog file.
 
 ## Risks

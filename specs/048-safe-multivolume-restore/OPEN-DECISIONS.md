@@ -42,7 +42,7 @@ FR-011 says the restore's audit log entry records whether a roll-back happened. 
 
 **Settled (valgul picked A on the decision card, 2026-12-25):** no new audit entry. The roll-back is recorded in the Restore's status and events, and the `restore.failed` notification carries the outcome text. FR-011 is reworded accordingly.
 
-## OD-5: When is 048 built, given spec 039 is still open? (SETTLED: B, valgul 2026-12-25)
+## OD-5: When is 048 built, given spec 039 is still open? (SETTLED: C, valgul 2026-12-25)
 
 Spec 039 (#1237) rewrites parts of `operator/internal/controller/restore_upload.go`, `web/src/components/backups/UploadBackupDialog.tsx` and `i18n/locales/en/app.json`, which 048 also changes. The agent worker part does not overlap.
 
@@ -50,4 +50,4 @@ Spec 039 (#1237) rewrites parts of `operator/internal/controller/restore_upload.
 - B. Build everything now on master; whichever of 048 and 039 merges second resolves the conflicts.
 - C. Wait for #1237 to merge before building any of 048.
 
-**Settled (valgul picked B on the decision card, 2026-12-25):** all of 048 is built on master now. Whichever of 048 and 039 (#1237) merges second resolves the conflicts in `restore_upload.go`, `UploadBackupDialog.tsx` and `app.json`.
+**Settled (valgul 2026-12-25):** C. He first tapped B on the card, then wrote "miss clicked on when / do it after spec 039". Nothing of 048 is built until spec 039 (#1237) merges; the build then starts from master with 039 in it.
