@@ -462,7 +462,7 @@ func TestAPI_I18n_NotifyLanguage(t *testing.T) {
 			return false, fmt.Sprintf("notify sink readiness request: %v", err)
 		}
 		if resp.StatusCode == http.StatusBadGateway &&
-			(strings.Contains(string(b), "connection refused") || strings.Contains(string(b), "context deadline exceeded")) {
+			(strings.Contains(string(b), "connection refused") || strings.Contains(string(b), "context deadline exceeded") || strings.Contains(string(b), "Client.Timeout exceeded")) {
 			t.Logf("notify sink readiness attempt %d: %s", readinessAttempts, b)
 			return false, fmt.Sprintf("notify sink readiness: %s", b)
 		}
