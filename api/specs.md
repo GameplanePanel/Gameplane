@@ -463,6 +463,7 @@ A submitted stylesheet is rejected with 400 and a message naming the offending r
 - exceeds 32,768 characters (32 KiB);
 - contains an `@import` rule;
 - contains an external `url()` reference (absolute `http://`/`https://` or protocol-relative `//host/...`, remote fonts included) — inline `data:` URIs are permitted;
+- contains an ASCII control character other than tab, line feed, form feed or carriage return (a URL parser drops them in front of a reference);
 - has unbalanced `{`/`}` braces;
 - contains `<style`, `</style`, `<script`, or `</script` (DOM-escape defense against breaking out of the `<style>` element).
 
