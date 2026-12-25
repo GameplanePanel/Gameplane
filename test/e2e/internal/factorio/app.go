@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"time"
 
@@ -40,6 +41,9 @@ func join(ctx context.Context, addr string) (joindepth.JoinDepth, string, error)
 	// The server keeps a lost player for a while and refuses the same name.
 	name := "gameplane-bot-" + rand.Text()[:6]
 	world, err := factorioproto.Join(ctx, addr, name, release)
+	if errors.Is(err, factorioproto.ErrDenied) {
+		return joindepth.QUERY, "", err
+	}
 	if err != nil {
 		return -1, "", err
 	}

@@ -138,12 +138,12 @@ func (c *Conn) connect(ctx context.Context, data []byte) error {
 		}
 		resendAt := time.Now().Add(connectRetry)
 		for time.Now().Before(resendAt) {
-			if err := ctx.Err(); err != nil {
-				return fmt.Errorf("litenet: no answer to the connect request: %w", err)
-			}
 			packet, err := c.read(resendAt)
 			if err != nil {
 				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("litenet: no answer to the connect request: %w", err)
 			}
 			if packet == nil {
 				continue

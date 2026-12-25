@@ -313,6 +313,9 @@ func (c *joinClient) handle(packet []byte) (*ServerInfo, error) {
 	r.uint(32) // the last packet of ours that the server has
 	flags := r.uint(8)
 	r.uint(16) // checksum
+	if seq <= c.inSeq {
+		return nil, nil // a copy, or older than what we have
+	}
 	c.inSeq = seq
 	r.uint(8) // the server's reliable state
 	if c.engine == GarrysMod {
@@ -330,9 +333,12 @@ func (c *joinClient) handle(packet []byte) (*ServerInfo, error) {
 			if r.uint(1) == 0 {
 				continue
 			}
-			message, err := c.readFragments(r, i)
+			message, started, err := c.readFragments(r, i)
 			if err != nil {
 				return nil, err
+			}
+			if !started {
+				return nil, nil // without our acknowledgement the server sends it again
 			}
 			if info, err := c.findServerInfo(message); info != nil || err != nil {
 				return info, err
@@ -344,8 +350,9 @@ func (c *joinClient) handle(packet []byte) (*ServerInfo, error) {
 }
 
 // readFragments reads the part of a reliable stream in this packet. It returns
-// the message once it is whole.
-func (c *joinClient) readFragments(r *bitReader, stream int) ([]byte, error) {
+// the message once it is whole. started is false when the packet with the start
+// of the message is still missing.
+func (c *joinClient) readFragments(r *bitReader, stream int) (message []byte, started bool, err error) {
 	t := c.receiving[stream]
 	offset, length := 0, 0
 	single := r.uint(1) == 0
@@ -372,32 +379,36 @@ func (c *joinClient) readFragments(r *bitReader, stream int) ([]byte, error) {
 			size = r.int(fileSizeBits)
 		}
 		if size > maxStream {
-			return nil, fmt.Errorf("source: server announces a message of %d bytes", size)
+			return nil, false, fmt.Errorf("source: server announces a message of %d bytes", size)
 		}
 		t.data = make([]byte, size)
 		c.receiving[stream] = t
 	}
-	if t == nil || offset > len(t.data) {
-		return nil, errors.New("source: fragment without a start")
+	if t == nil {
+		return nil, false, nil
+	}
+	if offset > len(t.data) {
+		return nil, false, errors.New("source: fragment is outside its message")
 	}
 	end := min(offset+length, len(t.data))
 	for i := offset; i < end; i++ {
 		t.data[i] = r.byte()
 	}
 	if r.err != nil {
-		return nil, fmt.Errorf("source: read fragment: %w", r.err)
+		return nil, false, fmt.Errorf("source: read fragment: %w", r.err)
 	}
 	if t.received += end - offset; t.received < len(t.data) {
-		return nil, nil
+		return nil, true, nil
 	}
 	c.receiving[stream] = nil
 	if t.file {
-		return nil, nil
+		return nil, true, nil
 	}
 	if t.compressed {
-		return decompress(t.data)
+		message, err = decompress(t.data)
+		return message, true, err
 	}
-	return t.data, nil
+	return t.data, true, nil
 }
 
 // findServerInfo reads messages up to the server info. Messages this client

@@ -13,5 +13,5 @@
 ## Purpose
 
 Joins the server as a player. The client is `internal/protocol/sourceproto` (`Join`). It logs in without a Steam account, which the server
-allows with `sv_lan 1`, and waits for the server info: the map and player slots that the server only sends to a
+allows with `sv_lan 1`, and waits for the server info: the map name and number of player slots that the server only sends to a
 connected client.

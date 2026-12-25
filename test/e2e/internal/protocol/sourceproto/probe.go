@@ -19,7 +19,7 @@ func JoinProbe(engine Engine) func(ctx context.Context, addr string) (joindepth.
 		}
 		game, err := Join(ctx, engine, addr, "gameplane-bot", server.Version)
 		if err != nil {
-			return -1, "", err
+			return joindepth.QUERY, "", err
 		}
 		return joindepth.JOINED, fmt.Sprintf("%s server %s connected the player and sent map %q with %d slots",
 			game.GameDir, server.Version, game.Map, game.MaxPlayers), nil

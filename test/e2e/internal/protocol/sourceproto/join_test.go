@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,11 @@ func serverPackets(engine Engine, message []byte, compressed bool) [][]byte {
 	return packets
 }
 
+// numbered returns a copy of packet with another sequence number.
+func numbered(sequence uint32, packet []byte) []byte {
+	return append(binary.LittleEndian.AppendUint32(nil, sequence), packet[4:]...)
+}
+
 // serve runs a server that lets the client in, or refuses it, and then sends packets.
 func serve(t *testing.T, engine Engine, refusal string, packets [][]byte) string {
 	t.Helper()
@@ -104,6 +110,8 @@ func TestJoin(t *testing.T) {
 	long := append(serverInfo(Source2013), make([]byte, 3*fragmentSize)...)
 	snap := append([]byte("SNAP"), snappy.Encode(nil, long)...)
 	packed := serverPackets(Left4Dead2, serverInfo(Left4Dead2), false)
+	// Empty messages first, so that the info is only in the last fragment.
+	parts := serverPackets(GarrysMod, append(make([]byte, 9*fragmentSize/2), serverInfo(GarrysMod)...), false)
 	packed[0] = append(binary.LittleEndian.AppendUint32(nil, compressedHeader),
 		append([]byte("SNAP"), snappy.Encode(nil, packed[0])...)...)
 
@@ -114,6 +122,9 @@ func TestJoin(t *testing.T) {
 	}{
 		{"compressed message", Source2013, serverPackets(Source2013, snap, true)},
 		{"several fragments", GarrysMod, serverPackets(GarrysMod, long, false)},
+		{"late and repeated packets", GarrysMod, [][]byte{
+			numbered(1, parts[1]), numbered(2, parts[0]), numbered(3, parts[1]), numbered(3, parts[1]), numbered(4, parts[2]),
+		}},
 		{"compressed packet", Left4Dead2, packed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,8 +153,10 @@ func TestJoin_Refused(t *testing.T) {
 func TestJoin_BadVersion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := Join(ctx, Left4Dead2, serve(t, Left4Dead2, "", nil), "bot", "beta"); err == nil {
-		t.Fatal("a version without a number gives no error")
+	_, err := Join(ctx, Left4Dead2, serve(t, Left4Dead2, "", nil), "bot", "beta")
+	var bad *strconv.NumError
+	if !errors.As(err, &bad) || bad.Num != "beta" {
+		t.Fatalf("join error is %v, want a version error", err)
 	}
 }
 

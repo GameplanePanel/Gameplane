@@ -48,7 +48,7 @@ These modules have a real protocol-join test that runs in the `bot-fast` bucket 
 - **terraria**: TCP message frames with per-player handshake and WorldData packet. Runs ~2 minutes.
 - **minecraft-bedrock**: Full join with a real client library until the player spawns, with Xbox sign-in off. The client and the server version are pinned together.
 - **factorio**: The client logs in, downloads the whole map and checks it. Account checks are off. Factorio only accepts a client of exactly its own version, so the client and the image are pinned together.
-- **garrys-mod**: The client logs in and receives the map and player slots, which the server only sends to a connected client. The server runs with `sv_lan 1`, so no Steam account is needed.
+- **garrys-mod**: The client logs in and receives the map name and number of player slots, which the server only sends to a connected client. The server runs with `sv_lan 1`, so no Steam account is needed.
 
 ## Covered (deferred)
 

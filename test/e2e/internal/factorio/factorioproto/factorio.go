@@ -262,7 +262,8 @@ func (c *client) download(ctx context.Context, world announcement, blockSize int
 		if err != nil {
 			return err
 		}
-		for n > 0 {
+		// Heartbeats keep coming, so only a new block extends the wait.
+		for retryAt := time.Now().Add(readTimeout); n > 0 && time.Now().Before(retryAt); {
 			p, err := c.receive(ctx)
 			if err != nil {
 				return err
@@ -282,6 +283,7 @@ func (c *client) download(ctx context.Context, world announcement, blockSize int
 			received[i] = true
 			missing--
 			n--
+			retryAt = time.Now().Add(readTimeout)
 		}
 	}
 	sum := crc32.ChecksumIEEE(data[:size])

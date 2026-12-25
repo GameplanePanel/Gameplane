@@ -13,8 +13,11 @@
 ## Purpose
 
 Joins the server as a player. The client is `internal/protocol/sourceproto` (`Join`). It logs in without a Steam account, which the server
-allows with `sv_lan 1`, and waits for the server info: the map and player slots that the server only sends to a
+allows with `sv_lan 1`, and waits for the server info: the map name and number of player slots that the server only sends to a
 connected client.
 
-The server downloads about 14 GB on its first start, too much for a CI runner. Run the test by hand with
-`GAMEPLANE_E2E_GAMES=team-fortress-2`.
+The server downloads about 14 GB on its first start, too much for a CI runner. To run the test by hand:
+
+```bash
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=team-fortress-2 make test-e2e-keep
+```

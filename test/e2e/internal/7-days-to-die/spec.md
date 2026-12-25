@@ -21,5 +21,8 @@ checked against V 3.5.0. Package numbers and the version come from the server, s
 The layout comes from [7dtd-loadgen](https://github.com/hordeforge/7dtd-loadgen) (MIT) and
 [7dtd-engine-research](https://github.com/hordeforge/7dtd-engine-research) (CC BY 4.0).
 
-The server downloads about 17 GB on its first start, too much for a CI runner. Run the test by hand with
-`GAMEPLANE_E2E_GAMES=7-days-to-die`.
+The server downloads about 17 GB on its first start, too much for a CI runner. To run the test by hand:
+
+```bash
+GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=7-days-to-die make test-e2e-keep
+```
