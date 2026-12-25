@@ -17,7 +17,7 @@ The phases follow the pull request stack, not the priority order. US1 (the move)
 | 1 | `feat/058-1-foundation` | T001 to T024 | |
 | 2 | `feat/058-2-handover` | T025 to T044 | |
 | 3 | `feat/058-3-monitoring` | T045 to T054 | |
-| 4 | `feat/058-4-dns` | T055 to T064 | |
+| 4 | `feat/058-4-dns` | T055 to T064 | #1442 |
 | 5 | `feat/058-5-sftp` | T065 to T073 | |
 | 6 | `feat/058-6-small-addons` | T074 to T091 | |
 | 7 | `feat/058-7-dashboard` | T092 to T097 | |
@@ -141,7 +141,7 @@ After the stack merges: T113 to T116.
 - [x] T061 [US3] After the sign-off: `test/e2e/dns_e2e_test.go`, `dns_providers_e2e_test.go` and the `dns` bucket install the add-on.
 - [x] T062 [US1] `TestDNS_UpgradeSplit` (in the `dns` bucket, whose release has the operator and the test provider): a zone and a server record before, the provider's record list captured from the test provider; after the main upgrade the hub is gone and the provider's list is unchanged; after the add-on install zones, record sets, credentials, identity and the zone Service address are equal and no record was deleted, changed or duplicated (SC-003).
 - [x] T063 [P] Update the commands in `docs/dns.md` that would be wrong on merge. The chart paths in the dns repository's `specs.md` are checked in T106.
-- [ ] T064 Open PR 4 on the stack.
+- [x] T064 Open PR 4 on the stack.
 
 ## Phase 6: SFTP add-on (PR 5)
 
