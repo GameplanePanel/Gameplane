@@ -1,0 +1,26 @@
+{{- /*
+The install record (spec 058): what an add-on chart needs to know about this
+install. Add-on charts read it with lookup when they render; nothing reads it
+at run time, and it holds no secret. Keys:
+specs/058-split-helm-chart/contracts/addon-presence.md.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-install
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gameplane
+    {{- include "gameplane.labels" . | nindent 4 }}
+data:
+  version: {{ .Chart.Version | quote }}
+  gamesNamespaces: {{ include "gameplane.operatorGameNamespaces" . | fromJsonArray | join "," | quote }}
+  networkPolicies: {{ .Values.networkPolicies.enabled | default false | quote }}
+  apiEnabled: {{ eq (include "gameplane.apiEnabled" .) "true" | quote }}
+  operatorEnabled: {{ eq (include "gameplane.operatorEnabled" .) "true" | quote }}
+  standalone: {{ .Values.api.standalone | default false | quote }}
+  imageRegistry: {{ .Values.image.registry | quote }}
+  {{- /* Empty unless this install pins a tag: an add-on then runs its own version. */}}
+  imageTag: {{ ternary "edge" (.Values.image.tag | default "") (eq (include "gameplane.sourceEdge" .) "true") | quote }}
+  podSecurityVersion: {{ .Values.podSecurity.version | default "v1.34" | quote }}
+  clusterID: {{ (.Values.dns | default dict).clusterID | default ((.Values.gateway | default dict).clusterID) | default "" | quote }}
