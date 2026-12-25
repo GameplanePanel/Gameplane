@@ -52,7 +52,12 @@ It was one of three `go.work` modules without CI lint coverage until this featur
 kind cluster, with game pods simulated by KWOK and agent heartbeats sent by the tool. It is opt-in: no bucket and no CI
 job runs it, and CI only compiles it and runs its unit tests. Measured results are in `docs/scalability.md`.
 
-With `--soak <duration>` the same tool runs a stability test instead: a fixed fleet (simulated servers plus a few with a
+`cmd/db-soak` is the 24-hour run of the bundled PostgreSQL database (spec 055, FR-030): steady sign-ins and writes
+against a panel while the main database copy is stopped every 30 minutes, with a verdict on lost confirmed writes,
+failed requests and open database connections. It runs as a Job next to the panel on a disposable cluster
+(`cmd/db-soak/README.md`); no bucket and no CI job runs it, and CI only compiles it and runs its unit tests.
+
+With `--soak <duration>`, `cmd/scale-bench` runs a stability test instead: a fixed fleet (simulated servers plus a few with a
 real pod and agent) under a repeating load of dashboard polling, server create/delete and stop/start, and console, log,
 event and file connections that are opened and dropped. After each cycle it reads, while the panel is idle, the
 goroutines, open files and memory of the operator, the API and the agents and the stored object counts, and at the end
@@ -133,6 +138,51 @@ address. `TestDNS_ProviderCloudflare`, `TestDNS_ProviderOVH` and
 set, and read the records back from the zone's authoritative name server.
 
 ### Standalone Helm panel
+
+The amd64 `bundled-db` bucket (spec 055) owns a kind cluster with three workers
+(profile `bundled-db` of `deploy/kind/e2e.sh`), CloudNativePG from
+`deploy/kind/cnpg.sh` and a release installed with `api.db.driver=postgres`, so
+the chart created the panel database. Its tests run one after another and only
+with `GAMEPLANE_E2E_BUNDLED_DB=1`, because they kill database Pods, stop workers
+with `docker pause` and uninstall the release: a new install
+(`TestBundledDB_NewInstall`), the loss of the main copy, of its machine and of
+two copies under continuous writes (`TestBundledDB_SurvivesLosingCopies`), a
+replaced certificate authority (`TestBundledDB_RenewedCA`), uninstall and
+reinstall (`TestBundledDB_UninstallKeepsDatabase`) and a panel-only release on
+its own bundled database, with a rotation of the panel key while a cluster is
+registered (`TestStandaloneBundledDB_Lifecycle`).
+`TestBundledDB_Backup` covers the daily backup and its restore, and
+`TestBundledDB_Recovery` deletes the database and its volumes, then also the
+backup volume, and each time gets the panel back by running the command
+blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there (stop and
+restore, end the restored sign-ins, review, remove a grant and an account,
+start), the second time from the S3 server of `fixtures/s3-store.yaml`. It
+checks that a restore that fails leaves the panel stopped, that the panel
+starts with as many Pods as before, and that a sign-in, a personal MCP token,
+a share link, an SFTP session, an account and a grant that were ended or
+removed after the backup cannot be used afterwards. `TestBundledDB_NewInstall`
+also reads the metric behind the alert on a confirming copy from the database
+Pods.
+`TestBundledDB_GrowsWithMachines` starts a third panel with one copy while two
+of the workers take no Pods, then lets them take Pods and grows the database to
+three copies, one per machine, each with the data of the first.
+The `bundled-db-single` bucket is the homelab case, on amd64 and arm64: a
+default one-node cluster with CloudNativePG added. `TestBundledDB_SingleMachine`
+runs one copy, reads from the kubelet that the copy and CloudNativePG together
+stay below 150 MiB, drains the node's database Pod to show that no disruption
+budget blocks it, then runs the default three copies on that one node below
+350 MiB, each with the same data.
+The profile starts on the previous CloudNativePG version
+(`deploy/kind/cnpg.sh previous-chart`), the newest patch of the oldest
+supported minor version, and
+`TestBundledDB_CloudNativePGUpgrade` moves to the pinned version while users
+are created. `TestBundledDB_ImageUpdate` replaces the image of the copies by
+another of the same major version, and `TestBundledDB_PostgresVersion` moves a
+second panel in `e2e-db-version` from PostgreSQL 17 to 18 on request, checks
+that an unasked change is refused, and goes back by restoring a backup.
+`TestNetworkIsolation_BundledDatabase` runs in the `network-isolation` bucket,
+whose CI leg installs CloudNativePG, and `TestBundledDB_MissingCloudNativePG`
+in the `standalone` bucket, whose cluster has none.
 
 The amd64 `standalone` bucket runs `TestStandalone_HelmPanelLifecycle` (spec 025,
 OD-6 and OD-7). It installs the chart's panel-only profile (`api.standalone=true`,

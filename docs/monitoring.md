@@ -258,6 +258,57 @@ which most CSI drivers provide. `hostPath` and k3s `local-path` volumes share th
 node's disk and report none; there the Game Servers dashboard compares use with the
 requested size, and `GameplaneNodePressure` covers the node.
 
+### GameplaneDatabaseCopiesMissing
+
+Fewer copies of the bundled panel database answer than `api.db.bundled.instances`
+asks for, for 15 minutes. This alert and the next two are in the rule
+`gameplane-database`, which a standalone panel ships too; the first two need
+`serviceMonitors.enabled` and the namespace of Prometheus in
+`serviceMonitors.scrapeNamespaceSelector` (or your own scrape policies with
+`serviceMonitors.externallyManagedPolicy`): without it the metrics port of the
+database stays closed and these two alerts are not installed.
+Check `kubectl -n gameplane-system get clusters.postgresql.cnpg.io,pods -l cnpg.io/cluster=gameplane-db`,
+the nodes and volumes of the missing copies, and that CloudNativePG runs.
+Bring the node back or free its disk; CloudNativePG builds a lost copy again by itself.
+
+### GameplaneDatabaseNoConfirmingCopy
+
+For 5 minutes no copy of the bundled database is known to confirm changes
+(critical). The main copy counts the copies that it waits for before it
+confirms a change, with the query in the ConfigMap `gameplane-db-monitoring`
+(metric `cnpg_gameplane_replication_confirming`). The alert fires when that
+count is zero, and also when no main copy reports it: the main copy is down,
+a new one is not chosen yet, or its metrics are not read. A copy that follows
+the main copy but lags or is not waited for does not count. With three or more
+copies the panel cannot save changes while the count is zero; with two it
+saves them on one copy only. The alert does not exist with one copy.
+It works the same with CloudNativePG 1.30 and 1.31.
+Check the same Pods and the CloudNativePG logs, and the network between the nodes.
+Restore the copies; if none can come back, [restore the last backup](panel-recovery.md#restore).
+
+### GameplaneDatabaseBackupStale
+
+The last good scheduled run of the backup job of the bundled database is
+older than 36 hours, or kube-state-metrics does not know the CronJob
+`gameplane-db-backup` at all. The alert reads when the CronJob last ran
+well, not the backup files themselves. A run is good when it wrote a backup, read it back to its end and,
+with S3 set, sent it there. A run on an install that never had a user is good
+too, without a file: nothing exists to back up. A run fails, on purpose, while
+the database is empty and the volume or S3 holds earlier backups: the database
+was created again and [must be restored](panel-recovery.md#restore).
+The alert needs kube-state-metrics; without it nothing fires. It does not
+prove that a backup can be restored into your panel: test a restore from time
+to time.
+Check `kubectl -n gameplane-system get jobs` and the logs of the newest
+`gameplane-db-backup` job, the free space on the volume `gameplane-db-backups`
+(the log lists it), and the S3 Secret when one is set.
+Fix the cause, then [take a backup by hand](panel-recovery.md#what-is-backed-up-and-where).
+A backup taken by hand is a good backup, but it is a job of its own and the
+CronJob does not count it: the alert stays until the next scheduled run ends
+well, at most a day later. Until then the log of your job, which ends with
+`backup written`, is the proof. In the other direction, the alert does not
+notice a backup file that is damaged or removed after a good run.
+
 ### Other alerts
 
 | Alert | Meaning |

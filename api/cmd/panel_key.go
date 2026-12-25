@@ -23,7 +23,7 @@ func rotatePanelKeyWithOutput(ctx context.Context, args []string, output io.Writ
 	driver := fs.String("db-driver", envOr("GAMEPLANE_DB_DRIVER", "sqlite"), "sqlite or postgres")
 	// DSNs are environment-only: neither argv nor flag help may contain
 	// database credentials.
-	dsn := envOr("GAMEPLANE_DB_DSN", "file:/data/gameplane.db?_pragma=journal_mode(WAL)")
+	dsn := envOr("GAMEPLANE_DB_DSN", defaultSQLiteDSN)
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(output, "Usage: api rotate-panel-key [options]\nSet GAMEPLANE_DB_DSN for the database connection; stop the API before rotation.")
 		fs.PrintDefaults()

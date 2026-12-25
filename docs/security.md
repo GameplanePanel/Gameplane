@@ -411,6 +411,19 @@ separate nodes or separate clusters.
 
 ## NetworkPolicies
 
+The bundled panel database (`api.db.driver=postgres` without a connection of
+your own, [Database](install.md#database)) gets its own policy, `gameplane-db`,
+in the release namespace. Only the API Pods reach PostgreSQL (port 5432). The
+copies reach each other for replication, and CloudNativePG's own Pods reach
+the copies' PostgreSQL and status ports (5432, 8000), in whatever namespace
+CloudNativePG runs. With `serviceMonitors.enabled`, the namespaces selected by
+`serviceMonitors.scrapeNamespaceSelector` reach the metrics port (9187). The
+API verifies the database's certificate (`sslmode=verify-full`) against the CA
+in the Secret `gameplane-db-ca` and connects with the password CloudNativePG
+generated in the Secret `gameplane-db-app`. The chart never reads or copies
+that password, and the database's superuser has no password and no network
+login. The database Pods pass the restricted Pod security profile.
+
 ### Tenant network profile
 
 Pre-provision a dedicated namespace per tenant and apply the cluster's restricted

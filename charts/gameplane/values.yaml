@@ -306,6 +306,44 @@ api:
     # For postgres, provision the full connection string there. The release API includes both drivers.
     existingSecret: ""
     secretKey: dsn
+    # driver: postgres with no existingSecret and no PostgreSQL dsn makes the
+    # chart create the panel database itself: the Cluster gameplane-db, run by
+    # CloudNativePG 1.30 or newer, which must be installed first. It is kept
+    # on uninstall. See docs/install.md#database.
+    bundled:
+      # Copies of the database, each on its own machine when there are enough.
+      # 3 survive the loss of one machine. 1 fits a single machine and relies
+      # on backups.
+      instances: 3
+      # PostgreSQL major version. Empty keeps the version of an existing
+      # database and gives a new one the chart's default (18).
+      postgresVersion: ""
+      storage:
+        size: 4Gi
+        storageClassName: ""
+      resources:
+        requests: { cpu: 100m, memory: 128Mi }
+        limits: { memory: 512Mi }
+      nodeSelector: {}
+      tolerations: []
+      # Namespace CloudNativePG runs in. Only its Pods there, the panel and the
+      # copies themselves may reach the database.
+      operatorNamespace: cnpg-system
+      # A dump of the database every day, on its own volume in this cluster,
+      # and files older than keepDays removed. A lost cluster loses these
+      # backups too: name a Secret under s3 to also send each one to
+      # S3-compatible storage with restic. Its keys are RESTIC_REPOSITORY,
+      # RESTIC_PASSWORD, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. The
+      # Secret is also mounted at /s3, for a private CA (RESTIC_CACERT).
+      backup:
+        enabled: true
+        schedule: "17 3 * * *"
+        keepDays: 7
+        storage:
+          size: 2Gi
+          storageClassName: ""
+        s3:
+          existingSecret: ""
 
   # Standalone encryption keys use separate storage configured under panelKey.
   panelKey:

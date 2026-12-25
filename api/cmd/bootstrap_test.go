@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -11,21 +12,33 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
-// dsnIn returns a sqlite DSN pointing at a fresh file under t.TempDir().
+// testDriver is the database the tests of this file run on: SQLite, or
+// PostgreSQL when the PostgreSQL test server is set (see dbtest).
+func testDriver() string {
+	if os.Getenv("GAMEPLANE_TEST_POSTGRES_DSN") != "" {
+		return "postgres"
+	}
+	return "sqlite"
+}
+
+// dsnIn returns the DSN of a fresh database: on SQLite a file under
+// t.TempDir(), on PostgreSQL a schema of its own.
 // :memory: is unusable here because db.Open caps MaxOpenConns to 1 but we
 // still re-open the same DB inside bootstrapAdmin (it owns its own *Store);
 // a temp file lets the second open see the first call's writes.
 func dsnIn(t *testing.T) string {
 	t.Helper()
-	return "file:" + filepath.Join(t.TempDir(), "k.db") + "?_pragma=journal_mode(WAL)"
+	_, dsn := dbtest.Target(t.Context(), t, "file:"+filepath.Join(t.TempDir(), "k.db")+"?_pragma=journal_mode(WAL)")
+	return dsn
 }
 
 func runBootstrap(t *testing.T, dsn, stdin string, args ...string) (string, error) {
 	t.Helper()
 	auth.SetFastHashParams(t)
-	full := append([]string{"--db-driver=sqlite", "--db-dsn=" + dsn}, args...)
+	full := append([]string{"--db-driver=" + testDriver(), "--db-dsn=" + dsn}, args...)
 	var stderr bytes.Buffer
 	err := bootstrapAdmin(context.Background(), full, strings.NewReader(stdin), &stderr)
 	return stderr.String(), err
@@ -33,7 +46,7 @@ func runBootstrap(t *testing.T, dsn, stdin string, args ...string) (string, erro
 
 func mustOpen(t *testing.T, dsn string) *db.Store {
 	t.Helper()
-	s, err := db.Open(context.Background(), "sqlite", dsn)
+	s, err := db.Open(context.Background(), testDriver(), dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -439,11 +452,7 @@ func TestBootstrap_ForceResetIsAllOrNothing(t *testing.T) {
 	}
 
 	// Create a trigger that blocks session deletion without mocks.
-	if _, err := s.DB.ExecContext(ctx,
-		`CREATE TRIGGER fail_session_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
-	); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
+	dbtest.RejectWrites(ctx, t, s, "DELETE", "sessions", "", "blocked")
 
 	// Run bootstrap --force; it should fail because the transaction cannot
 	// delete the session.
@@ -485,9 +494,7 @@ func TestBootstrap_NewAdminAndRoleBindingCommitTogether(t *testing.T) {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.ExecContext(ctx, `CREATE TRIGGER fail_admin_grant BEFORE INSERT ON user_role_bindings BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.RejectWrites(ctx, t, s, "INSERT", "user_role_bindings", "", "blocked")
 	t.Setenv("GAMEPLANE_ADMIN_PASSWORD", "")
 	if _, err := runBootstrap(t, dsn, "", "--username=recovery-admin", "--password=new-password"); err == nil {
 		t.Fatal("bootstrap accepted a failed administrator role binding")

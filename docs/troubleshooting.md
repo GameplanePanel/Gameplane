@@ -51,6 +51,22 @@ flowchart TD
 
 Games keep running while the panel is down.
 
+### Bundled PostgreSQL database
+
+With `api.db.driver=postgres` and no connection of your own, the panel's
+database is the CloudNativePG `Cluster` `gameplane-db` in the release
+namespace ([Database](install.md#database)). Start with
+`kubectl -n gameplane-system get clusters.postgresql.cnpg.io gameplane-db` and
+`kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db`.
+
+| What you see | Cause and fix |
+| --- | --- |
+| The install stops with "The panel database needs CloudNativePG 1.30 or newer" | CloudNativePG is missing or too old. Install it first ([Database](install.md#database)), or set `api.db.driver=sqlite`. Nothing was created. |
+| Database Pods stay Pending | Their volumes could not be bound, or no node has room. `kubectl -n gameplane-system get pvc -l cnpg.io/cluster=gameplane-db`, then check the StorageClass (`api.db.bundled.storage.storageClassName`) and the Pod events. |
+| The `Cluster` exists but nothing happens to it, and no Pod is created or repaired | CloudNativePG is not running. `kubectl -n cnpg-system get pods`. The copies that run keep serving the panel, but a lost copy is not replaced until CloudNativePG is back. |
+| The panel reads but cannot save, and requests that change something time out | Two of three copies are gone, so no second copy can confirm a change. Bring one back: check the Pods, their nodes and their volumes. Saving works again on its own, and no confirmed change was lost. |
+| The API log says the certificate of the database is signed by an unknown authority, for more than two minutes | The API reads the CA from the Secret `gameplane-db-ca`, and the kubelet updates the mounted file within about a minute of a change. If it stays wrong, check that the Secret exists and restart the API Pod. |
+
 ## Cannot sign in
 
 | What you see | Cause and fix |

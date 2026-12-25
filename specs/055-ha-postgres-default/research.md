@@ -49,7 +49,7 @@ In commands, always write `clusters.postgresql.cnpg.io`: plain `cluster` means G
 
 **Rationale**: the generated address names no TLS mode, and the PostgreSQL driver takes the missing parts from these variables. `kubectl exec ... bootstrap-admin` gets them too. **Tried** with the unchanged v0.6.4 image: connections were TLS 1.3 and verified.
 
-**Problem found**: CloudNativePG's CA is valid for 90 days and renewed 7 days before. The API reads the file once at start, so a panel that runs long enough can no longer open connections. **Tried** by replacing the CA: every new connection of the running API failed with `failed to verify certificate`, its readiness check stayed green on the connections it still had, and a restart fixed it. **Fix**: read the file again for each new connection.
+**Problem seen, cause corrected on 2026-12-24**: CloudNativePG's CA is valid for 90 days and renewed 7 days before. After the CA was replaced in the prototype, every new connection of the running API failed with `failed to verify certificate`, its readiness check stayed green on the connections it still had, and a restart fixed it. The first explanation, that the API reads the file once at start, was wrong: the PostgreSQL driver already parses the connection string, and with it the CA file, for every new connection. `TestConnectReadsRenewedCA` now proves and guards that. The likely cause is the time the kubelet takes to update a mounted Secret (about a minute), during which the server already presents a certificate of the new CA. **Not tried**: how long that gap is, and whether CloudNativePG keeps the old server certificate until clients can have the new CA. T023 measures it on a cluster; if a gap remains, the fix belongs in the chart or in a retry, not in how the file is read.
 
 **Alternatives**: certificates made by the chart (an offline render would make new ones each time); `sslmode=require` (does not check who answers, against FR-006).
 
@@ -81,7 +81,7 @@ In commands, always write `clusters.postgresql.cnpg.io`: plain `cluster` means G
 
 **Alternative**: CloudNativePG's Barman Cloud plugin restores to any moment, but is another component to install and update, and its archive cannot be read by a newer PostgreSQL major version. Someone who needs that runs their own PostgreSQL, which has a tested procedure (`docs/panel-recovery.md`).
 
-**Not tried**: the S3 step. The prototype covered the local volume only.
+**Tried** (PR 3, a kind cluster with one copy and an S3 server in it): a backup sent to S3 on every run. With the database, its volume and the backup volume deleted, a new install plus a restore of `s3:latest` had the admin back 26 seconds after the restore was started. Three things changed on the way: the repository is created by `restic init` (asking first whether it exists retried for 15 minutes on a missing bucket), old snapshots are grouped by host and tag (the default groups by path, and every file has its own path), and a database whose panel has no user is not backed up, because the empty first backup of the new install had become the newest snapshot.
 
 ## R7. PostgreSQL versions
 
@@ -90,6 +90,8 @@ In commands, always write `clusters.postgresql.cnpg.io`: plain `cluster` means G
 **Rationale**: changing the image to a higher major version makes CloudNativePG upgrade at once, with the database stopped. A Helm upgrade can read the live version. An offline render cannot, so an admission policy refuses a major version change unless the object also says it was asked for.
 
 **Tried**: 17 to 18 on request took 65 seconds until the new version answered and 104 seconds until 3 copies were back, with the data present. A later upgrade without the value stayed on 18. With the chart's default raised, a Helm upgrade kept the old version, and applying an offline render was refused with the policy's message.
+
+**Tried again** (PR 4, one copy): 17 to 18 on request answered after 36 seconds with the data present; a hand edit of the image and an applied offline render were both refused with the policy's message; a later upgrade without the value stayed on 18; asking for 17 on a database that runs 18 stops the upgrade. The policy reads the major version from the image tag, so it also holds for an image named by hand. CI repeats this on three copies and adds the way back by restore (`TestBundledDB_PostgresVersion`).
 
 **Way back**: before the new version has started, set the old version again. After that, restore the backup taken before the move. Optimizer statistics are not carried over, so the procedure ends with `ANALYZE`.
 
@@ -102,6 +104,8 @@ In commands, always write `clusters.postgresql.cnpg.io`: plain `cluster` means G
 **Rationale**: the same steps work for a bad change, a lost database and a new cluster, because a new install only has to create an empty database first.
 
 **Tried**: deleted all users, the job refused while the panel ran, then restored in under 5 seconds with the user back. The audit log check after a restore was not tried and belongs to FR-022's test.
+
+**Tried again** (PR 3): with the database and its volume deleted, the install command plus the command block of `docs/panel-recovery.md` had the panel back in 22 seconds on one copy. The block waits for the new database itself, because the restore started before a recreated database answered. CI measures the same on three copies against SC-005 (`TestBundledDB_Recovery` logs the time), and checks the audit log after each restore.
 
 ## R9. Versions
 
@@ -125,3 +129,5 @@ CloudNativePG's Pods serve metrics on port 9187. With `serviceMonitors.enabled` 
 ## R12. Chart size
 
 The packaged chart grew from 184,570 to 187,415 bytes. The limit is about 196 kB.
+
+**After the backup part (2026-12-24).** Packaged with Helm 4, as CI and the release do, the chart is 199,119 bytes with the backups of PR 3, above the 196,608 bytes a k3s `HelmChart` can embed (262,144 bytes after base64). A `helm install` from the registry has no such limit. The maintainer decided on 2026-12-24 that this feature changes nothing for it and that the size is brought back under the limit for 0.7.0 ([OD-8](OPEN-DECISIONS.md)). So the chart check of this feature does not test the size.

@@ -20,6 +20,8 @@ versions are listed in [version compatibility](compatibility.md).
 - Kubernetes 1.30+ with ValidatingAdmissionPolicy and PodSecurity admission enabled
 - Helm 3.13+
 - A default StorageClass (any RWO CSI driver works)
+- Optional: CloudNativePG 1.30 or newer, when the chart should create the
+  panel's PostgreSQL database. See [Database](#database)
 - Optional: an ingress controller and cert-manager for TLS. The chart's
   annotations are written for ingress-nginx, which its project retired in March
   2026. See [ingress controller](production.md#ingress-controller) for a
@@ -166,6 +168,154 @@ If a user with that name already exists, pass `--force` to rotate the
 password, promote them to `admin`, and end their existing sessions.
 
 Open `https://<ingress.host>` and log in.
+
+## Database
+
+The panel keeps its users, roles, sessions, settings and audit log in one
+database. `api.db.driver` chooses it at install time:
+
+| Setting | Where the data lives | Status |
+|---|---|---|
+| `api.db.driver=sqlite` (default) | One file on a volume next to the API | Production-tested |
+| `api.db.driver=postgres` and nothing else | A PostgreSQL database the chart creates, with 3 copies, run by CloudNativePG | Experimental |
+| `api.db.driver=postgres` with `api.db.existingSecret` or `api.db.dsn` | Your own PostgreSQL server | Experimental |
+
+Choose before the first install. No tool moves the data of an existing panel
+from SQLite to PostgreSQL, and an upgrade never changes the database of an
+existing install.
+
+### Bundled PostgreSQL database
+
+The chart does not install CloudNativePG. Install it first, once per cluster:
+
+```sh
+helm upgrade --install cnpg cloudnative-pg --repo https://cloudnative-pg.github.io/charts --version 0.30.0 \
+  --namespace cnpg-system --create-namespace --wait
+```
+
+That chart version installs CloudNativePG 1.31.0, the version the project
+tests with. CloudNativePG 1.30 and newer are supported. The chart never
+installs, upgrades or removes CloudNativePG: you keep it up to date. Each
+CloudNativePG release supports a range of Kubernetes versions, listed in its
+[supported releases](https://cloudnative-pg.io/documentation/current/supported_releases/).
+On a Kubernetes version that no supported CloudNativePG release covers, such
+as 1.30, use SQLite or your own PostgreSQL server.
+
+Then install Gameplane with the bundled database:
+
+```sh
+helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+  --namespace gameplane-system --create-namespace \
+  --set api.db.driver=postgres
+```
+
+If CloudNativePG is missing or older than 1.30, the install stops before it
+creates anything and tells you so. It never falls back to SQLite on its own.
+
+What you get in the release namespace:
+
+- A CloudNativePG `Cluster` named `gameplane-db` with 3 copies of the
+  database, each on its own volume, and on its own node when the cluster has
+  3 schedulable nodes. With fewer nodes the copies share nodes and the install
+  notes say so.
+- A change is confirmed only after a second copy has it (`synchronous`,
+  `any 1`, required). When the main copy or its node is lost, another copy
+  takes over without losing a confirmed change. With two of three copies gone
+  the panel cannot save changes until one is back.
+- The API connects over TLS and checks the database's certificate
+  (`sslmode=verify-full`) against the CA that CloudNativePG keeps in the
+  Secret `gameplane-db-ca`. CloudNativePG renews that CA on its own, and the
+  API picks the new one up without a restart.
+- A NetworkPolicy `gameplane-db` that lets only the API, the other copies and
+  CloudNativePG reach the database, on clusters whose network plugin enforces
+  NetworkPolicy.
+
+Settings, all under `api.db.bundled`:
+
+| Value | Default | Meaning |
+|---|---|---|
+| `instances` | `3` | Copies of the database. `1` for a single-node homelab: no failover, and no second copy confirms a change. `2`: a second copy confirms when it is there. |
+| `postgresVersion` | `""` | PostgreSQL major version, `17` or `18`. Empty uses the chart's default for a new database and keeps the version of an existing one. |
+| `storage.size` | `4Gi` | Volume size per copy. |
+| `storage.storageClassName` | `""` | StorageClass of the volumes; empty uses the cluster default. |
+| `resources` | small requests | Requests and limits per copy. |
+| `nodeSelector`, `tolerations` | none | Where the copies may run. |
+| `operatorNamespace` | `cnpg-system` | Namespace CloudNativePG runs in. Where NetworkPolicy is enforced, only its Pods there may reach the database besides the panel, so set it when CloudNativePG is installed elsewhere. |
+
+`api.postgresHA.enabled` (more than one API replica) works with the bundled
+database as it does with your own server.
+
+The bundled database is backed up every day to a volume of its own in the same
+cluster, and files older than 7 days are removed. **A lost cluster loses these
+backups too**: set `backup.s3.existingSecret` to also send each one to
+S3-compatible storage. Taking a backup by hand, the S3 Secret and the restore
+procedure are in [panel recovery](panel-recovery.md#bundled-database-backup-and-restore).
+
+| Value under `api.db.bundled.backup` | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | `false` removes the backup and restore jobs; back the database up yourself. |
+| `schedule` | `17 3 * * *` | When the daily backup runs (cron, cluster time zone). |
+| `keepDays` | `7` | Backups older than this are removed, never the newest. |
+| `storage.size` | `2Gi` | Size of the backup volume. |
+| `storage.storageClassName` | `""` | StorageClass of the backup volume; empty uses the cluster default. |
+| `s3.existingSecret` | `""` | Secret of a restic repository that also receives every backup. |
+
+With `serviceMonitors.enabled` and `prometheusRules.enabled` the chart also
+scrapes the copies and ships three alerts for the database, described in
+[monitoring](monitoring.md#gameplanedatabasecopiesmissing).
+
+### Upgrading the bundled database
+
+**A new image of the same PostgreSQL version** comes with a chart upgrade.
+CloudNativePG replaces the copies one by one and then switches the main copy
+over; with three copies the panel does not save changes for a few seconds. With
+one copy the database restarts once.
+
+**A new PostgreSQL major version** comes only when you ask for it. A chart
+upgrade keeps the version the database runs, whatever the chart's default for
+new databases is. A render that cannot see the cluster (`helm template`,
+Argo CD) cannot know that version, so an admission policy refuses a change of
+major version that `postgresVersion` did not ask for: set
+`api.db.bundled.postgresVersion` to the running version in such a setup. To move:
+
+1. [Take a backup by hand](panel-recovery.md#what-is-backed-up-and-where) and
+   check that it completed.
+2. Set `api.db.bundled.postgresVersion` to the new version and upgrade. The
+   database is stopped while it moves, about two minutes for a small panel,
+   and the panel is away for that time. Game servers keep running.
+3. PostgreSQL does not carry its planner statistics over. Rebuild them:
+
+   ```sh
+   kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+     psql -d gameplane -c "ANALYZE"
+   ```
+
+PostgreSQL cannot go back to a lower major version, and the chart stops an
+upgrade that asks for one. If the move fails before the new version runs, set
+the old version again. After that, the way back is a new database: delete the
+`Cluster` and its volumes as in [Removing the bundled database](#removing-the-bundled-database),
+upgrade with the old version set, and [restore](panel-recovery.md#restore) the
+backup of step 1. A backup made on the new version cannot be read by the old one.
+
+**CloudNativePG itself** is upgraded with its own Helm command, the one from
+the install with a newer `--version`. It then restarts the copies of every
+database it runs, one by one, the main copy last after a switchover; a single
+copy restarts once. Upgrade it one minor version at a time, and before a
+Gameplane upgrade whose notes ask for a newer one.
+
+### Removing the bundled database
+
+`helm uninstall` keeps the `Cluster`, its volumes and its Secrets, so that an
+uninstall never deletes the panel's data. A later install under the same
+release name and namespace uses them again. To delete the database on
+purpose, after the uninstall:
+
+```sh
+kubectl -n gameplane-system delete clusters.postgresql.cnpg.io gameplane-db
+```
+
+CloudNativePG then deletes the copies and their volumes. This cannot be
+undone.
 
 ## Upgrading native API credentials
 
@@ -324,7 +474,7 @@ Top-level knobs (see `values.yaml` for the full list):
   GameServer enters Pending with a `PVCProvisioningFailed` condition (visible in
   the dashboard); no pod starts until resolved. Example:
   `--set operator.gameDataStorage.storageClassName=fast-nvme`
-- `api.db.driver` — `sqlite` (default, production-tested) or `postgres` (experimental). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The CI `api (postgres)` job and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
+- `api.db.driver` — `sqlite` (default, production-tested) or `postgres` (experimental). With `postgres` and neither `api.db.existingSecret` nor a PostgreSQL `api.db.dsn`, the chart creates the database itself (`api.db.bundled.*`, see [Database](#database)). The API image includes both drivers. Native PostgreSQL deployments can opt into multiple API replicas after the HA-capable image completes its singleton rollout. The CI `api (postgres)` job and the `postgres-availability`, `postgres-pitr` and `postgres-ha` E2E suites exercise this configuration.
 - `api.db.dsn` — connection string; SQLite default persists to a PVC
 - `api.db.existingSecret` and `api.db.secretKey` — name of a pre-provisioned Secret in the release namespace and the key holding the complete DSN (default key `dsn`). A Secret reference takes precedence over the literal DSN for both the API and `bootstrap-admin`. A missing Secret or key prevents the API container from starting.
 - `api.storage.existingClaim` — pre-existing PVC for the API's SQLite database (default `""`). PostgreSQL standalone deployments create no local database PVC or mount. The chart annotates `gameplane-api-data` with `helm.sh/resource-policy: keep` so switching to an existing claim preserves the previous PVC.

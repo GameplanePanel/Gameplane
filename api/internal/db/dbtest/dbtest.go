@@ -59,26 +59,11 @@ func OpenContext(ctx context.Context, sqliteDSN string) (*db.Store, func() error
 }
 
 func openPostgresSchema(ctx context.Context, dsn string) (*db.Store, func() error, error) {
-	admin, err := db.Open(ctx, "postgres", dsn)
+	schemaDSN, drop, err := createSchema(ctx, dsn)
 	if err != nil {
-		return nil, nil, fmt.Errorf("open postgres test server: %w", err)
+		return nil, nil, err
 	}
-	var suffix [8]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("name test schema: %w", err), admin.Close())
-	}
-	schema := "gp_dbtest_" + hex.EncodeToString(suffix[:])
-	if _, err := admin.DB.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
-		return nil, nil, errors.Join(fmt.Errorf("create test schema: %w", err), admin.Close())
-	}
-	drop := func() error {
-		_, err := admin.DB.ExecContext(context.WithoutCancel(ctx), "DROP SCHEMA "+schema+" CASCADE")
-		if err != nil {
-			err = fmt.Errorf("drop test schema: %w", err)
-		}
-		return errors.Join(err, admin.Close())
-	}
-	store, err := db.Open(ctx, "postgres", withSearchPath(dsn, schema))
+	store, err := db.Open(ctx, "postgres", schemaDSN)
 	if err != nil {
 		return nil, nil, errors.Join(fmt.Errorf("open test schema: %w", err), drop())
 	}
@@ -88,6 +73,53 @@ func openPostgresSchema(ctx context.Context, dsn string) (*db.Store, func() erro
 		return nil, nil, errors.Join(fmt.Errorf("migrate test schema: %w", err), closeStore())
 	}
 	return store, closeStore, nil
+}
+
+// createSchema makes an empty schema on the test server and returns a DSN
+// that points at it, with the function that drops it again.
+func createSchema(ctx context.Context, dsn string) (string, func() error, error) {
+	admin, err := db.Open(ctx, "postgres", dsn)
+	if err != nil {
+		return "", nil, fmt.Errorf("open postgres test server: %w", err)
+	}
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", nil, errors.Join(fmt.Errorf("name test schema: %w", err), admin.Close())
+	}
+	schema := "gp_dbtest_" + hex.EncodeToString(suffix[:])
+	if _, err := admin.DB.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
+		return "", nil, errors.Join(fmt.Errorf("create test schema: %w", err), admin.Close())
+	}
+	drop := func() error {
+		_, err := admin.DB.ExecContext(context.WithoutCancel(ctx), "DROP SCHEMA "+schema+" CASCADE")
+		if err != nil {
+			err = fmt.Errorf("drop test schema: %w", err)
+		}
+		return errors.Join(err, admin.Close())
+	}
+	return withSearchPath(dsn, schema), drop, nil
+}
+
+// Target returns the driver and the DSN of an empty database, not migrated,
+// for a command under test that opens its own store, such as bootstrap-admin.
+// sqliteDSN is returned as it is on SQLite; on PostgreSQL the DSN points at a
+// schema of its own, dropped when the test ends.
+func Target(ctx context.Context, t testing.TB, sqliteDSN string) (driver, dsn string) {
+	t.Helper()
+	server := os.Getenv(postgresDSNEnv)
+	if server == "" {
+		return "sqlite", sqliteDSN
+	}
+	dsn, drop, err := createSchema(ctx, server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := drop(); err != nil {
+			t.Errorf("drop test schema: %v", err)
+		}
+	})
+	return "postgres", dsn
 }
 
 // withSearchPath points every pooled connection at schema. pgx passes unknown
