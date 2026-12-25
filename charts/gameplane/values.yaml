@@ -930,10 +930,12 @@ sftp:
   loadBalancerIP: ""
   # Address shown to users in the profile (host or host:port). Empty = unknown.
   publicAddress: ""
-  # Remote clusters: central API URL (https:// only), optional CA bundle Secret (key ca.crt) and an existing Secret
-  # with key `token` holding the service token created in the central panel.
+  # Remote clusters: central API URL (https:// only) and optional CA bundle Secret (key ca.crt).
   apiURL: ""
   apiCASecret: ""
+  # Existing Secret with the service token in key `token`. Remote clusters (required): the token created in
+  # the central panel. The panel's own cluster: a token you make; empty => chart generates one once.
+  # Offline renders (helm template, Argo CD) must set this and hostKeySecret: see docs/sftp.md.
   serviceTokenSecret: ""
   # Existing Secret with a `host_key` PEM; empty => chart generates one once (kept on uninstall).
   hostKeySecret: ""

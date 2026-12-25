@@ -1264,6 +1264,8 @@ jobs:
         run: bash charts/gameplane/tests/mcp-server-rbac.sh
       - name: check SFTP endpoint renders
         run: bash charts/gameplane/tests/sftp.sh
+      - name: check SFTP offline renders with external Secrets
+        run: bash charts/gameplane/tests/sftp-external-secrets.sh
 
   standalone-compose:
     name: standalone Compose smoke
