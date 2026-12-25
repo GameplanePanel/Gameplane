@@ -1629,6 +1629,21 @@ spec:
                         description: Frp configures an frp relay tunnel (static public
                           address).
                         properties:
+                          caCertificate:
+                            description: |-
+                              CACertificate is the PEM certificate of the CA that signed the frps
+                              server's certificate, or that certificate itself when it is self-signed.
+                              When set, the tunnel connects only to a server whose certificate is
+                              signed by it and names serverAddr. When unset, the connection is
+                              encrypted but the server's identity is not checked. Several certificates
+                              may be concatenated. Never put the private key here.
+                            maxLength: 16384
+                            type: string
+                            x-kubernetes-validations:
+                            - message: caCertificate must hold PEM certificates only,
+                                without a private key
+                              rule: self.contains('-----BEGIN CERTIFICATE-----') &&
+                                !self.contains('PRIVATE KEY')
                           remotePorts:
                             description: RemotePorts maps advertised template ports
                               to ports on the frps host.

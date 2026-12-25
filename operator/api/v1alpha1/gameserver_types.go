@@ -764,6 +764,17 @@ type FrpTunnelSpec struct {
 	// +optional
 	ServerPort int32 `json:"serverPort,omitempty"`
 
+	// CACertificate is the PEM certificate of the CA that signed the frps
+	// server's certificate, or that certificate itself when it is self-signed.
+	// When set, the tunnel connects only to a server whose certificate is
+	// signed by it and names serverAddr. When unset, the connection is
+	// encrypted but the server's identity is not checked. Several certificates
+	// may be concatenated. Never put the private key here.
+	// +kubebuilder:validation:MaxLength=16384
+	// +kubebuilder:validation:XValidation:rule="self.contains('-----BEGIN CERTIFICATE-----') && !self.contains('PRIVATE KEY')",message="caCertificate must hold PEM certificates only, without a private key"
+	// +optional
+	CACertificate string `json:"caCertificate,omitempty"`
+
 	// RemotePorts maps advertised template ports to ports on the frps host.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16

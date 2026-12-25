@@ -6,6 +6,7 @@ import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { makeServer, makeTemplate } from "@/test/factories";
+import type { GameServer } from "@/types";
 
 // Mock the tabs that won't be tested
 vi.mock("./tabs/Console", () => ({ ConsoleTab: () => <div>console-tab</div> }));
@@ -346,6 +347,59 @@ describe("NetworkingSection tunnel configuration", () => {
     const saveButton = await screen.findByRole("button", { name: /Save changes/i });
     await waitFor(() => {
       expect(saveButton).not.toBeDisabled();
+    });
+  });
+
+  it("keeps the frp CA certificate when another frp setting is edited", async () => {
+    const caCertificate = "-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----\n";
+    const base = makeServer({ metadata: { name: "tunnel-server" } });
+    let saved: GameServer | undefined;
+    server.use(
+      http.get("/servers/tunnel-server", () =>
+        HttpResponse.json({
+          ...base,
+          spec: {
+            ...base.spec,
+            networking: {
+              ...base.spec.networking,
+              tunnel: {
+                enabled: true,
+                provider: "frp",
+                credentialsSecretRef: { name: "tunnel-server-tunnel-auth" },
+                frp: {
+                  serverAddr: "old.example.com",
+                  serverPort: 7000,
+                  caCertificate,
+                  remotePorts: [{ name: "game", remotePort: 25565 }],
+                },
+              },
+            },
+          },
+        }),
+      ),
+      http.put("/servers/tunnel-server", async ({ request }) => {
+        saved = (await request.json()) as GameServer;
+        return HttpResponse.json(saved);
+      }),
+    );
+    renderWithQuery(<ServerDetailPage />);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("tab", { name: /Settings/i }));
+    await user.click(await screen.findByRole("tab", { name: /Networking/i }));
+
+    const serverAddrInput = await screen.findByDisplayValue("old.example.com");
+    await user.clear(serverAddrInput);
+    await user.type(serverAddrInput, "new.example.com");
+    await user.click(await screen.findByRole("button", { name: /Save changes/i }));
+
+    await waitFor(() => {
+      expect(saved?.spec.networking?.tunnel?.frp).toEqual({
+        serverAddr: "new.example.com",
+        serverPort: 7000,
+        caCertificate,
+        remotePorts: [{ name: "game", remotePort: 25565 }],
+      });
     });
   });
 });
