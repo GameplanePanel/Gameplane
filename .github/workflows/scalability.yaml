@@ -20,6 +20,8 @@ on:
     # The 2nd of each month, 01:23 UTC, a day after the stability run (stability.yaml).
     - cron: "23 1 2 * *"
   workflow_dispatch:
+  push: # temporary: the first run, removed in the next commit
+    branches: [ci/monthly-benchmarks]
 
 permissions:
   contents: read
