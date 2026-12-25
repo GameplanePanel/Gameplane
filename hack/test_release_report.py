@@ -263,6 +263,21 @@ class CollectTest(unittest.TestCase):
         with patch.object(release_report, "gh", self.fake):
             self.assertEqual(collect(self.root, "example/gameplane", "v1.2.0", SHA, 2, 0)["manual"], [])
 
+    def test_benchmark_workflow_moves_the_benchmark_to_the_on_demand_checks(self):
+        workflow = self.root / ".github/workflows/scalability.yaml"
+        workflow.write_text("steps:\n  - run: ./test/e2e/cmd/scale-bench/run.sh run --label x --steps 10\n",
+                            encoding="utf-8")
+        with patch.object(release_report, "gh", self.fake):
+            data = collect(self.root, "example/gameplane", "v1.2.0", SHA, 2, 0)
+        self.assertEqual(data["manual"], [])
+        self.assertIn({"name": "Panel scalability benchmark (up to 100 servers)", "doc": "docs/scalability.md",
+                       "run": None}, data["on_demand"])
+
+    def test_stability_is_listed_without_its_workflow(self):
+        with patch.object(release_report, "gh", self.fake):
+            data = collect(self.root, "example/gameplane", "v1.2.0", SHA, 2, 0)
+        self.assertEqual([check["name"] for check in data["on_demand"]], ["Long-running stability test"])
+
     def test_stability_counts_only_with_a_run_on_the_commit(self):
         ran = {"id": 4, "name": "stability", "path": ".github/workflows/stability.yaml", "event": "workflow_dispatch",
                "status": "completed", "conclusion": "success", "run_attempt": 1, "head_sha": SHA,

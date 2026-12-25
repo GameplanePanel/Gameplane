@@ -33,9 +33,11 @@ MANUAL = [
     ("Panel scalability benchmark", r"scale-bench(?:/run\.sh)? run\b(?![^\n]*--soak)", "docs/scalability.md"),
     ("Disaster recovery drill", r"make dr-drill|disaster-recovery-drill\.sh", "docs/disaster-recovery.md"),
 ]
-# Checks a person starts as a workflow. Only a run on the released commit counts: without one the
-# check is listed as not run, and the workflow file alone proves nothing.
-ON_DEMAND = {"stability.yaml": ("Long-running stability test", "docs/stability.md")}
+# Checks with a workflow of their own that runs once a month and by hand. Only a run on the released
+# commit counts: without one the check is listed as not run, and the workflow file alone proves
+# nothing. A check that MANUAL lists too is left to it while its workflow does not exist.
+ON_DEMAND = {"stability.yaml": ("Long-running stability test", "docs/stability.md"),
+             "scalability.yaml": ("Panel scalability benchmark (up to 100 servers)", "docs/scalability.md")}
 # Jobs whose logs hold facts the report uses.
 LOG_JOBS = re.compile(r"^e2e (?!bucket coverage)|^ingress-nginx|^web e2e|^api \(postgres\)|^vuln \(images\)"
                       r"|^go \((operator|api) /|^build & push images|verify published chart")
@@ -261,7 +263,8 @@ def collect(root, repo, release, sha, own_run, wait):
                        if run["path"] not in (CI, RELEASE) and run["event"] != "pull_request" and run["id"] != own_run],
         "weekly": weekly,
         "suite": suite_tests(root),
-        "on_demand": [on_demand(root, runs, path, title, doc) for path, (title, doc) in ON_DEMAND.items()],
+        "on_demand": [on_demand(root, runs, path, title, doc) for path, (title, doc) in ON_DEMAND.items()
+                      if (root / ".github/workflows" / path).exists() or doc not in {row[2] for row in MANUAL}],
         "manual": [{"name": name, "doc": doc if (root / doc).exists() else None} for name, command, doc in MANUAL
                    if not re.search(command, workflows)],
     }
@@ -406,7 +409,8 @@ def not_tested(data):
         address = f"https://github.com/{data['repository']}/blob/{data['commit']}/{check['doc']}"
         see = f" See [{check['doc']}]({address})." if check["doc"] else ""
         if not check["run"]:
-            items.append(f"**{check['name']}.** Not run on this commit. A person starts it, CI does not." + see)
+            items.append(f"**{check['name']}.** Not run on this commit. It runs once a month "
+                         "and when a person starts it." + see)
         elif check["run"]["result"] != "success":
             items.append(f"**{check['name']}**: [{word(check['run']['result'])}]({check['run']['url']}).")
     for check in data["manual"]:

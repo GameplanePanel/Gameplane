@@ -2,7 +2,9 @@
 
 An opt-in load test. It measures how the Gameplane operator, the API and the
 kube-apiserver behave as the number of GameServers grows, or, with `--soak`,
-whether they stay healthy at one size for hours. CI does not run it.
+whether they stay healthy at one size for hours. No pull request runs it. Once
+a month `.github/workflows/scalability.yaml` runs it with up to 100 servers and
+`.github/workflows/stability.yaml` runs the 4-hour stability test.
 
 **Use a disposable cluster only.** It creates many cluster-scoped objects and
 fake nodes, restarts the operator, and creates and deletes user accounts.

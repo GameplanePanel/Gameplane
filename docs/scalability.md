@@ -105,6 +105,32 @@ every pod on each pass.
 
 Sleeping servers send no heartbeats. The benchmark does not measure them.
 
+## Monthly run
+
+Once a month the `scalability` workflow measures 10, 50 and 100 servers on
+`master` with chart defaults, on a GitHub-hosted runner, and opens a pull
+request that updates this section. The runner is not the machine behind the
+other results on this page, so compare these numbers only with earlier monthly
+runs, which are in this file's history. The columns are explained
+[above](#results-with-chart-defaults). The API's memory at 10 servers follows
+the sign-ins at the start of the run. It is not a cost per server.
+
+<!-- monthly-run:start -->
+Last run: 2026-12-25, commit `46dcaf3a`, Kubernetes v1.37.0, 4 CPUs and 16 GB memory ([run](https://github.com/GameplanePanel/Gameplane/actions/runs/51787539808)).
+
+| Servers | Workers busy, of 8 | Operator CPU / memory | One new server to `Running`, median | Operator restart until caught up |
+| --- | --- | --- | --- | --- |
+| 10 | 0.02 | 0.01 / 83 MiB | 21 s | 18 s |
+| 50 | 0.13 | 0.03 / 90 MiB | 21 s | 19 s |
+| 100 | 0.27 | 0.06 / 98 MiB | 21 s | 20 s |
+
+| Servers | Server list, p50 / p95 | One server's page, p50 / p95 | API CPU / memory |
+| --- | --- | --- | --- |
+| 10 | 9 / 12 ms | 3 / 4 ms | 0.01 / 261 MiB |
+| 50 | 30 / 66 ms | 3 / 4 ms | 0.04 / 91 MiB |
+| 100 | 55 / 115 ms | 4 / 5 ms | 0.08 / 103 MiB |
+<!-- monthly-run:end -->
+
 ## With #1370 only
 
 [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) gave the
@@ -191,6 +217,9 @@ its memory limit.
 
 ## How it was measured
 
+The [monthly run](#monthly-run) names its own date, version and machine. For
+the other results:
+
 | | |
 | --- | --- |
 | Date and version | 2026-12-23, `de80673d` with the changes of #1370 and [#1384](https://github.com/GameplanePanel/Gameplane/pull/1384), after v0.6.4 |
@@ -219,5 +248,6 @@ cd test/e2e/cmd/scale-bench
 ```
 
 Its [README](../test/e2e/cmd/scale-bench/README.md) explains the options and how
-to read the output. CI compiles the tool and tests its calculations, but never runs
-the benchmark.
+to read the output. CI on a pull request compiles the tool and tests its
+calculations. The benchmark itself runs [once a month](#monthly-run), or on demand:
+`gh workflow run scalability.yaml --ref master`.

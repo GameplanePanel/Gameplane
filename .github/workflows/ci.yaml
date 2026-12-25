@@ -302,6 +302,8 @@ jobs:
               - 'hack/test_move_parity.py'
               - 'hack/release_report.py'
               - 'hack/test_release_report.py'
+              - 'hack/scalability_docs.py'
+              - 'hack/test_scalability_docs.py'
               - 'hack/check-ci-report-coverage.sh'
               - 'hack/test-check-ci-report-coverage.sh'
               - 'hack/testdata/check-ci-report-coverage/**'
