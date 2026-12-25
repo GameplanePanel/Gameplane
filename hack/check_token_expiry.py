@@ -5,7 +5,7 @@ Run daily by .github/workflows/token-expiry.yaml. For every secret named in
 CHECK_TOKENS it asks the GitHub API when the token expires (the
 `github-authentication-token-expiration` response header) and then:
 
-  - expires within WARN_DAYS days, already refused, or not set
+  - expires within WARN_DAYS days, already refused, malformed, or not set
         -> open one issue, unless one is already open for that secret;
   - valid for longer
         -> close the issue left open for that secret, so the next expiry
@@ -25,6 +25,7 @@ Flags:
   --dry-run          report the state of each token without touching issues
 """
 
+import http.client
 import json
 import os
 import re
@@ -48,7 +49,7 @@ WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
 class TokenState:
     """What GitHub says about one token."""
 
-    status: str  # "valid", "refused" or "missing"
+    status: str  # "valid", "refused", "malformed" or "missing"
     expires: datetime | None = None
 
 
@@ -74,7 +75,7 @@ def request(method, path, token, body=None):
             # Only reads are retried: a POST that failed late may have worked.
             if err.code < 500 or method != "GET" or attempt == ATTEMPTS:
                 return err.code, err.headers, None
-        except urllib.error.URLError:
+        except (OSError, http.client.HTTPException):
             if method != "GET" or attempt == ATTEMPTS:
                 raise
         time.sleep(2 * attempt)
@@ -93,6 +94,9 @@ def token_state(token, repo):
     """Ask GitHub whether the token is accepted and when it expires."""
     if not token:
         return TokenState("missing")
+    # http.client would reject such a value with an error that quotes it.
+    if not re.fullmatch(r"[!-~]+", token):
+        return TokenState("malformed")
     status, headers, _ = request("GET", f"/repos/{repo}", token)
     if status == 401:
         return TokenState("refused")
@@ -117,6 +121,8 @@ def describe(name, state):
         return f"{name} is not set"
     if state.status == "refused":
         return f"{name} is refused by GitHub: it expired or was revoked"
+    if state.status == "malformed":
+        return f"{name} is not a valid token: it holds a space, a line break or a special character"
     if state.expires is None:
         return f"{name} works and has no expiry date"
     return f"{name} works and expires on {state.expires:%Y-%m-%d %H:%M} UTC"
@@ -140,8 +146,8 @@ def workflows_using(name, directory=WORKFLOWS):
 def issue_title(name, state):
     if state.status == "missing":
         return f"CI token {name} is not set"
-    if state.status == "refused":
-        return f"CI token {name} no longer works"
+    if state.status in ("refused", "malformed"):
+        return f"CI token {name} does not work"
     return f"CI token {name} expires on {state.expires:%Y-%m-%d}"
 
 
@@ -237,7 +243,7 @@ def main(argv):
                     name, state, now, repo, os.environ["GITHUB_TOKEN"], os.environ.get("ISSUE_ASSIGNEE")
                 )
                 print(f"{name}: {result}")
-        except (RuntimeError, ValueError, urllib.error.URLError) as err:
+        except (RuntimeError, ValueError, OSError, http.client.HTTPException) as err:
             print(f"::error title=token expiry::{name}: {err}")
             failed = True
     return 1 if failed else 0

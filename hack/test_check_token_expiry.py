@@ -70,6 +70,13 @@ class TokenState(unittest.TestCase):
         self.assertEqual(self.state((401, {}, None)), cte.TokenState("refused"))
         self.assertEqual(self.state((200, {}, {}), token=""), cte.TokenState("missing"))
 
+    def test_malformed_token_is_never_sent(self):
+        for token in (f"{SECRET}\n", f"{SECRET}\r\nX: y", f" {SECRET}", f"{SECRET}\u00e9"):
+            api = FakeAPI()
+            with self.subTest(token=token), mock.patch.object(cte, "request", api):
+                self.assertEqual(cte.token_state(token, REPO), cte.TokenState("malformed"))
+                self.assertEqual(api.calls, [])
+
     def test_other_failures_say_nothing_about_the_token(self):
         for status in (403, 404, 502):
             with self.subTest(status=status), self.assertRaises(RuntimeError):
@@ -133,12 +140,12 @@ class SyncIssue(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def run_main(self, api, *argv):
+    def run_main(self, api, *argv, secret=SECRET):
         env = {
             "GITHUB_REPOSITORY": REPO,
             "GITHUB_TOKEN": "bot",
             "CHECK_TOKENS": NAME,
-            NAME: SECRET,
+            NAME: secret,
         }
         out = io.StringIO()
         with (
@@ -159,6 +166,38 @@ class Main(unittest.TestCase):
         for _, path, token, body in api.calls:
             self.assertNotIn(SECRET, path + repr(body))
             self.assertEqual(token == SECRET, path == f"/repos/{REPO}")
+
+    def test_token_with_a_line_break_is_not_printed(self):
+        api = FakeAPI()
+        code, out = self.run_main(api, secret=f"{SECRET}\nrest")
+        self.assertEqual(code, 0)
+        self.assertIn("opened issue #99", out)
+        self.assertNotIn(SECRET, out + repr(api.calls))
+
+    def test_timeout_does_not_stop_the_other_tokens(self):
+        good = FakeAPI()
+
+        def api(method, path, token, body=None):
+            if token == SECRET:
+                raise TimeoutError("timed out")
+            return good(method, path, token, body)
+
+        env = {
+            "GITHUB_REPOSITORY": REPO,
+            "CHECK_TOKENS": f"{NAME} OTHER",
+            NAME: SECRET,
+            "OTHER": "other-token",
+        }
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(cte, "request", api),
+            contextlib.redirect_stdout(out),
+        ):
+            code = cte.main(["--dry-run"])
+        self.assertEqual(code, 1)
+        self.assertIn(f"{NAME}: timed out", out.getvalue())
+        self.assertIn("OTHER works", out.getvalue())
 
     def test_dry_run_touches_no_issue(self):
         api = FakeAPI(token_answer=(401, {}, None))
