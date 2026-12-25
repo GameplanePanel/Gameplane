@@ -104,6 +104,26 @@ func (k *kill) measure(now time.Time) {
 	k.FailingSeconds = k.closed + current
 }
 
+// What the write at the end of the run came to.
+const (
+	endWriteReadBack    = "confirmed and read back"
+	endWriteNotReadBack = "confirmed, but not read back"
+	endWriteFailed      = "failed"
+)
+
+// endWriteState names what the write at the end of the run came to: whether
+// the panel confirmed it, whether the accounts could be read after it, and
+// whether it was among them.
+func endWriteState(confirmed, read, found bool) string {
+	switch {
+	case !confirmed:
+		return endWriteFailed
+	case !read || !found:
+		return endWriteNotReadBack
+	}
+	return endWriteReadBack
+}
+
 // build says what was tested. A run that cannot establish it does not start.
 type build struct {
 	// ToolCommit is the Gameplane commit the tool was built from.
@@ -112,6 +132,9 @@ type build struct {
 	// what the nodes resolved it to for the API Pods at the start.
 	PanelImage    string   `json:"panelImage"`
 	PanelImageIDs []string `json:"panelImageIDs"`
+	// Exploratory is true when the panel image is not named by the tag of
+	// the tool's commit. Such a run is no proof of that commit.
+	Exploratory bool `json:"exploratory"`
 	// Chart is the version the chart that created the database wrote on it.
 	// The chart's commit is the checkout the panel was installed from, which
 	// the README makes the commit of the tool and of the panel image.
@@ -152,14 +175,19 @@ type result struct {
 	Writes          int      `json:"writes"`
 	ConfirmedWrites int      `json:"confirmedWrites"`
 	LostWrites      []string `json:"lostWrites"`
-	Checks          int      `json:"checksOfConfirmedWrites"`
-	FailedChecks    int      `json:"failedChecks"`
-	Hours           []hour   `json:"hours"`
-	Kills           []*kill  `json:"kills"`
-	FailedKills     int      `json:"failedKills"`
-	Connections     []int    `json:"openConnections"`
-	FailedReadings  int      `json:"failedReadingsOfOpenConnections"`
-	APIRestarts     int      `json:"apiRestarts"`
+	// WritesFailing is true while the last write that was sent failed, at
+	// any time of the run and whatever the reason. EndWrite is what the one
+	// write after the planned time came to.
+	WritesFailing  bool    `json:"writesFailingAtEnd"`
+	EndWrite       string  `json:"writeAtEnd"`
+	Checks         int     `json:"checksOfConfirmedWrites"`
+	FailedChecks   int     `json:"failedChecks"`
+	Hours          []hour  `json:"hours"`
+	Kills          []*kill `json:"kills"`
+	FailedKills    int     `json:"failedKills"`
+	Connections    []int   `json:"openConnections"`
+	FailedReadings int     `json:"failedReadingsOfOpenConnections"`
+	APIRestarts    int     `json:"apiRestarts"`
 	// APIPods is the number of API Pods at the start, APIPodsGone how many of
 	// them are no longer there, and APIPodsNew how many came since.
 	APIPods     int `json:"apiPodsAtStart"`
@@ -247,6 +275,19 @@ func (r *result) problems() []string {
 	if wanted := max(r.Writes, r.PlannedWrites); r.ConfirmedWrites == 0 || r.ConfirmedWrites*100 < wanted*minConfirmed {
 		out = append(out, fmt.Sprintf("the panel confirmed only %d of %d writes (%d planned), fewer than %d percent", r.ConfirmedWrites, r.Writes, r.PlannedWrites, minConfirmed))
 	}
+	// The losses below see only what follows a loss. Writes that fail for
+	// another reason at the end of the run are few against a day of
+	// requests, so the end is looked at on its own.
+	if r.WritesFailing {
+		out = append(out, "the last write of the run failed: writes did not work when the run ended")
+	}
+	if r.EndWrite != endWriteReadBack {
+		state := r.EndWrite
+		if state == "" {
+			state = "not made"
+		}
+		out = append(out, "the write at the end of the run: "+state)
+	}
 	if r.Checks == 0 || r.FailedChecks > 0 {
 		out = append(out, fmt.Sprintf("%d of %d checks of the confirmed writes could not read the panel", r.FailedChecks, r.Checks+r.FailedChecks))
 	}
@@ -309,6 +350,9 @@ func (r *result) summary() string {
 	if len(problems) > 0 {
 		verdict = "FAIL"
 	}
+	if r.Build.Exploratory {
+		verdict += " (exploratory: the panel image is not tied to the tool's commit, so this is no proof of it)"
+	}
 	fmt.Fprintf(&b, "Database run: %s\n", verdict)
 	fmt.Fprintf(&b, "From %s to %s (planned %s), %d database copies.\n",
 		r.Started.UTC().Format(time.RFC3339), r.Ended.UTC().Format(time.RFC3339), r.Planned, r.Copies)
@@ -320,6 +364,7 @@ func (r *result) summary() string {
 	fmt.Fprintf(&b, "Sign-ins: %d, failed %d.\n", r.Logins, r.FailedLogins)
 	fmt.Fprintf(&b, "Requests: %d, failed %d, of which %d in steady use (more than %s after a loss).\n", requests, failed, steady, afterKill)
 	fmt.Fprintf(&b, "Writes: %d of %d planned, confirmed %d, lost %d, checked %d time(s).\n", r.Writes, r.PlannedWrites, r.ConfirmedWrites, len(r.LostWrites), r.Checks)
+	fmt.Fprintf(&b, "Write at the end of the run: %s.\n", r.EndWrite)
 	interruptions := 0
 	for _, k := range r.Kills {
 		interruptions += k.Interruptions

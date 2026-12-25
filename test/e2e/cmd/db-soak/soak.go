@@ -123,7 +123,8 @@ func (s *soak) start(ctx context.Context) error {
 	s.restarts = newRestartCounter(api.restarts)
 	s.res.Build = build{
 		ToolCommit: s.cfg.toolCommit, PanelImage: s.cfg.panelImage, PanelImageIDs: api.images,
-		Chart: want.chart, PostgresImage: want.image, PostgresImageIDs: images, PostgresMajor: want.major,
+		Exploratory: !commitTag(s.cfg.panelImage, s.cfg.toolCommit),
+		Chart:       want.chart, PostgresImage: want.image, PostgresImageIDs: images, PostgresMajor: want.major,
 		CloudNativePG: operator, Synchronous: want.synchronous, Storage: want.storage,
 	}
 	s.res.Started = time.Now()
@@ -220,6 +221,10 @@ func (s *soak) record(err error, started time.Time, write bool) {
 	}
 	h := &s.res.Hours[index]
 	h.Requests++
+	if write {
+		// Whatever the reason and whenever: the run must not end on this.
+		s.res.WritesFailing = err != nil
+	}
 	last := s.lastKill()
 	if err == nil {
 		if write && last != nil {
@@ -386,12 +391,19 @@ func (s *soak) finish(ctx context.Context) error {
 			break
 		}
 	}
+	// One more write, which must work and be there when the accounts are
+	// read: the proof that the run did not end on a panel that only reads.
+	confirmed, checks := len(s.confirmed), s.res.Checks
+	s.write(ctx)
 	s.checkTries = 0
 	for !s.check(ctx) {
 		if !sleep(ctx, 20*time.Second) {
 			break
 		}
 	}
+	wrote := len(s.confirmed) > confirmed
+	s.res.EndWrite = endWriteState(wrote, s.res.Checks > checks, wrote && !s.lost[s.confirmed[len(s.confirmed)-1]])
+	progress("write at the end of the run: %s", s.res.EndWrite)
 	s.sample(ctx)
 	s.drift(ctx, true)
 	if err := s.save(ctx); err != nil {

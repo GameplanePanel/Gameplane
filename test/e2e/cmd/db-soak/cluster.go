@@ -18,7 +18,13 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-const apiPodSelector = "app.kubernetes.io/name=gameplane-api"
+const (
+	apiPodSelector = "app.kubernetes.io/name=gameplane-api"
+	// apiContainer is the container of an API Pod that runs the panel. A
+	// cluster may add others to the Pod, such as the proxy of a service
+	// mesh, which are not what the run tests.
+	apiContainer = "api"
+)
 
 // database reads and disturbs the CloudNativePG cluster of the panel.
 type database struct {
@@ -244,14 +250,17 @@ func (d database) killMain(ctx context.Context) (string, error) {
 type apiState struct {
 	// addresses holds the address of every ready Pod.
 	addresses []string
-	// restarts holds the container restarts of each Pod, by its UID.
+	// restarts holds the restarts of the api container of each Pod, by the
+	// Pod's UID.
 	restarts map[string]int
 	// images holds the image of every container, as the node resolved it,
 	// and asked the image each Pod was told to run.
 	images []string
 	asked  []string
-	// unresolved counts the containers whose image no node has resolved yet.
+	// unresolved counts the api containers whose image no node has resolved
+	// yet, and missing the Pods without a container of that name.
 	unresolved int
+	missing    int
 }
 
 // checkImage reports why the API Pods do not provably run the image want: a
@@ -261,6 +270,8 @@ func (a apiState) checkImage(want string) error {
 	switch {
 	case len(a.restarts) == 0:
 		return fmt.Errorf("no API Pod")
+	case a.missing > 0:
+		return fmt.Errorf("%d API Pod(s) have no container named %s", a.missing, apiContainer)
 	case a.unresolved > 0 || len(a.images) == 0:
 		return fmt.Errorf("%d API container(s) have no resolved image yet", a.unresolved)
 	}
@@ -284,36 +295,53 @@ func (a apiState) checkImage(want string) error {
 }
 
 func apiPods(ctx context.Context, kube kubernetes.Interface, namespace string) (apiState, error) {
-	state := apiState{restarts: map[string]int{}}
 	list, err := kube.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: apiPodSelector})
 	if err != nil {
-		return state, fmt.Errorf("list the API Pods: %w", err)
+		return apiState{}, fmt.Errorf("list the API Pods: %w", err)
 	}
+	return podsState(list.Items), nil
+}
+
+// podsState reads the api container of each Pod and no other: its image as
+// asked and as resolved, and its restarts.
+func podsState(pods []corev1.Pod) apiState {
+	state := apiState{restarts: map[string]int{}}
 	seen := map[string]bool{}
-	for i := range list.Items {
-		pod := &list.Items[i]
-		count := 0
+	for i := range pods {
+		pod := &pods[i]
+		asked := false
 		for _, c := range pod.Spec.Containers {
-			state.asked = append(state.asked, c.Image)
-		}
-		if len(pod.Status.ContainerStatuses) < len(pod.Spec.Containers) {
-			state.unresolved += len(pod.Spec.Containers) - len(pod.Status.ContainerStatuses)
-		}
-		for _, c := range pod.Status.ContainerStatuses {
-			count += int(c.RestartCount)
-			if c.ImageID == "" {
-				state.unresolved++
-			} else if !seen[c.ImageID] {
-				seen[c.ImageID] = true
-				state.images = append(state.images, c.ImageID)
+			if c.Name == apiContainer {
+				asked = true
+				state.asked = append(state.asked, c.Image)
 			}
+		}
+		count, resolved := 0, false
+		for _, c := range pod.Status.ContainerStatuses {
+			if c.Name != apiContainer {
+				continue
+			}
+			count = int(c.RestartCount)
+			if c.ImageID != "" {
+				resolved = true
+				if !seen[c.ImageID] {
+					seen[c.ImageID] = true
+					state.images = append(state.images, c.ImageID)
+				}
+			}
+		}
+		switch {
+		case !asked:
+			state.missing++
+		case !resolved:
+			state.unresolved++
 		}
 		state.restarts[string(pod.UID)] = count
 		if podReady(pod) && pod.Status.PodIP != "" {
 			state.addresses = append(state.addresses, pod.Status.PodIP)
 		}
 	}
-	return state, nil
+	return state
 }
 
 // restartCounter counts the container restarts of the API during the run. A

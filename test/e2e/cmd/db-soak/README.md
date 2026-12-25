@@ -37,12 +37,13 @@ every 30 minutes and creates about 17,000 accounts in the panel it tests.
 | Failed requests more than 2 minutes after a loss | the last third of the run shows at most 2 more than the first third |
 | Open database connections of the API | the median of the last third is at most 3 above the first third |
 | Writes without a working one after a loss | at most 90 seconds, from the start of the first write that failed to the end of the first one that worked again. Writes that fail again later are another interruption, measured on its own; all interruptions after one loss together are at most 90 seconds too |
-| Writes at the end of the run | working: a run that ends during an interruption fails |
+| Writes at the end of the run | working, whatever made them fail: the last write of the run worked, and one more write after the planned time is confirmed and found when the accounts are read back. A panel that only reads at the end fails the run |
 | Writes that the panel confirmed | at least 90 percent of the writes sent and of the writes planned for the whole run, and at least one before and after every loss |
 | Failed requests more than 2 minutes after a loss, whole run | at most 1 percent of all requests |
 | Readings of the open database connections | at least 3, and more that worked than failed |
 | Copies ready again before the next loss | every time |
-| API restarts | 0 |
+| Panel image | named by the tag of the tool's commit (`:sha-<commit>`), asked for by every API Pod and resolved to one digest |
+| API restarts | 0, counted on the `api` container. Containers that the cluster adds to the Pods, such as the proxy of a service mesh, are not looked at |
 | API Pods | the same Pods from start to end: a Pod that is gone or new fails the run, also when it never restarted |
 | Database configuration | copies, image and confirming copies of the Cluster object unchanged from start to end |
 
@@ -59,6 +60,16 @@ PostgreSQL image with its digests and major version, the CloudNativePG version
 that manages the copies, how many copies must confirm a change, the size of a
 copy's volume, the copies configured, and the copies ready and confirming when
 the run started. Each loss records how many copies confirmed just before it.
+
+Only an image named `repository:sha-<commit>`, with the commit of the tool,
+counts as that commit's build. The tool refuses any other name: a tag such as
+`edge` can be moved, and nothing in the cluster ties a digest to a commit.
+For a trial with another image, pass `--exploratory`: the run works the same,
+and its result starts with `PASS (exploratory: ...)` or `FAIL (exploratory:
+...)` and carries `"exploratory": true`. Such a result is no proof of a
+commit and must not be used as one. A commit tag could be moved by hand too,
+so the result also names the digest the nodes resolved it to; compare it with
+the digest the build published when in doubt.
 
 The chart's commit is not written on the cluster. The commands below install
 the chart from the same checkout that names the tool and the panel image, and

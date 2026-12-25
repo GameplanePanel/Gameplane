@@ -38,6 +38,7 @@ type config struct {
 	kubeconfig  string
 	panelImage  string
 	toolCommit  string
+	exploratory bool
 	copies      int
 	settle      time.Duration
 	duration    time.Duration
@@ -61,7 +62,8 @@ func parseFlags(args []string) (config, error) {
 	fs.StringVar(&c.username, "username", "admin", "administrator to sign in as; its password is read from "+passwordEnv)
 	fs.StringVar(&c.result, "result", "db-soak-result", "ConfigMap that receives the result, rewritten every hour")
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig file; empty uses the Pod's service account")
-	fs.StringVar(&c.panelImage, "panel-image", "", "image the API Pods must run, with a digest (repository@sha256:...) or with the tag of one commit (repository:sha-<commit>)")
+	fs.StringVar(&c.panelImage, "panel-image", "", "image the API Pods must run, named by the tag of the tool's commit (repository:sha-<commit>)")
+	fs.BoolVar(&c.exploratory, "exploratory", false, "accept a --panel-image that is not named by the tag of the tool's commit; the result then says that it is no proof of that commit")
 	fs.StringVar(&c.toolCommit, "tool-commit", "", "Gameplane commit this tool was built from; empty reads it from the build")
 	fs.IntVar(&c.copies, "copies", 0, "database copies the run expects; 0 takes what the Cluster asks for")
 	fs.DurationVar(&c.settle, "settle", 10*time.Minute, "how long to wait before the run for every copy, a confirming copy and the expected panel image")
@@ -82,8 +84,8 @@ func parseFlags(args []string) (config, error) {
 		return c, errors.New("--panel-image is required: the result must name the build it tested")
 	case c.toolCommit == "":
 		return c, errors.New("the commit of this tool is not known: build it in a Git checkout or pass --tool-commit")
-	case !sameCommit(c.panelImage, c.toolCommit):
-		return c, fmt.Errorf("the tool is of commit %s and --panel-image %s of another: test a panel with the tool of its own commit", c.toolCommit, c.panelImage)
+	case !commitTag(c.panelImage, c.toolCommit) && !c.exploratory:
+		return c, fmt.Errorf("--panel-image %s is not named by the tag of the tool's commit %s (repository:sha-<commit>): a digest or another tag does not say which commit it was built from. Test a panel with the tool of its own commit, or pass --exploratory for a run that is no proof", c.panelImage, c.toolCommit)
 	case c.api == "" || c.namespace == "":
 		return c, errors.New("--api and --namespace are required")
 	case c.password == "":
@@ -95,6 +97,10 @@ func parseFlags(args []string) (config, error) {
 		return c, errors.New("--write-every must be at least 1s")
 	case c.loginEvery < 30*time.Second:
 		return c, errors.New("--login-every must be at least 30s, the sign-in limit of one account")
+	case c.sampleEvery < time.Second:
+		return c, errors.New("--sample-every must be at least 1s")
+	case c.settle < 0:
+		return c, errors.New("--settle must not be negative")
 	}
 	return c, nil
 }
@@ -122,16 +128,27 @@ func builtFrom() string {
 	return revision
 }
 
-// sameCommit reports whether an image named by the tag of one commit
-// (sha-<short commit>) is of the commit of the tool. An image named in
-// another way, such as by digest, cannot be compared and passes.
-func sameCommit(image, commit string) bool {
+// commitTag reports whether image is named by the tag that the build of
+// commit gives its images (sha-<short commit>), and by nothing else. Any
+// other name does not say which commit the image was built from: another
+// tag can be moved, and nothing in the cluster ties a digest to a commit.
+// The tag itself could be moved too, so the result also names the digest the
+// nodes resolved it to.
+func commitTag(image, commit string) bool {
 	at := strings.LastIndex(image, ":sha-")
-	if at < 0 || strings.Contains(image[at:], "@") {
-		return true
+	if at < 0 {
+		return false
 	}
 	short := image[at+len(":sha-"):]
-	return len(short) >= 7 && strings.HasPrefix(commit, short)
+	if len(short) < 7 || !strings.HasPrefix(commit, short) {
+		return false
+	}
+	for _, c := range short {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
 }
 
 func kubeClient(kubeconfig string) (kubernetes.Interface, error) {
