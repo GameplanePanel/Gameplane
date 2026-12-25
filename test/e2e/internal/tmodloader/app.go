@@ -20,7 +20,7 @@ func main() {
 
 	addr := flag.String("addr", "", "game server host:port (in-cluster Service DNS)")
 	deadline := flag.Duration("deadline", 4*time.Minute, "overall deadline for probe")
-	expectDepthStr := flag.String("expect-depth", "QUERY", "expected join depth: QUERY | PARTIAL | JOINED")
+	expectDepthStr := flag.String("expect-depth", "JOINED", "expected join depth: QUERY | PARTIAL | JOINED")
 	expectFail := flag.Bool("expect-fail", false, "if set, probe must NOT reach -expect-depth")
 	flag.Parse()
 
@@ -69,27 +69,33 @@ func main() {
 	os.Exit(exitCode)
 }
 
-// probeTModLoader executes join-depth probing against the target game server.
+// probeTModLoader joins the server until it sends WorldData. A password prompt
+// means the version was accepted but the server is gated, which is PARTIAL.
 func probeTModLoader(ctx context.Context, addr string) (joindepth.JoinDepth, string, error) {
+	depth := joindepth.JoinDepth(-1)
 	var evidence string
-	err := retryWithContext(ctx, "tmodloader-handshake", 15*time.Second, func(actx context.Context) error {
-		conn, res, err := terrariaproto.Connect(actx, addr)
+	err := retryWithContext(ctx, "tmodloader-join", 30*time.Second, func(actx context.Context) error {
+		conn, res, mods, err := terrariaproto.ConnectTModLoader(actx, addr)
 		if errors.Is(err, terrariaproto.ErrPasswordRequired) {
-			evidence = "Password required prompt received from tModLoader server"
+			depth, evidence = joindepth.PARTIAL, "Password required prompt received from tModLoader server"
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 		defer func() { _ = conn.Close() }()
-		evidence = fmt.Sprintf("tModLoader handshake accepted on slot %d (version %s)", res.Slot, res.Version)
+		if err := conn.RequestWorldData(actx); err != nil {
+			depth = joindepth.PARTIAL
+			return err
+		}
+		depth = joindepth.JOINED
+		evidence = fmt.Sprintf("WorldData received on slot %d (version %s, %d required mods)", res.Slot, res.Version, len(mods))
 		return nil
 	})
-
 	if err != nil {
-		return joindepth.JoinDepth(-1), "", fmt.Errorf("tmodloader probe failed: %w", err)
+		return depth, err.Error(), fmt.Errorf("tmodloader probe failed: %w", err)
 	}
-	return joindepth.QUERY, evidence, nil
+	return depth, evidence, nil
 }
 
 // retryWithContext executes an operation repeatedly until it succeeds or context is canceled.

@@ -269,14 +269,15 @@ EOF
 # GAMEPLANE_E2E_GAME_BOT=1 run with GAMEPLANE_E2E_GAMES unset: minecraft-java,
 # terraria, factorio, garrys-mod, tmodloader, beammp, minecraft-bedrock,
 # core-keeper, vintage-story (nine games). bot-fast is
-# the narrower CI bucket below: only six of those nine games (minecraft-java,
-# terraria, garrys-mod, minecraft-bedrock, core-keeper, vintage-story) plus the wake-on-connect tests.
-# factorio, tmodloader and beammp are in fastGameSet but are bucketed under
+# the narrower CI bucket below: only seven of those nine games (minecraft-java,
+# terraria, tmodloader, garrys-mod, minecraft-bedrock, core-keeper, vintage-story) plus the wake-on-connect tests.
+# factorio and beammp are in fastGameSet but are bucketed under
 # bot-heavy instead, mainly to stay within the GitHub runner's disk budget in
 # CI — see the bot-heavy comments below for the per-game rationale.
 bucket_bot_fast() { cat <<'EOF'
 TestGameServer_MinecraftJavaBot_Joined
 TestGameServer_TerrariaBot_Joined
+TestGameServer_TModLoaderBot_Joined
 TestGameServer_GarrysModBot_Query
 TestGameServer_MinecraftBedrockBot_Joined
 TestGameServer_CoreKeeperBot_Query
