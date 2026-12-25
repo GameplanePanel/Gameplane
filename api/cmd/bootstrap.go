@@ -132,8 +132,12 @@ func bootstrapAdmin(ctx context.Context, args []string, stdin io.Reader, stderr 
 	if err := store.SetClusterRoleBinding(ctx, tx, existingID, scope.DefaultCluster, "admin"); err != nil {
 		return fmt.Errorf("bind admin role: %w", err)
 	}
-	if err := auth.NewSessionStore(store).DeleteForUserWith(ctx, tx, existingID); err != nil {
+	sessions := auth.NewSessionStore(store)
+	if err := sessions.DeleteForUserWith(ctx, tx, existingID); err != nil {
 		return fmt.Errorf("end existing sessions: %w", err)
+	}
+	if err := sessions.DeleteSFTPCredentials(ctx, tx, existingID); err != nil {
+		return fmt.Errorf("remove sftp credentials: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {

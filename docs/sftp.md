@@ -332,6 +332,10 @@ seconds. New logins with the revoked credential fail straight away.
 
 Admins do this from the user's row in **Users**, with `users:manage`.
 
+Resetting a user's dashboard password, there or with `bootstrap-admin --force`,
+also removes all of their SFTP keys and their SFTP password. The user adds their
+keys again on their profile.
+
 ## Troubleshooting
 
 **The connection is refused or times out.** Check that the Service has an
