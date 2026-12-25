@@ -666,8 +666,15 @@ TestBundledDB_SingleMachine
 EOF
 }
 
+# addons owns its cluster: its test uninstalls and reinstalls an add-on
+# release (spec 058) that other buckets rely on. One admin login.
+bucket_addons() { cat <<'EOF'
+TestAddon_TelemetryReceiver_InstallRemove
+EOF
+}
+
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns bundled-db bundled-db-single
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns addons bundled-db bundled-db-single
 }
 
 list_bucket() {
@@ -701,6 +708,7 @@ list_bucket() {
 	sftp) bucket_sftp ;;
 	themes) bucket_themes ;;
 	dns) bucket_dns ;;
+	addons) bucket_addons ;;
 	bundled-db) bucket_bundled_db ;;
 	bundled-db-single) bucket_bundled_db_single ;;
 	monitoring) bucket_monitoring ;;

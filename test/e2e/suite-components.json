@@ -67,6 +67,7 @@
       "paths": ["test/e2e/internal/minecraft-java/", "test/e2e/internal/probe/", "test/e2e/gameprobe_job.go"] },
     { "tests": "^TestMultiCluster_", "components": ["operator", "api", "agent", "capture-sidecar", "sftp"] },
     { "tests": "^TestSFTP_", "components": ["operator", "api", "agent", "sftp", "charts"] },
+    { "tests": "^TestAddon_", "components": ["api", "addon", "telemetry-receiver", "charts"] },
     { "tests": "^TestUpgrade_", "components": ["operator", "api", "agent"] },
     { "tests": "^TestPanel_Postgres(ActiveActiveFailover|PointInTimeRecovery)$", "components": ["api", "operator", "agent"] },
     { "tests": "^TestTelemetry", "components": ["operator", "api", "telemetry-receiver", "telemetryschema"],
