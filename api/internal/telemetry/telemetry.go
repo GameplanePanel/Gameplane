@@ -63,6 +63,10 @@ var errPoWDifficulty = errors.New("challenge difficulty out of range")
 type Config struct {
 	// Dest is the resolved destination. Kinds disabled and none never send.
 	Dest Destination
+	// Current, when set, returns the destination in effect now and replaces
+	// Dest: the reporter asks before every tick, so a destination that
+	// changes while the process runs (Follow) is picked up.
+	Current func() Destination
 	// Interval is the spacing between reports; non-positive means 24h.
 	Interval time.Duration
 	// Auth, when non-empty, is sent verbatim as the Authorization header.
@@ -81,13 +85,16 @@ type Config struct {
 // Reporter sends telemetry reports on the persisted schedule.
 type Reporter struct {
 	dest     Destination
+	current  func() Destination
 	interval time.Duration
 	auth     string
 	deps     Deps
 	store    *db.Store
 	client   *http.Client
-	now      func() time.Time
-	rnd      func(int64) int64
+	// inCluster talks to the receiver add-on, the one plain-http destination.
+	inCluster *http.Client
+	now       func() time.Time
+	rnd       func(int64) int64
 }
 
 // New builds a Reporter from cfg.
@@ -95,14 +102,17 @@ func New(cfg Config) *Reporter {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 24 * time.Hour
 	}
+	if cfg.Current != nil {
+		cfg.Dest = cfg.Current()
+	}
+	inCluster := cfg.Client
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: 15 * time.Second}
-		if cfg.Dest.Kind != KindBundled {
-			// Custom and default endpoints are https (ResolveDestination);
-			// keep redirect hops https too, so the ingest token never goes
-			// out in clear. Only the chart's bundled receiver is exempt.
-			cfg.Client.Transport = netguard.HTTPSOnly(nil)
-		}
+		// Custom and default endpoints are https (ResolveDestination); keep
+		// redirect hops https too, so the ingest token never goes out in
+		// clear. Only the receiver add-on of this install is exempt, and it
+		// gets a client of its own.
+		cfg.Client = &http.Client{Timeout: 15 * time.Second, Transport: netguard.HTTPSOnly(nil)}
+		inCluster = &http.Client{Timeout: 15 * time.Second}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -111,15 +121,25 @@ func New(cfg Config) *Reporter {
 		cfg.Rand = randN
 	}
 	return &Reporter{
-		dest:     cfg.Dest,
-		interval: cfg.Interval,
-		auth:     cfg.Auth,
-		deps:     cfg.Deps,
-		store:    cfg.Deps.Store,
-		client:   cfg.Client,
-		now:      cfg.Now,
-		rnd:      cfg.Rand,
+		dest:      cfg.Dest,
+		current:   cfg.Current,
+		interval:  cfg.Interval,
+		auth:      cfg.Auth,
+		deps:      cfg.Deps,
+		store:     cfg.Deps.Store,
+		client:    cfg.Client,
+		inCluster: inCluster,
+		now:       cfg.Now,
+		rnd:       cfg.Rand,
 	}
+}
+
+// httpClient returns the client for the destination in effect.
+func (r *Reporter) httpClient() *http.Client {
+	if r.dest.Kind == KindBundled {
+		return r.inCluster
+	}
+	return r.client
 }
 
 // pollEvery is how often Run evaluates the schedule: min(5m, interval/4).
@@ -129,9 +149,11 @@ func (r *Reporter) pollEvery() time.Duration {
 
 // Run evaluates the schedule every pollEvery until ctx is cancelled. It
 // returns at once, making no connection, when the destination is disabled or
-// none.
+// none. A destination that can change (Config.Current) keeps Run going while
+// there is none, since one may appear; disabled is the operator's hard off
+// and never changes.
 func (r *Reporter) Run(ctx context.Context) {
-	if !destActive(r.dest) {
+	if !destActive(r.dest) && (r.current == nil || r.dest.Kind == KindDisabled) {
 		slog.Info("telemetry off: no destination in effect", "kind", r.dest.Kind)
 		return
 	}
@@ -153,6 +175,12 @@ func (r *Reporter) Run(ctx context.Context) {
 // and, when a slot is due and this process wins the claim, sends one report.
 // It returns an error when the send failed (the failure is also recorded).
 func (r *Reporter) Tick(ctx context.Context) error {
+	if r.current != nil {
+		if dest := r.current(); dest != r.dest {
+			slog.Info("telemetry destination changed", "kind", dest.Kind, "host", dest.Host)
+			r.dest = dest
+		}
+	}
 	now := r.now()
 	st, err := r.store.GetTelemetryState(ctx)
 	if err != nil {
@@ -386,7 +414,7 @@ func (r *Reporter) postOnce(ctx context.Context, body []byte, sig, pow string) (
 	if pow != "" {
 		req.Header.Set(telemetryschema.PoWHeader, pow)
 	}
-	resp, err := r.client.Do(req)
+	resp, err := r.httpClient().Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("telemetry post: %w", withoutURL(err))
 	}
@@ -472,7 +500,7 @@ func (r *Reporter) fetchChallenge(ctx context.Context) (ch challengeReply, ok bo
 	if err != nil {
 		return ch, false
 	}
-	resp, err := r.client.Do(req)
+	resp, err := r.httpClient().Do(req)
 	if err != nil {
 		return ch, false
 	}

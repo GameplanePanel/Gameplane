@@ -278,7 +278,7 @@ func (h *configHandler) saveSettings(ctx context.Context, section string, canon 
 		if err := json.Unmarshal(canon, &c); err != nil {
 			return fmt.Errorf("decode telemetry config: %w", err)
 		}
-		return telemetry.ApplyConsent(ctx, tx, h.telemetry.Dest, h.telemetry.Interval,
+		return telemetry.ApplyConsent(ctx, tx, h.telemetry.dest(), h.telemetry.Interval,
 			c.SendMetrics, c.Extended, db.TelemetryConsentAdmin)
 	})
 }

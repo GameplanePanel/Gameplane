@@ -193,14 +193,15 @@ func main() {
 		logger.Error("invalid --telemetry-interval (minimum 1m)", "value", cfg.telemetryInterval.String())
 		os.Exit(1)
 	}
-	// The chart's BUNDLED markers only exempt the URL of the bundled service
-	// in this namespace, so setting a marker by hand is never a plain-http
+	// The chart's BUNDLED marker only exempts the URL of the bundled service
+	// in this namespace, so setting the marker by hand is never a plain-http
 	// opt-in for any other receiver.
-	cfg.telemetryBundled = cfg.telemetryBundled &&
-		bundledServiceURL(cfg.telemetryEndpoint, "gameplane-telemetry-receiver", cfg.namespace)
 	cfg.auditWebhookBundled = cfg.auditWebhookBundled &&
 		bundledServiceURL(cfg.auditWebhookURL, "gameplane-audit-syslog-bridge", cfg.namespace)
-	telemetryDest, err := telemetry.ResolveDestination(cfg.telemetryDisabled, cfg.telemetryEndpoint, cfg.telemetryBundled)
+	// The receiver add-on is not known yet: it is followed once the add-on
+	// reader runs (telemetryCurrent below). An endpoint named here is the
+	// operator's own and must be https.
+	telemetryDest, err := telemetry.ResolveDestination(cfg.telemetryDisabled, cfg.telemetryEndpoint, false)
 	if err != nil {
 		logger.Error("resolve telemetry destination", "err", err)
 		os.Exit(1)
@@ -354,7 +355,18 @@ func main() {
 	// standalone panel sees them too. Installing or removing an add-on takes
 	// effect without a restart.
 	addons := addon.NewReader(os.Getenv("GAMEPLANE_ADDONS_DIR"), Version, logger)
+	// Read once before anything asks: a report due at startup must not go to
+	// the project default while the receiver add-on is installed.
+	addons.Refresh()
 	go addons.Run(ctx)
+	// Reports go to the telemetry receiver add-on while it is installed and
+	// no endpoint is set (spec 058): its record names the address.
+	telemetryCurrent := telemetry.Follow(telemetryDest, cfg.namespace, func() string {
+		if status := addons.Get(addon.TelemetryReceiver); status.Usable() && status.Record.Telemetry != nil {
+			return status.Record.Telemetry.IngestURL
+		}
+		return ""
+	})
 	// Local SFTP endpoint (spec 040): the chart passes the service token its SFTP pod uses in
 	// this cluster. A seeding failure is logged, not fatal: the panel still starts.
 	if tok := os.Getenv("GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN"); tok != "" {
@@ -538,7 +550,7 @@ func main() {
 		handlers.MountAccessReview(p, store, auditor, reg, credentialsNS)
 		handlers.MountTemplateReview(p, store, auditor)
 		handlers.MountAudit(p, auditor)
-		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
+		telemetrySettings := handlers.TelemetrySettings{Dest: telemetryDest, Current: telemetryCurrent, Interval: cfg.telemetryInterval, Deps: telemetryDeps}
 		handlers.MountConfigWithTelemetry(p, store, auditor, oidcAuth != nil, cfg.gameDataStorageClass, helmPolicy, telemetrySettings, credentialsNS)
 		handlers.MountTelemetry(p, store, telemetrySettings)
 		handlers.MountSecuritySettings(p, reg, auditor)
@@ -621,6 +633,7 @@ func main() {
 	// notice (spec 022 FR-004); each report slot is claimed in the database.
 	reporter := telemetry.New(telemetry.Config{
 		Dest:     telemetryDest,
+		Current:  telemetryCurrent,
 		Interval: cfg.telemetryInterval,
 		Auth:     cfg.telemetryAuth,
 		Deps:     telemetryDeps,
@@ -755,7 +768,6 @@ type config struct {
 	telemetryEndpoint      string
 	telemetryAuth          string
 	telemetryDisabled      bool
-	telemetryBundled       bool
 	telemetryInterval      time.Duration
 	officialModuleSource   string
 	themesOfficial         themes.OfficialConfig
@@ -862,14 +874,11 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 		"spacing between telemetry reports (minimum 1m; shorter values are for testing only)")
 	fs.StringVar(&c.officialModuleSource, "official-module-source", envOr("GAMEPLANE_OFFICIAL_MODULE_SOURCE", ""),
 		"name of the official ModuleSource, so telemetry can tell official game modules from custom ones (empty = every module counts as custom)")
-	// Set only by the chart when it auto-wires the bundled in-cluster
-	// receiver, so it is read from the environment and has no flag.
-	c.telemetryBundled = envOr("GAMEPLANE_TELEMETRY_BUNDLED", "") == "true"
 	// Like the audit webhook auth, the telemetry ingest token is a
 	// credential and only comes from the environment (a mounted Secret),
 	// never a flag.
 	c.telemetryAuth = envOr("GAMEPLANE_TELEMETRY_AUTH", "")
-	// Env-only, like GAMEPLANE_TELEMETRY_BUNDLED: the chart sets these from
+	// Env-only: the chart sets these from
 	// themes.officialSource. Anything but "false" enables the source. The list
 	// is comma separated; the key is the PEM public key, set when verify is on.
 	c.themesOfficial = themes.OfficialConfig{
