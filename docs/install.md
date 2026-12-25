@@ -584,7 +584,8 @@ Top-level knobs (see `values.yaml` for the full list):
   - `clusterOps.externalAddress` — external (node-routable) API server address, e.g. `1.2.3.4:6443` or `https://k8s.example.com:6443`, used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; leave empty only when the in-cluster address is itself reachable from outside the cluster
 - `mcpServer.enabled` — optional strictly read-only MCP (Model Context Protocol) server [optional] for AI assistants to read cluster state and propose fixes (default off); see [mcp-server/README.md](https://github.com/GameplanePanel/mcp/blob/master/README.md)
   - `mcpServer.replicas` — MCP server replicas (default 1)
-- `sftp.enabled` — optional SFTP endpoint for game server files (default off); see [sftp.md](sftp.md)
+- The SFTP endpoint for game server files is the add-on chart `gameplane-sftp`,
+  not a setting of this chart; see [sftp.md](sftp.md#turn-it-on)
 - DNS record managers (spec 046) are the add-on chart `gameplane-dns`, not a
   setting of this chart; see [dns.md](dns.md#turn-it-on). On a remote
   operator-only install (`api.enabled=false`), set its `panelSubjects` to the
@@ -701,8 +702,8 @@ has the install command. Its three parts are on by default:
 
 All three have `labels:` you can set so a Prometheus/Grafana selector picks the
 objects up. The telemetry receiver add-on has its own `serviceMonitor` settings and
-needs a dashboard token for them. The DNS add-on has `serviceMonitor` too, and
-SFTP has `sftp.serviceMonitor`.
+needs a dashboard token for them. The DNS and SFTP add-ons have
+`serviceMonitor` too.
 
 ### Metrics
 

@@ -884,7 +884,7 @@ and does not use this descriptor walk.
 
 ## SFTP endpoint (spec 040, optional)
 
-The SFTP endpoint (`sftp.enabled`, off by default; see [sftp.md](sftp.md)) is a
+The SFTP endpoint (the add-on chart `gameplane-sftp`; see [sftp.md](sftp.md)) is a
 second internet-facing listener, so it gets the same treatment as the dashboard:
 
 - **Authentication is decided by the API.** The SFTP pod holds no password
@@ -901,7 +901,7 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
 - **Host key.** The SSH host key lives in the `gameplane-sftp-host-key` Secret,
   created once by the chart and kept on uninstall. Users see its fingerprint on
   their profile page and every client pins it. A bring-your-own key replaces the
-  Secret's `host_key` entry (`sftp.hostKeySecret`).
+  Secret's `host_key` entry (`hostKeySecret`).
 - **File-only pod.** The SFTP pod keeps no game data and mounts no game
   volume. Every file operation is a request to the API, which runs it through the
   agent as the signed-in user, with the same RBAC, ownership, link and reserved-name rules as
@@ -925,20 +925,20 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   `--allow-insecure-api`. The chart sets that only in local mode, where the pod
   talks to the API Service over the cluster's pod network and its
   NetworkPolicy limits egress to the API pods. Remote mode needs an `https`
-  `sftp.apiURL` (the chart refuses anything else), with the certificate checked
-  against the system roots or `sftp.apiCASecret`. The pod never follows a
+  `apiURL` (the chart refuses anything else), with the certificate checked
+  against the system roots or `apiCASecret`. The pod never follows a
   redirect from the API, so it never re-sends a password, key or token to
   another address.
 - **Exposed listener.** Each connection may hold at most 2 session channels,
   and a channel that does not start SFTP within 10 seconds is closed.
   Connections still logging in are capped at 64 in total and at
-  `sftp.maxPreAuthPerIP` (default 8) per source IP, so one address cannot
+  `maxPreAuthPerIP` (default 8) per source IP, so one address cannot
   starve everyone else.
 - **Metrics.** `/metrics` has no authentication. The SFTP pod binds it to
   loopback by default. The chart serves it on the pod address only when
-  `sftp.serviceMonitor.enabled` is true, through the separate in-cluster
+  `serviceMonitor.enabled` is true, through the separate in-cluster
   `gameplane-sftp-metrics` Service and a NetworkPolicy rule for
-  `sftp.serviceMonitor.scrapeNamespaceSelector`. The public `gameplane-sftp`
+  `serviceMonitor.scrapeNamespaceSelector`. The public `gameplane-sftp`
   Service carries only SSH.
 - **Transfers.** Uploads are capped by `files.maxUploadSize` and the volume's
   free space. Every upload must leave a 64 MiB headroom floor
@@ -950,7 +950,7 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   above the floor. Files therefore cannot be written to a volume with less than
   that floor free. The floor is a best-effort safeguard, not reserved capacity:
   the game and other writers on the volume are not counted, and storage quotas
-  are not visible to the agent. Idle sessions close after `sftp.idleTimeout`.
+  are not visible to the agent. Idle sessions close after `idleTimeout`.
 
 ## DNS layer (spec 046, optional)
 
