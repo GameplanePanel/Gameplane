@@ -29,4 +29,11 @@ data:
   {{- if $bundled }}{{ $database = include "gameplane.databaseBundled" . | fromJson }}{{ end }}
   databaseInstances: {{ ternary $database.instances 0 $bundled | int | quote }}
   databaseBackup: {{ and $bundled (dig "backup" "enabled" false $database) | quote }}
-  clusterID: {{ (.Values.dns | default dict).clusterID | default ((.Values.gateway | default dict).clusterID) | default "" | quote }}
+  clusterID: {{ (.Values.gateway | default dict).clusterID | default "" | quote }}
+  {{- /* Where the API and the operator keep shared credentials and the Admin record sets. */}}
+  controlPlaneNamespace: {{ include "gameplane.operatorClusterCredentialsNamespace" . | quote }}
+  {{- /* Address ranges for an add-on's own network rules; empty means the chart's defaults. */}}
+  apiServerCIDRs: {{ .Values.networkPolicies.apiServerCIDRs | default list | join "," | quote }}
+  kubeletCIDRs: {{ .Values.networkPolicies.kubeletCIDRs | default list | join "," | quote }}
+  privateCIDRs: {{ (.Values.networkPolicies.gameEgress | default dict).privateCIDRs | default list | join "," | quote }}
+  ciliumPolicies: {{ kindIs "invalid" .Values.networkPolicies.ciliumPolicies | ternary "auto" (toString .Values.networkPolicies.ciliumPolicies) | quote }}

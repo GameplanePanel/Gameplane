@@ -1,13 +1,8 @@
-{{- /* DNS record managers (spec 046) helpers. Everything is off unless dns.enabled. */ -}}
-
-{{- /* "true" when the DNS layer is on. dns is absent after --reuse-values from a release that predates it. */ -}}
-{{- define "gameplane.dnsEnabled" -}}
-{{- if ((.Values.dns | default dict).enabled) -}}true{{- end -}}
-{{- end -}}
+{{- /* DNS record managers (spec 046) helpers. */ -}}
 
 {{- /* JSON list of the enabled manager keys, in a fixed order. */ -}}
-{{- define "gameplane.dnsManagers" -}}
-{{- $managers := ((.Values.dns | default dict).managers | default dict) -}}
+{{- define "gameplane-dns.managers" -}}
+{{- $managers := .Values.managers | default dict -}}
 {{- $out := list -}}
 {{- range $provider := list "cloudflare" "ovh" "hetzner" "rfc2136" "zone" -}}
 {{- if (index $managers $provider | default dict).enabled -}}
@@ -17,9 +12,9 @@
 {{- $out | toJson -}}
 {{- end -}}
 
-{{- /* The namespace of the Admin DNSRecordSet: the control-plane namespace the API and the operator already share. */ -}}
-{{- define "gameplane.dnsNamespace" -}}
-{{- include "gameplane.operatorClusterCredentialsNamespace" . -}}
+{{- /* The namespace of the Admin DNSRecordSet: the control-plane namespace the API and the operator already share, from the install record. */ -}}
+{{- define "gameplane-dns.controlPlaneNamespace" -}}
+{{- (include "gameplane-lib.install" . | fromJson).controlPlaneNamespace | default .Release.Namespace -}}
 {{- end -}}
 
 {{- /*
@@ -28,8 +23,8 @@ control-plane namespace plus "-dns" (OD-10). The chart creates it and nothing el
 because a manager's Role can read every Secret of the namespace it is bound in. The name is a
 fixed convention, not a value: the API derives the same name for each cluster it writes zones to.
 */ -}}
-{{- define "gameplane.dnsCredentialsNamespace" -}}
-{{- printf "%s-dns" (include "gameplane.dnsNamespace" .) -}}
+{{- define "gameplane-dns.credentialsNamespace" -}}
+{{- printf "%s-dns" (include "gameplane-dns.controlPlaneNamespace" .) -}}
 {{- end -}}
 
 {{- /*
@@ -38,13 +33,13 @@ for a provider manager, so a provider manager reaches only its own provider's cr
 TSIG namespace above for the zone manager. Called with (list $ "<provider>"). The API derives the
 same names (dnsProviderSecretNamespace).
 */ -}}
-{{- define "gameplane.dnsManagerNamespace" -}}
+{{- define "gameplane-dns.managerNamespace" -}}
 {{- $ctx := index . 0 -}}
 {{- $provider := index . 1 -}}
 {{- if eq $provider "zone" -}}
-{{- include "gameplane.dnsCredentialsNamespace" $ctx -}}
+{{- include "gameplane-dns.credentialsNamespace" $ctx -}}
 {{- else -}}
-{{- printf "%s-%s" (include "gameplane.dnsCredentialsNamespace" $ctx) $provider -}}
+{{- printf "%s-%s" (include "gameplane-dns.credentialsNamespace" $ctx) $provider -}}
 {{- end -}}
 {{- end -}}
 
@@ -52,33 +47,33 @@ same names (dnsProviderSecretNamespace).
 Every DNS Secret namespace the chart creates, as a JSON list: the TSIG namespace, then one
 namespace per enabled provider manager.
 */ -}}
-{{- define "gameplane.dnsSecretNamespaces" -}}
-{{- $out := list (include "gameplane.dnsCredentialsNamespace" .) -}}
-{{- range $provider := include "gameplane.dnsManagers" . | fromJsonArray -}}
-{{- $out = append $out (include "gameplane.dnsManagerNamespace" (list $ $provider)) -}}
+{{- define "gameplane-dns.secretNamespaces" -}}
+{{- $out := list (include "gameplane-dns.credentialsNamespace" .) -}}
+{{- range $provider := include "gameplane-dns.managers" . | fromJsonArray -}}
+{{- $out = append $out (include "gameplane-dns.managerNamespace" (list $ $provider)) -}}
 {{- end -}}
 {{- $out | uniq | toJson -}}
 {{- end -}}
 
 {{- /*
 Cluster identity that goes into ownership markers (TXT value v=1;cluster=<id>;...). It must be stable
-and unique per cluster. An explicit dns.clusterID wins; then gateway.clusterID; then the UID of
-kube-system, which lookup returns on a live install or upgrade. An offline render has none of these
+and unique per cluster. An explicit clusterID wins; then the main install's (its gateway.clusterID);
+then the UID of kube-system, which lookup returns on a live install or upgrade. An offline render has none of these
 and fails rather than invent an identity that would change on the next render.
 Once chosen, the identity is kept in the ConfigMap gameplane-dns-identity and reused: a derived value
-(gateway.clusterID, kube-system UID) that changes later is ignored, and an explicit dns.clusterID that
+(gateway.clusterID, kube-system UID) that changes later is ignored, and an explicit clusterID that
 differs from the stored one fails the render.
 */ -}}
-{{- define "gameplane.dnsClusterID" -}}
-{{- $id := (.Values.dns | default dict).clusterID | default ((.Values.gateway | default dict).clusterID) | default "" -}}
+{{- define "gameplane-dns.clusterID" -}}
+{{- $id := .Values.clusterID | default (include "gameplane-lib.install" . | fromJson).clusterID | default "" -}}
 {{- if not $id -}}
 {{- $id = dig "metadata" "uid" "" (lookup "v1" "Namespace" "" "kube-system" | default dict) -}}
 {{- end -}}
 {{- /* The identity in use is stored in a ConfigMap, so a later change of gateway.clusterID cannot silently orphan every published record. */ -}}
 {{- $stored := dig "data" "clusterID" "" (lookup "v1" "ConfigMap" .Release.Namespace "gameplane-dns-identity" | default dict) -}}
 {{- if and $stored $id (ne (toString $stored) (toString $id)) -}}
-{{- if (.Values.dns | default dict).clusterID -}}
-{{- fail (printf "dns.clusterID %q differs from the identity %q this cluster already publishes records with: records carrying the old identity would no longer be managed. Set dns.clusterID=%s, or delete the ConfigMap gameplane-dns-identity to adopt the new identity on purpose" $id $stored $stored) -}}
+{{- if .Values.clusterID -}}
+{{- fail (printf "clusterID %q differs from the identity %q this cluster already publishes records with: records carrying the old identity would no longer be managed. Set clusterID=%s, or delete the ConfigMap gameplane-dns-identity to adopt the new identity on purpose" $id $stored $stored) -}}
 {{- end -}}
 {{- $id = $stored -}}
 {{- end -}}
@@ -86,46 +81,35 @@ differs from the stored one fails the render.
 {{- $id = $stored -}}
 {{- end -}}
 {{- if not $id -}}
-{{- fail "dns.enabled needs a cluster identity for ownership markers: set dns.clusterID (a stable lowercase DNS label, unique among the clusters that share a zone)" -}}
+{{- fail "gameplane-dns needs a cluster identity for ownership markers: set clusterID (a stable lowercase DNS label, unique among the clusters that share a zone)" -}}
 {{- end -}}
 {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString $id)) -}}
-{{- fail (printf "dns.clusterID %q must be 1-63 lowercase letters, digits or hyphens" $id) -}}
+{{- fail (printf "clusterID %q must be 1-63 lowercase letters, digits or hyphens" $id) -}}
 {{- end -}}
 {{- if gt (len (toString $id)) 63 -}}
-{{- fail (printf "dns.clusterID %q must be 1-63 lowercase letters, digits or hyphens" $id) -}}
+{{- fail (printf "clusterID %q must be 1-63 lowercase letters, digits or hyphens" $id) -}}
 {{- end -}}
 {{- $id -}}
 {{- end -}}
 
 {{- /*
-gameplane.dnsImage renders one DNS image. Takes (list <root> <component> <image values>). With
+gameplane-dns.image renders one DNS image. Takes (list <root> <component> <image values>). With
 repository and tag both empty it is the chart's usual {image.registry}/<component>:<tag> reference
 (image.digests applies); otherwise the pieces that are set replace the defaults.
 */ -}}
-{{- define "gameplane.dnsImage" -}}
+{{- define "gameplane-dns.image" -}}
 {{- $root := index . 0 -}}
 {{- $name := index . 1 -}}
 {{- $cfg := index . 2 | default dict -}}
 {{- if or $cfg.repository $cfg.tag -}}
-{{- printf "%s:%s" ($cfg.repository | default (printf "%s/%s" $root.Values.image.registry $name)) ($cfg.tag | default (include "gameplane.imageTag" $root)) -}}
+{{- printf "%s:%s" ($cfg.repository | default (printf "%s/%s" (include "gameplane-lib.imageRegistry" $root) $name)) ($cfg.tag | default (include "gameplane-lib.imageTag" $root)) -}}
 {{- else -}}
-{{- include "gameplane.componentImage" (list $root $name) -}}
+{{- include "gameplane-lib.image" (list $root $name) -}}
 {{- end -}}
 {{- end -}}
 
-{{- define "gameplane.dnsPullPolicy" -}}
+{{- define "gameplane-dns.pullPolicy" -}}
 {{- $root := index . 0 -}}
 {{- $cfg := index . 1 | default dict -}}
-{{- if or $cfg.repository $cfg.tag -}}{{ $root.Values.image.pullPolicy }}{{- else -}}{{ include "gameplane.imagePullPolicy" $root }}{{- end -}}
-{{- end -}}
-
-{{- /* Source peers for kubelet probes: networkPolicies.kubeletCIDRs, else RFC1918 and link-local. */ -}}
-{{- define "gameplane.dnsKubeletPeers" -}}
-{{- $cidrs := (.Values.networkPolicies.kubeletCIDRs | default (list)) -}}
-{{- if not $cidrs -}}
-{{- $cidrs = list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16" -}}
-{{- end -}}
-{{- range $cidrs }}
-- ipBlock: { cidr: {{ . | quote }} }
-{{- end -}}
+{{- if or $cfg.repository $cfg.tag -}}{{ $root.Values.image.pullPolicy | default "IfNotPresent" }}{{- else -}}{{ include "gameplane-lib.imagePullPolicy" $root }}{{- end -}}
 {{- end -}}

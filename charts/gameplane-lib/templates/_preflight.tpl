@@ -17,13 +17,16 @@ gameplane-lib.install returns, as JSON, what the main install published in its
 install record (ConfigMap gameplane-install): version, gamesNamespaces,
 networkPolicies, apiEnabled, operatorEnabled, standalone, imageRegistry,
 imageTag, podSecurityVersion, clusterID, databaseInstances ("0" without a
-bundled database), databaseBackup, and "found". Booleans are real booleans. On a live cluster the record is read from the release namespace;
-offline the main.* values stand in for it.
+bundled database), databaseBackup, controlPlaneNamespace, the comma-separated
+apiServerCIDRs, kubeletCIDRs and privateCIDRs, ciliumPolicies, and "found".
+Booleans are real booleans. On a live cluster the record is read from the
+release namespace; offline the main.* values stand in for it.
 */ -}}
 {{- define "gameplane-lib.install" -}}
 {{- $main := .Values.main | default dict -}}
 {{- $image := .Values.image | default dict -}}
 {{- $out := dict "found" false -}}
+{{- $texts := list "controlPlaneNamespace" "apiServerCIDRs" "kubeletCIDRs" "privateCIDRs" "ciliumPolicies" -}}
 {{- if include "gameplane-lib.liveCluster" . -}}
 {{- $record := lookup "v1" "ConfigMap" .Release.Namespace "gameplane-install" -}}
 {{- if $record -}}
@@ -41,6 +44,7 @@ offline the main.* values stand in for it.
     "clusterID" (get $data "clusterID" | default "")
     "databaseInstances" (get $data "databaseInstances" | default "0")
     "databaseBackup" (eq (get $data "databaseBackup" | default "") "true") -}}
+{{- range $key := $texts -}}{{- $_ := set $out $key (get $data $key | default "") -}}{{- end -}}
 {{- end -}}
 {{- else -}}
 {{- $out = dict "found" true "offline" true
@@ -56,6 +60,7 @@ offline the main.* values stand in for it.
     "clusterID" (.Values.clusterID | default "" | toString)
     "databaseInstances" (get $main "databaseInstances" | default 0 | int | toString)
     "databaseBackup" (eq (get $main "databaseBackup" | toString) "true") -}}
+{{- range $key := $texts -}}{{- $_ := set $out $key (get $main $key | default "" | toString) -}}{{- end -}}
 {{- end -}}
 {{- $out | toJson -}}
 {{- end -}}
