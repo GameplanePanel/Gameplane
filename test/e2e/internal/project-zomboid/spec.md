@@ -2,17 +2,26 @@
 
 ## Coverage Status
 
-- **Status**: blocked-doc
-- **Depth**: QUERY
-- **Test**: TestGameServer_ProjectZomboidBot_Query
-- **Bucket**: bot-heavy
-- **Last Verified**: —
-- **Blocker**: Undocumented custom UDP protocol; optional non-Steam private server mode possible but format unknown
-- **Blocker Class**: documentation
+- **Status**: covered-in-ci
+- **Depth**: JOINED
+- **Test**: TestGameServer_ProjectZomboidBot_Joined
+- **Bucket**: bot-fast
+- **Last Verified**: 2026-12-25
+
+## Join test
+
+`TestGameServer_ProjectZomboidBot_Joined` (`test/e2e/projectzomboid_join_e2e_test.go`) does not use the probe in this folder. It runs `zombie.network.FakeClientManager`, the load-test client The Indie Stone ships inside the dedicated server files (Steam app 380870).
+
+- **No game file is in our repository or images.** The game's terms forbid redistributing it. The server downloads its files from Steam, and the test copies `java/`, `jre64/` and `linux64/` (about 330 MB) from the running server into the client pod.
+- **Server settings the client needs:** `-nosteam`, because it has no Steam account, and `DoLuaChecksum=false`, because the server otherwise kicks it at the last step. The image has no variable for either, so the test patches a copy of its entrypoint and stops if the patched lines are gone.
+- **Proof of the join:** RCON `players` lists nobody before the client starts and `Client1` after it. The server opens RCON on the pod address only, so the test asks from inside the game container.
+- **Not covered:** Steam authentication, the Lua file check, and mods.
+
+The rest of this file describes the older query probe, which stays in `bot-heavy`.
 
 ## On-Demand Invocation
 
-This test is part of the `bot-heavy` bucket and does not run by default in CI. To run it against an operator-provided cluster (not a local machine), use:
+The query test, `TestGameServer_ProjectZomboidBot_Query`, is part of the `bot-heavy` bucket and does not run by default in CI. To run it against an operator-provided cluster (not a local machine), use:
 
 ```bash
 GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=project-zomboid make test-e2e
@@ -20,7 +29,7 @@ GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E
 
 A successful run is the only event that licenses updating `Last Verified` to the current date.
 
-**Status:** pre-v1 (v0.6.3)  
+**Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/project-zomboid`  
 **Dependencies:** stdlib + shared `protocol/a2s` (Go 1.25+); tested against sknnr/zomboid-dedicated-server:v1.1.1 (UNMEASURED against a real server — see "Measured connectivity")
 

@@ -20,7 +20,7 @@ import (
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
-// Spec 035 (specs/035-curseforge-modpacks/contracts/operator-modpack.md).
+// Spec 035 (specs/done_035-curseforge-modpacks/contracts/operator-modpack.md).
 //
 // The API writes GameServer.spec.modpack and never touches spec.env. The
 // operator owns two things here: rendering the pack's env into the game

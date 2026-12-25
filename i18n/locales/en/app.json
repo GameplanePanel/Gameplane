@@ -9324,8 +9324,8 @@
     "description": "Role rules editor: accessible name of the button that moves a rule one place up; {index} is the rule's position"
   },
   "web.components.ui.admin.role_rules_editor.no_rules": {
-    "defaultMessage": "No rules. SSO users get viewer and their role is never changed at sign-in.",
-    "description": "Role rules editor: empty state when no rule is set; viewer is the role name and stays untranslated"
+    "defaultMessage": "No rules. New SSO users get the fallback role, if one is set. Existing users keep their role.",
+    "description": "Role rules editor: empty state when no rule is set: a new user gets the fallback role or is refused when there is none, and an existing user's role is not changed"
   },
   "web.components.ui.admin.role_rules_editor.refuse_sign_in": {
     "defaultMessage": "Refuse sign-in",
@@ -15203,6 +15203,14 @@
     "defaultMessage": "No players connected.",
     "description": "Overview tab: text in the players card shown when no player is connected"
   },
+  "web.routes.tabs.overview.node_port": {
+    "defaultMessage": "Port {port}",
+    "description": "Overview: external address value of a NodePort server whose host is unknown; {port} is the port players connect to"
+  },
+  "web.routes.tabs.overview.node_port_hint": {
+    "defaultMessage": "Set a hostname in Settings → Networking to get the full address.",
+    "description": "Overview: hint under the port of a NodePort server whose host is unknown; Settings is the server tab and Networking its section"
+  },
   "web.routes.tabs.overview.online_online_names_not_yet_available": {
     "defaultMessage": "{online} online · names not yet available.",
     "description": "Overview: note under the players card; {online} is the number of players online"
@@ -15777,7 +15785,7 @@
   },
   "web.routes.tabs.settings.lifecycle.grace_placeholder": {
     "defaultMessage": "120",
-    "description": "Lifecycle: example termination grace period in seconds, shown as the input placeholder"
+    "description": "Lifecycle: example stop command timeout in seconds, shown as the input placeholder"
   },
   "web.routes.tabs.settings.lifecycle.health_probes": {
     "defaultMessage": "Health probes",
@@ -15809,7 +15817,11 @@
   },
   "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_0_and_600": {
     "defaultMessage": "Must be an integer between 0 and 600.",
-    "description": "Lifecycle: validation error under the grace period field when the value is not a whole number from 0 to 600"
+    "description": "Lifecycle: validation error under the stop command timeout field when the value is not a whole number from 0 to 600"
+  },
+  "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_1_and_600": {
+    "defaultMessage": "Must be an integer between 1 and 600.",
+    "description": "Lifecycle: validation error under the shutdown grace period field when the value is not a whole number from 1 to 600"
   },
   "web.routes.tabs.settings.lifecycle.must_be_an_integer_between_5_and_1440": {
     "defaultMessage": "Must be an integer between 5 and 1440.",
@@ -15877,11 +15889,19 @@
   },
   "web.routes.tabs.settings.lifecycle.seconds": {
     "defaultMessage": "seconds",
-    "description": "Unit label after the termination grace period input"
+    "description": "Lifecycle: unit label after the stop command timeout and shutdown grace period inputs"
   },
   "web.routes.tabs.settings.lifecycle.seconds_the_operator_waits_for_the": {
     "defaultMessage": "Seconds the operator waits for the template's stop sequence to finish before scaling the pod down. Range 0–600; defaults to 30. No effect when the template declares no stop sequence.",
-    "description": "Lifecycle: hint under the termination grace period field giving the allowed range 0 to 600 and the default of 30 seconds"
+    "description": "Lifecycle: hint under the stop command timeout field giving the allowed range 0 to 600 and the default of 30 seconds"
+  },
+  "web.routes.tabs.settings.lifecycle.shutdown_grace_period": {
+    "defaultMessage": "Shutdown grace period",
+    "description": "Lifecycle: field label for the number of seconds the game gets to save and exit before its pod is killed; the same text is its accessible name"
+  },
+  "web.routes.tabs.settings.lifecycle.shutdown_grace_period_hint": {
+    "defaultMessage": "Seconds the game gets to save and exit before Kubernetes kills it, including when its node is drained. Range 1–600; empty uses the template's value, or 30. Applies at the next start.",
+    "description": "Lifecycle: hint under the shutdown grace period field giving the allowed range 1 to 600, the fallback when empty and when a change applies"
   },
   "web.routes.tabs.settings.lifecycle.sleep_after": {
     "defaultMessage": "Sleep after",
@@ -15891,9 +15911,9 @@
     "defaultMessage": "Standard five-field cron. Max 8 entries.",
     "description": "Lifecycle: hint under the wake windows list saying the entries use standard five-field cron and at most 8 are allowed"
   },
-  "web.routes.tabs.settings.lifecycle.termination_grace_period": {
-    "defaultMessage": "Termination grace period",
-    "description": "Lifecycle: field label for the number of seconds given to the server to stop cleanly before it is shut down"
+  "web.routes.tabs.settings.lifecycle.stop_command_timeout": {
+    "defaultMessage": "Stop command timeout",
+    "description": "Lifecycle: field label for the number of seconds to wait for the game's own stop command to finish"
   },
   "web.routes.tabs.settings.lifecycle.wake_on_connect": {
     "defaultMessage": "Wake on connect",

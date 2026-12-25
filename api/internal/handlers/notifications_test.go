@@ -27,8 +27,8 @@ const notifNS = "gameplane-system"
 func seedNotifSinks(t *testing.T, store *db.Store, blob string) {
 	t.Helper()
 	_, err := store.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES ('notifications', ?, datetime('now'))
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, blob)
+		`INSERT INTO config(key, value, updated_at) VALUES ('notifications', ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, blob, db.NowTimestamp())
 	if err != nil {
 		t.Fatalf("seed notifications config: %v", err)
 	}

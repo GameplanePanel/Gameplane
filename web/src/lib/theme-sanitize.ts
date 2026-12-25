@@ -10,7 +10,9 @@
 //   4. unbalanced braces rejected
 //   5. HTML <style>/<script> delimiters rejected (DOM-escape defense)
 //   6. CSS escapes (any backslash) rejected: they could hide rules 2 and 3
-//   7. any other absolute or protocol-relative reference rejected (image-set
+//   7. control characters other than tab, line feed, form feed and carriage
+//      return rejected: a URL parser drops them in front of a reference
+//   8. any other absolute or protocol-relative reference rejected (image-set
 //      strings, @font-face src, …), not only url(...)
 
 export const MAX_CUSTOM_CSS_LEN = 32768;
@@ -22,6 +24,11 @@ const CSS_URL_RE = /url\(\s*["']?([^"')]*)["']?\s*\)/gi;
 const HTML_DELIMITERS = ["<style", "</style", "<script", "</script"];
 // Mirrors cssExternalRefRE in api/internal/handlers/users.go.
 const CSS_EXTERNAL_REF_RE = /(https?:|["'(\s,]\/\/)/i;
+
+// Mirrors isStrayControl in themepkg/css.go.
+function hasStrayControl(s: string): boolean {
+  return Array.from(s).some((c) => c < " " && !"\t\n\f\r".includes(c));
+}
 
 // utf8Len mirrors Go's len(string) for the size cap.
 function utf8Len(s: string): number {
@@ -63,6 +70,9 @@ export function sanitizeCustomCss(css: string): SanitizeResult {
   }
   if (css.includes("\\")) {
     return { ok: false, error: "customCss rejected: CSS escapes (\\) are not allowed" };
+  }
+  if (hasStrayControl(css)) {
+    return { ok: false, error: "customCss rejected: control characters are not allowed" };
   }
   // URL parsing drops ASCII tab and newline, so "ht\ttps://" still
   // fetches: check the text with them removed as well.

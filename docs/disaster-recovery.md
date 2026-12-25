@@ -42,32 +42,66 @@ failed cluster is not a backup.
    repository cannot be read by anyone.
 4. **The other Secrets you created yourself.** For example the OIDC client
    secret, the PostgreSQL DSN Secret, the TLS Secret `gameplane-tls`, registry
-   pull Secrets, mod registry keys and tunnel credentials.
+   pull Secrets, mod registry keys and tunnel credentials. Credentials typed
+   into the dashboard (notification channels, mod registries, sign-in
+   providers, remote clusters) live in their own namespace,
+   `gameplane-system-credentials` (or `api.credentialsNamespace`). DNS provider
+   credentials live in the `<release namespace>-dns` namespaces. This saves the
+   first two groups, without the Secrets Gameplane creates again itself:
+
+   <!-- drill:export-secrets -->
+   ```sh
+   for ns in gameplane-games gameplane-system-credentials; do
+     kubectl -n "$ns" get secrets -o json
+   done | jq -s '{apiVersion: "v1", kind: "List",
+       items: [.[].items[] | select(.metadata.ownerReferences == null)
+               | del(.metadata.uid, .metadata.resourceVersion,
+                     .metadata.creationTimestamp, .metadata.managedFields)]}' \
+     > gameplane-secrets.json
+   ```
+
+   The file holds passwords in readable form. Encrypt it before you store it.
 5. **Game data backups that leave the cluster.** Give every server you care
    about a BackupSchedule that writes to a repository on other hardware. CSI
    volume snapshots stay inside the storage system, so they do not survive the
    loss of that storage.
 6. **An export of the Gameplane objects.** This is the simplest protection
-   against cluster loss when you have no etcd backup:
+   against cluster loss when you have no etcd backup. Run it on a schedule: a
+   Backup that is missing from the export is much harder to restore.
 
+   <!-- drill:export-objects -->
    ```sh
-   kubectl get gameservers,backupschedules,modules,modulesources \
+   CLEAN='del(.metadata.uid, .metadata.resourceVersion, .metadata.generation,
+              .metadata.creationTimestamp, .metadata.managedFields,
+              .metadata.ownerReferences, .metadata.finalizers,
+              .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"],
+              .metadata.annotations["gameplane.local/effective-template-revision"],
+              .metadata.annotations["gameplane.local/node"])'
+
+   kubectl get gameservers,backupschedules,modules,modulesources,clusters,dnszones \
      --all-namespaces -o json \
-     | jq 'del(.items[].status,
-               .items[].metadata.uid,
-               .items[].metadata.resourceVersion,
-               .items[].metadata.generation,
-               .items[].metadata.creationTimestamp,
-               .items[].metadata.managedFields,
-               .items[].metadata.ownerReferences)' \
+     | jq ".items |= map(select(.metadata.ownerReferences == null) | $CLEAN | del(.status))" \
      > gameplane-objects.json
+
+   kubectl get backups --all-namespaces -o json \
+     | jq ".items |= map(select(.status.phase == \"Succeeded\" and .status.snapshotID != null) | $CLEAN
+           | .metadata.annotations |= with_entries(select(.key
+               | test(\"^(backup|restore|operations)[.]gameplane[.]local/\") | not)))" \
+     > gameplane-backups.json
    ```
 
-   The export holds each object's `spec` without the fields that only make
-   sense in the old cluster. GameTemplates are left out on purpose: the
-   operator creates them again from the Modules. A Backup's snapshot ID lives
-   in its status, which `kubectl apply` does not restore (see
-   [Restore the worlds](#6-restore-the-worlds)).
+   The first file holds each object's `spec` without the fields that only make
+   sense in the old cluster. Do not keep the annotation
+   `gameplane.local/effective-template-revision`: it names a ConfigMap of the
+   old server, and a server applied with it stays `Failed` with
+   `read pinned template snapshot: ... not found`. If you already have an
+   export that contains it, remove it with
+   `kubectl annotate gameserver <name> gameplane.local/effective-template-revision-`.
+   GameTemplates are left out on purpose: the operator creates them again from
+   the Modules. Export a GameTemplate you created without a Module yourself.
+
+   The second file keeps the `status` of each finished restic backup, because
+   that is where its snapshot ID and volume list live.
 7. **Recovery targets.** Decide how much panel and game state you can lose
    (RPO) and how long recovery may take (RTO), then check them with a drill.
    Chart defaults are not a promise for either.
@@ -84,6 +118,7 @@ may contain passwords.
 so stop the API and copy the files from a helper Pod. Never copy only a live
 `.db` file: the write-ahead log holds recent changes.
 
+<!-- drill:backup-panel -->
 ```sh
 kubectl -n gameplane-system scale deployment gameplane-api --replicas=0
 kubectl -n gameplane-system wait --for=delete pod \
@@ -133,14 +168,23 @@ valid backup.
 database platform. Schedule base backups with WAL retention and test them. See
 [PostgreSQL physical recovery](panel-recovery.md#postgresql-physical-recovery).
 
+**The bundled database** (`api.db.driver=postgres` with no connection of its
+own) backs itself up every day, but to a volume in the same cluster: a lost
+cluster loses those backups. Set `api.db.bundled.backup.s3.existingSecret` and
+keep that Secret's `RESTIC_PASSWORD` outside the cluster, as
+[Bundled database: backup and restore](panel-recovery.md#bundled-database-backup-and-restore)
+describes.
+
 ## Choose the procedure
 
 ```mermaid
 flowchart TD
   start["Something is lost"] --> what{"What failed?"}
   what -- "One server's data is wrong or gone" --> world["Restore one server"]
+  what -- "A server was deleted, or its volume is gone" --> gone["Recreate the server, then restore"]
   what -- "Panel database unreachable, lost or corrupt" --> panel["Panel recovery runbook"]
-  what -- "A game worker node or pool" --> node["Recover volumes from the former pool"]
+  what -- "A node was destroyed" --> dead["Replace the volumes that lived on it"]
+  what -- "A worker pool changed, its nodes still run" --> node["Recover volumes from the former pool"]
   what -- "The backup repository" --> repo["Start a new repository and back up at once"]
   what -- "The whole cluster" --> rebuild["Rebuild in dependency order"]
 ```
@@ -149,7 +193,10 @@ flowchart TD
 | --- | --- |
 | One server's data | [Restore one server](#restore-one-server) |
 | Panel database or management key | [Panel recovery](panel-recovery.md) |
-| A game worker node or pool | [Recovering volumes on a former game worker pool](production-placement.md#recovering-volumes-on-a-former-game-worker-pool) |
+| The bundled panel database (`gameplane-db`) | [Bundled database: backup and restore](panel-recovery.md#bundled-database-backup-and-restore) |
+| A deleted server or a lost volume | [Restore a deleted server or a lost volume](#restore-a-deleted-server-or-a-lost-volume) |
+| A destroyed node | [Replace what a destroyed node held](#replace-what-a-destroyed-node-held) |
+| A game worker pool whose nodes still run | [Recovering volumes on a former game worker pool](production-placement.md#recovering-volumes-on-a-former-game-worker-pool) |
 | The backup repository | [Loss of the backup repository](#loss-of-the-backup-repository) |
 | The whole cluster | [Rebuild after cluster loss](#rebuild-after-cluster-loss) |
 
@@ -239,6 +286,71 @@ A backup that finished is not always a consistent recovery point. Read
 before you rely on live backups of a game that keeps several volumes or a
 database-style save.
 
+## Restore a deleted server or a lost volume
+
+Deleting a server also deletes its volumes, but not its Backups or their
+snapshots. A lost volume is easy to miss: the operator creates a new empty one
+and the game starts on an empty world with every status green. If a world is
+suddenly empty, stop the server and pause its schedule before retention
+removes the good backups.
+
+1. List the server's backups with
+   `kubectl -n gameplane-games get backups`. Do **not** delete any of them:
+   deleting a Backup also erases its snapshot from the repository.
+2. For a lost volume, a backup of the primary volume can be restored at once.
+   A backup of all volumes is refused on the same server with
+   `original claim ... was replaced`. Copy anything you still need from the
+   server's other volumes, save the server with the export command
+   from [Before anything fails](#before-anything-fails), delete it, and go on.
+3. Create the server again with the same name and template, from the dashboard
+   or from the export. If it stays `Pending` with `DataClaimNotOwned` and
+   `kubectl -n gameplane-games describe pvc <server>-data` shows the claim as
+   `Terminating`, the Pods listed under `Used By` still hold it. Finished
+   backup and restore Jobs are removed about ten minutes after they end, and
+   the new server then starts by itself. In v0.6.4 and earlier they stay.
+   Delete those Jobs, not the Backups, there or when you cannot wait:
+   `kubectl -n gameplane-games delete job <backup name>`.
+4. Wait until the new server is `Running` or `Suspended`. A Restore created
+   earlier fails with `statefulsets.apps "<server>" not found`; create a new
+   one.
+5. Restore as in [Restore one server](#restore-one-server).
+
+A restore that fails with `permission denied` means the restore worker may not
+write the game's files. This happens with games whose module names no user, on
+storage that does not apply `fsGroup`, such as the default `local-path` storage
+of k3s. Set `spec.security.runAsUser` and `runAsGroup` of the server to the
+owner of the files (845 for Factorio), start it once, and restore again. See
+[backup consistency and volume coverage](operator-operations.md#backup-consistency-and-volume-coverage).
+
+## Replace what a destroyed node held
+
+With node-local storage (`local-path` and similar) a destroyed node takes its
+volumes with it. With network storage the volumes survive and the Pods move
+once the old node is removed, so stop after step 1.
+
+1. Make sure the machine will not come back, then remove it:
+   `kubectl delete node <node>`. Pods that ran there are removed within a few
+   minutes. Until then the panel can still show their servers as starting.
+2. A server whose new Pod stays `Pending` with
+   `didn't match PersistentVolume's node affinity` has lost its volume. Save it
+   with the export command, delete it, and follow
+   [Restore a deleted server or a lost volume](#restore-a-deleted-server-or-a-lost-volume).
+   The old PersistentVolumes stay `Released` because their node can no longer
+   clean them; delete them with `kubectl delete pv <name>`.
+3. If the panel database was on that node, stop the API, wait until its old Pod
+   is gone, and only then replace the claim. Helm does not recreate a claim
+   that is still `Terminating`:
+
+   ```sh
+   kubectl -n gameplane-system scale deployment gameplane-api --replicas=0
+   kubectl -n gameplane-system wait --for=delete pod \
+     -l app.kubernetes.io/name=gameplane-api --timeout=300s
+   kubectl -n gameplane-system delete pvc gameplane-api-data
+   ```
+
+   Run the same `helm upgrade` you installed with to create the claim again,
+   then [restore the panel database](#3-restore-the-panel-database).
+
 ## Loss of the backup repository
 
 Existing Backup objects still exist in the cluster but their snapshots are
@@ -246,10 +358,19 @@ gone, so every restore from them fails. Game data on the PVCs is not affected.
 
 1. Create a new repository and update the repository Secret, or add a new
    backup destination and point the schedules at it.
-2. Run a backup of every important server at once. Until it finishes there is
-   no recovery point.
+2. Run one backup and wait until it succeeds, then back up every other
+   important server. Until that is done there is no recovery point. In
+   v0.6.4 and earlier, two backups that start at the same moment in a new, empty
+   repository can break it for good: every later backup then fails with
+   `repository already contains keys`. If that happens, delete the repository's
+   files, which hold no backup yet, and start this step again.
 3. Delete the Backup objects that pointed at the lost repository, so nobody
    picks one for a restore.
+
+A repository can also be damaged without being lost. Gameplane does not check
+for that: new backups still succeed, and the damage shows when a restore names
+the file it could not read. Run `restic check --read-data-subset=5%` against
+each repository on a schedule of your own.
 
 ## Rebuild after cluster loss
 
@@ -285,8 +406,13 @@ helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
 ```
 
 The chart creates the games namespace itself, so do not create
-`gameplane-games` by hand first. After the install, recreate the Secrets that
-live there, such as the backup repository Secrets.
+`gameplane-games` by hand first. After the install, bring back the Secrets that
+live there and the credentials entered in the dashboard:
+
+<!-- drill:restore-secrets -->
+```sh
+kubectl apply -f gameplane-secrets.json
+```
 
 Do not upgrade during a recovery. Restore first, verify, and upgrade later as
 a separate change.
@@ -297,6 +423,7 @@ a separate change.
 the helper Pod from [Back up the panel database](#back-up-the-panel-database),
 and replace the files:
 
+<!-- drill:restore-panel -->
 ```sh
 kubectl -n gameplane-system scale deployment gameplane-api --replicas=0
 # start the panel-db-copy Pod as shown above, then:
@@ -313,6 +440,11 @@ Keep the API stopped until step 5.
 and keep every API replica stopped. Follow
 [PostgreSQL physical recovery](panel-recovery.md#postgresql-physical-recovery).
 
+**The bundled database.** Install CloudNativePG first, then the release, and
+follow [Restore](panel-recovery.md#restore) with `BACKUP=s3:latest`. The
+backups on the volume `gameplane-db-backups` went with the cluster, so this
+needs the S3 copy and its `RESTIC_PASSWORD`.
+
 If you have no database backup, skip this step and create a new administrator
 with `bootstrap-admin` as in [first-time setup](install.md#first-time-setup).
 Users, roles, share links and audit history are then lost, and server owners
@@ -326,21 +458,48 @@ With an etcd or cluster backup, restore the Gameplane objects and Secrets
 through that tool. Without one, apply the export from
 [Before anything fails](#before-anything-fails):
 
+<!-- drill:restore-objects -->
 ```sh
-kubectl apply -f gameplane-objects.json
+jq '(.items[] | select(.kind == "GameServer" or .kind == "BackupSchedule")
+     | .spec.suspend) = true' gameplane-objects.json | kubectl apply -f -
+kubectl wait gameservers --all --all-namespaces \
+  --for=jsonpath='{.status.phase}'=Suspended --timeout=600s
 ```
 
-The default module source is recreated by the chart. Wait until every Module
-is ready and its GameTemplate exists (`kubectl get modules,gametemplates`)
-before you rely on the servers. A recreated GameServer gets a new empty volume
+This keeps every server stopped, so players do not join an empty world, and
+every schedule paused, so no empty world is backed up. The default module
+source is recreated by the chart. The servers show `Failed` until their Module
+is ready and its GameTemplate exists (`kubectl get modules,gametemplates`).
+
+Then bring back the finished backups. The operator must be stopped while you do
+this: it starts a real backup for every Backup that has no status yet.
+
+<!-- drill:restore-backups -->
+```sh
+kubectl -n gameplane-system scale deployment gameplane-operator --replicas=0
+kubectl -n gameplane-system wait --for=delete pod \
+  -l app.kubernetes.io/name=gameplane-operator --timeout=120s
+kubectl create -f gameplane-backups.json
+jq -c '.items[]' gameplane-backups.json | while read -r backup; do
+  kubectl patch backup "$(echo "$backup" | jq -r .metadata.name)" \
+    -n "$(echo "$backup" | jq -r .metadata.namespace)" \
+    --subresource=status --type=merge -p "$(echo "$backup" | jq -c '{status}')"
+done
+kubectl -n gameplane-system scale deployment gameplane-operator --replicas=1
+kubectl -n gameplane-system rollout status deployment/gameplane-operator
+```
+
+If a patch fails, repeat it before you start the operator again. Schedules do
+not prune these backups later. Delete them yourself when you no longer need
+them, which also removes their snapshots.
+
+A recreated GameServer gets a new empty volume
 and a new UID, unless a claim named `<server>-data` still exists. The operator
 never adopts such a claim on its own: the server stays `Pending` with
 `Ready=False` (reason `DataClaimNotOwned`) and the claim is left untouched. To
 reuse the retained data, annotate the claim with the server's name (see
 [Re-attach retained data](operator-operations.md#re-attach-retained-data));
-to start empty, delete or rename the old claim. Keep the servers stopped
-(`spec.suspend: true`) until their worlds are back, so players do not join an
-empty world.
+to start empty, delete or rename the old claim.
 
 ### 5. Check access before opening the panel
 
@@ -367,14 +526,15 @@ and template decisions before opening ingress.
 
 Which path applies depends on what survived:
 
-- **The cluster backup restored the Backup objects with their status.** Each
-  Backup still names its snapshot, so use [Restore one server](#restore-one-server).
+- **The Backup objects are back with their status,** from step 4 or from your
+  cluster backup. Each Backup still names its snapshot, so use
+  [Restore one server](#restore-one-server). This is the only path that brings
+  back all volumes of an all-data backup.
 - **You kept backup archives.** On the server's Backups tab choose **Upload
   backup** and pick the file. A Gameplane archive is checked against the
   server's game and volumes before anything is replaced.
-- **Only the restic repository survived.** `kubectl apply` cannot bring back a
-  Backup's snapshot ID, and Gameplane has no action that adopts an existing
-  snapshot. Read the snapshot with the restic CLI on a machine that can reach
+- **Only the restic repository survived.** Gameplane has no action that adopts
+  an existing snapshot. Read the snapshot with the restic CLI on a machine that can reach
   the repository, then upload the result as a plain archive:
 
   ```sh
@@ -401,7 +561,8 @@ is what makes the last path practical.
 
 1. Sign in as an administrator and as a restricted user. Check one allowed and
    one denied action.
-2. Start each server and check the world in the game.
+2. Start each server (`spec.suspend: false`) and check the world in the game.
+   Then resume its schedule.
 3. Check that module sources sync, backup destinations are reachable, and
    audit sinks receive events.
 4. Run a new backup of every server. Old Backup objects that no longer match
@@ -425,6 +586,29 @@ mechanisms work but not that your backups do:
 - `TestPanel_PostgresPointInTimeRecovery` restores PostgreSQL to a named WAL
   restore point. `TestPanel_PostgresActiveActiveFailover` covers a two-replica
   API across a node loss and a database outage.
+
+`make dr-drill` rehearses the loss of a whole cluster on your machine. It needs
+Docker, kind, kubectl, Helm, jq, curl and openssl. It builds a kind cluster with a test
+world, runs the commands of this page to protect it, deletes the cluster,
+rebuilds from what was kept outside, and compares every restored file. The
+commands come from this page itself, so the drill fails when a step here no
+longer works. CI does not run it. Settings are listed at the top of
+[`disaster-recovery-drill.sh`](../deploy/kind/disaster-recovery-drill.sh), and
+the times go to `disaster-recovery-report.json`.
+
+A manual drill in December 2026 with v0.6.4 on two and three kind nodes with
+node-local storage gave these times. The worlds were about 500 MB or smaller,
+so plan for more time with yours.
+
+| Loss | Result | Time to a running server or panel |
+|---|---|---|
+| Deleted server | world identical | 75 s |
+| Lost data volume | world identical | about 60 s |
+| Destroyed node, Factorio server | save intact | 73 s |
+| Lost panel database | sign-in works | 40 s |
+| Whole cluster, rebuilt with this page | panel, both games and extra volumes back | 3 min 24 s |
+| Lost backup repository | restore fails, live data untouched | not applicable |
+| Damaged backup repository | restore fails and names the file; new backups still report success | not applicable |
 
 None of these covers the loss of a storage system, a particular game's save
 format, or a complete rebuild of your cluster. Those are what your own drill

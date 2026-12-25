@@ -31,8 +31,8 @@ func providersRegistry(t *testing.T, authJSON string) *auth.Registry {
 func seedAuthConfig(t *testing.T, store *db.Store, blob string) {
 	t.Helper()
 	if _, err := store.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES ('auth', ?, datetime('now'))
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, blob); err != nil {
+		`INSERT INTO config(key, value, updated_at) VALUES ('auth', ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, blob, db.NowTimestamp()); err != nil {
 		t.Fatalf("seed auth config: %v", err)
 	}
 }
@@ -113,8 +113,8 @@ func TestAuthProviders_LabelFallsBackToName(t *testing.T) {
 func seedI18nConfig(t *testing.T, store *db.Store, blob string) {
 	t.Helper()
 	if _, err := store.DB.ExecContext(context.Background(),
-		`INSERT INTO config(key, value, updated_at) VALUES ('i18n', ?, datetime('now'))
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, blob); err != nil {
+		`INSERT INTO config(key, value, updated_at) VALUES ('i18n', ?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, blob, db.NowTimestamp()); err != nil {
 		t.Fatalf("seed i18n config: %v", err)
 	}
 }

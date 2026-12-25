@@ -32,7 +32,7 @@ The shared code that gets a bundle (a module or a theme) from where it lives and
 
 ## netguard at dial time
 
-Every outbound dial goes through `netguard` with the permissive `IsAllowed` policy: the OCI client's HTTP transport, the cosign signature fetches in `verify` (registry and token realm), the git HTTPS transport (plus a host pre-flight for ssh), and the archive download client. Cloud-metadata, link-local and multicast addresses are refused at dial time, so a DNS name that rebinds to one is caught too; loopback and private registries stay reachable.
+Every outbound dial goes through `netguard` with the permissive `IsAllowed` policy: the OCI client's HTTP transport, the cosign signature fetches in `verify` (registry and token realm), the git HTTPS transport, the git ssh transport (go-git dials it through an in-process `gameplane-netguard` proxy scheme registered with `golang.org/x/net/proxy`, which is `netguard.Dialer` itself, so neither `ALL_PROXY` nor an ssh config `Hostname` can route around it), a host pre-flight for both git transports, and the archive download client. Cloud-metadata, link-local and multicast addresses are refused at dial time, so a DNS name that rebinds to one is caught too; loopback and private registries stay reachable.
 
 ## Non-goals / boundaries
 

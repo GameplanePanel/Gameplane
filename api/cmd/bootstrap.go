@@ -141,8 +141,12 @@ func (bf bootstrapFlags) writeAdmin(ctx context.Context, store *db.Store, tx *sq
 	if err := store.SetClusterRoleBinding(ctx, tx, existingID, scope.DefaultCluster, "admin"); err != nil {
 		return fmt.Errorf("bind admin role: %w", err)
 	}
-	if err := auth.NewSessionStore(store).DeleteForUserWith(ctx, tx, existingID); err != nil {
+	sessions := auth.NewSessionStore(store)
+	if err := sessions.DeleteForUserWith(ctx, tx, existingID); err != nil {
 		return fmt.Errorf("end existing sessions: %w", err)
+	}
+	if err := sessions.DeleteSFTPCredentials(ctx, tx, existingID); err != nil {
+		return fmt.Errorf("remove sftp credentials: %w", err)
 	}
 
 	_, _ = fmt.Fprintf(stderr, "bootstrap-admin: updated user %q\n", bf.username)
@@ -175,7 +179,7 @@ func (bf *bootstrapFlags) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&bf.enableLocalLogin, "enable-local-login", false, "break-glass: force-enable the local provider in the auth config (usable alone, without --username)")
 	fs.BoolVar(&bf.archiveInvalidAuth, "archive-invalid-auth", false, "with --enable-local-login, archive a malformed auth row and replace it with local-only settings")
 	fs.StringVar(&bf.dbDriver, "db-driver", envOr("GAMEPLANE_DB_DRIVER", "sqlite"), "sqlite or postgres")
-	fs.StringVar(&bf.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", "file:/data/gameplane.db?_pragma=journal_mode(WAL)"), "DSN")
+	secretStringVar(fs, &bf.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", defaultSQLiteDSN), "DSN (default: GAMEPLANE_DB_DSN, or the SQLite file "+defaultSQLiteDSN+")")
 }
 
 // enableLogin flips (or injects) the local provider's enabled flag

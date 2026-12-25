@@ -266,9 +266,9 @@ func TestSignIn_NewUserRefusedOnMissingFallbackRole(t *testing.T) {
 	f.wantLastEvent("oidc role decision: provider=corp rule=default group=- role=ghost-default source=new result=refused_missing_role", http.StatusForbidden)
 }
 
-// Mapping off keeps today's behavior: a new user is created as viewer.
+// Mapping off with a viewer fallback: a new user is created as viewer.
 func TestSignIn_MappingOffNewUserIsViewer(t *testing.T) {
-	f := newSignInFixture(t, &ProviderPolicy{Rules: []RoleRule{}, DefaultRole: "deny"})
+	f := newSignInFixture(t, &ProviderPolicy{Rules: []RoleRule{}, DefaultRole: "viewer"})
 
 	f.mustLogin("anything")
 
@@ -539,7 +539,7 @@ func TestSignIn_PendingUserRefusedKeepsPending(t *testing.T) {
 // Mapping off leaves an existing user's role and source alone, writes no
 // event, and never refuses.
 func TestSignIn_MappingOffLeavesExistingUserAlone(t *testing.T) {
-	f := newSignInFixture(t, &ProviderPolicy{})
+	f := newSignInFixture(t, &ProviderPolicy{DefaultRole: "viewer"})
 	f.mustLogin()
 	f.setSource(db.RoleSourceSSOPending)
 

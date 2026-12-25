@@ -1,0 +1,120 @@
+# Runs db-soak next to a panel in the namespace gameplane-soak; see README.md.
+# The Job builds the tool from the Gameplane commit named in GAMEPLANE_REF and
+# expects the panel to run the image of that same commit. Apply it with the
+# command of the README, which puts the commit of the checkout in.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: db-soak
+  namespace: gameplane-soak
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: db-soak
+  namespace: gameplane-soak
+rules:
+  # Find the database copies and the API Pods, and stop the main copy.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, delete]
+  # Keep the result.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [db-soak-result]
+    verbs: [get, update]
+  # Read what the database is configured to be: this one object, no other.
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    resourceNames: [gameplane-db]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: db-soak
+  namespace: gameplane-soak
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: db-soak
+subjects:
+  - kind: ServiceAccount
+    name: db-soak
+    namespace: gameplane-soak
+---
+# The tool reads from the main copy how many copies confirm each change. The
+# chart's own policy does not open the metrics port to it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-soak-reads-database-metrics
+  namespace: gameplane-soak
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: gameplane-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: db-soak
+      ports:
+        - { protocol: TCP, port: 9187 }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-soak
+  namespace: gameplane-soak
+spec:
+  # A second attempt would start a new run and hide the first one's failure.
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: db-soak
+    spec:
+      serviceAccountName: db-soak
+      restartPolicy: Never
+      containers:
+        - name: db-soak
+          image: golang:1.27
+          env:
+            - name: GAMEPLANE_REF
+              value: GAMEPLANE_COMMIT
+            - name: DB_SOAK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-soak-admin
+                  key: password
+          command:
+            - sh
+            - -ec
+            - |
+              # A branch or a tag can move between two runs: only a full
+              # commit says what was tested.
+              case "$GAMEPLANE_REF" in
+                *[!0-9a-f]*) echo "GAMEPLANE_REF must be a full commit, not $GAMEPLANE_REF: apply this file with the command of the README" >&2; exit 2 ;;
+              esac
+              [ "${#GAMEPLANE_REF}" -eq 40 ] || { echo "GAMEPLANE_REF must be a full commit of 40 characters" >&2; exit 2; }
+              git clone --quiet https://github.com/GameplanePanel/Gameplane /src
+              cd /src
+              git checkout --quiet --detach "$GAMEPLANE_REF"
+              [ "$(git rev-parse HEAD)" = "$GAMEPLANE_REF" ] || { echo "the checkout is not commit $GAMEPLANE_REF" >&2; exit 2; }
+              cd test/e2e
+              go build -o /tmp/db-soak ./cmd/db-soak
+              # The panel must run the image CI published for this commit.
+              exec /tmp/db-soak --api=http://gameplane-api.gameplane-soak.svc --namespace=gameplane-soak \
+                --tool-commit="$GAMEPLANE_REF" \
+                --panel-image="ghcr.io/gameplanepanel/gameplane/api:sha-$(git rev-parse --short=7 HEAD)"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 3Gi

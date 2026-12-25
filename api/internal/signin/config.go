@@ -55,13 +55,14 @@ type Provider struct {
 	// empty means "groups".
 	GroupsClaim string `json:"groupsClaim,omitempty"`
 	// RoleMappings maps IdP groups to dashboard roles. nil disables
-	// mapping entirely: new users get viewer and roles are never touched
-	// again.
+	// mapping entirely: a new user needs DefaultRole to get in, and roles
+	// are never touched again.
 	RoleMappings *RoleMappings `json:"roleMappings,omitempty"`
 	// RoleRules is the ordered group→role list (spec 034). It replaces
 	// RoleMappings; a provider may not set both. nil = not set.
 	RoleRules *[]RoleRule `json:"roleRules,omitempty"`
-	// DefaultRole applies when mapping is on but no rule matches: any role name, "" = viewer, deny refuses the login.
+	// DefaultRole applies when no rule matches: any role name, "" = viewer, deny refuses the login.
+	// With mapping off, "" refuses new users too.
 	DefaultRole string `json:"defaultRole,omitempty"`
 }
 

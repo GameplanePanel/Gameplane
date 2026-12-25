@@ -11,6 +11,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -261,10 +262,47 @@ func (r *RestoreReconciler) createRecoveryPointJob(
 	if err := controllerutil.SetControllerReference(rs, job, r.Scheme); err != nil {
 		return false, ctrl.Result{}, err
 	}
-	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
+	release, admitted, err := r.RepositoryGate.admit(ctx, r.apiReader(), job, want.RepoSecretName)
+	if err != nil {
+		return false, ctrl.Result{}, err
+	}
+	if !admitted {
+		return false, ctrl.Result{RequeueAfter: repositoryBusyRequeue}, r.setRecoveryPointWaiting(ctx, rs, true)
+	}
+	err = r.Create(ctx, job)
+	release()
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return false, ctrl.Result{}, err
+	}
+	if err := r.setRecoveryPointWaiting(ctx, rs, false); err != nil {
 		return false, ctrl.Result{}, err
 	}
 	return false, ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+}
+
+// setRecoveryPointWaiting sets or clears the RecoveryPoint condition that
+// says another Job is preparing the repository.
+func (r *RestoreReconciler) setRecoveryPointWaiting(ctx context.Context, rs *gameplanev1alpha1.Restore, waiting bool) error {
+	current := meta.FindStatusCondition(rs.Status.Conditions, recoveryPointCondition)
+	isWaiting := current != nil && current.Reason == repositoryBusyReason
+	if waiting == isWaiting {
+		return nil
+	}
+	if waiting {
+		rs.Status.Conditions = upsertCondition(rs.Status.Conditions, metav1.Condition{
+			Type:               recoveryPointCondition,
+			Status:             metav1.ConditionFalse,
+			Reason:             repositoryBusyReason,
+			Message:            repositoryBusyMessage,
+			ObservedGeneration: rs.Generation,
+		})
+	} else {
+		meta.RemoveStatusCondition(&rs.Status.Conditions, recoveryPointCondition)
+	}
+	if err := r.Status().Update(ctx, rs); err != nil {
+		return fmt.Errorf("update recovery point condition: %w", err)
+	}
+	return nil
 }
 
 // buildRecoveryPointPodSpec reuses the backup Pod builder, so the recovery

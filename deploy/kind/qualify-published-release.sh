@@ -53,7 +53,10 @@ if [[ $publishes_crds == true ]]; then
   verify_release_signature "$crds_chart" "$crds_digest"
   helm pull "oci://$crds_chart@$crds_digest" --untar --untardir "$scratch/standalone"
   test "$(yq -r '.version' "$scratch/standalone/gameplane-crds/Chart.yaml")" = "$version"
-  diff -r "$GAMEPLANE_PUBLISHED_CHART/crd-manifests" "$scratch/standalone/gameplane-crds/crds"
+  # The hook's copy holds the same CRDs with shorter field descriptions
+  # (an exact copy up to v0.6.4).
+  python3 "$(dirname "$0")/../../hack/chart_crd_descriptions.py" check --allow-full \
+    "$scratch/standalone/gameplane-crds/crds" "$GAMEPLANE_PUBLISHED_CHART/crd-manifests"
   printf 'Verified chart `%s@%s`\n' "$crds_chart" "$crds_digest" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 else
   printf 'Release `%s` predates the standalone `gameplane-crds` chart\n' "$tag" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

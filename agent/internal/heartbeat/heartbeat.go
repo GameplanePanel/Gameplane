@@ -17,8 +17,10 @@ package heartbeat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"regexp"
@@ -282,7 +284,8 @@ func queryPlayerCounts(ctx context.Context, cfg Config) (online, maxPlayers int,
 
 	// Default behavior: use ParseCounts for Minecraft, loose first-number parse for online.
 	_, m, knownCounts := players.ParseCounts(raw)
-	if knownCounts {
+	// A maximum the status cannot hold is reported as unknown.
+	if knownCounts && m <= math.MaxInt32 {
 		maxPlayers = m
 	}
 	// Very loose parse for online — we only care about the first number.
@@ -293,6 +296,12 @@ func queryPlayerCounts(ctx context.Context, cfg Config) (online, maxPlayers int,
 		n := 0
 		for i < len(raw) && raw[i] >= '0' && raw[i] <= '9' {
 			n = n*10 + int(raw[i]-'0')
+			// The status fields are int32. The API server refuses the whole
+			// patch, heartbeat included, for one larger count, so such a
+			// number is an unknown count.
+			if n > math.MaxInt32 {
+				return 0, 0, false, errors.New("player count out of range")
+			}
 			i++
 		}
 		return n, maxPlayers, qualified && (knownCounts || playerCountReply.MatchString(strings.TrimSpace(raw))), nil

@@ -89,6 +89,7 @@ func main() {
 		chownUID       int
 		chownGID       int
 		chownFrom      string
+		handOverOnly   bool
 	)
 	flag.StringVar(&addr, "addr", ":8090", "HTTP listen address")
 	flag.StringVar(&metricsAddr, "metrics-addr", envOr("GAMEPLANE_METRICS_ADDR", ":9090"),
@@ -133,13 +134,25 @@ func main() {
 		"game gid that /files/chown may set besides the agent's own groups (-1 for none)")
 	flag.StringVar(&chownFrom, "chown-from-uid", "",
 		"comma-separated former game uids whose files go to --chown-uid at start (agent ids always do)")
+	flag.BoolVar(&handOverOnly, "hand-over-only", false,
+		"hand the data root over to --chown-uid, then exit: 0 when every entry moved, 1 otherwise "+
+			"(the operator runs it as an init container when the game uid changed, so the game waits for it)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: parseLogLevel(logLevel)}))
 	slog.SetDefault(logger)
 
+	if handOverOnly {
+		if err := handOverFiles(logger, dataRoot, chownUID, chownGID, chownFrom, true); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if chownUID > 0 {
-		go handOverFiles(logger, dataRoot, chownUID, chownGID, chownFrom)
+		// The ordinary repair of what the agent wrote runs in the background.
+		// A move from a former game uid already ran to completion in the
+		// init container (--hand-over-only) before the game started.
+		go func() { _ = handOverFiles(logger, dataRoot, chownUID, chownGID, chownFrom, false) }()
 	}
 
 	if err := validateTLSFlags(certFile, keyFile); err != nil {
@@ -463,10 +476,16 @@ func envOr(key, fallback string) string {
 }
 
 // handOverFiles gives the game's user the files under dataRoot that an agent
-// wrote or a former game user owns (files.HandOver). It runs in the
-// background: a large data folder takes a while, and the game and the file
-// browser do not wait for it.
-func handOverFiles(logger *slog.Logger, dataRoot string, uid, gid int, from string) {
+// wrote or a former game user owns (files.HandOver), logs the outcome and
+// returns the first error. The agent runs it in the background: a large data
+// folder takes a while, and the game and the file browser do not wait for
+// it. With --hand-over-only it runs alone (beforeStart), in the init
+// container that holds the game back after a change of game uid.
+func handOverFiles(logger *slog.Logger, dataRoot string, uid, gid int, from string, beforeStart bool) error {
+	if uid <= 0 {
+		logger.Info("no game uid to hand files to")
+		return nil
+	}
 	var fromUIDs []int
 	for f := range strings.SplitSeq(from, ",") {
 		if f = strings.TrimSpace(f); f == "" {
@@ -479,12 +498,17 @@ func handOverFiles(logger *slog.Logger, dataRoot string, uid, gid int, from stri
 		}
 		fromUIDs = append(fromUIDs, n)
 	}
-	changed, err := files.HandOver(dataRoot, uid, gid, fromUIDs)
+	handOver := files.HandOver
+	if beforeStart {
+		handOver = files.HandOverBeforeStart
+	}
+	changed, err := handOver(dataRoot, uid, gid, fromUIDs)
 	if err != nil {
 		logger.Warn("hand files to the game user", "uid", uid, "changed", changed, "err", err)
-		return
+		return fmt.Errorf("hand files to uid %d: %w", uid, err)
 	}
 	logger.Info("handed files to the game user", "uid", uid, "changed", changed)
+	return nil
 }
 
 // parseLogLevel maps a --log-level value to a slog.Level. Unknown values

@@ -212,7 +212,19 @@ func (r *GameServerReconciler) prepareWipeJob(
 	name, token string,
 ) (*batchv1.Job, error) {
 	mountPath := effectiveMountPath(tmpl)
-	uid := int64(65532) // same non-root UID the game + backup jobs use
+	// The wipe deletes the game's own files, so it runs as the game's user with
+	// the volume's group, like the backup and restore jobs. Storage that ignores
+	// fsGroup (local-path, NFS) lets nobody else empty the game's folders. A game
+	// with no known user, or with root, keeps the standard non-root user.
+	runAs, err := appliedBackupRunAs(ctx, r.wipeReader(), gs, tmpl)
+	if err != nil {
+		return nil, err
+	}
+	fsGroup, err := appliedBackupFSGroup(ctx, r.wipeReader(), gs, tmpl)
+	if err != nil {
+		return nil, err
+	}
+	uid := int64(65532)
 	nonRoot := true
 	noPrivEsc := false
 	backoff := int32(2)
@@ -238,7 +250,7 @@ func (r *GameServerReconciler) prepareWipeJob(
 						RunAsNonRoot:   &nonRoot,
 						RunAsUser:      &uid,
 						RunAsGroup:     &uid,
-						FSGroup:        &uid,
+						FSGroup:        fsGroup,
 						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 					},
 					Containers: []corev1.Container{{
@@ -282,6 +294,7 @@ func (r *GameServerReconciler) prepareWipeJob(
 			},
 		},
 	}
+	runAs.apply(&job.Spec.Template.Spec)
 	policy := r.GameWorkloadPolicy
 	if err := policy.placeVolumeWorker(ctx, r.wipeReader(), gs, tmpl, &job.Spec.Template.Spec, policy.boundRecoveryTolerations()); err != nil {
 		return nil, err

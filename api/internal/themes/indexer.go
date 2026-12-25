@@ -273,7 +273,7 @@ func (s *Service) index(ctx context.Context, src db.ThemeSource, known map[strin
 	if err := json.Unmarshal([]byte(src.Spec), &sp); err != nil {
 		return indexResult{}, fmt.Errorf("decode source settings: %w", err)
 	}
-	cred, err := s.readCredential(ctx, src)
+	cred, err := s.sourceCredential(ctx, src, sp)
 	if err != nil {
 		return indexResult{}, err
 	}

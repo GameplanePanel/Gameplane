@@ -81,14 +81,14 @@ function card(title: string): HTMLElement {
 }
 
 describe("AdminSettings role rules: provider form", () => {
-  it("shows the empty state and locks the fallback until a rule exists", async () => {
+  it("shows the empty state with the fallback unlocked", async () => {
     const user = userEvent.setup();
     serveAuth({ providers: [{ name: "local", kind: "local", enabled: true }] });
     await gotoAuth(user);
     await user.click(await screen.findByRole("button", { name: /Add provider/i }));
-    expect(screen.getByText("No rules. SSO users get viewer and their role is never changed at sign-in.")).toBeInTheDocument();
     expect(screen.getByText("Used when no rule matches. An active account with a manually assigned role keeps that role.")).toBeVisible();
-    expect(screen.getByRole("button", { name: /Fallback role/ })).toBeDisabled();
+    expect(screen.getByText("No rules. New SSO users get the fallback role, if one is set. Existing users keep their role.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Fallback role/ })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Add rule" }));
     expect(groupField(1)).toHaveValue("");
     expect(screen.getByRole("button", { name: /Fallback role/ })).toBeEnabled();

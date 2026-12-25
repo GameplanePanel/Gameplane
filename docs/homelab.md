@@ -36,7 +36,13 @@ helm upgrade --install ingress-nginx ingress-nginx \
   --namespace ingress-nginx --create-namespace
 ```
 
-Keeping Traefik also works for the dashboard (`--set ingress.className=traefik`),
+ingress-nginx has had no security fixes since March 2026. That matters most
+when the dashboard is open to the internet. Then use Traefik with its
+ingress-nginx provider instead, as in the
+[production install](production.md#ingress-controller).
+
+Keeping Traefik with its normal settings also works for the dashboard
+(`--set ingress.className=traefik`),
 but the chart's nginx annotations for upload size, long-lived connections and
 rate limits then do nothing, and that setup is not tested.
 
@@ -154,8 +160,9 @@ after a disk failure, is in the [disaster recovery runbook](disaster-recovery.md
     --version <new-version> --namespace gameplane-system -f values.yaml
   ```
 
-  The panel is unavailable for a moment during an upgrade. Games keep running,
-  unless the release notes say that game Pods restart.
+  The panel is unavailable for a moment during an upgrade, and running game
+  servers restart once because each release brings a new agent. Upgrade when
+  nobody is playing.
 - **Usage statistics**: the dashboard asks an administrator before anything is
   sent. `api.telemetry.enabled: false` in `values.yaml` turns it off for good.
   See [telemetry](install.md#telemetry).

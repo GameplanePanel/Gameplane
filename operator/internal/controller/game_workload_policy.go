@@ -182,13 +182,16 @@ func (p *GameWorkloadPolicy) validateResources(gs *gameplanev1alpha1.GameServer,
 	if p == nil {
 		return nil
 	}
+	// Quantity.String caches its result, so format copies: p is shared by all
+	// GameServer workers.
+	minCPU, maxCPU, minMemory, maxMemory := p.MinCPURequest, p.MaxCPURequest, p.MinMemoryRequest, p.MaxMemoryLimit
 	cpu := res.Requests.Cpu()
 	if cpu.Cmp(p.MinCPURequest) < 0 || cpu.Cmp(p.MaxCPURequest) > 0 {
-		return fmt.Errorf("effective resources.requests.cpu must be between %s and %s", p.MinCPURequest.String(), p.MaxCPURequest.String())
+		return fmt.Errorf("effective resources.requests.cpu must be between %s and %s", minCPU.String(), maxCPU.String())
 	}
 	request, limit := res.Requests.Memory(), res.Limits.Memory()
 	if request.Cmp(p.MinMemoryRequest) < 0 || limit.IsZero() || limit.Cmp(p.MaxMemoryLimit) > 0 {
-		return fmt.Errorf("effective resources.requests.memory must be at least %s, and resources.limits.memory must cover the request and stay within %s", p.MinMemoryRequest.String(), p.MaxMemoryLimit.String())
+		return fmt.Errorf("effective resources.requests.memory must be at least %s, and resources.limits.memory must cover the request and stay within %s", minMemory.String(), maxMemory.String())
 	}
 	return nil
 }

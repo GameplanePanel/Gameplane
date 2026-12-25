@@ -27,6 +27,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/handlers"
+	"github.com/GameplanePanel/gameplane/api/internal/httpmetrics"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/notify"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -205,7 +206,9 @@ func main() {
 	}
 	logger.Info("telemetry destination", "kind", telemetryDest.Kind, "host", telemetryDest.Host)
 
-	store, err := db.Open(ctx, cfg.dbDriver, cfg.dbDSN)
+	// On a new install the API can start before its database accepts
+	// connections. Waiting here avoids a crash and restart for that.
+	store, err := db.OpenWithStartupWait(ctx, cfg.dbDriver, cfg.dbDSN, dbStartupWait)
 	if err != nil {
 		logger.Error("open db", "err", err)
 		os.Exit(1)
@@ -302,12 +305,12 @@ func main() {
 			done := make(chan struct{})
 			go func() { webhook.Start(ctx); close(done) }()
 			webhookDone = done
-			auditOpts = append(auditOpts, audit.WithWebhookSink(webhook), audit.WithRetentionKeepUndelivered(cfg.auditKeepUndelivered))
+			auditOpts = append(auditOpts, audit.WithWebhookSink(webhook))
 			logger.Info("audit webhook sink enabled", "url", cfg.auditWebhookURL)
 		}
 	}
 	if cfg.auditS3Endpoint != "" && cfg.auditS3Bucket != "" {
-		s3Sink, err := audit.NewS3Sink(audit.S3Config{
+		s3Sink, err := audit.NewDurableS3Sink(audit.S3Config{
 			Endpoint:  cfg.auditS3Endpoint,
 			Bucket:    cfg.auditS3Bucket,
 			Prefix:    cfg.auditS3Prefix,
@@ -315,7 +318,7 @@ func main() {
 			Insecure:  cfg.auditS3Insecure,
 			AccessKey: cfg.auditS3AccessKey,
 			SecretKey: cfg.auditS3SecretKey,
-		})
+		}, store)
 		if err != nil {
 			// Includes a leftover --audit-s3-insecure (audit.ErrS3PlainHTTP):
 			// the sink stays off, audit events still land in the database.
@@ -327,6 +330,9 @@ func main() {
 			auditOpts = append(auditOpts, audit.WithS3Sink(s3Sink))
 			logger.Info("audit s3 sink enabled", "endpoint", cfg.auditS3Endpoint, "bucket", cfg.auditS3Bucket)
 		}
+	}
+	if webhookDone != nil || s3Done != nil {
+		auditOpts = append(auditOpts, audit.WithRetentionKeepUndelivered(cfg.auditKeepUndelivered))
 	}
 	auditor := audit.New(store, auditOpts...)
 	handlers.WarnInsecureMemberInvitations()
@@ -380,7 +386,9 @@ func main() {
 		logger.Info("steam player name lookup disabled; player lists show raw Steam IDs")
 	}
 
+	httpmetrics.Register(store.DB, Version)
 	r := chi.NewRouter()
+	r.Use(httpmetrics.Middleware(isMetricsStream)) // outside Recoverer: panics count as 500
 	r.Use(middleware.RequestID, middleware.Recoverer)
 	// First, so no later middleware hides the connection's read deadline from it.
 	r.Use(bodyReadDeadline(bodyReadTimeout, bodyIdleTimeout))
@@ -675,6 +683,9 @@ func main() {
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)
+	if !auditor.WaitLateWrites(shutCtx) {
+		logger.Warn("audit events were still waiting to be written at the shutdown deadline")
+	}
 	select {
 	case <-workersDone:
 	case <-shutCtx.Done():
@@ -693,7 +704,8 @@ func main() {
 			logger.Warn("audit webhook drain did not finish before deadline")
 		}
 	}
-	// The S3 worker drains buffered events similarly on ctx cancellation.
+	// The S3 worker makes one last upload pass similarly on ctx cancellation;
+	// rows it does not upload go out after the next start.
 	if s3Done != nil {
 		select {
 		case <-s3Done:
@@ -817,16 +829,16 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 		c.postgresHA = true
 		return nil
 	})
-	fs.StringVar(&c.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", "file:/data/gameplane.db?_pragma=journal_mode(WAL)"), "DSN")
+	secretStringVar(fs, &c.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", defaultSQLiteDSN), "DSN (default: GAMEPLANE_DB_DSN, or the SQLite file "+defaultSQLiteDSN+")")
 	fs.StringVar(&c.oidcIssuer, "oidc-issuer", envOr("GAMEPLANE_OIDC_ISSUER", ""), "OIDC issuer URL (https only; an http:// issuer is refused and OIDC stays disabled)")
 	fs.StringVar(&c.oidcClientID, "oidc-client-id", envOr("GAMEPLANE_OIDC_CLIENT_ID", ""), "OIDC client id")
-	fs.StringVar(&c.oidcClientSecret, "oidc-client-secret", envOr("GAMEPLANE_OIDC_CLIENT_SECRET", ""), "OIDC client secret")
+	secretStringVar(fs, &c.oidcClientSecret, "oidc-client-secret", envOr("GAMEPLANE_OIDC_CLIENT_SECRET", ""), "OIDC client secret")
 	fs.StringVar(&c.oidcRedirectURL, "oidc-redirect-url", envOr("GAMEPLANE_OIDC_REDIRECT_URL", ""), "OIDC redirect URL")
 	fs.StringVar(&c.oidcDisplayName, "oidc-display-name", envOr("GAMEPLANE_OIDC_DISPLAY_NAME", "Single sign-on"), "label for the OIDC login button (no hostname — shown pre-auth)")
 	fs.StringVar(&c.oidcGroupsClaim, "oidc-groups-claim", envOr("GAMEPLANE_OIDC_GROUPS_CLAIM", ""),
 		"OIDC claim name containing group memberships; empty defaults to \"groups\"")
 	fs.StringVar(&c.oidcDefaultRole, "oidc-default-role", envOr("GAMEPLANE_OIDC_DEFAULT_ROLE", ""),
-		"Fallback role for OIDC users when no group matches: \"\" (viewer), \"deny\", or the name of any role. Helm-only — not DB-overridable.")
+		"Fallback role for OIDC users when no group matches: \"\" (viewer; refuses new users when no mapping or rule is set), \"deny\", or the name of any role. Helm-only — not DB-overridable.")
 	fs.StringVar(&c.oidcRoleMappingAdmin, "oidc-role-mapping-admin", envOr("GAMEPLANE_OIDC_ROLE_MAPPING_ADMIN", ""),
 		"Comma-separated IdP group(s) seeding the admin role")
 	fs.StringVar(&c.oidcRoleMappingOperator, "oidc-role-mapping-operator", envOr("GAMEPLANE_OIDC_ROLE_MAPPING_OPERATOR", ""),
@@ -867,11 +879,11 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.clusterExternalAddress, "cluster-external-address", envOr("GAMEPLANE_CLUSTER_EXTERNAL_ADDRESS", ""),
 		"external (node-routable) API server address, e.g. \"1.2.3.4:6443\" or \"https://k8s.example.com:6443\", used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; empty = use the in-cluster address (may be unreachable from outside the cluster)")
 	fs.StringVar(&c.updateChannel, "update-channel", envOr("GAMEPLANE_UPDATE_CHANNEL", ""), "informational release-channel label shown in the dashboard (mirrors the chart's updates.channel; Gameplane upgrades happen via Helm)")
-	fs.StringVar(&c.curseforgeAPIKey, "curseforge-api-key", envOr("GAMEPLANE_CURSEFORGE_API_KEY", ""), "CurseForge API key (enables the CurseForge mod-registry provider; empty = hidden)")
+	secretStringVar(fs, &c.curseforgeAPIKey, "curseforge-api-key", envOr("GAMEPLANE_CURSEFORGE_API_KEY", ""), "CurseForge API key (enables the CurseForge mod-registry provider; empty = hidden)")
 	fs.IntVar(&c.auditRetentionDays, "audit-retention-days", envOrInt("GAMEPLANE_AUDIT_RETENTION_DAYS", 0), "delete audit events older than this many days (0 = keep forever)")
-	fs.BoolVar(&c.auditKeepUndelivered, "audit-retention-keep-undelivered", envOr("GAMEPLANE_AUDIT_RETENTION_KEEP_UNDELIVERED", "") == "true", "never let audit retention delete events the audit webhook has not delivered yet")
+	fs.BoolVar(&c.auditKeepUndelivered, "audit-retention-keep-undelivered", envOr("GAMEPLANE_AUDIT_RETENTION_KEEP_UNDELIVERED", "") == "true", "never let audit retention delete events the audit webhook or S3 sink has not delivered yet")
 	fs.BoolVar(&c.auditStdout, "audit-stdout", envOr("GAMEPLANE_AUDIT_STDOUT", "") == "true", "also emit each audit event as a structured stdout log line (for external log aggregation)")
-	fs.StringVar(&c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = disabled)")
+	secretStringVar(fs, &c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = disabled)")
 	// The auth header is a credential, so it comes from the environment (a
 	// mounted Secret) only — never a flag, since flag values are visible in the
 	// pod spec and `ps`.
@@ -956,6 +968,32 @@ func splitCommaList(v string) []string {
 		}
 	}
 	return out
+}
+
+// dbStartupWait is how long serve waits for PostgreSQL to accept connections.
+const dbStartupWait = 30 * time.Second
+
+// defaultSQLiteDSN is the database used when neither --db-dsn nor
+// GAMEPLANE_DB_DSN is set.
+const defaultSQLiteDSN = "file:/data/gameplane.db?_pragma=journal_mode(WAL)"
+
+// secretStringFlag is a string flag whose default comes from the environment
+// and can hold a credential, such as a database password inside a DSN. The
+// flag package prints a default in --help when String differs from the zero
+// value's String, so String never returns the value.
+type secretStringFlag struct{ target *string }
+
+func (secretStringFlag) String() string { return "" }
+
+func (f secretStringFlag) Set(v string) error {
+	*f.target = v
+	return nil
+}
+
+// secretStringVar is fs.StringVar for a value that --help must not print.
+func secretStringVar(fs *flag.FlagSet, target *string, name, value, usage string) {
+	*target = value
+	fs.Var(secretStringFlag{target: target}, name, usage)
 }
 
 func envOr(key, fallback string) string {
@@ -1271,6 +1309,14 @@ func isStreamingRequest(req *http.Request) bool {
 		return true
 	}
 	return isLargeTransferPath(req.Method, req.URL.Path)
+}
+
+// isMetricsStream reports whether the request metrics count req as a stream.
+// Following a system log keeps the app-wide timeout but runs until it, so its
+// duration says nothing about how fast the API answers.
+func isMetricsStream(req *http.Request) bool {
+	return isStreamingRequest(req) || req.Method == http.MethodGet &&
+		strings.HasPrefix(req.URL.Path, "/admin/system-logs/") && req.URL.Query().Get("follow") == "true"
 }
 
 // isLargeTransferPath reports whether req is one of the file/log/capture

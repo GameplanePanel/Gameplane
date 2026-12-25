@@ -30,39 +30,15 @@ REG_INTERNAL_PORT=5000
 KCTX="kind-${CLUSTER}"
 kubectl() { command kubectl --context "${KCTX}" "$@"; }
 
-# MetalLB manifest pin. Bumping it is a deliberate edit — never fetch a
-# floating ref, or a fresh cluster silently changes its load-balancer
-# implementation.
-METALLB_VERSION="v0.14.9"
-
 # ingress-nginx manifest pin: a controller release tag, never a branch. Same
-# rule as MetalLB — bumping it is a deliberate edit.
+# rule as MetalLB (metallb.sh) — bumping it is a deliberate edit.
 INGRESS_NGINX_VERSION="controller-v1.15.1"
 
 # kind ships no LoadBalancer implementation, so without MetalLB every
 # LoadBalancer Service sits at <pending> forever and a GameServer's
 # spec.networking.addressPool preference has nothing to act on.
-install_metallb() {
-    if kubectl get namespace metallb-system >/dev/null 2>&1; then
-        echo "MetalLB already installed — skipping"
-        return 0
-    fi
-    echo "installing MetalLB ${METALLB_VERSION}"
-    kubectl apply -f \
-        "https://raw.githubusercontent.com/metallb/metallb/${METALLB_VERSION}/config/manifests/metallb-native.yaml"
-    kubectl wait --namespace metallb-system \
-        --for=condition=Available deployment/controller --timeout=180s
-    # `kubectl wait --selector` exits 1 with "no matching resources found" when
-    # the selector matches nothing *at call time* — it does not poll for the
-    # first match — which under `set -e` aborts the whole bootstrap. Wait for
-    # the DaemonSet to materialise first; rollout status does poll.
-    kubectl rollout status --namespace metallb-system \
-        daemonset/speaker --timeout=180s
-    kubectl wait --namespace metallb-system \
-        --for=condition=Ready pod \
-        --selector=component=speaker \
-        --timeout=180s
-}
+# shellcheck source=deploy/kind/metallb.sh
+. "${HERE}/metallb.sh"
 
 # Two address pools to develop the pool override against. Their ranges MUST be
 # carved from the kind docker bridge subnet: an address outside it is

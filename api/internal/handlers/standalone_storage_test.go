@@ -18,6 +18,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/controlplane"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
@@ -43,14 +44,7 @@ users:
 func standaloneHandlerStore(t *testing.T) (*db.Store, *kube.Client, *kube.Registry, string) {
 	t.Helper()
 	dir := t.TempDir()
-	store, err := db.Open(t.Context(), "sqlite", filepath.Join(dir, "panel.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	store := dbtest.Open(t.Context(), t, filepath.Join(dir, "panel.db"))
 	keyPath := filepath.Join(dir, "credentials.key")
 	home, err := controlplane.New(t.Context(), store, keyPath)
 	if err != nil {

@@ -161,6 +161,74 @@ func applyAgentOwnerMove(pod, prior *corev1.PodSpec, refresh bool) {
 	}
 }
 
+// agentOwnerMoveInitName is the init container that hands the data volume
+// from a former game uid to the current one before the game starts.
+const agentOwnerMoveInitName = "agent-owner-move"
+
+// agentOwnerMoveArgs are the agent flags the owner-move init container keeps.
+var agentOwnerMoveArgs = []string{"--data-root=", "--chown-uid=", "--chown-gid=", agentOwnerFromFlag}
+
+// applyAgentOwnerMoveInit holds the game back until a change of game uid is
+// complete. When the agent names a former game uid (applyAgentOwnerMove), a
+// first init container runs the agent binary with --hand-over-only: it walks
+// the data volume and exits non-zero unless every entry moved, so the kubelet
+// retries it and the game never starts on files it cannot use. The agent's
+// own background walk stays the ordinary repair of what it wrote. A running
+// workload keeps the init containers it was started with (none, or the one of
+// the prior template), so an operator upgrade never restarts a running game.
+func applyAgentOwnerMoveInit(pod, prior *corev1.PodSpec, refresh bool) {
+	pod.InitContainers = slices.DeleteFunc(pod.InitContainers, func(c corev1.Container) bool { return c.Name == agentOwnerMoveInitName })
+	agent := podContainerNamed(pod, "agent")
+	if !refresh {
+		if prior != nil {
+			for _, c := range prior.InitContainers {
+				if c.Name == agentOwnerMoveInitName {
+					kept := *c.DeepCopy()
+					// The mounts follow the agent's, which follow the pod's
+					// volumes: a version change that drops a mod volume while
+					// stopped must not leave a mount with no volume. Unchanged
+					// volumes keep the prior container as it was.
+					// The data root follows the mount path the same way.
+					if agent != nil {
+						kept.VolumeMounts = slices.Clone(agent.VolumeMounts)
+						for _, a := range agent.Args {
+							if strings.HasPrefix(a, "--data-root=") {
+								for i, k := range kept.Args {
+									if strings.HasPrefix(k, "--data-root=") {
+										kept.Args[i] = a
+									}
+								}
+							}
+						}
+					}
+					pod.InitContainers = append([]corev1.Container{kept}, pod.InitContainers...)
+				}
+			}
+		}
+		return
+	}
+	if agent == nil || !slices.ContainsFunc(agent.Args, func(a string) bool { return strings.HasPrefix(a, agentOwnerFromFlag) }) {
+		return
+	}
+	args := []string{"--hand-over-only"}
+	for _, a := range agent.Args {
+		if slices.ContainsFunc(agentOwnerMoveArgs, func(p string) bool { return strings.HasPrefix(a, p) }) {
+			args = append(args, a)
+		}
+	}
+	move := corev1.Container{
+		Name:            agentOwnerMoveInitName,
+		Image:           agent.Image,
+		ImagePullPolicy: agent.ImagePullPolicy,
+		Command:         slices.Clone(agent.Command),
+		Args:            args,
+		Resources:       *agent.Resources.DeepCopy(),
+		SecurityContext: agent.SecurityContext.DeepCopy(),
+		VolumeMounts:    slices.Clone(agent.VolumeMounts),
+	}
+	pod.InitContainers = append([]corev1.Container{move}, pod.InitContainers...)
+}
+
 // gameRunAsUser is the uid the pod's game container runs as, or -1 when the
 // pod, the container or its user is unset.
 func gameRunAsUser(pod *corev1.PodSpec) int64 {

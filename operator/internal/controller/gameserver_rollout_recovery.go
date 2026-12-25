@@ -23,7 +23,8 @@ const (
 	evictionRetryAnnotation = "operations.gameplane.local/eviction-retry-after"
 )
 
-// OrderedReady can wait indefinitely for a failed ordinal after a correction.
+// OrderedReady can wait indefinitely for an ordinal that never becomes ready,
+// so a corrected template would not reach it.
 // Admit eviction through the same GameServer resourceVersion CAS as backups
 // and restores. The owner identifies the exact old pod across leader changes.
 func (r *GameServerReconciler) recoverObsoleteFailedPod(ctx context.Context, gs *gp.GameServer) (time.Duration, error) {
@@ -88,16 +89,45 @@ func modpackChangeApplying(gs *gp.GameServer) bool {
 	return gs.Status.Modpack != nil && gs.Status.Modpack.Phase == gp.ModpackPhaseApplying
 }
 
+// gameServedSinceStart reports that the game container is ready, or was ready
+// at some point since it last started. The pod's Ready condition only turns
+// False after the container start when the pod was Ready in between, so a
+// later transition marks a server that players may still be using.
+func gameServedSinceStart(pod *corev1.Pod) bool {
+	for i := range pod.Status.ContainerStatuses {
+		cs := &pod.Status.ContainerStatuses[i]
+		if cs.Name != gameContainerName {
+			continue
+		}
+		if cs.Ready {
+			return true
+		}
+		if cs.State.Running == nil {
+			return false
+		}
+		for _, c := range pod.Status.Conditions {
+			if c.Type == corev1.PodReady {
+				return c.LastTransitionTime.After(cs.State.Running.StartedAt.Time)
+			}
+		}
+		return false
+	}
+	return false
+}
+
 func (r *GameServerReconciler) failedOrdinal(ctx context.Context, gs *gp.GameServer, pod *corev1.Pod) (bool, error) {
 	rev := pod.Labels[appsv1.StatefulSetRevisionLabel]
 	if rev == "" || pod.UID == "" || pod.ResourceVersion == "" || !pod.DeletionTimestamp.IsZero() || podReady(pod) {
 		return false, nil
 	}
-	// A pod that is not ready and has not failed is normally left to finish
-	// starting. While a modpack change is Applying it is replaced as well: a
-	// pack server that hangs without crashing would otherwise hold the change
-	// (an install, a version change or a Remove) in Applying for good.
-	if _, _, failed := startupFailure(pod); !failed && !modpackChangeApplying(gs) {
+	// An outdated pod that never became ready is replaced whatever its
+	// container state: a crashing server is Running for most of each cycle
+	// while it installs, and one that hangs never crashes at all. Finishing
+	// the start gains nothing, because the StatefulSet replaces the pod as
+	// soon as it is ready. A game that was ready since its container started
+	// may only be failing a probe, so it is left to recover unless it failed
+	// or a modpack change waits for the new template.
+	if _, _, failed := startupFailure(pod); !failed && !modpackChangeApplying(gs) && gameServedSinceStart(pod) {
 		return false, nil
 	}
 	var ss appsv1.StatefulSet

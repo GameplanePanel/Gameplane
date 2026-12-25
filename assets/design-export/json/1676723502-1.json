@@ -3,7 +3,7 @@
   "name": "Screen/Cluster Details — Assign a scoped role",
   "type": "FRAME",
   "x": 3240,
-  "y": 122994,
+  "y": 123136,
   "width": 1440,
   "height": 900,
   "fills": [{"type": "SOLID", "color": "#121114"}],

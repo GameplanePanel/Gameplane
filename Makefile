@@ -408,15 +408,17 @@ module-schema: ## Regenerate the editor JSON Schema for module template.yaml fro
 	python3 hack/gen-module-schema.py
 	@echo "commit modules/.schema/gametemplate.schema.json in the GameplanePanel/module repo + bump the submodule pointer"
 
-module-pin: ## Re-resolve every module image tag to its current digest (rewrites modules/*/template.yaml)
+module-pin: ## Re-resolve every module image tag to its current digest (rewrites template.yaml, bumps changed modules)
 	# Module images are pinned by digest so an upstream retag can never change a
 	# running game's binary. That also means new upstream builds only arrive when
 	# someone runs this. Each changed digest is a game binary that changes for
 	# every server on its next restart -- read the diff before committing.
 	# Entries marked `# gameplane:floating` are skipped on purpose.
-	# The GameplanePanel/module repo also runs this monthly via refresh-pins.yml.
+	# Each module whose pin moved also gets its patch version bumped in
+	# module.yaml and template.yaml, so existing installs pick the new pin up.
+	# The GameplanePanel/module repo also runs this weekly via refresh-pins.yml.
 	python3 modules/validate.py --pin
-	@echo "commit the rewritten modules/*/template.yaml in the GameplanePanel/module repo + bump the submodule pointer"
+	@echo "commit the rewritten modules/*/template.yaml and modules/*/module.yaml in the GameplanePanel/module repo + bump the submodule pointer"
 
 BIN_DIR ?= bin
 GP_MODULE ?= $(BIN_DIR)/gp-module
@@ -505,6 +507,10 @@ dev-install: ## Install Gameplane Helm chart into the selected cluster
 		--set defaultModuleSource.oci.insecure=$(MODULE_SOURCE_INSECURE) \
 		--set defaultModuleSource.oci.verify.enabled=$(MODULE_SOURCE_VERIFY)
 
+.PHONY: dr-drill
+dr-drill: ## Rehearse a whole-cluster loss on throwaway kind clusters (docs/disaster-recovery.md)
+	deploy/kind/disaster-recovery-drill.sh
+
 dev-down: ## Tear down: delete the kind cluster, or uninstall on a remote cluster
 ifeq ($(CLUSTER),remote)
 	$(KUBECONFIG_ENV) helm uninstall $(CHART_RELEASE) --kube-context $(KUBE_CONTEXT) --namespace $(NAMESPACE)
@@ -543,3 +549,5 @@ test-ci-scope: ## Verify dependency-aware CI and image selection (CI only)
 	python3 -m unittest discover -s hack -p 'test_ci_scope.py' -v
 	python3 -m unittest discover -s hack -p 'test_check_changed_coverage.py' -v
 	python3 -m unittest discover -s hack -p 'test_move_parity.py' -v
+	python3 -m unittest discover -s hack -p 'test_release_report.py' -v
+	python3 -m unittest discover -s hack -p 'test_scalability_docs.py' -v

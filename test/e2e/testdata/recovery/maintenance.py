@@ -107,6 +107,12 @@ elif op == "restore":
             dest.execute("DELETE FROM sessions")
             dest.execute("DELETE FROM api_tokens")
             dest.execute("UPDATE share_links SET revoked_at=? WHERE revoked_at IS NULL", (datetime.datetime.now(datetime.timezone.utc).isoformat(),))
+            # Personal MCP tokens and SFTP sessions are bearer credentials too.
+            # An archive from before these tables existed has none to revoke.
+            for table in ("mcp_tokens", "sftp_sessions"):
+                if dest.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                    dest.execute(f"UPDATE {table} SET revoked_at=? WHERE revoked_at IS NULL", (datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),))
+                    assert dest.execute(f"SELECT COUNT(*) FROM {table} WHERE revoked_at IS NULL").fetchone()[0] == 0
             dest.commit()
             result = inventory(dest)
             assert result["audit_digest"] == original["audit_digest"]

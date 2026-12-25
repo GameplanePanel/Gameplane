@@ -6,27 +6,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"time"
 )
 
 type retentionPrefix struct {
-	boundary       chainCheckpoint
-	count, pending int64
+	boundary chainCheckpoint
+	count    int64
+	sinks    []retentionSink
 }
 
 // A checkpoint can only replace a prefix of the chain. Rows may arrive out
 // of timestamp order (including across API replicas), so stop at the first
 // retained row. Verify each expiring hash before allowing it to be forgotten.
-func expiredPrefix(ctx context.Context, tx *sql.Tx, cutoff time.Time, delivered int64, keep bool) (retentionPrefix, error) {
-	var prefix retentionPrefix
+func expiredPrefix(ctx context.Context, tx *sql.Tx, cutoff time.Time, sinks []retentionSink, keep bool) (retentionPrefix, error) {
+	prefix := retentionPrefix{sinks: sinks}
 	prior, err := loadChainCheckpoint(ctx, tx)
 	if err != nil {
 		return prefix, fmt.Errorf("read retention checkpoint: %w", err)
 	}
 	checkpoint := prior
 	for {
-		more, err := prefix.scanBatch(ctx, tx, cutoff, delivered, keep, &prior)
+		more, err := prefix.scanBatch(ctx, tx, cutoff, keep, &prior)
 		if err != nil {
 			return prefix, err
 		}
@@ -62,7 +62,7 @@ func expiredPrefix(ctx context.Context, tx *sql.Tx, cutoff time.Time, delivered 
 // otherwise drain the entire retained history while the chain is locked.
 const retentionBatch = 128
 
-func (prefix *retentionPrefix) scanBatch(ctx context.Context, tx *sql.Tx, cutoff time.Time, delivered int64, keep bool, prior *chainCheckpoint) (bool, error) {
+func (prefix *retentionPrefix) scanBatch(ctx context.Context, tx *sql.Tx, cutoff time.Time, keep bool, prior *chainCheckpoint) (bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,ts,actor,method,path,COALESCE(target,''),status,
 		COALESCE(ip,''),COALESCE(reason,''),COALESCE(source,''),COALESCE(prev_hash,''),COALESCE(hash,'')
 		FROM audit_events WHERE id > ? ORDER BY id LIMIT ?`, prior.ID, retentionBatch)
@@ -90,11 +90,8 @@ func (prefix *retentionPrefix) scanBatch(ctx context.Context, tx *sql.Tx, cutoff
 		}
 		count++
 		*prior = chainCheckpoint{ID: event.ID, Hash: hash}
-		if event.ID > delivered {
-			prefix.pending++
-			if keep {
-				continue
-			}
+		if prefix.countUndelivered(event.ID) && keep {
+			continue
 		}
 		prefix.count++
 		prefix.boundary = *prior
@@ -108,18 +105,31 @@ func (prefix *retentionPrefix) scanBatch(ctx context.Context, tx *sql.Tx, cutoff
 	return count == retentionBatch, nil
 }
 
+// countUndelivered counts an expired row for every durable sink that still has
+// to deliver it, and reports whether there is one.
+func (prefix *retentionPrefix) countUndelivered(id int64) bool {
+	waiting := false
+	for i := range prefix.sinks {
+		if id > prefix.sinks[i].delivered {
+			prefix.sinks[i].undelivered++
+			waiting = true
+		}
+	}
+	return waiting
+}
+
 // purgeExpired holds the same chain lock as appendEvent. Determine retained
-// webhook rows and deleted rows from a single cursor and event ordering.
-func (a *Auditor) purgeExpired(ctx context.Context, tx *sql.Tx, cutoff time.Time, keep bool) (retentionPrefix, error) {
-	delivered := int64(math.MaxInt64)
-	if a.webhook.durable() {
+// and deleted rows from the durable sinks' positions and event ordering.
+func (a *Auditor) purgeExpired(ctx context.Context, tx *sql.Tx, cutoff time.Time) (retentionPrefix, error) {
+	sinks := a.durableSinks()
+	for i := range sinks {
 		var err error
-		delivered, err = webhookDeliveredID(ctx, tx)
+		sinks[i].delivered, err = sinks[i].position.deliveredTx(ctx, tx)
 		if err != nil {
 			return retentionPrefix{}, fmt.Errorf("read retention delivery position: %w", err)
 		}
 	}
-	prefix, err := expiredPrefix(ctx, tx, cutoff, delivered, keep)
+	prefix, err := expiredPrefix(ctx, tx, cutoff, sinks, a.keepUndelivered)
 	if err != nil || prefix.count == 0 {
 		return prefix, err
 	}

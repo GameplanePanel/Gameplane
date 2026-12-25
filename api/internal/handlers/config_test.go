@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 func TestHandlerStoresIsolateLiveGrants(t *testing.T) {
@@ -35,14 +36,7 @@ var testStoreID atomic.Uint64
 func newTestStore(t *testing.T) *db.Store {
 	t.Helper()
 	dsn := fmt.Sprintf("file:handlers-%d?mode=memory&cache=shared&_pragma=journal_mode(WAL)", testStoreID.Add(1))
-	store, err := db.Open(t.Context(), "sqlite", dsn)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.Migrate(t.Context()); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	store := dbtest.Open(t.Context(), t, dsn)
 	return store
 }
 

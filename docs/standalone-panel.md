@@ -286,7 +286,10 @@ leaves any CRDs already on the cluster in place. It creates no operator,
 agent certificates, game namespace, module source, game network policies,
 operator monitors, or API Kubernetes RBAC. Its API pod disables service account
 token mounting. SQLite uses a database PVC; PostgreSQL creates no local database
-volume. Generated keys use a separate key PVC with either driver. Do not switch an
+volume. With `api.db.driver=postgres` and no connection of your own, the chart
+creates the panel's PostgreSQL database with CloudNativePG in the panel's
+namespace, as it does for a combined install: see
+[Database](install.md#database). Docker Compose installs stay on SQLite. Generated keys use a separate key PVC with either driver. Do not switch an
 existing combined release to these values as a migration procedure.
 
 For an externally managed key, set `api.panelKey.existingSecret` to a Secret in

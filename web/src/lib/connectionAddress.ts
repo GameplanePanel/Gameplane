@@ -20,6 +20,15 @@ export function connectionAddress(endpoint?: Endpoint, expose?: Expose): string 
   return URL.canParse(`http://${address}`) ? address : undefined;
 }
 
+// A NodePort server without a hostname or external node IP still has a port.
+// The operator reports it with an empty host; a non-empty host is either a
+// full address or the ClusterIP an older operator paired with the NodePort.
+export function hostlessNodePort(endpoint?: Endpoint, expose?: Expose): number | undefined {
+  if (!endpoint || expose !== "NodePort" || endpoint.tunnelProvider || endpoint.host) return;
+  const { port } = endpoint;
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : undefined;
+}
+
 // The Overview and Networking assignment rows show bare hosts for other
 // exposure modes. A NodePort assignment also needs its allocated port.
 export function assignmentAddress(endpoint?: Endpoint, expose?: Expose): string | undefined {

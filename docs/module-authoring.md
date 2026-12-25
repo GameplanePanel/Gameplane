@@ -633,11 +633,11 @@ console, configFiles), **factorio** (tag catalog, pty console,
 wizard-managed server-settings.json, portal registry), **palworld**
 (wrapper channels, REST admin API console, pak mods). The full
 catalog also includes 7-days-to-die, ark-survival-ascended,
-ark-survival-evolved, arma-reforger, beammp, cs2, dayz, dont-starve-together,
+ark-survival-evolved, arma-reforger, beammp, conan-exiles, core-keeper, cs2, dayz, dont-starve-together,
 enshrouded, euro-truck-simulator-2, farming-simulator-25, fivem, garrys-mod,
-left-4-dead-2, mount-and-blade-2-bannerlord, nuclear-option,
+left-4-dead-2, minecraft-bedrock, mount-and-blade-2-bannerlord, nuclear-option,
 project-zomboid, rust, satisfactory, squad, team-fortress-2, the-isle,
-tmodloader, v-rising, and minecraft-proxy (see [Game Coverage](game-coverage.md) for full protocol and testing status).
+tmodloader, unturned, v-rising, vintage-story, and minecraft-proxy (see [Game Coverage](game-coverage.md) for full protocol and testing status).
 
 ### Branding
 
@@ -845,7 +845,7 @@ explicit, labelled choice rather than a silent default.
 Pinning is mechanical; don't hand-write digests:
 
 ```sh
-make module-pin        # rewrites every modules/*/template.yaml in place
+make module-pin        # re-pins every modules/*/template.yaml in place
 ```
 
 It resolves each tag through the registry's standard bearer-token flow (any
@@ -853,6 +853,12 @@ OCI registry, not just Docker Hub), preserves the templates' comments, and
 leaves any ref it cannot resolve untouched rather than guessing. The digest it
 writes is the **tag manifest's** digest. For a multi-arch image, this is the
 index digest covering the platforms the publisher advertises.
+
+The pinner also bumps the patch version of each module whose pin moved, in both
+`module.yaml` and `spec.version` in `template.yaml`, because installs only pick
+up a changed template when the module version changes. If a module's two
+versions disagree or are not plain `X.Y.Z`, it writes nothing for that module
+and the run fails.
 
 If every supported game version requires one worker architecture, set
 `spec.requiredNodeArchitecture` on the GameTemplate. For example, use `amd64`
@@ -863,7 +869,7 @@ worker policy. Set the module's `gameplaneMinVersion` to a release that enforces
 the field so older operators reject the bundle.
 
 Because pinning stops upstream releases from arriving on their own, the
-`GameplanePanel/module` repo runs `refresh-pins.yml` monthly to re-resolve every
+`GameplanePanel/module` repo runs `refresh-pins.yml` weekly to re-resolve every
 pin and open a PR. It never auto-merges: each changed digest is a game binary
 that changes for every server on its next restart, which is exactly the event
 worth a human's attention.
@@ -1372,6 +1378,23 @@ pod-attach when it's `none` and `consoleMode: pty`, and — if neither
 applies — no graceful stop at all, so the server scales down immediately
 on suspend/restart/stop instead of waiting out
 `spec.stopGracePeriodSeconds` for a sequence it has no way to run.
+
+### Shutdown time
+
+The stop sequence runs only when Gameplane stops the server. When Kubernetes
+removes the pod itself, for example on a node drain, the game gets SIGTERM and
+a fixed time to save and exit before it is killed. That time is 30 seconds
+unless the template asks for more:
+
+```yaml
+terminationGracePeriodSeconds: 120   # 1 to 600; Kubernetes default is 30
+```
+
+Set it when the game or its image needs longer than 30 seconds to save on
+SIGTERM, or when the stop sequence only saves and leaves the shutdown to
+SIGTERM. A game that exits sooner does not wait it out. A server owner can
+override the value for one server, and a change applies at the server's next
+start.
 
 `logPath` is an absolute in-container path pointing the agent at the
 game's own logfile. Omit it for games that log only to stdout; the Logs
@@ -2070,8 +2093,9 @@ A missing optional Secret permits an anonymous install. An existing Secret
 reserved for a different consumer prevents the workload from starting.
 
 The agent mounts the Secret read-only at `/etc/gameplane/mod-creds/factorio/`
-and transparently appends `username` and `token` query parameters to download
-URLs during install. Missing or unreadable credential files are handled
+and transparently appends `username` and `token` query parameters to mod portal
+download links (`https://mods.factorio.com/download/<mod>/<release id>`) during
+install. No other URL gets them, other `factorio.com` pages included. Missing or unreadable credential files are handled
 gracefully (installs proceed without credentials). The credentials are never
 logged or included in error messages.
 
@@ -2093,7 +2117,7 @@ Env-mode providers can also declare these `modpacks` fields (all optional):
 | Field | Meaning |
 |---|---|
 | `versionEnv` | Env the operator sets to the pinned pack version id (`MODRINTH_VERSION`, `CF_FILE_ID`, `FTB_MODPACK_VERSION_ID`). Without it the registry is not offered for pinned install. Max 64 characters, env-name pattern. |
-| `apiKeyEnv` | Env that receives the admin-shared CurseForge API key (for example `CF_API_KEY`) through a `secretKeyRef` to a server-owned Secret, only while the admin has "Share the CurseForge key with game servers" on. Valid only when `provider: curseforge`. This replaces the earlier draft name `apiKeyFileEnv` (file mount): the `java8` images' mc-image-helper cannot read a key file. Delivery is pending open decision OD-9 (`specs/035-curseforge-modpacks/OPEN-DECISIONS.md`), so the field is declared and its env name is reserved, but nothing sets it yet. |
+| `apiKeyEnv` | Env that receives the admin-shared CurseForge API key (for example `CF_API_KEY`) through a `secretKeyRef` to a server-owned Secret, only while the admin has "Share the CurseForge key with game servers" on. Valid only when `provider: curseforge`. This replaces the earlier draft name `apiKeyFileEnv` (file mount): the `java8` images' mc-image-helper cannot read a key file. Delivery is pending open decision OD-9 (`specs/done_035-curseforge-modpacks/OPEN-DECISIONS.md`), so the field is declared and its env name is reserved, but nothing sets it yet. |
 | `needsKeyImageTags` | Image tags (the part after `:` and before `@`) with no built-in CurseForge key, for example `[java8-multiarch, java8]`. Servers on these images get the provider only while key sharing is on (max 8). |
 | `missingFilesPath` | File relative to the data mount where the image lists files that need a manual download (`MODS_NEED_DOWNLOAD.txt`). The Modpacks tab shows its rows and tells the operator to upload the files to `downloads/`. No absolute path, no `..`. |
 | `adoptVersionFile` | `{ path, field }`: JSON file and top-level field where the image records the installed pack version (`.modrinth-modpack-manifest.json`, `versionId`). Lets Gameplane adopt servers that already run an unpinned pack and pin them to that version. |
@@ -2158,6 +2182,16 @@ command can supply the startup signal when the game has no readiness probe.
 A server can also set `spec.probes.readiness` for its particular image.
 Fleets with a positive `operator.wakeStartLimit` use this evidence to decide
 when another sleeping game can start. [Cold-wake qualification](wake-qualification.md)
+
+On a server, only an admin can add, change or remove a probe that runs a
+command (`exec`), because the command runs in the game container. An admin here
+is a user with the built-in Administrator role for the whole panel. No
+settings permission covers these commands, so they cannot be delegated. Other
+users can set `httpGet`, `tcpSocket` and `grpc` probes, and
+change the timing of a template's `exec` probe as long as its command stays the
+same. When they edit the server they keep a command an admin set, and they
+cannot clone a server that has one. A restore into a new server keeps the
+probes of its source.
 
 ### Storage layout
 

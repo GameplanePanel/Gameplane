@@ -97,8 +97,8 @@ func (o *RoleDecisionOutcome) Refused() bool {
 // into the OIDC client: extra OAuth scopes, the groups claim name, the
 // rules (Rules, or the old RoleMappings converted by rulesFromMappings when
 // Rules is nil) and the fallback role. Mapping is off when the policy is nil
-// or both Rules and RoleMappings are nil: new users get viewer and their
-// role is never touched again.
+// or both Rules and RoleMappings are nil: a new user is refused unless
+// DefaultRole names a role, and an existing user's role is never touched.
 type ProviderPolicy struct {
 	Scopes       []string
 	GroupsClaim  string
@@ -386,11 +386,17 @@ func (d Decision) MatchedGroup() string {
 // decideRole applies the policy's rules to the user's groups: the first rule
 // whose group the user is in decides, so order wins over privilege. With no
 // match the fallback applies: DefaultRole "" means viewer and "deny" refuses.
-// Mapping off (nil policy, no rules) always gives viewer. It does not check
-// that the role exists; the caller does.
+// With mapping off (nil policy, no rules) only a named DefaultRole lets a new
+// user in, "" refuses: otherwise every account of the identity provider, such
+// as any Google account, could sign in. applySignIn admits existing users
+// whatever this returns. It does not check that the role exists; the caller
+// does.
 func decideRole(groups []string, pol *ProviderPolicy) Decision {
 	if !pol.MappingOn() {
-		return Decision{RuleIndex: -1, Role: "viewer"}
+		if pol == nil || pol.DefaultRole == "" || pol.DefaultRole == "deny" {
+			return Decision{RuleIndex: -1, Deny: true}
+		}
+		return Decision{RuleIndex: -1, Role: pol.DefaultRole}
 	}
 	member := make(map[string]bool, len(groups))
 	for _, g := range groups {
@@ -729,8 +735,8 @@ type oidcCallback struct {
 //     deny or a missing role, with role and source unchanged;
 //   - existing manual user: always admitted with the stored role, and
 //     nothing is written to the user's role or source (OD-5);
-//   - mapping off: a new user gets d's role (viewer), an existing user is
-//     left as it is and no event is written.
+//   - mapping off: a new user is created with d's role or refused as above,
+//     an existing user is left as it is and no event is written.
 //
 // Every read and write runs in one user-management transaction (shared
 // with manual role changes and account deletion; a PostgreSQL advisory lock
@@ -798,7 +804,7 @@ func (o *OIDC) evaluateSignIn(ctx context.Context, tx *sql.Tx, issuer string, p 
 	}
 	// The decision is usable only when it names an existing role.
 	usable := !d.Deny
-	if usable && mappingOn {
+	if usable {
 		ok, err := (db.Roles{Reader: tx}).PanelRoleExists(ctx, d.Role)
 		if err != nil {
 			return nil, nil, fmt.Errorf("check role %q: %w", d.Role, err)

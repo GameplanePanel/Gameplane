@@ -100,6 +100,60 @@ describe("LifecycleSection", () => {
     expect(screen.getByText(/between 0 and 600/i)).toBeInTheDocument();
   });
 
+  it("names the stop sequence wait and the pod shutdown time separately", () => {
+    render(<LifecycleSection draft={baseDraft} onChange={() => {}} />);
+    expect(screen.getByText("Stop command timeout")).toBeInTheDocument();
+    expect(screen.getByText("Shutdown grace period")).toBeInTheDocument();
+    expect(screen.queryByText("Termination grace period")).not.toBeInTheDocument();
+  });
+
+  it("writes and clears spec.terminationGracePeriodSeconds without touching the stop timeout", () => {
+    const onChange = vi.fn();
+    const draft = { ...baseDraft, spec: { ...baseDraft.spec, stopGracePeriodSeconds: 45 } };
+    const { rerender } = render(<LifecycleSection draft={draft} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText("Shutdown grace period"), { target: { value: "120" } });
+    const set = onChange.mock.calls.at(-1)![0];
+    expect(set.spec.terminationGracePeriodSeconds).toBe(120);
+    expect(set.spec.stopGracePeriodSeconds).toBe(45);
+
+    rerender(<LifecycleSection draft={set} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText("Shutdown grace period"), { target: { value: "" } });
+    const cleared = onChange.mock.calls.at(-1)![0];
+    expect(cleared.spec).not.toHaveProperty("terminationGracePeriodSeconds");
+    expect(cleared.spec.stopGracePeriodSeconds).toBe(45);
+  });
+
+  it("shows the inherited shutdown grace period as the placeholder", () => {
+    const { rerender } = render(<LifecycleSection draft={baseDraft} onChange={() => {}} />);
+    expect(screen.getByLabelText("Shutdown grace period")).toHaveAttribute("placeholder", "30");
+    rerender(
+      <LifecycleSection
+        draft={baseDraft}
+        onChange={() => {}}
+        template={{
+          ...templateWithProbe,
+          spec: { ...templateWithProbe.spec, terminationGracePeriodSeconds: 90 },
+        }}
+      />,
+    );
+    expect(screen.getByLabelText("Shutdown grace period")).toHaveAttribute("placeholder", "90");
+  });
+
+  it.each([
+    [0, true],
+    [1, false],
+    [600, false],
+    [601, true],
+  ])("shutdown grace period %d is invalid: %s", (value, invalid) => {
+    render(
+      <LifecycleSection
+        draft={{ ...baseDraft, spec: { ...baseDraft.spec, terminationGracePeriodSeconds: value } }}
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.queryAllByText(/between 1 and 600/i)).toHaveLength(invalid ? 1 : 0);
+  });
+
   it("editing a probe field seeds an override from the template", () => {
     const onChange = vi.fn();
     render(

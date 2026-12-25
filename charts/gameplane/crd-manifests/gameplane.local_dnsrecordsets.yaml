@@ -3,8 +3,8 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: b44dbc826cdf0fc18a31e632e0023f332f6e1d7e0534e157469a358035d47435
-    controller-gen.kubebuilder.io/version: v0.22.0
+    gameplane.local/crd-bundle-sha256: 578ff2fa740f153477b2c62fb84e53c26a0d37dce39d3e4962e6df20f0c387f7
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: dnsrecordsets.gameplane.local
 spec:
   group: gameplane.local
@@ -24,25 +24,13 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          DNSRecordSet is the desired DNS records of one owner and their publication state.
-          GameServer record sets are created, updated and deleted by the operator, with an
-          owner reference to the GameServer.
+        description: DNSRecordSet is the desired DNS records of one owner and their publication state.
         properties:
           apiVersion:
-            description: |-
-              APIVersion defines the versioned schema of this representation of an object.
-              Servers should convert recognized schemas to the latest internal value, and
-              may reject unrecognized values.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            description: APIVersion defines the versioned schema of this representation of an object.
             type: string
           kind:
-            description: |-
-              Kind is a string value representing the REST resource this object represents.
-              Servers may infer this from the endpoint the client submits requests to.
-              Cannot be updated.
-              In CamelCase.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            description: Kind is a string value representing the REST resource this object represents.
             type: string
           metadata:
             type: object
@@ -53,15 +41,13 @@ spec:
                 description: Owner is what the record set belongs to.
                 properties:
                   kind:
-                    description: Kind is GameServer (operator-managed) or Admin (created
-                      through the API).
+                    description: Kind is GameServer (operator-managed) or Admin (created through the API).
                     enum:
                     - GameServer
                     - Admin
                     type: string
                   name:
-                    description: Name is the owning GameServer's name. Required for
-                      GameServer owners.
+                    description: Name is the owning GameServer's name.
                     maxLength: 253
                     type: string
                 required:
@@ -70,13 +56,10 @@ spec:
               records:
                 description: Records are the desired records.
                 items:
-                  description: 'DNSRecord is one resource record set: a name, a type,
-                    a TTL and its values.'
+                  description: 'DNSRecord is one resource record set: a name, a type, a TTL and its values.'
                   properties:
                     name:
-                      description: |-
-                        Name is the owner name as an FQDN without a trailing dot. A leading
-                        underscore label (for example _minecraft._tcp.play.example.com) is allowed.
+                      description: Name is the owner name as an FQDN without a trailing dot.
                       maxLength: 253
                       minLength: 1
                       pattern: ^(_?[a-z0-9]([-a-z0-9_]{0,61}[a-z0-9])?)(\.[a-z0-9_]([-a-z0-9_]{0,61}[a-z0-9])?)*$
@@ -100,8 +83,7 @@ spec:
                       - NS
                       type: string
                     values:
-                      description: Values are the record data. SRV values are "priority
-                        weight port target".
+                      description: Values are the record data.
                       items:
                         maxLength: 1024
                         type: string
@@ -117,9 +99,7 @@ spec:
                 maxItems: 64
                 type: array
               zone:
-                description: |-
-                  Zone is the zone the records belong to. Set for Admin record sets only;
-                  GameServer record sets are routed to a zone by the hub.
+                description: Zone is the zone the records belong to.
                 maxLength: 253
                 type: string
             required:
@@ -127,27 +107,22 @@ spec:
             type: object
             x-kubernetes-validations:
             - message: GameServer record sets may only contain A, AAAA and SRV records
-              rule: self.owner.kind != 'GameServer' || !has(self.records) || self.records.all(r,
-                r.type in ['A','AAAA','SRV'])
+              rule: self.owner.kind != 'GameServer' || !has(self.records) || self.records.all(r, r.type in ['A','AAAA','SRV'])
             - message: owner.name is required for GameServer record sets
-              rule: self.owner.kind != 'GameServer' || (has(self.owner.name) && size(self.owner.name)
-                > 0)
+              rule: self.owner.kind != 'GameServer' || (has(self.owner.name) && size(self.owner.name) > 0)
             - message: zone is required for Admin record sets
-              rule: self.owner.kind != 'Admin' || (has(self.zone) && size(self.zone)
-                > 0)
+              rule: self.owner.kind != 'Admin' || (has(self.zone) && size(self.zone) > 0)
           status:
             description: DNSRecordSetStatus is the observed state of a DNSRecordSet.
             properties:
               observedGeneration:
-                description: ObservedGeneration is the spec generation the status
-                  reflects.
+                description: ObservedGeneration is the spec generation the status reflects.
                 format: int64
                 type: integer
               records:
                 description: Records is the per-record publication state.
                 items:
-                  description: DNSRecordStatus is the observed state of one desired
-                    record.
+                  description: DNSRecordStatus is the observed state of one desired record.
                   properties:
                     appliedValues:
                       description: AppliedValues are the values currently in the zone.

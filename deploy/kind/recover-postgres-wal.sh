@@ -89,8 +89,12 @@ DELETE FROM sessions;
 DELETE FROM api_tokens;
 DELETE FROM api_runtime_keys WHERE purpose='login_device';
 UPDATE share_links SET revoked_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') WHERE revoked_at IS NULL;
+UPDATE mcp_tokens SET revoked_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') WHERE revoked_at IS NULL;
+UPDATE sftp_sessions SET revoked_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') WHERE revoked_at IS NULL;
 COMMIT;
 SQL
+[[ $(sql "$target" -c "SELECT count(*) FROM mcp_tokens WHERE revoked_at IS NULL") == 0 ]]
+[[ $(sql "$target" -c "SELECT count(*) FROM sftp_sessions WHERE revoked_at IS NULL") == 0 ]]
 [[ $(sql "$target" -c "SELECT count(*) FROM api_runtime_keys WHERE purpose='login_device'") == 0 ]]
 [[ $(sql "$target" -c "SELECT count(*) FROM oidc_links WHERE issuer='https://pitr.invalid'") == 0 ]]
 [[ $(sql "$target" -c "SELECT count(*) FROM oidc_links WHERE issuer='https://retained.pitr.invalid' AND subject='retained-subject' AND user_id=$viewer") == 1 ]]

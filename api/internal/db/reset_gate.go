@@ -100,7 +100,7 @@ func (s *Store) PrepareServing(ctx context.Context) error {
 // or configured write pragmas. PostgreSQL reports use a read-only transaction.
 func OpenInspection(ctx context.Context, driver, dsn string) (*Store, error) {
 	if driver == "postgres" {
-		return openPostgres(ctx, dsn)
+		return openPostgres(ctx, dsn, 0)
 	}
 	if driver != "sqlite" {
 		return nil, fmt.Errorf("unknown inspection driver %q", driver)

@@ -106,6 +106,14 @@ def main():
                     else:
                         raise AssertionError(("public readiness request succeeded", path, accept))
             assert UploadSink.get_requests == ["/readyz", "/healthz"], UploadSink.get_requests
+            # A browser may ask for text/html when a link starts a download, so
+            # the backup archive link must reach the API whatever it accepts.
+            download = "/backups/nightly-1:download?format=zip"
+            request = urllib.request.Request("http://127.0.0.1:8080" + download,
+                                             headers={"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"})
+            with urllib.request.urlopen(request, timeout=5) as response:
+                assert response.read() == b"ok", "backup download did not reach the API"
+            assert UploadSink.get_requests[-1] == download, UploadSink.get_requests
             upload = Path(directory) / "default-limit.jar"
             with upload.open("wb") as stream:
                 stream.truncate(file_mib * MIB)

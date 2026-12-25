@@ -58,6 +58,15 @@ var ErrNewerSchema = errors.New("database schema is newer than this API binary")
 // Open connects to a database using the specified driver and DSN.
 // Supported drivers are "sqlite" and "postgres".
 func Open(ctx context.Context, driver, dsn string) (*Store, error) {
+	return OpenWithStartupWait(ctx, driver, dsn, 0)
+}
+
+// OpenWithStartupWait is Open for a process that can start before its
+// database does. While PostgreSQL does not accept connections yet it tries
+// again for up to wait before it gives up. A refused login, a server
+// certificate that fails verification and a connection string that cannot be
+// parsed are returned at once: waiting does not fix them. SQLite never waits.
+func OpenWithStartupWait(ctx context.Context, driver, dsn string, wait time.Duration) (*Store, error) {
 	switch driver {
 	case "sqlite":
 		// Before opening the database, attempt to adopt any legacy kestrel.db file.
@@ -90,7 +99,7 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 	case "postgres":
 		// pgx driver lives in a separate build tag to keep the default
 		// binary small; see db_postgres.go for the registration.
-		return openPostgres(ctx, dsn)
+		return openPostgres(ctx, dsn, wait)
 	default:
 		return nil, fmt.Errorf("unknown db driver %q", driver)
 	}

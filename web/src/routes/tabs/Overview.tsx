@@ -10,7 +10,7 @@ import { ServerActionsCard } from "@/components/server/ServerActionsCard";
 import { ServerStatusCard } from "@/components/server/ServerStatusCard";
 import { ServerSleepCard } from "@/components/server/ServerSleepCard";
 import { formatBytes, ignoreRejection } from "@/lib/utils";
-import { assignmentAddress, connectionAddress } from "@/lib/connectionAddress";
+import { assignmentAddress, connectionAddress, hostlessNodePort } from "@/lib/connectionAddress";
 import { playerRows } from "@/lib/players";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { conditionMessageText } from "@/lib/i18n/conditionMessage";
@@ -89,6 +89,7 @@ export function OverviewTab({
   const primary = endpoints[0];
   const expose = gs.spec.networking?.expose;
   const externalAddress = assignmentAddress(primary, expose);
+  const nodePort = hostlessNodePort(primary, expose);
   const tunnelAddress = primary?.tunnelProvider ? connectionAddress(primary) : undefined;
   // The operator prepends tunnel endpoints ahead of the cluster-native ones
   // (see gameserver_status.go), so when a tunnel is active `endpoints[0]` is
@@ -227,10 +228,16 @@ export function OverviewTab({
                       <Copy className="h-3.5 w-3.5" />
                     </button>
                   </>
+                ) : nodePort !== undefined ? (
+                  // Passed as text: a number argument would get digit grouping.
+                  <span className="truncate font-mono text-foreground">{intl.formatMessage({ id: "web.routes.tabs.overview.node_port", defaultMessage: "Port {port}", description: "Overview: external address value of a NodePort server whose host is unknown; {port} is the port players connect to" }, { port: String(nodePort) })}</span>
                 ) : (
                   <span className="text-muted italic">{intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" })}</span>
                 )}
               </EndpointRow>
+              {nodePort !== undefined && (
+                <p className="px-1 text-xs text-muted">{intl.formatMessage({ id: "web.routes.tabs.overview.node_port_hint", defaultMessage: "Set a hostname in Settings → Networking to get the full address.", description: "Overview: hint under the port of a NodePort server whose host is unknown; Settings is the server tab and Networking its section" })}</p>
+              )}
 
               {/* Cluster Address — separate Host/Port fields (EZFW0). Omitted
                   entirely when clusterEndpoint resolves to the same endpoint

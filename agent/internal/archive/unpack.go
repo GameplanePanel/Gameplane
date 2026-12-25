@@ -97,9 +97,10 @@ type entryStream interface {
 }
 
 // Unpack extracts the archive at archivePath into root, which must exist and
-// be empty. Refused entries (absolute or ".." names, escaping or absolute
-// symlinks, hard links outside the archive, devices and FIFOs, or content above
-// opts.MaxBytes) abort the run with an error that names the entry.
+// be empty. Refused entries (absolute or ".." names, escaping symlinks, absolute
+// symlinks in an archive without a manifest, hard links outside the archive,
+// devices and FIFOs, or content above opts.MaxBytes) abort the run with an error
+// that names the entry.
 //
 // A Gameplane archive (its first entry is the manifest) is laid out as
 // volumes/<name>/ per its manifest. Any other archive is placed under
@@ -141,6 +142,7 @@ func Unpack(archivePath, root string, opts UnpackOptions) (UnpackResult, error) 
 		max:        opts.MaxBytes,
 		maxEntries: maxEntries,
 		zip:        opts.Format == "zip",
+		absLinks:   !lay.plain,
 		files:      map[string]int64{},
 		dirs:       map[string]fs.FileMode{},
 	}
@@ -314,6 +316,10 @@ type extractor struct {
 	max     int64
 	zip     bool
 	written int64
+	// absLinks keeps symlinks with an absolute target as they are. It is set for
+	// an archive with a Gameplane manifest: the export copies the links of the
+	// server's volume unchanged. They are only created, never followed.
+	absLinks bool
 	// maxEntries caps the entries written (files, directories, links); zero
 	// means no cap. entries counts the entries written so far.
 	maxEntries int64
@@ -622,14 +628,25 @@ func (x *extractor) checkTargetFrom(pos []string, floor int, target string) erro
 	return nil
 }
 
+// keepsAbsolute reports whether a link is restored with its absolute target.
+// Only a link inside a volume folder qualifies: "volumes" and the volume folders
+// themselves are opened by path later, so they must never be links elsewhere.
+func (x *extractor) keepsAbsolute(dst, target string) bool {
+	pos := dirPos(dst)
+	return x.absLinks && len(pos) >= 2 && pos[0] == "volumes" &&
+		strings.HasPrefix(target, "/") && !strings.ContainsRune(target, 0)
+}
+
 func (x *extractor) symlink(dst, target string) error {
 	pfd, base, err := x.parentFD(dst)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = unix.Close(pfd) }()
-	if err := x.checkLinkTarget(dst, target); err != nil {
-		return err
+	if !x.keepsAbsolute(dst, target) {
+		if err := x.checkLinkTarget(dst, target); err != nil {
+			return err
+		}
 	}
 	err = unix.Symlinkat(target, pfd, base)
 	if errors.Is(err, unix.EEXIST) {

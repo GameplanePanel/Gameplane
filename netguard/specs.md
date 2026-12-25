@@ -1,6 +1,6 @@
 # netguard — Specification
 
-**Status:** pre-v1 (v0.6.3)  
+**Status:** pre-v1 (v0.6.4)  
 **Module / package:** github.com/GameplanePanel/gameplane/netguard
 
 ## Purpose
@@ -19,7 +19,7 @@ via two deliberately different policies that must remain separately selectable:
 - Evaluate IP addresses against two distinct trust policies (`IsAllowed`, `IsPublic`) that reflect the caller's confidence in the target.
 - Provide drop-in replacements for `net.Dialer` and `http.Client` that enforce a policy at dial time via `Control` hooks.
 - Detect cloud-metadata service hostnames and block them by name for clarity.
-- Offer a pre-flight check (`CheckHostAllowed`) for transports where the dial is buried and cannot be instrumented (e.g., git over SSH).
+- Offer a pre-flight check (`CheckHostAllowed`) that fails early with a clear error; callers still dial through `Dialer` or `HTTPClient`, which is the guard (git over SSH does through bundlefetch's guarded ssh dialer).
 - Block reserved/special-use ranges (test networks, CGNAT, NAT64/6to4 translation prefixes) that can reach cluster-internal hosts.
 
 ## Non-goals / boundaries
@@ -69,7 +69,7 @@ Single package; no subdirectories or internal structure.
 
 ### Pre-flight check
 
-- **`CheckHostAllowed(ctx context.Context, host string, allow func(net.IP) bool) error`** — resolves `host` (literal IP or DNS name), checks it against `allow`, and returns `ErrBlockedAddr` if blocked or metadata hostname. Returns DNS lookup errors as-is. Intended for transports (git over SSH, cgo tools) where the dial is not instrumented; the residual TOCTOU window is bounded by any host-key pinning those transports already require.
+- **`CheckHostAllowed(ctx context.Context, host string, allow func(net.IP) bool) error`** — resolves `host` (literal IP or DNS name), checks it against `allow`, and returns `ErrBlockedAddr` if blocked or metadata hostname. Returns DNS lookup errors as-is. A pre-flight only: the address can change between this lookup and the dial, so every caller also dials through `Dialer` or `HTTPClient`, whose connect-time hook sees the real address.
 
 ### Error
 

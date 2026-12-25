@@ -1,6 +1,6 @@
 # test/e2e — Specification
 
-**Status:** pre-v1 (v0.6.3)
+**Status:** pre-v1 (v0.6.4)
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e`
 **Go version:** 1.27.0
 
@@ -20,6 +20,14 @@ The drill checks fresh heartbeats after policy rollout and denies lateral agent
 and RCON connections, private HTTPS and a reachable link-local metadata fixture.
 `deploy/kind/with-network-peers.sh` installs the fixture route only inside the
 disposable node and removes it and its peer containers on exit.
+The fixture leaves Cilium's `policyCIDRMatchMode` at its default, so the fresh
+heartbeats also prove the chart's `kube-apiserver` CiliumNetworkPolicy.
+`TestNetworkIsolation_InClusterGatewayAndRepository` covers what CIDR rules
+cannot admit on Cilium: a gateway Pod and a restic repository Pod in the
+cluster. Both are refused until `gameIngress.peerSelectors` and
+`backupEgress.peerSelectors` name them. Then the gateway joins a running server
+and wakes a sleeping one, a Backup succeeds, and other Pods, the management
+port and the game's own path to the repository stay closed.
 
 ### Restricted workload drill (#714)
 
@@ -45,6 +53,27 @@ after the Restricted upgrade and after capture completion and revocation.
 The `test/e2e` module is Gameplane's end-to-end test suite: it stands up a real (kind-based) Kubernetes cluster, installs the Helm chart, and drives the operator/api/agent/sentinel stack as real components rather than mocks — CRDs applied through the typed/dynamic client, HTTP calls through a real port-forward, RCON/wire-protocol joins against real game server containers. Where the other modules' test tiers (unit, envtest) prove a component's own logic in isolation, this module proves the whole product works together on a cluster shaped like the ones users actually run.
 
 It was one of three `go.work` modules without CI lint coverage until this feature (`api`, `agent`, and `test/e2e` — see FR-001); all 15 `go.work` members (`netguard`, `gameaction`, `gameproto`, `gameversion`, `telemetryschema`, `themepkg`, `bundlefetch`, `i18n`, `gp-module`, `operator`, `agent`, `api`, `sentinel`, `telemetry-receiver`, and `test/e2e`) are golangci-lint gated in CI now — see the `lint` job's matrix in `.github/workflows/ci.yaml`. `test/e2e` lints with `--build-tags=e2e`, same tier as `operator`/`api`'s `--build-tags=envtest`, run as their own step so the catch-all lint step excludes all three and nothing is linted twice.
+
+### Scalability benchmark (not a test)
+
+`cmd/scale-bench` measures the operator, the API and the kube-apiserver at growing GameServer counts on a disposable
+kind cluster, with game pods simulated by KWOK and agent heartbeats sent by the tool. No bucket and no
+pull request runs it: pull request CI only compiles it and runs its unit tests. `.github/workflows/scalability.yaml` runs it
+on `master` once a month with up to 100 servers and opens a pull request with the new numbers. Measured results are in
+`docs/scalability.md`.
+
+`cmd/db-soak` is the 24-hour run of the bundled PostgreSQL database (spec 055, FR-030): steady sign-ins and writes
+against a panel while the main database copy is stopped every 30 minutes, with a verdict on lost confirmed writes,
+failed requests and open database connections. It runs as a Job next to the panel on a disposable cluster
+(`cmd/db-soak/README.md`); no bucket and no CI job runs it, and CI only compiles it and runs its unit tests.
+
+With `--soak <duration>`, `cmd/scale-bench` runs a stability test instead: a fixed fleet (simulated servers plus a few with a
+real pod and agent) under a repeating load of dashboard polling, server create/delete and stop/start, and console, log,
+event and file connections that are opened and dropped. After each cycle it reads, while the panel is idle, the
+goroutines, open files and memory of the operator, the API and the agents and the stored object counts, and at the end
+judges whether any of them keeps growing. It then restarts the Kubernetes API server, the API and the operator under
+load and times the recovery, deletes everything and checks that no object is left. `.github/workflows/stability.yaml` runs it for
+4 hours once a month and on demand. Results are in `docs/stability.md`.
 
 ### Modpack drills (spec 035)
 
@@ -73,6 +102,7 @@ complete pinned render inputs and source-template preservation for CSI restore.
 - The serial `monitoring` bucket installs a checksum-pinned Prometheus Operator and Prometheus in a distinct namespace on the Cilium profile. It runs identically named games in two tenant namespaces, removes and restores one discovery target, revokes and restores scrape ingress, and verifies that a tenant and a management Pod cannot read another tenant's metrics. It checks zero versus unknown player counts, game-process memory growth, numeric tick samples and invalid-value omission. Repeated scrapes must use the interval cache. The game fixture implements deterministic RCON responses and requires no external module or API login.
 
 - The optional-components lifecycle's `frp-identity-health` subtest runs two same-template TCP/UDP echo GameServers through one real frps. It asserts backend identity, registration rejection, replacement isolation, invalid credentials, relay outage/recovery and secret-free logs. It shares the lifecycle's controlled fixture and serial bucket; no extra top-level test or login budget is introduced.
+- `TestOptionalComponents_S3AuditDelivery` (optional-components bucket, non-parallel, no logins) enables the S3 audit sink against an in-cluster MinIO over https (`fixtures/s3-store.yaml`, fixture CA). It asserts the object key and line format, strictly increasing ids, and that events recorded while the store is down, across an API restart and a lost bucket, all arrive once the bucket exists again. Its audit events are unauthenticated `DELETE /roles/<marker>` requests refused with 401. It disables the sink again on cleanup.
 
 - Boot and tear down (or reuse) a kind cluster, install the working-tree Helm chart, and wait for every component to come up healthy.
 - Exercise the full CRD lifecycle for all 12 CRD kinds (GameServer, GameTemplate, Backup, BackupExport, BackupSchedule, Restore, Module, ModuleSource, Cluster, NetworkCapture, DNSZone, DNSRecordSet) against a real API server and operator (DNSZone deletion is not yet asserted; DNSRecordSet removal is).
@@ -119,6 +149,51 @@ address. `TestDNS_ProviderCloudflare`, `TestDNS_ProviderOVH` and
 set, and read the records back from the zone's authoritative name server.
 
 ### Standalone Helm panel
+
+The amd64 `bundled-db` bucket (spec 055) owns a kind cluster with three workers
+(profile `bundled-db` of `deploy/kind/e2e.sh`), CloudNativePG from
+`deploy/kind/cnpg.sh` and a release installed with `api.db.driver=postgres`, so
+the chart created the panel database. Its tests run one after another and only
+with `GAMEPLANE_E2E_BUNDLED_DB=1`, because they kill database Pods, stop workers
+with `docker pause` and uninstall the release: a new install
+(`TestBundledDB_NewInstall`), the loss of the main copy, of its machine and of
+two copies under continuous writes (`TestBundledDB_SurvivesLosingCopies`), a
+replaced certificate authority (`TestBundledDB_RenewedCA`), uninstall and
+reinstall (`TestBundledDB_UninstallKeepsDatabase`) and a panel-only release on
+its own bundled database, with a rotation of the panel key while a cluster is
+registered (`TestStandaloneBundledDB_Lifecycle`).
+`TestBundledDB_Backup` covers the daily backup and its restore, and
+`TestBundledDB_Recovery` deletes the database and its volumes, then also the
+backup volume, and each time gets the panel back by running the command
+blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there (stop and
+restore, end the restored sign-ins, review, remove a grant and an account,
+start), the second time from the S3 server of `fixtures/s3-store.yaml`. It
+checks that a restore that fails leaves the panel stopped, that the panel
+starts with as many Pods as before, and that a sign-in, a personal MCP token,
+a share link, an SFTP session, an account and a grant that were ended or
+removed after the backup cannot be used afterwards. `TestBundledDB_NewInstall`
+also reads the metric behind the alert on a confirming copy from the database
+Pods.
+`TestBundledDB_GrowsWithMachines` starts a third panel with one copy while two
+of the workers take no Pods, then lets them take Pods and grows the database to
+three copies, one per machine, each with the data of the first.
+The `bundled-db-single` bucket is the homelab case, on amd64 and arm64: a
+default one-node cluster with CloudNativePG added. `TestBundledDB_SingleMachine`
+runs one copy, reads from the kubelet that the copy and CloudNativePG together
+stay below 150 MiB, drains the node's database Pod to show that no disruption
+budget blocks it, then runs the default three copies on that one node below
+350 MiB, each with the same data.
+The profile starts on the previous CloudNativePG version
+(`deploy/kind/cnpg.sh previous-chart`), the newest patch of the oldest
+supported minor version, and
+`TestBundledDB_CloudNativePGUpgrade` moves to the pinned version while users
+are created. `TestBundledDB_ImageUpdate` replaces the image of the copies by
+another of the same major version, and `TestBundledDB_PostgresVersion` moves a
+second panel in `e2e-db-version` from PostgreSQL 17 to 18 on request, checks
+that an unasked change is refused, and goes back by restoring a backup.
+`TestNetworkIsolation_BundledDatabase` runs in the `network-isolation` bucket,
+whose CI leg installs CloudNativePG, and `TestBundledDB_MissingCloudNativePG`
+in the `standalone` bucket, whose cluster has none.
 
 The amd64 `standalone` bucket runs `TestStandalone_HelmPanelLifecycle` (spec 025,
 OD-6 and OD-7). It installs the chart's panel-only profile (`api.standalone=true`,

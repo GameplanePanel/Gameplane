@@ -161,6 +161,17 @@ type GameServerSpec struct {
 	// +optional
 	StopGracePeriodSeconds *int32 `json:"stopGracePeriodSeconds,omitempty"`
 
+	// TerminationGracePeriodSeconds is how long Kubernetes waits after asking
+	// the game container to stop (SIGTERM) before killing it (SIGKILL). It
+	// covers every way the pod goes away, including node drains and
+	// preemption, where no Lifecycle.Stop sequence runs. Overrides the
+	// GameTemplate's value; when both are unset the Kubernetes default of
+	// 30s applies. A change takes effect at the server's next start.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=600
+	// +optional
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
+
 	// Image, when set, overrides GameTemplate.Spec.Image (and any image
 	// resolved from Version). Useful for pinning a specific build or
 	// running a fork.
@@ -752,6 +763,17 @@ type FrpTunnelSpec struct {
 	// +kubebuilder:validation:Maximum=65535
 	// +optional
 	ServerPort int32 `json:"serverPort,omitempty"`
+
+	// CACertificate is the PEM certificate of the CA that signed the frps
+	// server's certificate, or that certificate itself when it is self-signed.
+	// When set, the tunnel connects only to a server whose certificate is
+	// signed by it and names serverAddr. When unset, the connection is
+	// encrypted but the server's identity is not checked. Several certificates
+	// may be concatenated. Never put the private key here.
+	// +kubebuilder:validation:MaxLength=16384
+	// +kubebuilder:validation:XValidation:rule="self.contains('-----BEGIN CERTIFICATE-----') && !self.contains('PRIVATE KEY')",message="caCertificate must hold PEM certificates only, without a private key"
+	// +optional
+	CACertificate string `json:"caCertificate,omitempty"`
 
 	// RemotePorts maps advertised template ports to ports on the frps host.
 	// +kubebuilder:validation:MinItems=1

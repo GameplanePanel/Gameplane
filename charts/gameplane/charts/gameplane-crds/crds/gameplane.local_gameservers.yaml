@@ -3,8 +3,8 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: b44dbc826cdf0fc18a31e632e0023f332f6e1d7e0534e157469a358035d47435
-    controller-gen.kubebuilder.io/version: v0.22.0
+    gameplane.local/crd-bundle-sha256: 578ff2fa740f153477b2c62fb84e53c26a0d37dce39d3e4962e6df20f0c387f7
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: gameservers.gameplane.local
 spec:
   group: gameplane.local
@@ -1630,6 +1630,21 @@ spec:
                         description: Frp configures an frp relay tunnel (static public
                           address).
                         properties:
+                          caCertificate:
+                            description: |-
+                              CACertificate is the PEM certificate of the CA that signed the frps
+                              server's certificate, or that certificate itself when it is self-signed.
+                              When set, the tunnel connects only to a server whose certificate is
+                              signed by it and names serverAddr. When unset, the connection is
+                              encrypted but the server's identity is not checked. Several certificates
+                              may be concatenated. Never put the private key here.
+                            maxLength: 16384
+                            type: string
+                            x-kubernetes-validations:
+                            - message: caCertificate must hold PEM certificates only,
+                                without a private key
+                              rule: self.contains('-----BEGIN CERTIFICATE-----') &&
+                                !self.contains('PRIVATE KEY')
                           remotePorts:
                             description: RemotePorts maps advertised template ports
                               to ports on the frps host.
@@ -2585,6 +2600,18 @@ spec:
                     pattern: ^[a-f0-9]{64}$
                     type: string
                 type: object
+              terminationGracePeriodSeconds:
+                description: |-
+                  TerminationGracePeriodSeconds is how long Kubernetes waits after asking
+                  the game container to stop (SIGTERM) before killing it (SIGKILL). It
+                  covers every way the pod goes away, including node drains and
+                  preemption, where no Lifecycle.Stop sequence runs. Overrides the
+                  GameTemplate's value; when both are unset the Kubernetes default of
+                  30s applies. A change takes effect at the server's next start.
+                format: int64
+                maximum: 600
+                minimum: 1
+                type: integer
               tolerations:
                 items:
                   description: |-

@@ -228,7 +228,8 @@ test.describe("live: backup and restore a running server", () => {
     await expect(row).toBeVisible({ timeout: 30_000 });
     await row.getByRole("button", { name: "Restore", exact: true }).click();
 
-    const dialog = page.getByRole("dialog");
+    // The target server dropdown is a dialog too while its closing animation plays, so match by name.
+    const dialog = page.getByRole("dialog", { name: "Restore backup" });
     await expect(dialog.getByRole("heading", { name: "Restore backup" })).toBeVisible();
     await dialog.locator("#target-server").click();
     await page

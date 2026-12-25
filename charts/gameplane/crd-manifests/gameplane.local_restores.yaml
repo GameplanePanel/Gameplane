@@ -3,8 +3,8 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    gameplane.local/crd-bundle-sha256: b44dbc826cdf0fc18a31e632e0023f332f6e1d7e0534e157469a358035d47435
-    controller-gen.kubebuilder.io/version: v0.22.0
+    gameplane.local/crd-bundle-sha256: 578ff2fa740f153477b2c62fb84e53c26a0d37dce39d3e4962e6df20f0c387f7
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: restores.gameplane.local
 spec:
   group: gameplane.local
@@ -33,25 +33,13 @@ spec:
     name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          Restore represents a one-shot restore of a Backup's snapshot into a
-          GameServer's data volume. The target server is suspended for the
-          duration of the restore Job and resumed on success.
+        description: Restore represents a one-shot restore of a Backup's snapshot into a GameServer's data volume.
         properties:
           apiVersion:
-            description: |-
-              APIVersion defines the versioned schema of this representation of an object.
-              Servers should convert recognized schemas to the latest internal value, and
-              may reject unrecognized values.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            description: APIVersion defines the versioned schema of this representation of an object.
             type: string
           kind:
-            description: |-
-              Kind is a string value representing the REST resource this object represents.
-              Servers may infer this from the endpoint the client submits requests to.
-              Cannot be updated.
-              In CamelCase.
-              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            description: Kind is a string value representing the REST resource this object represents.
             type: string
           metadata:
             type: object
@@ -59,10 +47,7 @@ spec:
             description: RestoreSpec is the desired state of a one-shot restore.
             properties:
               backupRef:
-                description: |-
-                  BackupRef is the source Backup. Exactly one of backupRef and upload is set.
-                  Must live in the same namespace
-                  and have status.phase=Succeeded with a non-empty snapshotID.
+                description: BackupRef is the source Backup.
                 properties:
                   name:
                     minLength: 1
@@ -71,17 +56,7 @@ spec:
                 - name
                 type: object
               serverRef:
-                description: |-
-                  ServerRef is the target GameServer.
-
-                  For restic-snapshot backups the target must already exist; it is
-                  suspended and its data volume is overwritten in place (it may be a
-                  pre-created empty server, restoring into a fresh server).
-
-                  For volume-snapshot backups the target must NOT already exist: the
-                  restore provisions a brand-new GameServer under this name, copying
-                  the original server's spec and seeding its data volume from the CSI
-                  snapshot. The original server is never touched.
+                description: ServerRef is the target GameServer.
                 properties:
                   name:
                     minLength: 1
@@ -90,20 +65,13 @@ spec:
                 - name
                 type: object
               upload:
-                description: |-
-                  Upload restores the target from an uploaded archive instead of a Backup
-                  (spec 041). The archive is checked on a temporary staging volume and
-                  copied over the target only after the user confirms; it is not kept.
+                description: Upload restores the target from an uploaded archive instead of a Backup (spec 041).
                 properties:
                   confirmed:
-                    description: |-
-                      Confirmed is set by the user after reviewing status.upload. It can
-                      only change from false to true.
+                    description: Confirmed is set by the user after reviewing status.upload.
                     type: boolean
                   confirmedTemplate:
-                    description: |-
-                      ConfirmedTemplate is the GameTemplate the user said a plain archive
-                      (no Gameplane manifest) is for (OD-4). Required for plain archives.
+                    description: ConfirmedTemplate is the GameTemplate the user said a plain archive (no Gameplane manifest) is for (OD-4).
                     maxLength: 253
                     type: string
                   declaredBytes:
@@ -112,12 +80,7 @@ spec:
                     minimum: 1
                     type: integer
                   dropTopFolder:
-                    description: |-
-                      DropTopFolder is the user's choice for a plain archive whose files all
-                      sit in one top folder (status.upload.topFolder): true copies the
-                      folder's contents to the top of the data volume, false or unset keeps
-                      the folder. It is set together with confirmed and ignored when the
-                      archive has no top folder.
+                    description: 'DropTopFolder is the user''s choice for a plain archive whose files all sit in one top folder (status.upload.topFolder): true copies the folder''s contents to the top of the data volume, false or unset keeps the folder.'
                     type: boolean
                   fileName:
                     description: FileName as uploaded, for audit and display only.
@@ -136,18 +99,11 @@ spec:
                 type: object
                 x-kubernetes-validations:
                 - message: confirmed cannot be cleared
-                  rule: '!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.confirmed)
-                    && self.confirmed)'
-                - message: upload fields other than confirmed and dropTopFolder are
-                    immutable
-                  rule: self.fileName == oldSelf.fileName && self.format == oldSelf.format
-                    && self.declaredBytes == oldSelf.declaredBytes && (has(self.confirmedTemplate)
-                    == has(oldSelf.confirmedTemplate)) && (!has(self.confirmedTemplate)
-                    || self.confirmedTemplate == oldSelf.confirmedTemplate)
+                  rule: '!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.confirmed) && self.confirmed)'
+                - message: upload fields other than confirmed and dropTopFolder are immutable
+                  rule: self.fileName == oldSelf.fileName && self.format == oldSelf.format && self.declaredBytes == oldSelf.declaredBytes && (has(self.confirmedTemplate) == has(oldSelf.confirmedTemplate)) && (!has(self.confirmedTemplate) || self.confirmedTemplate == oldSelf.confirmedTemplate)
                 - message: dropTopFolder cannot change after confirmation
-                  rule: '!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.dropTopFolder)
-                    == has(oldSelf.dropTopFolder) && (!has(self.dropTopFolder) ||
-                    self.dropTopFolder == oldSelf.dropTopFolder))'
+                  rule: '!has(oldSelf.confirmed) || !oldSelf.confirmed || (has(self.dropTopFolder) == has(oldSelf.dropTopFolder) && (!has(self.dropTopFolder) || self.dropTopFolder == oldSelf.dropTopFolder))'
             required:
             - serverRef
             type: object
@@ -155,8 +111,7 @@ spec:
             - message: exactly one of backupRef and upload is required
               rule: has(self.backupRef) != has(self.upload)
             - message: restore source cannot change
-              rule: has(self.backupRef) == has(oldSelf.backupRef) && has(self.upload)
-                == has(oldSelf.upload)
+              rule: has(self.backupRef) == has(oldSelf.backupRef) && has(self.upload) == has(oldSelf.upload)
           status:
             description: RestoreStatus is the observed state of a Restore.
             properties:
@@ -166,36 +121,23 @@ spec:
               conditions:
                 description: Conditions carry detailed state transitions.
                 items:
-                  description: Condition contains details for one aspect of the current
-                    state of this API Resource.
+                  description: Condition contains details for one aspect of the current state of this API Resource.
                   properties:
                     lastTransitionTime:
-                      description: |-
-                        lastTransitionTime is the last time the condition transitioned from one status to another.
-                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      description: lastTransitionTime is the last time the condition transitioned from one status to another.
                       format: date-time
                       type: string
                     message:
-                      description: |-
-                        message is a human readable message indicating details about the transition.
-                        This may be an empty string.
+                      description: message is a human readable message indicating details about the transition.
                       maxLength: 32768
                       type: string
                     observedGeneration:
-                      description: |-
-                        observedGeneration represents the .metadata.generation that the condition was set based upon.
-                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
-                        with respect to the current state of the instance.
+                      description: observedGeneration represents the .metadata.generation that the condition was set based upon.
                       format: int64
                       minimum: 0
                       type: integer
                     reason:
-                      description: |-
-                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
-                        Producers of specific condition types may define expected values and meanings for this field,
-                        and whether the values are considered a guaranteed API.
-                        The value should be a CamelCase string.
-                        This field may not be empty.
+                      description: reason contains a programmatic identifier indicating the reason for the condition's last transition.
                       maxLength: 1024
                       minLength: 1
                       pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
@@ -203,8 +145,8 @@ spec:
                     status:
                       description: status of the condition, one of True, False, Unknown.
                       enum:
-                      - "True"
-                      - "False"
+                      - 'True'
+                      - 'False'
                       - Unknown
                       type: string
                     type:
@@ -239,32 +181,18 @@ spec:
                 - Failed
                 type: string
               preRestoreSnapshot:
-                description: |-
-                  PreRestoreSnapshot is the recovery point taken of the target's current
-                  data before the restore wrote to it. Set once the recovery point
-                  succeeded; the restore Job (or upload copy Pod) is created only after
-                  that. The RecoveryPoint condition says when none was taken.
+                description: PreRestoreSnapshot is the recovery point taken of the target's current data before the restore wrote to it.
                 properties:
                   repoSecretName:
-                    description: |-
-                      RepoSecretName names the Secret, in the Restore's namespace, that holds
-                      the repository the snapshot is stored in: the source Backup's
-                      repository, or for an upload restore the server's own backup repository
-                      (spec.backupPolicy.repoRef) or else the namespace's backup destination.
+                    description: 'RepoSecretName names the Secret, in the Restore''s namespace, that holds the repository the snapshot is stored in: the source Backup''s repository, or for an upload restore the server''s own backup repository (spec.backupPolicy.repoRef) or else the namespace''s backup destination.'
                     minLength: 1
                     type: string
                   snapshotID:
-                    description: |-
-                      SnapshotID is the restic snapshot of the target's data from before this
-                      restore. It carries the tags gameplane, gameplane-pre-restore and
-                      restore-uid-<restore UID>.
+                    description: SnapshotID is the restic snapshot of the target's data from before this restore.
                     minLength: 1
                     type: string
                   takenAt:
-                    description: |-
-                      TakenAt is when the recovery point finished. The operator forgets the
-                      snapshot after the configured number of days from then
-                      (backups.preRestoreRecoveryPoint.keepDays).
+                    description: TakenAt is when the recovery point finished.
                     format: date-time
                     type: string
                 required:
@@ -272,8 +200,7 @@ spec:
                 - snapshotID
                 type: object
               recoveryPlan:
-                description: RestoreRecoveryPlan pins a validated target mapping before
-                  any power mutation.
+                description: RestoreRecoveryPlan pins a validated target mapping before any power mutation.
                 properties:
                   admittedGeneration:
                     format: int64
@@ -281,8 +208,7 @@ spec:
                   admittedIdle:
                     type: string
                   admittedSuspend:
-                    description: Admitted power intent is informational; cleanup never
-                      overwrites newer user intent.
+                    description: Admitted power intent is informational; cleanup never overwrites newer user intent.
                     type: boolean
                   backupUID:
                     type: string
@@ -291,25 +217,20 @@ spec:
                   manifestDigest:
                     type: string
                   runtime:
-                    description: Runtime records the target evidence available before
-                      copying.
+                    description: Runtime records the target evidence available before copying.
                     properties:
                       gameBuild:
-                        description: GameBuild identifies the installed game independently
-                          of its wrapper image.
+                        description: GameBuild identifies the installed game independently of its wrapper image.
                         type: string
                       image:
-                        description: Image is the game container's image reference,
-                          including a server override.
+                        description: Image is the game container's image reference, including a server override.
                         type: string
                       imageID:
-                        description: ImageID is the runtime's opaque image identifier
-                          for the observed game container.
+                        description: ImageID is the runtime's opaque image identifier for the observed game container.
                         type: string
                     type: object
                   runtimeCompatibility:
-                    description: RuntimeCompatibility is Unknown when either the image
-                      or installed build lacks evidence.
+                    description: RuntimeCompatibility is Unknown when either the image or installed build lacks evidence.
                     enum:
                     - Unknown
                     - Verified
@@ -321,20 +242,15 @@ spec:
                     type: string
                   volumes:
                     items:
-                      description: |-
-                        BackupVolumeCoverage describes one persistent claim. Extra and loader/mod
-                        claims remain uncovered even when mounted beneath the primary data directory.
+                      description: BackupVolumeCoverage describes one persistent claim.
                       properties:
                         claimName:
                           type: string
                         claimUID:
-                          description: ClaimUID is empty if the claim did not yet
-                            exist at admission.
+                          description: ClaimUID is empty if the claim did not yet exist at admission.
                           type: string
                         classification:
-                          description: |-
-                            Classification records the module/server declaration at admission;
-                            it does not prove that the volume can actually be reconstructed.
+                          description: Classification records the module/server declaration at admission; it does not prove that the volume can actually be reconstructed.
                           enum:
                           - data
                           - rebuildable
@@ -343,8 +259,7 @@ spec:
                         included:
                           type: boolean
                         logicalName:
-                          description: LogicalName identifies the primary, declared
-                            extra, or active loader volume.
+                          description: LogicalName identifies the primary, declared extra, or active loader volume.
                           type: string
                         mountPaths:
                           items:
@@ -353,12 +268,10 @@ spec:
                         reason:
                           type: string
                         recoveryPrerequisite:
-                          description: RecoveryPrerequisite explains excluded content
-                            that must be reconstructed.
+                          description: RecoveryPrerequisite explains excluded content that must be reconstructed.
                           type: string
                         snapshotRoot:
-                          description: SnapshotRoot is the explicit disjoint archive
-                            root; never a glob.
+                          description: SnapshotRoot is the explicit disjoint archive root; never a glob.
                           type: string
                       required:
                       - claimName
@@ -378,73 +291,52 @@ spec:
                 - volumes
                 type: object
               snapshotID:
-                description: |-
-                  SnapshotID is the restic snapshot used. Resolved from the
-                  referenced Backup at Pending → Suspending transition and pinned
-                  here so retention can't surprise us mid-run.
+                description: SnapshotID is the restic snapshot used.
                 type: string
               source:
-                description: |-
-                  Source is the copy of what a restic restore needs from its source
-                  Backup, recorded together with snapshotID. Absent for CSI and upload
-                  restores and for restores pinned before this field existed; those still
-                  need the Backup (upload restores have none).
+                description: Source is the copy of what a restic restore needs from its source Backup, recorded together with snapshotID.
                 properties:
                   backupUID:
-                    description: BackupUID is the UID of the source Backup when the
-                      snapshot was pinned.
+                    description: BackupUID is the UID of the source Backup when the snapshot was pinned.
                     type: string
                   captureFormat:
-                    description: CaptureFormat is the Backup's capture-format annotation,
-                      if any.
+                    description: CaptureFormat is the Backup's capture-format annotation, if any.
                     type: string
                   captureManifest:
-                    description: CaptureManifest is the Backup's status.captureManifest,
-                      if any.
+                    description: CaptureManifest is the Backup's status.captureManifest, if any.
                     properties:
                       formatVersion:
                         description: FormatVersion 2 uses validated disjoint roots.
-                          Absent means legacy /data.
                         format: int32
                         type: integer
                       gameVersion:
                         type: string
                       layoutSource:
-                        description: LayoutSource identifies the frozen workload used
-                          for mount paths.
+                        description: LayoutSource identifies the frozen workload used for mount paths.
                         type: string
                       quiesceOutcome:
-                        description: |-
-                          QuiesceOutcome records verified-freeze, already-stopped, flush-only or
-                          a weaker observation independently of copy success. Historical confirmed
-                          records lack pod-bound proof of a write freeze.
+                        description: QuiesceOutcome records verified-freeze, already-stopped, flush-only or a weaker observation independently of copy success.
                         type: string
                       recordedAt:
                         format: date-time
                         type: string
                       runtime:
-                        description: Runtime records the game image and available
-                          installed-build evidence.
+                        description: Runtime records the game image and available installed-build evidence.
                         properties:
                           gameBuild:
-                            description: GameBuild identifies the installed game independently
-                              of its wrapper image.
+                            description: GameBuild identifies the installed game independently of its wrapper image.
                             type: string
                           image:
-                            description: Image is the game container's image reference,
-                              including a server override.
+                            description: Image is the game container's image reference, including a server override.
                             type: string
                           imageID:
-                            description: ImageID is the runtime's opaque image identifier
-                              for the observed game container.
+                            description: ImageID is the runtime's opaque image identifier for the observed game container.
                             type: string
                         type: object
                       serverUID:
                         type: string
                       state:
-                        description: |-
-                          State is Recorded for new captures, LegacyUnknown for an existing worker
-                          whose original layout was never recorded.
+                        description: State is Recorded for new captures, LegacyUnknown for an existing worker whose original layout was never recorded.
                         enum:
                         - Recorded
                         - LegacyUnknown
@@ -459,20 +351,15 @@ spec:
                         type: string
                       volumes:
                         items:
-                          description: |-
-                            BackupVolumeCoverage describes one persistent claim. Extra and loader/mod
-                            claims remain uncovered even when mounted beneath the primary data directory.
+                          description: BackupVolumeCoverage describes one persistent claim.
                           properties:
                             claimName:
                               type: string
                             claimUID:
-                              description: ClaimUID is empty if the claim did not
-                                yet exist at admission.
+                              description: ClaimUID is empty if the claim did not yet exist at admission.
                               type: string
                             classification:
-                              description: |-
-                                Classification records the module/server declaration at admission;
-                                it does not prove that the volume can actually be reconstructed.
+                              description: Classification records the module/server declaration at admission; it does not prove that the volume can actually be reconstructed.
                               enum:
                               - data
                               - rebuildable
@@ -481,8 +368,7 @@ spec:
                             included:
                               type: boolean
                             logicalName:
-                              description: LogicalName identifies the primary, declared
-                                extra, or active loader volume.
+                              description: LogicalName identifies the primary, declared extra, or active loader volume.
                               type: string
                             mountPaths:
                               items:
@@ -491,12 +377,10 @@ spec:
                             reason:
                               type: string
                             recoveryPrerequisite:
-                              description: RecoveryPrerequisite explains excluded
-                                content that must be reconstructed.
+                              description: RecoveryPrerequisite explains excluded content that must be reconstructed.
                               type: string
                             snapshotRoot:
-                              description: SnapshotRoot is the explicit disjoint archive
-                                root; never a glob.
+                              description: SnapshotRoot is the explicit disjoint archive root; never a glob.
                               type: string
                           required:
                           - claimName
@@ -509,9 +393,7 @@ spec:
                     - state
                     type: object
                   repoSecretName:
-                    description: |-
-                      RepoSecretName names the Secret that holds the restic repository
-                      (the Backup's spec.repoRef.name).
+                    description: RepoSecretName names the Secret that holds the restic repository (the Backup's spec.repoRef.name).
                     minLength: 1
                     type: string
                   volumePolicy:
@@ -521,8 +403,7 @@ spec:
                 - repoSecretName
                 type: object
               startTime:
-                description: StartTime / CompletionTime bracket the actual restore
-                  Job.
+                description: StartTime / CompletionTime bracket the actual restore Job.
                 format: date-time
                 type: string
               upload:
@@ -532,9 +413,7 @@ spec:
                     description: Kind is "gameplane" (manifest found) or "plain".
                     type: string
                   manifest:
-                    description: |-
-                      ArchiveManifestSummary is the part of an archive manifest shown before
-                      confirmation.
+                    description: ArchiveManifestSummary is the part of an archive manifest shown before confirmation.
                     properties:
                       capturedAt:
                         format: date-time
@@ -549,21 +428,16 @@ spec:
                       namespace:
                         type: string
                       runtime:
-                        description: |-
-                          RecoveryRuntimeIdentity identifies the writer independently of the template version.
-                          Missing observations are unknown, including in older recovery manifests.
+                        description: RecoveryRuntimeIdentity identifies the writer independently of the template version.
                         properties:
                           gameBuild:
-                            description: GameBuild identifies the installed game independently
-                              of its wrapper image.
+                            description: GameBuild identifies the installed game independently of its wrapper image.
                             type: string
                           image:
-                            description: Image is the game container's image reference,
-                              including a server override.
+                            description: Image is the game container's image reference, including a server override.
                             type: string
                           imageID:
-                            description: ImageID is the runtime's opaque image identifier
-                              for the observed game container.
+                            description: ImageID is the runtime's opaque image identifier for the observed game container.
                             type: string
                         type: object
                       serverName:
@@ -580,31 +454,24 @@ spec:
                         type: array
                     type: object
                   receivedAt:
-                    description: ReceivedAt is when the whole file reached the staging
-                      volume.
+                    description: ReceivedAt is when the whole file reached the staging volume.
                     format: date-time
                     type: string
                   receiverService:
-                    description: ReceiverService is the ClusterIP Service the API
-                      or gateway streams the upload to.
+                    description: ReceiverService is the ClusterIP Service the API or gateway streams the upload to.
                     type: string
                   stagingClaimName:
-                    description: StagingClaimName is the temporary PVC (OD-7); deleted
-                      when the restore ends.
+                    description: StagingClaimName is the temporary PVC (OD-7); deleted when the restore ends.
                     type: string
                   topFolder:
-                    description: |-
-                      TopFolder is the single folder that holds every file of a plain
-                      archive, or empty when there is none. The user chooses before
-                      confirming whether to keep it (spec.upload.dropTopFolder).
+                    description: TopFolder is the single folder that holds every file of a plain archive, or empty when there is none.
                     maxLength: 255
                     type: string
                   unpackedBytes:
                     format: int64
                     type: integer
                   warnings:
-                    description: Warnings are shown before confirmation (older game
-                      version, zip permission reset).
+                    description: Warnings are shown before confirmation (older game version, zip permission reset).
                     items:
                       type: string
                     type: array

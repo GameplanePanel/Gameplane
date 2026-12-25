@@ -33,10 +33,14 @@ type copyConfig struct {
 	// DropTopFolder is the top folder of a plain archive whose contents, not
 	// the folder itself, fill the data volume. Empty copies the tree as staged.
 	DropTopFolder string
+	// AbsoluteLinks copies symlinks with an absolute target as they are. The
+	// operator sets it for an archive with a Gameplane manifest only.
+	AbsoluteLinks bool
 }
 
-// copyConfigFromEnv reads ARCHIVE_COPY_VOLUMES, ARCHIVE_STAGING_DIR and
-// ARCHIVE_COPY_DROP_TOP_FOLDER through getenv and validates them.
+// copyConfigFromEnv reads ARCHIVE_COPY_VOLUMES, ARCHIVE_STAGING_DIR,
+// ARCHIVE_COPY_DROP_TOP_FOLDER and ARCHIVE_COPY_ABSOLUTE_LINKS through getenv
+// and validates them.
 func copyConfigFromEnv(getenv func(string) string) (copyConfig, error) {
 	raw := getenv("ARCHIVE_COPY_VOLUMES")
 	if raw == "" {
@@ -64,7 +68,10 @@ func copyConfigFromEnv(getenv func(string) string) (copyConfig, error) {
 			return copyConfig{}, fmt.Errorf("ARCHIVE_COPY_DROP_TOP_FOLDER: invalid folder name %q", drop)
 		}
 	}
-	return copyConfig{StagingDir: staging, Volumes: vols, DropTopFolder: drop}, nil
+	return copyConfig{
+		StagingDir: staging, Volumes: vols, DropTopFolder: drop,
+		AbsoluteLinks: getenv("ARCHIVE_COPY_ABSOLUTE_LINKS") == "true",
+	}, nil
 }
 
 // runCopy replaces the contents of each target volume with the staged tree and
@@ -85,7 +92,7 @@ func runCopy(opts Options, getenv func(string) string, stderr io.Writer, targets
 	if cfg.DropTopFolder != "" {
 		copied, err = copyTopFolderContents(unpacked, targets, cfg.Volumes[0], cfg.DropTopFolder)
 	} else {
-		copied, err = copyVolumes(unpacked, targets, cfg.Volumes)
+		copied, err = copyVolumes(unpacked, targets, cfg.Volumes, withAbsoluteLinks(cfg.AbsoluteLinks))
 	}
 	res := copyResult{CopiedVolumes: copied}
 	if err != nil {
@@ -123,11 +130,20 @@ func reportCopy(opts Options, res copyResult, stderr io.Writer) int {
 	return 0
 }
 
+// copyOption changes how the volumes of one run are copied.
+type copyOption func(*preparedVolume)
+
+// withAbsoluteLinks copies symlinks with an absolute target instead of refusing
+// the volume. Like every other link they are created, never followed.
+func withAbsoluteLinks(allow bool) copyOption {
+	return func(v *preparedVolume) { v.absLinks = allow }
+}
+
 // copyVolumes copies <stagingUnpacked>/volumes/<name> over <targets>/<name> for
 // each name, in order. Every volume is opened and preflighted before any target
 // is emptied, so a volume that cannot be restored leaves every target as it
 // was. It returns the names copied before any failure.
-func copyVolumes(stagingUnpacked, targets string, names []string) ([]string, error) {
+func copyVolumes(stagingUnpacked, targets string, names []string, opts ...copyOption) ([]string, error) {
 	copied := []string{}
 	vols := make([]*preparedVolume, 0, len(names))
 	defer func() {
@@ -141,6 +157,9 @@ func copyVolumes(stagingUnpacked, targets string, names []string) ([]string, err
 			return copied, fmt.Errorf("volume %q: %w", name, err)
 		}
 		v.name = name
+		for _, opt := range opts {
+			opt(v)
+		}
 		vols = append(vols, v)
 	}
 	if err := preflightVolumes(vols); err != nil {
@@ -168,6 +187,8 @@ type preparedVolume struct {
 	name             string
 	dst              string
 	srcRoot, dstRoot *os.Root
+	// absLinks keeps symlinks with an absolute target.
+	absLinks bool
 }
 
 func (v *preparedVolume) close() {
@@ -250,7 +271,7 @@ func (v *preparedVolume) replace() error {
 			if err != nil {
 				return fmt.Errorf("read symlink %q: %w", rel, err)
 			}
-			if filepath.IsAbs(target) {
+			if filepath.IsAbs(target) && !v.absLinks {
 				return fmt.Errorf("symlink %q has an absolute target", rel)
 			}
 			if err := dstRoot.Symlink(target, rel); err != nil {

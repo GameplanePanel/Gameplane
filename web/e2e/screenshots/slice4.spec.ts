@@ -183,7 +183,7 @@ test.describe("Slice 4: Admin, Users, Audit, System logs, Cluster (Desktop — 1
     await page.goto("/admin");
     await clickSection(page, "Authentication");
     await expect(
-      page.getByText("No rules. SSO users get viewer and their role is never changed at sign-in.").first(),
+      page.getByText("No rules. New SSO users get the fallback role, if one is set. Existing users keep their role.").first(),
     ).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(200);
     await capture(page, "nNGDX");

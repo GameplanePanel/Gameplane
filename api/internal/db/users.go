@@ -31,6 +31,8 @@ func (s *Store) DeleteUser(ctx context.Context, userID int64) error {
 }
 
 // DeleteUserTx removes the account inside an existing management transaction.
+// docs/panel-recovery.md removes an account with the panel stopped (restore,
+// step 5) and names the same tables: keep the two in step.
 func (s *Store) DeleteUserTx(ctx context.Context, tx *sql.Tx, userID int64) error {
 	return s.DeleteUserAsTx(ctx, tx, userID, 0)
 }

@@ -2,8 +2,9 @@
 
 The chart's defaults are chosen so that a homelab install works on the first
 try. They are not the settings to host game servers for people who do not
-trust each other. This guide lists what to change, in the order to change it,
-and says plainly what Gameplane does not isolate.
+trust each other. This guide starts from a finished
+[production install](production.md). It lists what to change, in the order to
+change it, and says plainly what Gameplane does not isolate.
 
 Read the [threat model](security.md#threat-model) first. Every section below
 links to the part of [`security.md`](security.md) that explains the mechanism.

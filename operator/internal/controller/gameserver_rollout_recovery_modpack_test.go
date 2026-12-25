@@ -13,9 +13,9 @@ import (
 )
 
 // A pack server that hangs without crashing never becomes ready, and the
-// StatefulSet then never replaces its pod. While a modpack change is Applying
-// the old pod is evicted even though it has not failed (spec 035 walk,
-// 2026-11-29: Remove stayed Applying on a server that did not start).
+// StatefulSet then never replaces its pod. The old pod is evicted even though
+// it has not failed, in every modpack phase (spec 035 walk, 2026-11-29:
+// Remove stayed Applying on a server that did not start).
 func TestRecoverUnreadyPodDuringModpackChange(t *testing.T) {
 	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
 	for _, tc := range []struct {
@@ -26,9 +26,9 @@ func TestRecoverUnreadyPodDuringModpackChange(t *testing.T) {
 	}{
 		{"applying, pod not ready", gp.ModpackPhaseApplying, false, true},
 		{"applying, pod ready", gp.ModpackPhaseApplying, true, false},
-		{"applied, pod not ready", gp.ModpackPhaseApplied, false, false},
-		{"backing up, pod not ready", gp.ModpackPhaseBackingUp, false, false},
-		{"no modpack status, pod not ready", "", false, false},
+		{"applied, pod not ready", gp.ModpackPhaseApplied, false, true},
+		{"backing up, pod not ready", gp.ModpackPhaseBackingUp, false, true},
+		{"no modpack status, pod not ready", "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gs, ss, pod := failedPodFixture()

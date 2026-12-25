@@ -51,8 +51,8 @@ func TestComputeRole(t *testing.T) {
 		role   string
 		deny   bool
 	}{
-		{"nil policy", []string{"gp-admins"}, nil, "viewer", false},
-		{"nil mappings", []string{"gp-admins"}, &ProviderPolicy{DefaultRole: "deny"}, "viewer", false},
+		{"nil policy", []string{"gp-admins"}, nil, "", true},
+		{"nil mappings", []string{"gp-admins"}, &ProviderPolicy{DefaultRole: "deny"}, "", true},
 		{"admin match", []string{"gp-admins"}, &ProviderPolicy{RoleMappings: mappings}, "admin", false},
 		{"operator match", []string{"gp-sre"}, &ProviderPolicy{RoleMappings: mappings}, "operator", false},
 		{"viewer match", []string{"gp-view"}, &ProviderPolicy{RoleMappings: mappings}, "viewer", false},
@@ -251,7 +251,8 @@ func TestHandleCallback_RoleMappingResync(t *testing.T) {
 func TestHandleCallback_NoMappingKeepsManualPromotion(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 
-	o, err := NewOIDC(context.Background(), idp.issuer(), "client-1", "secret", "https://app/cb")
+	o, err := NewOIDCWithPolicy(context.Background(), idp.issuer(), "client-1", "secret", "https://app/cb",
+		&ProviderPolicy{DefaultRole: "viewer"})
 	if err != nil {
 		t.Fatalf("NewOIDC: %v", err)
 	}
@@ -581,7 +582,8 @@ func TestHandleCallback_NoMappingNeverReEvaluates(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 
 	// First login: no role mappings configured, user gets default viewer role.
-	o, err := NewOIDC(context.Background(), idp.issuer(), "client-1", "secret", "https://app/cb")
+	o, err := NewOIDCWithPolicy(context.Background(), idp.issuer(), "client-1", "secret", "https://app/cb",
+		&ProviderPolicy{DefaultRole: "viewer"})
 	if err != nil {
 		t.Fatalf("NewOIDC: %v", err)
 	}

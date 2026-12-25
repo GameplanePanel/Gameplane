@@ -1,0 +1,56 @@
+name: release report
+
+# Builds the qualification report of a release from its CI results
+# (hack/release_report.py). release.yaml calls this just before it publishes the
+# GitHub release, because assets cannot be added to an immutable release later.
+# Run it by hand on a commit of master to see what is still untested before
+# tagging it.
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: Release tag
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Name to print in the report, for example v1.2.3 or preview
+        required: false
+        default: preview
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: qualification report
+    runs-on: ubuntu-latest
+    # Up to 60 minutes of waiting for the commit's CI, then a few minutes of reading.
+    timeout-minutes: 80
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build the report from the CI results of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        # A tag is often pushed while CI still runs on the merge commit. Wait for
+        # it, but not forever: what has not finished by then is reported as such.
+        run: |
+          python3 hack/release_report.py --release "$RELEASE" --run-id "$GITHUB_RUN_ID" \
+            --wait 60 --out qualification
+          cat qualification/qualification-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-report
+          path: qualification/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true # a re-run replaces the report of the failed attempt
