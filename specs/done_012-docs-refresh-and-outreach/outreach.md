@@ -49,11 +49,11 @@ drafts, and only where the venue accepts AI-written text.
 | [Lemmy, c/selfhosted](https://lemmy.world/c/selfhosted) | Self-hosters, many run Kubernetes | Account at least 30 days old, no exceptions. Fully free and open-source projects are exempt from the 10% self-promotion limit. Do not paste the README next to a link. | Tag the title `[AIP]` and add the [disclosure](#ai-disclosure), or the post is removed | 2026-12-25, confirmed | no |
 | [r/selfhosted](https://www.reddit.com/r/selfhosted/) | Largest matching audience | Projects under 3 months go in the megathread; Gameplane is older. Do not over-promote. Next post only with real news, such as a new minor release. | Disclose AI use | 2026-12-25, unconfirmed (third-party copy dated 2026-12-23) | 2026-11-20. A v0.6.0 post was drafted on 2026-12-04; whether it went out is not recorded. |
 | [r/homelab](https://www.reddit.com/r/homelab/) | k3s homelabs that also host games | "Project: Software" flair, explain why it matters to a homelab, minimum karma | Disclose AI use in the flair and in the text | 2026-12-25, unconfirmed | no |
-| [r/kubernetes](https://www.reddit.com/r/kubernetes/) | Operator and CRD design | Comment in the weekly "show off your new tools and projects" thread, not a new post | Not found | 2026-11-23, unconfirmed | no |
+| [r/kubernetes](https://www.reddit.com/r/kubernetes/) | Operator and CRD design | Comment in the weekly "show off your new tools and projects" thread, not a new post | Obviously AI-generated comments are removed, a model is fine as a starting point: write it in your own words | 2026-12-25, unconfirmed | no |
 | [r/k3s](https://www.reddit.com/r/k3s/) | Main target platform, small community | Not found | Not found | unconfirmed | no |
 | [r/admincraft](https://www.reddit.com/r/admincraft/) | Minecraft server admins; Minecraft is the most complete module | One promotional text post a month about your own content, no server ads | Not found | 2026-11-23, unconfirmed | no |
 | [Home Operations Discord](https://discord.gg/home-operations) | About 8,600 members running Kubernetes at home, mostly GitOps | Read `#rules`; post once, in the showcase channel if there is one | Not found | unconfirmed | no |
-| [dev.to](https://dev.to) | A technical article keeps bringing readers | Real content, "not designed primarily for the purposes of promotion" | Disclose AI assistance | 2026-12-25, confirmed (AI rule 2026-11-23) | no |
+| [dev.to](https://dev.to) | A technical article keeps bringing readers | Real content, "not designed primarily for the purposes of promotion" | Disclose AI assistance; an AI-assisted article must not promote your own business, program or course | 2026-12-25, confirmed | no |
 
 ### Only in the maintainer's own words
 
