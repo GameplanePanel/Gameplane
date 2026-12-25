@@ -409,7 +409,8 @@ def not_tested(data):
         address = f"https://github.com/{data['repository']}/blob/{data['commit']}/{check['doc']}"
         see = f" See [{check['doc']}]({address})." if check["doc"] else ""
         if not check["run"]:
-            items.append(f"**{check['name']}.** Not run on this commit. It runs once a month and when a person starts it." + see)
+            items.append(f"**{check['name']}.** Not run on this commit. It runs once a month "
+                         "and when a person starts it." + see)
         elif check["run"]["result"] != "success":
             items.append(f"**{check['name']}**: [{word(check['run']['result'])}]({check['run']['url']}).")
     for check in data["manual"]:
