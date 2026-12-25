@@ -502,14 +502,7 @@ func dnsLayerValues(clusterID string) string {
 // changes the installed one. Values set by an earlier call are kept.
 func upgradeDNSAddon(t *testing.T, values string) {
 	t.Helper()
-	chart := addonChartDir(dnsRelease)
-	if out, err := addonHelm(t.Context(), "dependency", "build", chart); err != nil {
-		t.Fatalf("helm dependency build %s: %v\n%s", chart, err, out)
-	}
-	if out, err := addonHelm(t.Context(), "upgrade", "--install", dnsRelease, chart, "--namespace", dnsSystemNS,
-		"--reuse-values", "--set", values, "--wait", "--timeout", "6m"); err != nil {
-		t.Fatalf("helm upgrade --install %s (%s): %v\n%s", dnsRelease, values, err, out)
-	}
+	upgradeAddon(t, dnsRelease, dnsSystemNS, values)
 }
 
 // ensureDNSLayer installs the DNS add-on once per test process and returns

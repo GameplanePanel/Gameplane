@@ -107,11 +107,13 @@ def check_main_chart():
     objects = render_main()
     assert not names(objects, "ServiceMonitor", "PodMonitor", "PrometheusRule")
     assert not [obj for obj in objects if obj["metadata"]["name"].startswith("allow-prometheus-")]
-    # SFTP and DNS keep their own switches in the main chart until they move.
-    off = render_main({"sftp": {"enabled": True, "prometheusRule": {"enabled": True}}})
-    assert not names(off, "ServiceMonitor", "PrometheusRule"), "an alert without its target always fires"
-    on = render_main({"sftp": {"enabled": True, "serviceMonitor": {"enabled": True}, "prometheusRule": {"enabled": True}}})
-    assert alerts(on, "gameplane-sftp") == {"GameplaneSFTPDown"}
+    # SFTP has its own switches in its own chart.
+    with built("gameplane-sftp") as sftp:
+        options = {"release": "gameplane-sftp"}
+        off = beside(sftp, objects, {"prometheusRule": {"enabled": True}}, **options)
+        assert not names(off, "ServiceMonitor", "PrometheusRule"), "an alert without its target always fires"
+        on = beside(sftp, objects, {"serviceMonitor": {"enabled": True}, "prometheusRule": {"enabled": True}}, **options)
+        assert alerts(on, "gameplane-sftp") == {"GameplaneSFTPDown"}
 
 
 def main():

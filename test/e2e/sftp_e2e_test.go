@@ -27,6 +27,7 @@ import (
 const (
 	sftpSystemNS      = "gameplane-system"
 	sftpGamesNS       = "gameplane-games"
+	sftpRelease       = "gameplane-sftp"
 	sftpService       = "svc/gameplane-sftp"
 	sftpServicePort   = 2222
 	sftpHostKeySecret = "gameplane-sftp-host-key"
@@ -161,8 +162,29 @@ func sftpGeneratePassword(t *testing.T, cli *APIClient, length int) string {
 	return out.Password
 }
 
+// waitLocalSFTPToken waits until the running API has read the add-on's record
+// and registered its service token. Until then the endpoint can log nobody in.
+func waitLocalSFTPToken(t *testing.T, admin *APIClient) {
+	t.Helper()
+	envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
+		status, body, err := tlDo(t.Context(), admin, http.MethodGet, "/clusters/local/sftp", nil)
+		if err != nil || status != http.StatusOK {
+			return false, fmt.Sprintf("GET /clusters/local/sftp: %v status %d body %s", err, status, body)
+		}
+		var view struct {
+			Tokens []struct {
+				ID int64 `json:"id"`
+			} `json:"tokens"`
+		}
+		if err := json.Unmarshal(body, &view); err != nil {
+			return false, fmt.Sprintf("decode the local SFTP registration: %v", err)
+		}
+		return len(view.Tokens) > 0, "the API has not registered the add-on's service token"
+	})
+}
+
 // TestSFTP_Lifecycle walks spec 040 on the bucket's own cluster: the endpoint
-// is off by default, `helm upgrade --reuse-values` enables it, then one
+// is off by default, installing its add-on turns it on, then one
 // user with a key and one with a password browse, download, upload, rename
 // and delete through SFTP. The per-server login form, the read-only
 // permission matrix, the audit `source` field, a stopped server, and
@@ -196,7 +218,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 	}
 
 	if !t.Run("enable", func(t *testing.T) {
-		helmUpgradeReuse(t.Context(), t, "sftp.enabled=true")
+		upgradeAddon(t, sftpRelease, sftpSystemNS, "")
 		envInstance.Eventually(t, 3*time.Minute, func() (bool, string) {
 			d, err := envInstance.K8s.AppsV1().Deployments(sftpSystemNS).Get(t.Context(), "gameplane-sftp", metav1.GetOptions{})
 			if err != nil {
@@ -218,6 +240,7 @@ func TestSFTP_Lifecycle(t *testing.T) {
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
+	waitLocalSFTPToken(t, admin)
 
 	for _, r := range []struct {
 		name  string

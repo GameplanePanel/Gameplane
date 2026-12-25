@@ -16,27 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// legacyDNSTemplate renders the DNS objects as the main chart did before the
-// split: the add-on's own render on this cluster, to be put into a copy of the
-// main chart. The objects have the same names in both.
-func legacyDNSTemplate(t *testing.T, clusterID string) string {
-	t.Helper()
-	chart := addonChartDir(dnsRelease)
-	if out, err := addonHelm(t.Context(), "dependency", "build", chart); err != nil {
-		t.Fatalf("helm dependency build %s: %v\n%s", chart, err, out)
-	}
-	out, err := addonHelm(t.Context(), "template", dnsRelease, chart, "--namespace", dnsSystemNS,
-		"--dry-run=server", "--set", dnsLayerValues(clusterID))
-	if err != nil {
-		t.Fatalf("render the DNS objects: %v\n%s", err, out)
-	}
-	_, manifest, ok := strings.Cut(out, "---\n")
-	if !ok || strings.Contains(manifest, "{{") {
-		t.Fatalf("the DNS render cannot be used as a template:\n%s", out)
-	}
-	return manifest
-}
-
 // dnsKept describes everything the move must keep, one line per object:
 // identity, certificates, credentials, the secondaries' Service address, the
 // Secret namespaces, zones and record sets. Equal lines mean the same object
@@ -160,7 +139,7 @@ func TestDNS_UpgradeSplit(t *testing.T) {
 	var clusterID string
 	layer := ensureDNSLayerWith(t, func(id string) {
 		clusterID = id
-		legacy := dnsHelm.legacyChart(legacyDNSTemplate(t, id))
+		legacy := dnsHelm.legacyChart(legacyAddonTemplate(t, dnsRelease, dnsSystemNS, dnsLayerValues(id)))
 		if out, err := dnsHelm.helm("upgrade", dnsHelm.release, legacy, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
 			t.Fatalf("give the main release its DNS objects: %v\n%s", err, out)
 		}
