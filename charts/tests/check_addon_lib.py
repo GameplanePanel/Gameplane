@@ -145,18 +145,20 @@ def check_security(chart):
     }
 
 
-def check_library_version():
-    """FR-024: the library carries the version of the main chart, like every chart."""
+def check_chart_versions():
+    """FR-024: every chart of charts/ carries the version of the main chart."""
     main = yaml.safe_load((CHARTS / "gameplane" / "Chart.yaml").read_text(encoding="utf-8"))
-    for path in (CHARTS / "gameplane-lib" / "Chart.yaml", CHARTS / SAMPLE / "Chart.yaml"):
+    paths = sorted(CHARTS.glob("*/Chart.yaml")) + [CHARTS / SAMPLE / "Chart.yaml"]
+    assert CHARTS / "gameplane-lib" / "Chart.yaml" in paths, paths
+    for path in paths:
         chart = yaml.safe_load(path.read_text(encoding="utf-8"))
-        assert chart["version"] == main["version"], (path, chart["version"], main["version"])
-        assert chart["appVersion"] == main["appVersion"], (path, chart["appVersion"], main["appVersion"])
+        assert chart["version"] == main["version"], (str(path), chart["version"], main["version"])
+        assert chart["appVersion"] == main["appVersion"], (str(path), chart["appVersion"], main["appVersion"])
     assert yaml.safe_load((CHARTS / "gameplane-lib" / "Chart.yaml").read_text(encoding="utf-8"))["type"] == "library"
 
 
 def main():
-    check_library_version()
+    check_chart_versions()
     with tempfile.TemporaryDirectory() as directory:
         # The dependency build writes into the chart folder, so it runs on a copy.
         charts = Path(directory) / "charts"
