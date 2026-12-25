@@ -64,8 +64,8 @@ func TestGameplaneArchiveRefusesAbsoluteVolumeFolder(t *testing.T) {
 			{name: ManifestName, body: absLinkManifest},
 			{name: name, typ: tar.TypeSymlink, link: "/etc"},
 		}, UnpackOptions{})
-		if err == nil || !strings.Contains(err.Error(), "absolute") {
-			t.Errorf("%s: error = %v, want an absolute symlink refusal", name, err)
+		if err == nil || !strings.Contains(err.Error(), "must be a directory") {
+			t.Errorf("%s: error = %v, want a refusal of a link in place of the folder", name, err)
 		}
 	}
 }
