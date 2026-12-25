@@ -63,3 +63,12 @@ Follows from OD-5 B: an upload goes straight into the server, but FR-011 and FR-
 - An interrupted upload or a failed check leaves the server's data unchanged, because nothing is copied until the staged copy is complete and checked (FR-014).
 - A failure during the final copy (for example the node dies) can leave the server's data partly replaced. The restore then ends Failed with that said plainly, the server stays stopped, and the temporary volume is deleted. The dashboard says this before the restore starts.
 - The temporary volume is always deleted when the restore ends, on success and on failure.
+
+## OD-8: What happens to absolute symbolic links in an uploaded archive? (SETTLED: valgul 2026-12-25)
+
+A downloaded archive keeps every symbolic link of the server's volume as it is, but the upload check (FR-011) refused every absolute link. A server with one such link could not be restored from its own download, which SC-004 promises.
+
+**Settled (valgul, 2026-12-25):** an archive Gameplane made is restored with its absolute links; a plain data archive that holds one is still refused.
+
+- Gameplane archives are recognised by the manifest as their first entry. The manifest is not signed, so a hand-made archive can carry one. The check is about what the user meant to upload, not a security boundary.
+- Safety therefore does not depend on it: unpacking and copying create links and never follow them, a volume folder itself can never be a link, and the agent resolves links of a data volume inside the data root. Inside the game container the link means what it meant before the backup; the game could create the same link itself.
