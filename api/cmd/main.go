@@ -199,7 +199,9 @@ func main() {
 	}
 	logger.Info("telemetry destination", "kind", telemetryDest.Kind, "host", telemetryDest.Host)
 
-	store, err := db.Open(ctx, cfg.dbDriver, cfg.dbDSN)
+	// On a new install the API can start before its database accepts
+	// connections. Waiting here avoids a crash and restart for that.
+	store, err := db.OpenWithStartupWait(ctx, cfg.dbDriver, cfg.dbDSN, dbStartupWait)
 	if err != nil {
 		logger.Error("open db", "err", err)
 		os.Exit(1)
@@ -803,10 +805,10 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 		c.postgresHA = true
 		return nil
 	})
-	fs.StringVar(&c.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", "file:/data/gameplane.db?_pragma=journal_mode(WAL)"), "DSN")
+	secretStringVar(fs, &c.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", defaultSQLiteDSN), "DSN (default: GAMEPLANE_DB_DSN, or the SQLite file "+defaultSQLiteDSN+")")
 	fs.StringVar(&c.oidcIssuer, "oidc-issuer", envOr("GAMEPLANE_OIDC_ISSUER", ""), "OIDC issuer URL (https only; an http:// issuer is refused and OIDC stays disabled)")
 	fs.StringVar(&c.oidcClientID, "oidc-client-id", envOr("GAMEPLANE_OIDC_CLIENT_ID", ""), "OIDC client id")
-	fs.StringVar(&c.oidcClientSecret, "oidc-client-secret", envOr("GAMEPLANE_OIDC_CLIENT_SECRET", ""), "OIDC client secret")
+	secretStringVar(fs, &c.oidcClientSecret, "oidc-client-secret", envOr("GAMEPLANE_OIDC_CLIENT_SECRET", ""), "OIDC client secret")
 	fs.StringVar(&c.oidcRedirectURL, "oidc-redirect-url", envOr("GAMEPLANE_OIDC_REDIRECT_URL", ""), "OIDC redirect URL")
 	fs.StringVar(&c.oidcDisplayName, "oidc-display-name", envOr("GAMEPLANE_OIDC_DISPLAY_NAME", "Single sign-on"), "label for the OIDC login button (no hostname — shown pre-auth)")
 	fs.StringVar(&c.oidcGroupsClaim, "oidc-groups-claim", envOr("GAMEPLANE_OIDC_GROUPS_CLAIM", ""),
@@ -853,11 +855,11 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.clusterExternalAddress, "cluster-external-address", envOr("GAMEPLANE_CLUSTER_EXTERNAL_ADDRESS", ""),
 		"external (node-routable) API server address, e.g. \"1.2.3.4:6443\" or \"https://k8s.example.com:6443\", used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; empty = use the in-cluster address (may be unreachable from outside the cluster)")
 	fs.StringVar(&c.updateChannel, "update-channel", envOr("GAMEPLANE_UPDATE_CHANNEL", ""), "informational release-channel label shown in the dashboard (mirrors the chart's updates.channel; Gameplane upgrades happen via Helm)")
-	fs.StringVar(&c.curseforgeAPIKey, "curseforge-api-key", envOr("GAMEPLANE_CURSEFORGE_API_KEY", ""), "CurseForge API key (enables the CurseForge mod-registry provider; empty = hidden)")
+	secretStringVar(fs, &c.curseforgeAPIKey, "curseforge-api-key", envOr("GAMEPLANE_CURSEFORGE_API_KEY", ""), "CurseForge API key (enables the CurseForge mod-registry provider; empty = hidden)")
 	fs.IntVar(&c.auditRetentionDays, "audit-retention-days", envOrInt("GAMEPLANE_AUDIT_RETENTION_DAYS", 0), "delete audit events older than this many days (0 = keep forever)")
 	fs.BoolVar(&c.auditKeepUndelivered, "audit-retention-keep-undelivered", envOr("GAMEPLANE_AUDIT_RETENTION_KEEP_UNDELIVERED", "") == "true", "never let audit retention delete events the audit webhook or S3 sink has not delivered yet")
 	fs.BoolVar(&c.auditStdout, "audit-stdout", envOr("GAMEPLANE_AUDIT_STDOUT", "") == "true", "also emit each audit event as a structured stdout log line (for external log aggregation)")
-	fs.StringVar(&c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = disabled)")
+	secretStringVar(fs, &c.auditWebhookURL, "audit-webhook-url", envOr("GAMEPLANE_AUDIT_WEBHOOK_URL", ""), "POST each audit event as JSON to this URL (empty = disabled)")
 	// The auth header is a credential, so it comes from the environment (a
 	// mounted Secret) only — never a flag, since flag values are visible in the
 	// pod spec and `ps`.
@@ -942,6 +944,32 @@ func splitCommaList(v string) []string {
 		}
 	}
 	return out
+}
+
+// dbStartupWait is how long serve waits for PostgreSQL to accept connections.
+const dbStartupWait = 30 * time.Second
+
+// defaultSQLiteDSN is the database used when neither --db-dsn nor
+// GAMEPLANE_DB_DSN is set.
+const defaultSQLiteDSN = "file:/data/gameplane.db?_pragma=journal_mode(WAL)"
+
+// secretStringFlag is a string flag whose default comes from the environment
+// and can hold a credential, such as a database password inside a DSN. The
+// flag package prints a default in --help when String differs from the zero
+// value's String, so String never returns the value.
+type secretStringFlag struct{ target *string }
+
+func (secretStringFlag) String() string { return "" }
+
+func (f secretStringFlag) Set(v string) error {
+	*f.target = v
+	return nil
+}
+
+// secretStringVar is fs.StringVar for a value that --help must not print.
+func secretStringVar(fs *flag.FlagSet, target *string, name, value, usage string) {
+	*target = value
+	fs.Var(secretStringFlag{target: target}, name, usage)
 }
 
 func envOr(key, fallback string) string {
