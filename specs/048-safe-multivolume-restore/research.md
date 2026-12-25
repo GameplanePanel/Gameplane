@@ -52,7 +52,7 @@ The copy Pod runs as the server's user. A target file it cannot read (another ow
 
 - `status.message` on a rolled-back failure: "copy of volume <v> failed: <reason>; the server's data was put back as it was; the server stays stopped".
 - On a kept safety copy: "copy of volume <v> failed and putting the old data back failed 3 times: <reason>; volumes <list> may be partly replaced; the old data is kept on claim <name> until <date>; the server stays stopped".
-- Restore events (`SafetyCopyTaken`, `RolledBack`, `RollbackFailed`, `SafetyCopyKept`, `SafetyCopyRemoved`) and the `restore.failed` notification carry the same text (FR-011, see OD-4).
+- Restore events (`SafetyCopyTaken`, `RolledBack`, `RollbackFailed`, `SafetyCopyKept`, `SafetyCopyRemoved`) and the `restore.failed` notification carry the same text (FR-011, OD-4 A: no new audit entry).
 - Dashboard (design first, FR-012): `replaces_partial` becomes "If the copy fails, the old data is put back and the server stays stopped."; the failed screen shows "Old data put back" or, in the kept case, "Data may be partly replaced" plus the kept claim and date. New keys; old keys removed.
 
 ## R7. Order with spec 039

@@ -2,7 +2,7 @@
 
 **Branch**: `spec-048/plan` | **Date**: 2026-12-25 | **Spec**: [spec.md](spec.md)
 
-**Input**: `specs/048-safe-multivolume-restore/spec.md`; decisions OD-1 to OD-3 settled by valgul on 2026-12-01, OD-4 and OD-5 raised by this plan ([OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned against master `44cb5c030`.
+**Input**: `specs/048-safe-multivolume-restore/spec.md`; decisions OD-1 to OD-3 settled by valgul on 2026-12-01, OD-4 (settled 2026-12-25) and OD-5 raised by this plan ([OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned against master `44cb5c030`.
 
 ## Summary
 
@@ -35,7 +35,7 @@ Before an uploaded-archive restore empties any server volume, the copy worker co
 | I. E2E-tested delivery | PASS: two e2e cases in `backup-archives` (second volume does not fit; copy Pod killed mid-copy), envtest for the operator states, unit tests for the worker. |
 | II. Design-first | PASS: phase D is a design pass on the upload dialog in `design.fig` + `fig-export.ts` before any React change. |
 | III. Best practice | PASS: no suppressions, `%w` wrapping, strict TS. |
-| IV. Spec-driven | PASS with open items: OD-4 and OD-5 must be settled before `/speckit-tasks`. |
+| IV. Spec-driven | PASS with one open item: OD-5 must be settled before `/speckit-tasks`. |
 | V. Delegate to workflows | PASS: implementation runs as Workflow scripts at haiku, reviewed one tier up. |
 | VI. CI bears the load | PASS: local compile checks only. |
 | CRD sync (rule 7) | PASS: `status.upload.safetyCopy` regenerates deepcopy, CRD YAML and both chart copies in one commit. |
