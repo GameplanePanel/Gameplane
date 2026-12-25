@@ -339,9 +339,8 @@ Note: this section is about the design of `fastGameSet` in
 `gamebot_helpers_e2e_test.go` — the default game scope for a local
 `GAMEPLANE_E2E_GAME_BOT=1` run — 6 games: minecraft-java, terraria,
 garrys-mod, factorio, tmodloader and beammp. The CI `bot-fast` bucket (see
-`buckets.sh`) is narrower: of these games it runs minecraft-java, terraria,
-factorio and garrys-mod. tmodloader and beammp are part of `fastGameSet`
-but bucketed under `bot-heavy` instead of `bot-fast`, mainly to stay within
+`buckets.sh`) is a different set: it leaves out beammp, which is
+bucketed under `bot-heavy` instead of `bot-fast`, mainly to stay within
 the GitHub runner's CI disk budget (see `buckets.sh`'s `bot-heavy`
 comments) — not because they lack protocol variety.
 
@@ -352,7 +351,7 @@ Four of `fastGameSet`'s six games cover the essential depth variety:
 - **factorio (UDP, own protocol):** tests *JOINED* with a login and a complete map download.
 - **garrys-mod (UDP, Source engine):** tests *JOINED* with the Source 1 client that Team Fortress 2 and Left 4 Dead 2 also use.
 
-These four, plus their shared protocol families, give coverage: TCP state machines and UDP protocols with their own reliability layer, all to JOINED depth. tmodloader and beammp round out `fastGameSet`'s engine coverage without changing this depth-tier story. Adding Valheim, Palworld, 7-days-to-die, and Rust would triple CI boot time with no new protocol variety.
+These four, plus their shared protocol families, give coverage: TCP state machines and UDP protocols with their own reliability layer, all to JOINED depth. tmodloader is a second TCP game, on Terraria's framing with its own version and mod handshake. beammp rounds out `fastGameSet`'s engine coverage without changing this depth-tier story. Adding Valheim, Palworld, 7-days-to-die, and Rust would triple CI boot time with no new protocol variety.
 
 ## Why the heavy set never runs in CI
 

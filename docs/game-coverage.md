@@ -26,7 +26,7 @@ Every Gameplane-shipped game module is listed here with its join-protocol covera
 | `farming-simulator-25` | Farming Simulator 25 | blocked-doc | QUERY | TestGameServer_FarmingSimulator25Bot_Query | bot-heavy | — | Undocumented proprietary UDP protocol; GIANTS web API health reachable but game join handshake unknown | documentation |
 | `euro-truck-simulator-2` | Euro Truck Simulator 2 | blocked-doc | QUERY | TestGameServer_EuroTruckSimulator2Bot_Query | bot-heavy | — | Undocumented Prism3D multiplayer protocol; Steam A2S query verified but convoy join handshake requires packet capture | documentation |
 | `mount-and-blade-2-bannerlord` | Mount & Blade II: Bannerlord | blocked-doc | QUERY | TestGameServer_MountAndBlade2BannerlordBot_Query | bot-heavy | — | Undocumented TaleWorlds UDP protocol; Steam A2S query verified but custom server authentication token format undocumented | documentation |
-| `tmodloader` | tModLoader | blocked-doc | QUERY | TestGameServer_TModLoaderBot_Query | bot-heavy | — | Terraria TCP message framing and mod synchronization handshake require reverse-engineering against active modpack | documentation |
+| `tmodloader` | tModLoader | covered-in-ci | JOINED | TestGameServer_TModLoaderBot_Joined | bot-fast | 2026-12-25 | — | — |
 | `beammp` | BeamMP | blocked-doc | QUERY | TestGameServer_BeamMPBot_Query | bot-heavy | — | Undocumented custom TCP/UDP bridge protocol; auth handshake verified but client vehicle synchronization protocol format unknown | documentation |
 | `left-4-dead-2` | Left 4 Dead 2 | covered-deferred | JOINED | TestGameServer_Left4Dead2Bot_Joined | bot-heavy | 2026-12-25 | — | — |
 | `the-isle` | The Isle | blocked-doc | QUERY | TestGameServer_TheIsleBot_Query | bot-heavy | — | Unreal Engine 4 network protocol variant partially documented; stateless connect handshake requires packet capture | documentation |
@@ -46,6 +46,7 @@ These modules have a real protocol-join test that runs in the `bot-fast` bucket 
 
 - **minecraft-java**: Login state machine via Encryption Request rejection (offline-mode). Runs ~3 minutes.
 - **terraria**: TCP message frames with per-player handshake and WorldData packet. Runs ~2 minutes.
+- **tmodloader**: The Terraria join with tModLoader's version and mod handshake in front, until the WorldData packet. The client reads the version from the server, so it follows new releases, except one that declares an incompatible patch in the middle of a month. The test server runs without mods.
 - **minecraft-bedrock**: Full join with a real client library until the player spawns, with Xbox sign-in off. The client and the server version are pinned together.
 - **factorio**: The client logs in, downloads the whole map and checks it. Account checks are off. Factorio only accepts a client of exactly its own version, so the client and the image are pinned together.
 - **garrys-mod**: The client logs in and receives the map name and number of player slots, which the server only sends to a connected client. The server runs with `sv_lan 1`, so no Steam account is needed.
@@ -77,7 +78,6 @@ These modules lack a join-protocol client. The reason is documented as temporary
 - **farming-simulator-25**: Undocumented proprietary UDP protocol. GIANTS web API health is reachable but game join handshake requires packet capture.
 - **euro-truck-simulator-2**: Undocumented Prism3D multiplayer protocol. Steam A2S query verified but convoy join handshake requires packet capture.
 - **mount-and-blade-2-bannerlord**: Undocumented TaleWorlds UDP protocol. Steam A2S query verified but custom server authentication token format is undocumented.
-- **tmodloader**: Terraria TCP message framing and mod synchronization handshake require reverse-engineering against active modpacks.
 - **beammp**: Undocumented custom TCP/UDP bridge protocol. Auth handshake verified but client vehicle synchronization protocol format is unknown.
 - **nuclear-option**: UDP 7777 is not bound and joins route through Steam game-server networking. The QUERY probe targets the UDP 7778 query port; the join handshake requires a real-client packet capture.
 - **the-isle**: Unreal Engine 4 network protocol variant partially documented. Stateless connect handshake requires packet capture.

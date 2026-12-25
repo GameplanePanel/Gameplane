@@ -33,11 +33,11 @@ import (
 // fastGameSet is NOT the same axis as buckets.sh's "bot-fast" CI bucket: the
 // CI bot-fast bucket only runs TestGameServer_MinecraftJavaBot_Joined,
 // TestGameServer_TerrariaBot_Joined, TestGameServer_FactorioBot_Joined,
-// TestGameServer_GarrysModBot_Joined and the
+// TestGameServer_TModLoaderBot_Joined, TestGameServer_GarrysModBot_Joined and the
 // Bedrock, Core Keeper and Vintage Story tests (plus the wake-on-connect tests) to stay within GitHub runner disk limits.
 // fastGameSet is the broader default scope for a manual/local
-// GAMEPLANE_E2E_GAME_BOT=1 run; tmodloader and beammp are in
-// fastGameSet but are excluded from CI's bot-fast bucket and instead
+// GAMEPLANE_E2E_GAME_BOT=1 run; beammp is in
+// fastGameSet but is excluded from CI's bot-fast bucket and instead
 // bucketed under bot-heavy, mainly for CI disk budget reasons. See
 // buckets.sh's bucket_bot_fast/bucket_bot_heavy comments for the CI-side
 // rationale, including the per-game notes on why each one is heavy.

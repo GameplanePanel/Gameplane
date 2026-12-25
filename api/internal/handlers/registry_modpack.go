@@ -25,7 +25,7 @@ import (
 
 // Spec 035: GameServer.spec.modpack is the only place the API records a pack;
 // the operator renders the env and reports progress in status.modpack. The
-// wire shapes follow specs/035-curseforge-modpacks/contracts/api-modpack.md.
+// wire shapes follow specs/done_035-curseforge-modpacks/contracts/api-modpack.md.
 
 // modpackRemoveAnnotation mirrors v1alpha1.ModpackRemoveAnnotation (the API
 // reads unstructured objects and does not import the operator types).
