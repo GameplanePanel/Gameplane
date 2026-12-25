@@ -1,6 +1,6 @@
 # Tasks: SFTP access to game servers
 
-**Input**: Design documents from `/specs/040-sftp-access/`
+**Input**: Design documents from `/specs/done_040-sftp-access/`
 
 **Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/api.md, quickstart.md. OD-1 to OD-7 settled by valgul on 2026-11-22; no decision is open.
 
@@ -23,7 +23,7 @@
 **Purpose**: branches, test sign-off, the new repository, and the one design pass every UI task depends on.
 
 - [X] T001 Confirm PR #1066 (spec 040 quickstart) is merged to `master`; create the two branches named in **Delivery** from fresh `master` (Gameplane) and `main` (sftp); record base SHAs in each PR description.
-- [X] T002 List every existing test that encodes behaviour this spec changes (file, test name, assertion, needed change) and get valgul's written sign-off before editing any, in `specs/040-sftp-access/T002-test-signoff.md`. Candidates: `agent/internal/files/*_test.go` (route table, upload caps), operator envtests asserting the `<name>-agent` Service selector in `operator/internal/controller/`, `api/internal/gateway/*_test.go` (operation allow-list), `api/internal/audit/*_test.go` (row shape, webhook/S3 payload), `api/internal/rbac/*_test.go` (route rules), `web/src/routes/tabs/Files*.test.tsx` (multipart upload), `test/e2e/optional_components_e2e_test.go`. Write "none needed" with the reason for each file that needs no change.
+- [X] T002 List every existing test that encodes behaviour this spec changes (file, test name, assertion, needed change) and get valgul's written sign-off before editing any, in `specs/done_040-sftp-access/T002-test-signoff.md`. Candidates: `agent/internal/files/*_test.go` (route table, upload caps), operator envtests asserting the `<name>-agent` Service selector in `operator/internal/controller/`, `api/internal/gateway/*_test.go` (operation allow-list), `api/internal/audit/*_test.go` (row shape, webhook/S3 payload), `api/internal/rbac/*_test.go` (route rules), `web/src/routes/tabs/Files*.test.tsx` (multipart upload), `test/e2e/optional_components_e2e_test.go`. Write "none needed" with the reason for each file that needs no change.
 - [X] T003 Scaffold `GameplanePanel/sftp` like `GameplanePanel/mcp`: `sftp/go.mod` (module `github.com/GameplanePanel/sftp`), `sftp/.github/workflows/ci.yaml` calling Gameplane's `go-component.yaml` pinned by SHA, `sftp/.testcoverage.yml`, `sftp/CLAUDE.md`, `sftp/AGENTS.md`, `sftp/specs.md` (empty sections), `sftp/Dockerfile` copying `sftp/...` from the Gameplane build context, `sftp/cmd/main.go` stub that builds.
 - [X] T004 Design in `design.fig` through OpenPencil (never edit the file directly): profile SFTP section (address, port, `<user>` and `<user>+<server>` username forms, host key fingerprint, keys list, add-key dialog, generate-password dialog with a 20–40 length picker and one-time display, regenerate and revoke confirms), admin SFTP panel on Users, Clusters SFTP token dialog and endpoint fields, Files tab per-file upload progress with cancel (OD-6), Files tab "files are starting" state (OD-4). Run `hack/design/fig-export.ts`, commit `assets/design-export/` with `design.fig` on `design/040-sftp`, and get valgul's sign-off before any React task (T030, T035, T036, T042, T050).
 
@@ -175,7 +175,7 @@
 - [X] T057 SFTP username (FR-005a, valgul 2026-11-24): migration `027_sftp_login_name.sql` (`users.sftp_username`), `api/internal/auth/sftp_login_name.go` (`SFTPLoginName`, `SetSFTPLoginName`, `ResolveSFTPLoginName`), `loginName`/`customLoginName` on `GET /users/me/sftp`, `PUT /users/me/sftp/login-name`, login resolution in `sftp_login.go`; tests in `api/internal/handlers/sftp_login_display_name_test.go`.
 - [X] T058 Design the SFTP username field (show, change, reset to default, invalid and taken errors) on `Screen/Settings — SFTP` in `design.fig` and export (core rule 1).
 - [X] T059 Build T058 in `web/src/routes/ProfileSftp.tsx` with `api.setSFTPLoginName` in `web/src/lib/api.ts`; the username forms show `loginName`; tests in `ProfileSftp.test.tsx`.
-- [ ] T055 Run every scenario in `specs/040-sftp-access/quickstart.md` on a dev cluster and record results in the chart PR.
+- [X] T055 Run every scenario in `specs/done_040-sftp-access/quickstart.md` on a dev cluster and record results in the chart PR. (done 2026-12-25: results in [validation.md](./validation.md); no result is recorded for scenario 10, a remote cluster)
 - [X] T056 `POST /sftp/v1/sessions/end` in `api/internal/handlers/sftp_login.go` (`end`) and `EndSFTPSessions` in `api/internal/auth/sftp_revoke.go`, per contracts/api.md: lets the SFTP server revoke a session it refused after login (session cap, failed SSH handshake); same service-token auth and cluster binding as `sessions/check`; unit tests in `api/internal/handlers/sftp_end_test.go`.
 
 ---
