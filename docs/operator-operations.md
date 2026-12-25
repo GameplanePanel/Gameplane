@@ -430,7 +430,9 @@ Operator notes:
 - Unsafe archives are rejected with a plain reason, and nothing is written to a
   server. The checks refuse absolute paths, `..` names, links that point outside
   the data folder, device files, truncated or oversized content, and archives
-  whose manifest format is newer than this Gameplane.
+  whose manifest format is newer than this Gameplane. An archive downloaded from
+  Gameplane keeps the absolute links its server had; in any other archive an
+  absolute link is refused.
 
 Helm values: `backups.maxUploadSize`, `backups.uploadStagingStorageClass`,
 `backups.maxConcurrentExports`, `backups.exportTTL`,

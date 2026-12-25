@@ -77,7 +77,7 @@ number for CSS and YAML problems):
 | `css.size` | `theme.css` is at most 32 KiB |
 | `css.import` | no `@import` |
 | `css.url` | no external `url()`; inline `data:` URIs are allowed |
-| `css.remote` | no other absolute or protocol-relative references, CSS escapes (`\`) or HTML delimiters |
+| `css.remote` | no other absolute or protocol-relative references, CSS escapes (`\`), control characters or HTML delimiters |
 | `css.syntax` | balanced braces and comments |
 | `preview.missing` | a preview for each mode that has tokens |
 | `preview.format` | PNG or WebP bytes, within the dimension limit |

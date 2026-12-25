@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -109,6 +110,9 @@ type backupArchiveHandler struct {
 	uploadURL    func(host backupExportHost, uid string) *url.URL
 	pollInterval time.Duration
 	startTimeout time.Duration
+	// exportSlots holds one single-slot channel per cluster and namespace
+	// (see reserveExport).
+	exportSlots sync.Map
 }
 
 // MountBackupArchives wires GET /backups/{name}:download and the archive
@@ -199,6 +203,16 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	// resolveCluster already validated the requested cluster, so RequestedCluster
+	// names the cluster the export is made for.
+	cluster := scope.RequestedCluster(req)
+	release, err := h.reserveExport(req.Context(), cluster, ns)
+	if err != nil {
+		// The client went away while another download was being admitted.
+		h.correct(req, auditPath, target, "client_disconnected", 499)
+		return
+	}
+	defer release()
 	active, err := k.CountActiveBackupExports(req.Context(), ns)
 	if err != nil {
 		h.refuseCode(w, req, auditPath, target, "error", http.StatusInternalServerError, err)
@@ -215,10 +229,9 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	// resolveCluster already validated the requested cluster, so RequestedCluster
-	// names the cluster the export was made for.
-	cluster := scope.RequestedCluster(req)
 	export, err := k.CreateBackupExport(req.Context(), ns, name, string(src.backup.UID), format, cluster, nil)
+	// The next download may count now: this export exists or was never made.
+	release()
 	if err != nil {
 		h.correct(req, auditPath, target, "create_failed", http.StatusInternalServerError)
 		httperr.Write(w, req, err)
@@ -252,6 +265,25 @@ func (h *backupArchiveHandler) download(w http.ResponseWriter, req *http.Request
 	defer func() { _ = resp.Body.Close() }()
 
 	h.stream(w, req, resp, src, format, auditPath, target)
+}
+
+// reserveExport waits for the turn to count and create an export in a cluster's
+// namespace. Without it, parallel downloads all count the same exports before
+// any of them creates one, and the limit never applies. The returned function
+// ends the turn and may be called more than once. It fails only when ctx ends
+// first.
+func (h *backupArchiveHandler) reserveExport(ctx context.Context, cluster, ns string) (func(), error) {
+	v, _ := h.exportSlots.LoadOrStore(cluster+"/"+ns, make(chan struct{}, 1))
+	slot, ok := v.(chan struct{})
+	if !ok {
+		return nil, fmt.Errorf("export slot of %s/%s has type %T", cluster, ns, v)
+	}
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait to create a backup export: %w", ctx.Err())
+	}
+	return sync.OnceFunc(func() { <-slot }), nil
 }
 
 // loadBackupSource fetches the Backup and the status fields the API needs.

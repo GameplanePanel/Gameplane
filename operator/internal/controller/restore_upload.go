@@ -1154,6 +1154,10 @@ func (r *RestoreReconciler) buildUploadCopyPod(
 	if folder := uploadDropTopFolder(rs); folder != "" {
 		env = append(env, corev1.EnvVar{Name: "ARCHIVE_COPY_DROP_TOP_FOLDER", Value: folder})
 	}
+	if kind == "gameplane" {
+		// The panel's own export keeps the links of the volume as they were.
+		env = append(env, corev1.EnvVar{Name: "ARCHIVE_COPY_ABSOLUTE_LINKS", Value: "true"})
+	}
 	if up := rs.Status.Upload; up != nil && up.Manifest != nil && up.Manifest.Runtime != nil && up.Manifest.Runtime.GameBuild != "" {
 		env = append(env, corev1.EnvVar{Name: "ARCHIVE_SOURCE_GAME_BUILD", Value: up.Manifest.Runtime.GameBuild})
 	}

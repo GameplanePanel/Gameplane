@@ -313,4 +313,28 @@ spec:
       ports:
         - { protocol: TCP, port: 8090 }
         - { protocol: TCP, port: 9091 }
+    # File-only pods of stopped servers, and backup archive workers: the other
+    # side of gateway-to-files and gateway-to-archive-workers above.
+    - to:
+        {{- range $namespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gameplane-files
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 8090 }
+    - to:
+        {{- range $namespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+          podSelector:
+            matchExpressions:
+              - { key: gameplane.local/archive-worker, operator: In, values: [export, receive] }
+        {{- end }}
+      ports:
+        - { protocol: TCP, port: 9443 }
 {{- end }}

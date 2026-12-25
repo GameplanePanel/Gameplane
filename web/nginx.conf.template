@@ -51,10 +51,13 @@ map $http_accept $is_html {
 #                         and the external IdP), so SSO breaks without this.
 #   …/files|logs/download the file/log download links navigate the browser
 #                         straight at the API (Files.tsx / Logs.tsx).
+#   /backups/…:download   the backup archive link (BackupDownloadDialog.tsx).
+#                         Browsers may ask for text/html on a download link.
 map $uri $force_proxy {
     default                                        0;
     "~^/auth/"                                     1;
     "~^/servers/[^/]+/(files|logs)/download"       1;
+    "~^/backups/[^/]+:download$"                   1;
 }
 
 # Serve the SPA shell only for a genuine client-route navigation: an HTML
