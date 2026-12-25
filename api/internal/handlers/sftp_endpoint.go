@@ -87,6 +87,18 @@ func localSFTPFingerprint(k *kube.Client, ns, secretName string) func(ctx contex
 	}
 }
 
+// currentSFTPFingerprint fingerprints the host key Secret that m names at the time of each call. Without an
+// installed endpoint there is no Secret to read.
+func currentSFTPFingerprint(m SFTPClusterMount) func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		now := m.current()
+		if now.HostKeySecret == "" {
+			return "", nil
+		}
+		return localSFTPFingerprint(now.Kube, now.Namespace, now.HostKeySecret)(ctx)
+	}
+}
+
 // clusterExists reports whether name is the panel's own cluster or a Cluster registration.
 func clusterExists(defaultID string, k *kube.Client) func(ctx context.Context, name string) (bool, error) {
 	return func(ctx context.Context, name string) (bool, error) {
@@ -165,8 +177,9 @@ func splitSFTPAddress(addr string, defaultPort int) (string, int) {
 // cluster only while the SFTP endpoint is deployed and its public address is configured; otherwise it reports
 // no endpoint, which the personal page shows as null.
 func LocalSFTPEndpointSource(m SFTPClusterMount, defaultCluster string) SFTPEndpointSource {
-	fingerprint := localSFTPFingerprint(m.Kube, m.Namespace, m.HostKeySecret)
+	fingerprint := currentSFTPFingerprint(m)
 	return func(ctx context.Context, cluster string) (SFTPEndpoint, bool) {
+		m := m.current()
 		if !m.Enabled || cluster != defaultCluster || m.PublicAddress == "" {
 			return SFTPEndpoint{}, false
 		}

@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"os"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
@@ -133,7 +132,7 @@ func (in templateInputs) checkReferences(ctx context.Context, k *kube.Client, gs
 			return in.rconKey != "" && secret.Annotations["gameplane.local/rcon-server-"+string(gs.GetUID())] == in.rconKey &&
 				(len(secret.OwnerReferences) == 0 || generated && soleServerOwner(secret, gs.GetName(), gs.GetUID()))
 		default:
-			return sa.ProviderSecretAllowed(name, string(secret.Type), secret.Labels, secret.Annotations, len(secret.OwnerReferences), os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET"))
+			return sa.ProviderSecretAllowed(name, string(secret.Type), secret.Labels, secret.Annotations, len(secret.OwnerReferences), sa.SFTPHostKeySecret())
 		}
 	}
 	for purpose, name := range in.links {

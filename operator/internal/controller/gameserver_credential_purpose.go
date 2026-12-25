@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -19,7 +18,7 @@ import (
 var errCredentialPurpose = errors.New("secret is reserved for a different purpose")
 
 func hostKeySecret() string {
-	return os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET")
+	return sa.SFTPHostKeySecret()
 }
 
 func serviceSecret(sec *corev1.Secret) bool {
