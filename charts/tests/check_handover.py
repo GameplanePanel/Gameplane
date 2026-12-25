@@ -76,6 +76,8 @@ def check_list():
         kind, name, addon = fields
         assert kind in KINDS, fields
         assert addon in ADDONS, fields
+        # The one name the hook fills in: the namespace of the shared credentials.
+        name = re.sub(r"^\$controlPlaneNamespace(?=-)", "panel-credentials", name)
         assert re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", name), fields
     assert len({(kind, name) for kind, name, _ in lines}) == len(lines), "an object is listed twice"
     # An add-on with a line here must also be refused as an old setting,

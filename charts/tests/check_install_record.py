@@ -10,6 +10,7 @@ from check_gateway import one, render
 KEYS = {
     "version", "gamesNamespaces", "networkPolicies", "apiEnabled", "operatorEnabled", "standalone",
     "imageRegistry", "imageTag", "podSecurityVersion", "clusterID", "databaseInstances", "databaseBackup",
+    "controlPlaneNamespace", "apiServerCIDRs", "kubeletCIDRs", "privateCIDRs", "ciliumPolicies",
 }
 ADDONS = ["dns", "sftp", "mcp-server", "audit-syslog-bridge", "telemetry-receiver", "monitoring", "node-diagnostics"]
 
@@ -50,6 +51,10 @@ def main():
     assert data["imageTag"] == "dev", "an install that pins a tag passes it on to its add-ons"
     assert data["podSecurityVersion"] == "v1.34"
     assert data["clusterID"] == ""
+    assert data["controlPlaneNamespace"] == "gameplane-system-credentials"
+    # Unset address ranges stay empty, so an add-on applies the same fallback as the main chart.
+    assert (data["apiServerCIDRs"], data["kubeletCIDRs"], data["ciliumPolicies"]) == ("", "", "auto")
+    assert data["privateCIDRs"] == "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16"
     # No bundled database: the monitoring add-on renders nothing for one.
     assert (data["databaseInstances"], data["databaseBackup"]) == ("0", "false")
     assert addon_mounts(default, "Deployment", "gameplane-api", "api") == sorted(ADDONS)
@@ -57,11 +62,15 @@ def main():
 
     custom = record(render({
         "gamesNamespace": "games-a", "operator": {"gameNamespaces": ["games-b", "games-a"]},
-        "networkPolicies": {"enabled": False}, "image": {"registry": "mirror.example/gameplane"},
+        "networkPolicies": {"enabled": False, "apiServerCIDRs": ["192.0.2.1/32", "2001:db8::1/128"],
+                            "kubeletCIDRs": ["192.0.2.0/24"], "ciliumPolicies": "never"},
+        "image": {"registry": "mirror.example/gameplane"},
         "podSecurity": {"version": "v1.33"},
     }, namespace="panel"), namespace="panel")
     assert custom["gamesNamespaces"] == "games-a,games-b", custom["gamesNamespaces"]
     assert custom["networkPolicies"] == "false"
+    assert custom["apiServerCIDRs"] == "192.0.2.1/32,2001:db8::1/128"
+    assert (custom["kubeletCIDRs"], custom["ciliumPolicies"]) == ("192.0.2.0/24", "never")
     assert custom["imageRegistry"] == "mirror.example/gameplane"
     assert custom["podSecurityVersion"] == "v1.33"
 
