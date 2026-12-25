@@ -19,7 +19,7 @@
 - [x] Success criteria are technology-agnostic (no implementation details)
 - [x] All acceptance scenarios are defined
 - [x] Edge cases are identified
-- [ ] Scope is clearly bounded
+- [x] Scope is clearly bounded
 - [x] Dependencies and assumptions identified
 
 ## Feature Readiness
@@ -31,4 +31,4 @@
 
 ## Notes
 
-- Scope stays unchecked until OD-2 is settled: it decides whether User Story 3 is part of the feature.
+- OD-1 and OD-2 settled 2026-12-25. No open decisions.

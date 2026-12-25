@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-25
 
-**Status**: Draft; OD-1 is settled, OD-2 is open and the text follows its recommended option (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
+**Status**: Ready for planning; OD-1 and OD-2 were settled by the maintainer on 2026-12-25 (see [OPEN-DECISIONS.md](OPEN-DECISIONS.md))
 
 **Input**: User description: "show a changelog when updating module so important info are not lost"
 
