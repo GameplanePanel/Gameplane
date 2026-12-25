@@ -49,7 +49,7 @@ were added and verified on **2026-09-26**.
 | `audit-syslog-bridge/` (submodule) | Go | 0 (stdlib only) | Standalone HTTP-JSON → syslog relay for the audit webhook sink |
 | `telemetry-receiver/` | Go | 3 | Standalone collector for the API's usage telemetry (daily counts; extended reports add a random install ID and its public key; on by default for new installs; `api.telemetry.enabled=false` turns it off) |
 | `sentinel/` | Go | 2 | Wake-on-connect listener holding ports for sleeping pods |
-| `capture-sidecar/` (submodule) | Go | 4 | Ephemeral AF_PACKET packet capture sidecar with BPF filtering |
+| `capture-sidecar/` (submodule) | Go | 3 | Ephemeral AF_PACKET packet capture sidecar with BPF filtering |
 | `tunnel/` (submodule) | Go | 1 (`tailscale.com`) | Relay client supervisor for frp/Tailscale/playit |
 | `gp-module/` | Go | 2 | Module authoring CLI: scaffold, offline validate, dry-run preview, OCI package |
 | `mcp-server/` (submodule) | Go | 5 | Standalone, strictly read-only MCP server for AI-assisted cluster diagnostics |
@@ -367,8 +367,7 @@ trade-off). Direct deps from `capture-sidecar/go.mod`:
 | Dependency | Version | Why |
 |---|---|---|
 | `github.com/gopacket/gopacket` | v1.8.1 | `internal/capture/writer.go`/`afpacket.go` — `AF_PACKET` socket capture via `gopacket/afpacket`, plus pcap-format frame writing via `pcapgo`/`layers` |
-| `github.com/packetcap/go-pcap` | v0.0.0-20260731105150-c86974bbfbcd | `internal/capture/filter.go` — compiles the tcpdump-style filter expression to BPF without requiring libpcap at runtime | <!-- doc-versions: dependency -->
-| `golang.org/x/net` | v0.65.0 | `internal/capture/filter.go`/`afpacket.go` — `x/net/bpf`: assembling the classic-BPF program attached to the AF_PACKET socket | <!-- doc-versions: dependency -->
+| `golang.org/x/net` | v0.65.0 | `internal/capture/program.go`/`afpacket.go` — `x/net/bpf`: the BPF instructions a capture filter compiles to, their assembly for the AF_PACKET socket, and the userspace check | <!-- doc-versions: dependency -->
 
 ### tunnel
 
