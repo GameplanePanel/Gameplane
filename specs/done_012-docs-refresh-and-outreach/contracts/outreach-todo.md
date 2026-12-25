@@ -6,6 +6,25 @@
 
 ---
 
+## Amendment 2026-12-25
+
+Asked for by the maintainer: bring the outreach record up to date and add where
+Gameplane can be talked about. Where this section differs from the text below,
+this section wins; the rest is kept as the record of the original feature.
+
+- `outreach.md` may list more targets than the original three, and also holds a
+  table of communities with their posting rules and a shared fact list.
+- A deferred target that is re-evaluated gets a new row; its old row stays
+  unchanged. A target can therefore have more than one row.
+- Exception to OD-5: agents do not draft content for venues that ban or refuse AI-written
+  text (Awesome-Selfhosted, Hacker News, LinuxFr). They list facts and link the
+  rules, and the maintainer writes the submission. The Awesome-Selfhosted
+  template that stood under Target 2 was removed for this reason.
+- Submission templates for the other targets now live in `outreach.md`; the ones
+  below describe v0.2.0-beta.8 and must not be submitted.
+
+---
+
 ## File Location and Purpose (FR-020, Rule 16)
 
 **Path**: `specs/done_012-docs-refresh-and-outreach/outreach.md`  
@@ -213,31 +232,7 @@ Repository:        https://github.com/GameplanePanel/Gameplane
 
 **Deferred reason**: Per OD-6 recommendation, this target is included in outreach.md with a deferred status and future-eligibility date. When the date arrives (2026-10-22), the entry may be re-evaluated (but is not state-changed; a new process would be required).
 
-**Submission Template** (prepared but not submitted until eligible):
-
-```yaml
-# awesome-selfhosted-data submission format
-# File: software/gameplane.yml
-
-Title:       Gameplane
-URL:         https://github.com/GameplanePanel/Gameplane
-License:     AGPL-3.0-or-later
-Description: |
-  Kubernetes-native game server control panel. Features:
-  - Idle auto-sleep with configurable wake windows
-  - Multi-cluster GameServer registration
-  - RBAC with three built-in roles (admin/operator/viewer)
-  - Restic backups to S3-compatible storage
-  - OIDC authentication (Keycloak, Google, GitHub)
-  - OCI bundle game templates via ModuleSource
-  - Supports Minecraft, Terraria, and custom games
-  - Helm chart deployment on k3s homelab to production
-  
-  Beta status: feature-complete for v1 scope, stabilized for external testing.
-
-Category:    Games - Administrative Utilities & Control Panels
-Tags:        [Kubernetes, Game Servers, Self-Hosted, DevOps, AGPL]
-```
+**Submission Template**: removed 2026-12-25. Awesome-Selfhosted bans AI-written contributions, so the maintainer writes this entry. See the [facts](../outreach.md#awesome-selfhosted-facts-only).
 
 **Submission URL**: https://github.com/awesome-selfhosted/awesome-selfhosted-data/pulls
 
