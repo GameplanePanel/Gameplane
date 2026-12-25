@@ -55,9 +55,10 @@ The chart also creates a Secret named `gameplane-sftp-host-key` with the SSH
 host key. It is created once and kept when you uninstall, so clients do not
 see a changed key after an upgrade. To bring your own key, set
 `sftp.hostKeySecret` to a Secret with a `host_key` entry in PEM format.
-For GitOps or offline renders (`helm template`, Argo CD), set `sftp.hostKeySecret`
-and the service token secret explicitly, because the chart cannot look up
-existing Secrets there and would otherwise generate new values on every render.
+The service token the SFTP pod uses to talk to the API works the same way: the
+chart creates `gameplane-sftp-service-token` once, unless `sftp.serviceTokenSecret`
+names a Secret of yours. With Argo CD or `helm template`, make both Secrets
+yourself, as described in [Argo CD and offline renders](#argo-cd-and-offline-renders).
 
 Check that the pod is running:
 
@@ -67,6 +68,43 @@ kubectl -n gameplane get deploy gameplane-sftp
 
 With `sftp.enabled` false (the default), the chart creates none of the SFTP
 objects, and the profile page has no SFTP section.
+
+### Argo CD and offline renders
+
+Argo CD and `helm template` cannot look up the Secrets already in the cluster,
+so the chart would generate a new host key and a new service token on every
+render. Each sync would then change the host key clients have pinned, and
+logins would fail because the API and the SFTP pod hold different tokens. Create
+both Secrets once, in the release namespace, before you turn SFTP on:
+
+```sh
+umask 077
+ssh-keygen -t ed25519 -N '' -C gameplane-sftp -f sftp_host_key
+printf 'gpsftps_%s' "$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')" > sftp_token
+kubectl -n gameplane-system create secret generic sftp-host-key-v1 \
+  --from-file=host_key=sftp_host_key
+kubectl -n gameplane-system create secret generic sftp-service-token-v1 \
+  --from-file=token=sftp_token
+rm sftp_host_key sftp_host_key.pub sftp_token
+```
+
+Then name them in the values:
+
+```yaml
+sftp:
+  enabled: true
+  hostKeySecret: sftp-host-key-v1
+  serviceTokenSecret: sftp-service-token-v1
+```
+
+The token must be `gpsftps_` followed by exactly 43 characters, with no newline
+at the end; the API ignores any other value and logs
+`seed sftp service token`. To move an existing install without changing its host
+key, copy the `host_key` value of `gameplane-sftp-host-key` into your Secret
+instead of making a new key.
+
+To replace either value, create a Secret with a new name and change the
+reference. That restarts the pods that read it.
 
 ## Set up your credentials
 
