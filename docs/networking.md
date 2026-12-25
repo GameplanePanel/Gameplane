@@ -407,6 +407,21 @@ created before the upgrade that introduced it. A hostname that doesn't
 resolve to its server would now be shown to players, so before upgrading,
 check each such hostname, or clear it where it isn't the name players use.
 
+### Service annotations
+
+`spec.networking.serviceAnnotations` (**Settings → Networking → Service
+annotations**) is copied to the server's Kubernetes Service, for settings of a
+cloud load balancer or of external-dns.
+
+Only an admin can add, change or remove these annotations, because external-dns
+can read both a DNS name and the address it points to from them. An admin here
+is a user with the admin role, or with every permission (`*`) on the server's
+namespace. Other users keep the annotations an admin set when they edit the
+server: a save that changes some of them is refused, and a save that leaves
+them all out keeps them. They cannot create a server with annotations, or clone
+one that has them. The same limit applies to
+[DNS public mappings](dns.md#public-mappings).
+
 ### Default player hostname per game template
 
 Set `operator.templateHostnames` in your Helm values to advertise a shared
