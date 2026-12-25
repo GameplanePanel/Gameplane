@@ -1,13 +1,14 @@
-{{- if and .Values.prometheusRules.enabled (eq (include "gameplane.operatorEnabled" .) "true") }}
-{{- $namespaces := join "|" (include "gameplane.operatorGameNamespaces" . | fromJsonArray) }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- if and .Values.rules.enabled $install.operatorEnabled }}
+{{- $namespaces := join "|" (splitList "," $install.gamesNamespaces) }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
   name: gameplane-workloads
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
-    {{- with .Values.prometheusRules.labels }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
+    {{- with .Values.rules.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:

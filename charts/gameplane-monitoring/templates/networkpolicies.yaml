@@ -1,0 +1,63 @@
+{{- /*
+The rules that let Prometheus reach metrics ports the main install keeps
+closed. NetworkPolicies add up, so these open their one port and change
+nothing else. Rendered only once serviceMonitors.scrapeNamespaceSelector names
+the namespace of Prometheus.
+*/ -}}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- $selector := .Values.serviceMonitors.scrapeNamespaceSelector }}
+{{- if and .Values.serviceMonitors.enabled $selector }}
+{{- if and $install.operatorEnabled $install.networkPolicies }}
+{{- range $namespace := splitList "," $install.gamesNamespaces }}
+---
+# F-216: opens only the agent's plain-HTTP metrics port 9090, never the
+# mTLS control port 8090; rationale in agent/specs.md's /metrics section.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-agent
+  namespace: {{ $namespace }}
+  labels: {{- include "gameplane-lib.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gameplane-game
+  policyTypes: [Ingress]
+  ingress:
+    {{- include "gameplane-lib.scrapeIngress" (dict "selector" $selector "port" 9090) | nindent 4 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-tunnel
+  namespace: {{ $namespace }}
+  labels: {{- include "gameplane-lib.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gameplane-tunnel
+  policyTypes: [Ingress]
+  ingress:
+    {{- include "gameplane-lib.scrapeIngress" (dict "selector" $selector "port" 8091) | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- if gt (int $install.databaseInstances) 0 }}
+---
+# Metrics of each copy of the bundled panel database (spec 055). The main
+# chart's gameplane-db policy always closes this port, so this rule does not
+# depend on networkPolicies.enabled.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-to-database
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: gameplane-db
+  policyTypes: [Ingress]
+  ingress:
+    {{- include "gameplane-lib.scrapeIngress" (dict "selector" $selector "port" 9187) | nindent 4 }}
+{{- end }}
+{{- end }}

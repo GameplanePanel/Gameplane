@@ -233,12 +233,7 @@ spec:
     {{- $monitor := $r.serviceMonitor | default dict }}
     {{- with $monitor.scrapeNamespaceSelector }}
     {{- if $monitor.enabled }}
-    - from:
-        - namespaceSelector:
-            {{- toYaml . | nindent 12 }}
-      ports:
-        - protocol: TCP
-          port: 8081
+    {{- include "gameplane-lib.scrapeIngress" (dict "selector" . "port" 8081) | nindent 4 }}
     {{- end }}
     {{- end }}
     {{- end }}

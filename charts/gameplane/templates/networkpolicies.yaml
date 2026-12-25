@@ -1,9 +1,8 @@
 {{- if (eq (include "gameplane.operatorEnabled" .) "true") }}
 {{- if .Values.networkPolicies.enabled }}
 {{- /*
-Every managed game namespace gets the rules that let the control plane (and an opted-in
-Prometheus) reach game, file-only and archive worker pods: the operator writes per-server
-ingress policies in all of them, so without these rules those pods are closed to the API.
+Every managed game namespace gets the rules that let the control plane reach
+game, file-only and archive worker pods: the operator writes per-server ingress policies in all of them, so without these rules those pods are closed to the API.
 The baseline (default deny, egress, probes, sentinel) stays in the primary namespace, and
 covers every managed namespace only under networkPolicies.tenantIsolation.
 */ -}}
@@ -235,51 +234,6 @@ spec:
               app.kubernetes.io/instance: {{ .Release.Name }}
       ports:
         - { protocol: TCP, port: 9091 }
-{{- end }}
-{{- with .Values.serviceMonitors.scrapeNamespaceSelector }}
-{{- if $.Values.serviceMonitors.enabled }}
----
-# F-216: opens only the agent's plain-HTTP metrics port 9090, never the
-# mTLS control port 8090; rationale in agent/specs.md's /metrics section.
-# Rendered only once an operator opts in via
-# serviceMonitors.scrapeNamespaceSelector; left empty, this stays exactly
-# as restrictive as before.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-prometheus-to-agent
-  namespace: {{ $namespace }}
-  labels: {{- include "gameplane.labels" $ | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: gameplane-game
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - namespaceSelector:
-            {{- toYaml . | nindent 12 }}
-      ports:
-        - { protocol: TCP, port: 9090 }
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-prometheus-to-tunnel
-  namespace: {{ $namespace }}
-  labels: {{- include "gameplane.labels" $ | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: gameplane-tunnel
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - namespaceSelector:
-            {{- toYaml . | nindent 12 }}
-      ports:
-        - { protocol: TCP, port: 8091 }
-{{- end }}
 {{- end }}
 {{- if $baseline }}
 {{- $probeIngress := and (eq (include "gameplane.operatorEnabled" .) "true") (.Values.networkPolicies.probeIngress | default dict).enabled }}

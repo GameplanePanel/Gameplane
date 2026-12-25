@@ -1,5 +1,7 @@
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- $namespaces := splitList "," $install.gamesNamespaces }}
 {{- if .Values.serviceMonitors.enabled }}
-{{- if (eq (include "gameplane.operatorEnabled" .) "true") }}
+{{- if $install.operatorEnabled }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -7,7 +9,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: gameplane-operator
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   selector: { app.kubernetes.io/name: gameplane-operator }
   ports:
@@ -19,7 +21,7 @@ metadata:
   name: gameplane-operator
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with .Values.serviceMonitors.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -30,14 +32,14 @@ spec:
     - { port: metrics, interval: 30s, relabelings: [{ targetLabel: gameplane_component, replacement: operator }] }
 ---
 {{- end }}
-{{- if (eq (include "gameplane.apiEnabled" .) "true") }}
+{{- if $install.apiEnabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: gameplane-api
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with .Values.serviceMonitors.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -54,20 +56,20 @@ spec:
   rationale (rejected client-cert approach, containerPort naming) lives in
   agent/specs.md's /metrics section — this is a pointer, not a copy.
 */}}
-{{- if (eq (include "gameplane.operatorEnabled" .) "true") }}
+{{- if $install.operatorEnabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: gameplane-agent
-  namespace: {{ .Values.gamesNamespace }}
+  namespace: {{ first $namespaces }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with .Values.serviceMonitors.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
   namespaceSelector:
-    matchNames: {{ include "gameplane.operatorGameNamespaces" . }}
+    matchNames: {{ $namespaces | toJson }}
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-game }
   podMetricsEndpoints:
@@ -84,15 +86,15 @@ apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: gameplane-tunnel
-  namespace: {{ .Values.gamesNamespace }}
+  namespace: {{ first $namespaces }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with .Values.serviceMonitors.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:
   namespaceSelector:
-    matchNames: {{ include "gameplane.operatorGameNamespaces" . }}
+    matchNames: {{ $namespaces | toJson }}
   selector:
     matchLabels: { app.kubernetes.io/name: gameplane-tunnel }
   podMetricsEndpoints:
@@ -105,7 +107,7 @@ spec:
         - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_instance]
           targetLabel: server
 {{- end }}
-{{- if and (include "gameplane.database" . | fromJson).bundled (eq (include "gameplane.databaseScraped" .) "true") }}
+{{- if eq (include "gameplane-monitoring.databaseScraped" .) "true" }}
 ---
 # The copies of the bundled panel database (spec 055).
 apiVersion: monitoring.coreos.com/v1
@@ -114,7 +116,7 @@ metadata:
   name: gameplane-db
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with .Values.serviceMonitors.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

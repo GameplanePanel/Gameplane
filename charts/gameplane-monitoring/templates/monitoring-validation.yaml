@@ -1,3 +1,5 @@
-{{- if and (eq (include "gameplane.operatorEnabled" .) "true") .Values.serviceMonitors.enabled .Values.networkPolicies.enabled (not .Values.serviceMonitors.scrapeNamespaceSelector) (not .Values.serviceMonitors.externallyManagedPolicy) }}
-{{- fail "serviceMonitors.enabled with networkPolicies.enabled requires serviceMonitors.scrapeNamespaceSelector (for example matchLabels: {kubernetes.io/metadata.name: monitoring}); alternatively set serviceMonitors.externallyManagedPolicy=true and supply your own scrape ingress policies" }}
+{{- include "gameplane-lib.preflight" (dict "root" . "requires" list) }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- if and $install.operatorEnabled .Values.serviceMonitors.enabled $install.networkPolicies (not .Values.serviceMonitors.scrapeNamespaceSelector) (not .Values.serviceMonitors.externallyManagedPolicy) }}
+{{- fail "serviceMonitors.enabled on an install with networkPolicies.enabled requires serviceMonitors.scrapeNamespaceSelector (for example matchLabels: {kubernetes.io/metadata.name: monitoring}); alternatively set serviceMonitors.externallyManagedPolicy=true and supply your own scrape ingress policies" }}
 {{- end }}
