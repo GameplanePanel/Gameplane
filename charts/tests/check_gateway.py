@@ -126,7 +126,7 @@ def main():
     policy = one(objects, "NetworkPolicy", "gameplane-gateway")["spec"]
     assert policy["policyTypes"] == ["Ingress", "Egress"]
     assert policy["ingress"] == [{"from": [{"ipBlock": {"cidr": "10.20.30.40/32"}}], "ports": [{"protocol": "TCP", "port": 8443}]}]
-    assert {port["port"] for rule in policy["egress"] for port in rule["ports"]} == {53, 443, 6443, 8090, 9091}
+    assert {port["port"] for rule in policy["egress"] for port in rule["ports"]} == {53, 443, 6443, 8090, 9091, 9443}
     for ingress in [obj for obj in objects if obj["kind"] == "NetworkPolicy" and obj["metadata"]["name"] == "gameplane-gateway-to-agent"]:
         assert {port["port"] for port in ingress["spec"]["ingress"][0]["ports"]} == {8090, 9091}
     assert "--capture-enabled=false" in container["args"]
