@@ -1,0 +1,79 @@
+name: token expiry
+
+# Opens an issue 3 days before a CI token expires, or when it no longer works,
+# and closes it once the token is renewed (hack/check_token_expiry.py).
+#
+# To cover another GitHub token, add its secret name to CHECK_TOKENS and pass
+# the secret in `env` in both jobs. Dependabot secrets cannot be read here: a
+# run only gets them when Dependabot itself starts it.
+#
+# On a pull request that changes the check, the script's unit tests run, and
+# the check runs once without touching issues. Its result is an annotation on the run.
+on:
+  schedule:
+    - cron: "15 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "hack/check_token_expiry.py"
+      - "hack/test_check_token_expiry.py"
+      - ".github/workflows/token-expiry.yaml"
+
+permissions: {}
+
+concurrency:
+  group: token-expiry-${{ github.event_name == 'pull_request' && github.ref || 'check' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: token expiry unit tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run unit tests
+        run: python3 hack/test_check_token_expiry.py -v
+
+      - name: Check the tokens without touching issues
+        # Pull requests from forks and from Dependabot get no Actions secrets.
+        if: >-
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]'
+        env:
+          CHECK_TOKENS: SCREENSHOT_BOT_PAT
+          SCREENSHOT_BOT_PAT: ${{ secrets.SCREENSHOT_BOT_PAT }}
+        run: python3 hack/check_token_expiry.py --dry-run
+
+  check:
+    name: check token expiry
+    # Scheduled runs use the default branch; keep manual runs there too so a
+    # branch's copy of the script never gets the write token. A fork has none
+    # of these secrets, so it would only open a false issue.
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.repository == 'GameplanePanel/Gameplane' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write # open and close the expiry issue
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tokens
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE_ASSIGNEE: ValgulNecron
+          CHECK_TOKENS: SCREENSHOT_BOT_PAT
+          SCREENSHOT_BOT_PAT: ${{ secrets.SCREENSHOT_BOT_PAT }}
+        run: python3 hack/check_token_expiry.py
