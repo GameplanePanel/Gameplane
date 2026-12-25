@@ -128,7 +128,7 @@ After the stack merges: T113 to T116.
 - [x] T051 [US3] After the sign-off: `test/e2e/monitoring_e2e_test.go` and the `monitoring` bucket install the add-on.
 - [x] T052 [US1] `TestAddon_UpgradeSplit_Monitoring`: rules, monitors and dashboards exist with the same names after the move; the refusal lists all three old settings when all are on.
 - [x] T053 [P] Update `docs/monitoring.md` commands that would be wrong on merge, and `charts/gameplane-monitoring/README.md`.
-- [ ] T054 Open PR 3 on the stack.
+- [x] T054 Open PR 3 on the stack.
 
 ## Phase 5: DNS add-on (PR 4)
 
