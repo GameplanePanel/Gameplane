@@ -123,9 +123,13 @@ def check_who_manages_zones(chart):
 def check_images(chart):
     objects = render(chart, dns("cloudflare", hub={"image": {"tag": "hub-tag"}}, managerImage={"repository": "mirror.example/manager"}))
     assert pod(objects, "gameplane-dns-hub")["containers"][0]["image"] == "registry.example/gameplane/dns-hub:hub-tag"
-    assert pod(objects, "gameplane-dns-cloudflare")["containers"][0]["image"] == "mirror.example/manager:0.6.4"
-    plain = render(chart, dns("cloudflare"))
-    assert pod(plain, "gameplane-dns-cloudflare")["containers"][0]["image"] == "registry.example/gameplane/dns-manager:0.6.4"
+    # A chart from a checkout runs the edge images unless a tag is given.
+    assert pod(objects, "gameplane-dns-cloudflare")["containers"][0]["image"] == "mirror.example/manager:edge"
+    plain = pod(render(chart, dns("cloudflare")), "gameplane-dns-cloudflare")["containers"][0]
+    assert (plain["image"], plain["imagePullPolicy"]) == ("registry.example/gameplane/dns-manager:edge", "Always"), plain
+    pinned = render(chart, dns("cloudflare", image={"registry": "registry.example/gameplane", "tag": "0.6.4"}))
+    pinned = pod(pinned, "gameplane-dns-cloudflare")["containers"][0]
+    assert (pinned["image"], pinned["imagePullPolicy"]) == ("registry.example/gameplane/dns-manager:0.6.4", "IfNotPresent"), pinned
 
 
 def check_monitoring(chart):
