@@ -132,7 +132,7 @@ specs/059-module-update-changelog/
 │   ├── cluster-objects.md
 │   └── rest-api.md
 ├── checklists/requirements.md
-└── tasks.md             # made by /speckit-tasks
+└── tasks.md
 ```
 
 ### Source Code (repository root)
