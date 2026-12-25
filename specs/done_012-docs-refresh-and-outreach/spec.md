@@ -145,7 +145,7 @@ An evaluator exploring the Gameplane README wants to see what the dashboard look
 
 **FR-020**: A persistent to-do list MUST be created in specs/done_012-docs-refresh-and-outreach/ listing the three target external directories and the status of each submission.
 
-**FR-021**: The to-do list MUST include entries for: (a) AlternativeTo.net submission, (b) Awesome-Selfhosted PR, (c) Awesome-Kubernetes submission.
+**FR-021**: The to-do list MUST include entries for: (a) AlternativeTo.net submission, (b) Awesome-Selfhosted PR, (c) Awesome-Kubernetes submission. (Amended 2026-12-25: it may list further targets and communities, see the [contract amendment](./contracts/outreach-todo.md#amendment-2026-12-25).)
 
 **FR-022**: Each entry MUST track a status field (e.g., "pending", "submitted [DATE]", "in-progress [DATE]", "rejected [DATE, reason]"). Status updates MUST be committed to git.
 

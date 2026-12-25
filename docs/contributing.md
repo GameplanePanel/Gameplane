@@ -485,9 +485,9 @@ full list of packages is in [`install.md`](install.md).
 
 ## Community Visibility & Outreach
 
-[External Directory Submissions](../specs/done_012-docs-refresh-and-outreach/outreach.md)
+[Outreach tracker](../specs/done_012-docs-refresh-and-outreach/outreach.md)
 
-The project maintains a tracked list of external directory submissions
-(AlternativeTo, Awesome-Selfhosted, Awesome-Kubernetes) to grow
-visibility and discoverability. See the outreach tracker for submission
-status and history.
+The tracker lists the directories Gameplane was submitted to, the communities
+where it can be talked about with their posting and AI rules, and the facts to
+use in a post. Read it before posting about Gameplane: some places ban
+AI-written text or AI-assisted projects.
