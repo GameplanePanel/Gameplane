@@ -9,4 +9,4 @@ If you already set `sftp.serviceTokenSecret` without `sftp.apiURL`, check
 before upgrading that the Secret exists and holds a valid token, because it is
 used from now on. The SFTP server also limits how many extension requests one
 session runs at once, so a signed-in client can no longer use up the pod's
-memory. [PR #NNN](https://github.com/GameplanePanel/Gameplane/pull/NNN)
+memory. [PR #1404](https://github.com/GameplanePanel/Gameplane/pull/1404)
