@@ -37,8 +37,23 @@ import (
 //   - oci: a docker config JSON under .dockerconfigjson (the
 //     kubernetes.io/dockerconfigjson shape);
 //   - git, http: "token", or "username" and "password".
+//
+// A git or http credential is sent to the URL of the source, and anyone with
+// themes:manage chooses that URL. So the Secret itself must say where it may
+// go: the admin who made it annotates it with the exact source URL
+// (gitSourceURLAnnotation, httpSourceURLAnnotation), the same annotations the
+// operator asks of a ModuleSource credential. A Secret without the annotation,
+// or with another URL, is never sent. An oci credential needs no annotation:
+// a docker config already names the registries it is for, and
+// ociCredentialFunc sends an entry to that registry only.
 
 const (
+	// gitSourceURLAnnotation and httpSourceURLAnnotation bind a credential
+	// Secret to the one source URL it may be sent to. They are the annotations
+	// of ModuleSource credentials (operator/internal/modsrc).
+	gitSourceURLAnnotation  = "gameplane.local/git-source-url"
+	httpSourceURLAnnotation = "gameplane.local/http-source-url"
+
 	// gitHTTPUsername is the user name sent with a token for git sources. Forges
 	// accept a token as the password with any user name.
 	gitHTTPUsername = "gameplane"
@@ -108,11 +123,43 @@ func (s *Service) secretStore() (kube.SecretStore, error) {
 	return st, nil
 }
 
-// readCredential returns the Secret data of the credential of src. It returns
-// nil when the source names no Secret. A named Secret that cannot be read, holds
-// no data, or lacks the keys its source type needs is an error; the error names
-// the Secret but never its values.
-func (s *Service) readCredential(ctx context.Context, src db.ThemeSource) (map[string][]byte, error) {
+// sourceCredential returns the Secret data to use for a pull of src, whose
+// decoded settings are sp. It returns nil when the source names no Secret. On
+// top of readCredential it refuses a git or http credential whose Secret is not
+// annotated with the URL of the source, so a Secret is only ever sent to the
+// destination its owner wrote on it.
+func (s *Service) sourceCredential(ctx context.Context, src db.ThemeSource, sp sourceSpec) (map[string][]byte, error) {
+	sec, err := s.readCredential(ctx, src)
+	if err != nil || sec == nil {
+		return nil, err
+	}
+	var annotation, url string
+	switch src.Type {
+	case "git":
+		annotation = gitSourceURLAnnotation
+		if sp.Git != nil {
+			url = sp.Git.URL
+		}
+	case "http":
+		annotation = httpSourceURLAnnotation
+		if sp.HTTP != nil {
+			url = sp.HTTP.URL
+		}
+	default:
+		return sec.Data, nil
+	}
+	if url == "" || sec.Annotations[annotation] != url {
+		return nil, fmt.Errorf("credential Secret %s is not allowed for this source: an administrator must set its annotation %s to the exact source URL", sec.Name, annotation)
+	}
+	return sec.Data, nil
+}
+
+// readCredential returns the credential Secret of src. It returns nil when the
+// source names no Secret. A named Secret that cannot be read, holds no data, or
+// lacks the keys its source type needs is an error; the error names the Secret
+// but never its values. Callers that send the credential use sourceCredential,
+// which also checks where the Secret may go.
+func (s *Service) readCredential(ctx context.Context, src db.ThemeSource) (*corev1.Secret, error) {
 	if src.CredentialRef == nil || *src.CredentialRef == "" {
 		return nil, nil
 	}
@@ -140,7 +187,7 @@ func (s *Service) readCredential(ctx context.Context, src db.ThemeSource) (map[s
 			return nil, fmt.Errorf("credential Secret %s needs a token key, or username and password keys", name)
 		}
 	}
-	return existing.Data, nil
+	return existing, nil
 }
 
 // ociHost returns the registry host of an oci source URL (registry/repository).
