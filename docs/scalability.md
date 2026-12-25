@@ -116,19 +116,19 @@ runs, which are in this file's history. The columns are explained
 the sign-ins at the start of the run. It is not a cost per server.
 
 <!-- monthly-run:start -->
-Last run: 2026-12-25, commit `46dcaf3a`, Kubernetes v1.37.0, 4 CPUs and 16 GB memory ([run](https://github.com/GameplanePanel/Gameplane/actions/runs/51787539808)).
+Last run: 2026-12-25, commit `44cb5c03`, Kubernetes v1.37.0, 4 CPUs and 16 GB memory ([run](https://github.com/GameplanePanel/Gameplane/actions/runs/51813573151)).
 
 | Servers | Workers busy, of 8 | Operator CPU / memory | One new server to `Running`, median | Operator restart until caught up |
 | --- | --- | --- | --- | --- |
-| 10 | 0.02 | 0.01 / 83 MiB | 21 s | 18 s |
-| 50 | 0.13 | 0.03 / 90 MiB | 21 s | 19 s |
-| 100 | 0.27 | 0.06 / 98 MiB | 21 s | 20 s |
+| 10 | 0.02 | 0.01 / 83 MiB | 21 s | 19 s |
+| 50 | 0.16 | 0.03 / 90 MiB | 21 s | 19 s |
+| 100 | 0.34 | 0.07 / 98 MiB | 21 s | 22 s |
 
 | Servers | Server list, p50 / p95 | One server's page, p50 / p95 | API CPU / memory |
 | --- | --- | --- | --- |
-| 10 | 9 / 12 ms | 3 / 4 ms | 0.01 / 261 MiB |
-| 50 | 30 / 66 ms | 3 / 4 ms | 0.04 / 91 MiB |
-| 100 | 55 / 115 ms | 4 / 5 ms | 0.08 / 103 MiB |
+| 10 | 9 / 14 ms | 4 / 4 ms | 0.01 / 260 MiB |
+| 50 | 30 / 40 ms | 4 / 4 ms | 0.04 / 93 MiB |
+| 100 | 88 / 156 ms | 4 / 6 ms | 0.09 / 102 MiB |
 <!-- monthly-run:end -->
 
 ## With #1370 only
