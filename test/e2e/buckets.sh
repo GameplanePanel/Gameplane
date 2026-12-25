@@ -270,7 +270,8 @@ EOF
 # terraria, factorio, garrys-mod, tmodloader, beammp, minecraft-bedrock,
 # core-keeper, vintage-story (nine games). bot-fast is
 # the narrower CI bucket below: only eight of those nine games (minecraft-java,
-# terraria, factorio, tmodloader, garrys-mod, minecraft-bedrock, core-keeper, vintage-story) plus the wake-on-connect tests.
+# terraria, factorio, tmodloader, garrys-mod, minecraft-bedrock, core-keeper, vintage-story) plus the wake-on-connect tests
+# and Project Zomboid's join test, which CI puts in scope by name.
 # beammp is in fastGameSet but is bucketed under
 # bot-heavy instead, mainly to stay within the GitHub runner's disk budget in
 # CI — see the bot-heavy comments below for the per-game rationale.
@@ -283,6 +284,8 @@ TestGameServer_GarrysModBot_Joined
 TestGameServer_MinecraftBedrockBot_Joined
 TestGameServer_CoreKeeperBot_Query
 TestGameServer_VintageStory_RCON
+TestGameServer_VintageStoryBot_Joined
+TestGameServer_ProjectZomboidBot_Joined
 TestGameServer_WakeOnConnect_PingDoesNotWake
 TestGameServer_WakeOnConnect_LoginWakes
 TestColdWakeFleet_ConcurrentJoins

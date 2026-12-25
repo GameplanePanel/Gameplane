@@ -16,7 +16,7 @@ Every Gameplane-shipped game module is listed here with its join-protocol covera
 | `palworld` | Palworld | blocked-doc | QUERY | TestGameServer_PalworldBot_Query | bot-heavy | — | Unreal Engine 5; stateless-connect handshake under reverse-engineering, Steam authentication integration incomplete | documentation |
 | `satisfactory` | Satisfactory | blocked-doc | QUERY | TestGameServer_SatisfactoryBot_Query | bot-heavy | — | Undocumented proprietary HTTPS API (not standard UDP game protocol); TLS-over-UDP encryption from byte 0 | documentation |
 | `7-days-to-die` | 7 Days to Die | covered-deferred | JOINED | TestGameServer_SevenDaysToDieBot_Joined | bot-heavy | 2026-12-25 | — | — |
-| `project-zomboid` | Project Zomboid | blocked-doc | QUERY | TestGameServer_ProjectZomboidBot_Query | bot-heavy | — | Undocumented custom UDP protocol; optional non-Steam private server mode possible but format unknown | documentation |
+| `project-zomboid` | Project Zomboid | covered-in-ci | JOINED | TestGameServer_ProjectZomboidBot_Joined | bot-fast | 2026-12-25 | — | — |
 | `dont-starve-together` | Don't Starve Together | blocked-doc | QUERY | TestGameServer_DontStarveTogetherBot_Query | bot-heavy | — | Klei reliable-UDP frame format and handshake not documented; server credentials required at join | documentation |
 | `enshrouded` | Enshrouded | blocked-doc | QUERY | TestGameServer_EnshroudedBot_Query | bot-heavy | — | Undocumented proprietary protocol; wire format and handshake feasibility unknown | documentation |
 | `v-rising` | V Rising | blocked-doc | QUERY | TestGameServer_VRisingBot_Query | bot-heavy | — | Undocumented proprietary UDP protocol; transport layer unidentified | documentation |
@@ -37,7 +37,7 @@ Every Gameplane-shipped game module is listed here with its join-protocol covera
 | `core-keeper` | Core Keeper | blocked-doc | QUERY | TestGameServer_CoreKeeperBot_Query | bot-fast | — | Unity netcode over Steam sockets; wire format undocumented | documentation |
 | `conan-exiles` | Conan Exiles | blocked-doc | QUERY | TestGameServer_ConanExilesBot_Query | bot-heavy | — | Unreal Engine 5 custom network protocol; login handshake undocumented | documentation |
 | `unturned` | Unturned | blocked-doc | QUERY | TestGameServer_UnturnedBot_Query | bot-heavy | — | Steam networking handshake with an auth ticket; wire format undocumented | documentation |
-| `vintage-story` | Vintage Story | blocked-doc | — | TestGameServer_VintageStory_RCON | bot-fast | — | Custom protobuf protocol with an account check; login handshake undocumented | documentation |
+| `vintage-story` | Vintage Story | covered-in-ci | JOINED | TestGameServer_VintageStoryBot_Joined | bot-fast | 2026-12-25 | — | — |
 | `minecraft-proxy` | Minecraft Proxy (Velocity, Waterfall, BungeeCord) | out-of-scope-by-design | — | — | — | — | A proxy has no world of its own; a join is forwarded to a backend Minecraft server, so the join protocol is the minecraft-java one already covered | architectural |
 
 ## Covered (in CI)
@@ -50,6 +50,8 @@ These modules have a real protocol-join test that runs in the `bot-fast` bucket 
 - **minecraft-bedrock**: Full join with a real client library until the player spawns, with Xbox sign-in off. The client and the server version are pinned together.
 - **factorio**: The client logs in, downloads the whole map and checks it. Account checks are off. Factorio only accepts a client of exactly its own version, so the client and the image are pinned together.
 - **garrys-mod**: The client logs in and receives the map name and number of player slots, which the server only sends to a connected client. The server runs with `sv_lan 1`, so no Steam account is needed.
+- **vintage-story**: Full join until the server sends terrain, with the account check off. The client reads the version from the server, so it follows new releases. A second CI test reads the player count over RCON.
+- **project-zomboid**: Full join with the load-test client the developers ship inside the dedicated server files, until the server lists the player. The test server runs without Steam and without the Lua file check, because that client has neither.
 
 ## Covered (deferred)
 
@@ -70,7 +72,6 @@ These modules lack a join-protocol client. The reason is documented as temporary
 - **ark-survival-ascended**: Unreal Engine 5 network stack is partially documented. Custom protocol variant under reverse-engineering; anti-cheat may apply.
 - **palworld**: Unreal Engine 5 stateless-connect handshake under reverse-engineering. Steam authentication integration incomplete for a headless client.
 - **satisfactory**: Undocumented proprietary HTTPS API (not standard UDP game protocol). Uses TLS-over-UDP with encryption from byte 0, making raw packet captures unreadable without the server's key material.
-- **project-zomboid**: Undocumented custom UDP protocol. Optional non-Steam private server mode exists but the wire format is unknown. Packet capture and analysis required.
 - **dont-starve-together**: Klei reliable-UDP frame format and handshake are not documented. Server credentials are required at join but the authentication flow is undocumented.
 - **enshrouded**: Undocumented proprietary protocol. Wire format and handshake feasibility are completely unknown; no public reverse-engineering exists.
 - **v-rising**: Undocumented proprietary UDP protocol. Transport layer is unidentified despite community modding ecosystem. Packet capture and reverse-engineering required.
@@ -87,7 +88,6 @@ These modules lack a join-protocol client. The reason is documented as temporary
 - **core-keeper**: Unity netcode over Steam sockets, undocumented. A CI test reads the Steam A2S answer on the port above the game port.
 - **conan-exiles**: Unreal Engine 5 custom network protocol, undocumented. The A2S query is verified by hand; the server needs about 9 GB of memory, so its test does not run in CI.
 - **unturned**: Steam networking handshake with an auth ticket, undocumented. The server only starts with a Steam login token, so its A2S test does not run in CI.
-- **vintage-story**: Custom protobuf protocol with an account check, undocumented, and no query protocol. A CI test reads the player count over RCON instead.
 
 ## Out of Scope by Design
 

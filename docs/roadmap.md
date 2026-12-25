@@ -156,11 +156,11 @@ Every Gameplane-shipped game module now has a recorded, verified coverage
 status for its join-protocol E2E testing. See [`docs/game-coverage.md`](game-coverage.md) for the
 canonical per-module status:
 
-- **6 modules** have real join coverage in CI (`minecraft-java`, `minecraft-bedrock`, `terraria`,
-  `tmodloader`, `factorio`, `garrys-mod`).
+- **8 modules** have real join coverage in CI (`minecraft-java`, `minecraft-bedrock`, `terraria`,
+  `tmodloader`, `factorio`, `garrys-mod`, `project-zomboid`, `vintage-story`).
 - **3 modules** have a real join test that a maintainer runs by hand, because the servers are too
   big for a CI runner (`7-days-to-die`, `team-fortress-2`, `left-4-dead-2`).
-- **23 modules** are blocked on undocumented or partially-documented
+- **21 modules** are blocked on undocumented or partially-documented
   wire-protocol formats, each with a named unblocking artifact (packet capture,
   reverse-engineering session, or anti-cheat analysis). They are candidates for
   future protocol work once documentation becomes available. Captures of a
