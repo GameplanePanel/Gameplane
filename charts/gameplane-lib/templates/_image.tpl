@@ -4,11 +4,14 @@ with the main install's registry and tag as defaults (install record keys
 imageRegistry and imageTag).
 */ -}}
 
-{{- /* A chart rendered from a checkout runs the edge images, as the main chart does. */ -}}
+{{- /*
+A chart rendered from a checkout runs the edge images, as the main chart does.
+A main install from a checkout says so with the tag edge in its record.
+*/ -}}
 {{- define "gameplane-lib.sourceEdge" -}}
 {{- $image := .Values.image | default dict -}}
 {{- $install := include "gameplane-lib.install" . | fromJson -}}
-{{- if and (not $image.tag) (not $install.imageTag) (index (.Chart.Annotations | default dict) "gameplane.local/source-checkout") -}}
+{{- if and (not $image.tag) (has $install.imageTag (list "" "edge")) (index (.Chart.Annotations | default dict) "gameplane.local/source-checkout") -}}
 true
 {{- end -}}
 {{- end -}}
