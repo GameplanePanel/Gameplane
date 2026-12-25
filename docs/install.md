@@ -478,13 +478,13 @@ Top-level knobs (see `values.yaml` for the full list):
       user's IdP groups don't match any `roleMappings` entry (default `""`).
       Accepted values: `""` (treat as `"viewer"`), `"deny"` (reject login), or the
       name of any role, built-in or custom (checked at sign-in; a missing role
-      refuses the login). Meaningful only when role mappings
-      are configured. Example: `--set api.oidc.defaultRole=viewer`
+      refuses the login). With no role mappings or rules, `""` refuses new
+      users, and a role name is given to every account of the provider. Example: `--set api.oidc.defaultRole=viewer`
   **Backward compatibility**: Group-based mapping is active whenever at least
   one `roleMappings` list is non-empty or an admin has set a mapping override
   in the dashboard, whatever `groupsClaim` says. With neither, mapping is off:
-  new OIDC users get `viewer`, existing users' roles are never re-evaluated,
-  and existing OIDC setups continue unchanged
+  new OIDC users are refused unless `defaultRole` names a role, and existing
+  users keep signing in with the role they have
 - `ingress.host` — dashboard hostname
 - `ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size` —
   defaults to `512m`, matching the dashboard nginx and API mod-upload

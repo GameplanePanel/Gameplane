@@ -608,11 +608,12 @@ api:
     # if empty or omitted. Examples: "groups", "roles", "membership",
     # "department".
     groupsClaim: ""
-    # Fallback when no group rule matches (only meaningful when roleRules or
-    # roleMappings is set). Helm-only for this value unless an admin sets a
-    # dashboard override. "" = viewer, "deny" = reject the login (no user
-    # created or updated), or the name of any role, built-in or custom. The
-    # role is looked up at sign-in; a missing role refuses the login.
+    # Fallback when no group rule matches. Helm-only for this value unless an
+    # admin sets a dashboard override. "" = viewer, "deny" = reject the login
+    # (no user created or updated), or the name of any role, built-in or
+    # custom. The role is looked up at sign-in; a missing role refuses the
+    # login. With no roleRules and no roleMappings, "" and "deny" refuse new
+    # users, and a role name is given to EVERY account of the provider.
     defaultRole: ""
     # Ordered group-to-role rules for the synthetic "helm" provider. The first
     # rule whose group the user is in decides the role. Group names are
@@ -630,8 +631,9 @@ api:
     # Group-to-role mapping, seeded at install/upgrade time. Defines which
     # IdP groups map to which dashboard roles for the synthetic "helm"
     # provider. If omitted/empty, role mapping is disabled (new OIDC users
-    # get "viewer", existing roles never re-evaluated) unless an admin has
-    # set a DB override for a role via the dashboard, which takes precedence.
+    # are refused unless defaultRole names a role, existing roles are never
+    # re-evaluated) unless an admin has set a DB override for a role via the
+    # dashboard, which takes precedence.
     roleMappings:
       # Array of IdP groups that seed the "admin" dashboard role. A DB
       # override (dashboard-managed) takes precedence over this value once

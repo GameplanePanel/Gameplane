@@ -6452,8 +6452,8 @@
     "description": "Role rules editor: accessible name of the button that moves a rule one place up; {index} is the rule's position"
   },
   "web.components.ui.admin.role_rules_editor.no_rules": {
-    "defaultMessage": "No rules. SSO users get viewer and their role is never changed at sign-in.",
-    "description": "Role rules editor: empty state when no rule is set; viewer is the role name and stays untranslated"
+    "defaultMessage": "No rules. New SSO users get the fallback role, if one is set. Existing users keep their role.",
+    "description": "Role rules editor: empty state when no rule is set: a new user gets the fallback role or is refused when there is none, and an existing user's role is not changed"
   },
   "web.components.ui.admin.role_rules_editor.refuse_sign_in": {
     "defaultMessage": "Refuse sign-in",
