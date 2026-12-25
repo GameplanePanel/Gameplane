@@ -2907,7 +2907,9 @@ jobs:
         env:
           INGRESS_NGINX_VERSION: ${{ steps.pin.outputs.version }}
         run: |
-          kubectl --context "$CTX" apply -f \
+          kubectl() { command kubectl --context "$CTX" "$@"; }
+          source deploy/kind/apply-remote.sh
+          apply_remote_manifest \
             "https://raw.githubusercontent.com/kubernetes/ingress-nginx/${INGRESS_NGINX_VERSION}/deploy/static/provider/kind/deploy.yaml"
       - name: wait for ingress-nginx-controller to become Available
         # rollout status, not `wait --for=condition=Available`: the manifest

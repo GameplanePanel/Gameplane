@@ -34,5 +34,24 @@ until kubectl get "${crds[@]}" --request-timeout=5s -o json |
     fi
     sleep 1
 done
+# Argo CD can't sync without Redis. Its image comes from a different registry
+# than the rest, and some runners can't pull from it even after minutes of
+# kubelet retries. Fall back to the same image on Google's Docker Hub mirror,
+# then on Docker Hub.
+redis_image="$(kubectl get -n argocd deployment/argocd-redis \
+    -o jsonpath='{.spec.template.spec.containers[?(@.name=="redis")].image}')"
+redis_ready=
+for registry in "" mirror.gcr.io/library docker.io/library; do
+    if [[ -n "$registry" ]]; then
+        echo "Redis did not start; trying $registry/${redis_image##*/}"
+        kubectl set image -n argocd deployment/argocd-redis "redis=$registry/${redis_image##*/}"
+    fi
+    if kubectl rollout status -n argocd deployment/argocd-redis --timeout=3m; then
+        redis_ready=1
+        break
+    fi
+    kubectl describe pods -n argocd -l app.kubernetes.io/name=argocd-redis >&2 || true
+done
+[[ -n "$redis_ready" ]]
 kubectl rollout status -n argocd deployment/argocd-repo-server --timeout=4m
 kubectl rollout status -n argocd statefulset/argocd-application-controller --timeout=4m
