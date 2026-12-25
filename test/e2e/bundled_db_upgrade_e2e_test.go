@@ -15,6 +15,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -308,12 +309,14 @@ func TestBundledDB_CloudNativePGUpgrade(t *testing.T) {
 	if image := operator().Spec.Template.Spec.Containers[0].Image; !strings.HasSuffix(image, ":"+pinned) {
 		t.Fatalf("CloudNativePG runs %s after the upgrade, want %s", image, pinned)
 	}
-	// Every copy is restarted under the new version.
+	// Every copy is replaced under the new version. CloudNativePG updates the
+	// cnpg.io/operatorVersion annotation on the old Pods before it replaces
+	// them, so look at the image its init container runs instead.
 	envInstance.Eventually(t, 15*time.Minute, func() (bool, string) {
 		pods := bundledDBPods(t, bundledDBNamespace)
 		for _, pod := range pods {
-			if version := pod.Annotations["cnpg.io/operatorVersion"]; version != pinned {
-				return false, pod.Name + " still runs under CloudNativePG " + version
+			if image := bundledDBBootstrapImage(pod); !strings.HasSuffix(image, ":"+pinned) {
+				return false, fmt.Sprintf("%s was started by CloudNativePG image %q, want %s", pod.Name, image, pinned)
 			}
 		}
 		return len(pods) == 3, "not three database Pods"
@@ -322,6 +325,17 @@ func TestBundledDB_CloudNativePGUpgrade(t *testing.T) {
 	writer.waitForWrites(t, 5, 2*time.Minute)
 	t.Logf("CloudNativePG upgrade: writes stopped for at most %s", writer.resetLongest().Round(time.Second))
 	writer.verifyStored(t, prefix)
+}
+
+// bundledDBBootstrapImage returns the CloudNativePG image that started a
+// database Pod, or "" when the Pod has no such init container.
+func bundledDBBootstrapImage(pod corev1.Pod) string {
+	for _, c := range pod.Spec.InitContainers {
+		if c.Name == "bootstrap-controller" {
+			return c.Image
+		}
+	}
+	return ""
 }
 
 // TestBundledDB_RenewedCA replaces the database's certificate authority while
