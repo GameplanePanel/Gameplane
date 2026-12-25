@@ -1,48 +1,48 @@
 {{- /*
-SFTP endpoint for game server files (spec 040). Off by default. The pod holds no game
+SFTP endpoint for game server files (spec 040). The pod holds no game
 volumes: every login and file operation goes to the Gameplane API as the signed-in user.
 
-Local mode (default): the panel's own cluster. The API seeds a service token at startup, from
-a Secret the chart generates or from sftp.serviceTokenSecret, and the pod talks to the
-in-cluster API Service.
-Remote mode (sftp.apiURL set): this cluster runs only the SFTP pod against a central panel;
-sftp.serviceTokenSecret must hold the token created there.
+Local mode (default): the panel's own cluster. The API reads the service token from the Secret
+that this chart's presence record names, one the chart generates or serviceTokenSecret, and the
+pod talks to the in-cluster API Service.
+Remote mode (apiURL set): this cluster runs only the SFTP pod against a central panel;
+serviceTokenSecret must hold the token created there.
 */ -}}
-{{- if (.Values.sftp | default dict).enabled }}
-{{- $sftp := .Values.sftp }}
-{{- $apiEnabled := eq (include "gameplane.apiEnabled" .) "true" }}
+{{- $sftp := .Values }}
 {{- $local := not $sftp.apiURL }}
+{{- include "gameplane-lib.preflight" (dict "root" . "requires" (ternary (list "notStandalone") list $local)) }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
 {{- if and (hasKey $sftp "useExistingLocalServiceToken") (not (kindIs "bool" $sftp.useExistingLocalServiceToken)) }}
-{{- fail "sftp.useExistingLocalServiceToken must be a boolean" }}
+{{- fail "useExistingLocalServiceToken must be a boolean" }}
 {{- end }}
 {{- if and (not $local) $sftp.useExistingLocalServiceToken }}
-{{- fail "sftp.useExistingLocalServiceToken is local only. Use sftp.serviceTokenSecret with sftp.apiURL" }}
+{{- fail "useExistingLocalServiceToken is local only. Use serviceTokenSecret with apiURL" }}
 {{- end }}
-{{- if and $local (not $apiEnabled) }}
-{{- fail "sftp.enabled=true with api.enabled=false requires sftp.apiURL (the central panel the SFTP pod logs in to)" }}
+{{- if and $local (not $install.apiEnabled) }}
+{{- fail "gameplane-sftp on a cluster without the Gameplane API (api.enabled=false) requires apiURL (the central panel the SFTP pod logs in to)" }}
 {{- end }}
 {{- if and (not $local) (not (hasPrefix "https://" $sftp.apiURL)) }}
-{{- fail "sftp.apiURL must be an https:// URL: the SFTP pod sends the service token, passwords and session tokens to it" }}
+{{- fail "apiURL must be an https:// URL: the SFTP pod sends the service token, passwords and session tokens to it" }}
 {{- end }}
 {{- if and (not $local) (not $sftp.serviceTokenSecret) }}
-{{- fail "sftp.apiURL is set (remote mode): sftp.serviceTokenSecret must name a Secret with the service token (key token) created in the central panel" }}
+{{- fail "apiURL is set (remote mode): serviceTokenSecret must name a Secret with the service token (key token) created in the central panel" }}
 {{- end }}
 {{- /* Remote mode sends every SFTP user's password and the service token to the central panel. */}}
 {{- if and (not $local) (ne (urlParse $sftp.apiURL).scheme "https") }}
-{{- fail (printf "sftp.apiURL must be an https:// URL: the SFTP pod sends user passwords and its service token there (got %q)" $sftp.apiURL) }}
+{{- fail (printf "apiURL must be an https:// URL: the SFTP pod sends user passwords and its service token there (got %q)" $sftp.apiURL) }}
 {{- end }}
 {{- if not (has $sftp.serviceType (list "ClusterIP" "NodePort" "LoadBalancer")) }}
-{{- fail (printf "sftp.serviceType must be ClusterIP, NodePort or LoadBalancer (got %q)" $sftp.serviceType) }}
+{{- fail (printf "serviceType must be ClusterIP, NodePort or LoadBalancer (got %q)" $sftp.serviceType) }}
 {{- end }}
 {{- if and $sftp.nodePort (or (ne $sftp.serviceType "NodePort") (lt (int $sftp.nodePort) 30000) (gt (int $sftp.nodePort) 32767)) }}
-{{- fail "sftp.nodePort applies only to serviceType NodePort and must be 30000-32767" }}
+{{- fail "nodePort applies only to serviceType NodePort and must be 30000-32767" }}
 {{- end }}
 {{- if and $sftp.loadBalancerIP (ne $sftp.serviceType "LoadBalancer") }}
-{{- fail "sftp.loadBalancerIP applies only to serviceType LoadBalancer" }}
+{{- fail "loadBalancerIP applies only to serviceType LoadBalancer" }}
 {{- end }}
 {{- $hostKeySecret := $sftp.hostKeySecret | default "gameplane-sftp-host-key" }}
-{{- /* The API seeds the same Secret in local mode (api.yaml). Remote mode always names its own, checked above. */}}
-{{- $tokenSecret := include "gameplane.sftpTokenSecret" . }}
+{{- /* The API seeds the same Secret in local mode (presence record). Remote mode always names its own, checked above. */}}
+{{- $tokenSecret := include "gameplane-sftp.tokenSecret" . }}
 {{- $apiURL := ternary (printf "http://gameplane-api.%s.svc" .Release.Namespace) $sftp.apiURL $local }}
 {{- /* /metrics has no authentication: it listens on the pod address only when a ServiceMonitor scrapes it, and never on the public SFTP Service. */}}
 {{- $monitor := $sftp.serviceMonitor | default dict }}
@@ -56,7 +56,7 @@ kind: Secret
 metadata:
   name: gameplane-sftp-host-key
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -66,14 +66,14 @@ data:
 {{- if and $local (not $sftp.useExistingLocalServiceToken) (not $sftp.serviceTokenSecret) }}
 {{- $old := lookup "v1" "Secret" .Release.Namespace "gameplane-sftp-service-token" }}
 ---
-# Local service token for the API's SFTP login path. The API seeds it at startup
-# (GAMEPLANE_SFTP_LOCAL_SERVICE_TOKEN). The SFTP pod reads the same value from its file.
+# Local service token for the API's SFTP login path. The API reads it from this Secret, by the name
+# in the presence record. The SFTP pod reads the same value from its file.
 apiVersion: v1
 kind: Secret
 metadata:
   name: gameplane-sftp-service-token
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
 type: Opaque
@@ -86,7 +86,7 @@ kind: Deployment
 metadata:
   name: gameplane-sftp
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   replicas: {{ $sftp.replicas }}
   selector:
@@ -95,9 +95,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: gameplane-sftp
-        {{- include "gameplane.labels" . | nindent 8 }}
+        {{- include "gameplane-lib.labels" . | nindent 8 }}
     spec:
-      {{- include "gameplane.placement" $sftp | nindent 6 }}
+      {{- include "gameplane-lib.placement" $sftp | nindent 6 }}
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -105,8 +105,8 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: sftp
-          image: {{ include "gameplane.sftpImage" . }}
-          imagePullPolicy: {{ ternary .Values.image.pullPolicy (include "gameplane.imagePullPolicy" .) (not (empty $sftp.image)) }}
+          image: {{ include "gameplane-lib.image" (list . "sftp" $sftp.imageRef) }}
+          imagePullPolicy: {{ ternary .Values.image.pullPolicy (include "gameplane-lib.imagePullPolicy" .) (not (empty $sftp.imageRef)) }}
           args: ["serve"]
           env:
             - { name: GAMEPLANE_SFTP_LISTEN, value: {{ printf ":%d" (int $sftp.port) | quote }} }
@@ -125,7 +125,7 @@ spec:
             - { name: GAMEPLANE_SFTP_MAX_SESSIONS_PER_USER, value: {{ printf "%d" (int $sftp.maxSessionsPerUser) | quote }} }
             - { name: GAMEPLANE_SFTP_MAX_TRANSFERS_PER_USER, value: {{ printf "%d" (int $sftp.maxTransfersPerUser) | quote }} }
             - { name: GAMEPLANE_SFTP_MAX_PREAUTH_PER_IP, value: {{ printf "%d" (int ($sftp.maxPreAuthPerIP | default 8)) | quote }} }
-            - { name: GAMEPLANE_SFTP_DEFAULT_NAMESPACE, value: {{ .Values.gamesNamespace | quote }} }
+            - { name: GAMEPLANE_SFTP_DEFAULT_NAMESPACE, value: {{ splitList "," $install.gamesNamespaces | first | quote }} }
             {{- if $metrics }}
             - { name: GAMEPLANE_SFTP_METRICS_ADDR, value: ":9102" }
             {{- else }}
@@ -176,7 +176,7 @@ kind: Service
 metadata:
   name: gameplane-sftp
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   type: {{ $sftp.serviceType }}
   {{- if and (eq $sftp.serviceType "LoadBalancer") $sftp.loadBalancerIP }}
@@ -201,7 +201,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: gameplane-sftp-metrics
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   type: ClusterIP
   selector: { app.kubernetes.io/name: gameplane-sftp }
@@ -214,7 +214,7 @@ metadata:
   name: gameplane-sftp
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
     {{- with $monitor.labels }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -224,7 +224,7 @@ spec:
   endpoints:
     - { port: metrics, interval: 30s, path: /metrics, relabelings: [{ targetLabel: gameplane_component, replacement: sftp }] }
 {{- end }}
-{{- if .Values.networkPolicies.enabled }}
+{{- if $install.networkPolicies }}
 ---
 # SFTP clients come from the internet, so ingress is open on the SFTP port only. Egress is
 # limited to DNS plus the API (local mode) or the central panel's endpoint (remote mode).
@@ -233,7 +233,7 @@ kind: NetworkPolicy
 metadata:
   name: gameplane-sftp
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -244,7 +244,7 @@ spec:
         - { protocol: TCP, port: {{ int $sftp.port }} }
     {{- if $metrics }}
     {{- with $monitor.scrapeNamespaceSelector }}
-    # Prometheus only, on the metrics port (sftp.serviceMonitor.scrapeNamespaceSelector).
+    # Prometheus only, on the metrics port (serviceMonitor.scrapeNamespaceSelector).
     - from:
         - namespaceSelector:
             {{- toYaml . | nindent 12 }}
@@ -279,4 +279,40 @@ spec:
         {{- end }}
     {{- end }}
 {{- end }}
+{{- if $local }}
+{{- /* The panel's API may read these two Secrets by name and nothing else: the host key for the fingerprint on the
+endpoint cards (api/internal/handlers/sftp_endpoint.go), the token to accept this endpoint's logins. */}}
+{{- range $role, $secret := dict "host-key" $hostKeySecret "service-token" $tokenSecret }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gameplane-api-sftp-{{ $role }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "gameplane-lib.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $secret | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gameplane-api-sftp-{{ $role }}
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "gameplane-lib.labels" $ | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: gameplane-api-sftp-{{ $role }} }
+subjects:
+  - kind: ServiceAccount
+    name: gameplane-api
+    namespace: {{ $.Release.Namespace }}
 {{- end }}
+{{- end }}
+---
+{{ include "gameplane-lib.presence" (dict "root" . "name" "sftp" "data" (dict
+  "publicAddress" $sftp.publicAddress
+  "port" (int $sftp.port)
+  "hostKeySecret" $hostKeySecret
+  "serviceTokenSecret" (ternary $tokenSecret "" $local)
+  "local" $local)) }}

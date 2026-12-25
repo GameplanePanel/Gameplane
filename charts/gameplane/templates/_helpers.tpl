@@ -108,18 +108,6 @@ that content, whatever a tag points at. Without it, <registry>/<component>:<tag>
 {{- end -}}
 {{- end -}}
 
-{{- define "gameplane.sftpImage" -}}
-{{- if .Values.sftp.image -}}{{- .Values.sftp.image -}}
-{{- else -}}{{- include "gameplane.componentImage" (list . "sftp") -}}{{- end -}}
-{{- end -}}
-
-{{- /* gameplane.sftpTokenSecret names the Secret with the SFTP service token, for the SFTP pod and for the API that
-seeds it. useExistingLocalServiceToken keeps the reserved name, whatever serviceTokenSecret says. */ -}}
-{{- define "gameplane.sftpTokenSecret" -}}
-{{- if .Values.sftp.useExistingLocalServiceToken -}}gameplane-sftp-service-token
-{{- else -}}{{- .Values.sftp.serviceTokenSecret | default "gameplane-sftp-service-token" -}}{{- end -}}
-{{- end -}}
-
 {{- /* gameplane.quantityBytes converts a Kubernetes quantity (Ki Mi Gi Ti Pi, k K M G T P, or digits) to an
 integer byte count string. Helm has no quantity parser, so anything else fails the render. A YAML integer
 arrives as float64, so it is formatted without an exponent. */ -}}

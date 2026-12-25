@@ -1,0 +1,82 @@
+# Gameplane add-on: the SFTP endpoint for game server files (spec 040). Every login and file
+# operation is authorised by the Gameplane API as the signed-in user; the pod holds no game volume.
+#
+# Install it under its own name, in the namespace of the gameplane release:
+#   helm install gameplane-sftp oci://ghcr.io/gameplanepanel/charts/gameplane-sftp \
+#     --version <Gameplane version> -n <namespace>
+# On a remote cluster, set apiURL and serviceTokenSecret: the pod then logs in to the central panel.
+
+image:
+  # Empty = the registry and tag of the main install.
+  registry: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+  # Pin the image by digest: {sftp: "sha256:..."}.
+  digests: {}
+  pullSecrets: []
+
+port: 2222
+# Full image reference; replaces the registry and tag above. Empty => {image.registry}/sftp:{image.tag}.
+imageRef: ""
+# ClusterIP (default), NodePort or LoadBalancer. Use LoadBalancer or NodePort to accept SFTP from outside the cluster.
+serviceType: ClusterIP
+# NodePort only: fixed node port (30000-32767). 0 = let Kubernetes choose.
+nodePort: 0
+# LoadBalancer only: requested external IP, when the cloud supports it. Empty = provider default.
+loadBalancerIP: ""
+# Address shown to users in the profile (host or host:port). Empty = unknown.
+publicAddress: ""
+# The panel's own cluster only: true => the chart does not create gameplane-sftp-service-token, and you
+# supply that Secret (key `token`) in the release namespace. To use a name of your own, set serviceTokenSecret.
+useExistingLocalServiceToken: false
+# Remote clusters: central API URL (https:// only) and optional CA bundle Secret (key ca.crt).
+apiURL: ""
+apiCASecret: ""
+# Existing Secret with the service token in key `token`. Remote clusters (required): the token created in
+# the central panel. The panel's own cluster: a token you make; empty => chart generates one once.
+# Offline renders (helm template, Argo CD) must set this and hostKeySecret: see docs/sftp.md.
+serviceTokenSecret: ""
+# Existing Secret with a `host_key` PEM; empty => chart generates one once (kept on uninstall).
+hostKeySecret: ""
+idleTimeout: 15m
+maxSessionsPerUser: 4
+maxTransfersPerUser: 8
+# Connections one source IP may have open before login finishes; more are closed at once. Raise it
+# when many users reach the pod from one address (a LoadBalancer that rewrites client IPs).
+maxPreAuthPerIP: 8
+# /metrics (port 9102, no authentication) is served only when serviceMonitor.enabled is true, on a
+# separate in-cluster gameplane-sftp-metrics Service; the public SFTP Service carries only SSH.
+# Prometheus Operator scraping of the endpoint. scrapeNamespaceSelector is the
+# namespaceSelector of your Prometheus; it opens port 9102 to it when
+# the main install has network policies on.
+serviceMonitor: {enabled: false, labels: {}, scrapeNamespaceSelector: {}}
+# Alert when that target is down. Needs serviceMonitor.enabled.
+prometheusRule: {enabled: false, labels: {}}
+# Remote mode (apiURL set) requires an https:// URL.
+replicas: 1
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits:   { cpu: 500m, memory: 256Mi }
+
+# The main install, for renders without a cluster (helm template). On a live cluster these are
+# read from the main install and may stay empty.
+main:
+  version: ""
+  gamesNamespaces: ""
+  networkPolicies: null
+  apiEnabled: null
+  operatorEnabled: null
+  standalone: null
+  podSecurityVersion: ""
+  # Empty = the release namespace.
+  controlPlaneNamespace: ""
+  # Comma-separated lists and mode of the main chart's networkPolicies; empty = its defaults.
+  apiServerCIDRs: ""
+  kubeletCIDRs: ""
+  privateCIDRs: ""
+  ciliumPolicies: ""
