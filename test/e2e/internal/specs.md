@@ -2,7 +2,7 @@
 
 **Status:** pre-v1 (v0.6.4), in-progress (fast set JOINED, heavy set not yet implemented)  
 **Module / package:** `test/e2e/internal/{probe,protocol,<game>}` — per-game protocol clients and the shared probe harness (plus `internal/fakeoidc`, an unrelated e2e fixture — see `test/e2e/api_auth_e2e_test.go`)  
-**Dependencies:** stdlib only (Go 1.27+), except `minecraft-bedrock`, which joins with the gophertunnel client library — per-game binaries build against `test/e2e/go.mod` with `GOWORK=off`, dragging no Kubernetes modules into the probe image
+**Dependencies:** stdlib only (Go 1.27+), except `minecraft-bedrock`, which joins with the gophertunnel client library, and `vintage-story`, which uses `klauspost/compress` for zstd and `protowire` — per-game binaries build against `test/e2e/go.mod` with `GOWORK=off`, dragging no Kubernetes modules into the probe image
 
 ## Purpose
 
