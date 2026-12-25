@@ -269,6 +269,33 @@ spec:
         key: {{ $dashboardToken.key | default "token" }}
       relabelings:
         - { targetLabel: gameplane_component, replacement: telemetry-receiver }
+{{- $rule := $r.prometheusRule | default dict }}
+{{- if $rule.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gameplane-telemetry-receiver
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
+    {{- with $rule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: gameplane.telemetry-receiver
+      rules:
+        - alert: GameplaneTelemetryReceiverDown
+          expr: |
+            absent(up{namespace="{{ .Release.Namespace }}",gameplane_component="telemetry-receiver"} == 1)
+          for: 5m
+          labels: { severity: warning, namespace: {{ .Release.Namespace | quote }} }
+          annotations:
+            summary: Gameplane telemetry receiver has no healthy metrics target
+            description: Check the gameplane-telemetry-receiver pod and logs, its dashboard token Secret, then Prometheus targets and NetworkPolicy.
+            runbook_url: https://github.com/GameplanePanel/Gameplane/blob/master/docs/monitoring.md#gameplanetelemetryreceiverdown
+{{- end }}
 {{- end }}
 {{- $pdb := $r.pdb | default dict }}
 {{- if $pdb.enabled }}

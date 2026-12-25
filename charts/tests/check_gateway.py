@@ -5,6 +5,8 @@ import tempfile
 
 import yaml
 
+from check_addon_lib import beside, built
+
 ROOT = Path(__file__).resolve().parents[2]
 CHART = ROOT / "charts" / "gameplane"
 
@@ -127,11 +129,12 @@ def main():
     gateway["namespaces"] = ["games-one", "games-two"]
     objects = render({
         "gateway": gateway, "api": {"enabled": False},
-        "serviceMonitors": {"enabled": True, "scrapeNamespaceSelector": {
-            "matchLabels": {"kubernetes.io/metadata.name": "monitoring"},
-        }},
         "clusterOps": {"enabled": True},
     }, upgrade=True)
+    with built("gameplane-monitoring") as monitoring:
+        objects = beside(monitoring, objects, {"serviceMonitors": {"scrapeNamespaceSelector": {
+            "matchLabels": {"kubernetes.io/metadata.name": "monitoring"},
+        }}}, release="gameplane-monitoring")
     assert not any(obj["metadata"]["name"] in {"gameplane-api", "gameplane-api-data", "gameplane-web", "gameplane-strategy-migrate", "gameplane-telemetry-receiver"} for obj in objects)
     assert not any(obj["kind"] == "Ingress" for obj in objects)
     one(objects, "Deployment", "gameplane-operator")

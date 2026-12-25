@@ -104,6 +104,11 @@ serviceMonitor:
   # when the main install has network rules on.
   scrapeNamespaceSelector: {}
 
+# Alert when that target is down. Needs serviceMonitor.enabled.
+prometheusRule:
+  enabled: false
+  labels: {}
+
 # The main install, for renders without a cluster (helm template, Argo CD).
 # On a live cluster these are read from the main install and may stay empty.
 main:

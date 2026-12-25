@@ -71,7 +71,6 @@ branch depends on the values shown:
 flowchart TD
   release["helm install or upgrade gameplane"] --> opq{"operator.enabled"}
   release --> apiq{"api.enabled"}
-  release --> monq{"serviceMonitors, prometheusRules or grafanaDashboards"}
   opq -- "true (default)" --> op["Operator Deployment, RBAC and NetworkPolicies"]
   opq -- "true (default)" --> vap["Admission policies"]
   apiq -- "true (default)" --> api["API Deployment, Service and data PVC"]
@@ -80,7 +79,6 @@ flowchart TD
   release -- "not api.standalone and crds.autoApply.enabled" --> hook["CRD apply hook Job: CRDs, then the default ModuleSource"]
   apiq -- "api.telemetry.receiver.enabled and empty endpoint" --> tr["Telemetry receiver"]
   apiq -- "syslogBridge.enabled and empty webhook URL" --> asb["Audit syslog bridge"]
-  monq -- "opt-in" --> mon["ServiceMonitor, PodMonitor, PrometheusRule and dashboard ConfigMap"]
 ```
 
 ### Edge channel (latest edge build)
@@ -273,8 +271,8 @@ procedure are in [panel recovery](panel-recovery.md#bundled-database-backup-and-
 | `storage.storageClassName` | `""` | StorageClass of the backup volume; empty uses the cluster default. |
 | `s3.existingSecret` | `""` | Secret of a restic repository that also receives every backup. |
 
-With `serviceMonitors.enabled` and `prometheusRules.enabled` the chart also
-scrapes the copies and ships three alerts for the database, described in
+The monitoring add-on (`gameplane-monitoring`) also scrapes the copies and has
+three alerts for the database, described in
 [monitoring](monitoring.md#gameplanedatabasecopiesmissing).
 
 ### Upgrading the bundled database
@@ -621,8 +619,8 @@ Top-level knobs (see `values.yaml` for the full list):
   - `uploadModuleSource.refreshInterval` — re-index interval for uploaded modules (default `1h`)
 - `operator.localModules.{enabled,hostPath,existingClaim,mountPath}` — mount a
   directory of module bundles into the operator for `local`-type sources
-- `serviceMonitors.enabled` / `prometheusRules.enabled` / `grafanaDashboards.enabled`
-  — opt-in Prometheus Operator integration (see [Observability](#observability))
+- Prometheus and Grafana integration is the add-on chart `gameplane-monitoring`
+  (see [Observability](#observability))
 - `operator.sentinelImage` — the optional sentinel [optional] component for wake-on-connect (default
   `ghcr.io/gameplanepanel/gameplane/sentinel:<version>`). The sentinel holds
   advertised ports while a GameServer is asleep and wakes it on a genuine
@@ -683,32 +681,30 @@ port (`:8090`) requires an mTLS client cert for every route it serves, so its
 `/metrics` lives on a separate, unauthenticated listener instead
 (`:9090`, `agent/cmd/main.go`'s `--metrics-addr`) — a Prometheus scraper
 never needs, and never gets, the client cert that unlocks console/files/RCON
-on `:8090`. Three **off-by-default** chart toggles wire these into a
-Prometheus-Operator stack (e.g. kube-prometheus-stack):
+on `:8090`. The add-on chart `gameplane-monitoring` wires these into a
+Prometheus-Operator stack (e.g. kube-prometheus-stack); [monitoring.md](monitoring.md#complete-setup)
+has the install command. Its three parts are on by default:
 
 - `serviceMonitors.enabled` — `ServiceMonitor`s so Prometheus scrapes the
-  operator, API, and telemetry-receiver (when deployed with a dashboard
-  token; its `/metrics` needs that token), plus a `PodMonitor`
+  operator and API, plus a `PodMonitor`
   that scrapes per-GameServer agent metrics from game pods in
   `gamesNamespace` on their plain, named `metrics` containerPort (`9090`,
   declared by the operator's `buildAgentContainer`; no TLS, no client cert —
   the mTLS control port `8090` is never scraped).
 - `serviceMonitors.scrapeNamespaceSelector` — set this to your Prometheus's
   namespace (e.g. `{matchLabels: {kubernetes.io/metadata.name: monitoring}}`)
-  whenever `networkPolicies.enabled` is also `true`. Without it, both the
-  games-namespace default-deny policy (agent metrics port `9090` is not
-  admitted from any namespace by default) and the telemetry-receiver's
-  `NetworkPolicy` (its metrics port `8081` admits only
-  `api.telemetry.receiver.dashboard.ingressFrom` peers) leave the
-  `PodMonitor` and `ServiceMonitor` targets unreachable even though they
-  render.
-- `prometheusRules.enabled` — `PrometheusRule` objects with the alerts below.
-- `grafanaDashboards.enabled` — the Grafana dashboards as `ConfigMap`s the Grafana
-  sidecar auto-imports (relabel via `grafanaDashboards.labels` if your sidecar
+  whenever `networkPolicies.enabled` of the main chart is `true`; the add-on
+  refuses to install without it, because the games-namespace default-deny
+  policy admits agent metrics port `9090` from no namespace by default.
+- `rules.enabled` — `PrometheusRule` objects with the alerts below.
+- `dashboards.enabled` — the Grafana dashboards as `ConfigMap`s the Grafana
+  sidecar auto-imports (relabel via `dashboards.labels` if your sidecar
   watches a different label).
 
-All three add `labels:` you can set so a Prometheus/Grafana selector picks the
-objects up.
+All three have `labels:` you can set so a Prometheus/Grafana selector picks the
+objects up. The telemetry receiver add-on has its own `serviceMonitor` settings and
+needs a dashboard token for them; SFTP and DNS have `sftp.serviceMonitor` and
+`dns.serviceMonitor`.
 
 ### Metrics
 
@@ -726,7 +722,7 @@ Per-server, restore, schedule, cluster and API request metrics are listed in
 [Platform metrics](monitoring.md#platform-metrics).
 
 **Agent per-server metrics** (scraped over plain HTTP from the named `metrics` port, 9090, in each game pod when
-`serviceMonitors.enabled: true`):
+the monitoring add-on is installed):
 
 | Metric | Labels | Meaning |
 |---|---|---|
@@ -754,7 +750,7 @@ quantile_over_time(0.95, gameplane_agent_disk_used_bytes[7d])
 
 ### Alerts
 
-With the operator enabled, `prometheusRules.enabled` ships the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`). The platform alerts (API down, API errors, stale backup schedules, failed restores, full disks and more) and what to do about each are in [monitoring.md](monitoring.md#alerts):
+With the operator enabled, the monitoring add-on has the alerts below (group `gameplane.operator` unless noted) and a `gameplane.workloads` group of 12 workload alerts (for example `GameplaneCPUThrottled`, `GameplaneRelayUnavailable` and `GameplaneScrapeTargetMissing`). The platform alerts (API down, API errors, stale backup schedules, failed restores, full disks and more) and what to do about each are in [monitoring.md](monitoring.md#alerts):
 
 - `GameplaneOperatorReconcileErrors` — a controller failing reconciles for 10m.
 - `GameplaneOperatorWorkqueueBacklog` — a workqueue over 50 items for 15m.

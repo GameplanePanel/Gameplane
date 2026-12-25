@@ -364,7 +364,7 @@ two files come from this repository:
 ```sh
 BASE="https://raw.githubusercontent.com/GameplanePanel/Gameplane/master/docs/examples/monitoring"
 curl -fsSLO "$BASE/kube-prometheus-stack-values.yaml"
-curl -fsSLo monitoring-values.yaml "$BASE/gameplane-values.yaml"
+curl -fsSLo monitoring-values.yaml "$BASE/gameplane-monitoring-values.yaml"
 
 helm upgrade --install monitoring \
   oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
@@ -372,8 +372,17 @@ helm upgrade --install monitoring \
   -f kube-prometheus-stack-values.yaml
 ```
 
-Then run the install command from step 5 again with `-f monitoring-values.yaml`
-added, and keep that file for later upgrades. With your own Prometheus, follow
+Then install the monitoring add-on, with the namespace and version of step 5, and
+keep its file for later upgrades:
+
+```sh
+helm upgrade --install gameplane-monitoring \
+  oci://ghcr.io/gameplanepanel/charts/gameplane-monitoring \
+  --version <version> --namespace gameplane-system \
+  -f monitoring-values.yaml
+```
+
+With your own Prometheus, follow
 [complete setup](monitoring.md#complete-setup) instead.
 
 An alert that nobody receives is useless. Set up a receiver in Alertmanager and

@@ -13,6 +13,8 @@ import tempfile
 
 import yaml
 
+from install_values import install_values
+
 ROOT = Path(__file__).resolve().parents[2]
 CHARTS = ROOT / "charts"
 SAMPLE = Path("tests") / "testdata" / "addon-sample"
@@ -49,6 +51,11 @@ def render(chart, values, failure=None, release="gameplane-sample", namespace="g
         return []
     assert result.returncode == 0, result.stderr
     return [obj for obj in yaml.safe_load_all(result.stdout) if obj]
+
+
+def beside(chart, objects, values=None, **options):
+    """Return the objects of a rendered main chart plus those of the add-on chart installed beside it."""
+    return objects + render(chart, {**install_values(objects), **(values or {})}, **options)
 
 
 def one(objects, kind, name):

@@ -5,8 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh -f docs/examples/monitoring/gameplane-values.yaml \
-  --set 'operator.gameNamespaces={tenant-b,gameplane-games}' > "$scratch/rendered.yaml"
+helm dependency build charts/gameplane-monitoring > /dev/null
+# The add-on takes the shape of the install from a render of the main chart.
+helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
+  --set 'operator.gameNamespaces={tenant-b,gameplane-games}' > "$scratch/main.yaml"
+python3 charts/tests/install_values.py < "$scratch/main.yaml" > "$scratch/install.yaml"
+helm template gameplane-monitoring charts/gameplane-monitoring -f "$scratch/install.yaml" \
+  -f docs/examples/monitoring/gameplane-monitoring-values.yaml > "$scratch/rendered.yaml"
 python3 - "$scratch" <<'PY'
 import json,pathlib,re,sys,yaml
 root=pathlib.Path(sys.argv[1])
@@ -31,7 +36,7 @@ def walk(panels):
 
 exprs=[]
 uids=set()
-files=sorted(pathlib.Path('charts/gameplane/dashboards').glob('*.json'))
+files=sorted(pathlib.Path('charts/gameplane-monitoring/dashboards').glob('*.json'))
 assert files, 'no dashboards'
 for f in files:
     dashboard=json.loads(f.read_text())

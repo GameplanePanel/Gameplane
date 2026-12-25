@@ -40,6 +40,11 @@ func TestMonitoring_DiscoveryPerformanceAndPolicy(t *testing.T) {
 	helmUpgradeReuseJSON(ctx, t, []string{"networkPolicies.probePorts=[]"},
 		"operator.gameNamespaces[0]="+otherTenant, "networkPolicies.tenantIsolation=true",
 		"networkPolicies.gameEgress.enabled=false", "networkPolicies.backupEgress.enabled=false")
+	// The add-on reads the managed namespaces when it renders, so it follows the change.
+	if out, err := addonHelm(ctx, "upgrade", monitoringRelease, addonChartDir(monitoringRelease),
+		"--namespace", addonsNamespace, "--reuse-values", "--wait", "--timeout", "5m"); err != nil {
+		t.Fatalf("upgrade the monitoring add-on: %v\n%s", err, out)
+	}
 	port, stop := envInstance.PortForward(t, "monitoring", "svc/prometheus-operated", 9090)
 	defer stop()
 	client := &http.Client{Timeout: 10 * time.Second}

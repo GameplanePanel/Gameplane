@@ -373,7 +373,8 @@ your own, [Database](install.md#database)) gets its own policy, `gameplane-db`,
 in the release namespace. Only the API Pods reach PostgreSQL (port 5432). The
 copies reach each other for replication, and CloudNativePG's own Pods reach
 the copies' PostgreSQL and status ports (5432, 8000), in whatever namespace
-CloudNativePG runs. With `serviceMonitors.enabled`, the namespaces selected by
+CloudNativePG runs. The monitoring add-on adds the policy
+`allow-prometheus-to-database`, which lets the namespaces selected by its
 `serviceMonitors.scrapeNamespaceSelector` reach the metrics port (9187). The
 API verifies the database's certificate (`sslmode=verify-full`) against the CA
 in the Secret `gameplane-db-ca` and connects with the password CloudNativePG
@@ -493,8 +494,8 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   liveness/readiness probes. By default targets RFC1918 + link-local ranges,
   or customizable via `networkPolicies.kubeletCIDRs`; probe ports via
   `networkPolicies.probePorts`.
-- `allow-prometheus-to-agent` — opt-in (rendered only when
-  `serviceMonitors.scrapeNamespaceSelector` is set) policy allowing Prometheus
+- `allow-prometheus-to-agent` — opt-in (rendered only by the monitoring add-on
+  when its `serviceMonitors.scrapeNamespaceSelector` is set) policy allowing Prometheus
   pods in the selected namespace to reach the agent's plain-HTTP metrics port
   (TCP 9090). The per-server probe policy opens it only for a game that uses
   that probe port. A shared `probePorts` entry for 9090 or the legacy all-port
@@ -935,9 +936,9 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   starve everyone else.
 - **Metrics.** `/metrics` has no authentication. The SFTP pod binds it to
   loopback by default. The chart serves it on the pod address only when
-  `serviceMonitors.enabled` is true, through the separate in-cluster
+  `sftp.serviceMonitor.enabled` is true, through the separate in-cluster
   `gameplane-sftp-metrics` Service and a NetworkPolicy rule for
-  `serviceMonitors.scrapeNamespaceSelector`. The public `gameplane-sftp`
+  `sftp.serviceMonitor.scrapeNamespaceSelector`. The public `gameplane-sftp`
   Service carries only SSH.
 - **Transfers.** Uploads are capped by `files.maxUploadSize` and the volume's
   free space. Every upload must leave a 64 MiB headroom floor

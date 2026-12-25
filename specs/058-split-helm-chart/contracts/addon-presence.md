@@ -47,5 +47,6 @@ One ConfigMap, `gameplane-install`, in the control-plane namespace, rendered by 
 | `imageRegistry`, `imageTag` | Defaults for add-on images | `image.registry`, `image.tag` |
 | `podSecurityVersion` | Pinned admission version | `main.podSecurityVersion` |
 | `clusterID` | Cluster identity when the main install knows one | `clusterID` in `gameplane-dns` |
+| `databaseInstances`, `databaseBackup` | Copies of the bundled panel database of spec 055 (`0` without one) and whether its daily backup is on; read by `gameplane-monitoring` | `main.databaseInstances`, `main.databaseBackup` |
 
 The record holds no secret. It is read by add-on charts at render time and by nothing at run time.

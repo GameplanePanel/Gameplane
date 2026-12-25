@@ -4,10 +4,12 @@ Gameplane exports the existing agent CPU, process memory, disk and player gauges
 optional game performance measurements, and relay health. Prometheus and Grafana
 are optional. A monitor resource alone does not prove discovery or network access.
 
-The chart's optional monitoring objects form this pipeline. Agent and tunnel
-metrics are scraped by PodMonitors in the games namespace; the operator, API and
-telemetry receiver are scraped by ServiceMonitors, as are the SFTP endpoint and
-the DNS hub when enabled. Each ServiceMonitor and PodMonitor sets a
+The monitors, alert rules and dashboards are the add-on chart
+`gameplane-monitoring`, installed next to the main chart; they form this pipeline.
+Agent and tunnel metrics are scraped by PodMonitors in the games namespace; the
+operator and API are scraped by ServiceMonitors. The telemetry receiver, the SFTP
+endpoint and the DNS hub have `serviceMonitor` and `prometheusRule` settings of
+their own. Each ServiceMonitor and PodMonitor sets a
 `gameplane_component` target label.
 
 ```mermaid
@@ -41,15 +43,23 @@ helm upgrade --install monitoring \
   oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack \
   --namespace monitoring --create-namespace \
   -f docs/examples/monitoring/kube-prometheus-stack-values.yaml
-helm upgrade gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
-  --version <version> \
-  --namespace gameplane-system --reuse-values \
-  -f docs/examples/monitoring/gameplane-values.yaml
+helm install gameplane-monitoring \
+  oci://ghcr.io/gameplanepanel/charts/gameplane-monitoring \
+  --version <version> --namespace gameplane-system \
+  -f docs/examples/monitoring/gameplane-monitoring-values.yaml
 ```
 
+The add-on needs that release name, the namespace of the Gameplane release and the
+version of the main chart; anything else stops with the right command. It reads the
+game namespaces and the shape of the panel when it renders: after you change
+`operator.gameNamespaces`, `networkPolicies.enabled` or `api.db.bundled` in the main
+chart, run `helm upgrade` on the add-on again. A render without a cluster
+(`helm template`, Argo CD) takes them from `main.*`, which repeats the ConfigMap
+`gameplane-install`.
+
 For any other setup, install the Prometheus Operator and its CRDs first. Apply
-[`examples/monitoring/gameplane-values.yaml`](examples/monitoring/gameplane-values.yaml)
-to the Gameplane release and deploy
+[`examples/monitoring/gameplane-monitoring-values.yaml`](examples/monitoring/gameplane-monitoring-values.yaml)
+to the add-on and deploy
 [`examples/monitoring/prometheus.yaml`](examples/monitoring/prometheus.yaml), or
 copy that resource's selectors into your existing Prometheus configuration.
 
@@ -62,7 +72,8 @@ example. Do not leave the chart's default release-label selector pointing at a
 different Helm release. The Grafana sidecar must watch ConfigMaps labeled
 `grafana_dashboard: "1"` in the Gameplane release namespace.
 
-The chart enables rules and the Grafana dashboards in this example. Agent
+The add-on installs monitors, rules and dashboards unless you turn one off
+(`serviceMonitors.enabled`, `rules.enabled`, `dashboards.enabled`). Agent
 metrics use plain HTTP port 9090; tunnel metrics share the health listener on
 8091. Neither monitor uses the agent's mTLS control port or a client certificate.
 Check Prometheus **Status → Targets** for agent and tunnel targets with `up=1`,
@@ -76,7 +87,7 @@ pods in each target namespace. Provision the same approved scraper ingress in
 additional namespaces that enforce default deny, and allow Prometheus egress.
 Workload alerts select the same explicit list of namespaces.
 
-For installations using `networkPolicies.tenantIsolation: true`, the chart
+For installations using `networkPolicies.tenantIsolation: true`, the add-on
 installs the approved scraper ingress in every managed game namespace. Tenant
 operators should query a tenant-scoped Prometheus endpoint or a datasource
 that enforces their namespace. A Grafana variable filters a view and grants no
@@ -89,12 +100,10 @@ pod label collection for `app.kubernetes.io/name` (for example
 `--metric-labels-allowlist=pods=[app.kubernetes.io/name]`) and scrape its
 container-running and pod-label metrics to enable that comparison.
 
-With the operator and its NetworkPolicies enabled, the chart requires a nonempty
+With the operator and its NetworkPolicies enabled, the add-on requires a nonempty
 `serviceMonitors.scrapeNamespaceSelector`. Missing configuration fails with a
 message naming the setting. If another system owns the policies, set
 `serviceMonitors.externallyManagedPolicy: true`; that flag opens no traffic.
-When upgrading an installation that already enabled monitors without a selector,
-set the selector or the explicit external-policy option in the same Helm upgrade.
 Supply your own ingress policies selecting `app.kubernetes.io/name: gameplane-game`
 on TCP 9090 and `app.kubernetes.io/name: gameplane-tunnel` on TCP 8091, with a
 namespace selector for the scraper. Restricted Prometheus egress policies must
@@ -123,10 +132,12 @@ cannot reach agent metrics.
 ## Alerts
 
 The `gameplane-platform` rule holds the alerts below. An alert for an optional
-component renders only when that component is enabled. The `...Down` alerts also
-need `serviceMonitors.enabled`.
-A standalone panel (`api.standalone`) ships its ServiceMonitor and API dashboard,
-but no alert rules.
+component is in a rule of its own (`gameplane-sftp`, `gameplane-dns`,
+`gameplane-telemetry-receiver`) and needs that component's `prometheusRule.enabled`
+and `serviceMonitor.enabled`. The other `...Down` alerts need
+`serviceMonitors.enabled`.
+A standalone panel (`api.standalone`) gets its ServiceMonitor and API dashboard,
+but no alert rules except those of the bundled database.
 
 ### GameplaneAPIDown
 
@@ -144,13 +155,19 @@ Fix the crashing pod, or the monitor selector or NetworkPolicy.
 
 No healthy SFTP metrics target for 5 minutes.
 Check the gameplane-sftp pods and logs, then Prometheus targets.
-Fix the pod, or allow the scraper in `serviceMonitors.scrapeNamespaceSelector`.
+Fix the pod, or allow the scraper in `sftp.serviceMonitor.scrapeNamespaceSelector`.
 
 ### GameplaneDNSHubDown
 
 No healthy DNS hub target for 5 minutes. DNS records are not updated while the hub is down.
 Check the gameplane-dns-hub pods, its TLS Secret and Prometheus targets.
 Fix the pod, certificate or scraper policy.
+
+### GameplaneTelemetryReceiverDown
+
+No healthy telemetry receiver target for 5 minutes. Reports wait in the panels meanwhile.
+Check the gameplane-telemetry-receiver pod and logs, and the Secret of `dashboard.tokenSecretRef`.
+Fix the pod or the token, or allow the scraper in `serviceMonitor.scrapeNamespaceSelector` of that add-on.
 
 ### GameplaneAPIErrorRate
 
@@ -262,7 +279,7 @@ requested size, and `GameplaneNodePressure` covers the node.
 
 Fewer copies of the bundled panel database answer than `api.db.bundled.instances`
 asks for, for 15 minutes. This alert and the next two are in the rule
-`gameplane-database`, which a standalone panel ships too; the first two need
+`gameplane-database`, which a standalone panel gets too; the first two need
 `serviceMonitors.enabled` and the namespace of Prometheus in
 `serviceMonitors.scrapeNamespaceSelector` (or your own scrape policies with
 `serviceMonitors.externallyManagedPolicy`): without it the metrics port of the

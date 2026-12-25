@@ -18,6 +18,8 @@ The main chart of the split release fails the render when any of these is true, 
 
 The upgrade guide carries this table with one worked example per row: the old values file block and the add-on command with the same values.
 
+The alerts and monitors of SFTP and DNS leave `gameplane-monitoring` for those features' own `serviceMonitor.*` and `prometheusRule.*`. Until each has its chart, the main chart takes them as `sftp.serviceMonitor`, `sftp.prometheusRule`, `dns.serviceMonitor` and `dns.prometheusRule`; they move to the top level with the rest.
+
 ## Settings that stay in the main chart
 
 `api.audit.webhook.url`, `api.telemetry.enabled`, `api.telemetry.endpoint`, `api.telemetry.interval`, `api.telemetry.authSecretRef`, `capture.enabled` and its limits, `files.*`, `gateway.*`, `clusterOps.*`, `nativeRBAC.*`, `networkPolicies.*`, `api.postgresHA.*` (OD-1, OD-2).

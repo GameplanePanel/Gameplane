@@ -30,6 +30,8 @@ const (
 
 	receiverRelease = "gameplane-telemetry-receiver"
 	receiverVolume  = "gameplane-telemetry-receiver-data"
+
+	monitoringRelease = "gameplane-monitoring"
 )
 
 // addonState is one entry of GET /admin/addons.
