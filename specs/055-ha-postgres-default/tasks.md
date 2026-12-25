@@ -110,12 +110,12 @@ These also help everyone who runs their own PostgreSQL today.
 
 **Independent test**: quickstart 7.
 
-- [ ] T037 [US6] `charts/gameplane/templates/database.yaml`: keep the major version of a live database, accept `postgresVersion`, refuse a lower one, write both annotations of `data-model.md`.
-- [ ] T038 [US6] `charts/gameplane/templates/database-version-policy.yaml`: the admission policy and binding of research R7, for combined and standalone installs, limited to `gameplane-db` in the release namespace. Compare the major version in `spec.imageName` as well as the annotation, so that a hand edit of the image is refused too.
-- [ ] T039 [P] [US6] Extend `charts/tests/check_database.py`: unknown and lower versions stop, the annotations are right with and without the value.
-- [ ] T040 [US6] `test/e2e/bundled_db_upgrade_e2e_test.go`: a patch update of the image with 3 copies while users are created, no confirmed one lost; 17 to 18 on request with data compared; a later upgrade without the value stays on 18; an offline render with another major version is refused; the way back by restore; the previous CloudNativePG version to the pinned one.
-- [ ] T041 [US6] Documentation in `docs/install.md` or a new `docs/database.md` linked from it: patch update, major version move with the backup before and `ANALYZE` after, way back, CloudNativePG upgrade (it restarts the copies one by one, and a single copy once). Add the changelog entry.
-- [ ] T042 [P] [US6] Move the service image of the job `api (postgres)` in `.github/workflows/ci.yaml` and `deploy/kind/postgres.yaml` from PostgreSQL 17 to 18.
+- [X] T037 [US6] `charts/gameplane/templates/database.yaml`: keep the major version of a live database, accept `postgresVersion`, refuse a lower one, write both annotations of `data-model.md`.
+- [X] T038 [US6] `charts/gameplane/templates/database-version-policy.yaml`: the admission policy and binding of research R7, for combined and standalone installs, limited to `gameplane-db` in the release namespace. Compare the major version in `spec.imageName` as well as the annotation, so that a hand edit of the image is refused too.
+- [X] T039 [P] [US6] Extend `charts/tests/check_database.py`: unknown and lower versions stop, the annotations are right with and without the value.
+- [X] T040 [US6] `test/e2e/bundled_db_upgrade_e2e_test.go`: a patch update of the image with 3 copies while users are created, no confirmed one lost; 17 to 18 on request with data compared; a later upgrade without the value stays on 18; an offline render with another major version is refused; the way back by restore; the previous CloudNativePG version to the pinned one.
+- [X] T041 [US6] Documentation in `docs/install.md` or a new `docs/database.md` linked from it: patch update, major version move with the backup before and `ANALYZE` after, way back, CloudNativePG upgrade (it restarts the copies one by one, and a single copy once). Add the changelog entry.
+- [X] T042 [P] [US6] Move the service image of the job `api (postgres)` in `.github/workflows/ci.yaml` and `deploy/kind/postgres.yaml` from PostgreSQL 17 to 18.
 
 **Checkpoint**: every part of the bundled database is there, still by choice.
 

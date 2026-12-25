@@ -47,6 +47,7 @@ def check_other_databases_get_no_cluster():
     for values in ({}, own_secret, own_dsn, merged(BUNDLED, {"api": {"enabled": False}}), merged(STANDALONE, own_secret)):
         objects = render(values, api_versions=CNPG)
         assert not kinds(objects, "Cluster"), values
+        assert not [o for o in kinds(objects, "ValidatingAdmissionPolicy") if o["metadata"]["name"].startswith("database-version.")], values
         assert not [o for o in kinds(objects, "NetworkPolicy") if o["metadata"]["name"] == "gameplane-db"], values
         if values.get("api", {}).get("enabled") is False:
             continue
@@ -72,6 +73,18 @@ def check_bundled_database(base):
     annotations = cluster["metadata"]["annotations"]
     assert annotations["helm.sh/resource-policy"] == "keep", annotations
     assert annotations["gameplane.local/postgres-major"] == "18", annotations
+    # Nobody asked for a version, so the policy lets none replace the running one.
+    assert "gameplane.local/requested-major" not in annotations, annotations
+    name = "database-version.gameplane.gameplane-system"
+    policy = one(objects, "ValidatingAdmissionPolicy", name)["spec"]
+    assert policy["failurePolicy"] == "Fail"
+    assert policy["matchConstraints"]["resourceRules"] == [{
+        "apiGroups": ["postgresql.cnpg.io"], "apiVersions": ["*"], "operations": ["UPDATE"],
+        "resources": ["clusters"], "resourceNames": ["gameplane-db"], "scope": "Namespaced"}]
+    assert "gameplane.local/requested-major" in policy["validations"][0]["expression"]
+    binding = one(objects, "ValidatingAdmissionPolicyBinding", name)["spec"]
+    assert binding["policyName"] == name and binding["validationActions"] == ["Deny"]
+    assert binding["matchResources"]["namespaceSelector"] == {"matchLabels": {"kubernetes.io/metadata.name": "gameplane-system"}}
     spec = cluster["spec"]
     assert spec["instances"] == 3 and spec["enablePDB"] is True
     assert spec["enableSuperuserAccess"] is False
@@ -161,6 +174,7 @@ def check_settings():
     assert spec["resources"]["requests"] == bundled["resources"]["requests"]
     assert spec["affinity"]["nodeSelector"] == {"pool": "db"} and spec["affinity"]["tolerations"] == bundled["tolerations"]
     assert ":17." in spec["imageName"] and cluster["metadata"]["annotations"]["gameplane.local/postgres-major"] == "17"
+    assert cluster["metadata"]["annotations"]["gameplane.local/requested-major"] == "17"
 
     render(merged(BUNDLED, {"api": {"db": {"bundled": {"postgresVersion": "12"}}}}), api_versions=CNPG,
            failure='api.db.bundled.postgresVersion "12" is not supported. Supported: 17, 18')

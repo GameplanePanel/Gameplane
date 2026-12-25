@@ -74,8 +74,27 @@ func bundledDBWaitHealthy(t *testing.T, namespace string, want int64, timeout ti
 		current, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
 		target, _, _ := unstructured.NestedString(cluster.Object, "status", "targetPrimary")
 		phase, _, _ := unstructured.NestedString(cluster.Object, "status", "phase")
-		return ready == want && current != "" && current == target,
-			fmt.Sprintf("database: %d of %d copies ready, primary %q (target %q), phase %q", ready, want, current, target, phase)
+		if ready != want || current == "" || current != target {
+			return false, fmt.Sprintf("database: %d of %d copies ready, primary %q (target %q), phase %q", ready, want, current, target, phase)
+		}
+		// The status can be a few seconds old while copies are replaced, so
+		// the Pods themselves must be ready too.
+		pods, err := envInstance.K8s.CoreV1().Pods(namespace).List(t.Context(), metav1.ListOptions{LabelSelector: "cnpg.io/cluster=" + bundledDBName + ",cnpg.io/podRole=instance"})
+		if err != nil {
+			return false, err.Error()
+		}
+		var up int64
+		for i := range pods.Items {
+			if pods.Items[i].DeletionTimestamp != nil {
+				continue
+			}
+			for _, cond := range pods.Items[i].Status.Conditions {
+				if cond.Type == corev1.PodReady && cond.Status == corev1.ConditionTrue {
+					up++
+				}
+			}
+		}
+		return up == want, fmt.Sprintf("database: %d of %d Pods ready", up, want)
 	})
 }
 

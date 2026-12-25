@@ -28,14 +28,15 @@ const (
 
 var bundledDBWritten = regexp.MustCompile(`backup written: (gameplane-\d{8}T\d{6}Z\.dump)`)
 
-// bundledDBJob creates a Job from the template of a CronJob of the chart, as
+// bundledDBJob creates a Job in namespace from the template of a CronJob of
+// the chart, as
 // `kubectl create job --from=cronjob/<from>` does, after change edited it,
 // waits for its end and returns whether it succeeded, with its log.
-func bundledDBJob(t *testing.T, from, name string, change func(*batchv1.JobSpec)) (bool, string) {
+func bundledDBJob(t *testing.T, namespace, from, name string, change func(*batchv1.JobSpec)) (bool, string) {
 	t.Helper()
 	ctx := t.Context()
-	jobs := envInstance.K8s.BatchV1().Jobs(bundledDBNamespace)
-	cron, err := envInstance.K8s.BatchV1().CronJobs(bundledDBNamespace).Get(ctx, from, metav1.GetOptions{})
+	jobs := envInstance.K8s.BatchV1().Jobs(namespace)
+	cron, err := envInstance.K8s.BatchV1().CronJobs(namespace).Get(ctx, from, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get CronJob %s: %v", from, err)
 	}
@@ -76,7 +77,7 @@ func bundledDBJob(t *testing.T, from, name string, change func(*batchv1.JobSpec)
 		}
 		return false, fmt.Sprintf("Job %s: %d active, %d succeeded, %d failed", name, job.Status.Active, job.Status.Succeeded, job.Status.Failed)
 	})
-	logs, err := envInstance.Kubectl(ctx, "logs", "-n", bundledDBNamespace, "job/"+name, "--all-containers", "--tail=200")
+	logs, err := envInstance.Kubectl(ctx, "logs", "-n", namespace, "job/"+name, "--all-containers", "--tail=200")
 	if err != nil {
 		t.Logf("logs of Job %s: %v", name, err)
 	}
@@ -85,9 +86,9 @@ func bundledDBJob(t *testing.T, from, name string, change func(*batchv1.JobSpec)
 
 // bundledDBOnVolume runs a shell script in a Pod of the backup job, with the
 // backup volume at /backups, and returns what it printed.
-func bundledDBOnVolume(t *testing.T, script string) string {
+func bundledDBOnVolume(t *testing.T, namespace, script string) string {
 	t.Helper()
-	ok, logs := bundledDBJob(t, bundledDBBackupJob, "bundled-db-volume", func(spec *batchv1.JobSpec) {
+	ok, logs := bundledDBJob(t, namespace, bundledDBBackupJob, "bundled-db-volume", func(spec *batchv1.JobSpec) {
 		pod := &spec.Template.Spec
 		// The first step always runs the database's own image.
 		first := append(append([]corev1.Container{}, pod.InitContainers...), pod.Containers...)[0]
@@ -103,15 +104,15 @@ func bundledDBOnVolume(t *testing.T, script string) string {
 }
 
 // bundledDBBackupFiles lists the files on the backup volume.
-func bundledDBBackupFiles(t *testing.T) []string {
+func bundledDBBackupFiles(t *testing.T, namespace string) []string {
 	t.Helper()
-	return strings.Fields(bundledDBOnVolume(t, "ls -1 /backups"))
+	return strings.Fields(bundledDBOnVolume(t, namespace, "ls -1 /backups"))
 }
 
 // bundledDBBackupNow takes a backup by hand and returns the name of its file.
-func bundledDBBackupNow(t *testing.T) string {
+func bundledDBBackupNow(t *testing.T, namespace string) string {
 	t.Helper()
-	ok, logs := bundledDBJob(t, bundledDBBackupJob, "bundled-db-backup-now", nil)
+	ok, logs := bundledDBJob(t, namespace, bundledDBBackupJob, "bundled-db-backup-now", nil)
 	match := bundledDBWritten.FindStringSubmatch(logs)
 	if !ok || match == nil {
 		t.Fatalf("backup by hand: succeeded %v\n%s", ok, logs)
@@ -119,12 +120,12 @@ func bundledDBBackupNow(t *testing.T) string {
 	return match[1]
 }
 
-// bundledDBScaleAPI sets the number of API Pods and waits until that many
+// bundledDBScaleAPI sets the number of API Pods in namespace and waits until that many
 // are there, and ready.
-func bundledDBScaleAPI(t *testing.T, replicas int32) {
+func bundledDBScaleAPI(t *testing.T, namespace string, replicas int32) {
 	t.Helper()
 	ctx := t.Context()
-	deployments := envInstance.K8s.AppsV1().Deployments(bundledDBNamespace)
+	deployments := envInstance.K8s.AppsV1().Deployments(namespace)
 	scale, err := deployments.GetScale(ctx, "gameplane-api", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get API scale: %v", err)
@@ -134,7 +135,7 @@ func bundledDBScaleAPI(t *testing.T, replicas int32) {
 		t.Fatalf("scale the API to %d: %v", replicas, err)
 	}
 	envInstance.Eventually(t, 5*time.Minute, func() (bool, string) {
-		pods, err := envInstance.K8s.CoreV1().Pods(bundledDBNamespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=gameplane-api"})
+		pods, err := envInstance.K8s.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=gameplane-api"})
 		if err != nil {
 			return false, err.Error()
 		}
@@ -222,13 +223,13 @@ func TestBundledDB_Backup(t *testing.T) {
 
 	// The panel answers during a backup.
 	observed := haObserveService(ctx, admin)
-	first := bundledDBBackupNow(t)
+	first := bundledDBBackupNow(t, bundledDBNamespace)
 	if requests, err := observed(); err != nil || requests == 0 {
 		t.Fatalf("panel during a backup: %d requests answered, %v", requests, err)
 	}
 
 	// A backup that fails removes nothing and leaves no unfinished file.
-	ok, logs := bundledDBJob(t, bundledDBBackupJob, "bundled-db-backup-broken", func(spec *batchv1.JobSpec) {
+	ok, logs := bundledDBJob(t, bundledDBNamespace, bundledDBBackupJob, "bundled-db-backup-broken", func(spec *batchv1.JobSpec) {
 		spec.BackoffLimit = new(int32)
 		for _, containers := range [][]corev1.Container{spec.Template.Spec.InitContainers, spec.Template.Spec.Containers} {
 			for i := range containers {
@@ -243,7 +244,7 @@ func TestBundledDB_Backup(t *testing.T) {
 	if ok || !strings.Contains(logs, "the database does not answer") {
 		t.Fatalf("a backup with a wrong login: succeeded %v\n%s", ok, logs)
 	}
-	if files := bundledDBBackupFiles(t); !slices.Equal(files, []string{first}) {
+	if files := bundledDBBackupFiles(t, bundledDBNamespace); !slices.Equal(files, []string{first}) {
 		t.Fatalf("files after a failed backup = %v, want only %s", files, first)
 	}
 
@@ -251,20 +252,20 @@ func TestBundledDB_Backup(t *testing.T) {
 	// the newest backup: until the new one is written and read back, that is
 	// the only good one.
 	const oldRestore = "before-restore-20200101T000000Z.dump"
-	bundledDBOnVolume(t, ": > /backups/"+oldRestore+"; touch -d '2020-01-01 00:00:00' /backups/"+oldRestore+" /backups/"+first)
-	middle := bundledDBBackupNow(t)
-	if files := bundledDBBackupFiles(t); !slices.Equal(files, []string{first, middle}) {
+	bundledDBOnVolume(t, bundledDBNamespace, ": > /backups/"+oldRestore+"; touch -d '2020-01-01 00:00:00' /backups/"+oldRestore+" /backups/"+first)
+	middle := bundledDBBackupNow(t, bundledDBNamespace)
+	if files := bundledDBBackupFiles(t, bundledDBNamespace); !slices.Equal(files, []string{first, middle}) {
 		t.Fatalf("files after the next backup = %v, want %s and %s", files, first, middle)
 	}
 	// With a newer backup on the volume the old one goes, and again the
 	// newest stays whatever its age.
-	bundledDBOnVolume(t, "touch -d '2020-01-01 00:00:00' /backups/"+middle)
-	second := bundledDBBackupNow(t)
-	if files := bundledDBBackupFiles(t); !slices.Equal(files, []string{middle, second}) {
+	bundledDBOnVolume(t, bundledDBNamespace, "touch -d '2020-01-01 00:00:00' /backups/"+middle)
+	second := bundledDBBackupNow(t, bundledDBNamespace)
+	if files := bundledDBBackupFiles(t, bundledDBNamespace); !slices.Equal(files, []string{middle, second}) {
 		t.Fatalf("files after a third backup = %v, want %s and %s", files, middle, second)
 	}
 	// No job left the lock of the volume or an unfinished file behind.
-	if left := strings.Fields(bundledDBOnVolume(t, "ls -1a /backups")); slices.Contains(left, ".lock") || slices.ContainsFunc(left, func(name string) bool { return strings.HasSuffix(name, ".part") }) {
+	if left := strings.Fields(bundledDBOnVolume(t, bundledDBNamespace, "ls -1a /backups")); slices.Contains(left, ".lock") || slices.ContainsFunc(left, func(name string) bool { return strings.HasSuffix(name, ".part") }) {
 		t.Fatalf("left on the backup volume: %v", left)
 	}
 
@@ -281,7 +282,7 @@ func TestBundledDB_Backup(t *testing.T) {
 
 	// The restore refuses to run while the panel is connected.
 	observed = haObserveService(ctx, admin)
-	ok, logs = bundledDBJob(t, bundledDBRestoreJob, "bundled-db-restore-refused", nil)
+	ok, logs = bundledDBJob(t, bundledDBNamespace, bundledDBRestoreJob, "bundled-db-restore-refused", nil)
 	if _, err := observed(); err != nil {
 		t.Fatalf("panel during the refused restore: %v", err)
 	}
@@ -294,12 +295,12 @@ func TestBundledDB_Backup(t *testing.T) {
 	admin.Close()
 
 	// The restore itself, with the panel stopped.
-	bundledDBScaleAPI(t, 0)
-	ok, logs = bundledDBJob(t, bundledDBRestoreJob, "bundled-db-restore-now", nil)
+	bundledDBScaleAPI(t, bundledDBNamespace, 0)
+	ok, logs = bundledDBJob(t, bundledDBNamespace, bundledDBRestoreJob, "bundled-db-restore-now", nil)
 	if !ok || !strings.Contains(logs, "restored /backups/"+second) {
 		t.Fatalf("restore: succeeded %v\n%s", ok, logs)
 	}
-	bundledDBScaleAPI(t, 1)
+	bundledDBScaleAPI(t, bundledDBNamespace, 1)
 
 	admin = envInstance.APIClient(t, adminUsername, adminPassword)
 	defer admin.Close()
@@ -319,7 +320,7 @@ func TestBundledDB_Backup(t *testing.T) {
 	}
 	postgresAuditChecked(t, admin)
 	// What the database held before the restore was saved beside the backup.
-	if files := bundledDBBackupFiles(t); len(files) != 3 || !strings.HasPrefix(files[0], "before-restore-") || files[1] != middle || files[2] != second {
+	if files := bundledDBBackupFiles(t, bundledDBNamespace); len(files) != 3 || !strings.HasPrefix(files[0], "before-restore-") || files[1] != middle || files[2] != second {
 		t.Fatalf("files after the restore = %v, want a before-restore file, %s and %s", files, middle, second)
 	}
 	bundledDBWaitHealthy(t, bundledDBNamespace, 3, 5*time.Minute)

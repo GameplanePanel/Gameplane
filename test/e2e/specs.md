@@ -157,6 +157,14 @@ a share link, an SFTP session, an account and a grant that were ended or
 removed after the backup cannot be used afterwards. `TestBundledDB_NewInstall`
 also reads the metric behind the alert on a confirming copy from the database
 Pods.
+The profile starts on the previous CloudNativePG version
+(`deploy/kind/cnpg.sh previous-chart`), the newest patch of the oldest
+supported minor version, and
+`TestBundledDB_CloudNativePGUpgrade` moves to the pinned version while users
+are created. `TestBundledDB_ImageUpdate` replaces the image of the copies by
+another of the same major version, and `TestBundledDB_PostgresVersion` moves a
+second panel in `e2e-db-version` from PostgreSQL 17 to 18 on request, checks
+that an unasked change is refused, and goes back by restoring a backup.
 `TestNetworkIsolation_BundledDatabase` runs in the `network-isolation` bucket,
 whose CI leg installs CloudNativePG, and `TestBundledDB_MissingCloudNativePG`
 in the `standalone` bucket, whose cluster has none.

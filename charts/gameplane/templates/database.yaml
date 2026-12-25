@@ -60,6 +60,10 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
     {{- end }}
     gameplane.local/postgres-major: {{ $major | quote }}
+    {{- with $b.postgresVersion }}
+    # Asked for: the admission policy lets the major version change to this.
+    gameplane.local/requested-major: {{ . | quote }}
+    {{- end }}
 spec:
   instances: {{ $n }}
   imageName: {{ index $images $major | quote }}

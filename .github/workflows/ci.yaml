@@ -1871,7 +1871,7 @@ jobs:
       postgres:
         # Docker Hub mirror: service images are pulled before any step, with the
         # runner's Docker Hub login.
-        image: mirror.gcr.io/library/postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+        image: mirror.gcr.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
         env:
           # Throwaway CI-only server reachable only from this job's runner.
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -2073,8 +2073,8 @@ jobs:
             job_timeout: 75 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: bundled-db
             parallel: 1 # the drills stop database copies and whole workers, one after another
-            test_timeout: 60m # three failover drills, a replaced certificate authority, uninstall and reinstall, and a standalone panel (spec 055)
-            job_timeout: 90 # Boots a four-node kind cluster, installs CloudNativePG and the chart with the bundled database.
+            test_timeout: 100m # failover drills, a replaced certificate authority, backup and restore, two recoveries, a PostgreSQL major version move, a CloudNativePG upgrade and a standalone panel (spec 055)
+            job_timeout: 130 # Boots a four-node kind cluster, installs CloudNativePG and the chart with the bundled database.
     env:
       CLUSTER: gameplane-e2e
       CTX: kind-gameplane-e2e
@@ -2200,7 +2200,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:

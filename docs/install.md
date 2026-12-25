@@ -264,6 +264,45 @@ With `serviceMonitors.enabled` and `prometheusRules.enabled` the chart also
 scrapes the copies and ships three alerts for the database, described in
 [monitoring](monitoring.md#gameplanedatabasecopiesmissing).
 
+### Upgrading the bundled database
+
+**A new image of the same PostgreSQL version** comes with a chart upgrade.
+CloudNativePG replaces the copies one by one and then switches the main copy
+over; with three copies the panel does not save changes for a few seconds. With
+one copy the database restarts once.
+
+**A new PostgreSQL major version** comes only when you ask for it. A chart
+upgrade keeps the version the database runs, whatever the chart's default for
+new databases is. A render that cannot see the cluster (`helm template`,
+Argo CD) cannot know that version, so an admission policy refuses a change of
+major version that `postgresVersion` did not ask for: set
+`api.db.bundled.postgresVersion` to the running version in such a setup. To move:
+
+1. [Take a backup by hand](panel-recovery.md#what-is-backed-up-and-where) and
+   check that it completed.
+2. Set `api.db.bundled.postgresVersion` to the new version and upgrade. The
+   database is stopped while it moves, about two minutes for a small panel,
+   and the panel is away for that time. Game servers keep running.
+3. PostgreSQL does not carry its planner statistics over. Rebuild them:
+
+   ```sh
+   kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+     psql -d gameplane -c "ANALYZE"
+   ```
+
+PostgreSQL cannot go back to a lower major version, and the chart stops an
+upgrade that asks for one. If the move fails before the new version runs, set
+the old version again. After that, the way back is a new database: delete the
+`Cluster` and its volumes as in [Removing the bundled database](#removing-the-bundled-database),
+upgrade with the old version set, and [restore](panel-recovery.md#restore) the
+backup of step 1. A backup made on the new version cannot be read by the old one.
+
+**CloudNativePG itself** is upgraded with its own Helm command, the one from
+the install with a newer `--version`. It then restarts the copies of every
+database it runs, one by one, the main copy last after a switchover; a single
+copy restarts once. Upgrade it one minor version at a time, and before a
+Gameplane upgrade whose notes ask for a newer one.
+
 ### Removing the bundled database
 
 `helm uninstall` keeps the `Cluster`, its volumes and its Secrets, so that an
