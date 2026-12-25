@@ -2059,6 +2059,13 @@ A server can also set `spec.probes.readiness` for its particular image.
 Fleets with a positive `operator.wakeStartLimit` use this evidence to decide
 when another sleeping game can start. [Cold-wake qualification](wake-qualification.md)
 
+On a server, only an admin can add, change or remove a probe that runs a
+command (`exec`), because the command runs in the game container. An admin here
+is a user with the admin role, or with every permission (`*`) on the server's
+namespace. Other users can set `httpGet`, `tcpSocket` and `grpc` probes, and
+keep a command an admin set when they edit the server. They cannot clone a
+server that has one. Probes in a template are not affected.
+
 ### Storage layout
 
 `spec.storage.mountPath` is where the PVC is mounted inside the game
