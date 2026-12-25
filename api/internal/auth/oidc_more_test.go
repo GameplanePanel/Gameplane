@@ -103,7 +103,8 @@ func TestHandleCallback_SessionCreateError(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.nonce = "n"
 	store := newAuthDB(t)
-	o, _ := NewOIDC(context.Background(), idp.issuer(), "client-1", "secret", "https://app/cb")
+	o, _ := NewOIDCWithPolicy(context.Background(), idp.issuer(), "client-1", "secret", "https://app/cb",
+		&ProviderPolicy{DefaultRole: "viewer"})
 	o.AttachStore(store)
 	dbtest.DropTable(t.Context(), t, store, "sessions")
 	rr := httptest.NewRecorder()

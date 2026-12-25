@@ -125,7 +125,7 @@ func TestEffectiveHelmOverridePolicy_RulesAndDefaultRole(t *testing.T) {
 			name:    "empty override rules turn mapping off",
 			ov:      &HelmOverride{RoleRules: &[]RoleRule{}, DefaultRole: ptrTo("deny")},
 			groups:  []string{"a"},
-			want:    Decision{RuleIndex: -1, Role: "viewer"},
+			want:    Decision{RuleIndex: -1, Deny: true},
 			mapping: false,
 		},
 		{

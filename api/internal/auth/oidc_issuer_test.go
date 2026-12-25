@@ -168,7 +168,8 @@ func TestHandleCallback_HappyPath(t *testing.T) {
 	idp := newFakeIDP(t, "client-1")
 	idp.nonce = "nonce-abc"
 
-	o, err := NewOIDC(context.Background(), idp.issuer(), "client-1", "secret", "https://app.example.com/cb")
+	o, err := NewOIDCWithPolicy(context.Background(), idp.issuer(), "client-1", "secret", "https://app.example.com/cb",
+		&ProviderPolicy{DefaultRole: "viewer"})
 	if err != nil {
 		t.Fatalf("NewOIDC: %v", err)
 	}

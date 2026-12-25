@@ -128,7 +128,7 @@ describe("AdminSettings sections", () => {
     });
   });
 
-  it("renders the role rule editor and locks the fallback until a rule exists", async () => {
+  it("renders the role rule editor with the fallback unlocked", async () => {
     const user = userEvent.setup();
     renderWithQuery(<AdminSettingsPage />);
     await gotoSection(/Authentication/i);
@@ -136,11 +136,10 @@ describe("AdminSettings sections", () => {
     expect(screen.getByLabelText(/Scopes/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Groups claim/i)).toBeInTheDocument();
     expect(screen.getByText("Role rules")).toBeInTheDocument();
-    expect(screen.getByText("No rules. SSO users get viewer and their role is never changed at sign-in.")).toBeInTheDocument();
-    // The API rejects defaultRole without rules, so the select stays
-    // locked until at least one rule is added.
+    expect(screen.getByText("No rules. New SSO users get the fallback role, if one is set. Existing users keep their role.")).toBeInTheDocument();
+    // Without rules the fallback decides whether a new user may sign in.
     const fallback = screen.getByRole("button", { name: /Fallback role/i });
-    expect(fallback).toBeDisabled();
+    expect(fallback).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Add rule" }));
     await user.type(screen.getByRole("textbox", { name: "Rule 1 group" }), "gp-admins");
     expect(screen.getByRole("button", { name: /Fallback role/i })).toBeEnabled();

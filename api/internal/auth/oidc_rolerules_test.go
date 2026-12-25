@@ -48,16 +48,16 @@ func TestDecideRole(t *testing.T) {
 		want   Decision
 	}{
 		{
-			name:   "nil policy is viewer",
+			name:   "nil policy refuses",
 			groups: []string{"anything"},
 			pol:    nil,
-			want:   Decision{RuleIndex: -1, Role: "viewer"},
+			want:   Decision{RuleIndex: -1, Deny: true},
 		},
 		{
-			name:   "mapping off ignores deny fallback",
+			name:   "mapping off honours deny fallback",
 			groups: []string{"anything"},
 			pol:    &ProviderPolicy{DefaultRole: "deny"},
-			want:   Decision{RuleIndex: -1, Role: "viewer"},
+			want:   Decision{RuleIndex: -1, Deny: true},
 		},
 		{
 			name:   "rule order wins over group order",
@@ -96,10 +96,10 @@ func TestDecideRole(t *testing.T) {
 			want:   Decision{RuleIndex: -1, Deny: true},
 		},
 		{
-			name:   "empty rule list means mapping off, so deny does not apply",
+			name:   "empty rule list still honours deny",
 			groups: []string{"anything"},
 			pol:    &ProviderPolicy{Rules: []RoleRule{}, DefaultRole: "deny"},
-			want:   Decision{RuleIndex: -1, Role: "viewer"},
+			want:   Decision{RuleIndex: -1, Deny: true},
 		},
 		{
 			name:   "rules take precedence over role mappings",
