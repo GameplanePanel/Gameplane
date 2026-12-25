@@ -2132,7 +2132,7 @@ jobs:
             test_timeout: 30m # helm enable, BIND fixture, a 2-minute manager outage, a zone manager restart and a Minecraft boot (spec 046)
             job_timeout: 75 # Boots a kind cluster, installs the chart, runs the bucket's suite.
           - bucket: addons
-            parallel: 2
+            parallel: 3
             test_timeout: 30m # one add-on removed and installed again, the panel noticing within 2 minutes; a panel-only release upgraded across the split (spec 058)
             job_timeout: 60 # Boots a kind cluster, installs the chart and the add-on, runs the bucket's suite.
           - bucket: bundled-db
@@ -2274,7 +2274,7 @@ jobs:
         uses: ./.github/actions/dump-cluster-state
         with:
           context: ${{ env.CTX }}
-          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || 'gameplane-system,gameplane-games' }}"
+          namespaces: "${{ matrix.bucket == 'monitoring' && 'gameplane-system,gameplane-games,monitoring' || (matrix.bucket == 'standalone' || matrix.bucket == 'network-isolation' || matrix.bucket == 'bundled-db' || matrix.bucket == 'bundled-db-single') && 'gameplane-system,gameplane-games,e2e-standalone-panel,e2e-standalone-themes,e2e-db-version,e2e-db-single,e2e-db-grow,cnpg-system' || matrix.bucket == 'dns' && 'gameplane-system,gameplane-games,e2e-dns' || matrix.bucket == 'addons' && 'gameplane-system,gameplane-games,e2e-addons-split,e2e-addons-plain' || 'gameplane-system,gameplane-games' }}"
           include-previous-logs: "true"
 
   e2e-go-arm64:

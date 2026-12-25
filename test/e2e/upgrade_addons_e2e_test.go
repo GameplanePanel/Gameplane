@@ -27,6 +27,10 @@ import (
 const (
 	splitNamespace = "e2e-addons-split"
 	splitRelease   = "e2e-split"
+
+	// The release that never had an optional feature on.
+	plainNamespace = "e2e-addons-plain"
+	plainRelease   = "e2e-plain"
 )
 
 // legacyReceiverTemplate is what the main chart rendered for the receiver
@@ -88,19 +92,30 @@ spec:
 
 // splitPanel is the release under test.
 type splitPanel struct {
-	t     *testing.T
-	chart string // the working-tree main chart
-	tag   string
+	t         *testing.T
+	namespace string
+	release   string
+	chart     string // the working-tree main chart
+	tag       string
+}
+
+func newSplitPanel(t *testing.T, namespace, release string) *splitPanel {
+	t.Helper()
+	tag := envInstance.Tag
+	if tag == "" {
+		tag = "e2e"
+	}
+	return &splitPanel{t: t, namespace: namespace, release: release, chart: filepath.Join("..", "..", "charts", "gameplane"), tag: tag}
 }
 
 func (p *splitPanel) helm(args ...string) (string, error) {
-	args = append(args, "--namespace", splitNamespace, "--kube-context", envInstance.Context)
+	args = append(args, "--namespace", p.namespace, "--kube-context", envInstance.Context)
 	out, err := exec.CommandContext(p.t.Context(), "helm", args...).CombinedOutput()
 	return string(out), err
 }
 
-// installLegacy installs the release from a chart that still holds the receiver.
-func (p *splitPanel) installLegacy() {
+// legacyChart is a copy of the main chart that still holds the receiver.
+func (p *splitPanel) legacyChart() string {
 	t := p.t
 	t.Helper()
 	legacy := filepath.Join(t.TempDir(), "gameplane")
@@ -110,6 +125,12 @@ func (p *splitPanel) installLegacy() {
 	if err := os.WriteFile(filepath.Join(legacy, "templates", "legacy-receiver.yaml"), []byte(legacyReceiverTemplate), 0o600); err != nil {
 		t.Fatalf("write the legacy receiver template: %v", err)
 	}
+	return legacy
+}
+
+func (p *splitPanel) install(chart string) {
+	t := p.t
+	t.Helper()
 	t.Cleanup(func() {
 		// On CI, keep a failed install for the workflow's failure dump.
 		if t.Failed() && os.Getenv("GITHUB_ACTIONS") == "true" {
@@ -117,22 +138,22 @@ func (p *splitPanel) installLegacy() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
-		for _, release := range []string{receiverRelease, splitRelease} {
-			_ = exec.CommandContext(ctx, "helm", "uninstall", release, "--namespace", splitNamespace,
+		for _, release := range []string{receiverRelease, p.release} {
+			_ = exec.CommandContext(ctx, "helm", "uninstall", release, "--namespace", p.namespace,
 				"--kube-context", envInstance.Context, "--ignore-not-found", "--wait", "--timeout", "2m").Run()
 		}
-		_ = envInstance.K8s.CoreV1().Namespaces().Delete(ctx, splitNamespace, metav1.DeleteOptions{})
+		_ = envInstance.K8s.CoreV1().Namespaces().Delete(ctx, p.namespace, metav1.DeleteOptions{})
 	})
-	if out, err := p.helm("install", splitRelease, legacy, "--create-namespace",
+	if out, err := p.helm("install", p.release, chart, "--create-namespace",
 		"--set", "image.registry=gameplane-test,image.tag="+p.tag+",operator.enabled=false,api.standalone=true,web.enabled=false,ingress.enabled=false,crds.autoApply.enabled=false",
 		"--wait", "--timeout", "5m"); err != nil {
-		t.Fatalf("install the release from before the split: %v\n%s", err, out)
+		t.Fatalf("install release %s: %v\n%s", p.release, err, out)
 	}
 }
 
 func (p *splitPanel) volume() *corev1.PersistentVolumeClaim {
 	p.t.Helper()
-	claim, err := envInstance.K8s.CoreV1().PersistentVolumeClaims(splitNamespace).Get(p.t.Context(), receiverVolume, metav1.GetOptions{})
+	claim, err := envInstance.K8s.CoreV1().PersistentVolumeClaims(p.namespace).Get(p.t.Context(), receiverVolume, metav1.GetOptions{})
 	if err != nil {
 		p.t.Fatalf("get the receiver volume: %v", err)
 	}
@@ -141,17 +162,28 @@ func (p *splitPanel) volume() *corev1.PersistentVolumeClaim {
 
 func (p *splitPanel) revision() string {
 	p.t.Helper()
-	out, err := p.helm("history", splitRelease, "--max", "1", "-o", "json")
+	out, err := p.helm("history", p.release, "--max", "1", "-o", "json")
 	if err != nil {
 		p.t.Fatalf("helm history: %v\n%s", err, out)
 	}
 	return strings.TrimSpace(out)
 }
 
+// handsOver reports whether the release's last install or upgrade carried the
+// hand-over step.
+func (p *splitPanel) handsOver() bool {
+	p.t.Helper()
+	out, err := p.helm("get", "hooks", p.release)
+	if err != nil {
+		p.t.Fatalf("helm get hooks: %v\n%s", err, out)
+	}
+	return strings.Contains(out, "gameplane-handover")
+}
+
 func (p *splitPanel) requireAPIAvailable() {
 	p.t.Helper()
 	envInstance.Eventually(p.t, 3*time.Minute, func() (bool, string) {
-		d, err := envInstance.K8s.AppsV1().Deployments(splitNamespace).Get(p.t.Context(), "gameplane-api", metav1.GetOptions{})
+		d, err := envInstance.K8s.AppsV1().Deployments(p.namespace).Get(p.t.Context(), "gameplane-api", metav1.GetOptions{})
 		if err != nil {
 			return false, fmt.Sprintf("get the API Deployment: %v", err)
 		}
@@ -173,28 +205,24 @@ func (p *splitPanel) requireAPIAvailable() {
 // No admin login: the panel is checked through its Deployment.
 func TestAddon_UpgradeSplit_TelemetryReceiver(t *testing.T) {
 	t.Parallel()
-	tag := envInstance.Tag
-	if tag == "" {
-		tag = "e2e"
-	}
-	p := &splitPanel{t: t, chart: filepath.Join("..", "..", "charts", "gameplane"), tag: tag}
-	p.installLegacy()
+	p := newSplitPanel(t, splitNamespace, splitRelease)
+	p.install(p.legacyChart())
 
 	before := p.volume()
-	if before.Annotations["meta.helm.sh/release-name"] != splitRelease {
-		t.Fatalf("volume annotations = %v, want it owned by release %s before the upgrade", before.Annotations, splitRelease)
+	if before.Annotations["meta.helm.sh/release-name"] != p.release {
+		t.Fatalf("volume annotations = %v, want it owned by release %s before the upgrade", before.Annotations, p.release)
 	}
 	firstRevision := p.revision()
 
 	t.Run("old_setting_refuses_the_upgrade", func(t *testing.T) {
-		out, err := p.helm("upgrade", splitRelease, p.chart, "--reuse-values", "--set", "api.telemetry.receiver.enabled=true")
+		out, err := p.helm("upgrade", p.release, p.chart, "--reuse-values", "--set", "api.telemetry.receiver.enabled=true")
 		if err == nil {
 			t.Fatalf("the upgrade with the old setting on succeeded\n%s", out)
 		}
 		for _, want := range []string{
 			"api.telemetry.receiver.enabled=true",
 			"helm install gameplane-telemetry-receiver oci://ghcr.io/gameplanepanel/charts/gameplane-telemetry-receiver",
-			"-n " + splitNamespace,
+			"-n " + p.namespace,
 			"docs/upgrades/split-charts.md",
 		} {
 			if !strings.Contains(out, want) {
@@ -208,15 +236,18 @@ func TestAddon_UpgradeSplit_TelemetryReceiver(t *testing.T) {
 		if got := p.volume(); got.ResourceVersion != before.ResourceVersion {
 			t.Fatalf("volume resourceVersion = %s after the refusal, want %s", got.ResourceVersion, before.ResourceVersion)
 		}
-		if _, err := envInstance.K8s.AppsV1().Deployments(splitNamespace).Get(t.Context(), receiverRelease, metav1.GetOptions{}); err != nil {
+		if _, err := envInstance.K8s.AppsV1().Deployments(p.namespace).Get(t.Context(), receiverRelease, metav1.GetOptions{}); err != nil {
 			t.Fatalf("the receiver must still run after a refused upgrade: %v", err)
 		}
 	})
 
 	var handedOver *corev1.PersistentVolumeClaim
 	t.Run("upgrade_keeps_and_hands_over_the_volume", func(t *testing.T) {
-		if out, err := p.helm("upgrade", splitRelease, p.chart, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
+		if out, err := p.helm("upgrade", p.release, p.chart, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
 			t.Fatalf("upgrade to the chart after the split: %v\n%s", err, out)
+		}
+		if !p.handsOver() {
+			t.Fatal("the upgrade had no hand-over step, want one for the receiver's volume")
 		}
 		handedOver = p.volume()
 		if handedOver.UID != before.UID || handedOver.Spec.VolumeName != before.Spec.VolumeName {
@@ -226,7 +257,7 @@ func TestAddon_UpgradeSplit_TelemetryReceiver(t *testing.T) {
 		for key, want := range map[string]string{
 			"helm.sh/resource-policy":         "keep",
 			"meta.helm.sh/release-name":       receiverRelease,
-			"meta.helm.sh/release-namespace":  splitNamespace,
+			"meta.helm.sh/release-namespace":  p.namespace,
 			"argocd.argoproj.io/sync-options": "Prune=false",
 			"gameplane.local/handed-over-to":  receiverRelease,
 		} {
@@ -236,15 +267,18 @@ func TestAddon_UpgradeSplit_TelemetryReceiver(t *testing.T) {
 		}
 		// The receiver itself is not handed over: the add-on creates it again.
 		envInstance.Eventually(t, 2*time.Minute, func() (bool, string) {
-			_, err := envInstance.K8s.AppsV1().Deployments(splitNamespace).Get(t.Context(), receiverRelease, metav1.GetOptions{})
+			_, err := envInstance.K8s.AppsV1().Deployments(p.namespace).Get(t.Context(), receiverRelease, metav1.GetOptions{})
 			return apierrors.IsNotFound(err), fmt.Sprintf("get the receiver Deployment: %v, want it gone", err)
 		})
 	})
 
 	t.Run("panel_runs_and_a_second_upgrade_changes_nothing", func(t *testing.T) {
 		p.requireAPIAvailable()
-		if out, err := p.helm("upgrade", splitRelease, p.chart, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
+		if out, err := p.helm("upgrade", p.release, p.chart, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
 			t.Fatalf("second upgrade: %v\n%s", err, out)
+		}
+		if p.handsOver() {
+			t.Fatal("the second upgrade still had a hand-over step")
 		}
 		if got := p.volume(); got.ResourceVersion != handedOver.ResourceVersion {
 			t.Fatalf("volume resourceVersion = %s after a second upgrade, want %s: the hand-over runs once",
@@ -267,15 +301,59 @@ func TestAddon_UpgradeSplit_TelemetryReceiver(t *testing.T) {
 			t.Fatalf("volume = uid %s on %s after the add-on install, want the one from before the split, uid %s on %s",
 				got.UID, got.Spec.VolumeName, before.UID, before.Spec.VolumeName)
 		}
-		d, err := envInstance.K8s.AppsV1().Deployments(splitNamespace).Get(t.Context(), receiverRelease, metav1.GetOptions{})
+		d, err := envInstance.K8s.AppsV1().Deployments(p.namespace).Get(t.Context(), receiverRelease, metav1.GetOptions{})
 		if err != nil || d.Status.AvailableReplicas < 1 {
 			t.Fatalf("receiver Deployment after the add-on install: %v, status %+v", err, d.Status)
 		}
 		if d.Annotations["meta.helm.sh/release-name"] != receiverRelease {
 			t.Fatalf("receiver Deployment annotations = %v, want it owned by the add-on release", d.Annotations)
 		}
-		if _, err := envInstance.K8s.CoreV1().ConfigMaps(splitNamespace).Get(t.Context(), "gameplane-addon-telemetry-receiver", metav1.GetOptions{}); err != nil {
+		if _, err := envInstance.K8s.CoreV1().ConfigMaps(p.namespace).Get(t.Context(), "gameplane-addon-telemetry-receiver", metav1.GetOptions{}); err != nil {
 			t.Fatalf("the add-on's presence record: %v", err)
 		}
 	})
+}
+
+// TestAddon_UpgradeSplit_NothingToMove upgrades an install that never turned
+// an optional feature on, with its values unchanged (SC-005): the upgrade is
+// not refused, has no hand-over step, and keeps the panel's own data volume.
+func TestAddon_UpgradeSplit_NothingToMove(t *testing.T) {
+	t.Parallel()
+	p := newSplitPanel(t, plainNamespace, plainRelease)
+	p.install(p.chart)
+
+	const apiVolume = "gameplane-api-data"
+	claims := envInstance.K8s.CoreV1().PersistentVolumeClaims(p.namespace)
+	before, err := claims.Get(t.Context(), apiVolume, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get the API volume: %v", err)
+	}
+	if out, err := p.helm("upgrade", p.release, p.chart, "--reuse-values", "--wait", "--timeout", "6m"); err != nil {
+		t.Fatalf("upgrade with unchanged values: %v\n%s", err, out)
+	}
+	if p.handsOver() {
+		t.Fatal("the upgrade had a hand-over step, want none when nothing moves")
+	}
+	p.requireAPIAvailable()
+
+	after, err := claims.List(t.Context(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list the volumes: %v", err)
+	}
+	found := false
+	for _, claim := range after.Items {
+		if owner := claim.Annotations["gameplane.local/handed-over-to"]; owner != "" {
+			t.Fatalf("volume %s was handed over to %s, want nothing handed over", claim.Name, owner)
+		}
+		if claim.Name == apiVolume {
+			found = true
+			if claim.UID != before.UID || claim.Annotations["meta.helm.sh/release-name"] != p.release {
+				t.Fatalf("API volume = uid %s with annotations %v, want uid %s still owned by %s",
+					claim.UID, claim.Annotations, before.UID, p.release)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the API volume is gone after the upgrade")
+	}
 }
