@@ -46,7 +46,7 @@ These modules have a real protocol-join test that runs in the `bot-fast` bucket 
 
 - **minecraft-java**: Login state machine via Encryption Request rejection (offline-mode). Runs ~3 minutes.
 - **terraria**: TCP message frames with per-player handshake and WorldData packet. Runs ~2 minutes.
-- **tmodloader**: The Terraria join with tModLoader's version and mod handshake in front, until the WorldData packet. The client reads the version from the server, so it follows new releases. The test server runs without mods.
+- **tmodloader**: The Terraria join with tModLoader's version and mod handshake in front, until the WorldData packet. The client reads the version from the server, so it follows new releases, except one that declares an incompatible patch in the middle of a month. The test server runs without mods.
 - **minecraft-bedrock**: Full join with a real client library until the player spawns, with Xbox sign-in off. The client and the server version are pinned together.
 
 ## Covered (deferred)
