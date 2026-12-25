@@ -15,7 +15,7 @@ An object that is absent, or already marked for an add-on, is skipped. The step 
 
 | Add-on | Objects |
 |---|---|
-| `gameplane-dns` | ConfigMap `gameplane-dns-identity`; the DNS CA Secret and each certificate Secret of `dns-tls.yaml`; the DNS credential namespaces; Service `gameplane-dns-zone-dns` |
+| `gameplane-dns` | ConfigMap `gameplane-dns-identity`; the DNS CA Secret and each certificate Secret of `dns-tls.yaml`; the DNS credential namespaces (named after the control-plane namespace, which the list writes as `$controlPlaneNamespace`); Service `gameplane-dns-zone-dns` |
 | `gameplane-sftp` | Secrets `gameplane-sftp-host-key`, `gameplane-sftp-service-token`; Service `gameplane-sftp` |
 | `gameplane-audit-syslog-bridge` | Secret `gameplane-audit-syslog-bridge-token` |
 | `gameplane-telemetry-receiver` | PersistentVolumeClaim `gameplane-telemetry-receiver-data` |

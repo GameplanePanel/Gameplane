@@ -1506,8 +1506,8 @@ template today.
 
 ### DNS SRV records (`spec.srv`)
 
-When the cluster runs with DNS publishing enabled (the operator's
-`--dns-enabled` flag) and a server has a DNS hostname, Gameplane publishes
+When the cluster has the DNS add-on (`gameplane-dns`) and a server has a DNS
+hostname, Gameplane publishes
 `_service._protocol.<hostname>` SRV records for that server. A client that
 looks up the record connects to the hostname without the player typing the
 port. Declare the records a template needs under `spec.srv`:

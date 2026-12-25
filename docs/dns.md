@@ -33,56 +33,65 @@ The layer has four parts:
 | Provider managers | One pod per provider type (Cloudflare, OVH, Hetzner, RFC 2136). Each holds the credentials of its own zones and talks to that provider. |
 | Zone manager | Holds a whole zone itself as a hidden primary, and serves it to your secondary DNS servers by zone transfer. |
 
-There is one hub per game cluster, installed with that cluster's chart. Zones
+There is one hub per game cluster, installed next to that cluster's chart. Zones
 are set per cluster.
 
 ## Turn it on
 
-DNS is a Helm value. Enable it with at least one manager:
+DNS is an add-on chart of its own, `gameplane-dns`. Install it next to the main
+chart, in the same namespace and with the same version. Name at least one
+manager in a values file, for example `dns-values.yaml`:
 
 ```yaml
-dns:
-  enabled: true
-  managers:
-    cloudflare: {enabled: true}
-    zone:
-      enabled: true
-      serviceType: LoadBalancer
+managers:
+  cloudflare: {enabled: true}
+  zone:
+    enabled: true
+    serviceType: LoadBalancer
 ```
 
 ```sh
-helm upgrade --install gameplane oci://ghcr.io/gameplanepanel/charts/gameplane \
+helm install gameplane-dns oci://ghcr.io/gameplanepanel/charts/gameplane-dns \
   --version <version> \
-  --namespace gameplane-system --create-namespace \
-  -f values.yaml
+  --namespace gameplane-system \
+  -f dns-values.yaml
 ```
 
-Put the `dns` block in the same values file as the rest of your install.
+The release name must be `gameplane-dns`. The operator and the panel notice the
+add-on within two minutes; nothing restarts.
+
+If you had `dns.enabled` in the values of the main chart, its next upgrade stops
+and names this command. Remove the `dns` block, upgrade the main chart, then
+install the add-on with the same settings one level up (`managers` becomes
+`managers`; `dns.image` becomes `managerImage`). The main upgrade keeps your
+zones, credentials, certificates, cluster identity and the zone manager's
+address, and the add-on takes them over. Until you install it, published records
+stay as they are and changes wait. Keep that time short if your secondaries
+serve a hosted zone: they stop answering when its SOA expire time has passed.
 
 The chart refuses to render when a requirement is not met:
 
 | Requirement | Why |
 |---|---|
-| `operator.enabled` is true | The hub is installed with the game cluster's operator, and the operator builds the records. |
-| At least one `dns.managers.<name>.enabled` is true | The hub has nothing to call otherwise. A manager cannot be enabled while `dns.enabled` is false. |
-| `argoCD.enabled` is false | The chart generates the mTLS CA and certificates at install time, and an offline render would regenerate them on every sync. |
+| The main chart is installed in the same namespace, with `operator.enabled` true | The operator builds the records the hub publishes. |
+| At least one `managers.<name>.enabled` is true | The hub has nothing to call otherwise. |
+| The render can read the cluster, or `offlineCertificates` is true | The chart generates the mTLS CA and certificates at install time. A render without a cluster (`helm template`, Argo CD) makes new ones every time, which restarts every DNS pod. |
 
 | Value | Default | Meaning |
 |---|---|---|
-| `dns.enabled` | `false` | Turns the layer on, and passes `--dns-enabled` to the operator. |
-| `dns.clusterID` | empty | Stable identity of this cluster, written into every ownership marker. Empty uses `gateway.clusterID`, then the UID of the `kube-system` namespace read from the live cluster. An offline render (`helm template`) with none of them fails, so set it there. Keep it unique among the clusters that share a zone. The chart stores the identity in the ConfigMap `gameplane-dns-identity` in the release namespace and keeps it on uninstall. A later change of `gateway.clusterID` is ignored, and a different explicit `dns.clusterID` is refused, because records carrying the old identity would no longer be managed. |
-| `dns.managers.cloudflare.enabled` | `false` | Cloudflare manager. |
-| `dns.managers.ovh.enabled` | `false` | OVH manager. |
-| `dns.managers.hetzner.enabled` | `false` | Hetzner manager. |
-| `dns.managers.rfc2136.enabled` | `false` | RFC 2136 dynamic-update manager. |
-| `dns.managers.rfc2136.ports` | `[53]` | Egress ports (TCP and UDP) towards the update servers, when `networkPolicies` are on. |
-| `dns.managers.zone.enabled` | `false` | Zone manager (hidden primary). |
-| `dns.managers.zone.serviceType` | `LoadBalancer` | `LoadBalancer` or `NodePort`. The secondaries are outside the cluster. |
-| `dns.managers.zone.loadBalancerIP` | empty | Requested external IP, `LoadBalancer` only. |
-| `dns.managers.zone.nodePort` | `null` | Fixed node port from 30000 to 32767, `NodePort` only. It is used for TCP and UDP. |
-| `dns.hub.image`, `dns.image` | empty | `{repository, tag}` of the hub and manager images. Empty means `dns-hub` and `dns-manager` from `image.registry` at the chart's image tag. |
-| `dns.hub.resources`, `dns.managers.<name>.resources` | none | Kubernetes resources blocks. |
-| `dns.nodeSelector`, `dns.tolerations`, `dns.affinity`, `dns.topologySpreadConstraints`, `dns.priorityClassName` | empty | Placement of the hub and every manager. |
+| `clusterID` | empty | Stable identity of this cluster, written into every ownership marker. Empty uses `gateway.clusterID` of the main chart, then the UID of the `kube-system` namespace read from the live cluster. An offline render (`helm template`) with none of them fails, so set it there. Keep it unique among the clusters that share a zone. The chart stores the identity in the ConfigMap `gameplane-dns-identity` in the release namespace and keeps it on uninstall. A later change of `gateway.clusterID` is ignored, and a different explicit `clusterID` is refused, because records carrying the old identity would no longer be managed. |
+| `managers.cloudflare.enabled` | `false` | Cloudflare manager. |
+| `managers.ovh.enabled` | `false` | OVH manager. |
+| `managers.hetzner.enabled` | `false` | Hetzner manager. |
+| `managers.rfc2136.enabled` | `false` | RFC 2136 dynamic-update manager. |
+| `managers.rfc2136.ports` | `[53]` | Egress ports (TCP and UDP) towards the update servers, when `networkPolicies` are on. |
+| `managers.zone.enabled` | `false` | Zone manager (hidden primary). |
+| `managers.zone.serviceType` | `LoadBalancer` | `LoadBalancer` or `NodePort`. The secondaries are outside the cluster. |
+| `managers.zone.loadBalancerIP` | empty | Requested external IP, `LoadBalancer` only. |
+| `managers.zone.nodePort` | `null` | Fixed node port from 30000 to 32767, `NodePort` only. It is used for TCP and UDP. |
+| `hub.image`, `managerImage` | empty | `{repository, tag}` of the hub and manager images. Empty means `dns-hub` and `dns-manager` from the registry and at the tag of the main install, or of `image.registry` and `image.tag` when you set them here. |
+| `hub.resources`, `managers.<name>.resources` | none | Kubernetes resources blocks. |
+| `nodeSelector`, `tolerations`, `affinity`, `topologySpreadConstraints`, `priorityClassName` | empty | Placement of the hub and every manager. |
 
 Each provider's credential Secrets live in a namespace of their own, named
 after the control-plane namespace with `-dns-<provider>` added (by default
@@ -94,11 +103,12 @@ zone manager reads. The chart creates these namespaces and keeps them on
 uninstall, and nothing else lives there. They need no extra values. The Admin
 record set of hosted zones stays in the control-plane namespace.
 
-With `dns.enabled=false` the chart renders nothing for DNS, the operator builds
-no records, and the ExternalDNS hint behaves as before.
+Without the add-on the operator builds no records, and the ExternalDNS hint
+behaves as before. `helm uninstall gameplane-dns` removes the hub and the
+managers and leaves your zones, credentials and published records in place.
 
 Zones are managed from **Admin Settings → DNS zones** and need the administrator
-role on the cluster. The chart gives the native in-cluster API the access it
+role on the cluster. The add-on gives the native in-cluster API the access it
 needs to create zones and credential Secrets.
 
 ## Connect a zone at a provider
@@ -178,7 +188,7 @@ The manager reads the zone with a zone transfer (AXFR), so the TSIG key must be
 allowed to update the zone and to transfer it. The server must be reachable
 from the manager pod on the port you set. If you use network policies and the
 server listens on a port other than 53, list it in
-`dns.managers.rfc2136.ports`.
+`managers.rfc2136.ports`.
 
 ### Declare a zone with kubectl
 
@@ -275,7 +285,7 @@ change notices to. A hosted zone can exist in one cluster only.
 ### 3. Reach the zone manager
 
 The chart exposes the zone manager on port 53, TCP and UDP, through the Service
-`gameplane-dns-zone-dns`. Its type is `dns.managers.zone.serviceType`. The
+`gameplane-dns-zone-dns`. Its type is `managers.zone.serviceType`. The
 Service uses `externalTrafficPolicy: Local` so the zone manager sees each
 secondary's real source address, which it checks against the zone's list.
 
@@ -660,7 +670,7 @@ kubectl -n <game namespace> get gameserver <name> -o jsonpath='{.status.dns}'
 
 | Symptom | Likely cause and fix |
 |---|---|
-| A server shows nothing under DNS | The server has no hostname, publication is off for it, or the layer is off. Check `dns.enabled`, the hostname, and **Publish to DNS**. |
+| A server shows nothing under DNS | The server has no hostname, publication is off for it, or the layer is off. Check that the `gameplane-dns` add-on is installed, the hostname, and **Publish to DNS**. |
 | A zone is **Manager unreachable** | The manager pod is down or the mTLS link fails. Check the pod and its logs. Nothing is deleted while a manager is down. Changes queue and apply when it returns. |
 | A zone is **Credentials rejected** or **No write permission** | Check the token or key against [the provider's list](#credentials-per-provider). |
 | A zone is **Zone not found** | The credentials work, but the account has no zone of that name. Check the name, and for Hetzner that the zone is in primary mode. |

@@ -6,7 +6,7 @@ The main chart of the split release fails the render when any of these is true, 
 
 | Old setting in `gameplane` | Add-on | Same settings in the add-on |
 |---|---|---|
-| `dns.enabled` | `gameplane-dns` | `dns.clusterID` becomes `clusterID`; `dns.hub`, `dns.managers`, `dns.image`, `dns.panelSubjects` and the placement keys keep their names at the top level |
+| `dns.enabled` | `gameplane-dns` | `dns.clusterID` becomes `clusterID`; `dns.image` becomes `managerImage`, because `image` is the block every add-on has; `dns.hub`, `dns.managers`, `dns.panelSubjects` and the placement keys keep their names at the top level. New: `offlineCertificates` (default false), without which a render that cannot read the cluster is refused, as `argoCD.enabled` was |
 | `sftp.enabled` | `gameplane-sftp` | Every key under `sftp.` moves to the top level with the same name |
 | `mcpServer.enabled` | `gameplane-mcp-server` | Every key under `mcpServer.` moves to the top level |
 | `api.audit.webhook.syslogBridge.enabled` | `gameplane-audit-syslog-bridge` | Every key under `syslogBridge.` moves to the top level |
@@ -18,7 +18,7 @@ The main chart of the split release fails the render when any of these is true, 
 
 The upgrade guide carries this table with one worked example per row: the old values file block and the add-on command with the same values.
 
-The alerts and monitors of SFTP and DNS leave `gameplane-monitoring` for those features' own `serviceMonitor.*` and `prometheusRule.*`. Until each has its chart, the main chart takes them as `sftp.serviceMonitor`, `sftp.prometheusRule`, `dns.serviceMonitor` and `dns.prometheusRule`; they move to the top level with the rest.
+The alerts and monitors of SFTP and DNS leave `gameplane-monitoring` for those features' own `serviceMonitor.*` and `prometheusRule.*`. Until each has its chart, the main chart takes them as `<feature>.serviceMonitor` and `<feature>.prometheusRule`; they move to the top level with the rest.
 
 ## Settings that stay in the main chart
 
