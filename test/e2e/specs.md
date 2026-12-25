@@ -20,6 +20,14 @@ The drill checks fresh heartbeats after policy rollout and denies lateral agent
 and RCON connections, private HTTPS and a reachable link-local metadata fixture.
 `deploy/kind/with-network-peers.sh` installs the fixture route only inside the
 disposable node and removes it and its peer containers on exit.
+The fixture leaves Cilium's `policyCIDRMatchMode` at its default, so the fresh
+heartbeats also prove the chart's `kube-apiserver` CiliumNetworkPolicy.
+`TestNetworkIsolation_InClusterGatewayAndRepository` covers what CIDR rules
+cannot admit on Cilium: a gateway Pod and a restic repository Pod in the
+cluster. Both are refused until `gameIngress.peerSelectors` and
+`backupEgress.peerSelectors` name them. Then the gateway joins a running server
+and wakes a sleeping one, a Backup succeeds, and other Pods, the management
+port and the game's own path to the repository stay closed.
 
 ### Restricted workload drill (#714)
 

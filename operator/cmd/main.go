@@ -159,6 +159,7 @@ func main() {
 		metalLBNamespace                 string
 		gameIngressPolicy                bool
 		gameIngressFromCIDR              cidrListFlag
+		gameIngressFromSelector          peerListFlag
 		probeIngressPolicy               bool
 		probeIngressFromCIDR             cidrListFlag
 		portPoolFlags                    cidrListFlag
@@ -339,6 +340,10 @@ func main() {
 	flag.Var(&gameIngressFromCIDR, "game-ingress-from-cidr",
 		"Source CIDR admitted to advertised game ports by the ingress NetworkPolicy. Repeatable. "+
 			"Defaults to 0.0.0.0/0 (games are meant to be publicly reachable) when not supplied.")
+	flag.Var(&gameIngressFromSelector, "game-ingress-from-selector",
+		"In-cluster peer admitted to advertised game ports by the ingress NetworkPolicy, such as a gateway "+
+			"that forwards players: a NetworkPolicyPeer as JSON, with a namespaceSelector and a podSelector "+
+			"that are not empty. Repeatable.")
 	flag.BoolVar(&probeIngressPolicy, "probe-ingress-policy", false,
 		"Reconcile a per-GameServer NetworkPolicy admitting kubelet probes to the game container's "+
 			"probe ports only. When false, the operator ensures the policy is absent.")
@@ -638,6 +643,7 @@ func main() {
 		MetalLBNamespace:            metalLBNamespace,
 		GameIngressPolicyEnabled:    gameIngressPolicy,
 		GameIngressFromCIDRs:        gameIngressFromCIDR,
+		GameIngressFromSelectors:    gameIngressFromSelector,
 		ProbeIngressPolicyEnabled:   probeIngressPolicy,
 		ProbeIngressFromCIDRs:       probeIngressFromCIDR,
 		CaptureEnabled:              captureEnabled,

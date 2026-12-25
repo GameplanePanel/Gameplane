@@ -352,6 +352,63 @@ install/upgrade time, so re-run helm upgrade if the API endpoint moves.
 {{- end -}}
 
 {{- /*
+CiliumNetworkPolicy granting the kube-apiserver entity, next to the ipBlock rule
+from gameplane.apiServerEgressPeers. Cilium does not match node addresses against
+an ipBlock (policyCIDRMatchMode is empty by default), so on a cluster whose API
+server runs on a node the ipBlock rule alone admits nothing. Renders nothing
+unless networkPolicies.ciliumPolicies asks for it. Takes root, name, namespace
+and selector.
+*/ -}}
+{{- define "gameplane.ciliumAPIServerPolicy" -}}
+{{- /* Absent after --reuse-values from an older release. A plain false must fail, not mean auto. */ -}}
+{{- $mode := .root.Values.networkPolicies.ciliumPolicies -}}
+{{- if kindIs "invalid" $mode }}{{ $mode = "auto" }}{{ end -}}
+{{- $mode = toString $mode -}}
+{{- if not (has $mode (list "auto" "always" "never")) -}}
+{{- fail (printf "networkPolicies.ciliumPolicies must be auto, always or never (got %q)" $mode) -}}
+{{- end -}}
+{{- if or (eq $mode "always") (and (eq $mode "auto") (.root.Capabilities.APIVersions.Has "cilium.io/v2/CiliumNetworkPolicy")) }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ .name }}
+  namespace: {{ .namespace }}
+  labels: {{- include "gameplane.labels" .root | nindent 4 }}
+spec:
+  endpointSelector: {{- toYaml .selector | nindent 4 }}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - { port: "443", protocol: TCP }
+            - { port: "6443", protocol: TCP }
+{{- end }}
+{{- end -}}
+
+{{- /*
+Extra NetworkPolicy peers (networkPolicies.<key>.peerSelectors) as a JSON list.
+Both selectors must be present and not empty, so an entry can never admit a whole
+namespace or the whole cluster by accident.
+*/ -}}
+{{- define "gameplane.peerSelectors" -}}
+{{- $key := .key -}}
+{{- range .peers -}}
+{{- $peer := . -}}
+{{- if or (not (kindIs "map" $peer)) (ne (len $peer) 2) -}}
+{{- fail (printf "each networkPolicies.%s.peerSelectors entry requires exactly namespaceSelector and podSelector" $key) -}}
+{{- end -}}
+{{- range list "namespaceSelector" "podSelector" -}}
+{{- $selector := index $peer . | default dict -}}
+{{- if not (or $selector.matchLabels $selector.matchExpressions) -}}
+{{- fail (printf "each networkPolicies.%s.peerSelectors entry requires a namespaceSelector and a podSelector that are not empty" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- .peers | default list | toJson -}}
+{{- end -}}
+
+{{- /*
 "true" when the crds.autoApply hook Job runs (and so installs the CRDs and
 applies the chart's ModuleSources), otherwise empty.
 */ -}}

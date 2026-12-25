@@ -496,6 +496,12 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   endpoint, plus the `kubernetes` Service ClusterIPs and endpoint addresses
   the chart detects at install/upgrade time (as /32 or /128). Customize via
   `networkPolicies.apiServerCIDRs` to narrow to specific API server addresses.
+- `allow-games-to-apiserver-cilium` — on Cilium only
+  (`networkPolicies.ciliumPolicies`), a CiliumNetworkPolicy that allows game and
+  sentinel pods the `kube-apiserver` entity on TCP 443 and 6443, because Cilium
+  does not match a node's address against a CIDR. Playit relays, the DNS hub and
+  managers and the remote gateway get the same. See
+  [Cilium](networking.md#cilium).
 - `allow-api-to-agent` — allows the API and operator pods (in the
   control-plane namespace) to reach every game pod's agent on TCP port 8090.
   The API proxies console/files/logs/players; the operator calls `/quiesce`
@@ -509,7 +515,8 @@ When `networkPolicies.enabled=true` (default) the chart applies:
 - `<gameserver-name>-game-ingress` — created by the **operator** for each
   GameServer, allows external traffic to reach only the advertised ports
   declared in the GameTemplate. Selects traffic from `networkPolicies.gameIngress.fromCIDRs`
-  (default `0.0.0.0/0`, the internet) to only the container ports marked
+  (default `0.0.0.0/0`, the internet) and from the Pods in
+  `networkPolicies.gameIngress.peerSelectors` (default none) to only the container ports marked
   `Advertise: true` at their declared protocol (UDP preserved). This policy
   does not itself open RCON or the agent's port 8090.
 - `<gameserver-name>-probes` — created by the **operator** for each

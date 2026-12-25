@@ -226,6 +226,12 @@ type GameServerReconciler struct {
 	// supplied. Each entry is validated as a CIDR at operator startup.
 	GameIngressFromCIDRs []string
 
+	// GameIngressFromSelectors are the in-cluster peers (a gateway or proxy
+	// that forwards players) admitted to the same ports. Some CNIs, Cilium
+	// among them, never match a pod against an ipBlock, so CIDRs cannot
+	// admit these. Set from the repeatable --game-ingress-from-selector flag.
+	GameIngressFromSelectors []networkingv1.NetworkPolicyPeer
+
 	// ProbeIngressPolicyEnabled controls whether the operator reconciles the
 	// per-GameServer `<gs>-probes` NetworkPolicy admitting kubelet probes to
 	// the game container's probe ports (see reconcileProbePolicy). Set from
@@ -1577,12 +1583,13 @@ func (r *GameServerReconciler) reconcileNetworkPolicy(
 		return client.IgnoreNotFound(r.Delete(ctx, &existing))
 	}
 
-	from := make([]networkingv1.NetworkPolicyPeer, 0, len(r.GameIngressFromCIDRs))
+	from := make([]networkingv1.NetworkPolicyPeer, 0, len(r.GameIngressFromCIDRs)+len(r.GameIngressFromSelectors))
 	for _, cidr := range r.GameIngressFromCIDRs {
 		from = append(from, networkingv1.NetworkPolicyPeer{
 			IPBlock: &networkingv1.IPBlock{CIDR: cidr},
 		})
 	}
+	from = append(from, r.GameIngressFromSelectors...)
 
 	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
 		np.Spec.PodSelector = metav1.LabelSelector{

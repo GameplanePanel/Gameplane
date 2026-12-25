@@ -519,6 +519,8 @@ Top-level knobs (see `values.yaml` for the full list):
   - `networkPolicies.gameIngress` — control ingress to game pods from external sources (players)
     - `gameIngress.enabled` — toggle player-ingress allowance (default `true`)
     - `gameIngress.fromCIDRs` — CIDRs from which player traffic is allowed (default `[0.0.0.0/0]`)
+    - `gameIngress.peerSelectors` — gateway Pods in the cluster that forward players, by namespace and Pod label (default none). Needed on [Cilium](networking.md#cilium)
+  - `networkPolicies.ciliumPolicies` — add CiliumNetworkPolicies for the Kubernetes API server: `auto` (default, when the cluster has them), `always` or `never`
   - `networkPolicies.apiServerCIDRs` — CIDRs allowed for agent heartbeat to kube-apiserver (defaults to all RFC1918 and link-local addresses plus the `kubernetes` Service endpoints detected at install/upgrade time, on TCP 443/6443; offline renders such as `helm template` or Argo CD cannot detect endpoints, so set this when the API endpoint is public; customize to narrow to specific API endpoint(s))
   - `networkPolicies.gameEgress` — control public-internet egress for game pods (downloads, mod registries)
     - `gameEgress.enabled` — toggle public-egress allowance (default `true`)
@@ -527,6 +529,7 @@ Top-level knobs (see `values.yaml` for the full list):
   - `networkPolicies.backupEgress` — control egress from Backup/Restore restic Job pods to their configured repository
     - `backupEgress.enabled` — toggle backup/restore-egress allowance (default `true`)
     - `backupEgress.ports` — TCP ports for repository connections (default 443, 22); unlike `gameEgress` there is no private-range exclusion, since the destination is an admin-configured repository Secret rather than an attacker-influenced URL, and is often itself private
+    - `backupEgress.peerSelectors` — repository Pods in the cluster, by namespace and Pod label (default none). Needed on [Cilium](networking.md#cilium)
 - `clusterOps.enabled` — credential-minting cluster operations (Add node, Download kubeconfig) in the dashboard's Cluster page (default off; grants powerful kube-system + CSR-approval RBAC)
   - `clusterOps.externalAddress` — external (node-routable) API server address, e.g. `1.2.3.4:6443` or `https://k8s.example.com:6443`, used in the join command and downloaded kubeconfig instead of the in-cluster ClusterIP; leave empty only when the in-cluster address is itself reachable from outside the cluster
 - `mcpServer.enabled` — optional strictly read-only MCP (Model Context Protocol) server [optional] for AI assistants to read cluster state and propose fixes (default off); see [mcp-server/README.md](https://github.com/GameplanePanel/mcp/blob/master/README.md)

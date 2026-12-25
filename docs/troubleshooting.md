@@ -139,6 +139,10 @@ at the bottom. The same events are on the server's **Events** tab.
 6. A sleeping server that does not wake when a player connects: see
    [wake qualification](wake-qualification.md).
 
+On Cilium, players who arrive through a gateway Pod in the cluster are refused
+until `networkPolicies.gameIngress.peerSelectors` names it. See
+[Cilium](networking.md#cilium).
+
 `kubectl port-forward` skips NetworkPolicy, so a connection that works through
 it does not prove that players can connect.
 
@@ -151,7 +155,8 @@ The dashboard reaches a server through its agent sidecar.
 2. The status is stale or the server looks offline while the game runs: the
    agent reports its heartbeat to the Kubernetes API server. If the API server
    has a public address and the chart was rendered offline (`helm template`,
-   Argo CD), set `networkPolicies.apiServerCIDRs`.
+   Argo CD), set `networkPolicies.apiServerCIDRs`. On Cilium, check
+   [the API server policies](networking.md#api-server).
 3. The console connects and shows nothing: the game has no RCON or console
    protocol configured, or its RCON password changed. See the module's README.
 4. On a registered remote cluster, files and console need the gateway. See
@@ -169,7 +174,7 @@ Open the backup in the dashboard, or
 | Repository Secret not found, or missing key | The Secret named in `repoRef` needs the keys `repo` and `password`, in the server's namespace. An `sftp:` repository also needs `ssh-privatekey` and `known_hosts`. |
 | `Access Denied`, `no credentials` or `AuthorizationFailure` from S3, B2 or Azure | The destination has no provider credentials, or the wrong ones. Save it again in the dashboard with the access key (S3), application key (B2) or account key (Azure); they are stored as `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, `B2_ACCOUNT_ID`/`B2_ACCOUNT_KEY` or `AZURE_ACCOUNT_NAME`/`AZURE_ACCOUNT_KEY`. |
 | `gameplane ssh: ... knownhosts: key mismatch` or `has no entry` | The SFTP server's host key is not the one in the destination's known hosts. Check the server's fingerprint, then save the destination again with the right `known_hosts` line. |
-| The Job runs and times out connecting | Backup Pods may only reach the ports in `networkPolicies.backupEgress` (443 and 22 by default). Add your repository's port. |
+| The Job runs and times out connecting | Backup Pods may only reach the ports in `networkPolicies.backupEgress` (443 and 22 by default). Add your repository's port. If the repository runs in the cluster and you use Cilium, also set `peerSelectors`. See [Cilium](networking.md#cilium). |
 | `permission denied` on a file | The backup worker cannot read a file that only the game's user may read. Check the ownership of the server's files. |
 | Job Pod Pending | No capacity or no quota for the worker. See [backup resources](production-placement.md#overrides-and-upgrades). |
 | Backup succeeded but `Consistency` is False | The copy was taken while the game wrote to several volumes. See [backup consistency](operator-operations.md#backup-consistency-and-volume-coverage). |

@@ -766,6 +766,12 @@ networkPolicies:
   # egress. Requires strict endpoints, per-server probes, and explicit backup
   # destinations. See the tenant network profile in docs/security.md.
   tenantIsolation: false
+  # Cilium does not match node addresses against a CIDR rule, so where the
+  # kube-apiserver runs on a node, apiServerCIDRs alone admit nothing there.
+  # auto adds CiliumNetworkPolicies for the API server when the cluster has
+  # that resource type; always or never decide it yourself (an offline render
+  # cannot detect it). See "Cilium" in docs/networking.md.
+  ciliumPolicies: auto
   # CIDRs that hold kubelet source IPs for liveness/readiness probes.
   # If unset, the chart falls back to RFC1918 + link-local ranges,
   # which cover most clusters without opening the public internet.
@@ -844,6 +850,13 @@ networkPolicies:
     # to any IPv4 address on the configured ports. Tenant isolation requires
     # a nonempty list (or backupEgress.enabled=false and administrator policies).
     toCIDRs: []
+    # Repositories that run as pods in this cluster, by label, on the ports
+    # below. Cilium needs this: it never matches a pod against a CIDR. Each
+    # entry needs a namespaceSelector and a podSelector, both not empty:
+    #   - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: garage } }
+    #     podSelector: { matchLabels: { app.kubernetes.io/name: garage } }
+    # The port is the pod's own port, not the Service's.
+    peerSelectors: []
     # Ports opened for restic repository connections. Defaults cover
     # HTTPS-based backends (S3, B2, REST-over-TLS, Swift, Azure, GCS)
     # and SFTP. Add your repository's port if it uses neither, e.g. a
@@ -871,6 +884,11 @@ networkPolicies:
     enabled: true
     fromCIDRs:
       - 0.0.0.0/0
+    # Gateways or proxies that run as pods in this cluster and forward players
+    # (mc-router, Traefik, frps). They reach the same ports as fromCIDRs.
+    # Cilium needs this: it never matches a pod against a CIDR. Same form as
+    # backupEgress.peerSelectors.
+    peerSelectors: []
     # Ports the wake sentinel (allow-sentinel-ingress) accepts while a
     # server is asleep and the sentinel is holding its advertised ports.
     # Unlike the operator's per-GameServer <gs>-game-ingress policy — which

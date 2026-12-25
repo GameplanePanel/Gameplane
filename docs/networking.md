@@ -63,12 +63,8 @@ Include every control-plane endpoint and kubelet source that can host a server;
 update these lists when nodes or endpoints change. CNI host-traffic exceptions
 may still apply.
 
-On Cilium, CIDR rules exclude node identities by default. For a self-hosted
-API server on a node, configure `policyCIDRMatchMode=nodes` before using these
-plain NetworkPolicy endpoint CIDRs, or provide equivalent Cilium-specific
-API-server policy. The CI fixture uses nodes mode. See
-[Cilium CIDR policy semantics](https://docs.cilium.io/en/stable/security/policy/layer3/#selecting-pods-or-nodes-with-cidr-ipblock)
-and validate kubelet source handling for your Cilium configuration as well.
+On Cilium, addresses of nodes and Pods do not match these lists. See
+[Cilium](#cilium).
 
 Before enabling strict mode, inventory the actual endpoints and configured
 game probes, observe their traffic in the CNI, then validate game readiness,
@@ -79,9 +75,102 @@ compatibility, and admits kubelet probes only to each server's probe ports
 those paths.
 Narrowing sentinel traffic alone cannot remove those separate grants.
 
-The dedicated CI `network-isolation` bucket installs pinned Cilium, exercises
+The dedicated CI `network-isolation` bucket installs pinned Cilium with
+its default CIDR matching, exercises
 real allowed/denied connections, and upgrades existing legacy templates.
 The default kindnet fixture only verifies policy shape.
+
+## Cilium
+
+Cilium gives every Pod and node an identity and does not match them against CIDR
+rules. `0.0.0.0/0` there means "every address outside the cluster". See
+[Cilium's CIDR rules](https://docs.cilium.io/en/stable/security/policy/layer3/#selecting-pods-or-nodes-with-cidr-ipblock).
+Three connections are affected:
+
+| Connection | On Cilium by default | What to do |
+| --- | --- | --- |
+| Game agents, wake sentinels, playit relays, DNS managers and the remote gateway to a Kubernetes API server that runs on a node (k3s, kubeadm) | Blocked by the CIDR rules: stale status, no wake on join | Nothing with a normal `helm install`. See [API server](#api-server) for offline renders. |
+| Players who arrive through a gateway Pod (mc-router, Traefik) to a game server or its sentinel | Blocked | Set `gameIngress.peerSelectors`. |
+| Backup, restore and backup download Jobs to a repository Pod (Garage, MinIO, a restic REST server) | Blocked | Set `backupEgress.peerSelectors`, and add the port. |
+
+Players who connect to a NodePort or LoadBalancer address from outside the
+cluster are matched by `gameIngress.fromCIDRs` and need nothing more.
+
+### API server
+
+With `networkPolicies.ciliumPolicies: auto`, the default, the chart adds
+CiliumNetworkPolicies that allow the `kube-apiserver` entity on TCP 443 and 6443
+when the cluster has that resource type. `helm template` cannot ask the cluster,
+so set `always` when you render offline. Argo CD passes the cluster's resource
+types to Helm, so `auto` works there. `never` leaves them out, for example when
+you set Cilium's `policyCIDRMatchMode: nodes` or manage these policies yourself.
+
+### Gateways and repositories inside the cluster
+
+```yaml
+networkPolicies:
+  gameIngress:
+    peerSelectors:
+      - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: minecraft-gateway } }
+        podSelector: { matchLabels: { app.kubernetes.io/name: mc-router } }
+  backupEgress:
+    ports:
+      - { protocol: TCP, port: 443 }
+      - { protocol: TCP, port: 22 }
+      - { protocol: TCP, port: 3900 } # Garage's S3 port
+    peerSelectors:
+      - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: garage } }
+        podSelector: { matchLabels: { app.kubernetes.io/name: garage } }
+```
+
+Use the labels of your own Pods. The port is the one the Pod listens on, not the
+Service's. A gateway reaches the ports the game advertises, never RCON or the
+agent. Each entry needs both selectors, and neither may be empty. These are plain
+NetworkPolicy rules, so they work on every network plugin.
+
+A gateway that uses `hostNetwork` has its node's identity, which no NetworkPolicy
+can name. Allow it with your own CiliumNetworkPolicy, for the game's port only:
+
+```yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: players-from-node-gateway
+  namespace: gameplane-games
+spec:
+  endpointSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [gameplane-game, gameplane-waker] }
+  ingress:
+    - fromEntities: [host, remote-node]
+      toPorts:
+        - ports:
+            - { port: "25565", protocol: TCP }
+```
+
+### Your own policies for the panel
+
+The chart leaves the panel's own namespace open: it adds no default deny there.
+If you add one, allow at least these outbound connections:
+
+- the API and the operator to DNS and the Kubernetes API server;
+- the API and the operator to game Pods on TCP 8090, and the API to backup
+  archive workers on TCP 9443;
+- the API and the operator to the module and theme registries. For the official
+  ones that is `ghcr.io` and `pkg-containers.githubusercontent.com` on TCP 443.
+  The operator reads the module registry on a schedule, not only when you
+  install something;
+- the API to your sign-in provider, and to the mod sites you use.
+
+### Check it
+
+```sh
+kubectl -n gameplane-games get networkpolicies,ciliumnetworkpolicies
+hubble observe --namespace gameplane-games --verdict DROPPED --follow
+```
+
+Join a sleeping server through your gateway and run a backup while the second
+command runs. A dropped connection shows its source, destination and port.
 
 ## Address Pool Overview
 

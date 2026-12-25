@@ -256,6 +256,8 @@ spec:
     app.kubernetes.io/instance: {{ .Release.Name }}
   ports:
     - { name: mtls, port: 8443, targetPort: mtls }
+{{- include "gameplane.ciliumAPIServerPolicy" (dict "root" . "name" (printf "%s-gateway-apiserver-cilium" .Release.Name) "namespace" .Release.Namespace
+      "selector" (dict "matchLabels" (dict "app.kubernetes.io/name" "gameplane-gateway" "app.kubernetes.io/instance" .Release.Name))) }}
 ---
 # Dedicated gateway policy remains active even if game network policies are
 # disabled. An empty peer/API allowlist is rejected during rendering above.
