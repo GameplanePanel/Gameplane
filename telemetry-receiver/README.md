@@ -147,12 +147,13 @@ only). Nothing else.
 
 ## Run via the Helm chart
 
-Set `api.telemetry.receiver.enabled=true` and the chart deploys the
-receiver next to the API and points the API's `--telemetry-endpoint` at
-it automatically (unless `api.telemetry.endpoint` is set to an external
-URL). Aggregates go to a PVC at `/data`; the receiver runs one replica.
-Set `api.telemetry.receiver.dashboard.tokenSecretRef.name` to enable the
-dashboard. Proof-of-work is `api.telemetry.receiver.ingestPow.*`. See
+Install the `gameplane-telemetry-receiver` add-on chart in the namespace of the main
+install (`helm install gameplane-telemetry-receiver
+oci://ghcr.io/gameplanepanel/charts/gameplane-telemetry-receiver -n <namespace>`).
+The API notices it within two minutes and reports to it (unless
+`api.telemetry.endpoint` is set to an external URL). Aggregates go to a PVC at `/data`; the receiver runs one replica.
+Set the add-on's `dashboard.tokenSecretRef.name` to enable the
+dashboard. Proof-of-work is `ingestPow.*`. See
 `docs/install.md`.
 
 ## Run standalone

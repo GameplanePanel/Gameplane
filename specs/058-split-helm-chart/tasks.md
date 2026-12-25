@@ -110,7 +110,7 @@ After the stack merges: T113 to T116.
 - [x] T040 [US1] `TestUpgradeSplit_TelemetryReceiver`: a stored report before; old setting removed; main upgrade succeeds; the volume exists with the four marks; the add-on installs and adopts it; the history is shown again.
 - [ ] T041 [US1] `TestUpgradeSplit_NothingToMove`: defaults before, unchanged settings, no refusal, the hand-over Job changes nothing (SC-005).
 - [x] T042 [US1] `TestUpgradeSplit_Interrupted`: main upgrade done, add-on not installed: the panel works, a second main upgrade changes nothing, the add-on install then succeeds (FR-020).
-- [ ] T043 [P] Update `telemetry-receiver/specs.md`, `api/specs.md` and `charts` references in `docs/telemetry-provider.md` for the add-on (the full docs pass is PR 8; here only what would be wrong the moment this PR merges).
+- [x] T043 [P] Update `telemetry-receiver/specs.md`, `api/specs.md` and `charts` references in `docs/telemetry-provider.md` for the add-on (the full docs pass is PR 8; here only what would be wrong the moment this PR merges).
 - [ ] T044 Open PR 2 on the stack, labels `type: feature`, `area: chart`, `area: api`, `area: e2e`, `breaking`.
 
 **Checkpoint**: quickstart sections 1, 2 and 3 pass for the telemetry receiver.
