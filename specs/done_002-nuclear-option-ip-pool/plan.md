@@ -2,7 +2,7 @@
 
 **Branch**: `002-nuclear-option-ip-pool` | **Date**: 2026-08-21 | **Spec**: `./spec.md`
 
-**Input**: Feature specification from `/specs/002-nuclear-option-ip-pool/spec.md`
+**Input**: Feature specification from `/specs/done_002-nuclear-option-ip-pool/spec.md`
 
 ## Summary
 
@@ -71,7 +71,7 @@ Track B is unblocked and independently shippable; it should ship FIRST. Track A'
 ### Documentation (this feature)
 
 ```text
-specs/002-nuclear-option-ip-pool/
+specs/done_002-nuclear-option-ip-pool/
 ├── plan.md              # This file (implementation plan)
 ├── spec.md              # Feature specification (already exists)
 ├── research.md          # Phase 0 research artifacts (to be created by /speckit-plan if needed)

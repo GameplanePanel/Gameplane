@@ -1,6 +1,6 @@
 # Data Model: Nuclear Option Module & Load-Balancer IP Pool Override
 
-**Spec Document**: `specs/002-nuclear-option-ip-pool/spec.md`
+**Spec Document**: `specs/done_002-nuclear-option-ip-pool/spec.md`
 
 This document models every entity and CRD change required to ship Nuclear Option as a playable module and to support operator-controlled load-balancer address pool assignment.
 

@@ -1245,7 +1245,7 @@ make test-e2e-bucket BUCKET=bot-heavy
 
 ## References
 
-- **Spec**: `specs/002-nuclear-option-ip-pool/spec.md` (Success Criteria, User Stories, Requirements)
+- **Spec**: `specs/done_002-nuclear-option-ip-pool/spec.md` (Success Criteria, User Stories, Requirements)
 - **Data Model**: `specs/done_001-gameprotocol-e2e-coverage/data-model.md` (JoinDepth, CoverageRecord, test vocabulary)
 - **Verifier**: `test/e2e/joincoverage.sh` (join-coverage gate)
 - **Buckets**: `test/e2e/buckets.sh` (e2e test organization)
