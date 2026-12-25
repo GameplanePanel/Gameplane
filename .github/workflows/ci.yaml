@@ -2603,7 +2603,7 @@ jobs:
       - name: load images
         uses: ./.github/actions/e2e-images
       - name: free runner disk for Garry's Mod image
-        if: matrix.test == 'TestGameServer_GarrysModBot_Query'
+        if: matrix.test == 'TestGameServer_GarrysModBot_Joined'
         # The pre-baked game image exhausts the standard runner while containerd
         # unpacks it. These unused SDKs and the already-loaded archive share
         # the node's host filesystem. Keep the real game/protocol test intact.

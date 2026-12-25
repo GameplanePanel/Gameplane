@@ -2,32 +2,20 @@
 
 ## Coverage Status
 
-- **Status**: active
-- **Depth**: QUERY
-- **Test**: TestGameServer_Left4Dead2Bot_Query
+- **Status**: covered-deferred
+- **Depth**: JOINED
+- **Test**: TestGameServer_Left4Dead2Bot_Joined
 - **Bucket**: bot-heavy
-- **Last Verified**: —
-- **Blocker**: None
-- **Blocker Class**: none
-
-## On-Demand Invocation
-
-This test is part of the `bot-heavy` bucket and does not run by default in CI. To run it against an operator-provided cluster:
-
-```bash
-GAMEPLANE_E2E_REUSE_CLUSTER=1 GAMEPLANE_E2E_CONTEXT=<context-name> GAMEPLANE_E2E_GAME_BOT=1 GAMEPLANE_E2E_GAMES=left-4-dead-2 make test-e2e-keep
-```
-
-**Status:** pre-v1; probe depth measured: **QUERY** (A2S query response received)  
-**Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/left-4-dead-2`  
-**Dependencies:** `test/e2e/internal/protocol/{a2sproto,sourceproto,joindepth}`  
-**Heavy game:** Yes (>10GB SteamCMD download)
+- **Last Verified**: 2026-12-25
+- **Blocker**: —
+- **Blocker Class**: —
 
 ## Purpose
 
-End-to-end test harness for Left 4 Dead 2, verifying that a Gameplane-managed L4D2 dedicated server responds to Source engine A2S queries over UDP.
+Joins the server as a player. The client is `internal/protocol/sourceproto` (`Join`). It logs in without a Steam account, which the server
+allows with `sv_lan 1`, and waits for the server info: the map and player slots that the server only sends to a
+connected client.
 
-## Responsibilities
-
-1. **A2S Query Protocol:** Issue standard Source engine A2S queries over UDP.
-2. **Verdict Reporting:** Emit standard `VERDICT` output conforming to `joindepth.ProbeVerdict`.
+This game has its own login layout and message numbers. The server sends its data slowly, so a join takes about
+25 seconds. The image is about 10 GB, too much for a CI runner. Run the test by hand with
+`GAMEPLANE_E2E_GAMES=left-4-dead-2`.

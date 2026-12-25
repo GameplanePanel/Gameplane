@@ -269,15 +269,16 @@ EOF
 # GAMEPLANE_E2E_GAME_BOT=1 run with GAMEPLANE_E2E_GAMES unset: minecraft-java,
 # terraria, factorio, garrys-mod, tmodloader, beammp, minecraft-bedrock,
 # core-keeper, vintage-story (nine games). bot-fast is
-# the narrower CI bucket below: only six of those nine games (minecraft-java,
-# terraria, garrys-mod, minecraft-bedrock, core-keeper, vintage-story) plus the wake-on-connect tests.
-# factorio, tmodloader and beammp are in fastGameSet but are bucketed under
+# the narrower CI bucket below: only seven of those nine games (minecraft-java,
+# terraria, factorio, garrys-mod, minecraft-bedrock, core-keeper, vintage-story) plus the wake-on-connect tests.
+# tmodloader and beammp are in fastGameSet but are bucketed under
 # bot-heavy instead, mainly to stay within the GitHub runner's disk budget in
 # CI — see the bot-heavy comments below for the per-game rationale.
 bucket_bot_fast() { cat <<'EOF'
 TestGameServer_MinecraftJavaBot_Joined
 TestGameServer_TerrariaBot_Joined
-TestGameServer_GarrysModBot_Query
+TestGameServer_FactorioBot_Joined
+TestGameServer_GarrysModBot_Joined
 TestGameServer_MinecraftBedrockBot_Joined
 TestGameServer_CoreKeeperBot_Query
 TestGameServer_VintageStory_RCON
@@ -315,12 +316,11 @@ EOF
 #   TestGameServer_DayZBot_Query: 40Gi storage + ~10GB+ SteamCMD re-download on each restart
 #   TestGameServer_DontStarveTogetherBot_Query: Modest alone (5Gi storage, 1Gi memory) but cumulative with heavier games
 #   TestGameServer_EnshroudedBot_Query: 25Gi storage + sustained memory (8Gi requests, 16Gi limits)
-#   TestGameServer_FactorioBot_Query: Modest alone (5Gi storage, 1Gi memory) but cumulative with heavier games
 #   TestGameServer_PalworldBot_Query: 20Gi storage + multi-GB SteamCMD download on first boot
 #   TestGameServer_ProjectZomboidBot_Query: 15Gi storage + 4Gi memory requests
 #   TestGameServer_RustBot_Query: 10Gi storage + 4Gi memory requests
 #   TestGameServer_SatisfactoryBot_Query: 25Gi storage + multi-GB SteamCMD download on first boot
-#   TestGameServer_SevenDaysToDieBot_Query: 55Gi combined storage (10Gi saves + 45Gi install) — largest single footprint
+#   TestGameServer_SevenDaysToDieBot_Joined: 55Gi combined storage (10Gi saves + 45Gi install) — largest single footprint
 #   TestGameServer_ValheimBot_Query: 5Gi storage but ~12GB SteamCMD download on first boot (exceeds runner disk)
 #   TestGameServer_VRisingBot_Query: 20Gi storage + Wine/Ubuntu base image overhead
 #   TestGameServer_FiveM_Persistence: 10Gi storage + embedded txAdmin database (exceeds runner disk)
@@ -335,11 +335,11 @@ EOF
 #   TestGameServer_EuroTruckSimulator2Bot_Query: 5Gi storage + SteamCMD download (exceeds runner disk)
 #   TestGameServer_FarmingSimulator25Bot_Query: 20Gi storage + Wine/Xvfb overhead (exceeds runner disk)
 #   TestGameServer_FiveMBot_Query: 10Gi storage + embedded txAdmin database (exceeds runner disk)
-#   TestGameServer_Left4Dead2Bot_Query: 15Gi storage + SteamCMD download (exceeds runner disk)
+#   TestGameServer_Left4Dead2Bot_Joined: ~10GB container image (exceeds runner disk)
 #   TestGameServer_MountAndBlade2BannerlordBot_Query: 15Gi storage + SteamCMD download (exceeds runner disk)
 #   TestGameServer_NuclearOptionBot_Query: 8Gi memory requests (16Gi limits) + SteamCMD download
 #   TestGameServer_SquadBot_Query: 40Gi storage + SteamCMD download (exceeds runner disk)
-#   TestGameServer_TeamFortress2Bot_Query: 15Gi storage + SteamCMD download (exceeds runner disk)
+#   TestGameServer_TeamFortress2Bot_Joined: 20Gi storage + SteamCMD download (exceeds runner disk)
 #   TestGameServer_TheIsleBot_Query: 20Gi storage + UE4 + SteamCMD download (exceeds runner disk)
 #   TestGameServer_TModLoaderBot_Query: 5Gi storage + .NET/SteamCMD download (exceeds runner disk)
 #   TestGameServer_MinecraftJavaCustomVersionBot_Joined: a second real Minecraft boot (spec 050), kept off the bot-fast runners
@@ -358,11 +358,10 @@ TestGameServer_DayZ_Workshop
 TestGameServer_DontStarveTogetherBot_Query
 TestGameServer_EnshroudedBot_Query
 TestGameServer_EuroTruckSimulator2Bot_Query
-TestGameServer_FactorioBot_Query
 TestGameServer_FarmingSimulator25Bot_Query
 TestGameServer_FiveMBot_Query
 TestGameServer_FiveM_Persistence
-TestGameServer_Left4Dead2Bot_Query
+TestGameServer_Left4Dead2Bot_Joined
 TestGameServer_MinecraftJavaCustomVersionBot_Joined
 TestGameServer_MountAndBlade2BannerlordBot_Query
 TestGameServer_NuclearOptionBot_Query
@@ -370,10 +369,10 @@ TestGameServer_PalworldBot_Query
 TestGameServer_ProjectZomboidBot_Query
 TestGameServer_RustBot_Query
 TestGameServer_SatisfactoryBot_Query
-TestGameServer_SevenDaysToDieBot_Query
+TestGameServer_SevenDaysToDieBot_Joined
 TestGameServer_SquadBot_Query
 TestGameServer_Squad_RCON
-TestGameServer_TeamFortress2Bot_Query
+TestGameServer_TeamFortress2Bot_Joined
 TestGameServer_TeamFortress2_RCON
 TestGameServer_TheIsleBot_Query
 TestGameServer_TModLoaderBot_Query
