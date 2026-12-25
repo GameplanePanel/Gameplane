@@ -63,8 +63,8 @@ After the stack merges: T113 to T116.
 - [X] T016 `operator/internal/controller/addons.go`: the same reader for `dns` and `node-diagnostics`, started from `operator/cmd/main.go`, running on every replica. Nothing consumes it yet.
 - [X] T017 `api/internal/handlers/addons.go`: `GET /api/v1/admin/addons` per `contracts/addon-presence.md`, admin only through the `/admin` rule of the permission table, mounted in `api/cmd/main.go`; the install command for each absent add-on is built from the API's own version and namespace. The client method in `web/src/lib/api.ts` and its types move to T092, where they are used and tested.
 - [X] T018 Mount the presence records as optional ConfigMap volumes: seven in the API Deployment of `charts/gameplane/templates/api.yaml`, two in the operator Deployment of `charts/gameplane/templates/operator.yaml` (helpers `gameplane.addonMounts` and `gameplane.addonVolumes`). No permission on ConfigMaps. The API's SFTP Role for `gameplane-sftp-host-key` and `gameplane-sftp-service-token` by name moves to T065, with the SFTP add-on.
-- [X] T019 [P] `api/internal/addons/reader_test.go` and envtest `api/internal/handlers/addons_envtest_test.go`: record appears, changes, disappears, unreadable schema, failed read keeps state, non-admin refused, nothing served before sign-in.
-- [X] T020 [P] Envtest `operator/internal/controller/addons_envtest_test.go`: the same transitions for the two records.
+- [X] T019 [P] `addon/reader_test.go` (record appears, changes, disappears, unreadable schema, failed read keeps state), `api/internal/handlers/addons_test.go` (the route's answer and the install command) and `api/internal/rbac/addons_test.go` (administrators only, refused without a user). The reader has no Kubernetes client, so these are unit tests, not envtest.
+- [X] T020 [P] `operator/internal/controller/addons_test.go`: the operator follows `dns` and `node-diagnostics` only, runs on every replica and stops with its context (unit test, for the same reason).
 
 ### Publishing and CI loops
 
