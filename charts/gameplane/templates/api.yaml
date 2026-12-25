@@ -659,6 +659,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           volumeMounts:
+            {{- include "gameplane.addonMounts" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 12 }}
             {{- if $db.bundled }}
             - { name: db-ca, mountPath: /etc/gameplane/db-ca, readOnly: true }
             {{- end }}
@@ -680,6 +681,7 @@ spec:
             - { name: trusted-ca, mountPath: /etc/gameplane/trusted-ca, readOnly: true }
             {{- end }}
       volumes:
+        {{- include "gameplane.addonVolumes" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 8 }}
         {{- if $db.bundled }}
         # Only ca.crt: the same Secret holds the CA's private key. No subPath,
         # so the kubelet updates the file when CloudNativePG renews the CA.

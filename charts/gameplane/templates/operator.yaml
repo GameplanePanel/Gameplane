@@ -610,12 +610,14 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           volumeMounts:
+            {{- include "gameplane.addonMounts" (list "dns" "node-diagnostics") | indent 12 }}
             - { name: agent-ca, mountPath: /etc/gameplane/agent-ca, readOnly: true }
             - { name: agent-client, mountPath: /etc/gameplane/agent-client, readOnly: true }
             {{- if .Values.operator.localModules.enabled }}
             - { name: local-modules, mountPath: {{ .Values.operator.localModules.mountPath }}, readOnly: true }
             {{- end }}
       volumes:
+        {{- include "gameplane.addonVolumes" (list "dns" "node-diagnostics") | indent 8 }}
         - name: agent-ca
           secret: { secretName: {{ .Values.api.agentMTLS.caSecretRef.name }} }
         - name: agent-client
