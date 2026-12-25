@@ -40,6 +40,8 @@ jobs:
     # About 8 minutes to set up and 8 for each of the 3 sizes. A size that never settles waits
     # 20 minutes before the tool gives up, and that must still end in a written result.
     timeout-minutes: 75
+    permissions:
+      contents: read
     env:
       SCALE_BENCH_OUT: ${{ github.workspace }}/tmp/scalability
     steps:

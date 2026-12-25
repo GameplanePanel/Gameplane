@@ -17,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 START, END = "<!-- monthly-run:start -->", "<!-- monthly-run:end -->"
 MIB = 1 << 20
+# Kubernetes shortens a memory quantity to the largest unit that keeps it whole.
+UNITS = {"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30}
 CONTROLLER = "gameserver"
 SERVER_LIST, SERVER_PAGE = "GET /fleet/servers", "GET /servers/{name}"
 
@@ -28,6 +30,10 @@ def table(header, rows):
 
 def load(process):
     return f"{process['cpuCores']:.2f} / {process['maxRSSBytes'] / MIB:.0f} MiB"
+
+
+def gigabytes(quantity):
+    return int(quantity[:-2]) * UNITS[quantity[-2:]] / (1 << 30)
 
 
 def route(step, name):
@@ -60,7 +66,6 @@ def check(result):
 def render(result, commit, run_url):
     check(result)
     node = result["nodes"][0]
-    memory = int(node["memory"].removesuffix("Ki")) / (1 << 20)
     operator, api = [], []
     for step in result["steps"]:
         size, metrics = str(step["n"]), step["metrics"]
@@ -71,7 +76,7 @@ def render(result, commit, run_url):
         api.append([size, latency(step, SERVER_LIST), latency(step, SERVER_PAGE), load(metrics["api"])])
     return "\n".join([
         f"Last run: {result['date'][:10]}, commit `{commit[:8]}`, Kubernetes {result['kubernetesVersion']}, "
-        f"{node['cpu']} CPUs and {memory:.0f} GB memory ([run]({run_url})).",
+        f"{node['cpu']} CPUs and {gigabytes(node['memory']):.0f} GB memory ([run]({run_url})).",
         "",
         *table(["Servers", "Workers busy, of 8", "Operator CPU / memory", "One new server to `Running`, median",
                 "Operator restart until caught up"], operator),

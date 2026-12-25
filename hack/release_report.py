@@ -35,7 +35,7 @@ MANUAL = [
 ]
 # Checks with a workflow of their own that runs once a month and by hand. Only a run on the released
 # commit counts: without one the check is listed as not run, and the workflow file alone proves
-# nothing. A check whose workflow does not exist in the released commit is left to MANUAL.
+# nothing. A check that MANUAL lists too is left to it while its workflow does not exist.
 ON_DEMAND = {"stability.yaml": ("Long-running stability test", "docs/stability.md"),
              "scalability.yaml": ("Panel scalability benchmark (up to 100 servers)", "docs/scalability.md")}
 # Jobs whose logs hold facts the report uses.
@@ -264,7 +264,7 @@ def collect(root, repo, release, sha, own_run, wait):
         "weekly": weekly,
         "suite": suite_tests(root),
         "on_demand": [on_demand(root, runs, path, title, doc) for path, (title, doc) in ON_DEMAND.items()
-                      if (root / ".github/workflows" / path).exists()],
+                      if (root / ".github/workflows" / path).exists() or doc not in {row[2] for row in MANUAL}],
         "manual": [{"name": name, "doc": doc if (root / doc).exists() else None} for name, command, doc in MANUAL
                    if not re.search(command, workflows)],
     }

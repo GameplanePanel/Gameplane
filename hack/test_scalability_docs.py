@@ -33,6 +33,12 @@ class RenderTest(unittest.TestCase):
         self.assertIn("| 100 | 0.41 | 0.09 / 97 MiB | 21 s | 22 s |", text)
         self.assertIn("| 100 | 67 / 144 ms | 5 / 14 ms | 0.08 / 100 MiB |", text)
 
+    def test_reads_every_memory_unit(self):
+        for memory in ("16777216Ki", "16384Mi", "16Gi"):
+            with self.subTest(memory):
+                self.assertIn("4 CPUs and 16 GB memory",
+                              render({**RESULT, "nodes": [{"cpu": "4", "memory": memory}]}, COMMIT, URL))
+
     def test_refuses_a_run_that_is_not_clean(self):
         for change in ({"failed": True}, {"errors": ["create: refused"]}, {"restart": {"drained": False}},
                        {"restart": None}, {"routes": []}):

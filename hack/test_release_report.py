@@ -273,6 +273,11 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(data["on_demand"], [{"name": "Panel scalability benchmark (up to 100 servers)",
                                               "doc": "docs/scalability.md", "run": None}])
 
+    def test_stability_is_listed_without_its_workflow(self):
+        with patch.object(release_report, "gh", self.fake):
+            data = collect(self.root, "example/gameplane", "v1.2.0", SHA, 2, 0)
+        self.assertEqual([check["name"] for check in data["on_demand"]], ["Long-running stability test"])
+
     def test_stability_counts_only_with_a_run_on_the_commit(self):
         ran = {"id": 4, "name": "stability", "path": ".github/workflows/stability.yaml", "event": "workflow_dispatch",
                "status": "completed", "conclusion": "success", "run_attempt": 1, "head_sha": SHA,
