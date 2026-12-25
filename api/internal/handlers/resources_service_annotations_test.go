@@ -157,3 +157,22 @@ func TestResources_Security_ServiceAnnotationsWildcardScope(t *testing.T) {
 		t.Fatalf("PUT with * on the namespace: got %d %s, want 200", rr.Code, rr.Body)
 	}
 }
+
+// A spec whose networking block is not an object is refused, so its
+// annotations never pass unchecked.
+func TestProtectServiceAnnotationsMalformedSpec(t *testing.T) {
+	withNetworking := func(networking any) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"networking": networking}}}
+	}
+	live := &unstructured.Unstructured{Object: serverBodyWithAnnotations("alpha", targetAnnotation("203.0.113.5"))}
+
+	if err := protectServiceAnnotations(withNetworking("x"), live); err == nil {
+		t.Error("networking as a string accepted")
+	}
+	if err := protectServiceAnnotations(withNetworking(nil), live); err == nil {
+		t.Error("null networking dropped the live annotations without an error")
+	}
+	if err := protectServiceAnnotations(withNetworking(map[string]any{}), withNetworking("x")); err == nil {
+		t.Error("unreadable live annotations ignored")
+	}
+}
