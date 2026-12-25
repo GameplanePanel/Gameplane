@@ -2,13 +2,15 @@
 
 Each decision is asked on a decision card; only the maintainer's answer settles one.
 
-## OD-1: What happens to modules that update by themselves? (OPEN)
+## OD-1: What happens to modules that update by themselves? (SETTLED: A, maintainer 2026-12-25)
 
 A module installed without a fixed version takes each new version with no click, so there is no moment to show notes. Modules installed from the panel have a fixed version and are not concerned.
 
 - A. Hold only the versions marked important until an admin confirms; ordinary versions still arrive by themselves. (Recommended: Project Zomboid 2.0.0 loses the world if it installs before the owner copies it. The cost is that such an install can stay behind until someone looks.)
 - B. Update anyway and show the notes afterwards. Nothing waits, but the notes come too late for steps that must happen first.
 - C. Leave these modules alone; only updates started in the panel show notes.
+
+**Settled (maintainer picked "Hold them until confirmed" on the decision card, 2026-12-25):** important versions wait for an admin; ordinary ones still arrive by themselves.
 
 Affects User Story 2, FR-015 to FR-018 and SC-001.
 

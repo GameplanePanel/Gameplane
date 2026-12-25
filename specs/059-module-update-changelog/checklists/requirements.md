@@ -31,4 +31,4 @@
 
 ## Notes
 
-- Scope stays unchecked until OD-1 and OD-2 are settled: they decide whether User Stories 2 and 3 are part of the feature.
+- Scope stays unchecked until OD-2 is settled: it decides whether User Story 3 is part of the feature.
