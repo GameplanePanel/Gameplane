@@ -342,7 +342,6 @@ EOF
 #   TestGameServer_SquadBot_Query: 40Gi storage + SteamCMD download (exceeds runner disk)
 #   TestGameServer_TeamFortress2Bot_Query: 15Gi storage + SteamCMD download (exceeds runner disk)
 #   TestGameServer_TheIsleBot_Query: 20Gi storage + UE4 + SteamCMD download (exceeds runner disk)
-#   TestGameServer_TModLoaderBot_Query: 5Gi storage + .NET/SteamCMD download (exceeds runner disk)
 #   TestGameServer_MinecraftJavaCustomVersionBot_Joined: a second real Minecraft boot (spec 050), kept off the bot-fast runners
 #   TestGameServer_ConanExilesBot_Query: 40Gi storage + 10Gi memory requests (exceeds runner memory)
 #   TestGameServer_UnturnedBot_Query: needs a Steam Game Server Login Token, which CI does not have
@@ -377,7 +376,6 @@ TestGameServer_Squad_RCON
 TestGameServer_TeamFortress2Bot_Query
 TestGameServer_TeamFortress2_RCON
 TestGameServer_TheIsleBot_Query
-TestGameServer_TModLoaderBot_Query
 TestGameServer_TModLoader_Mods
 TestGameServer_UnturnedBot_Query
 TestGameServer_ValheimBot_Query
