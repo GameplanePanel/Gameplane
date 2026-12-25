@@ -506,93 +506,27 @@ api:
   telemetry:
     # false = hard off: the API never sends telemetry, whatever the admin
     # switches say. This is the single setting for air-gapped and
-    # privacy-sensitive clusters. The bundled receiver, if enabled below, is
-    # still deployed.
+    # privacy-sensitive clusters. A telemetry receiver add-on, if installed,
+    # keeps running.
     enabled: true
-    # Where reports are sent. Empty means the project's default provider
-    # (https://telemetry.gameplane.net/ingest, compiled into the API); set a URL such as
-    # https://telemetry.example.com/ingest to send reports to your own
-    # receiver instead (https only: http fails the render). Setting it
-    # disables the receiver auto-wiring below.
+    # Where reports are sent. Empty means the telemetry receiver add-on of
+    # this install (chart gameplane-telemetry-receiver) while it is installed,
+    # otherwise the project's default provider
+    # (https://telemetry.gameplane.net/ingest, compiled into the API). Set a
+    # URL such as https://telemetry.example.com/ingest to send reports to
+    # your own receiver instead (https only: http fails the render); it wins
+    # over the add-on.
     endpoint: ""
     # Testing only: the spacing between reports. Don't change in production.
     interval: 24h
     # Optional shared ingest token, sourced from a Secret (never a flag).
-    # The API sends it verbatim as the Authorization header and the
-    # bundled receiver requires it — recommended when the receiver is
-    # enabled, since its Service is reachable by other in-cluster pods.
+    # The API sends it verbatim as the Authorization header. Name the same
+    # Secret in authSecretRef of the telemetry receiver add-on and the
+    # receiver requires it: recommended, since its Service is reachable by
+    # other in-cluster pods.
     authSecretRef:
       name: ""
       key: token
-    # Bundled in-cluster receiver (the telemetry-receiver image): accepts
-    # reports on /ingest and exposes aggregate Prometheus metrics on
-    # /metrics. When enabled and endpoint is empty above, the API is
-    # pointed at it automatically.
-    receiver:
-      enabled: false
-      # Must stay 1 while persistence is enabled: the SQLite file on the PVC
-      # has a single writer, so the template fails the render otherwise.
-      replicas: 1
-      nodeSelector: {}
-      tolerations: []
-      affinity: {}
-      topologySpreadConstraints: []
-      priorityClassName: ""
-      pdb: { enabled: false }
-      resources: {}
-      # Aggregate storage (SQLite on a PVC mounted at /data). With
-      # persistence disabled an emptyDir is used instead and every
-      # aggregate is lost when the pod restarts.
-      persistence:
-        enabled: true
-        size: 1Gi
-        storageClassName: ""
-      # Private dashboard (spec 022). The dashboard listener only starts when
-      # tokenSecretRef.name names a Secret holding the dashboard token.
-      dashboard:
-        tokenSecretRef:
-          name: ""
-          key: token
-        # Extra NetworkPolicy peers allowed to reach the dashboard port
-        # (port-forward works without any). Each item is a NetworkPolicyPeer,
-        # e.g. {namespaceSelector: {matchLabels: {team: ops}}}.
-        ingressFrom: []
-      # Serve the public aggregate counters on GET /v1/summary.
-      publicSummary:
-        enabled: false
-      # Optional HMAC pepper for install IDs, sourced from a Secret. Empty
-      # name = the receiver generates one and keeps it in its database.
-      pepperSecretRef:
-        name: ""
-        key: pepper
-      # Daily aggregate retention in days. Minimum 365 (the receiver
-      # refuses to start below that).
-      retentionDays: 730
-      # Per-install activity record expiry in days. Minimum 31.
-      activityExpiryDays: 90
-      # Accepted reports per source address per UTC day; 0 = unlimited.
-      ingestSourceDailyLimit: 20
-      # CIDRs whose X-Forwarded-For header is trusted for the source address.
-      trustedProxyCIDRs: []
-      # Proof-of-work on report ingestion (spec 022 FR-039, OD-5). Off by
-      # default; a provider turns it on for a public endpoint. While on,
-      # every report must carry a solved challenge from GET /v1/challenge.
-      # The difficulty is 0 bits (or minBits) up to targetPerMinute
-      # challenges a minute, rises with the request rate up to maxBits, and
-      # falls one bit every 5 minutes. Installs refuse challenges above 26
-      # bits, so maxBits may not exceed 26.
-      #
-      # claimBits applies even while enabled is false: the first report of
-      # an install ID the receiver has never seen must carry a solved
-      # challenge of at least this many bits (about a second of CPU at 20),
-      # so creating installs in bulk is costly. Known installs never solve
-      # anything for it. 0 turns it off; at most 26.
-      ingestPow:
-        enabled: false
-        targetPerMinute: 60
-        minBits: 0
-        maxBits: 22
-        claimBits: 20
 
   # Extra CA certificates the API trusts for outbound https: an OIDC issuer,
   # notification sinks or the S3 audit endpoint served with a private CA (an
@@ -1112,17 +1046,14 @@ serviceMonitors:
   # Explicit escape for independently managed scrape ingress policies. This
   # does not open any ports; you must install and verify those policies.
   externallyManagedPolicy: false
-  enabled: false   # when true, creates ServiceMonitors for operator/api/telemetry-receiver (and sftp/dns-hub when enabled) and a PodMonitor for agent sidecars on their separate plain metrics port 9090 (the control port 8090 stays mTLS-only)
+  enabled: false   # when true, creates ServiceMonitors for operator/api (and sftp/dns-hub when enabled) and a PodMonitor for agent sidecars on their separate plain metrics port 9090 (the control port 8090 stays mTLS-only)
   labels: {}       # additional labels applied to ServiceMonitor/PodMonitor objects for Prometheus selector matching
   # Namespace selector (standard Kubernetes namespaceSelector label match
   # expressions/labels) identifying the namespace your Prometheus runs in.
   # Only used, when non-empty, to open NetworkPolicy exceptions so that
   # Prometheus can reach the agent's metrics port 9090 (F-216; rationale in
-  # agent/specs.md) and the telemetry-receiver's /metrics on its
-  # dashboard port 8081 (F-217; /metrics is served there with Bearer auth,
-  # so the receiver ServiceMonitor also needs
-  # api.telemetry.receiver.dashboard.tokenSecretRef.name) when
-  # networkPolicies.enabled is also true. Required
+  # agent/specs.md) when networkPolicies.enabled is also true. The telemetry
+  # receiver add-on has its own serviceMonitor settings. Required
   # alongside enabled: true when the operator and networkPolicies are enabled;
   # left empty, chart validation fails unless externallyManagedPolicy is true.
   # Also permits tunnel health/metrics on port 8091. Example:

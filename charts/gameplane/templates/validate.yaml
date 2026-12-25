@@ -216,7 +216,7 @@
 {{- end }}
 {{- $telemetryEndpoint := (((.Values.api.telemetry | default dict).endpoint)) | default "" | toString | trim }}
 {{- if and $telemetryEndpoint (not (regexMatch "^https://[^/?#@]+" (lower $telemetryEndpoint))) }}
-{{- fail "api.telemetry.endpoint must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName; the bundled receiver needs no endpoint)" }}
+{{- fail "api.telemetry.endpoint must be an https:// URL; plain http is refused (for a private CA, set api.trustedCA.configMapName; the telemetry receiver add-on needs no endpoint)" }}
 {{- end }}
 {{- if (((.Values.api.audit | default dict).s3 | default dict).insecure) }}
 {{- fail "api.audit.s3.insecure was removed: the S3 audit endpoint must use https (for a private CA, set api.trustedCA.configMapName); remove the value" }}

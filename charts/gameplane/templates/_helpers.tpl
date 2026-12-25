@@ -64,10 +64,6 @@ that content, whatever a tag points at. Without it, <registry>/<component>:<tag>
 {{- include "gameplane.componentImage" (list . "audit-syslog-bridge") -}}
 {{- end -}}
 
-{{- define "gameplane.telemetryReceiverImage" -}}
-{{- include "gameplane.componentImage" (list . "telemetry-receiver") -}}
-{{- end -}}
-
 {{- define "gameplane.sentinelImage" -}}
 {{- if .Values.operator.sentinelImage -}}
 {{- .Values.operator.sentinelImage -}}
