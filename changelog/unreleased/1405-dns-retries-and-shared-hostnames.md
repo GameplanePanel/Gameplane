@@ -1,4 +1,4 @@
-# DNS: one bad record no longer stops a zone, and hostnames are shared only inside a namespace
+# Breaking: one bad DNS record no longer stops a zone, and hostnames are shared only inside a namespace
 
 One invalid record, for example a public mapping address typed as `::ffff:203.0.113.5`, stopped every change to its hosted zone. That address is now published as `203.0.113.5`, and a record that cannot be served shows the reason while the rest of the zone is updated. A change the DNS provider refuses is retried after 5 seconds, then less and less often up to every 5 minutes, instead of every 5 seconds for ever.
 
