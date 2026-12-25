@@ -31,4 +31,4 @@
 
 ## Notes
 
-- OD-1 and OD-2 settled 2026-12-25. No open decisions.
+- OD-1 and OD-2 settled 2026-12-25. OD-3, raised by the plan, only sets when the work starts.

@@ -1,6 +1,6 @@
 # Open decisions: Changelog when updating a module (spec 059)
 
-Each decision is asked on a decision card; only the maintainer's answer settles one. All are settled; no decision is open.
+Each decision is asked on a decision card; only the maintainer's answer settles one. OD-3 is open.
 
 ## OD-1: What happens to modules that update by themselves? (SETTLED: A, maintainer 2026-12-25)
 
@@ -22,3 +22,12 @@ Affects User Story 2, FR-015 to FR-018 and SC-001.
 **Settled (maintainer picked "Yes, before and after the update" on the decision card, 2026-12-25):** server pages show important notes before and after the update.
 
 Affects User Story 3 and FR-019 to FR-022.
+
+## OD-3: Is this built now or after spec 039 merges? (OPEN)
+
+Raised by the plan. Spec 039 rewrites the Modules page, the server page, the module API and part of the Module reconciler, which this feature also changes. It also replaces the permissions.
+
+- A. After spec 039 merges, as decided for spec 048. (Recommended: built once, on the new permissions. Until then updates still show no notes.)
+- B. Now. Notes arrive sooner, but spec 039 gets new conflicts and the permissions are redone later.
+
+Affects only the start date and the first task, not the design.
