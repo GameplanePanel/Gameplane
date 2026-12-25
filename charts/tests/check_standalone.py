@@ -313,14 +313,14 @@ def main():
         assert not any(arg.startswith("--agent-") for arg in container["args"])
         # The add-on presence records (spec 058) are optional ConfigMap mounts:
         # the panel reads them as files and still holds no Kubernetes token.
-        assert container["volumeMounts"] == [
+        assert container["volumeMounts"] == [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"}] + [
             {"name": f"addon-{name}", "mountPath": f"/etc/gameplane/addons/{name}", "readOnly": True} for name in ADDONS
-        ] + [{"name": "data", "mountPath": "/data"}, {"name": "panel-key", "mountPath": "/keys"}]
+        ]
         assert pod["volumes"] == [
-            {"name": f"addon-{name}", "configMap": {"name": f"gameplane-addon-{name}", "optional": True}} for name in ADDONS
-        ] + [
             {"name": "data", "persistentVolumeClaim": {"claimName": "gameplane-api-data"}},
             {"name": "panel-key", "persistentVolumeClaim": {"claimName": "gameplane-api-key"}},
+        ] + [
+            {"name": f"addon-{name}", "configMap": {"name": f"gameplane-addon-{name}", "optional": True}} for name in ADDONS
         ]
         one(objects, "PersistentVolumeClaim", "gameplane-api-key")
 
