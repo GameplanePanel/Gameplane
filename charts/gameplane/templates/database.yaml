@@ -1,0 +1,117 @@
+{{- /*
+The bundled panel database (spec 055): one PostgreSQL cluster run by
+CloudNativePG, which the administrator installs first. It is kept on
+uninstall, because deleting the Cluster deletes its volumes.
+*/ -}}
+{{- $db := include "gameplane.database" . | fromJson }}
+{{- if $db.bundled }}
+{{- $cnpg := .Capabilities.APIVersions.Has "postgresql.cnpg.io/v1" }}
+{{- /* DatabaseRole exists from CloudNativePG 1.30.0, the oldest supported
+       version. A render that cannot see the cluster and was given no API
+       versions cannot check this. */ -}}
+{{- if and (or $cnpg (eq (include "gameplane.liveCluster" .) "true")) (not (.Capabilities.APIVersions.Has "postgresql.cnpg.io/v1/DatabaseRole")) }}
+{{- fail "The panel database needs CloudNativePG 1.30 or newer, which is not installed. Install it first (https://gameplane.net/docs/installation/#database), or set api.db.driver=sqlite." }}
+{{- end }}
+{{- $b := include "gameplane.databaseBundled" . | fromJson }}
+{{- $images := include "gameplane.databaseImages" . | fromJson }}
+{{- $major := include "gameplane.databaseMajor" . }}
+{{- $n := int $b.instances }}
+{{- if gt $n 1 }}
+{{- /* One more metric of the main copy: how many copies confirm each change
+       before it answers. CloudNativePG's own count of copies that follow
+       does not tell a confirming copy from one that lags, and its count of
+       confirming copies is the configured number before 1.31. Kept with the
+       Cluster, which names it. */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-db-monitoring
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gameplane.labels" . | nindent 4 }}
+    cnpg.io/reload: ""
+  annotations:
+    helm.sh/resource-policy: keep
+    {{- if (.Values.argoCD | default dict).enabled }}
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    {{- end }}
+data:
+  queries: |
+    gameplane_replication:
+      query: |
+        SELECT count(*) FILTER (WHERE state = 'streaming' AND sync_state IN ('sync', 'quorum')) AS confirming
+        FROM pg_catalog.pg_stat_replication
+      primary: true
+      metrics:
+        - confirming:
+            usage: GAUGE
+            description: Copies that confirm each change before the main copy answers
+---
+{{- end }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: gameplane-db
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    {{- if (.Values.argoCD | default dict).enabled }}
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    {{- end }}
+    gameplane.local/postgres-major: {{ $major | quote }}
+    {{- with $b.postgresVersion }}
+    # Asked for: the admission policy lets the major version change to this.
+    gameplane.local/requested-major: {{ . | quote }}
+    {{- end }}
+spec:
+  instances: {{ $n }}
+  imageName: {{ index $images $major | quote }}
+  # The panel needs no superuser, so none can sign in over the network.
+  enableSuperuserAccess: false
+  bootstrap:
+    initdb: { database: gameplane, owner: gameplane }
+  # Update the copies first, then switch over: a shorter gap in writes than a
+  # restart of the main copy.
+  primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+  # With one copy the default budget would block draining its machine.
+  enablePDB: {{ gt $n 1 }}
+  storage:
+    size: {{ $b.storageSize | quote }}
+    {{- with $b.storageClassName }}
+    storageClass: {{ . | quote }}
+    {{- end }}
+  resources: {{- toYaml $b.resources | nindent 4 }}
+  affinity:
+    # Preferred, not required: on one machine every copy still starts.
+    enablePodAntiAffinity: true
+    podAntiAffinityType: preferred
+    topologyKey: kubernetes.io/hostname
+    {{- with $b.nodeSelector }}
+    nodeSelector: {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $b.tolerations }}
+    tolerations: {{- toYaml . | nindent 6 }}
+    {{- end }}
+  {{- if gt $n 1 }}
+  monitoring:
+    customQueriesConfigMap:
+      - { name: gameplane-db-monitoring, key: queries }
+  {{- end }}
+  postgresql:
+    parameters:
+      # Bound the write-ahead log kept for a copy that is away. Without a
+      # limit it grows until the volume is full.
+      wal_keep_size: 128MB
+      max_wal_size: 512MB
+      max_slot_wal_keep_size: 1GB
+    {{- if gt $n 1 }}
+    # A write is confirmed only once a second copy has it. With two copies
+    # that is preferred, so one missing copy does not stop writes.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: {{ ternary "required" "preferred" (gt $n 2) }}
+    {{- end }}
+{{- end }}

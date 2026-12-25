@@ -164,7 +164,7 @@ func (b *bootstrapFlags) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&b.force, "force", false, "if user exists, overwrite password and promote to admin")
 	fs.BoolVar(&b.enableLocalLogin, "enable-local-login", false, "break-glass: force-enable the local provider in the auth config (usable alone, without --username)")
 	fs.StringVar(&b.dbDriver, "db-driver", envOr("GAMEPLANE_DB_DRIVER", "sqlite"), "sqlite or postgres")
-	fs.StringVar(&b.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", "file:/data/gameplane.db?_pragma=journal_mode(WAL)"), "DSN")
+	secretStringVar(fs, &b.dbDSN, "db-dsn", envOr("GAMEPLANE_DB_DSN", defaultSQLiteDSN), "DSN (default: GAMEPLANE_DB_DSN, or the SQLite file "+defaultSQLiteDSN+")")
 }
 
 // enableLocalLogin flips (or injects) the local provider's enabled flag

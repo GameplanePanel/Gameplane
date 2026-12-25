@@ -142,5 +142,28 @@ spec:
         - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_instance]
           targetLabel: server
 {{- end }}
+{{- if and (include "gameplane.database" . | fromJson).bundled (eq (include "gameplane.databaseScraped" .) "true") }}
+---
+# The copies of the bundled panel database (spec 055).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: gameplane-db
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitors.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: { cnpg.io/cluster: gameplane-db }
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 30s
+      relabelings:
+        - targetLabel: gameplane_component
+          replacement: database
+{{- end }}
 
 {{- end }}

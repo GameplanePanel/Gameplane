@@ -18,7 +18,10 @@
 #
 # Profile defaults to "default". The "postgres" profile (spec 013 US5) runs
 # the standard API image against deploy/kind/postgres.yaml using the DSN
-# referenced by the gameplane-postgres Secret.
+# referenced by the gameplane-postgres Secret. The "bundled-db" profile
+# (spec 055) has three workers, installs CloudNativePG through cnpg.sh and lets
+# the chart create the panel database. Every other profile names SQLite, so it
+# stays on SQLite whatever the chart's default is.
 
 set -euo pipefail
 
@@ -32,9 +35,9 @@ kindnet | cilium) ;;
 *) echo "unsupported E2E CNI: ${CNI}" >&2; exit 2 ;;
 esac
 case "${PROFILE}" in
-default | postgres | postgres-ha | two-node | management) ;;
+default | postgres | postgres-ha | two-node | management | bundled-db) ;;
 *)
-    echo "unknown profile '${PROFILE}' (want default, postgres, postgres-ha, two-node or management)" >&2
+    echo "unknown profile '${PROFILE}' (want default, postgres, postgres-ha, two-node, management or bundled-db)" >&2
     exit 2
     ;;
 esac
@@ -204,6 +207,9 @@ up)
         extra_nodes="  - role: worker"
     elif [[ "${PROFILE}" == "management" || "${PROFILE}" == "postgres-ha" ]]; then
         extra_nodes=$'  - role: worker\n  - role: worker'
+    elif [[ "${PROFILE}" == "bundled-db" ]]; then
+        # One worker per copy of the database, so a test can stop one.
+        extra_nodes=$'  - role: worker\n  - role: worker\n  - role: worker'
     fi
     kind create cluster --name "${CLUSTER}" --wait "${kind_wait}" --config - <<EOF
 kind: Cluster
@@ -429,7 +435,7 @@ EOF
     kubectl rollout status --namespace gameplane-system \
         deployment/gameplane-test-fakeoidc --timeout=120s
 
-    DB_SETS=()
+    DB_SETS=(--set api.db.driver=sqlite)
     NETWORK_SETS=()
     if [ "${CNI}" = cilium ]; then
         # Single-node IPv4 fixture: use actual endpoint/source addresses.
@@ -443,6 +449,16 @@ EOF
     fi
     if [[ "${PROFILE}" == postgres || "${PROFILE}" == postgres-ha ]]; then
         DB_SETS=(--set api.db.driver=postgres --set api.db.existingSecret=gameplane-postgres)
+    fi
+    HELM_TIMEOUT=5m
+    if [[ "${PROFILE}" == bundled-db ]]; then
+        # The previous CloudNativePG version: the bucket's drills then also
+        # prove the oldest supported one, and one of them upgrades it.
+        "${HERE}/cnpg.sh" install "$("${HERE}/cnpg.sh" previous-chart)"
+        DB_SETS=(--set api.db.driver=postgres)
+        # The API is ready only after the nodes pulled the PostgreSQL image
+        # and the first copy of the database started.
+        HELM_TIMEOUT=10m
     fi
     if [[ "${PROFILE}" == postgres-ha ]]; then
         kubectl label nodes "${CLUSTER}-worker" "${CLUSTER}-worker2" gameplane-ha=worker
@@ -501,7 +517,7 @@ EOF
         --set "api.telemetry.receiver.enabled=true" \
         ${DB_SETS[@]+"${DB_SETS[@]}"} \
         ${NETWORK_SETS[@]+"${NETWORK_SETS[@]}"} \
-        --wait --timeout 5m
+        --wait --timeout "${HELM_TIMEOUT}"
 
     echo
     echo "✓ cluster ${CLUSTER} ready (image tag ${TAG}, profile ${PROFILE})"

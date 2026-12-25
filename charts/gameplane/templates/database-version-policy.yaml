@@ -1,0 +1,48 @@
+{{- /*
+The bundled panel database changes its PostgreSQL major version only when
+api.db.bundled.postgresVersion asks for that version (spec 055). The chart
+keeps the version of a database it can see, but a render that cannot see the
+cluster (helm template, Argo CD) carries the chart's default, and a newer
+chart would then move the database by itself, stopped while it moves.
+*/ -}}
+{{- if (include "gameplane.database" . | fromJson).bundled }}
+{{- $name := printf "database-version.%s.%s" .Release.Name .Release.Namespace }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: [clusters]
+        resourceNames: [gameplane-db]
+        scope: Namespaced
+  variables:
+    # ":18" from "registry:5000/postgresql:18.7-minimal-trixie@sha256:...".
+    - name: major
+      expression: "object.spec.imageName.split('@')[0].find(':[^/:]*$').find('^:[0-9]+')"
+    - name: was
+      expression: "oldObject.spec.imageName.split('@')[0].find(':[^/:]*$').find('^:[0-9]+')"
+  validations:
+    - expression: "variables.major == variables.was || variables.major == ':' + object.metadata.annotations[?'gameplane.local/requested-major'].orValue('')"
+      message: "gameplane-db moves to another PostgreSQL major version only when api.db.bundled.postgresVersion asks for it."
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+{{- end }}

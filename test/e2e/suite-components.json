@@ -25,6 +25,7 @@
     { "tests": "^TestStandalone_ThemeSourceInstall$", "components": ["api", "bundlefetch", "themepkg", "netguard"],
       "paths": ["test/e2e/fixtures/theme-oras-push-job.yaml"] },
 
+    { "tests": "^(TestBundledDB_|TestStandaloneBundledDB_|TestNetworkIsolation_BundledDatabase$)", "components": ["api"] },
     { "tests": "^TestNetworkIsolation_", "components": ["operator", "api", "agent", "tunnel"],
       "paths": ["test/e2e/fixtures/frps.yaml"] },
     { "tests": "^TestMonitoring_DiscoveryPerformanceAndPolicy$", "components": ["operator", "api", "agent", "tunnel"] },

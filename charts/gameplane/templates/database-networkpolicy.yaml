@@ -1,0 +1,69 @@
+{{- /*
+Only the panel, the other copies and CloudNativePG reach the bundled database
+(spec 055, FR-007). Enforced where the cluster's network plugin enforces
+NetworkPolicy.
+*/ -}}
+{{- $db := include "gameplane.database" . | fromJson }}
+{{- if $db.bundled }}
+{{- $b := include "gameplane.databaseBundled" . | fromJson }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gameplane-db
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  # Kept with the database it protects (database.yaml).
+  annotations:
+    helm.sh/resource-policy: keep
+    {{- if (.Values.argoCD | default dict).enabled }}
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: gameplane-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gameplane-api
+      ports:
+        - { protocol: TCP, port: 5432 }
+    # The backup and restore jobs (database-backup.yaml).
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [gameplane-db-backup, gameplane-db-restore] }
+      ports:
+        - { protocol: TCP, port: 5432 }
+    # Replication between the copies, and their status port.
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: gameplane-db
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 8000 }
+    # CloudNativePG, in its own namespace only (api.db.bundled.operatorNamespace).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $b.operatorNamespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 8000 }
+    {{- if .Values.serviceMonitors.enabled }}
+    {{- with .Values.serviceMonitors.scrapeNamespaceSelector }}
+    # Metrics of each copy, only for the Prometheus namespace named for the
+    # agents. Without that name the port stays closed.
+    - from:
+        - namespaceSelector: {{- toYaml . | nindent 12 }}
+      ports:
+        - { protocol: TCP, port: 9187 }
+    {{- end }}
+    {{- end }}
+{{- end }}
