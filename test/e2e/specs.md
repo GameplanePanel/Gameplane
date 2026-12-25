@@ -57,8 +57,10 @@ It was one of three `go.work` modules without CI lint coverage until this featur
 ### Scalability benchmark (not a test)
 
 `cmd/scale-bench` measures the operator, the API and the kube-apiserver at growing GameServer counts on a disposable
-kind cluster, with game pods simulated by KWOK and agent heartbeats sent by the tool. It is opt-in: no bucket and no CI
-job runs it, and CI only compiles it and runs its unit tests. Measured results are in `docs/scalability.md`.
+kind cluster, with game pods simulated by KWOK and agent heartbeats sent by the tool. No bucket and no
+pull request runs it: pull request CI only compiles it and runs its unit tests. `.github/workflows/scalability.yaml` runs it
+on `master` once a month with up to 100 servers and opens a pull request with the new numbers. Measured results are in
+`docs/scalability.md`.
 
 `cmd/db-soak` is the 24-hour run of the bundled PostgreSQL database (spec 055, FR-030): steady sign-ins and writes
 against a panel while the main database copy is stopped every 30 minutes, with a verdict on lost confirmed writes,
@@ -70,7 +72,8 @@ real pod and agent) under a repeating load of dashboard polling, server create/d
 event and file connections that are opened and dropped. After each cycle it reads, while the panel is idle, the
 goroutines, open files and memory of the operator, the API and the agents and the stored object counts, and at the end
 judges whether any of them keeps growing. It then restarts the Kubernetes API server, the API and the operator under
-load and times the recovery, deletes everything and checks that no object is left. Results are in `docs/stability.md`.
+load and times the recovery, deletes everything and checks that no object is left. `.github/workflows/stability.yaml` runs it for
+4 hours once a month and on demand. Results are in `docs/stability.md`.
 
 ### Modpack drills (spec 035)
 

@@ -168,8 +168,8 @@ counts as a problem.
 On GitHub, the `stability` workflow does the same on a hosted runner: Actions,
 then **stability**, then **Run workflow**, with a duration of up to about 5
 hours (`gh workflow run stability.yaml --ref master -f duration=4h`). The
-result is the job summary and the `stability` artifact. No pull request and no
-schedule runs it.
+result is the job summary and the `stability` artifact. It also runs by itself on
+`master` for 4 hours on the 1st of each month. No pull request runs it.
 
 A run always tests the commit it was started on, and writes that commit into
 the summary and into `commit.txt` in the artifact. The

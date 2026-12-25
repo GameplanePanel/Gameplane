@@ -105,6 +105,18 @@ every pod on each pass.
 
 Sleeping servers send no heartbeats. The benchmark does not measure them.
 
+## Monthly run
+
+Once a month the `scalability` workflow measures 10, 50 and 100 servers on
+`master` with chart defaults, on a GitHub-hosted runner, and opens a pull
+request that updates this section. The runner is not the machine behind the
+other results on this page, so compare these numbers only with earlier monthly
+runs, which are in this file's history. The columns are explained
+[above](#results-with-chart-defaults).
+
+<!-- monthly-run:start -->
+<!-- monthly-run:end -->
+
 ## With #1370 only
 
 [#1370](https://github.com/GameplanePanel/Gameplane/pull/1370) gave the
@@ -191,6 +203,9 @@ its memory limit.
 
 ## How it was measured
 
+The [monthly run](#monthly-run) names its own date, version and machine. For
+the other results:
+
 | | |
 | --- | --- |
 | Date and version | 2026-12-23, `de80673d` with the changes of #1370 and [#1384](https://github.com/GameplanePanel/Gameplane/pull/1384), after v0.6.4 |
@@ -219,5 +234,6 @@ cd test/e2e/cmd/scale-bench
 ```
 
 Its [README](../test/e2e/cmd/scale-bench/README.md) explains the options and how
-to read the output. CI compiles the tool and tests its calculations, but never runs
-the benchmark.
+to read the output. CI on a pull request compiles the tool and tests its
+calculations. The benchmark itself runs [once a month](#monthly-run), or on demand:
+`gh workflow run scalability.yaml --ref master`.

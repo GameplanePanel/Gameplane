@@ -454,6 +454,9 @@ corrected later. To get a complete one:
    same commit: start it there with
    `gh workflow run stability.yaml --ref master -f duration=4h` (see
    [stability](stability.md)); it takes as long as the duration asks for.
+   The same goes for the scalability benchmark, which takes about 40 minutes:
+   `gh workflow run scalability.yaml --ref master`. On `master` it also opens a pull
+   request with its numbers. Both also run by themselves once a month.
 2. Tag once CI has passed on that commit. If CI still runs, the release waits up
    to 60 minutes for it, then reports it as not finished. A later push to `master`
    cancels the CI run of the tagged commit, and the report then says so.

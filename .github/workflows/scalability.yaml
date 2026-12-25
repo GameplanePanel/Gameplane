@@ -1,0 +1,163 @@
+# The scalability benchmark (test/e2e/cmd/scale-bench) measures how the operator, the API and
+# the Kubernetes API server behave at 10, 50 and 100 simulated game servers. Once a month it runs
+# on master and opens a pull request that puts the new numbers into the "Monthly run" part of
+# docs/scalability.md (hack/scalability_docs.py). It never merges anything.
+#
+# It stops at 100 servers because a standard hosted runner holds the cluster, the panel and the
+# load generator on 4 CPUs. The 250 to 1000 server results on that page were measured by hand on
+# another machine and this workflow never touches them.
+#
+# A run with a problem fails and opens no pull request; its numbers are in the job summary and
+# the `scalability` artifact. A run started by hand on another branch only measures.
+#
+# Credentials: SCREENSHOT_BOT_PAT (see screenshot-refresh.yaml), so CI starts on the pull
+# request. Without a valid one the default token opens it, and its checks do not start by
+# themselves: close and reopen the pull request to start them.
+name: scalability
+
+on:
+  schedule:
+    # The 2nd of each month, 01:23 UTC, a day after the stability run (stability.yaml).
+    - cron: "23 1 2 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scalability-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOPROXY: https://proxy.golang.org,https://goproxy.io,direct
+  # Docker Hub refuses pulls that present a stale login; see ci.yaml.
+  DOCKER_CONFIG: /tmp/gameplane-ci-docker-config
+
+jobs:
+  bench:
+    name: scalability run
+    runs-on: ubuntu-latest
+    # About 8 minutes to set up and 8 for each of the 3 sizes. A size that never settles waits
+    # 20 minutes before the tool gives up, and that must still end in a written result.
+    timeout-minutes: 75
+    env:
+      SCALE_BENCH_OUT: ${{ github.workspace }}/tmp/scalability
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go-cache
+        with:
+          key-suffix: scalability
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - name: create the cluster and install Gameplane
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          ./test/e2e/cmd/scale-bench/run.sh up
+      - name: scalability run
+        run: ./test/e2e/cmd/scale-bench/run.sh run --label "${GITHUB_REF_NAME}-${GITHUB_SHA::12}" --steps 10,50,100
+      - name: summary
+        if: always()
+        run: |
+          echo "Tested commit: \`$GITHUB_SHA\` (\`$GITHUB_REF_NAME\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$SCALE_BENCH_OUT/result.md" ]; then
+            cat "$SCALE_BENCH_OUT/result.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The run wrote no result." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: scalability
+          path: |
+            ${{ env.SCALE_BENCH_OUT }}/result.md
+            ${{ env.SCALE_BENCH_OUT }}/result.json
+          retention-days: 90
+          if-no-files-found: warn
+
+  publish:
+    name: open pull request
+    needs: bench
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the branch when SCREENSHOT_BOT_PAT is not valid
+      pull-requests: write # open the pull request in that case
+    steps:
+      # The newest master, not the measured commit: the pull request changes the page as it is now.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scalability
+          path: ${{ runner.temp }}/scalability
+      - name: write the numbers into the page
+        run: |
+          python3 hack/scalability_docs.py "$RUNNER_TEMP/scalability/result.json" --commit "$GITHUB_SHA" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          git diff --stat
+      - name: commit and open pull request
+        env:
+          BOT_TOKEN: ${{ secrets.SCREENSHOT_BOT_PAT }}
+          DEFAULT_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          branch="chore/scalability-refresh"
+          title="docs: refresh the monthly scalability numbers ($(date -u +%Y-%m))"
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "New numbers of the monthly scalability run, for the \"Monthly run\" part of \`docs/scalability.md\`."
+            echo "Only that part changes. Compare it with the numbers it replaces before merging: a jump means that"
+            echo "the panel, or the hosted runner, got slower."
+            echo
+            echo "- Measured commit: $GITHUB_SHA"
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > "$body"
+
+          # An expired token is still set, so ask GitHub whether it works.
+          if [ -n "$BOT_TOKEN" ] && GH_TOKEN="$BOT_TOKEN" gh api "repos/$GITHUB_REPOSITORY" --silent; then
+            export GH_TOKEN="$BOT_TOKEN"
+          else
+            echo "::warning title=scalability::SCREENSHOT_BOT_PAT is missing or expired. The default token opens the pull request, and its checks start only once somebody closes and reopens it."
+            export GH_TOKEN="$DEFAULT_TOKEN"
+            {
+              echo
+              echo "\`SCREENSHOT_BOT_PAT\` is missing or expired, so CI did not start here: close and reopen this pull request to start it."
+            } >> "$body"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b "$branch"
+          git add docs/scalability.md
+          git commit -s -q -m "$title" -m "Generated by .github/workflows/scalability.yaml at $GITHUB_SHA."
+
+          # Same credential helper as in screenshot-refresh.yaml: the token never appears in argv
+          # nor in .git/config.
+          helper="$RUNNER_TEMP/git-credential-env"
+          cat >"$helper" <<'EOF'
+          #!/bin/sh
+          printf 'username=x-access-token\npassword=%s\n' "$GH_TOKEN"
+          EOF
+          chmod 0700 "$helper"
+          git config --local credential.helper "$helper"
+          # The branch is disposable: when last month's pull request is still open, it gets the new numbers.
+          git push --force origin "HEAD:$branch"
+
+          existing="$(gh pr list --head "$branch" --base "$BASE" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$existing" -f "title=$title" -F "body=@$body" --silent
+            echo "updated pull request #$existing"
+          elif ! gh pr create --base "$BASE" --head "$branch" --title "$title" --body-file "$body"; then
+            echo "::error title=scalability::The numbers are on $branch, but the pull request was refused. Open it by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$branch?expand=1"
+            exit 1
+          fi
