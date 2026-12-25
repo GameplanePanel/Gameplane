@@ -170,7 +170,7 @@ func bundledDBRestoreByGuide(t *testing.T, kubeconfig string, ended bundledDBEnd
 		"SELECT count(*) FROM mcp_tokens WHERE revoked_at IS NULL":                          "",
 		"SELECT count(*) FROM share_links WHERE id = 'bdb-recovery' AND revoked_at IS NULL": "1",
 		"SELECT count(*) FROM sftp_sessions WHERE id = 990001 AND revoked_at IS NULL":       "1",
-		"SELECT count(*) FROM user_role_bindings WHERE role_name = '" + ended.role + "' AND user_id IN (SELECT id FROM users WHERE username = '" + ended.granted + "')": "1",
+		"SELECT count(*) FROM user_role_bindings WHERE role_name = '" + ended.role + "' AND user_id IN (SELECT id FROM users WHERE username = '" + ended.granted + "')": "3",
 	} {
 		if got := bundledDBCount(t, sql); got == "0" || (count != "" && got != count) {
 			t.Fatalf("after the restore, %s: %s", sql, got)
@@ -178,7 +178,25 @@ func bundledDBRestoreByGuide(t *testing.T, kubeconfig string, ended bundledDBEnd
 	}
 	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-cleanup")
 	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-review")
-	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-remove-grant", "ACCOUNT="+ended.granted, "ROLE="+ended.role)
+	grant := []string{"ACCOUNT=" + ended.granted, "ROLE=" + ended.role, "CLUSTER=local", "NAMESPACE=gameplane-games"}
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-remove-grant", grant...)
+	// One grant is gone, and the same role in another namespace and on
+	// another cluster stays.
+	grants := "SELECT string_agg(cluster || '/' || namespace, ' ' ORDER BY cluster, namespace) FROM user_role_bindings WHERE role_name = '" + ended.role + "' AND user_id IN (SELECT id FROM users WHERE username = '" + ended.granted + "')"
+	if got := bundledDBCount(t, grants); got != "bdb-other/gameplane-games local/bdb-kept" {
+		t.Fatalf("grants of the role after removing one: %q", got)
+	}
+	if out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore-remove-grant", grant...); err == nil {
+		t.Fatalf("removing a grant that is not there succeeded:\n%s", out)
+	}
+	if out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore-remove-grant", "ACCOUNT="+ended.granted, "ROLE="+ended.role, "CLUSTER=", "NAMESPACE="); err == nil {
+		t.Fatalf("removing a grant without its cluster and namespace succeeded:\n%s", out)
+	}
+	if got := bundledDBCount(t, grants); got != "bdb-other/gameplane-games local/bdb-kept" {
+		t.Fatalf("grants of the role after two refused removals: %q", got)
+	}
+	// Every grant of the role at once is a step of its own.
+	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-remove-role", "ACCOUNT="+ended.granted, "ROLE="+ended.role)
 	bundledDBRunDoc(t, kubeconfig, "bundled-db-restore-remove-account", "ACCOUNT="+ended.account)
 	if out, err := bundledDBTryDoc(t, kubeconfig, "bundled-db-restore-remove-account", "ACCOUNT="+ended.account); err == nil {
 		t.Fatalf("removing an account that is not there succeeded:\n%s", out)
@@ -325,6 +343,9 @@ func TestBundledDB_Recovery(t *testing.T) {
 	for _, sql := range []string{
 		"INSERT INTO share_links (id, namespace, server_name, created_by, token_hash, expires_at, created_at) VALUES ('bdb-recovery', 'gameplane-games', 'none', " + goneID + ", 'bdb-recovery', '2099-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
 		"INSERT INTO sftp_sessions (id, user_id, cluster, credential, digest, session_epoch, expires_at) VALUES (990001, " + goneID + ", 'local', 'password', 'bdb-recovery', 0, '2099-01-01T00:00:00Z')",
+		// The same role for the same account in another namespace and on
+		// another cluster: removing the one grant must leave these two.
+		"INSERT INTO user_role_bindings (user_id, role_name, cluster, namespace) VALUES (" + userID + ", '" + ended.role + "', 'local', 'bdb-kept'), (" + userID + ", '" + ended.role + "', 'bdb-other', 'gameplane-games')",
 	} {
 		if out, err := bundledDBQuery(ctx, bundledDBNamespace, bundledDBPrimary(t), sql); err != nil {
 			t.Fatalf("%s: %v\n%s", sql, err, out)

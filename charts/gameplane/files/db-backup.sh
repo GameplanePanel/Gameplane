@@ -41,10 +41,20 @@ if [ "$STEP" = all ]; then
   # A second try of the same job (its S3 step failed) sends the dump of the
   # first try: a new one for every try would fill the volume while S3 is away.
   mark=.job-${JOB:-}
+  kept=
   if [ -n "${JOB:-}" ] && [ -s "$mark" ] && [ -f "$(cat "$mark")" ]; then
     kept=$(cat "$mark")
-    echo "backup of an earlier try of this job: $kept"
-  else
+    # It was read to its end when it was written, and is read again now: a
+    # file that was damaged since must not reach S3 as a good backup.
+    if run pg_restore --no-owner --no-privileges -f /dev/null "$kept"; then
+      echo "backup of an earlier try of this job: $kept"
+    else
+      echo "the backup of an earlier try of this job can no longer be read and is removed: $kept"
+      rm -f "$kept" "$mark"
+      kept=
+    fi
+  fi
+  if [ -z "$kept" ]; then
     name=gameplane-$(date -u +%Y%m%dT%H%M%SZ).dump
     run pg_dump -d "$DSN" -Fc --no-owner --no-privileges -f "$name.part" || {
       echo "the backup could not be written. If the volume is full, enlarge it or remove files, see docs/panel-recovery.md"

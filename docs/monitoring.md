@@ -288,9 +288,10 @@ Restore the copies; if none can come back, [restore the last backup](panel-recov
 
 ### GameplaneDatabaseBackupStale
 
-The last good run of the backup job of the bundled database is older than 36
-hours, or kube-state-metrics does not know the CronJob `gameplane-db-backup`
-at all. A run is good when it wrote a backup, read it back to its end and,
+The last good scheduled run of the backup job of the bundled database is
+older than 36 hours, or kube-state-metrics does not know the CronJob
+`gameplane-db-backup` at all. The alert reads when the CronJob last ran
+well, not the backup files themselves. A run is good when it wrote a backup, read it back to its end and,
 with S3 set, sent it there. A run on an install that never had a user is good
 too, without a file: nothing exists to back up. A run fails, on purpose, while
 the database is empty and the volume or S3 holds earlier backups: the database
@@ -302,6 +303,11 @@ Check `kubectl -n gameplane-system get jobs` and the logs of the newest
 `gameplane-db-backup` job, the free space on the volume `gameplane-db-backups`
 (the log lists it), and the S3 Secret when one is set.
 Fix the cause, then [take a backup by hand](panel-recovery.md#what-is-backed-up-and-where).
+A backup taken by hand is a good backup, but it is a job of its own and the
+CronJob does not count it: the alert stays until the next scheduled run ends
+well, at most a day later. Until then the log of your job, which ends with
+`backup written`, is the proof. In the other direction, the alert does not
+notice a backup file that is damaged or removed after a good run.
 
 ### Other alerts
 

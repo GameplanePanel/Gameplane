@@ -50,7 +50,9 @@ spec:
         {{- /* A run is good when it wrote a backup that was read back to its
                end (and sent it, with S3), or when a new install has nothing to
                back up. A CronJob that kube-state-metrics does not know counts
-               as never run; without kube-state-metrics there is no alert. */}}
+               as never run; without kube-state-metrics there is no alert.
+               Only scheduled runs count: a job started by hand does not
+               clear the alert (docs/monitoring.md says so). */}}
         - alert: GameplaneDatabaseBackupStale
           expr: |
             time() - (max(kube_cronjob_status_last_successful_time{namespace="{{ $ns }}",cronjob="gameplane-db-backup"}
