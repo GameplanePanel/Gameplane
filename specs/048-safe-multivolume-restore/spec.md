@@ -97,7 +97,7 @@ Before confirming an upload restore, the dashboard tells the user the old data i
 - **FR-008**: The restore warning on the upload review step MUST be changed to describe the new behaviour (story 3); spec 041 FR-014's "data may be partly replaced" text MUST be updated in spec 041 and in the language pack.
 - **FR-009**: When the server has a backup destination, both protections MUST run (OD-3 A): spec 049's safety backup (subject to its own chart setting) and this spec's local safety copy. Neither replaces the other.
 - **FR-010**: The safety copy and roll-back MUST keep every spec 041 path guarantee: no entry is followed out of its volume, no absolute or escaping symlink is created, all filesystem access goes through root-scoped handles.
-- **FR-011**: Taking the safety copy, rolling back and removing it MUST be written to the Restore's events and status; the audit log entry for the restore (spec 041 FR-016) MUST record whether a roll-back happened.
+- **FR-011**: Taking the safety copy, rolling back and removing it MUST be written to the Restore's events and status, and the `restore.failed` notification MUST say whether the data was put back or where the old data is kept (OD-4 A). No new audit entry is added; spec 041 FR-016's upload and confirmation entries are unchanged.
 
 ### Non-functional and process requirements
 
