@@ -11,6 +11,10 @@
 #   The hash covers every generated CRD file, so a schema change to ANY
 #   Gameplane CRD changes the stamp on all of them.
 #
+#   The crd-manifests/ copy keeps only the first sentence of each field
+#   description (hack/chart_crd_descriptions.py says why). The gameplane-crds
+#   chart keeps the full text, for `kubectl explain`.
+#
 # Usage:
 #   hack/sync-chart-crds.sh     (run by `make manifests`)
 #
@@ -55,12 +59,12 @@ for f in "${files[@]}"; do
     exit 1
   fi
   base=$(basename "$f")
-  for dir in charts/gameplane/charts/gameplane-crds/crds charts/gameplane/crd-manifests; do
-    awk -v line="    ${annotation}: ${hash}" '
-      { sub(/\r$/, ""); print }
-      /^  annotations:$/ && !done { print line; done = 1 }
-    ' "$f" > "$dir/$base"
-  done
+  awk -v line="    ${annotation}: ${hash}" '
+    { sub(/\r$/, ""); print }
+    /^  annotations:$/ && !done { print line; done = 1 }
+  ' "$f" > "charts/gameplane/charts/gameplane-crds/crds/$base"
 done
+python3 hack/chart_crd_descriptions.py write \
+  charts/gameplane/charts/gameplane-crds/crds charts/gameplane/crd-manifests
 
 echo "sync-chart-crds: stamped ${#files[@]} CRDs with ${annotation}=${hash}"
