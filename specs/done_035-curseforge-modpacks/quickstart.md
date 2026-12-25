@@ -40,3 +40,10 @@ prove and how to repeat a scenario by hand on a dev cluster (`make dev-up`).
   installed by slug + file id through the API (no browse key needed in CI, image built-in key).
   Scenario 8 (FTB) and 7 (blocked files) are written but excluded from CI buckets with a
   comment (pack size and manual download), runnable on demand.
+
+## Results
+
+- **Walk, 2026-12-04**, master `7f261c7`, disposable test cluster without a CurseForge key: no failure. Scenarios 1, 2, 7 and 9 were not run because they need a key.
+- **Maintainer's own test**, reported 2026-12-25: the maintainer had already tested the feature live. No per-scenario result was recorded. The problem reported in this area, CurseForge downloads refused with 403 on newer files, is fixed by GameplanePanel/module#108 and #1352 (both merged 2026-12-22).
+- **CI, 2026-12-25**, master `825b22a5`: the three `TestGameServer_Modpack_*` tests passed. They cover installing a CurseForge pack, switching to Modrinth, keeping the pinned file over three restarts, and removing the pack. They install through the API with the image's built-in key, not through a CurseForge search.
+- Earlier walks found two bugs, a missing loader filter for Modrinth packs and a pack change stuck on a hung server. Both are fixed by #1173.

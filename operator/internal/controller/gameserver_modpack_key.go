@@ -34,7 +34,7 @@ func modpackKeyRequeue(gs *gameplanev1alpha1.GameServer) time.Duration {
 	return 0
 }
 
-// Spec 035 key sharing (rule 5, specs/035-curseforge-modpacks/contracts/
+// Spec 035 key sharing (rule 5, specs/done_035-curseforge-modpacks/contracts/
 // operator-modpack.md item 5/7, data-model.md "Secrets").
 //
 // The API owns the managed Secret gameplane-modreg-curseforge in the

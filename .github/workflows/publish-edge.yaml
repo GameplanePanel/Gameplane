@@ -298,11 +298,20 @@ jobs:
           done
           oras tag "${IMAGE}@${DIGEST}" "${tags[@]}"
           for t in "${tags[@]}"; do
-            got="$(oras resolve "${IMAGE}:${t}")"
-            if [ "$got" != "$DIGEST" ]; then
-              echo "::error::${IMAGE}:${t} resolves to ${got}, not the signed digest ${DIGEST}"
-              exit 1
-            fi
+            # GHCR can answer "not found" or the previous digest for a moment
+            # after it accepts a tag, so give each tag a few tries.
+            for attempt in 1 2 3 4 5; do
+              got="$(oras resolve "${IMAGE}:${t}" || true)"
+              if [ "$got" = "$DIGEST" ]; then
+                break
+              fi
+              if [ "$attempt" = 5 ]; then
+                echo "::error::${IMAGE}:${t} resolves to ${got:-nothing}, not the signed digest ${DIGEST}"
+                exit 1
+              fi
+              echo "::warning::${IMAGE}:${t} resolves to ${got:-nothing} (attempt ${attempt}/5); retrying"
+              sleep $((attempt * 5))
+            done
           done
       # Surface the verification key (job summary + artifact) so publishing or
       # rotating the repo's signing/cosign.pub never requires handling the private key

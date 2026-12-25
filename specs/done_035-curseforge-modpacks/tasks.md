@@ -4,7 +4,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 
 # Tasks: CurseForge and FTB modpacks for Minecraft
 
-**Input**: `specs/035-curseforge-modpacks/` (spec.md, plan.md, research.md, data-model.md, contracts/, quickstart.md)
+**Input**: `specs/done_035-curseforge-modpacks/` (spec.md, plan.md, research.md, data-model.md, contracts/, quickstart.md)
 
 **Tests**: required. Constitution I needs E2E for every feature; envtest and unit tests are the supporting layers. Tests run in CI only (constitution VI); locally only `go build ./...` and `npx tsc --noEmit`.
 
@@ -22,7 +22,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 
 **Purpose**: confirm the upstream facts the design rests on before changing types.
 
-- [ ] T001 Re-check research.md R1, R2 and R7 against the itzg image digests pinned in modules/minecraft-java/template.yaml (env names `AUTO_CURSEFORGE`, `CF_SLUG`, `CF_FILE_ID`, `CF_API_KEY_FILE`, `CF_DOWNLOADS_REPO`, `MODRINTH_VERSION`, `FTBA`, `FTB_MODPACK_ID`, `FTB_MODPACK_VERSION_ID`; manifest files `.modrinth-modpack-manifest.json`, `.curseforge-manifest.json`; `MODS_NEED_DOWNLOAD.txt`; built-in key present on java17/java21/java25 and absent on java8-multiarch); record any difference in specs/035-curseforge-modpacks/research.md and stop if one breaks the plan
+- [X] T001 Re-check research.md R1, R2 and R7 against the itzg image digests pinned in modules/minecraft-java/template.yaml (env names `AUTO_CURSEFORGE`, `CF_SLUG`, `CF_FILE_ID`, `CF_API_KEY_FILE`, `CF_DOWNLOADS_REPO`, `MODRINTH_VERSION`, `FTBA`, `FTB_MODPACK_ID`, `FTB_MODPACK_VERSION_ID`; manifest files `.modrinth-modpack-manifest.json`, `.curseforge-manifest.json`; `MODS_NEED_DOWNLOAD.txt`; built-in key present on java17/java21/java25 and absent on java8-multiarch); record any difference in specs/done_035-curseforge-modpacks/research.md and stop if one breaks the plan (done 2026-11-19: result in research.md R2; it led to OD-9)
 - [X] T002 [P] Record recorded-response fixtures for the FTB API (search, pack detail, version detail) and a CurseForge modpack files response (class 4471) in api/internal/registry/testdata/ftb/ and api/internal/registry/testdata/curseforge/modpack-files.json
 
 ---
@@ -37,7 +37,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 - [X] T006 Implement env rendering rule 1 of contracts/operator-modpack.md (strip every modpack-declared env name from the merged env, then add the applied provider's fixed env, `refEnv=project`, `versionEnv=version`) in new operator/internal/controller/gameserver_modpack.go and call it from the env build in operator/internal/controller/gameserver_controller.go
 - [X] T007 Implement the change state machine without backups (`Pending → Applying → Applied`, `status.modpack.applied`, `ModpackReady` condition) in operator/internal/controller/gameserver_modpack.go
 - [X] T008 [P] envtest: rendering strips stale `MODRINTH_MODPACK`/`CF_*`/`FTB_*` from `spec.env`, renders each provider's set, and `ModpackReady` reaches True, in operator/internal/controller/gameserver_modpack_envtest_test.go
-- [ ] T009 [P] Update the minecraft-java template to the providers block in data-model.md (modrinth, curseforge, ftb, hangar), raise `gameplaneMinVersion` to the release that ships this spec and bump the module minor version in modules/minecraft-java/template.yaml and modules/minecraft-java/module.yaml (module repo PR; root pointer bump only after it merges)
+- [X] T009 [P] Update the minecraft-java template to the providers block in data-model.md (modrinth, curseforge, ftb, hangar), raise `gameplaneMinVersion` to the release that ships this spec and bump the module minor version in modules/minecraft-java/template.yaml and modules/minecraft-java/module.yaml (module repo PR; root pointer bump only after it merges) (done: GameplanePanel/module#77, merged 2026-11-22, minecraft-java 2.13.0)
 - [X] T010 Replace the `spec.env` patch in `installModpack` with a `spec.modpack` write and add `GET /servers/{name}/modpack` (active, phase, message, backupName, keyShared, backupAvailable; missingFiles empty for now) per contracts/api-modpack.md in api/internal/handlers/registry.go
 - [X] T011 Write the local Pencil prompt for the six surfaces in contracts/ui-modpacks-tab.md (repo `local-prompt` skill) and save it as notes/design-prompts/035-modpacks-tab.md in the project files
 - [X] T012 (valgul's machine, pencil-designer) Design the six surfaces in design.pen and export touched nodes to assets/design-export/json/ and assets/design-export/screenshots/ in the same commit (redone in design.fig)
@@ -58,7 +58,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 - [X] T014 [P] [US1] Unit test CurseForge modpack versions filtered by game version and loader using the T002 fixture in api/internal/registry/curseforge_modpack_test.go
 - [X] T015 [P] [US1] envtest: POST install writes `spec.modpack`, needs manage permission, writes an audit entry without the key, returns 409 `server.modpack.key_required` on a java8-multiarch version while sharing is off, in api/internal/handlers/registry_modpack_envtest_test.go
 - [X] T016 [P] [US1] envtest: share on → `<gs>-curseforge-key` owned by the GameServer, game container only gets env `CF_API_KEY` (apiKeyEnv) via `valueFrom.secretKeyRef` to it, no key value in the pod spec, no config-hash change on key rotation; share off or key deleted → copy deleted and env removed, in operator/internal/controller/gameserver_modpack_key_envtest_test.go
-- [ ] T017 [US1] E2E: install a small CurseForge Fabric pack by slug + file id through the API (image built-in key, no browse key in CI), assert `Applied`, Running and the pack env; then install a Modrinth pack and assert no `CF_*` env remains (SC-004); one admin login; register in a bucket with login headroom per the comments in test/e2e/buckets.sh (not api-auth, api-roles, api-mods, api-rbac, api-agent) in test/e2e/modpack_e2e_test.go
+- [X] T017 [US1] E2E: install a small CurseForge Fabric pack by slug + file id through the API (image built-in key, no browse key in CI), assert `Applied`, Running and the pack env; then install a Modrinth pack and assert no `CF_*` env remains (SC-004); one admin login; register in a bucket with login headroom per the comments in test/e2e/buckets.sh (not api-auth, api-roles, api-mods, api-rbac, api-agent) in test/e2e/modpack_e2e_test.go (done: `TestGameServer_Modpack_CurseForgeThenModrinth`, runs in the `bot-fast` bucket; passed on master `825b22a5`, 2026-12-25)
 
 ### Implementation for US1
 
@@ -88,7 +88,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 - [X] T028 [P] [US2] envtest: `backupFirst` → Backup CR `<gs>-modpack-<generation>` owned by the GameServer, env unchanged until it succeeds; failed backup → `BackupFailed`, message set, env unchanged; a new change after `BackupFailed` restarts the flow, in operator/internal/controller/gameserver_modpack_backup_envtest_test.go
 - [X] T029 [P] [US2] envtest: adopted legacy server (annotation set, pod running) and a not-yet-swept legacy server (`refEnv` value in `spec.env`, no `spec.modpack`) both keep an identical pod template (no roll) while players are online; an adopted server with a version gets the pin with one restart once `status.agent.playersOnline` is 0, or right away when stopped or asleep (OD-8 B); after an operator-driven restart the pin env is rendered and the annotation removed, in operator/internal/controller/gameserver_modpack_adopt_envtest_test.go
 - [X] T030 [P] [US2] envtest: legacy sweep reads `versionId` through the agent and writes `spec.modpack` + adopted annotation; unreadable → no `version` and `pinned: false`; 400 `server.modpack.backup_unavailable`; 409 `server.modpack.change_in_progress`, in api/internal/handlers/modpack_adopt_envtest_test.go
-- [ ] T031 [US2] E2E: pinned version survives 3 restarts (read `.curseforge-manifest.json` `fileId` through the agent) in test/e2e/modpack_e2e_test.go
+- [X] T031 [US2] E2E: pinned version survives 3 restarts (read `.curseforge-manifest.json` `fileId` through the agent) in test/e2e/modpack_e2e_test.go (done: `TestGameServer_Modpack_PinSurvivesRestarts`, runs in the `bot-fast` bucket; passed on master `825b22a5`, 2026-12-25)
 
 ### Implementation for US2
 
@@ -113,7 +113,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 
 - [X] T038 [P] [US3] envtest: DELETE removes `spec.modpack`, sets the remove annotation with a request id, accepts a retry after a removal's backup failed, returns 404 only when neither `spec.modpack` nor `status.modpack.applied` is set, GET shows `pendingRemoval`, writes an audit entry, in api/internal/handlers/registry_modpack_envtest_test.go
 - [X] T039 [P] [US3] envtest: removal adds the one-shot wipe init step for the active loader's mods mount only, guarded by `.gameplane-mods-wiped-<generation>`; install of a different pack adds no wipe step, in operator/internal/controller/gameserver_modpack_remove_envtest_test.go
-- [ ] T040 [US3] E2E: remove the pack; mods folder empty, world folder unchanged, server Running as plain loader, in test/e2e/modpack_e2e_test.go
+- [X] T040 [US3] E2E: remove the pack; mods folder empty, world folder unchanged, server Running as plain loader, in test/e2e/modpack_e2e_test.go (done: `TestGameServer_Modpack_RemoveKeepsWorld`, runs in the `bot-fast` bucket; passed on master `825b22a5`, 2026-12-25)
 
 ### Implementation for US3
 
@@ -135,7 +135,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 ### Tests for US4
 
 - [X] T045 [P] [US4] Unit test the `MODS_NEED_DOWNLOAD.txt` parser (rows, 2+ space columns, URL last, non-CurseForge URLs dropped, size cap) with a captured sample, and `missingFilesUnknown` when no pod exists, in api/internal/handlers/modpack_missing_test.go
-- [ ] T046 [US4] E2E (written, excluded from every CI bucket with a comment: needs a manual browser download) for a pack with a blocked mod in test/e2e/modpack_blocked_e2e_test.go and test/e2e/buckets.sh
+- [X] T046 [US4] E2E (written, excluded from every CI bucket with a comment: needs a manual browser download) for a pack with a blocked mod in test/e2e/modpack_blocked_e2e_test.go and test/e2e/buckets.sh (done: written and excluded from every CI bucket, as planned)
 
 ### Implementation for US4
 
@@ -157,7 +157,7 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 
 - [X] T050 [P] [US5] Unit test the FTB engine with the T002 fixtures (search resolves ids in batches, filters before the page limit so a match after the first 20 candidates is found, stops at 100 details, cache, bounded concurrency, upstream error) in api/internal/registry/ftb_test.go
 - [X] T051 [P] [US5] Add an FTB case to the dial-guard test in api/internal/registry/registry_ftb_dialguard_test.go
-- [ ] T052 [US5] E2E (written, excluded from every CI bucket with a comment: FTB packs exceed CI runner budget) installing a small FTB pack in test/e2e/modpack_ftb_e2e_test.go and test/e2e/buckets.sh
+- [X] T052 [US5] E2E (written, excluded from every CI bucket with a comment: FTB packs exceed CI runner budget) installing a small FTB pack in test/e2e/modpack_ftb_e2e_test.go and test/e2e/buckets.sh (done: written and excluded from every CI bucket, as planned)
 
 ### Implementation for US5
 
@@ -178,8 +178,8 @@ description: "Task list for spec 035: CurseForge and FTB modpacks for Minecraft"
 - [X] T060 [P] Document `versionEnv`, `apiKeyEnv`, `needsKeyImageTags`, `missingFilesPath`, `adoptVersionFile`, `modpacksOnly` and `ftb` in docs/module-authoring.md
 - [X] T061 [P] Add the shared-key residual risk (research R2) to docs/security.md
 - [X] T062 [P] Add a CHANGELOG entry for CurseForge and FTB modpacks in CHANGELOG.md (changelog/unreleased/1055-curseforge-ftb-modpacks.md)
-- [ ] T063 Bump the modules submodule pointer after the module PR merges (`submodule-bump` skill), in modules
-- [ ] T064 Walk quickstart.md scenarios 1–11 against the CI results and a dev cluster if valgul provides one; record results in specs/035-curseforge-modpacks/quickstart.md
+- [X] T063 Bump the modules submodule pointer after the module PR merges (`submodule-bump` skill), in modules (done: #1064, merged 2026-11-23)
+- [X] T064 Walk quickstart.md scenarios 1–11 against the CI results and a dev cluster if valgul provides one; record results in specs/done_035-curseforge-modpacks/quickstart.md (done 2026-12-25: see "Results" in [quickstart.md](./quickstart.md))
 - [X] T065 Apply a CurseForge key-sharing toggle only when the server has 0 players online, is stopped or asleep, or a pack change is rolling it, reusing the OD-8 B gate (OD-10 A), in operator/internal/controller/gameserver_modpack_key.go, gameserver_modpack.go and gameserver_modpack_key_envtest_test.go
 
 

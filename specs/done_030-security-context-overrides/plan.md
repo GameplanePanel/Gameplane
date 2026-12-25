@@ -2,7 +2,7 @@
 
 **Branch**: `spec-030/security-context-overrides` (planning on `spec-030/plan-and-tasks`) | **Date**: 2026-11-13, revised 2026-11-15 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `specs/030-security-context-overrides/spec.md`
+**Input**: Feature specification from `specs/done_030-security-context-overrides/spec.md`
 
 **Binding rules for this revision**: [briefs/00-rulings.md](briefs/00-rulings.md) is read first. It holds the settled OD-7, OD-8 and OD-9 rulings and supersedes the earlier briefs where they differ.
 
@@ -98,7 +98,7 @@ No NEEDS CLARIFICATION remains in the spec. The control-plane namespace the API 
 ### Documentation (this feature)
 
 ```text
-specs/030-security-context-overrides/
+specs/done_030-security-context-overrides/
 ├── spec.md
 ├── OPEN-DECISIONS.md          # OD-1..OD-10 settled
 ├── plan.md                    # this file
