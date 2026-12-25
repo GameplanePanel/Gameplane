@@ -2,7 +2,7 @@
 
 **Branch**: `spec-048/plan` | **Date**: 2026-12-25 | **Spec**: [spec.md](spec.md)
 
-**Input**: `specs/048-safe-multivolume-restore/spec.md`; decisions OD-1 to OD-3 settled by valgul on 2026-12-01, OD-4 (settled 2026-12-25) and OD-5 raised by this plan ([OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned against master `44cb5c030`.
+**Input**: `specs/048-safe-multivolume-restore/spec.md`; decisions OD-1 to OD-3 settled by valgul on 2026-12-01, OD-4 and OD-5 raised by this plan and settled 2026-12-25 ([OPEN-DECISIONS.md](OPEN-DECISIONS.md)). Planned against master `44cb5c030`.
 
 ## Summary
 
@@ -35,7 +35,7 @@ Before an uploaded-archive restore empties any server volume, the copy worker co
 | I. E2E-tested delivery | PASS: two e2e cases in `backup-archives` (second volume does not fit; copy Pod killed mid-copy), envtest for the operator states, unit tests for the worker. |
 | II. Design-first | PASS: phase D is a design pass on the upload dialog in `design.fig` + `fig-export.ts` before any React change. |
 | III. Best practice | PASS: no suppressions, `%w` wrapping, strict TS. |
-| IV. Spec-driven | PASS with one open item: OD-5 must be settled before `/speckit-tasks`. |
+| IV. Spec-driven | PASS: every decision (OD-1 to OD-5) is settled. |
 | V. Delegate to workflows | PASS: implementation runs as Workflow scripts at haiku, reviewed one tier up. |
 | VI. CI bears the load | PASS: local compile checks only. |
 | CRD sync (rule 7) | PASS: `status.upload.safetyCopy` regenerates deepcopy, CRD YAML and both chart copies in one commit. |
@@ -87,10 +87,10 @@ changelog/unreleased/<PR>-safe-multivolume-restore.md
 ## Phases
 
 - **A. Agent worker** (no overlap with spec 039): journal, safety copy with staging-space check, roll-back in the copy run, `rollback` mode, termination message keys (contract). Unit tests after sign-off.
-- **B. Operator**: CRD status field (rule 7), staging size, RW staging mount, reading the new termination keys, roll-back Pods with 3 attempts, keeping the claim, the cleanup reconciler, messages and events. Envtests after sign-off. Overlaps 039 in `restore_upload.go` (OD-5).
+- **B. Operator**: CRD status field (rule 7), staging size, RW staging mount, reading the new termination keys, roll-back Pods with 3 attempts, keeping the claim, the cleanup reconciler, messages and events. Envtests after sign-off. Overlaps 039 in `restore_upload.go`; built now, conflicts resolved by whichever merges second (OD-5 B).
 - **C. E2E**: two `backup-archives` cases (research R8).
 - **D. Design** (`design.fig`): the upload dialog's confirm note and the two failure screens (rolled back, kept), light and dark, mobile; `fig-export.ts`; valgul approves before phase E.
-- **E. Web + i18n**: new texts per the approved export; tests after sign-off. Overlaps 039 in `UploadBackupDialog.tsx` and `app.json` (OD-5).
+- **E. Web + i18n**: new texts per the approved export; tests after sign-off. Overlaps 039 in `UploadBackupDialog.tsx` and `app.json`; built now (OD-5 B).
 - **F. Docs + spec 041 update + changelog**: 041 FR-014 and OD-7 note, `operator-operations.md`, website restore page, `agent/specs.md`, `operator/specs.md`, one changelog file.
 
 ## Risks

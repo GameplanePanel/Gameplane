@@ -1,6 +1,6 @@
 # Open decisions: 048 safe multi-volume restore
 
-Only a decision valgul answers is written here as settled. OD-1 to OD-3 were raised on 2026-12-01 while writing `spec.md` and asked as decision cards in the spec thread. All three are settled (2026-12-01). Planning raised OD-4 and OD-5 on 2026-12-25; OD-4 is settled, OD-5 is open.
+Only a decision valgul answers is written here as settled. OD-1 to OD-3 were raised on 2026-12-01 while writing `spec.md` and asked as decision cards in the spec thread. All three are settled (2026-12-01). Planning raised OD-4 and OD-5 on 2026-12-25; both are settled. No decision is open.
 
 This spec changes spec 041's settled OD-7 consequence "a failure during the final copy can leave the server's data partly replaced" (see `spec.md`, Background). The choice of where the upload is staged (041 OD-7 B, a temporary volume from a storage class) is kept.
 
@@ -42,10 +42,12 @@ FR-011 says the restore's audit log entry records whether a roll-back happened. 
 
 **Settled (valgul picked A on the decision card, 2026-12-25):** no new audit entry. The roll-back is recorded in the Restore's status and events, and the `restore.failed` notification carries the outcome text. FR-011 is reworded accordingly.
 
-## OD-5: When is 048 built, given spec 039 is still open? (raised by planning, 2026-12-25)
+## OD-5: When is 048 built, given spec 039 is still open? (SETTLED: B, valgul 2026-12-25)
 
 Spec 039 (#1237) rewrites parts of `operator/internal/controller/restore_upload.go`, `web/src/components/backups/UploadBackupDialog.tsx` and `i18n/locales/en/app.json`, which 048 also changes. The agent worker part does not overlap.
 
 - A. **Build the agent worker part now; the operator, web and docs parts after #1237 merges.** The worker change ships on its own (the worker takes the safety copy only when the operator sets `ARCHIVE_COPY_SAFETY=true`, so until the operator part lands restores behave exactly as today). (Recommended: progress now with no conflict with Baylem's branch.)
 - B. Build everything now on master; whichever of 048 and 039 merges second resolves the conflicts.
 - C. Wait for #1237 to merge before building any of 048.
+
+**Settled (valgul picked B on the decision card, 2026-12-25):** all of 048 is built on master now. Whichever of 048 and 039 (#1237) merges second resolves the conflicts in `restore_upload.go`, `UploadBackupDialog.tsx` and `app.json`.

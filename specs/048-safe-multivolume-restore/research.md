@@ -57,7 +57,7 @@ The copy Pod runs as the server's user. A target file it cannot read (another ow
 
 ## R7. Order with spec 039
 
-039 (#1237) rewrites parts of `restore_upload.go`, `UploadBackupDialog.tsx` and `app.json`; 048 changes the same files. The agent worker (R1-R5) does not overlap. See OD-5.
+039 (#1237) rewrites parts of `restore_upload.go`, `UploadBackupDialog.tsx` and `app.json`; 048 changes the same files. The agent worker (R1-R5) does not overlap. OD-5 B: everything is built on master now; whichever of the two merges second resolves the conflicts.
 
 ## R8. Tests (sign-off needed before any edit, FR-014)
 
