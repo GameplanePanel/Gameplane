@@ -319,6 +319,8 @@ esac""",
     "pg_restore": """case "$*" in *--list*) exit 0 ;; esac
 while [ "$1" != -f ]; do shift; done
 [ -z "${STUB_CUT:-}" ] || { echo "pg_restore: error: could not read from input file: end of file" >&2; exit 1; }
+for a; do last=$a; done
+[ "$(cat "$last" 2>/dev/null)" != cut ] || { echo "pg_restore: error: could not read from input file: end of file" >&2; exit 1; }
 [ "$2" = /dev/null ] || printf '%s\n' 'CREATE SCHEMA public;' 'CREATE TABLE users ();' '-- PostgreSQL database dump complete' >"$2\"""",
     # STUB_S3: away (every command fails), holds (earlier snapshots exist).
     "restic": """echo "$*" >>"$STUB/restic"
@@ -423,6 +425,20 @@ def check_backup_scripts():
         result = run("db-backup.sh", "a", STEP="all", JOB="one")
         assert result.returncode == 0 and "earlier try" in result.stdout, result.stdout + result.stderr
         assert files("a", "gameplane-*.dump") == before and made("a", "tmp/dumped").strip() == name, files("a")
+        # A file that was damaged since the first try is read again, not trusted: it is removed, and the
+        # job writes and names a new backup. S3 never gets the damaged one.
+        (root / "a" / "backups" / name).write_text("cut")
+        (root / "a" / "tmp" / "dumped").unlink()
+        time.sleep(1.1)
+        result = run("db-backup.sh", "a", STEP="all", JOB="one")
+        assert result.returncode == 0 and "can no longer be read" in result.stdout, result.stdout + result.stderr
+        again = made("a", "tmp/dumped").strip()
+        assert again and again != name and name not in files("a") and made("a", f"backups/{again}") == "dump\n", (again, files("a"))
+        assert made("a", "backups/.job-one").strip() == again and free("a"), files("a", ".job-*")
+        result = run("db-backup.sh", "a", STEP="s3")
+        assert result.returncode == 0 and made("a", "restic").count(f"backups/{again}") == 1, made("a", "restic")
+        before = files("a", "gameplane-*.dump")
+        time.sleep(1.1)
         # Another night is another job, with a backup of its own.
         result = run("db-backup.sh", "a", STEP="all", JOB="two")
         assert result.returncode == 0 and len(files("a", "gameplane-*.dump")) == len(before) + 1, files("a")

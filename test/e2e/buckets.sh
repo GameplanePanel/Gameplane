@@ -634,6 +634,8 @@ EOF
 # for its own renewal, where the authority keeps its key). TestBundledDB_ImageUpdate
 # replaces the image of the copies and TestBundledDB_PostgresVersion moves a
 # second panel, in e2e-db-version, from PostgreSQL 17 to 18 and back.
+# TestBundledDB_GrowsWithMachines starts a third panel, in e2e-db-grow, with
+# one copy while two workers take no Pods, then grows it to three.
 # Login tally: eleven e2e-admin logins over about an hour, five of them
 # against an API Pod that just started, and one against the standalone
 # panel's own limiter. amd64 only, like sftp.
@@ -645,14 +647,25 @@ TestBundledDB_UninstallKeepsDatabase
 TestBundledDB_Recovery
 TestBundledDB_ImageUpdate
 TestBundledDB_PostgresVersion
+TestBundledDB_GrowsWithMachines
 TestBundledDB_CloudNativePGUpgrade
 TestBundledDB_RenewedCA
 TestStandaloneBundledDB_Lifecycle
 EOF
 }
 
+# bundled-db-single (spec 055 US4) is the homelab case: a default one-node
+# kind cluster with CloudNativePG added (deploy/kind/cnpg.sh), on amd64 and
+# arm64. The test installs a panel-only release with its own database in
+# e2e-db-single and makes the node unschedulable for a moment, so it runs
+# alone and only with GAMEPLANE_E2E_BUNDLED_DB=1. No login.
+bucket_bundled_db_single() { cat <<'EOF'
+TestBundledDB_SingleMachine
+EOF
+}
+
 bucket_names() {
-	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns bundled-db
+	printf '%s\n' operator api-auth api-roles api-rbac api-agent api-mods ratelimit bot-fast bot-heavy multicluster upgrade postgres-availability postgres-pitr postgres-upgrade postgres-ha telemetry capture-overhead optional-components restricted-workloads wake-hostport network-isolation management-placement backup-preparation backup-archives monitoring recovery standalone sftp themes dns bundled-db bundled-db-single
 }
 
 list_bucket() {
@@ -687,6 +700,7 @@ list_bucket() {
 	themes) bucket_themes ;;
 	dns) bucket_dns ;;
 	bundled-db) bucket_bundled_db ;;
+	bundled-db-single) bucket_bundled_db_single ;;
 	monitoring) bucket_monitoring ;;
 	*)
 		echo "unknown bucket: $1 (known: $(bucket_names | tr '\n' ' '))" >&2

@@ -8,7 +8,7 @@ Both jobs run the database's own PostgreSQL image as user 26, with a read-only r
 2. Write a dump to `<name>.part`.
 3. Read the whole file back (`pg_restore` to `/dev/null`). Its table of contents alone would accept a file that was cut short. A file that cannot be read to its end fails the job and is removed.
 4. Rename it to its final name.
-5. If S3 is set: send the file that this job wrote, and no other, with restic and remove snapshots older than `keepDays`. A job that wrote no file sends nothing and removes no snapshot. A second try of the same job (it is named by the job's UID in a note on the volume) sends the file of the first try and writes no other, so retries during an S3 outage do not fill the volume.
+5. If S3 is set: send the file that this job wrote, and no other, with restic and remove snapshots older than `keepDays`. A job that wrote no file sends nothing and removes no snapshot. A second try of the same job (it is named by the job's UID in a note on the volume) sends the file of the first try and writes no other, so retries during an S3 outage do not fill the volume. It reads that file to its end again first: one that can no longer be read is removed and a new backup is written and sent.
 
 A database without a user writes no file. The job then succeeds only when neither the volume nor, with S3 set, the S3 repository holds a backup (a new install). It fails when one of them holds one (the database was created again and not restored), and when S3 cannot be asked. So a good run always means a new file that was read back, sent to S3 when S3 is set, or an install that never had a user. A failed job deletes no backup.
 

@@ -89,7 +89,8 @@ is then also sent there, and snapshots older than `keepDays` are removed.
 The file on the volume is written and old files are removed before S3 is
 contacted, so an S3 outage does not stop either. The job fails while S3 is
 away, and each new try of that job sends the same file again instead of
-writing another:
+writing another. Each try reads the file to its end first, and writes a new
+backup when the file can no longer be read:
 
 ```sh
 kubectl -n gameplane-system create secret generic gameplane-db-s3 \
@@ -138,6 +139,11 @@ after the whole cluster was lost. Game servers keep running throughout.
    ```
 
    The next `helm upgrade` sets it back to the newest file on the volume.
+   If an account was created in the new, empty panel and a night passed, the
+   newest file on the volume is a backup of that empty panel: name the file
+   from before the loss. The same holds for `s3:latest` after the cluster was
+   lost: list the snapshots with `restic snapshots --tag gameplane-db` and
+   name the one from before the loss as `s3:<snapshot id>`.
 3. Stop the panel and restore. The panel stays stopped afterwards:
 
    <!-- e2e:bundled-db-restore -->
@@ -201,7 +207,7 @@ after the whole cluster was lost. Game servers keep running throughout.
    <!-- e2e:bundled-db-restore-review -->
    ```sh
    kubectl -n gameplane-system exec "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
-     psql -d gameplane -c "SELECT u.username, u.role, b.role_name, b.namespace FROM users u LEFT JOIN user_role_bindings b ON b.user_id = u.id ORDER BY 1, 3, 4;"
+     psql -d gameplane -c "SELECT u.username, u.role, b.role_name, b.cluster, b.namespace FROM users u LEFT JOIN user_role_bindings b ON b.user_id = u.id ORDER BY 1, 3, 4, 5;"
    ```
 
    Compare the list with what you intend today, as step 3 of
@@ -241,16 +247,50 @@ after the whole cluster was lost. Game servers keep running throughout.
    tokens, SFTP passwords and keys, grants and settings. Its share links are
    ended.
 
-   Remove a grant that must not be back, with the account's name in
-   `ACCOUNT` and the role's name in `ROLE`:
+   Each line of the list is one grant: a role for one account, on one
+   cluster, in one namespace (`*` is every namespace of that cluster). The
+   same role can be granted to one account several times, so remove a grant
+   that must not be back by all four values, as its line shows them:
 
    <!-- e2e:bundled-db-restore-remove-grant -->
    ```sh
    kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
-     psql -d gameplane -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT to the name of the account}" -v role="${ROLE:?set ROLE to the name of the role}" <<'SQL'
-   DELETE FROM user_role_bindings WHERE role_name = :'role' AND user_id IN (SELECT id FROM users WHERE username = :'account');
+     psql -d gameplane -q -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT to the name of the account}" -v role="${ROLE:?set ROLE to the name of the role}" \
+     -v cluster="${CLUSTER:?set CLUSTER to the cluster of the grant}" -v namespace="${NAMESPACE:?set NAMESPACE to the namespace of the grant}" <<'SQL'
+   SELECT set_config('recovery.account', :'account', false) AS account, set_config('recovery.role', :'role', false) AS role,
+     set_config('recovery.cluster', :'cluster', false) AS cluster, set_config('recovery.namespace', :'namespace', false) AS namespace;
+   DO $remove$
+   DECLARE
+     removed int;
+   BEGIN
+     DELETE FROM user_role_bindings
+       WHERE role_name = current_setting('recovery.role') AND cluster = current_setting('recovery.cluster')
+         AND namespace = current_setting('recovery.namespace')
+         AND user_id IN (SELECT id FROM users WHERE username = current_setting('recovery.account'));
+     GET DIAGNOSTICS removed = ROW_COUNT;
+     IF removed <> 1 THEN
+       RAISE EXCEPTION 'no grant has these four values';
+     END IF;
+   END
+   $remove$;
    SQL
    ```
+
+   It removes that one grant and fails when no grant has these values. The
+   other grants of the same role stay, on other clusters and in other
+   namespaces. Only when the account must lose a role everywhere, remove
+   every grant of that role at once:
+
+   <!-- e2e:bundled-db-restore-remove-role -->
+   ```sh
+   kubectl -n gameplane-system exec -i "$(kubectl -n gameplane-system get pods -l cnpg.io/cluster=gameplane-db,cnpg.io/instanceRole=primary -o name)" -c postgres -- \
+     psql -d gameplane -v ON_ERROR_STOP=1 -v account="${ACCOUNT:?set ACCOUNT to the name of the account}" -v role="${ROLE:?set ROLE to the name of the role}" <<'SQL'
+   DELETE FROM user_role_bindings WHERE role_name = :'role' AND user_id IN (SELECT id FROM users WHERE username = :'account')
+     RETURNING cluster, namespace;
+   SQL
+   ```
+
+   It lists the cluster and namespace of each grant it removed.
 
    SFTP passwords, SSH keys and service tokens that were removed or revoked
    since the backup are back as well (`sftp_passwords`, `sftp_ssh_keys`,
@@ -342,8 +382,10 @@ flowchart TD
    separate incident log rather than rewriting the audit chain.
 4. Invalidate restored bearer access according to the recovery policy. The drill
    deletes all restored `sessions`, clears the reserved `api_tokens` table, and
-   sets `share_links.revoked_at` for every active link. Do this offline in one
-   transaction, on the working copy:
+   sets `share_links.revoked_at` for every active link. Personal MCP tokens
+   are bearer access too: a token that was revoked after the backup is valid
+   again, so revoke them all. Do this offline in one transaction, on the
+   working copy:
 
    ```sql
    BEGIN;
@@ -351,12 +393,21 @@ flowchart TD
    DELETE FROM api_tokens;
    UPDATE share_links SET revoked_at = '<actual recovery time in RFC3339 UTC>'
      WHERE revoked_at IS NULL;
+   UPDATE mcp_tokens SET revoked_at = '<actual recovery time in RFC3339 UTC>'
+     WHERE revoked_at IS NULL;
+   UPDATE sftp_sessions SET revoked_at = '<actual recovery time in RFC3339 UTC>'
+     WHERE revoked_at IS NULL;
    COMMIT;
    ```
 
    Replace the timestamp placeholder before execution. Retain the archive as
    evidence, protect access to it, and tell users that they must log in again and
-   recreate shares. API-token issuance is not implemented; `api_tokens` is reserved.
+   recreate shares and personal MCP tokens. SFTP passwords and SSH keys come
+   back as they were too: remove those that were removed since
+   (`sftp_passwords`, `sftp_ssh_keys`). A backup from a release without
+   personal MCP tokens or SFTP has no `mcp_tokens` or `sftp_sessions` table:
+   leave that line out, or the whole transaction is undone.
+   API-token issuance is not implemented; `api_tokens` is reserved.
    Do not run cleanup against the evidence archive.
 5. Mount the original standalone management key read-only from separate custody.
    For standalone recovery, start with `--panel-key-provisioned` and set
