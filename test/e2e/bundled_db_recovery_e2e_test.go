@@ -378,6 +378,12 @@ func TestBundledDB_Recovery(t *testing.T) {
 	}
 	install()
 	bundledDBBackupNow(t, bundledDBNamespace)
+	// The upgrade replaced the panel Pod that the first connection went to.
+	if out, err := envInstance.Kubectl(ctx, "-n", bundledDBNamespace, "rollout", "status", "deployment/gameplane-api", "--timeout=5m"); err != nil {
+		t.Fatalf("the panel after the upgrade: %v\n%s", err, out)
+	}
+	admin.Close()
+	admin = envInstance.APIClient(t, adminUsername, adminPassword)
 	// Removed after the backup: the restore brings them back.
 	for _, path := range []string{"/users/" + goneID, "/users/" + userID + "/bindings/" + ended.role + "/gameplane-games"} {
 		resp, body, err := admin.Delete(path)
