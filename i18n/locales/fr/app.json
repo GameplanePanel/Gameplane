@@ -10717,7 +10717,7 @@
     "defaultMessage": "Stable"
   },
   "web.components.ui.admin.role_rules_editor.no_rules": {
-    "defaultMessage": "Aucune règle. Les utilisateurs SSO reçoivent viewer et leur rôle n’est jamais modifié à la connexion."
+    "defaultMessage": "Aucune règle. Les nouveaux utilisateurs SSO reçoivent le rôle par défaut, s’il est défini. Les utilisateurs existants gardent leur rôle."
   },
   "web.routes.tabs.modpacks.install_ellipsis": {
     "defaultMessage": "Installer…"

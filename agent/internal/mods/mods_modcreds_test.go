@@ -31,7 +31,7 @@ func TestInjectModCreds_FactorioWithCredentials(t *testing.T) {
 	modPortalPath = tmpDir
 	defer func() { modPortalPath = oldBasePath }()
 
-	testURL := "https://mods.factorio.com/api/v2/mods/MyMod/downloads/latest?version=1.1"
+	testURL := "https://mods.factorio.com/download/MyMod/5a5f1ae6adcc441024d72a08?version=1.1"
 	result := injectModCreds(testURL, "factorio")
 
 	// Parse the result URL to check parameters.
@@ -68,7 +68,7 @@ func TestInjectModCreds_FactorioMissingUsername(t *testing.T) {
 	modPortalPath = tmpDir
 	defer func() { modPortalPath = oldBasePath }()
 
-	testURL := "https://mods.factorio.com/api/v2/mods/MyMod/downloads/latest"
+	testURL := "https://mods.factorio.com/download/MyMod/5a5f1ae6adcc441024d72a08"
 	result := injectModCreds(testURL, "factorio")
 
 	if result != testURL {
@@ -93,7 +93,7 @@ func TestInjectModCreds_FactorioMissingToken(t *testing.T) {
 	modPortalPath = tmpDir
 	defer func() { modPortalPath = oldBasePath }()
 
-	testURL := "https://mods.factorio.com/api/v2/mods/MyMod/downloads/latest"
+	testURL := "https://mods.factorio.com/download/MyMod/5a5f1ae6adcc441024d72a08"
 	result := injectModCreds(testURL, "factorio")
 
 	if result != testURL {
@@ -120,7 +120,7 @@ func TestInjectModCreds_FactorioEmptyCredentials(t *testing.T) {
 	modPortalPath = tmpDir
 	defer func() { modPortalPath = oldBasePath }()
 
-	testURL := "https://mods.factorio.com/api/v2/mods/MyMod/downloads/latest"
+	testURL := "https://mods.factorio.com/download/MyMod/5a5f1ae6adcc441024d72a08"
 	result := injectModCreds(testURL, "factorio")
 
 	if result != testURL {
@@ -185,7 +185,7 @@ func TestInjectModCreds_CredentialsWithWhitespace(t *testing.T) {
 	modPortalPath = tmpDir
 	defer func() { modPortalPath = oldBasePath }()
 
-	testURL := "https://mods.factorio.com/api/v2/mods/MyMod/downloads/latest"
+	testURL := "https://mods.factorio.com/download/MyMod/5a5f1ae6adcc441024d72a08"
 	result := injectModCreds(testURL, "factorio")
 
 	u, err := url.Parse(result)
@@ -220,7 +220,7 @@ func TestInjectModCreds_TokenNotInError(t *testing.T) {
 	modPortalPath = tmpDir
 	defer func() { modPortalPath = oldBasePath }()
 
-	testURL := "https://mods.factorio.com/api/v2/mods/MyMod/downloads/latest"
+	testURL := "https://mods.factorio.com/download/MyMod/5a5f1ae6adcc441024d72a08"
 	result := injectModCreds(testURL, "factorio")
 
 	// The token should be in the URL (since we injected it), but we're

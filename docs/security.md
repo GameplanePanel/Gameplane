@@ -134,8 +134,8 @@ everything else in that row as it was (the other providers and the
 attempt.
 
 `bootstrap-admin --username <name> --force` resets that account's password,
-promotes it to `admin`, and ends every existing session of the account, the
-same way a dashboard password reset does.
+promotes it to `admin`, ends every existing session of the account and deletes
+its SFTP keys and SFTP password, the same way a dashboard password reset does.
 
 ### Client IP extraction from forwarded headers
 
@@ -256,7 +256,9 @@ named set of permissions, and a user is bound to roles **per namespace**.
   also need `*`. Other managers can still grant every other permission.
 - **Password reset** bumps the account's `session_epoch`; a session is valid
   only while its epoch matches the account's, so a reset ends every earlier
-  session, including one a concurrent login was still creating.
+  session, including one a concurrent login was still creating. It also
+  deletes the account's SFTP keys and SFTP password, so a key added by
+  whoever held the account stops working; the user adds their keys again.
 - **Event stream.** `GET /events` carries only the resource kinds the caller
   may read in the resolved cluster and namespace, using the same read
   permission as each kind's list route.
@@ -1893,7 +1895,8 @@ On each OIDC login, Gameplane:
 3. Takes the role of the first rule whose group the user is in. Any role may be named,
    built-in or custom. Groups are matched exactly and case-sensitively.
 4. If no rule matches, uses the provider's fallback `defaultRole` (`""` for viewer,
-   `deny` to refuse the sign-in, or any role name).
+   `deny` to refuse the sign-in, or any role name). A provider with no rules refuses
+   new users unless `defaultRole` names a role; existing users keep their role.
 5. Looks up the user's stored role source (`sso`, `sso_pending` or `manual`) and applies
    the result as described below.
 

@@ -141,7 +141,7 @@ sequenceDiagram
    - Client ID: (from step 4)
    - Client Secret: (from step 4)
 
-**Note**: Google does not issue a `groups` claim for free tier accounts. If you need group-based role mapping, you must set up [Workspace Directory API](https://developers.google.com/workspace/directory/v1) and use a custom identity provider configuration (not a standard OIDC setup). For most users, simply promoting new logins to the operator or admin role covers the use case.
+**Note**: Google does not issue a `groups` claim for free tier accounts. If you need group-based role mapping, you must set up [Workspace Directory API](https://developers.google.com/workspace/directory/v1) and use a custom identity provider configuration (not a standard OIDC setup). Without groups no rule can match, so set the fallback role: `viewer` lets every account that Google accepts sign in with read access. Do that only when the OAuth consent screen's user type is **Internal** (your Workspace only); with **External**, any Google account that the app accepts would get in.
 
 ### Okta
 
@@ -278,10 +278,10 @@ A provider maps IdP groups to Gameplane roles with an **ordered list of rules**.
 - **Any role.** A rule can name any role that exists, built-in (`admin`, `operator`, `viewer`) or custom (for example `login-only`).
 - **First match wins.** Gameplane checks the rules from the top. The first rule whose group the user is in decides the role. List order decides, not privilege: a `viewer` rule above an `admin` rule gives viewer to members of both groups.
 - **Exact match.** Group names are matched exactly and case-sensitively against the groups claim (`api.oidc.groupsClaim`, default `groups`). Spaces and punctuation are allowed.
-- **Fallback.** If no rule matches, the provider's `defaultRole` applies. It can be `""` (viewer), `deny` (refuse the sign-in), or any role that exists.
+- **Fallback.** If no rule matches, the provider's `defaultRole` applies. It can be `""` (viewer when the provider has rules, see **Mapping off** when it has none), `deny` (refuse the sign-in), or any role that exists.
 - **Duplicate groups.** If the same group appears in two rules, the later rule never matches for that group. The dashboard warns about this.
 - **Missing roles.** The dashboard refuses to save a rule, fallback or Helm override that names a role that does not exist, and refuses to delete a role that any of them uses. A Helm value with a typo is checked at sign-in instead: see [Role source and sign-in](#role-source-and-sign-in).
-- **Mapping off.** A provider with no rules and no old-form mappings keeps the previous behavior: new users get viewer and existing users' roles are never changed at sign-in.
+- **Mapping off.** A provider with no rules and no old-form mappings refuses new users unless its `defaultRole` names a role; that role is then given to **every** account of the provider that signs in. Existing users keep signing in with the role they have, and sign-in never changes it.
 
 ### Old Keys Still Work
 
@@ -368,7 +368,7 @@ oidc role decision: provider=<name> rule=<n|default|none> group=<group|-> role=<
 | `kept_manual` | Hand-set user; the rule result differs from the stored role, so it was not applied | 200 |
 | `admitted_manual` | Hand-set user let in although the rule result was a refusal | 200 |
 | `guard_last_manager` | Demotion skipped by the last-manager guard | 200 |
-| `refused_deny` | No rule matched and the fallback is `deny` | 403 |
+| `refused_deny` | No rule matched and the fallback is `deny`, or a new user signed in through a provider with no rules and no fallback role (`rule=none`) | 403 |
 | `refused_missing_role` | The matched rule or fallback names a role that does not exist | 403 |
 
 `rule=` is the 1-based position of the matched rule. A refused sign-in gets the same generic 403 as any other refused sign-in. The page does not say why.
@@ -388,7 +388,7 @@ api:
 ```
 
 - `api.oidc.roleRules` is the ordered rule list for the Helm provider.
-- `api.oidc.defaultRole` accepts `""`, `deny`, or any role name. A role name that does not exist is refused at sign-in, not at install time.
+- `api.oidc.defaultRole` accepts `""`, `deny`, or any role name. With no rules, `""` refuses new users. A role name that does not exist is refused at sign-in, not at install time.
 - The old `api.oidc.roleMappings` keys still work for one release. Setting both forms fails the chart render.
 
 ## Role Mapping at Install Time (No Bootstrap-Admin Required)
@@ -470,7 +470,7 @@ api:
 ### User Behavior Without a Group Match
 
 If a user logs in and their IdP groups do not match any configured mapping (or the groups claim is absent from their token):
-- The user receives the role specified by `api.oidc.defaultRole` (default: `viewer`)
+- The user receives the role specified by `api.oidc.defaultRole` (default: `viewer` when role rules exist; with no rules a new user is refused)
 - If `defaultRole` is set to `"deny"`, the login is rejected and the user is not created
 - Once logged in, an admin can manually promote the user via the Users page (sidebar: Users & RBAC) if needed
 
@@ -479,7 +479,11 @@ The role is chosen in this order (the old per-role `roleMappings` form is read a
 ```mermaid
 flowchart TD
   A["Groups from groupsClaim"] --> B{"Role rules configured?"}
-  B -- no --> V["viewer (existing users keep their role)"]
+  B -- no --> E{"Existing user?"}
+  E -- yes --> K["Keeps their role"]
+  E -- no --> D{"defaultRole names a role?"}
+  D -- no --> R
+  D -- yes --> G
   B -- yes --> C{"First rule, top down, whose group the user is in"}
   C -- found --> RR["That rule's role"]
   C -- none --> F{"defaultRole"}
@@ -546,7 +550,8 @@ A user in both `gameplane-admins` (admin, Helm-seeded) and `dev-team` (viewer, D
 | "issuer discovery failed" (login page won't load) | **Wrong issuer URL or TLS failure.** Verify the exact issuer URL in your IdP's OIDC endpoints, including trailing slash if present. Test locally: `curl https://issuer/.well-known/openid-configuration`. If the IdP uses a private CA, put the CA certificate in a ConfigMap and set `api.trustedCA.configMapName`. An `http://` issuer is refused: the API logs `oidc disabled` (Helm flags) or the provider's sign-in fails with the generic error (dashboard), and `helm upgrade` fails on an `http://` `api.oidc.issuer`. |
 | "redirect_uri mismatch" at login | **External URL changed after registering the app.** If you set a new `External URL` in Admin Settings, update the redirect URI in your IdP's client config to match `{new-url}/auth/oidc/{provider-name}/callback`. |
 | "state mismatch" or "nonce mismatch" (login error) | **Cookies blocked or clock skew.** Ensure your browser accepts session cookies (`gameplane_oidc_state`, `gameplane_oidc_nonce`) and that server and IdP clocks are synchronized (within 5 minutes). Check browser DevTools → Network/Cookies for blocked third-party cookies if in an iframe. |
-| Login succeeds but user is stuck at viewer role | **Without role rules, new OIDC users start as viewer.** An admin must promote them on the Users page (sidebar: Users & RBAC). From v0.2.0-beta.6+, group claims can map to roles automatically; check Authentication settings for the provider's role rules. <!-- doc-versions: historical --> |
+| New users are refused ("login not permitted") while existing users still sign in | **The provider has no role rules and no fallback role.** Add role rules, or set the provider's fallback role (`api.oidc.defaultRole` for Helm) to the role every account of the provider should get. The audit log shows `rule=none … result=refused_deny`. |
+| Login succeeds but user is stuck at viewer role | **The user got the fallback role.** An admin must promote them on the Users page (sidebar: Users & RBAC). From v0.2.0-beta.6+, group claims can map to roles automatically; check Authentication settings for the provider's role rules. <!-- doc-versions: historical --> |
 | Login succeeds but role did not update when groups changed at IdP | **Role set by hand, or last-admin demotion guard.** A user whose role was set by hand on the Users page keeps it at sign-in; return them to SSO control (see [Return to SSO Control](#return-to-sso-control)). Otherwise, roles are re-synced from IdP groups on each login, but to prevent lockout the system blocks any role change that would remove the *last* user capable of managing other users (i.e., the last admin or user-manager). If your group assignment change would demote the sole user-manager, the demotion is silently skipped: the login succeeds, but the user's stored role remains unchanged. To confirm the guard was triggered, look for an audit event whose reason contains `result=guard_last_manager` (see [Audit Log Reasons](#audit-log-reasons)), or a warn-level API log entry containing `oidc role resync skipped`. Verify you have at least one other admin or user-manager in a different group, then have the affected user log in again. |
 | User created in one IdP logs in as a different account after linking IdP accounts | **Account linking is by OIDC identity, not email.** OIDC identities are permanently linked to Gameplane accounts by (issuer, subject) — the combination of your identity provider and the user's subject claim (a unique per-provider identifier, not email). If a user's email address or display name changes at the IdP, they will still log in as the same Gameplane account. However, if you add a different IdP or reconfigure an existing one to use a different subject attribute, that user will be treated as a new person on first login with the new issuer/subject pair. To prevent duplicate accounts, ensure your IdP subject claim is stable and won't change if you reconfigure the provider. |
 | Provider button missing from login page | **Provider disabled or secret missing.** Verify in Admin Settings → Authentication that the provider is enabled and has a client secret stored. If the secret was deleted from the API credentials namespace (label `gameplane.local/auth-provider=true`), recreate it with the exact name shown in the provider's config. |

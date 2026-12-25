@@ -814,7 +814,7 @@ func (c *config) bindFlags(fs *flag.FlagSet) {
 	fs.StringVar(&c.oidcGroupsClaim, "oidc-groups-claim", envOr("GAMEPLANE_OIDC_GROUPS_CLAIM", ""),
 		"OIDC claim name containing group memberships; empty defaults to \"groups\"")
 	fs.StringVar(&c.oidcDefaultRole, "oidc-default-role", envOr("GAMEPLANE_OIDC_DEFAULT_ROLE", ""),
-		"Fallback role for OIDC users when no group matches: \"\" (viewer), \"deny\", or the name of any role. Helm-only — not DB-overridable.")
+		"Fallback role for OIDC users when no group matches: \"\" (viewer; refuses new users when no mapping or rule is set), \"deny\", or the name of any role. Helm-only — not DB-overridable.")
 	fs.StringVar(&c.oidcRoleMappingAdmin, "oidc-role-mapping-admin", envOr("GAMEPLANE_OIDC_ROLE_MAPPING_ADMIN", ""),
 		"Comma-separated IdP group(s) seeding the admin role")
 	fs.StringVar(&c.oidcRoleMappingOperator, "oidc-role-mapping-operator", envOr("GAMEPLANE_OIDC_ROLE_MAPPING_OPERATOR", ""),

@@ -36,7 +36,7 @@ const BUILTIN_ROLES = ["admin", "operator", "viewer"] as const;
 const messages = defineMessages({
   title: { id: "web.components.ui.admin.role_rules_editor.role_rules", defaultMessage: "Role rules", description: "Role rules editor: heading of the ordered list of identity-provider group to role rules; keep it short" },
   hint: { id: "web.components.ui.admin.role_rules_editor.rules_are_checked_top_to_bottom", defaultMessage: "Rules are checked top to bottom. The first group the user belongs to decides their role.", description: "Role rules editor: explanation under the Role rules heading: rules are checked in order and the first group the user is in decides the role" },
-  empty: { id: "web.components.ui.admin.role_rules_editor.no_rules", defaultMessage: "No rules. SSO users get viewer and their role is never changed at sign-in.", description: "Role rules editor: empty state when no rule is set; viewer is the role name and stays untranslated" },
+  empty: { id: "web.components.ui.admin.role_rules_editor.no_rules", defaultMessage: "No rules. New SSO users get the fallback role, if one is set. Existing users keep their role.", description: "Role rules editor: empty state when no rule is set: a new user gets the fallback role or is refused when there is none, and an existing user's role is not changed" },
   groupPlaceholder: { id: "web.components.ui.admin.role_rules_editor.idp_group_name", defaultMessage: "IdP group name", description: "Role rules editor: grey placeholder inside the group field of a rule, shown only while it is empty" },
   add: { id: "web.components.ui.admin.role_rules_editor.add_rule", defaultMessage: "Add rule", description: "Role rules editor: button that adds an empty rule at the end of the list; keep it short" },
   fallback: { id: "web.components.ui.admin.role_rules_editor.fallback_role", defaultMessage: "Fallback role", description: "Role rules editor: label of the dropdown choosing the role used when no rule matches; also a row label in the Helm provider details; keep it short" },
@@ -182,10 +182,18 @@ export function rulesInvalid(rules: AuthRoleRule[], fallback: string, names: str
   );
 }
 
-/** Display text of a fallback value: "" reads as viewer, deny as "Refuse sign-in". */
-export function fallbackLabel(intl: IntlShape, fallback: string): string {
-  if (fallback === DENY_FALLBACK) return intl.formatMessage(messages.refuse);
-  return fallback || "viewer";
+/**
+ * The fallback the server applies when none is stored (decideRole in oidc.go):
+ * viewer when rules exist, refuse new users when there are none.
+ */
+function shownFallback(fallback: string, hasRules: boolean): string {
+  return fallback || (hasRules ? "viewer" : DENY_FALLBACK);
+}
+
+/** Display text of a fallback value: deny reads as "Refuse sign-in". */
+export function fallbackLabel(intl: IntlShape, fallback: string, hasRules: boolean): string {
+  const shown = shownFallback(fallback, hasRules);
+  return shown === DENY_FALLBACK ? intl.formatMessage(messages.refuse) : shown;
 }
 
 export function fallbackRoleLabel(intl: IntlShape): string {
@@ -245,14 +253,12 @@ const triggerClass = "w-full rounded border border-border bg-surface px-3 py-2 t
 export interface RoleRulesEditorProps {
   rules: AuthRoleRule[];
   onRulesChange: (rules: AuthRoleRule[]) => void;
-  /** "" (viewer), "deny" or a role name. */
+  /** "" (viewer with rules, refuse without), "deny" or a role name. */
   fallback: string;
   onFallbackChange: (fallback: string) => void;
   roleNames: string[];
   /** True once /roles answered: only then is a role reported missing. */
   rolesLoaded: boolean;
-  /** The provider form locks the fallback until a rule exists (the API refuses defaultRole alone). */
-  fallbackDisabled?: boolean;
 }
 
 export function RoleRulesEditor({
@@ -262,7 +268,6 @@ export function RoleRulesEditor({
   onFallbackChange,
   roleNames,
   rolesLoaded,
-  fallbackDisabled = false,
 }: RoleRulesEditorProps) {
   const intl = useOptionalIntl();
   const title = intl.formatMessage(messages.title);
@@ -277,7 +282,7 @@ export function RoleRulesEditor({
   const remove = (index: number) => onRulesChange(rules.filter((_, i) => i !== index));
   const add = () =>
     onRulesChange([...rules, { group: "", role: roleNames.includes("viewer") ? "viewer" : (roleNames[0] ?? "viewer") }]);
-  const fallbackKey = fallback === "" ? "viewer" : fallback;
+  const fallbackKey = shownFallback(fallback, rules.length > 0);
   const fallbackOptions =
     fallbackKey === DENY_FALLBACK || roleNames.includes(fallbackKey) ? roleNames : [...roleNames, fallbackKey];
 
@@ -366,7 +371,6 @@ export function RoleRulesEditor({
           onSelectionChange={(key) => {
             if (key !== null) onFallbackChange(String(key));
           }}
-          isDisabled={fallbackDisabled}
         >
           <Select.Trigger className={cn(triggerClass, fallbackMissing(fallback, roleNames, rolesLoaded) && "border-danger")}>
             <Select.Value />

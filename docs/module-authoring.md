@@ -1986,8 +1986,9 @@ data:
 ```
 
 The agent mounts the Secret read-only at `/etc/gameplane/mod-creds/factorio/`
-and transparently appends `username` and `token` query parameters to download
-URLs during install. Missing or unreadable credential files are handled
+and transparently appends `username` and `token` query parameters to mod portal
+download links (`https://mods.factorio.com/download/<mod>/<release id>`) during
+install. No other URL gets them, other `factorio.com` pages included. Missing or unreadable credential files are handled
 gracefully (installs proceed without credentials). The credentials are never
 logged or included in error messages.
 

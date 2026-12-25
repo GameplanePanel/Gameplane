@@ -120,7 +120,7 @@
               "height": 16,
               "fills": [{"type": "SOLID", "color": "#9E98A6"}],
               "layoutGrow": 1,
-              "text": "No rules. SSO users get viewer and their role is never changed at sign-in.",
+              "text": "No rules. New SSO users get the fallback role, if one is set. Existing users keep their role.",
               "font": ["Geist", 400, 12],
               "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
             }
