@@ -5,6 +5,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -656,6 +657,9 @@ var errTemplateRefImmutable = errors.New(
 //     the ServiceAccount.
 //   - spec.image: Requires admin privileges. Non-admins choose versions from GameTemplate
 //     catalog versions instead of supplying arbitrary container images.
+//   - spec.networking.dns.publicMappings: Requires admin privileges. A mapping points the
+//     server's DNS records at an address the user types, so non-admins keep the mappings
+//     an admin set and cannot add, change or remove them.
 //   - spec.env: Non-admins cannot reference arbitrary Secrets (such as backup destination
 //     credentials or auth secrets) via valueFrom.secretKeyRef. Secret references are permitted
 //     only to server-owned Secrets (e.g. matching OwnerReference, gameplane.local/server-name
@@ -770,6 +774,15 @@ func validateAndProtectGameServer(
 			} else if liveHasImg && liveImg != "" {
 				_ = unstructured.SetNestedField(desired.Object, liveImg, "spec", "image")
 			}
+		}
+	}
+
+	// 3b. Validate spec.networking.dns.publicMappings. The wildcard must
+	// cover this server's cluster and namespace: one held on another cluster
+	// does not count, and one held on this namespace alone does.
+	if u == nil || (u.Role != "admin" && !u.Can("*", true, cl, ns)) {
+		if err := protectPublicMappings(desired, live); err != nil {
+			return err
 		}
 	}
 
@@ -929,4 +942,46 @@ func protectOwnership(obj, live *unstructured.Unstructured) {
 	}
 	obj.SetOwnerReferences(live.GetOwnerReferences())
 	obj.SetFinalizers(live.GetFinalizers())
+}
+
+// errPublicMappingsAdminOnly is returned when a non-admin tries to change the
+// public address a server's DNS records point at.
+var errPublicMappingsAdminOnly = errors.New("spec.networking.dns.publicMappings requires admin privileges")
+
+// protectPublicMappings keeps a non-admin from adding, changing or removing
+// the DNS public mappings of a server. A request that leaves the field out
+// keeps the live mappings.
+func protectPublicMappings(desired, live *unstructured.Unstructured) error {
+	fields := []string{"spec", "networking", "dns", "publicMappings"}
+	want, hasWant, err := unstructured.NestedSlice(desired.Object, fields...)
+	if err != nil {
+		return errors.New("spec.networking.dns.publicMappings must be a list")
+	}
+	hasWant = hasWant && len(want) > 0
+	if live == nil {
+		if hasWant {
+			return errPublicMappingsAdminOnly
+		}
+		return nil
+	}
+	have, hasHave, _ := unstructured.NestedSlice(live.Object, fields...)
+	hasHave = hasHave && len(have) > 0
+	switch {
+	case hasWant && (!hasHave || !sameJSON(want, have)):
+		return errPublicMappingsAdminOnly
+	case !hasWant && hasHave:
+		if err := unstructured.SetNestedSlice(desired.Object, have, fields...); err != nil {
+			return fmt.Errorf("keep DNS public mappings: %w", err)
+		}
+	}
+	return nil
+}
+
+// sameJSON reports whether two decoded JSON values are equal once written
+// back as JSON. A request body carries its numbers as float64 and an object
+// read from Kubernetes as int64, so the values are not compared directly.
+func sameJSON(a, b any) bool {
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(ja, jb)
 }
