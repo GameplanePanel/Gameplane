@@ -7,6 +7,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 )
 
 // sftpCredentialCount counts uid's SFTP keys and SFTP password.
@@ -47,5 +48,30 @@ func TestUsers_ResetPasswordRemovesSFTPCredentials(t *testing.T) {
 	}
 	if n := sftpCredentialCount(t, store, other); n != 2 {
 		t.Errorf("other account has %d SFTP credentials, want 2 (left alone)", n)
+	}
+}
+
+// When the SFTP credentials cannot be removed, the whole reset is undone: the
+// admin sees an error and the old password still stands.
+func TestUsers_ResetPasswordUndoneWhenSFTPRemovalFails(t *testing.T) {
+	srv, store, _ := newUsersServer(t, &auth.User{ID: 1, Role: "admin"})
+	uid := seedUser(t, store, "sftpfail", "viewer", "originalpw123")
+	pwHash := func() string {
+		t.Helper()
+		var h string
+		if err := store.DB.QueryRowContext(t.Context(), `SELECT pw_hash FROM users WHERE id = ?`, uid).Scan(&h); err != nil {
+			t.Fatalf("read pw_hash: %v", err)
+		}
+		return h
+	}
+	before := pwHash()
+	dbtest.DropTable(t.Context(), t, store, "sftp_passwords")
+
+	code, _ := busyPost(t, srv.URL+"/users/"+strconv.FormatInt(uid, 10)+"/reset-password", `{"password":"longenoughpw1"}`)
+	if code != http.StatusInternalServerError {
+		t.Fatalf("reset password: status %d, want 500", code)
+	}
+	if pwHash() != before {
+		t.Error("password changed although the reset failed")
 	}
 }
