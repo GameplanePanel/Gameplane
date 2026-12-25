@@ -84,6 +84,7 @@
   ],
   "unexercised": [
     { "component": "test/e2e", "reason": "the e2e suite itself; a changed test file selects its own tests and the tests that use its helpers" },
+    { "component": "addon", "reason": "add-on presence records (spec 058); no add-on chart exists yet, so no e2e test can install one. The first add-on's tests name it" },
     { "component": "web", "reason": "dashboard; exercised by e2e web live (Playwright), not by a Go e2e test" }
   ]
 }
