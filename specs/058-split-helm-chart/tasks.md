@@ -102,8 +102,8 @@ After the stack merges: T113 to T116.
 
 ### Dev and end-to-end
 
-- [ ] T035 `Makefile` and `deploy/kind/`: an `ADDONS` variable for `make dev-install` and the e2e install script that installs the named add-on charts from the working tree after the main chart; `make dev-down` uninstalls them first. Add add-on images to `check-dev-load-images` handling where needed.
-- [ ] T036 [US3] After the sign-off of T004: `test/e2e/telemetry_e2e_helpers_test.go` and the `telemetry` bucket install `gameplane-telemetry-receiver` instead of setting the old value; every assertion stays.
+- [x] T035 `Makefile` and `deploy/kind/`: an `ADDONS` variable for `make dev-install` and the e2e install script that installs the named add-on charts from the working tree after the main chart; `make dev-down` uninstalls them first. Add add-on images to `check-dev-load-images` handling where needed.
+- [x] T036 [US3] After the sign-off of T004: `test/e2e/telemetry_e2e_helpers_test.go` and the `telemetry` bucket install `gameplane-telemetry-receiver` instead of setting the old value; every assertion stays.
 - [ ] T037 [US3] New `test/e2e/addons_e2e_test.go`, `TestAddon_TelemetryReceiver_InstallRemove` (quickstart 1 for this add-on: install, the route shows it within 2 minutes, main values unchanged, uninstall, the volume is still there, wrong name and namespace refused). New bucket `addons` in `test/e2e/buckets.sh`, in `Makefile`'s bucket list, in `CLAUDE.md` and `AGENTS.md`, and in the CI matrix.
 - [ ] T038 [US1] Upgrade frame in `test/e2e/upgrade_addons_e2e_test.go`: helpers that install the last published release with given old settings, record a feature's data, upgrade the main chart to the working tree, and compare. Register in the `upgrade` bucket.
 - [ ] T039 [US1] `TestUpgradeSplit_Refuses`: the upgrade with the old setting on fails, names the feature and the add-on command, and no object's `resourceVersion` changed.
