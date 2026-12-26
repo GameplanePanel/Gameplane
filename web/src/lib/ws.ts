@@ -4,7 +4,7 @@
 // Agent-backed routes also carry the selector so unsupported remote calls
 // fail closed instead of connecting to a same-named local game server.
 
-import { sessionChanged } from "./browserSession";
+import { watchSession } from "./browserSession";
 
 // WebSocket.OPEN state constant. Defined locally to avoid relying on static
 // properties in test stubs that may not implement them.
@@ -31,6 +31,7 @@ export interface WSOptions {
 }
 
 export function openWS(path: string, opts: WSOptions) {
+  const changed = watchSession();
   let closedByUser = false;
   let sock: WebSocket | null = null;
   const reconnect = opts.reconnect ?? true;
@@ -57,7 +58,7 @@ export function openWS(path: string, opts: WSOptions) {
     // A reconnect scheduled before close() was called must not open a
     // new socket once the caller has torn down (F-121).
     if (closedByUser) return;
-    if (sessionChanged()) {
+    if (changed()) {
       close();
       opts.onStatus?.("closed", { attempt });
       return;
@@ -67,7 +68,7 @@ export function openWS(path: string, opts: WSOptions) {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     sock = new WebSocket(`${proto}//${location.host}${boundPath}`);
     sock.onopen = () => {
-      if (closedByUser || sessionChanged()) {
+      if (closedByUser || changed()) {
         close();
         return;
       }
@@ -94,11 +95,13 @@ export function openWS(path: string, opts: WSOptions) {
       opts.onStatus?.("open", { attempt: 0 });
     };
     sock.onmessage = (ev) => {
-      if (!closedByUser) opts.onMessage(ev.data);
+      if (closedByUser) return;
+      if (changed()) return close();
+      opts.onMessage(ev.data);
     };
     sock.onclose = () => {
       opts.onClose?.();
-      if (closedByUser || !reconnect) {
+      if (closedByUser || !reconnect || changed()) {
         opts.onStatus?.("closed", { attempt });
         return;
       }
@@ -122,7 +125,7 @@ export function openWS(path: string, opts: WSOptions) {
 
   return {
     send(data: string | Blob | BufferSource) {
-      if (sessionChanged()) return close();
+      if (changed()) return close();
       if (closedByUser) return;
 
       // Before the first open: queue the message (bounded by MAX_QUEUED).

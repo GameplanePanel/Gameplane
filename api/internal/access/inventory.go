@@ -22,6 +22,8 @@ type InventoryRef struct {
 	uid             types.UID
 }
 
+// ListedServer records a listed server's identity for verification. Missing
+// or terminating servers have no usable reference.
 func ListedServer(obj *unstructured.Unstructured) InventoryRef {
 	if obj == nil || obj.GetDeletionTimestamp() != nil {
 		return InventoryRef{}
@@ -30,7 +32,9 @@ func ListedServer(obj *unstructured.Unstructured) InventoryRef {
 }
 
 var (
-	errInventoryRead  = errors.New("inventory verification failed")
+	errInventoryRead = errors.New("inventory verification failed")
+	// ErrInventoryLimit indicates that the inventory cannot be verified
+	// within the configured page size and page count.
 	ErrInventoryLimit = errors.New("inventory verification limit reached")
 )
 

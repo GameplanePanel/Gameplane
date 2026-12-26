@@ -595,6 +595,16 @@ class VerifySuitesTests(unittest.TestCase):
 class E2ERunTests(unittest.TestCase):
     """The e2e-run regexes that replace buckets.sh regex in the e2e jobs (T016)."""
 
+    def test_live_cluster_jobs_never_reuse_go_test_results(self):
+        # Image, cluster and policy state can change without any Go edits.
+        for workflow in [CI_FILE, ".github/workflows/go-component.yaml"]:
+            text = (ROOT / workflow).read_text(encoding="utf-8")
+            commands = [line for line in text.splitlines() if "go test -tags=e2e " in line]
+            self.assertTrue(commands, workflow)
+            for command in commands:
+                self.assertIn("-count=1", command.split(), f"{workflow}: {command}")
+
+
     def test_bucket_registry_matches_workflow_matrices(self):
         """Every matrix bucket emits a run pattern and reports its real architectures."""
         text = (ROOT / CI_FILE).read_text(encoding="utf-8")

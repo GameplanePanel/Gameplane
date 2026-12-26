@@ -4,6 +4,7 @@
 
 import { http, HttpResponse, ws, type PathParams } from "msw";
 import { sampleAddons } from "./addonFactories";
+import type { ActionRequest } from "@/lib/useServerActionDecisions";
 import { fleetHandlers } from "./fleetHandlers";
 import { screenshotShares } from "./screenshotShares";
 import {
@@ -883,7 +884,7 @@ export function buildSsoOnlyHandlers() {
  */
 const wsOrigin = typeof window !== "undefined" ? window.location.origin.replace(/^http/, "ws") : "ws://localhost:5173";
 
-export function buildScreenshotHandlers(data = getScreenshotData()) {
+export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActions = false } = {}) {
   const activeCapture = {
     controls: {stop:true, download:false, delete:false},
     captureId: "cap-running",
@@ -897,7 +898,13 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
     packetsWritten: 45,
     filter: "tcp port 25565",
   };
-  const survivalUID = data.servers.find(server => server.metadata.name === "mc-survival")?.metadata.uid;
+  const survival = data.servers.find(server => server.metadata.name === "mc-survival");
+  const survivalUID = survival?.metadata.uid;
+  const matchesSurvival = (request: Request, uid: string | null) => {
+    const query = new URL(request.url).searchParams;
+    return !!survivalUID && uid === survivalUID && query.get("namespace") === survival?.metadata.namespace &&
+      (query.get("cluster") ?? "local") === "local";
+  };
   const survivalRoles = [
     {id:"power-user", name:"Power User", grants:[{action:"server.view"}, {action:"power.restart"}]},
     {id:"shift-lead", name:"Shift lead", grants:[{action:"server.view"}, {action:"logs.download"}]},
@@ -922,6 +929,30 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
         return HttpResponse.json(screenshotJvmTemplate);
       }
     }),
+
+    // Keep both declared metrics and readings in the fixture. Only the
+    // selector decisions distinguish the permitted field from the Block.
+    ...(scopedActions ? [
+      http.get("/servers/mc-survival/access", ({ request }) => {
+        if (!matchesSurvival(request, request.headers.get("X-Gameplane-Server-UID"))) return new HttpResponse(null, { status: 409 });
+        return HttpResponse.json({
+          target: { cluster: "local", namespace: survival?.metadata.namespace, name: "mc-survival", uid: survivalUID },
+          availableActions: ["server.view", "metrics.view", "actions.run"],
+          canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+        });
+      }),
+      http.post("/servers/mc-survival/access/preview", async ({ request }) => {
+        const body = await request.json() as { expectedUid: string; requests: ActionRequest[] };
+        if (!matchesSurvival(request, body.expectedUid)) return new HttpResponse(null, { status: 409 });
+        return HttpResponse.json(body.requests.map(({ action, operation, selector }) => {
+          const allowed = operation?.transport === "HTTP" && (
+            (action === "metrics.view" && operation.name === "GET /servers/{name}/status" && selector?.field === "difficulty") ||
+            (action === "actions.run" && operation.name === "POST /servers/{name}/actions/run" && selector?.actionId === "broadcast")
+          );
+          return { status: allowed ? "permitted" : "denied" };
+        }));
+      }),
+    ] : []),
 
     ...fleetHandlers,
     ...securitySettingsHandlers(),
@@ -1565,6 +1596,20 @@ export function buildScreenshotHandlers(data = getScreenshotData()) {
 
     // Servers (additional endpoints)
     http.get("/users/me/servers", () => HttpResponse.json({ items: data.servers })),
+    http.post("/servers/:name/actions/run", async ({ params, request }) => {
+      if (params.name !== "mc-survival") return new HttpResponse(null, { status: 404 });
+      if (!matchesSurvival(request, request.headers.get("X-Gameplane-Server-UID")) || survival?.status?.phase !== "Running")
+        return new HttpResponse(null, { status: 409 });
+      const body = await request.json().catch(() => null) as { id?: string; params?: Record<string, unknown> } | null;
+      if (body?.id !== "broadcast") return new HttpResponse(null, { status: 403 });
+      const message = body.params?.message;
+      if (Object.keys(body).length !== 2 || typeof message !== "string" || !message.trim() ||
+        Object.keys(body.params ?? {}).length !== 1 || [...message].length > 512 ||
+        [...message].some(ch => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 || ";&|$`\\\"'".includes(ch))) {
+        return new HttpResponse(null, { status: 400 });
+      }
+      return HttpResponse.json({ ok: true });
+    }),
     http.get("/servers/:name/status", () =>
       HttpResponse.json([
         { id: "world-seed", value: "3825002917346286791" },

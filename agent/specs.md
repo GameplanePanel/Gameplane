@@ -250,7 +250,8 @@ While a GameServer is stopped, the operator can run a short-lived `<gs>-files` p
 | `/lifecycle/stop` | POST | Run stop sequence before scale-to-zero; RCON connection drop is the expected outcome |
 | `/scoped/actions/run` | POST | The API sends `{ id, definition, params? }`. An unknown ID returns 404. A missing or mismatched definition or an explicit non-RCON transport returns 409. The agent returns `{ ok, raw? }` internally. The [public API](../api/specs.md#named-game-actions-spec-039) limits the reply. |
 | `/actions/run` | POST | Legacy agent route accepting `{ id, params? }` without a definition check. Scoped requests never retry here. |
-| `/status` | GET | Live game metrics (module-declared); response: bare JSON array `[ { id, displayName?, value, unit? } ]` |
+| `/status` | GET | Legacy game metrics as `[ { id, displayName?, value, unit? } ]`. |
+| `/v1/targets/{uid}/scoped/status/v1` | GET | The panel sends one `metric={id}:{definition}` query parameter per selected readout. Returns `[ { id, definition, value } ]`, or 204 when no samples are available. |
 | `/mods` | GET | List installed mods; response: bare JSON array `[ { name, size, modTime, meta? } ]` |
 | `/mods/install` | POST | Install a mod; request: `{ url, name?, replaces?, meta? }` (no `version` field; `meta` carries the registry identity) |
 | `/mods` | DELETE | Uninstall a mod; query param `?name=` (not a JSON body) |
@@ -390,6 +391,26 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 
 
 ## Versioned gateway targets
+
+The scoped status route requires the server UID on both local and remote
+requests. It checks the full selection before querying the game. Each
+definition covers the game, RCON protocol, metric ID, command, extraction
+regex, display name, unit and optional performance declaration. Duplicate
+IDs, missing declarations and mismatched definitions fail with 409.
+The scoped route requires a single named `value` group in the extraction
+regex. The agent excludes known writes and protected player lists before
+compiling readouts for any route or automatic polling. It checks each
+statement, including adapter aliases. The Minecraft Java Source command
+`list` permits only the reviewed numeric online-count extraction. The
+Palworld adapter rejects `settings` and `players`. Its `metrics` response
+contains player counts alongside FPS. The API requires `players.count`
+for the Minecraft count and for Palworld metrics other than the exact
+bundled FPS extraction. This prerequisite participates in the readout
+definition. Module authors must ensure custom queries are read-only and
+their selected values respect separate visibility rules.
+On-demand reads execute only selected commands and cache their values for
+five seconds per readout. Games with automatic monitoring use the existing
+sample cache. A panel request cannot start or reschedule a monitoring cycle.
 
 Panel file requests use `/v1/targets/{uid}/scoped/files/{operation}`. The
 panel sends the effective path selectors for that server over mTLS. The agent

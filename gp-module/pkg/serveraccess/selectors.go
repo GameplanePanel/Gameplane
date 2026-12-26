@@ -98,31 +98,43 @@ func ambiguousComponent(part string) bool {
 // Qualification, protected paths and the current module's actual backing
 // fields and effects must still be verified on each use.
 func ValidateGrant(g Grant) error {
+	_, err := g.validatedAction()
+	return err
+}
+
+// Selector checks only read the action ID and selector kind. Keep the
+// registry's slices private instead of copying them on every coverage check.
+func (g Grant) validatedAction() (Action, error) {
 	if ref := g.TemplatePermission; ref != nil && (ref.Template == "" || !actionName.MatchString(ref.ID) || ref.Definition == "") {
-		return fmt.Errorf("invalid template permission reference for %s", g.Action)
+		return Action{}, fmt.Errorf("invalid template permission reference for %s", g.Action)
 	}
-	a, ok := Lookup(g.Action)
+	a, ok := registry[g.Action]
 	if !ok {
-		return fmt.Errorf("unknown server action %q", g.Action)
+		return Action{}, fmt.Errorf("unknown server action %q", g.Action)
 	}
 	if a.SelectorKind == NoSelector && len(g.Selectors) > 0 {
-		return fmt.Errorf("%s does not take selectors", g.Action)
+		return Action{}, fmt.Errorf("%s does not take selectors", g.Action)
 	}
-	seen := make(map[Selector]bool, len(g.Selectors))
+	var seen map[Selector]bool
+	if len(g.Selectors) > 1 {
+		seen = make(map[Selector]bool, len(g.Selectors))
+	}
 	for _, s := range g.Selectors {
 		if seen[s] || !a.validSelector(s) {
-			return fmt.Errorf("invalid or duplicate selector for %s", g.Action)
+			return Action{}, fmt.Errorf("invalid or duplicate selector for %s", g.Action)
 		}
-		seen[s] = true
+		if seen != nil {
+			seen[s] = true
+		}
 	}
-	return nil
+	return a, nil
 }
 
 // ValidateLocalSelector validates an unqualified declaration. The module
 // validator additionally resolves the field/command in this template and
 // checks its actual effects before the panel can qualify it on approval.
 func ValidateLocalSelector(id string, s Selector) error {
-	a, ok := Lookup(id)
+	a, ok := registry[id]
 	if !ok || s.Template != "" || s.Definition != "" {
 		return fmt.Errorf("invalid local selector for %s", id)
 	}
@@ -167,8 +179,8 @@ func (a Action) validSelector(s Selector) bool {
 // the same verified server. Authorization also requires view, capability,
 // credential, Block and effect checks, including at the I/O boundary.
 func (g Grant) Covers(want Selector) bool {
-	a, ok := Lookup(g.Action)
-	if !ok || ValidateGrant(g) != nil {
+	a, err := g.validatedAction()
+	if err != nil {
 		return false
 	}
 	if a.SelectorKind == NoSelector {

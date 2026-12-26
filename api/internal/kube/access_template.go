@@ -72,8 +72,9 @@ func (p *AccessTemplatePage) Resolve(ctx context.Context, tmpl *unstructured.Uns
 	if tmpl == nil || tmpl.GetUID() == "" || tmpl.GetDeletionTimestamp() != nil || p.registrationUID == "" {
 		return result, nil
 	}
-	spec, ok, err := unstructured.NestedMap(tmpl.Object, "spec")
-	if err != nil || !ok {
+	// Verification and candidate construction read the admitted spec in place.
+	spec, ok := tmpl.Object["spec"].(map[string]any)
+	if !ok || spec == nil {
 		return result, fmt.Errorf("missing or invalid effective template spec")
 	}
 	proofName, declared, err := unstructured.NestedString(tmpl.Object, "metadata", "annotations", provenance.ProofAnnotation)
