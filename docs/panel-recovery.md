@@ -142,6 +142,14 @@ Run the shell blocks with `set -eu` and stop at any error. They use Helm,
    Stop the old API before Helm can create a replacement database. Keep the
    release in maintenance even when the cluster is new.
 
+   During a live Helm install or upgrade in maintenance, a missing or pending
+   backup claim starts `gameplane-db-bind-backups`. This Job mounts the volume
+   so a `WaitForFirstConsumer` storage class can provision it. It has no database
+   or S3 credentials. A successful Job means the mount was accessible. You
+   still need the original backup and its independent checkpoint. If the claim
+   stays pending, check the Job, the claim events and the storage class before
+   continuing. A bound volume needs no Job. Offline renders skip this step.
+
    <!-- e2e:bundled-db-restore-maintenance -->
    ```sh
    : "${PANEL_CHART:?set PANEL_CHART}" "${PANEL_VALUES:?set PANEL_VALUES}"

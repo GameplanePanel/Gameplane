@@ -6,9 +6,12 @@ files/db-backup.sh and files/db-restore.sh, each after files/db-lock.sh.
 */ -}}
 {{- define "gameplane.databaseJob" -}}
 {{- $b := .b -}}
+{{- $bind := eq .job "bind-backups" -}}
 {{- $s3 := $b.backup.s3Secret -}}
 {{- $steps := list "all" -}}
-{{- if eq .job "restore" -}}
+{{- if $bind -}}
+{{- $steps = list "bind" -}}
+{{- else if eq .job "restore" -}}
 {{- $steps = ternary (list "fetch" "restore") (list "restore") (ne $s3 "") -}}
 {{- else if $s3 -}}
 {{- /* The dump and the cleanup of the volume first: they must not wait for S3. */ -}}
@@ -19,7 +22,7 @@ activeDeadlineSeconds: 3600
 template:
   metadata:
     labels:
-      app.kubernetes.io/name: gameplane-db-{{ ternary "restore" "backup" (eq .job "restore") }}
+      app.kubernetes.io/name: gameplane-db-{{ ternary "backup" .job (eq .job "first-backup") }}
       {{- include "gameplane.labels" .root | nindent 6 }}
   spec:
     restartPolicy: Never
@@ -47,6 +50,9 @@ template:
         image: {{ ternary $.root.Values.operator.resticImage $.image $restic | quote }}
         command: [sh, -ceu]
         args:
+          {{- if $bind }}
+          - 'test -d /backups && test -x /backups && test -w /backups'
+          {{- else }}
           - {{ printf "%s\n%s" ($.root.Files.Get "files/db-lock.sh") ($.root.Files.Get (printf "files/db-%s.sh" (ternary "restore" "backup" (eq $.job "restore")))) | quote }}
         env:
           - { name: STEP, value: {{ $step }} }
@@ -68,6 +74,7 @@ template:
         envFrom:
           - secretRef: { name: {{ $s3 | quote }} }
         {{- end }}
+        {{- end }}
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -77,16 +84,19 @@ template:
           limits: { memory: 512Mi }
         volumeMounts:
           - { name: backups, mountPath: /backups }
+          {{- if not $bind }}
           - { name: tmp, mountPath: /tmp }
           {{- if $restic }}
           - { name: s3, mountPath: /s3, readOnly: true }
           {{- else }}
           - { name: ca, mountPath: /ca, readOnly: true }
           {{- end }}
+          {{- end }}
     {{- end }}
     volumes:
       - name: backups
         persistentVolumeClaim: { claimName: gameplane-db-backups }
+      {{- if not $bind }}
       - name: tmp
         emptyDir: {}
       - name: ca
@@ -99,6 +109,7 @@ template:
       - name: s3
         secret: { secretName: {{ . | quote }} }
       {{- end }}
+      {{- end }}
 {{- end -}}
 {{- $db := include "gameplane.database" . | fromJson }}
 {{- $b := include "gameplane.databaseBundled" . | fromJson }}
@@ -109,12 +120,17 @@ template:
 {{- $image := index (include "gameplane.databaseImages" . | fromJson) (include "gameplane.databaseMajor" .) }}
 {{- $ctx := dict "root" . "b" $b "image" $image }}
 {{- $jobs := list "backup" "restore" }}
-{{- /* Most storage classes create a volume only when a Pod first uses it, so
-       a new install would wait for the first night with its claim pending.
-       One backup runs at once instead. A Job cannot change, so it is rendered
-       only until the claim exists, and an offline render has none. */ -}}
-{{- if and (eq (include "gameplane.liveCluster" .) "true") (not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "gameplane-db-backups")) }}
+{{- /* A WaitForFirstConsumer claim needs a Pod before Helm can finish.
+On a normal install the initial dump does this. During fenced recovery the
+replacement database is deliberately empty. A real backup must fail while
+earlier backups exist, so bind the claim without reading the database or S3. */ -}}
+{{- if eq (include "gameplane.liveCluster" .) "true" }}
+{{- $claim := lookup "v1" "PersistentVolumeClaim" .Release.Namespace "gameplane-db-backups" }}
+{{- if and .Values.api.accessMaintenance (eq (($claim.status | default dict).phase | default "Pending") "Pending") }}
+{{- $jobs = append $jobs "bind-backups" }}
+{{- else if not $claim }}
 {{- $jobs = append $jobs "first-backup" }}
+{{- end }}
 {{- end }}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -136,15 +152,16 @@ spec:
     requests:
       storage: {{ $b.backup.size | quote }}
 {{- range $job := $jobs }}
+{{- $once := has $job (list "first-backup" "bind-backups") }}
 ---
 apiVersion: batch/v1
-kind: {{ ternary "Job" "CronJob" (eq $job "first-backup") }}
+kind: {{ ternary "Job" "CronJob" $once }}
 metadata:
   name: gameplane-db-{{ $job }}
   namespace: {{ $.Release.Namespace }}
   labels: {{- include "gameplane.labels" $ | nindent 4 }}
 spec:
-  {{- if eq $job "first-backup" }}
+  {{- if $once }}
   {{- include "gameplane.databaseJob" (merge (dict "job" $job) $ctx) | nindent 2 }}
   {{- else }}
   {{- /* The restore never runs by itself: an administrator creates a job
