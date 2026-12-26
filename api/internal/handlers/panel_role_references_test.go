@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,23 +11,83 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
+// seedOrphanedReference reproduces a row left by a legacy SQLite installation.
+// The first parameter of write is the missing key. On PostgreSQL, remove only
+// its foreign key in this test schema and restore the original definition
+// before commit. NOT VALID exempts the existing orphan but enforces new writes.
+func seedOrphanedReference(t *testing.T, store *db.Store, table, column, write string, missing, probe any, args ...any) {
+	t.Helper()
+	ctx := t.Context()
+	if store.Driver == "sqlite" {
+		var enabled bool
+		if err := store.DB.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&enabled); err != nil {
+			t.Fatal(err)
+		}
+		if enabled {
+			if _, err := store.DB.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if _, err := store.DB.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
+					t.Fatal(err)
+				}
+			}()
+		}
+		if _, err := store.DB.ExecContext(ctx, write, append([]any{missing}, args...)...); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	tx, err := store.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var drop, restore string
+	err = tx.QueryRowContext(ctx, `SELECT
+		format('ALTER TABLE %s DROP CONSTRAINT %I', c.conrelid::regclass, c.conname),
+		format('ALTER TABLE %s ADD CONSTRAINT %I %s NOT VALID', c.conrelid::regclass, c.conname, pg_get_constraintdef(c.oid))
+		FROM pg_constraint c JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey)
+		WHERE c.contype='f' AND c.connamespace=current_schema()::regnamespace
+		AND c.conrelid=?::text::regclass AND a.attname=?`, table, column).Scan(&drop, &restore)
+	if err != nil {
+		t.Fatalf("find foreign key for %s.%s: %v", table, column, err)
+	}
+	exec := func(query string, values ...any) {
+		t.Helper()
+		if _, err := tx.ExecContext(ctx, query, values...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(drop)
+	exec(write, append([]any{missing}, args...)...)
+	exec(restore)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	// Try a different missing key so a unique constraint cannot mask a
+	// missing foreign key. Handlers run with all constraints in effect.
+	_, err = store.DB.ExecContext(ctx, write, append([]any{probe}, args...)...)
+	var state interface{ SQLState() string }
+	if !errors.As(err, &state) || state.SQLState() != "23503" {
+		t.Fatalf("expected foreign key violation for %s.%s: %v", table, column, err)
+	}
+}
+
 func TestRoleCreationCannotReattachOrphanedState(t *testing.T) {
 	ctx := t.Context()
 	store, reg := newTestStore(t), bindingTestRegistry()
 	h, _ := bindingTestRouter(t, store, bindingTestAdmin(t, store), reg)
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := store.DB.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec("PRAGMA foreign_keys=OFF")
 	holder := seedUser(t, store, "orphan-holder", "orphan-user", "")
-	exec(`INSERT INTO user_role_bindings(user_id,role_name,binding_kind) VALUES(?,'orphan-binding','legacy')`, holder)
-	exec(`INSERT INTO role_permissions(role_name,permission) VALUES('orphan-permission','users:manage')`)
-	exec(`INSERT INTO workload_permission_targets(role_name,permission,target_uid) VALUES('orphan-selection','servers:security','fsGroup')`)
-	exec(`INSERT INTO workload_role_scopes(role_name,cluster,namespace,registration_uid,namespace_uid) VALUES('orphan-scope','remote','*','old','')`)
-	exec(`INSERT INTO workload_role_inheritance(role_name,server_role_id) VALUES('orphan-inheritance','administrator')`)
+	seed := func(table, role, fields string, args ...any) {
+		t.Helper()
+		seedOrphanedReference(t, store, table, "role_name", "INSERT INTO "+table+fields, role, "missing-probe", args...)
+	}
+	seed("user_role_bindings", "orphan-binding", "(role_name,user_id,binding_kind) VALUES(?,?,'legacy')", holder)
+	seed("role_permissions", "orphan-permission", "(role_name,permission) VALUES(?,'users:manage')")
+	seed("workload_permission_targets", "orphan-selection", "(role_name,permission,target_uid) VALUES(?,'servers:security','fsGroup')")
+	seed("workload_role_scopes", "orphan-scope", "(role_name,cluster,namespace,registration_uid,namespace_uid) VALUES(?,'remote','*','old','')")
+	seed("workload_role_inheritance", "orphan-inheritance", "(role_name,server_role_id) VALUES(?,'administrator')")
 	query := "?cluster=remote&namespace=" + scope.DefaultNamespace
 	for _, name := range []string{"orphan-user", "orphan-binding", "orphan-permission", "orphan-selection", "orphan-scope", "orphan-inheritance"} {
 		body := map[string]any{"operation": "create", "name": name, "permissions": []string{"servers:inventory"}}

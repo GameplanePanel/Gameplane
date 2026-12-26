@@ -149,21 +149,47 @@ func DropTable(ctx context.Context, t testing.TB, store *db.Store, table string)
 
 // RejectWrites makes every write matching event ("INSERT", "DELETE",
 // "UPDATE OF email") on table fail with message. when is an optional condition
-// on the NEW or OLD row, in SQL both databases accept.
-func RejectWrites(ctx context.Context, t testing.TB, store *db.Store, event, table, when, message string) {
+// on the NEW or OLD row, in SQL both databases accept. Call the returned
+// function to allow retries in the same store.
+func RejectWrites(ctx context.Context, t testing.TB, store *db.Store, event, table, when, message string) func() {
+	t.Helper()
+	quoted := "'" + strings.ReplaceAll(message, "'", "''") + "'"
+	statement := "SELECT RAISE(ABORT, " + quoted + ")"
+	if store.Driver == "postgres" {
+		statement = "RAISE EXCEPTION USING MESSAGE = " + quoted
+	}
+	return rowTrigger(ctx, t, store, "BEFORE", event, table, when, statement)
+}
+
+// AfterWrite runs statement after each matching row, in the writer's
+// transaction. The returned function removes the trigger. Use only trusted
+// fixture SQL, without a trailing semicolon.
+func AfterWrite(ctx context.Context, t testing.TB, store *db.Store, event, table, when, statement string) func() {
+	t.Helper()
+	return rowTrigger(ctx, t, store, "AFTER", event, table, when, statement)
+}
+
+func rowTrigger(ctx context.Context, t testing.TB, store *db.Store, timing, event, table, when, statement string) func() {
 	t.Helper()
 	if when != "" {
 		when = " WHEN (" + when + ")"
 	}
-	name := "reject_" + strings.ToLower(strings.ReplaceAll(event, " ", "_")) + "_" + table
-	quoted := "'" + strings.ReplaceAll(message, "'", "''") + "'"
+	name := strings.ToLower(timing + "_" + strings.NewReplacer(" ", "_", ",", "").Replace(event) + "_" + table)
+	trigger := "CREATE TRIGGER " + name + " " + timing + " " + event + " ON " + table
 	if store.Driver != "postgres" {
-		exec(ctx, t, store, "CREATE TRIGGER "+name+" BEFORE "+event+" ON "+table+when+
-			" BEGIN SELECT RAISE(ABORT, "+quoted+"); END")
-		return
+		exec(ctx, t, store, trigger+when+" BEGIN "+statement+"; END")
+		return func() {
+			t.Helper()
+			exec(ctx, t, store, "DROP TRIGGER "+name)
+		}
 	}
-	exec(ctx, t, store, "CREATE FUNCTION "+name+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION USING MESSAGE = "+quoted+"; END $$")
-	exec(ctx, t, store, "CREATE TRIGGER "+name+" BEFORE "+event+" ON "+table+" FOR EACH ROW"+when+" EXECUTE FUNCTION "+name+"()")
+	exec(ctx, t, store, "CREATE FUNCTION "+name+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "+statement+"; RETURN NULL; END $$")
+	exec(ctx, t, store, trigger+" FOR EACH ROW"+when+" EXECUTE FUNCTION "+name+"()")
+	return func() {
+		t.Helper()
+		exec(ctx, t, store, "DROP TRIGGER "+name+" ON "+table)
+		exec(ctx, t, store, "DROP FUNCTION "+name+"()")
+	}
 }
 
 func exec(ctx context.Context, t testing.TB, store *db.Store, stmt string) {

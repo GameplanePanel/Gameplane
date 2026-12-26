@@ -17,6 +17,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db/dbtest"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
@@ -237,10 +238,8 @@ func TestPolicyAuditFailureRollsBackScopeChange(t *testing.T) {
 		t.Fatalf("preview: %d %s", rr.Code, rr.Body)
 	}
 	body["preview"] = preview.Preview
-	if _, err := store.DB.ExecContext(t.Context(), `CREATE TRIGGER reject_policy_audit BEFORE INSERT ON audit_events
-		WHEN NEW.path='/scope-roles' AND NEW.status=201 BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
-		t.Fatal(err)
-	}
+	dbtest.RejectWrites(t.Context(), t, store, "INSERT", "audit_events",
+		"NEW.path='/scope-roles' AND NEW.status=201", "audit unavailable")
 	if r := rawBindingRequest(t, router, "POST", "/scope-roles"+query, body); r.Code < 500 {
 		t.Fatalf("failed audit returned %d", r.Code)
 	}
