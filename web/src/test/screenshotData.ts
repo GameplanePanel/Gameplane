@@ -77,6 +77,7 @@ export const screenshotTemplates: GameTemplate[] = [
             description: "Send a chat message to everyone on the server.",
             icon: "megaphone",
             group: "SERVER",
+            params: [{ name: "message", displayName: "Message", type: "string", required: true }],
           },
           {
             id: "reload-config",
