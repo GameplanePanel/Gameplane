@@ -16,9 +16,8 @@ export function resolveConsoleMode(tmpl: GameTemplate | undefined): ConsoleMode 
   return "none";
 }
 
-// rconAvailable reports whether the template exposes a live RCON
-// connection — required for module actions and status metrics, which run
-// over RCON.
+// Only request live readings from a protocol that can return replies.
+// The agent can send named commands over its CLI pipe, but gets no output.
 export function rconAvailable(tmpl: GameTemplate | undefined): boolean {
   const proto = tmpl?.spec.rcon?.protocol;
   return !!proto && proto !== "none" && proto !== "cli";

@@ -5831,6 +5831,10 @@
     "defaultMessage": "Aucun caractère de contrôle",
     "description": "Server actions card: validation error for a parameter containing control characters"
   },
+  "web.components.server.server_actions_card.no_pty": {
+    "defaultMessage": "Certaines actions nécessitent une console PTY.",
+    "description": "A command needs standard input through pod attach, which requires the server's PTY console"
+  },
   "web.components.server.server_actions_card.no_rcon": {
     "defaultMessage": "Certaines actions nécessitent RCON ; ce jeu n’en a pas.",
     "description": "Server actions card: note when this game has no RCON console"

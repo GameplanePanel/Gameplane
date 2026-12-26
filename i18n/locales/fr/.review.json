@@ -2124,6 +2124,7 @@
   "web.components.server.server_actions_card.must_be_whole_number": "f5bf7f32f033",
   "web.components.server.server_actions_card.no_console": "35f5e41dc8e0",
   "web.components.server.server_actions_card.no_control_characters": "b0c3fd525a00",
+  "web.components.server.server_actions_card.no_pty": "e766bae8e1ce",
   "web.components.server.server_actions_card.no_rcon": "83ceb505fbbe",
   "web.components.server.server_actions_card.open_console": "f4063d1b2a07",
   "web.components.server.server_actions_card.param_required": "04af6947c302",
