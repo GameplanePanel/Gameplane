@@ -10,7 +10,7 @@ import re
 
 import yaml
 
-from check_addon_lib import built
+from check_addon_lib import base, built
 from check_addon_lib import render as render_addon
 from check_gateway import one, render, settings
 
@@ -109,7 +109,7 @@ def check_no_keys():
 def check_dns():
     """The hub and the managers mount what the issuer writes, also in a render without a cluster."""
     with built("gameplane-dns") as chart:
-        objects = render_addon(chart, {"clusterID": "cluster-a", "managers": {"cloudflare": {"enabled": True}, "zone": {"enabled": True}}},
+        objects = render_addon(chart, base(clusterID="cluster-a", managers={"cloudflare": {"enabled": True}, "zone": {"enabled": True}}),
                                release="gameplane-dns")
     for name, secret in (("hub", "dns-hub"), ("cloudflare", "dns-manager-cloudflare"), ("zone", "dns-manager-zone")):
         assert volumes(objects, f"gameplane-dns-{name}")["tls"]["secretName"] == f"gameplane-pki-{secret}"
