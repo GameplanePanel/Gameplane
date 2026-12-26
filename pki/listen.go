@@ -92,7 +92,7 @@ func (c *orderlyConn) Close() error {
 	go func() {
 		c.reading.Lock()
 		defer c.reading.Unlock()
-		if c.halfCloser.SetReadDeadline(time.Now().Add(drainTime)) == nil {
+		if c.SetReadDeadline(time.Now().Add(drainTime)) == nil {
 			_, _ = io.Copy(io.Discard, c.halfCloser)
 		}
 		_ = c.halfCloser.Close()
