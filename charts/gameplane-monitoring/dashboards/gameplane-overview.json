@@ -394,7 +394,7 @@
       ]
     },
     {
-      "id": 19,
+      "id": 21,
       "type": "stat",
       "title": "Parts on an old certificate authority",
       "description": "Game server agents that still use a certificate from before the single install CA. A server moves by itself after a restart with a current agent image. 0 means the transition is done.",

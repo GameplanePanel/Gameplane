@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -141,7 +142,22 @@ func TestServerWithoutLegacyRefusesTheOldAuthority(t *testing.T) {
 	address, refusals := serve(t, Server{Source: fixed(issue(t, install, apiRequest())), Allowed: []Role{RoleWeb}})
 	caller := oldMaterial(t, old, "gameplane-api")
 	caller.CA = install.Bundle()
-	if _, err := get(t, Client{Source: fixed(caller), Expect: Expect{Role: RoleAPI}}, address); err == nil {
+	config, err := Client{Source: fixed(caller), Expect: Expect{Role: RoleAPI}}.TLSConfig("localhost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Go shows no certificate when the server does not list its authority.
+	// This caller shows it anyway.
+	shown := config.Certificates[0]
+	config.Certificates = nil
+	config.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &shown, nil }
+	conn, err := (&tls.Dialer{Config: config}).DialContext(t.Context(), "tcp", address)
+	if err == nil {
+		// With TLS 1.3 the refusal arrives with the first read.
+		_, err = conn.Read(make([]byte, 1))
+		_ = conn.Close()
+	}
+	if err == nil {
 		t.Fatal("let in")
 	}
 	if refused := <-refusals; refused.Reason != RefusedUnknownAuthority || refused.Caller != "gameplane-api" {
