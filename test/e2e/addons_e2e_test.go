@@ -72,6 +72,18 @@ func upgradeAddon(t *testing.T, name, namespace, values string) {
 	}
 }
 
+// uninstallAddonAfter removes an add-on release when t ends, if it is there.
+func uninstallAddonAfter(t *testing.T, name, namespace string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		if out, err := addonHelm(ctx, "uninstall", name, "--namespace", namespace, "--ignore-not-found", "--wait"); err != nil {
+			t.Logf("helm uninstall %s: %v\n%s", name, err, out)
+		}
+	})
+}
+
 // legacyAddonTemplate renders the objects of an add-on as the main chart did
 // before the split: the add-on's own render on this cluster, to be put into a
 // copy of the main chart. The objects have the same names in both.

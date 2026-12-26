@@ -1,13 +1,10 @@
 {{- $apiEnabled := eq (include "gameplane.apiEnabled" .) "true" -}}
-{{- $bridge := .Values.api.audit.webhook.syslogBridge -}}
 {{- $gateway := .Values.gateway | default dict -}}
 {{- $components := list
   (dict "name" "operator" "config" .Values.operator "enabled" (eq (include "gameplane.operatorEnabled" .) "true"))
   (dict "name" "api" "config" .Values.api "enabled" $apiEnabled)
   (dict "name" "web" "config" .Values.web "enabled" (and $apiEnabled .Values.web.enabled))
-  (dict "name" "mcp-server" "config" .Values.mcpServer "enabled" .Values.mcpServer.enabled)
-  (dict "name" "gateway" "config" $gateway "enabled" $gateway.enabled)
-  (dict "name" "audit-syslog-bridge" "config" $bridge "enabled" (and $apiEnabled $bridge.enabled (not .Values.api.audit.webhook.url))) -}}
+  (dict "name" "gateway" "config" $gateway "enabled" $gateway.enabled) -}}
 {{- range $components -}}
 {{- $pdb := .config.pdb | default dict -}}
 {{- $ha := and (eq .name "api") ($.Values.api.postgresHA | default dict).enabled -}}

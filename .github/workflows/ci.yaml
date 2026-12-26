@@ -1284,7 +1284,7 @@ jobs:
       - name: check Grafana dashboards
         run: bash charts/gameplane-monitoring/tests/dashboards.sh
       - name: check MCP server RBAC scope
-        run: bash charts/gameplane/tests/mcp-server-rbac.sh
+        run: bash charts/gameplane-mcp-server/tests/mcp-server-rbac.sh
       - name: check SFTP endpoint renders
         run: bash charts/gameplane-sftp/tests/sftp.sh
       - name: check SFTP offline renders with external Secrets
@@ -1385,6 +1385,12 @@ jobs:
         run: python3 charts/tests/check_addon_dns.py
       - name: SFTP add-on chart renders
         run: python3 charts/tests/check_addon_sftp.py
+      - name: audit syslog bridge add-on chart renders
+        run: python3 charts/tests/check_addon_audit_syslog_bridge.py
+      - name: MCP server add-on chart renders
+        run: python3 charts/tests/check_addon_mcp_server.py
+      - name: node diagnostics add-on chart renders
+        run: python3 charts/tests/check_addon_node_diagnostics.py
       - name: deterministic offline native chart and upgrade renders
         run: python3 charts/tests/check_argocd.py
       - name: gateway isolation and API-disabled chart renders

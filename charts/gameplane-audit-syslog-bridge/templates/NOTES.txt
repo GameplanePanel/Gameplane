@@ -1,0 +1,11 @@
+The audit syslog bridge is installed and forwards to {{ .Values.syslog.addr }} ({{ .Values.syslog.network }}).
+The panel starts sending audit events to it within two minutes, unless
+api.audit.webhook.url of the main chart names another receiver.
+{{- if .Values.authSecretRef.name }}
+
+The API must send the same token: set api.audit.webhook.authSecretRef.name={{ .Values.authSecretRef.name }}
+(key {{ .Values.authSecretRef.key }}) in the main chart if it is not set yet.
+{{- end }}
+
+Events recorded while the bridge is uninstalled wait in the panel's database, within its audit
+retention, and are sent once it is back.

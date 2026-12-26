@@ -365,12 +365,8 @@ spec:
             {{- if .Values.api.audit.stdout }}
             - --audit-stdout
             {{- end }}
-            {{- $webhookURL := .Values.api.audit.webhook.url }}
-            {{- if and (not $webhookURL) .Values.api.audit.webhook.syslogBridge.enabled }}
-            {{- $webhookURL = printf "http://gameplane-audit-syslog-bridge.%s.svc:8514/" .Release.Namespace }}
-            {{- end }}
-            {{- if $webhookURL }}
-            - --audit-webhook-url={{ $webhookURL }}
+            {{- with .Values.api.audit.webhook.url }}
+            - --audit-webhook-url={{ . }}
             {{- end }}
             {{- if .Values.api.audit.s3.endpoint }}
             - --audit-s3-endpoint={{ .Values.api.audit.s3.endpoint }}
@@ -505,13 +501,14 @@ spec:
                   name: {{ .Values.api.oidc.clientSecretRef.name }}
                   key:  {{ .Values.api.oidc.clientSecretRef.key }}
             {{- end }}
-            {{- with include "gameplane.auditWebhookAuthRef" . }}
-            {{- $ref := splitList "/" . }}
+            {{- with .Values.api.audit.webhook.authSecretRef }}
+            {{- if .name }}
             - name: GAMEPLANE_AUDIT_WEBHOOK_AUTH
               valueFrom:
                 secretKeyRef:
-                  name: {{ index $ref 0 }}
-                  key:  {{ index $ref 1 }}
+                  name: {{ .name }}
+                  key:  {{ .key }}
+            {{- end }}
             {{- end }}
             {{- if .Values.api.audit.s3.credentialsSecretRef.name }}
             - name: GAMEPLANE_AUDIT_S3_ACCESS_KEY
@@ -524,10 +521,6 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.api.audit.s3.credentialsSecretRef.name }}
                   key:  {{ .Values.api.audit.s3.credentialsSecretRef.secretKeyKey }}
-            {{- end }}
-            {{- if and (not .Values.api.audit.webhook.url) .Values.api.audit.webhook.syslogBridge.enabled }}
-            - name: GAMEPLANE_AUDIT_WEBHOOK_BUNDLED
-              value: "true"
             {{- end }}
             {{- with (.Values.api.telemetry.interval | default "") }}
             - name: GAMEPLANE_TELEMETRY_INTERVAL
@@ -631,6 +624,8 @@ spec:
             - { name: trusted-ca, mountPath: /etc/gameplane/trusted-ca, readOnly: true }
             {{- end }}
             {{- include "gameplane.addonMounts" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 12 }}
+            # The token the audit syslog bridge add-on generated.
+            - { name: addon-audit-bridge-token, mountPath: /etc/gameplane/addon-secrets/audit-syslog-bridge, readOnly: true }
       volumes:
         {{- if $db.bundled }}
         # Only ca.crt: the same Secret holds the CA's private key. No subPath,
@@ -675,6 +670,11 @@ spec:
           configMap: { name: {{ . | quote }} }
         {{- end }}
         {{- include "gameplane.addonVolumes" (list "dns" "sftp" "mcp-server" "audit-syslog-bridge" "telemetry-receiver" "monitoring" "node-diagnostics") | indent 8 }}
+        - name: addon-audit-bridge-token
+          secret:
+            secretName: gameplane-audit-syslog-bridge-token
+            optional: true
+            items: [{ key: token, path: token }]
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}

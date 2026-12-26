@@ -126,14 +126,15 @@ const captureFileCleanupBudget = 5 * time.Minute
 // over mTLS through the <gs>-agent Service, and monitors completion.
 type NetworkCaptureReconciler struct {
 	client.Client
-	APIReader                        client.Reader
-	Scheme                           *runtime.Scheme
-	SidecarClient                    SidecarCaptureClient
-	CaptureEnabled                   bool
-	RestrictedWorkloads              bool
-	DiagnosticsNamespace             string
+	APIReader           client.Reader
+	Scheme              *runtime.Scheme
+	SidecarClient       SidecarCaptureClient
+	CaptureEnabled      bool
+	RestrictedWorkloads bool
+	// NodeDiagnostics returns what the node diagnostics add-on set up (spec
+	// 058). Nil, or an empty namespace, means that it is not installed.
+	NodeDiagnostics                  func() NodeDiagnostics
 	ProtectedNamespaces              []string
-	DiagnosticsStorageClass          string
 	AgentCASecretName                string
 	AgentCASecretNamespace           string
 	CaptureSidecarImage              string

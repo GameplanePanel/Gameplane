@@ -1,0 +1,11 @@
+# Stands in for the install record of the main chart when no cluster is
+# reachable (helm lint, helm template, Argo CD).
+image:
+  registry: ghcr.io/gameplanepanel/gameplane
+main:
+  version: 0.6.4
+  gamesNamespaces: gameplane-games
+  networkPolicies: true
+  apiEnabled: true
+  operatorEnabled: true
+  standalone: false

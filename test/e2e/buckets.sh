@@ -467,13 +467,13 @@ EOF
 }
 
 # optional-components owns its cluster: TestOptionalComponents_Lifecycle runs
-# `helm upgrade --reuse-values` to enable the MCP server and the audit-syslog
-# bridge, so it owns the bucket's cluster. Login budget: 2 (one admin, one
+# `helm upgrade --reuse-values` and installs the MCP server and audit syslog
+# bridge add-ons, so it owns the bucket's cluster. Login budget: 2 (one admin, one
 # restricted user). The bucket's other tests are non-parallel, so Go runs them
 # before the parallel lifecycle test resumes, and each puts the release back to
 # its default state on cleanup:
-# TestOptionalComponents_MCPScope re-enables the MCP server itself, scales the
-# API to 0 and back, disables the MCP server again, and makes no logins.
+# TestOptionalComponents_MCPScope installs the MCP server add-on itself, scales the
+# API to 0 and back, uninstalls the add-on again, and makes no logins.
 # TestOptionalComponents_S3AuditDelivery points the API's S3 audit sink at an
 # in-cluster MinIO (fixtures/s3-store.yaml), checks the uploaded objects, then
 # takes the store down, restarts the API and brings the store back without its

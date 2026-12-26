@@ -8,7 +8,7 @@ add-on presence records as optional volumes.
 from check_gateway import one, render
 
 KEYS = {
-    "version", "gamesNamespaces", "networkPolicies", "apiEnabled", "operatorEnabled", "standalone",
+    "version", "gamesNamespaces", "protectedNamespaces", "captureEnabled", "networkPolicies", "apiEnabled", "operatorEnabled", "standalone",
     "imageRegistry", "imageTag", "podSecurityVersion", "clusterID", "databaseInstances", "databaseBackup",
     "controlPlaneNamespace", "apiServerCIDRs", "kubeletCIDRs", "privateCIDRs", "ciliumPolicies",
 }
@@ -32,13 +32,15 @@ def addon_mounts(objects, kind, name, container):
     assert set(volumes) == set(mounts), (sorted(volumes), sorted(mounts))
     for volume_name, volume in volumes.items():
         addon = volume_name.removeprefix("addon-")
+        if addon == "audit-bridge-token":
+            continue  # checked in main
         # Optional: the pod starts whether or not the add-on is installed.
         assert volume["configMap"] == {"name": f"gameplane-addon-{addon}", "optional": True}, volume
         mount = mounts[volume_name]
         assert mount["mountPath"] == f"/etc/gameplane/addons/{addon}" and mount["readOnly"] is True, mount
         # A subPath mount is never updated by the kubelet.
         assert "subPath" not in mount, mount
-    return sorted(a.removeprefix("addon-") for a in volumes)
+    return sorted(a.removeprefix("addon-") for a in volumes if a != "addon-audit-bridge-token")
 
 
 def main():
@@ -59,6 +61,16 @@ def main():
     assert (data["databaseInstances"], data["databaseBackup"]) == ("0", "false")
     assert addon_mounts(default, "Deployment", "gameplane-api", "api") == sorted(ADDONS)
     assert addon_mounts(default, "Deployment", "gameplane-operator", "manager") == ["dns", "sftp", "node-diagnostics"]
+
+    # The token the audit syslog bridge add-on generated: one key, optional, only for the API.
+    for kind_name, holds in (("gameplane-api", True), ("gameplane-operator", False)):
+        volumes = one(default, "Deployment", kind_name)["spec"]["template"]["spec"]["volumes"]
+        tokens = [v for v in volumes if v["name"] == "addon-audit-bridge-token"]
+        assert tokens == ([{"name": "addon-audit-bridge-token", "secret": {
+            "secretName": "gameplane-audit-syslog-bridge-token", "optional": True,
+            "items": [{"key": "token", "path": "token"}]}}] if holds else []), tokens
+    assert data["captureEnabled"] == "false"
+    assert set(data["protectedNamespaces"].split(",")) >= {"gameplane-system", "gameplane-games", "gameplane-system-credentials"}
 
     custom = record(render({
         "gamesNamespace": "games-a", "operator": {"gameNamespaces": ["games-b", "games-a"]},

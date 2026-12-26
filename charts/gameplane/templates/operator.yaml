@@ -504,11 +504,6 @@ spec:
             {{- if and .Values.capture .Values.capture.enabled }}
             - --capture-enabled=true
             - --capture-sidecar-image={{ include "gameplane.captureImage" . }}
-            {{- $diagnostics := include "gameplane.nodeDiagnostics" . | fromJson }}
-            {{- if $diagnostics.enabled }}
-            - --diagnostics-namespace={{ $diagnostics.namespace }}
-            - --diagnostics-storage-class={{ $diagnostics.storageClass | default "" }}
-            {{- end }}
             - --capture-default-retention-seconds={{ .Values.capture.defaultRetentionSeconds | int64 }}
             - --capture-max-retention-seconds={{ .Values.capture.maxRetentionSeconds | int64 }}
             - --capture-default-max-duration-seconds={{ .Values.capture.defaultMaxDurationSeconds | int64 }}

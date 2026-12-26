@@ -56,6 +56,11 @@ func TestNodeCaptureWorkerBoundAndNoCredentials(t *testing.T) {
 	}
 }
 
+// diagnosticsIn is the node diagnostics add-on set up in namespace.
+func diagnosticsIn(namespace string) func() NodeDiagnostics {
+	return func() NodeDiagnostics { return NodeDiagnostics{Namespace: namespace} }
+}
+
 func nodeReconcilerFixture(t *testing.T, objects ...client.Object) *NetworkCaptureReconciler {
 	t.Helper()
 	scheme := runtime.NewScheme()
@@ -65,7 +70,7 @@ func nodeReconcilerFixture(t *testing.T, objects ...client.Object) *NetworkCaptu
 		}
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&gameplanev1alpha1.NetworkCapture{}, &gameplanev1alpha1.GameServer{}).WithObjects(objects...).Build()
-	return &NetworkCaptureReconciler{Client: c, APIReader: c, Scheme: scheme, CaptureEnabled: true, RestrictedWorkloads: true, DiagnosticsNamespace: "diagnostics", ProtectedNamespaces: []string{"games", "system"}}
+	return &NetworkCaptureReconciler{Client: c, APIReader: c, Scheme: scheme, CaptureEnabled: true, RestrictedWorkloads: true, NodeDiagnostics: diagnosticsIn("diagnostics"), ProtectedNamespaces: []string{"games", "system"}}
 }
 
 func TestNodeCaptureRejectsEveryProtectedNamespace(t *testing.T) {
@@ -74,7 +79,7 @@ func TestNodeCaptureRejectsEveryProtectedNamespace(t *testing.T) {
 			nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", Namespace: "games", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: namespace}}, Status: gameplanev1alpha1.NetworkCaptureStatus{Phase: gameplanev1alpha1.CapturePhaseRunning}}
 			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, Labels: map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}}}
 			r := nodeReconcilerFixture(t, nc, ns)
-			r.DiagnosticsNamespace = namespace
+			r.NodeDiagnostics = diagnosticsIn(namespace)
 			r.AgentCASecretNamespace = "certificates"
 			r.ProtectedNamespaces = []string{"games", "games-other", "control", "certificates", "modules", "operator-pod"}
 			if _, err := r.reconcileNodeCapture(t.Context(), nc); err != nil {
@@ -140,7 +145,7 @@ func TestNodeCaptureValidatesNamespaceOnEveryReconcile(t *testing.T) {
 			nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", Namespace: "games", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: test.recorded}}, Status: gameplanev1alpha1.NetworkCaptureStatus{Phase: gameplanev1alpha1.CapturePhaseRunning}}
 			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: test.configured, Labels: map[string]string{"pod-security.kubernetes.io/enforce": test.enforcement}}}
 			r := nodeReconcilerFixture(t, nc, ns)
-			r.DiagnosticsNamespace = test.configured
+			r.NodeDiagnostics = diagnosticsIn(test.configured)
 			r.AgentCASecretNamespace = test.controlPlane
 			if _, err := r.reconcileNodeCapture(t.Context(), nc); err != nil {
 				t.Fatal(err)

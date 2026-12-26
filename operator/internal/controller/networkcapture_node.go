@@ -221,8 +221,8 @@ func (r *NetworkCaptureReconciler) ensureNodeArtifacts(ctx context.Context, nc *
 		return nil, errors.New("diagnostic anchor identity collision")
 	}
 	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}}}}
-	if r.DiagnosticsStorageClass != "" {
-		pvc.Spec.StorageClassName = &r.DiagnosticsStorageClass
+	if class := r.nodeDiagnostics().StorageClass; class != "" {
+		pvc.Spec.StorageClassName = &class
 	}
 	if err := r.createNodeObject(ctx, pvc, anchor, nc); err != nil {
 		return nil, err
@@ -381,20 +381,21 @@ func (r *NetworkCaptureReconciler) nodeFail(ctx context.Context, nc *gameplanev1
 // A recorded annotation identifies cleanup obligations, not permission to
 // create privileged resources. Revalidate deployment authority on every pass.
 func (r *NetworkCaptureReconciler) validateNodeCaptureNamespace(ctx context.Context, nc *gameplanev1alpha1.NetworkCapture) (string, error) {
-	if bound := nc.Annotations[nodeCaptureNamespaceAnnotation]; bound != "" && bound != r.DiagnosticsNamespace {
+	diagnostics := r.nodeDiagnostics().Namespace
+	if bound := nc.Annotations[nodeCaptureNamespaceAnnotation]; bound != "" && bound != diagnostics {
 		return "node capture annotation must match the configured diagnostics namespace", nil
 	}
-	if r.DiagnosticsNamespace == "" {
+	if diagnostics == "" {
 		return "node diagnostics require cluster deployment opt-in and a configured diagnostics namespace", nil
 	}
-	if failure := nodeDiagnosticsNamespaceFailure(r.DiagnosticsNamespace, r.ProtectedNamespaces); failure != "" {
+	if failure := nodeDiagnosticsNamespaceFailure(diagnostics, r.ProtectedNamespaces); failure != "" {
 		return failure, nil
 	}
-	if r.DiagnosticsNamespace == nc.Namespace || r.DiagnosticsNamespace == r.AgentCASecretNamespace {
+	if diagnostics == nc.Namespace || diagnostics == r.AgentCASecretNamespace {
 		return "node diagnostics namespace must be separate from the games and control-plane namespaces", nil
 	}
 	var namespace corev1.Namespace
-	if err := r.nodeReader().Get(ctx, types.NamespacedName{Name: r.DiagnosticsNamespace}, &namespace); err != nil {
+	if err := r.nodeReader().Get(ctx, types.NamespacedName{Name: diagnostics}, &namespace); err != nil {
 		if apierrors.IsNotFound(err) {
 			return "configured diagnostics namespace no longer exists", nil
 		}
@@ -478,7 +479,8 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 	if gs.DeletionTimestamp != nil {
 		return r.nodeFail(ctx, nc, "target GameServer is terminating")
 	}
-	if !r.CaptureEnabled || r.DiagnosticsNamespace == "" || gs.Spec.Capture == nil || !gs.Spec.Capture.Enabled || !gs.Spec.Capture.NodeDiagnostic {
+	diagnostics := r.nodeDiagnostics().Namespace
+	if !r.CaptureEnabled || diagnostics == "" || gs.Spec.Capture == nil || !gs.Spec.Capture.Enabled || !gs.Spec.Capture.NodeDiagnostic {
 		return r.nodeFail(ctx, nc, "node diagnostics require cluster deployment opt-in and administrator spec.capture.nodeDiagnostic opt-in on this server")
 	}
 	if _, stop := nc.Annotations[stopRequestedAnnotation]; stop {
@@ -542,7 +544,7 @@ func (r *NetworkCaptureReconciler) reconcileNodeCapture(ctx context.Context, nc 
 		if nc.Annotations == nil {
 			nc.Annotations = map[string]string{}
 		}
-		nc.Annotations[nodeCaptureNamespaceAnnotation] = r.DiagnosticsNamespace
+		nc.Annotations[nodeCaptureNamespaceAnnotation] = diagnostics
 		nc.Annotations[capturePodUIDAnnotation] = string(pod.UID)
 		nc.Annotations[nodeCaptureNodeAnnotation] = pod.Spec.NodeName
 		nc.Annotations[nodeCaptureContainerAnnotation] = containerID

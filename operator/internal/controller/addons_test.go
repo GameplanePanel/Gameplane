@@ -67,6 +67,50 @@ func TestAddonReader_NoSFTPHostKeySecretWithoutTheAddon(t *testing.T) {
 	}
 }
 
+func TestAddonReader_NodeDiagnosticsFollowsTheAddon(t *testing.T) {
+	dir := t.TempDir()
+	reader := NewAddonReader(dir, "0.7.0", logr.Discard())
+	current := reader.NodeDiagnostics([]string{"games", "gameplane-system"}, logr.Discard())
+	record := func(namespace string) {
+		t.Helper()
+		writeAddonRecord(t, dir, addon.NodeDiagnostics, map[string]string{
+			"version": "0.7.0", "schema": "1", "namespace": namespace, "storageClass": "fast",
+		})
+		reader.Refresh()
+	}
+
+	reader.Refresh()
+	if got := current(); got != (NodeDiagnostics{}) {
+		t.Errorf("without the add-on = %+v, want none", got)
+	}
+	record("captures")
+	if got := current(); got != (NodeDiagnostics{Namespace: "captures", StorageClass: "fast"}) {
+		t.Errorf("with the add-on = %+v", got)
+	}
+	// The record is only a ConfigMap: it cannot point privileged workers at a
+	// namespace Gameplane uses.
+	for _, protected := range []string{"games", "gameplane-system"} {
+		record(protected)
+		if got := current(); got != (NodeDiagnostics{}) {
+			t.Errorf("protected namespace %s accepted: %+v", protected, got)
+		}
+	}
+	record("captures")
+	if got := current(); got.Namespace != "captures" {
+		t.Errorf("after a refused namespace = %+v, want captures again", got)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, string(addon.NodeDiagnostics))); err != nil {
+		t.Fatal(err)
+	}
+	reader.Refresh()
+	if got := current(); got != (NodeDiagnostics{}) {
+		t.Errorf("after the uninstall = %+v, want none", got)
+	}
+	if got := (AddonReader{}).NodeDiagnostics(nil, logr.Discard())(); got != (NodeDiagnostics{}) {
+		t.Errorf("without a reader = %+v, want none", got)
+	}
+}
+
 func TestAddonReader_DirFromEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	writeAddonRecord(t, dir, addon.DNS, map[string]string{"version": "0.7.0", "schema": "1"})

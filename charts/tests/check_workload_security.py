@@ -5,10 +5,18 @@ import tempfile
 
 import yaml
 
+from check_addon_lib import beside, built
 from check_gateway import CHART, one, render, settings
 
+ADDON = "gameplane-node-diagnostics"
 
-def check_reuse_values():
+
+def diagnostics(addon, objects, values=None, **options):
+    """Add the node diagnostics add-on (spec 058) to the objects of a rendered main chart."""
+    return beside(addon, objects, values, release=ADDON, **options)
+
+
+def check_reuse_values(addon):
     with tempfile.TemporaryDirectory() as directory:
         chart = Path(directory) / "chart"
         shutil.copytree(CHART, chart)
@@ -16,35 +24,27 @@ def check_reuse_values():
         old_values = yaml.safe_load(values_file.read_text())
         old_values["capture"].pop("nodeDiagnostics", None)
         values_file.write_text(yaml.safe_dump(old_values))
-        enabled = {"capture": {"enabled": True, "nodeDiagnostics": {"enabled": True}}}
-        objects = render(enabled, upgrade=True, chart=chart)
+        main = render({"capture": {"enabled": True}}, upgrade=True, chart=chart)
+        objects = diagnostics(addon, main)
         one(objects, "Namespace", "gameplane-diagnostics")
         quota = one(objects, "ResourceQuota", "gameplane-diagnostics")["spec"]["hard"]
         assert quota == {"persistentvolumeclaims": "10", "requests.storage": "10Gi", "pods": "20", "count/jobs.batch": "10"}
-        args = one(objects, "Deployment", "gameplane-operator")["spec"]["template"]["spec"]["containers"][0]["args"]
-        assert "--diagnostics-namespace=gameplane-diagnostics" in args
-        enabled["capture"]["nodeDiagnostics"]["maxCaptures"] = 0
-        render(enabled, upgrade=True, chart=chart, failure="maxCaptures must be positive")
-        enabled["capture"]["nodeDiagnostics"].pop("maxCaptures")
-        enabled["capture"]["nodeDiagnostics"]["namespace"] = ""
-        render(enabled, upgrade=True, chart=chart, failure="separate explicit")
+        # The operator follows the add-on's record instead of a flag.
+        assert one(objects, "ConfigMap", "gameplane-addon-node-diagnostics")["data"]["namespace"] == "gameplane-diagnostics"
+        diagnostics(addon, main, {"maxCaptures": 0}, failure="maxCaptures must be positive")
+        diagnostics(addon, main, {"namespace": ""}, failure="separate explicit")
 
 
-def check_namespace_separation():
+def check_namespace_separation(addon):
     operator = {"gameNamespaces": ["games-other"], "controlPlaneNamespace": "control",
                 "agentCASecretNamespace": "certificates", "moduleNamespace": "modules"}
+    main = render({"gamesNamespace": "games-main", "operator": operator, "capture": {"enabled": True}}, namespace="management")
     for namespace in ("games-main", "games-other", "control", "certificates", "modules", "management"):
-        render({"gamesNamespace": "games-main", "operator": operator,
-                "capture": {"enabled": True, "nodeDiagnostics": {"enabled": True, "namespace": namespace}}},
-               namespace="management", failure="separate explicit")
+        diagnostics(addon, main, {"namespace": namespace}, namespace="management", failure="separate explicit")
     for invalid in ("", "*", "games,other"):
-        render({"operator": {"gameNamespaces": [invalid]},
-                "capture": {"enabled": True, "nodeDiagnostics": {"enabled": True}}},
+        render({"operator": {"gameNamespaces": [invalid]}, "capture": {"enabled": True}},
                failure="explicit DNS-label namespace")
-    objects = render({"gamesNamespace": "games-main", "operator": operator,
-                      "capture": {"enabled": True, "nodeDiagnostics": {"enabled": True}}},
-                     namespace="management")
-    one(objects, "Namespace", "gameplane-diagnostics")
+    one(diagnostics(addon, main, namespace="management"), "Namespace", "gameplane-diagnostics")
 
 
 def check_admission_policies():
@@ -96,8 +96,14 @@ def check_admission_policies():
 
 def main():
     check_admission_policies()
-    check_reuse_values()
-    check_namespace_separation()
+    with built(ADDON) as addon:
+        check_reuse_values(addon)
+        check_namespace_separation(addon)
+        check_workloads(addon)
+    render({"podSecurity": {"version": "latest"}}, failure="must pin")
+
+
+def check_workloads(addon):
     defaults = render()
     assert not any(o["metadata"]["name"] == "gameplane-diagnostics" for o in defaults)
     games = one(defaults, "Namespace", "gameplane-games")
@@ -107,9 +113,9 @@ def main():
     assert "--restricted-workloads=true" in args  # even when capture is disabled
     assert not any(a.startswith("--diagnostics-namespace=") for a in args)
     values = {"podSecurity": {"enforceRestricted": True, "version": "v1.35"},
-              "capture": {"enabled": True, "nodeDiagnostics": {"enabled": True}},
+              "capture": {"enabled": True},
               "gateway": settings()}
-    objects = render(values)
+    objects = diagnostics(addon, render(values))
     assert one(objects, "Namespace", "gameplane-games")["metadata"]["labels"]["pod-security.kubernetes.io/enforce-version"] == "v1.35"
     assert one(objects, "Namespace", "gameplane-diagnostics")["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "privileged"
     quota = one(objects, "ResourceQuota", "gameplane-diagnostics")["spec"]["hard"]
@@ -120,10 +126,10 @@ def main():
     policy = one(objects, "NetworkPolicy", "gameplane-diagnostics")["spec"]
     assert policy["egress"] == [] and policy["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 9091}]
     one(objects, "NetworkPolicy", "gameplane-gateway-diagnostics")
+    capture = render({"capture": {"enabled": True}})
     for namespace in ("gameplane-games", "gameplane-system", "../host"):
-        render({"capture": {"enabled": True, "nodeDiagnostics": {"enabled": True, "namespace": namespace}}}, failure="separate explicit")
-    render({"capture": {"nodeDiagnostics": {"enabled": True}}}, failure="requires capture.enabled")
-    render({"podSecurity": {"version": "latest"}}, failure="must pin")
+        diagnostics(addon, capture, {"namespace": namespace}, failure="separate explicit")
+    diagnostics(addon, defaults, failure="requires capture.enabled")
 
 
 if __name__ == "__main__":

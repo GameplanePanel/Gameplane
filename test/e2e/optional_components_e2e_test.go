@@ -337,10 +337,15 @@ func TestOptionalComponents_Lifecycle(t *testing.T) {
 			t.Fatal("no node pod CIDRs to allow the in-cluster frps")
 		}
 
+		// The optional components are add-on charts (spec 058). They come first:
+		// the main upgrade below restarts the API, which then knows the bridge
+		// from its start instead of up to two minutes later.
+		uninstallAddonAfter(parent, "gameplane-mcp-server", ocNS)
+		uninstallAddonAfter(parent, "gameplane-audit-syslog-bridge", ocNS)
+		upgradeAddon(t, "gameplane-mcp-server", ocNS, "")
+		upgradeAddon(t, "gameplane-audit-syslog-bridge", ocNS,
+			"syslog.addr=e2e-syslog-sink:514,authSecretRef.name="+ocAuditSecret)
 		helmUpgradeReuse(ctx, t, append([]string{
-			"mcpServer.enabled=true",
-			"api.audit.webhook.syslogBridge.enabled=true",
-			"api.audit.webhook.syslogBridge.syslog.addr=e2e-syslog-sink:514",
 			"api.audit.webhook.authSecretRef.name=" + ocAuditSecret,
 		}, frpsAllow...)...)
 

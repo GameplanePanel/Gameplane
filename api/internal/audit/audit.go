@@ -128,6 +128,9 @@ type WebhookSink struct {
 	auth   string // optional Authorization header value; "" omits the header
 	client *http.Client
 	ch     chan Event
+	// current, when set, names the receiver instead of url and auth
+	// (NewFollowingWebhookSink).
+	current func() WebhookTarget
 
 	// Set by NewDurableWebhookSink (see webhook_delivery.go). With a store
 	// the sink delivers committed audit rows from a saved position, and ch
@@ -274,6 +277,10 @@ const (
 // stored row's chain hash; with a non-empty hash the payload carries the row
 // id and hash so a receiver can drop a repeated delivery.
 func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) deliveryResult {
+	target := s.target()
+	if target.URL == "" {
+		return deliveryRetry
+	}
 	reqCtx := context.WithoutCancel(ctx)
 	if dl, ok := ctx.Deadline(); ok {
 		var cancel context.CancelFunc
@@ -293,7 +300,7 @@ func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) deliver
 		slog.Warn("audit webhook marshal failed", "err", err)
 		return deliveryRetry
 	}
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, s.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, target.URL, bytes.NewReader(body))
 	if err != nil {
 		webhookEvents.WithLabelValues("failed").Inc()
 		slog.Warn("audit webhook build request failed", "err", err)
@@ -303,8 +310,8 @@ func (s *WebhookSink) deliver(ctx context.Context, e Event, hash string) deliver
 	if hash != "" {
 		req.Header.Set("Idempotency-Key", hash)
 	}
-	if s.auth != "" {
-		req.Header.Set("Authorization", s.auth)
+	if target.Auth != "" {
+		req.Header.Set("Authorization", target.Auth)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -582,7 +589,7 @@ func (a *Auditor) appendEvent(ctx context.Context, tx *sql.Tx, e Event) error {
 	if err := writeConfigTx(ctx, tx, headConfigKey, string(head)); err != nil {
 		return fmt.Errorf("write audit head: %w", err)
 	}
-	if a.webhook.durable() {
+	if a.webhook.durable() && a.webhook.active() {
 		if err := webhookPosition.ensureTx(ctx, tx, newID); err != nil {
 			return err
 		}
@@ -615,7 +622,11 @@ func (a *Auditor) notifyWebhook(e Event, stored bool) {
 		a.webhook.Wake()
 		return
 	}
-	a.webhook.Enqueue(e)
+	// Without a receiver this event has nowhere to wait: it has no row, and
+	// the buffer would fill up on an install that never gets one.
+	if a.webhook.active() {
+		a.webhook.Enqueue(e)
+	}
 }
 
 // notifyS3 is notifyWebhook for the S3 sink.
@@ -1286,7 +1297,8 @@ type retentionSink struct {
 
 func (a *Auditor) durableSinks() []retentionSink {
 	var sinks []retentionSink
-	if a.webhook.durable() {
+	// A receiver that is gone, maybe for good, must not hold rows forever.
+	if a.webhook.durable() && a.webhook.active() {
 		sinks = append(sinks, retentionSink{position: webhookPosition, events: webhookEvents})
 	}
 	if a.s3.durable() {

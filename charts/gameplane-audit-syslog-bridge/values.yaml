@@ -1,0 +1,61 @@
+# Gameplane add-on: the audit syslog bridge, a small HTTP-JSON to syslog relay. While this chart is
+# installed and api.audit.webhook.url of the main chart is empty, the API posts each audit event to
+# it, in order and with retry, and it forwards the event as RFC 5424 syslog to your collector. The
+# panel notices the add-on within two minutes, without a restart. Events recorded while the
+# bridge is away are sent once it is back.
+#
+# Install it under its own name, in the namespace of the gameplane release:
+#   helm install gameplane-audit-syslog-bridge oci://ghcr.io/gameplanepanel/charts/gameplane-audit-syslog-bridge \
+#     --version <Gameplane version> -n <namespace> --set syslog.addr=syslog.example:514
+
+image:
+  # Empty = the registry and tag of the main install.
+  registry: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+  # Pin the image by digest: {audit-syslog-bridge: "sha256:..."}.
+  digests: {}
+  pullSecrets: []
+
+syslog:
+  addr: ""        # collector host:port, e.g. syslog.example:514 (required)
+  # tcp is recommended: udp gives no delivery confirmation (a down collector still shows
+  # result=sent), and audit records over ~64 KiB exceed the single-datagram limit.
+  network: tcp    # tcp | udp
+  tls: false      # wrap a tcp connection in (verified) TLS
+# Token the API sends and the bridge requires, so no other pod can inject records. Empty: the chart
+# generates one in the Secret gameplane-audit-syslog-bridge-token (kept on uninstall), which the API
+# reads. A Secret of your own must also be named in api.audit.webhook.authSecretRef of the main
+# chart. Offline renders (helm template, Argo CD) must name one: they cannot see the generated Secret.
+authSecretRef:
+  name: ""
+  key: token
+appName: gameplane-audit
+facility: local0  # RFC 5424 facility: kern/user/daemon/auth/.../local0..local7
+severity: info    # emerg/alert/crit/err/warning/notice/info/debug
+replicas: 1
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+pdb: { enabled: false }
+resources: {}
+
+# The main install, for renders without a cluster (helm template). On a live cluster these are
+# read from the main install and may stay empty.
+main:
+  version: ""
+  gamesNamespaces: ""
+  networkPolicies: null
+  apiEnabled: null
+  operatorEnabled: null
+  standalone: null
+  podSecurityVersion: ""
+  # Empty = the release namespace.
+  controlPlaneNamespace: ""
+  # Comma-separated lists and mode of the main chart's networkPolicies; empty = its defaults.
+  apiServerCIDRs: ""
+  kubeletCIDRs: ""
+  privateCIDRs: ""
+  ciliumPolicies: ""

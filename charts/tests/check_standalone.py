@@ -290,7 +290,7 @@ def main():
     values = {
         "operator": {"enabled": False}, "api": {"standalone": True},
         "clusterOps": {"enabled": True},
-        "mcpServer": {"enabled": True}, "capture": {"enabled": True},
+        "capture": {"enabled": True},
     }
     for upgrade in (False, True):
         objects = render(values, upgrade=upgrade, include_crds=True)
