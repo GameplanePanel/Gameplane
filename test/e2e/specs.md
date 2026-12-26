@@ -161,14 +161,24 @@ two copies under continuous writes (`TestBundledDB_SurvivesLosingCopies`), a
 replaced certificate authority (`TestBundledDB_RenewedCA`), uninstall and
 reinstall (`TestBundledDB_UninstallKeepsDatabase`) and a panel-only release on
 its own bundled database, with a rotation of the panel key while a cluster is
-registered (`TestStandaloneBundledDB_Lifecycle`).
+registered (`TestStandaloneBundledDB_Lifecycle`). The rotation drill holds
+the API at zero through a Helm maintenance revision and takes separate
+backups and verified checkpoints for the old and new keys. It rejects a
+missing digest, `fresh` and the stale pre-rotation checkpoint. Helm must
+restart one API replica with the new filename and the registered cluster
+must still answer.
 `TestBundledDB_Backup` covers the daily backup and its restore, and
 `TestBundledDB_Recovery` deletes the database and its volumes, then also the
 backup volume, and each time gets the panel back by running the command
 blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there (stop and
 restore, end the restored sign-ins, review, remove a grant and an account,
-start), the second time from the S3 server of `fixtures/s3-store.yaml`. It
-checks that a restore that fails leaves the panel stopped, that the panel
+start), the second time from the S3 server of `fixtures/s3-store.yaml`.
+The drill pins both the local dump name and S3 snapshot to a checkpoint taken
+with API writers stopped. It verifies that checkpoint before invalidating
+restored credentials, checks that pending accounts stay disabled and earlier
+review decisions survive, and refuses to remove a primary binding or a grant
+for a different namespace UID. It checks that a failed restore leaves
+the panel stopped, that the panel
 starts with as many Pods as before, and that a sign-in, a personal MCP token,
 a share link, an SFTP session, an account and a grant that were ended or
 removed after the backup cannot be used afterwards. `TestBundledDB_NewInstall`
@@ -547,6 +557,7 @@ This module *is* a test tier; it carries no unit tests of its own and no `.testc
 - **`buckets.sh verify`** — the "e2e bucket coverage" CI job, structural proof every test is in exactly one bucket.
 - **CI's per-bucket jobs** — `operator`, `api-auth`, `api-roles`, `api-rbac`, `api-agent`, `api-mods`, `ratelimit`, `bot-fast`, `multicluster`, `upgrade` all run against a real kind cluster per job; `bot-heavy` is bucketed but never scheduled (see Non-goals).
 - **`postgres-availability`** runs alone at the end of the `e2e postgres` job. `TestUpgrade_PostgresAvailability` creates a user/session before migrating a live combined PostgreSQL Deployment from RollingUpdate to Recreate, watches API containers for overlapping writers, verifies the populated audit chain, then scales the database fixture down/up. A direct API Pod connection verifies failing readiness, healthy liveness, generic session 503s, no API restart, and recovery with the original session. It must not run in parallel with other tests because it upgrades the shared release and interrupts storage.
+- **`postgres-upgrade`** runs `TestUpgrade_PostgresFromPreviousRelease` on a dedicated cluster. It fences the published API, takes a custom-format dump, checks the independent audit head, activates the reset twice and verifies a single activation event and the recovery checkpoint. The upgraded API must accept the original session, preserve the primary role and settings, and show the retired namespace grant in the review queue.
 - **`joincoverage.sh`/`joincoverage_test.sh`** — reports which games/protocols the bot suite actually reaches JoinDepth on, cross-referenced with `internal/specs.md`'s JoinDepth model.
 
 ## References
