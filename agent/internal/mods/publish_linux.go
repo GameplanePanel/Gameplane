@@ -10,22 +10,34 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/GameplanePanel/gameplane/agent/internal/filepublish"
 	"golang.org/x/sys/unix"
 )
 
-func publishMod(root *os.Root, src, dst string, swap bool) error {
+var errRenameFlags = errors.New("content volume lacks rename flags")
+
+func (p modPublication) renameEntry(src string, swap bool) error {
 	flags := uint(unix.RENAME_NOREPLACE)
 	if swap {
 		flags = unix.RENAME_EXCHANGE
 	}
-	dir, err := root.Open(".")
+	dir, err := p.root.Open(".")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = dir.Close() }()
 	fd := int(dir.Fd())
-	return unix.Renameat2(fd, src, fd, dst, flags)
+	rename := p.renameat2
+	if rename == nil {
+		rename = unix.Renameat2
+	}
+	err = rename(fd, src, fd, p.name, flags)
+	if filepublish.Unsupported(err) {
+		return fmt.Errorf("%w: %w", errRenameFlags, err)
+	}
+	return err
 }
+
 func (p modPublication) publishFiles(ctx context.Context, src string, info fs.FileInfo) error {
 	old, err := p.root.Lstat(p.name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -44,7 +56,11 @@ func (p modPublication) publishFiles(ctx context.Context, src string, info fs.Fi
 		if p.previous != nil && p.previous.name == p.name {
 			return errContentChanged
 		}
-		return publishMod(p.root, src, p.name, false)
+		err := p.renameEntry(src, false)
+		if errors.Is(err, errRenameFlags) {
+			return p.publishReserved(ctx, src, info, "")
+		}
+		return err
 	}
 	if old.IsDir() != info.IsDir() || !old.IsDir() && !old.Mode().IsRegular() {
 		return errors.New("incompatible content type")
@@ -52,13 +68,18 @@ func (p modPublication) publishFiles(ctx context.Context, src string, info fs.Fi
 	if p.previous != nil && !os.SameFile(old, p.previous.info) {
 		return errContentChanged
 	}
-	return p.exchangeAndCleanup(src, info, old, p.root.RemoveAll)
+	err = p.exchangeAndCleanup(src, info, old, p.root.RemoveAll)
+	// Never retry a failed undo. A swap might already have taken effect.
+	if errors.Is(err, errRenameFlags) && !errors.Is(err, errContentChanged) {
+		return p.replaceReserved(ctx, src, info, old)
+	}
+	return err
 }
 
 func (p modPublication) exchangeAndCleanup(src string, info, old fs.FileInfo, remove func(string) error) error {
 	// A same-name update swaps the complete file or directory atomically.
 	// It must never erase the old folder before the new one is in place.
-	if err := publishMod(p.root, src, p.name, true); err != nil {
+	if err := p.renameEntry(src, true); err != nil {
 		return fmt.Errorf("swap content: %w", err)
 	}
 	if !sameEntry(p.root, src, old) || !sameEntry(p.root, p.name, info) {
@@ -76,7 +97,7 @@ func (p modPublication) undoSwap(src string, info fs.FileInfo) error {
 	if !sameEntry(p.root, p.name, info) {
 		return errContentChanged
 	}
-	if err := publishMod(p.root, src, p.name, true); err != nil {
+	if err := p.renameEntry(src, true); err != nil {
 		return fmt.Errorf("restore previous content: %w", errors.Join(errContentChanged, err))
 	}
 	return errContentChanged

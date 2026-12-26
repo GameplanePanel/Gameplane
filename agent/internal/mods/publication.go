@@ -46,10 +46,17 @@ func (h *handler) listed(name string, info fs.FileInfo) bool {
 }
 
 func (old *installedContent) matches(root *os.Root) bool {
+	return old.matchesAt(root, "")
+}
+
+func (old *installedContent) matchesAt(root *os.Root, name string) bool {
 	if old == nil {
 		return true
 	}
-	info, err := root.Lstat(old.name)
+	if name == "" {
+		name = old.name
+	}
+	info, err := root.Lstat(name)
 	if err != nil || !os.SameFile(info, old.info) || info.Size() != old.info.Size() || !info.ModTime().Equal(old.info.ModTime()) {
 		return false
 	}
@@ -62,6 +69,8 @@ type modPublication struct {
 	name      string
 	exclusive bool
 	previous  *installedContent
+	// Tests can model a filesystem that rejects rename flags per publication.
+	renameat2 func(int, string, int, string, uint) error
 }
 
 // Create and keep the temporary file on the selected volume. The named
