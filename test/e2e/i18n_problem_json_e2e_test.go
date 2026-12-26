@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,41 +15,17 @@ import (
 // the plain-text body.
 const i18nProblemAccept = "application/json, application/problem+json"
 
-// rawDo sends one request through the client's cookie jar, so the session
-// cookie rides along, and returns the status, Content-Type and raw body. It
-// exists because APIClient.Do cannot set an Accept header.
+// rawDo scopes content negotiation to this request while sharing the
+// session and the caller's mutation retry policy.
 func rawDo(t *testing.T, cli *APIClient, method, path string, body any, accept string) (int, string, []byte) {
 	t.Helper()
-	var br io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal body: %v", err)
-		}
-		br = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), method, cli.BaseURL+path, br)
-	if err != nil {
-		t.Fatalf("new request %s %s: %v", method, path, err)
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if isMutation(method) {
-		req.Header.Set("X-Gameplane-CSRF", cli.CSRF)
-	}
-	if accept != "" {
-		req.Header.Set("Accept", accept)
-	}
-	resp, err := cli.HTTP.Do(req)
+	request := *cli
+	request.accept = accept
+	resp, raw, err := request.DoContext(t.Context(), method, path, body)
 	if err != nil {
 		t.Fatalf("do %s %s: %v", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read %s %s: %v", method, path, err)
-	}
 	return resp.StatusCode, resp.Header.Get("Content-Type"), raw
 }
 
@@ -95,8 +70,8 @@ func TestAPI_I18n_ProblemJSON(t *testing.T) {
 	t.Parallel()
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
+	admin.retryMutationLimit = true
 
 	username, password, id := envInstance.CreateUser(t, admin, "viewer", "e2e-i18n-pj")
 	t.Cleanup(func() {
@@ -107,6 +82,7 @@ func TestAPI_I18n_ProblemJSON(t *testing.T) {
 	})
 	viewer := envInstance.APIClient(t, username, password)
 	defer viewer.Close()
+	viewer.retryMutationLimit = true
 
 	// Forbidden: a plain viewer cannot create a server. The RBAC middleware
 	// rejects the request before the body is read.

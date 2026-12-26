@@ -85,6 +85,7 @@ func TestAPIClient_MutationRetry(t *testing.T) {
 		statuses    []int
 	}{
 		{"created", true, false, "30", []int{429, 201}},
+		{"consecutive limits", true, false, "30", []int{429, 429, 201}},
 		{"denied", true, false, "30", []int{429, 403}},
 		{"conflict", true, false, "30", []int{429, 409}},
 		{"unavailable", true, false, "30", []int{429, 503}},
@@ -153,6 +154,36 @@ func TestAPIClient_MutationRetry(t *testing.T) {
 			})
 		})
 	}
+	t.Run("problem response", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			const problem = "application/problem+json"
+			calls := 0
+			send := mutationRetryTransport(func(req *http.Request) (*http.Response, error) {
+				if req.Body == nil {
+					t.Fatal("missing JSON request body")
+				}
+				defer req.Body.Close()
+				calls++
+				raw, err := io.ReadAll(req.Body)
+				if calls > 2 || err != nil || string(raw) != `{"enabled":false}` || req.Method != http.MethodPut ||
+					req.Header.Get("X-Gameplane-CSRF") != "fixture-csrf" || req.Header.Get("Accept") != problem ||
+					req.Header.Get("Content-Type") != "application/json" {
+					t.Fatalf("attempt %d lost the negotiated JSON request", calls)
+				}
+				if calls == 1 {
+					return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"1"}}, Body: http.NoBody}, nil
+				}
+				return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{"Content-Type": {problem}},
+					Body: io.NopCloser(strings.NewReader(`{"messageId":"server.forbidden"}`))}, nil
+			})
+			cli := &APIClient{BaseURL: "https://fixture.invalid", HTTP: &http.Client{Transport: send},
+				CSRF: "fixture-csrf", retryMutationLimit: true}
+			status, id, _ := ssoRulesProblem(t, cli, http.MethodPut, "/admin/config/auth", map[string]bool{"enabled": false})
+			if status != http.StatusForbidden || id != "server.forbidden" || calls != 2 || cli.accept != "" {
+				t.Fatalf("problem response or client changed: %d %q, %d attempts, Accept %q", status, id, calls, cli.accept)
+			}
+		})
+	})
 }
 
 // TestAPI_ModuleUpload_ExtractionStaysWithinBudget checks, through the real
@@ -186,6 +217,7 @@ func TestAPI_ModuleUpload_ExtractionStaysWithinBudget(t *testing.T) {
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
 	cli := envInstance.APIClient(t, adminUsername, adminPassword)
+	cli.retryMutationLimit = true
 	defer cli.Close()
 
 	uploadPath := "/modules/sources/" + srcName + "/upload"

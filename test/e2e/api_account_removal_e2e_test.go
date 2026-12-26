@@ -128,13 +128,14 @@ func TestAPI_AccountRemoval_RevokesSharesAndAllowsSSOReprovision(t *testing.T) {
 	email := sub + "@e2e.example"
 
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
+	admin.retryMutationLimit = true
 
 	apiBase, idpBase := oidcHelmPorts(t)
 
 	// --- An SSO user who owns a GameServer and shares it ------------------
 	sso, firstID := oidcHelmSession(t, apiBase, idpBase, sub, email, []string{oidcHelmAdminGroup})
+	sso.retryMutationLimit = true
 	t.Cleanup(func() {
 		r, _, _ := admin.Delete("/users/" + strconv.FormatInt(firstID, 10))
 		if r != nil {

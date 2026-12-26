@@ -509,6 +509,7 @@ type APIClient struct {
 	stop               func()
 	retryMutationLimit bool
 	serverUID          string
+	accept             string
 }
 
 // APIClient logs in as username/password against the in-cluster API
@@ -677,6 +678,9 @@ func (c *APIClient) doOnce(ctx context.Context, method, path string, body any) (
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", contentType)
+	}
+	if c.accept != "" {
+		req.Header.Set("Accept", c.accept)
 	}
 	if c.serverUID != "" {
 		req.Header.Set("X-Gameplane-Server-UID", c.serverUID)
