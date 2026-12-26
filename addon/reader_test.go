@@ -2,8 +2,10 @@ package addon
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -242,5 +244,47 @@ func TestReaderRun(t *testing.T) {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not stop when its context ended")
+	}
+}
+
+// A record that is replaced while its keys are read must not be taken for a
+// broken one: the reader reads again until two reads agree.
+func TestSettled(t *testing.T) {
+	before := map[string]string{}
+	torn := map[string]string{"schema": "1"}
+	after := map[string]string{"version": "0.7.0", "schema": "1"}
+	failed := errors.New("read failed")
+	sequence := func(steps ...any) func() (map[string]string, error) {
+		i := 0
+		return func() (map[string]string, error) {
+			step := steps[min(i, len(steps)-1)]
+			i++
+			if err, ok := step.(error); ok {
+				return nil, err
+			}
+			return step.(map[string]string), nil
+		}
+	}
+	for name, tc := range map[string]struct {
+		read func() (map[string]string, error)
+		want map[string]string
+		err  error
+	}{
+		"steady":           {read: sequence(after), want: after},
+		"absent":           {read: sequence(before), want: before},
+		"appears mid-read": {read: sequence(torn, after), want: after},
+		"goes mid-read":    {read: sequence(torn, before), want: before},
+		"first read fails": {read: sequence(failed), err: failed},
+		"later read fails": {read: sequence(torn, failed), err: failed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := settled(tc.read)
+			if !errors.Is(err, tc.err) || !maps.Equal(got, tc.want) {
+				t.Errorf("settled = %v, %v; want %v, %v", got, err, tc.want, tc.err)
+			}
+		})
+	}
+	if _, err := settled(sequence(torn, after, torn, after, torn, after)); err == nil {
+		t.Error("a record that never settles was accepted")
 	}
 }
