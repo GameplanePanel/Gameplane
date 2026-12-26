@@ -40,6 +40,8 @@ export function AddonList() {
   const usable = install?.allowed && install.available;
   const rowProps = {
     panelVersion,
+    // Each refresh renders the age of a run again.
+    now: query.dataUpdatedAt,
     // Installed rows keep the room of the buttons the others have.
     withButtons: usable,
     onAct: (entry: AddonEntry) => { if (entry.action) setDialog({ name: entry.name, action: entry.action }); },
@@ -93,9 +95,10 @@ function Footer({ install }: { install: AddonInstall | undefined }) {
   );
 }
 
-function AddonRow({ entry, panelVersion, withButtons = false, onAct, mobile = false, className = "" }: {
+function AddonRow({ entry, panelVersion, now, withButtons = false, onAct, mobile = false, className = "" }: {
   entry: AddonEntry;
   panelVersion: string;
+  now: number;
   withButtons?: boolean;
   onAct: (entry: AddonEntry) => void;
   mobile?: boolean;
@@ -134,7 +137,7 @@ function AddonRow({ entry, panelVersion, withButtons = false, onAct, mobile = fa
           <div className="flex shrink-0 items-center gap-4">
             {version}
             <div className="flex min-w-28 justify-end">{chip}</div>
-            {withButtons && <div className="flex min-w-20 justify-end">{button}</div>}
+            {withButtons && <div className="flex min-w-24 justify-end">{button}</div>}
           </div>
         )}
       </div>
@@ -143,7 +146,7 @@ function AddonRow({ entry, panelVersion, withButtons = false, onAct, mobile = fa
           {intl.formatMessage(badge.text, {
             version: panelVersion,
             user: run?.requestedBy,
-            ago: run && relative(...startedAgo(run.startedAt, Date.now())),
+            ago: run && relative(...startedAgo(run.startedAt, now)),
             error: run?.error,
           })}
         </p>
