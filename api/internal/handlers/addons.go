@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/GameplanePanel/gameplane/addon"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 )
 
 // AddonSource is the state of the add-ons as the API knows it. *addon.Reader
@@ -32,6 +33,12 @@ type addonEntry struct {
 	InstallCommand string `json:"installCommand,omitempty"`
 	// UpgradeCommand is given for an add-on that is behind the panel.
 	UpgradeCommand string `json:"upgradeCommand,omitempty"`
+	// Manager is set when something other than Helm manages the add-on, Action
+	// is what this user can start now, and Run is a run that is going on or
+	// failed. All three need the installer (addon_runs.go).
+	Manager addon.Manager `json:"manager,omitempty"`
+	Action  addon.Action  `json:"action,omitempty"`
+	Run     *addonRunView `json:"run,omitempty"`
 }
 
 // releaseVersion matches a version a chart is published under. A development
@@ -70,8 +77,27 @@ func addonHelmCommand(verb string, n addon.Name, version, namespace string) stri
 // administrators only, and it is mounted in the signed-in group: nothing
 // about add-ons is shown before sign-in.
 func MountAddons(r chi.Router, source AddonSource, version, namespace string) {
-	r.Get("/admin/addons", func(w http.ResponseWriter, _ *http.Request) {
+	MountAddonsWithInstaller(r, source, version, namespace, nil)
+}
+
+// MountAddonsWithInstaller is MountAddons for a panel that can install add-ons
+// itself. A nil installer means the setting is off, which is the default.
+func MountAddonsWithInstaller(r chi.Router, source AddonSource, version, namespace string, installer *AddonInstaller) {
+	r.Get("/admin/addons", func(w http.ResponseWriter, req *http.Request) {
 		statuses := source.Snapshot()
+		var runs *addonRuns
+		var install *addonInstallState
+		if installer != nil {
+			install = &addonInstallState{Allowed: auth.UserFromContext(req.Context()).IsPrimaryAdmin()}
+			var err error
+			if runs, err = installer.read(req.Context()); err != nil {
+				// The list and its commands do not depend on the installer.
+				installer.Logger.Warn("add-on installer not read", "err", err)
+				runs = nil
+			} else {
+				install.Available, install.Version = runs.fresh, runs.installer.Version
+			}
+		}
 		entries := make([]addonEntry, 0, len(statuses))
 		for _, status := range statuses {
 			entry := addonEntry{
@@ -87,11 +113,19 @@ func MountAddons(r chi.Router, source AddonSource, version, namespace string) {
 			if status.State == addon.StateBehind {
 				entry.UpgradeCommand = addonUpgradeCommand(status.Name, version, namespace)
 			}
+			if runs != nil {
+				runs.fill(&entry, status, install.Allowed)
+			}
 			entries = append(entries, entry)
 		}
 		writeJSON(w, struct {
 			PanelVersion string       `json:"panelVersion"`
 			Addons       []addonEntry `json:"addons"`
-		}{PanelVersion: strings.TrimPrefix(version, "v"), Addons: entries})
+			// Install is absent while installing from the panel is off.
+			Install *addonInstallState `json:"install,omitempty"`
+		}{PanelVersion: strings.TrimPrefix(version, "v"), Addons: entries, Install: install})
 	})
+	if installer != nil {
+		mountAddonRuns(r, source, installer)
+	}
 }
