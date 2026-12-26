@@ -1,0 +1,116 @@
+# Gameplane add-on: the telemetry receiver. It accepts the anonymous usage
+# reports of Gameplane panels on /ingest and serves their totals. A panel in
+# the same namespace sends its reports here by itself, unless
+# api.telemetry.endpoint of the main chart names another endpoint.
+#
+# Install it under its own name, in the namespace of the gameplane release:
+#   helm install gameplane-telemetry-receiver \
+#     oci://ghcr.io/gameplanepanel/charts/gameplane-telemetry-receiver \
+#     --version <Gameplane version> -n <namespace>
+
+image:
+  # Empty = the registry and tag of the main install.
+  registry: ""
+  tag: ""
+  pullPolicy: IfNotPresent
+  # Pin the image by digest: {telemetry-receiver: "sha256:..."}.
+  digests: {}
+  pullSecrets: []
+
+# Must stay 1 while persistence is enabled: the SQLite file on the volume has
+# a single writer, so the chart fails the render otherwise.
+replicas: 1
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+pdb: { enabled: false }
+resources: {}
+
+# Aggregate storage (SQLite on a volume mounted at /data). With persistence
+# disabled an emptyDir is used instead and every aggregate is lost when the
+# pod restarts. The volume is kept by `helm uninstall`; delete it by hand
+# when the data is no longer wanted.
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClassName: ""
+
+# The shared token panels send as their Authorization header
+# (api.telemetry.authSecretRef of the main chart). Name the same Secret here
+# and the receiver rejects reports without it.
+authSecretRef:
+  name: ""
+  key: token
+
+# Private dashboard (spec 022). The dashboard listener only starts when
+# tokenSecretRef.name names a Secret holding the dashboard token.
+dashboard:
+  tokenSecretRef:
+    name: ""
+    key: token
+  # Extra NetworkPolicy peers allowed to reach the dashboard port
+  # (port-forward works without any). Each item is a NetworkPolicyPeer,
+  # e.g. {namespaceSelector: {matchLabels: {team: ops}}}.
+  ingressFrom: []
+
+# Serve the public aggregate counters on GET /v1/summary.
+publicSummary:
+  enabled: false
+
+# Optional HMAC pepper for install IDs, sourced from a Secret. Empty name =
+# the receiver generates one and keeps it in its database.
+pepperSecretRef:
+  name: ""
+  key: pepper
+
+# Daily aggregate retention in days. Minimum 365 (the receiver refuses to
+# start below that).
+retentionDays: 730
+# Per-install activity record expiry in days. Minimum 31.
+activityExpiryDays: 90
+# Accepted reports per source address per UTC day; 0 = unlimited.
+ingestSourceDailyLimit: 20
+# CIDRs whose X-Forwarded-For header is trusted for the source address.
+trustedProxyCIDRs: []
+
+# Proof-of-work on report ingestion (spec 022 FR-039, OD-5). Off by default;
+# a provider turns it on for a public endpoint. While on, every report must
+# carry a solved challenge from GET /v1/challenge. The difficulty is 0 bits
+# (or minBits) up to targetPerMinute challenges a minute, rises with the
+# request rate up to maxBits, and falls one bit every 5 minutes. Installs
+# refuse challenges above 26 bits, so maxBits may not exceed 26.
+#
+# claimBits applies even while enabled is false: the first report of an
+# install ID the receiver has never seen must carry a solved challenge of at
+# least this many bits (about a second of CPU at 20), so creating installs in
+# bulk is costly. Known installs never solve anything for it. 0 turns it off;
+# at most 26.
+ingestPow:
+  enabled: false
+  targetPerMinute: 60
+  minBits: 0
+  maxBits: 22
+  claimBits: 20
+
+# Scrape the receiver with the Prometheus operator. The receiver serves
+# /metrics only on its dashboard listener, behind the dashboard token, so
+# this needs dashboard.tokenSecretRef.name.
+serviceMonitor:
+  enabled: false
+  labels: {}
+  # Namespace of the Prometheus that scrapes; opens the dashboard port to it
+  # when the main install has network rules on.
+  scrapeNamespaceSelector: {}
+
+# The main install, for renders without a cluster (helm template, Argo CD).
+# On a live cluster these are read from the main install and may stay empty.
+main:
+  version: ""
+  gamesNamespaces: ""
+  networkPolicies: null
+  apiEnabled: null
+  operatorEnabled: null
+  standalone: null
+  podSecurityVersion: ""

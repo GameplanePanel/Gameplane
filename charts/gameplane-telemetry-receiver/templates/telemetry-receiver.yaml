@@ -1,18 +1,13 @@
-{{- /* Only deploy the receiver when it's actually the telemetry target:
-       enabled AND no explicit api.telemetry.endpoint (an explicit endpoint
-       points the API elsewhere, so the receiver would sit idle — the API
-       auto-wires to it only when endpoint is empty, mirroring this
-       condition in api.yaml). */ -}}
-{{- if and (eq (include "gameplane.apiEnabled" .) "true") .Values.api.telemetry.receiver.enabled (not .Values.api.telemetry.endpoint) }}
-{{- $r := .Values.api.telemetry.receiver }}
 {{- /*
-  Every key added after v0.2.0-beta.8 may be absent after `helm upgrade
-  --reuse-values` (F-214), so each is read through a guard: a missing block
-  becomes an empty dict, and hasKey (not `default`) keeps an explicit 0 or
-  false the operator set. Absent keys fall back to the values.yaml defaults.
-  In particular: an absent persistence block (an upgrade with --reuse-values
-  from beta.8) counts as disabled, so the upgrade adds no PVC.
-*/}}
+The telemetry receiver, as the main chart rendered it before spec 058: same
+object names, labels and ports, so a volume handed over by the main release
+is adopted and the panel finds the Service where it was.
+*/ -}}
+{{- include "gameplane-lib.preflight" (dict "root" . "requires" (list "apiEnabled")) }}
+{{- $install := include "gameplane-lib.install" . | fromJson }}
+{{- $r := .Values }}
+{{- /* A key the operator removed from the values reads as its default: hasKey
+       (not `default`) keeps an explicit 0 or false. */}}
 {{- $persistence := $r.persistence | default dict }}
 {{- $persistenceEnabled := ternary $persistence.enabled false (hasKey $persistence "enabled") }}
 {{- $dashboard := $r.dashboard | default dict }}
@@ -20,19 +15,15 @@
 {{- $pepper := $r.pepperSecretRef | default dict }}
 {{- $publicSummary := $r.publicSummary | default dict }}
 {{- if and $persistenceEnabled (gt (int $r.replicas) 1) }}
-{{- fail "api.telemetry.receiver.replicas must be 1 while api.telemetry.receiver.persistence.enabled is true: the SQLite store has a single writer" }}
+{{- fail "replicas must be 1 while persistence.enabled is true: the SQLite store has a single writer" }}
 {{- end }}
 {{- if and (hasKey $r "retentionDays") (lt (int $r.retentionDays) 365) }}
-{{- fail "api.telemetry.receiver.retentionDays must be at least 365 (spec 022 OD-3)" }}
+{{- fail "retentionDays must be at least 365 (spec 022 OD-3)" }}
 {{- end }}
 {{- if and (hasKey $r "activityExpiryDays") (lt (int $r.activityExpiryDays) 31) }}
-{{- fail "api.telemetry.receiver.activityExpiryDays must be at least 31 (spec 022 OD-4)" }}
+{{- fail "activityExpiryDays must be at least 31 (spec 022 OD-4)" }}
 {{- end }}
-{{- /*
-  Proof-of-work (spec 022 FR-039, R21, OD-5). The whole block may be absent
-  after --reuse-values from a release before it (F-214); absent keys fall
-  back to the values.yaml defaults, with proof-of-work off.
-*/}}
+{{- /* Proof-of-work (spec 022 FR-039, R21, OD-5). */}}
 {{- $pow := $r.ingestPow | default dict }}
 {{- $powEnabled := ternary $pow.enabled false (hasKey $pow "enabled") }}
 {{- $powTarget := ternary $pow.targetPerMinute 60 (hasKey $pow "targetPerMinute") }}
@@ -40,16 +31,16 @@
 {{- $powMax := ternary $pow.maxBits 22 (hasKey $pow "maxBits") }}
 {{- $powClaim := ternary $pow.claimBits 20 (hasKey $pow "claimBits") }}
 {{- if or (lt (int64 $powClaim) 0) (gt (int64 $powClaim) 26) }}
-{{- fail "api.telemetry.receiver.ingestPow.claimBits must be between 0 and 26, the hardest challenge an install solves" }}
+{{- fail "ingestPow.claimBits must be between 0 and 26, the hardest challenge an install solves" }}
 {{- end }}
 {{- if lt (int64 $powTarget) 1 }}
-{{- fail "api.telemetry.receiver.ingestPow.targetPerMinute must be at least 1 (spec 022 OD-5)" }}
+{{- fail "ingestPow.targetPerMinute must be at least 1 (spec 022 OD-5)" }}
 {{- end }}
 {{- if gt (int64 $powMax) 26 }}
-{{- fail "api.telemetry.receiver.ingestPow.maxBits must be at most 26, the hardest challenge an install solves (spec 022 OD-5)" }}
+{{- fail "ingestPow.maxBits must be at most 26, the hardest challenge an install solves (spec 022 OD-5)" }}
 {{- end }}
 {{- if lt (int64 $powMax) (int64 $powMin) }}
-{{- fail "api.telemetry.receiver.ingestPow.maxBits must be at least minBits (spec 022 OD-5)" }}
+{{- fail "ingestPow.maxBits must be at least minBits (spec 022 OD-5)" }}
 {{- end }}
 {{- if $persistenceEnabled }}
 apiVersion: v1
@@ -57,7 +48,11 @@ kind: PersistentVolumeClaim
 metadata:
   name: gameplane-telemetry-receiver-data
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
+  annotations:
+    # The aggregates outlive `helm uninstall`. Helm reads this mark from the
+    # release, so it must be here and not only on the live object.
+    helm.sh/resource-policy: keep
 spec:
   accessModes: [ReadWriteOnce]
   {{- with $persistence.storageClassName }}
@@ -77,7 +72,7 @@ kind: Deployment
 metadata:
   name: gameplane-telemetry-receiver
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   replicas: {{ $r.replicas }}
   # One writer owns the SQLite file, so a rollout must stop the old pod
@@ -90,9 +85,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: gameplane-telemetry-receiver
-        {{- include "gameplane.labels" . | nindent 8 }}
+        {{- include "gameplane-lib.labels" . | nindent 8 }}
     spec:
-      {{- include "gameplane.placement" $r | nindent 6 }}
+      {{- include "gameplane-lib.placement" $r | nindent 6 }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -102,8 +97,8 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: receiver
-          image: {{ include "gameplane.telemetryReceiverImage" . }}
-          imagePullPolicy: {{ include "gameplane.imagePullPolicy" . }}
+          image: {{ include "gameplane-lib.image" (list . "telemetry-receiver") }}
+          imagePullPolicy: {{ include "gameplane-lib.imagePullPolicy" . }}
           env:
             - { name: LISTEN_ADDR, value: ":8080" }
             - { name: DATA_DIR, value: "/data" }
@@ -144,7 +139,8 @@ spec:
                   name: {{ $pepper.name }}
                   key:  {{ $pepper.key | default "pepper" }}
             {{- end }}
-            {{- if .Values.api.telemetry.authSecretRef.name }}
+            {{- $auth := $r.authSecretRef | default dict }}
+            {{- if $auth.name }}
             # Require the same shared token the API sends as its
             # Authorization header, so the receiver rejects POSTs from
             # other in-cluster workloads. Sourced from the Secret, never
@@ -152,8 +148,8 @@ spec:
             - name: AUTH_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.api.telemetry.authSecretRef.name }}
-                  key:  {{ .Values.api.telemetry.authSecretRef.key }}
+                  name: {{ $auth.name }}
+                  key:  {{ $auth.key | default "token" }}
             {{- end }}
           ports:
             - { name: http, containerPort: 8080 }
@@ -178,7 +174,7 @@ spec:
           # Persistence is disabled: aggregates are lost when the pod restarts.
           emptyDir: {}
           {{- end }}
-      {{- with .Values.image.pullSecrets }}
+      {{- with (.Values.image | default dict).pullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
 ---
@@ -189,7 +185,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     app.kubernetes.io/name: gameplane-telemetry-receiver
-    {{- include "gameplane.labels" . | nindent 4 }}
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   selector: { app.kubernetes.io/name: gameplane-telemetry-receiver }
   ports:
@@ -197,14 +193,15 @@ spec:
     {{- if $dashboardToken.name }}
     - { name: dashboard, port: 8081, targetPort: dashboard }
     {{- end }}
-{{- if .Values.networkPolicies.enabled }}
+{{- /* Network rules follow the main install (contracts/charts.md rule 6). */}}
+{{- if $install.networkPolicies }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: gameplane-telemetry-receiver
   namespace: {{ .Release.Namespace }}
-  labels: {{- include "gameplane.labels" . | nindent 4 }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -223,7 +220,7 @@ spec:
       dashboard listener (8081) behind Bearer auth, so the dashboard port is
       opened only when a dashboard token is named: first to the operator's
       dashboard.ingressFrom peers, then (F-217) to the Prometheus namespace
-      named via serviceMonitors.scrapeNamespaceSelector. With no peers
+      named via serviceMonitor.scrapeNamespaceSelector. With no peers
       configured, port-forward still works.
     */}}
     {{- if $dashboardToken.name }}
@@ -233,8 +230,9 @@ spec:
         - protocol: TCP
           port: 8081
     {{- end }}
-    {{- with .Values.serviceMonitors.scrapeNamespaceSelector }}
-    {{- if $.Values.serviceMonitors.enabled }}
+    {{- $monitor := $r.serviceMonitor | default dict }}
+    {{- with $monitor.scrapeNamespaceSelector }}
+    {{- if $monitor.enabled }}
     - from:
         - namespaceSelector:
             {{- toYaml . | nindent 12 }}
@@ -245,4 +243,65 @@ spec:
     {{- end }}
     {{- end }}
 {{- end }}
+{{- $monitor := $r.serviceMonitor | default dict }}
+{{- /*
+  F-217: the receiver serves /metrics only on its dashboard listener (port
+  8081, Bearer auth with the dashboard token), so the ServiceMonitor needs
+  dashboard.tokenSecretRef.name: without a token Prometheus would hold a
+  permanently-down target (NOTES.txt warns).
+*/}}
+{{- if and $monitor.enabled $dashboardToken.name }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: gameplane-telemetry-receiver
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gameplane-lib.labels" . | nindent 4 }}
+    {{- with $monitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: gameplane-telemetry-receiver }
+  endpoints:
+    - port: dashboard
+      interval: 30s
+      path: /metrics
+      bearerTokenSecret:
+        name: {{ $dashboardToken.name }}
+        key: {{ $dashboardToken.key | default "token" }}
+      relabelings:
+        - { targetLabel: gameplane_component, replacement: telemetry-receiver }
 {{- end }}
+{{- $pdb := $r.pdb | default dict }}
+{{- if $pdb.enabled }}
+{{- $minimum := not (kindIs "invalid" $pdb.minAvailable) }}
+{{- $maximum := not (kindIs "invalid" $pdb.maxUnavailable) }}
+{{- if and $minimum $maximum }}
+{{- fail "pdb must set only one of minAvailable or maxUnavailable" }}
+{{- end }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: gameplane-telemetry-receiver
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "gameplane-lib.labels" . | nindent 4 }}
+spec:
+  {{- if $minimum }}
+  minAvailable: {{ toYaml $pdb.minAvailable }}
+  {{- else if $maximum }}
+  maxUnavailable: {{ toYaml $pdb.maxUnavailable }}
+  {{- else }}
+  maxUnavailable: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gameplane-telemetry-receiver
+      app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+---
+{{ include "gameplane-lib.presence" (dict "root" . "name" "telemetry-receiver" "data" (dict
+     "ingestURL" (printf "http://gameplane-telemetry-receiver.%s.svc:8080/ingest" .Release.Namespace))) }}

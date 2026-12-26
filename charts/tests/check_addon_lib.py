@@ -5,6 +5,7 @@ template of charts/gameplane-lib, without a cluster: each preflight refusal,
 the main.* values that stand in for the install record, the image rules and
 the presence record.
 """
+import contextlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -157,14 +158,21 @@ def check_chart_versions():
     assert yaml.safe_load((CHARTS / "gameplane-lib" / "Chart.yaml").read_text(encoding="utf-8"))["type"] == "library"
 
 
-def main():
-    check_chart_versions()
+@contextlib.contextmanager
+def built(relative):
+    """Yield a copy of the chart at charts/<relative> with its dependencies built."""
     with tempfile.TemporaryDirectory() as directory:
         # The dependency build writes into the chart folder, so it runs on a copy.
         charts = Path(directory) / "charts"
         shutil.copytree(CHARTS, charts)
-        chart = charts / SAMPLE
+        chart = charts / relative
         subprocess.run(["helm", "dependency", "build", str(chart)], check=True, capture_output=True, text=True)
+        yield chart
+
+
+def main():
+    check_chart_versions()
+    with built(SAMPLE) as chart:
         check_presence(chart)
         check_install_values(chart)
         check_preflight(chart)

@@ -17,9 +17,10 @@ import (
 // Helpers for the proof-of-work subtests of TestTelemetryLifecycle (spec 022
 // S10, T108).
 
-// claimPoWBits is the receivers' default INGEST_CLAIM_POW_BITS (the chart's
-// api.telemetry.receiver.ingestPow.claimBits), the difficulty of the
-// challenge a source gets after a new-install claim was refused.
+// claimPoWBits is the receivers' default INGEST_CLAIM_POW_BITS
+// (ingestPow.claimBits of the gameplane-telemetry-receiver chart), the
+// difficulty of the challenge a source gets after a new-install claim was
+// refused.
 const claimPoWBits = 20
 
 // metricPoWChallenges counts the challenges a receiver issued.
