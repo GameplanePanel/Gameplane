@@ -143,6 +143,29 @@ func TestServerAccessOpenAPI(t *testing.T) {
 			}
 		}
 	})
+	t.Run("settings revisions", func(t *testing.T) {
+		const header = "X-Gameplane-Settings-Revision"
+		for _, suffix := range []string{"", "/settings/{section}", ":tunnel-credentials"} {
+			path := contractAt(t, paths, "/servers/{name}"+suffix)
+			methods := []string{"put"}
+			if suffix == ":tunnel-credentials" {
+				methods = append(methods, "delete")
+			} else {
+				contractAt(t, path, "get", "responses", "200", "headers", header, "schema")
+			}
+			if suffix == "" {
+				contractAt(t, path, "put", "responses", "200", "headers", header, "schema")
+			}
+			for _, method := range methods {
+				op := contractAt(t, path, method)
+				proof := contractParameters(t, doc, path, op)["header "+header]
+				if proof == nil || proof["required"] == true {
+					t.Errorf("%s %s lacks optional revision proof", method, suffix)
+				}
+				contractAt(t, op, "responses", "409")
+			}
+		}
+	})
 	t.Run("capture selection", func(t *testing.T) {
 		for _, suffix := range []string{":capture", ":capture-file", ":capture-stop"} {
 			path := contractAt(t, paths, "/servers/{name}"+suffix)

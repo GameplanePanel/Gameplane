@@ -3489,6 +3489,8 @@ export interface paths {
                 /** @description Permitted field values and their resource version */
                 200: {
                     headers: {
+                        /** @description Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats. */
+                        "X-Gameplane-Settings-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content: {
@@ -3516,6 +3518,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+                    "X-Gameplane-Settings-Revision"?: components["parameters"]["SettingsRevision"];
                 };
                 path: {
                     name: string;
@@ -8637,6 +8641,8 @@ export interface paths {
                 /** @description Current server projection. An AddressInUse condition names the holder only after independent view authorization. Use status.conditionArgs.AddressAssignment.serverUID for the link. Other responses omit the holder. */
                 200: {
                     headers: {
+                        /** @description Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats. */
+                        "X-Gameplane-Settings-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content?: never;
@@ -8660,6 +8666,8 @@ export interface paths {
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
                     /** @description UID of the authorized destination, including a recovery point or an inline policy. Send one value matching every destination checked by this operation. Omit when no destination is selected or for a pause or removal alone. */
                     "X-Gameplane-Destination-UID"?: components["parameters"]["DestinationUID"];
+                    /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+                    "X-Gameplane-Settings-Revision"?: components["parameters"]["SettingsRevision"];
                 };
                 path: {
                     name: string;
@@ -8671,6 +8679,8 @@ export interface paths {
                 /** @description Updated projection */
                 200: {
                     headers: {
+                        /** @description Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats. */
+                        "X-Gameplane-Settings-Revision"?: string;
                         [name: string]: unknown;
                     };
                     content?: never;
@@ -14159,6 +14169,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+                    "X-Gameplane-Settings-Revision"?: components["parameters"]["SettingsRevision"];
                 };
                 path: {
                     name: string;
@@ -14236,6 +14248,8 @@ export interface paths {
                 header?: {
                     /** @description The GameServer UID selected in the indicated registration and namespace. */
                     "X-Gameplane-Server-UID"?: components["parameters"]["ServerUID"];
+                    /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+                    "X-Gameplane-Settings-Revision"?: components["parameters"]["SettingsRevision"];
                 };
                 path: {
                     name: string;
@@ -16363,6 +16377,8 @@ export interface components {
         ExpectedTemplateServerUID: string;
         /** @description The GameServer UID selected in the indicated registration and namespace. */
         ServerUID: string;
+        /** @description Optional proof from a server detail or typed settings GET. Send it once with that read's resourceVersion. It permits a newer agent heartbeat on the same server, account, placement and template. A mismatched proof or any other server change returns 409. */
+        SettingsRevision: string;
         /** @description Optional NetworkCapture UID from the reviewed row. A mismatched, blank or repeated value returns 404 before the operation. */
         CaptureUID: string;
         /** @description The registrationUID selected from GET /clusters. Send one value to guard against replacement between selection and dispatch. */

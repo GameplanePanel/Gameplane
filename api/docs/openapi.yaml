@@ -30,6 +30,14 @@ components:
       in: header
       description: "The GameServer UID selected in the indicated registration and namespace."
       schema: { type: string, minLength: 1 }
+    SettingsRevision:
+      name: X-Gameplane-Settings-Revision
+      in: header
+      description: >-
+        Optional proof from a server detail or typed settings GET. Send it once with that read's
+        resourceVersion. It permits a newer agent heartbeat on the same server, account, placement
+        and template. A mismatched proof or any other server change returns 409.
+      schema: { type: string, minLength: 1, maxLength: 128 }
     CaptureUID:
       name: X-Gameplane-Capture-UID
       in: header
@@ -2529,6 +2537,10 @@ paths:
       responses:
         "200":
           description: "Permitted field values and their resource version"
+          headers:
+            X-Gameplane-Settings-Revision:
+              description: "Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats."
+              schema: { type: string }
           content:
             "application/json":
               schema: { "$ref": "#/components/schemas/SettingsProjection" }
@@ -2538,6 +2550,7 @@ paths:
       parameters:
         - { "$ref": "#/components/parameters/Cluster" }
         - { "$ref": "#/components/parameters/Namespace" }
+        - { "$ref": "#/components/parameters/SettingsRevision" }
       requestBody:
         required: true
         content:
@@ -4068,6 +4081,10 @@ paths:
       responses:
         '200':
           description: "Current server projection. An AddressInUse condition names the holder only after independent view authorization. Use status.conditionArgs.AddressAssignment.serverUID for the link. Other responses omit the holder."
+          headers:
+            X-Gameplane-Settings-Revision:
+              description: "Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats."
+              schema: { type: string }
     put:
       summary: Update the current server with its resource version
       description: >-
@@ -4076,8 +4093,14 @@ paths:
         applicable schedule, job and repository permissions. Use dedicated actions for capture opt-in.
       parameters:
         - { "$ref": "#/components/parameters/DestinationUID" }
+        - { "$ref": "#/components/parameters/SettingsRevision" }
       responses:
-        '200': { description: Updated projection }
+        '200':
+          description: Updated projection
+          headers:
+            X-Gameplane-Settings-Revision:
+              description: "Return this opaque value with the original resourceVersion to tolerate newer agent heartbeats."
+              schema: { type: string }
         '403': { description: "Missing authorization, identity or required version, or protected change" }
         '409': { description: "The server revision changed. Read the current version and review changes before retrying." }
   '/servers/{name}/actions/run':
@@ -5672,6 +5695,8 @@ paths:
       - { name: resourceVersion, in: query, schema: { type: string, minLength: 1 } }
     delete:
       summary: Remove this server's credentials after disabling the tunnel
+      parameters:
+        - { "$ref": "#/components/parameters/SettingsRevision" }
       responses:
         '204': { description: Credentials removed }
         '403': { description: Missing removal authority or shared credential }
@@ -5699,6 +5724,8 @@ paths:
         provider. Disable the tunnel and remove its credential before changing providers or frp
         recipients. Rotation keeps inactive keys unless the caller also has removal authority.
         Supply a fresh key. The panel refuses masked values and foreign or shared credentials.
+      parameters:
+        - { "$ref": "#/components/parameters/SettingsRevision" }
       requestBody:
         required: true
         content:
