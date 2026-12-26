@@ -22,7 +22,6 @@ const (
 	metricQueue      = "queued work"
 	objectsPrefix    = "objects: "
 
-	agentMetricsPort = "9090"
 	// An agent sends a heartbeat every 20 s.
 	staleHeartbeat = time.Minute
 )
@@ -109,7 +108,7 @@ func (b *bench) readOnce(ctx context.Context) (values, starts map[string]float64
 			errs = append(errs, fmt.Errorf("no ready %s pod", comp.name))
 			continue
 		}
-		samples, err := b.c.scrapePod(ctx, b.cfg.systemNamespace, pods[i].Name, comp.port)
+		samples, err := b.c.scrapePod(ctx, comp.metrics(b.cfg.systemNamespace, pods[i].Name))
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -118,7 +117,7 @@ func (b *bench) readOnce(ctx context.Context) (values, starts map[string]float64
 	}
 	for i := range b.cfg.realServers {
 		name := fmt.Sprintf("agent-%d", i)
-		samples, err := b.c.scrapePod(ctx, b.cfg.namespace, realServerName(i)+"-0", agentMetricsPort)
+		samples, err := b.c.scrapePod(ctx, agentMetrics(b.cfg.namespace, realServerName(i)))
 		if err != nil {
 			errs = append(errs, err)
 			continue

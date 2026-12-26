@@ -36,8 +36,10 @@ func kindFixtureIP(t *testing.T, key string) string {
 func checkTenantEndpoints(t *testing.T, ns, tenant, server, localPeer, homeIP, awayIP, peerIP string, profileApplied time.Time) {
 	t.Helper()
 	monitor := isolationClient(t, "monitoring", server+"-monitor", nil)
+	scraper := server + "-scraper"
+	monitoringProbe(t, "monitoring", scraper)
 	const fetchPeer = `wget --no-check-certificate -q -T 3 -O - "$1" | grep -Fxq isolated-kind-peer`
-	const scrape = `wget -q -T 3 -O - "$1" | grep -q '^gameplane_agent_'`
+	const scrape = `python /monitoring/scrape.py "$1" | grep -q '^gameplane_agent_'`
 	const connect = `nc -w 3 "$1" "$2" </dev/null`
 	// Require responses from live endpoints before interpreting tenant timeouts.
 	// The link-local destination is a stand-in on the disposable kind bridge.
@@ -61,7 +63,7 @@ func checkTenantEndpoints(t *testing.T, ns, tenant, server, localPeer, homeIP, a
 		})
 		pod := server + "-0"
 		isolationAttempt(t, dest.ns, pod, true, connect, "127.0.0.1", "8090")
-		isolationAttempt(t, "monitoring", monitor, true, scrape, "http://"+dest.ip+":9090/metrics")
+		isolationAttempt(t, "monitoring", scraper, true, scrape, dest.ip)
 		for _, url := range urls {
 			isolationAttempt(t, dest.ns, pod, false, fetchPeer, url)
 		}

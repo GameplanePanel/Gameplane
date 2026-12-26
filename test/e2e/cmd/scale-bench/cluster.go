@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/util/retry"
 )
 
@@ -39,7 +40,10 @@ var (
 type cluster struct {
 	kube      kubernetes.Interface
 	dyn       dynamic.Interface
+	rest      *rest.Config
 	namespace string
+
+	monitoring monitoringClient
 }
 
 func benchMeta(name string) metav1.ObjectMeta {

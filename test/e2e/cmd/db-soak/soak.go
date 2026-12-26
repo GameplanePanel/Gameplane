@@ -21,12 +21,13 @@ const (
 )
 
 type soak struct {
-	cfg     config
-	kube    kubernetes.Interface
-	db      database
-	panel   *panel
-	metrics *http.Client
-	res     *result
+	cfg        config
+	kube       kubernetes.Interface
+	db         database
+	panel      *panel
+	metrics    *http.Client
+	apiMetrics *http.Client
+	res        *result
 
 	runID      string
 	confirmed  []string
@@ -41,14 +42,15 @@ type soak struct {
 
 func newSoak(cfg config, kube kubernetes.Interface) *soak {
 	return &soak{
-		cfg:     cfg,
-		kube:    kube,
-		db:      database{kube: kube, namespace: cfg.namespace, cluster: cfg.cluster},
-		panel:   newPanel(cfg.api),
-		metrics: &http.Client{Timeout: 5 * time.Second},
-		res:     &result{Planned: cfg.duration.String(), PlannedWrites: int(cfg.duration / cfg.writeEvery)},
-		lost:    map[string]bool{},
-		changed: map[string]bool{},
+		cfg:        cfg,
+		kube:       kube,
+		db:         database{kube: kube, namespace: cfg.namespace, cluster: cfg.cluster},
+		panel:      newPanel(cfg.api),
+		metrics:    &http.Client{Timeout: 5 * time.Second},
+		apiMetrics: apiMetrics(cfg.metricsPKI, cfg.namespace),
+		res:        &result{Planned: cfg.duration.String(), PlannedWrites: int(cfg.duration / cfg.writeEvery)},
+		lost:       map[string]bool{},
+		changed:    map[string]bool{},
 	}
 }
 
@@ -287,7 +289,7 @@ func (s *soak) sample(ctx context.Context) {
 	s.drift(ctx, false)
 	total := 0
 	for _, address := range api.addresses {
-		open, err := poolConnections(ctx, s.metrics, address, s.cfg.metricsPort)
+		open, err := poolConnections(ctx, s.apiMetrics, address, s.cfg.metricsPort)
 		if err != nil {
 			s.res.FailedReadings++
 			progress("reading skipped: %v", err)

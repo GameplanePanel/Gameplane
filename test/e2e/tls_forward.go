@@ -42,6 +42,7 @@ var tlsPorts = map[string]map[int][]tlsPort{
 	"gameplane-telemetry-receiver": {
 		8080: {{port: 8443, certificate: "gameplane-pki-api"}},
 		8081: {{port: 8444}},
+		9090: {{port: 9090, certificate: monitoringSecretName}},
 	},
 	"gameplane-audit-syslog-bridge": {
 		8514: {{port: 8515, certificate: "gameplane-pki-api"}},
@@ -103,16 +104,28 @@ func (e *Env) partTLS(ctx context.Context, ns, part, certificate string) (*tls.C
 	if certificate == "" {
 		return config, nil
 	}
-	secret, err := e.K8s.CoreV1().Secrets(ns).Get(ctx, certificate, metav1.GetOptions{})
+	certPEM, keyPEM, err := e.partCertificate(ctx, ns, certificate)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", certificate, err)
+		return nil, err
 	}
-	pair, err := tls.X509KeyPair(secret.Data["tls.crt"], secret.Data["tls.key"])
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", certificate, err)
 	}
 	config.Certificates = []tls.Certificate{pair}
 	return config, nil
+}
+
+func (e *Env) partCertificate(ctx context.Context, ns, name string) (certPEM, keyPEM []byte, err error) {
+	if name == monitoringSecretName {
+		material, err := e.monitoringCertificate(ctx, ns)
+		return material.Cert, material.Key, err
+	}
+	secret, err := e.K8s.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s: %w", name, err)
+	}
+	return secret.Data["tls.crt"], secret.Data["tls.key"], nil
 }
 
 // tlsRelay lets a test use a plain local address: everything between this

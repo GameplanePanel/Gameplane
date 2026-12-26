@@ -26,7 +26,7 @@ every 30 minutes and creates about 17,000 accounts in the panel it tests.
 - Once a minute it compares the Cluster object and the API Pods with what the
   run started from.
 - Once a minute it reads the open database connections of the API from the
-  API's metrics port.
+  API's metrics port, with the monitoring certificate.
 - Every hour it writes the result so far into the ConfigMap `db-soak-result`.
 
 ## What passes
@@ -99,7 +99,8 @@ the tool from exactly that commit and expects the API Pods to run
 `ghcr.io/gameplanepanel/gameplane/api:sha-<short commit>` of it; it refuses a
 branch name, and it refuses to start when the panel runs anything else. Next
 to the Job, `job.yaml` creates a service account that may read Pods, delete
-them, keep the result and read the one Cluster object `gameplane-db`, and a
+them, keep the result and read the one Cluster object `gameplane-db`, a
+ConfigMap that asks the panel's issuer for a monitoring certificate, and a
 NetworkPolicy that lets the Job's Pod read the metrics port of the database
 copies. Follow the run and read the result:
 

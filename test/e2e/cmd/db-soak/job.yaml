@@ -46,6 +46,19 @@ subjects:
     name: db-soak
     namespace: gameplane-soak
 ---
+# The metrics port of the API lets in only the monitoring certificate. This
+# asks the panel's certificate issuer for one; it writes the Secret
+# gameplane-pki-monitoring within seconds, and the Job's Pod waits for it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gameplane-pki-parts-db-soak
+  namespace: gameplane-soak
+  labels:
+    gameplane.local/pki-parts: "true"
+data:
+  parts.json: '[{"role":"monitoring","calls":true}]'
+---
 # The tool reads from the main copy how many copies confirm each change. The
 # chart's own policy does not open the metrics port to it.
 apiVersion: networking.k8s.io/v1
@@ -122,6 +135,9 @@ spec:
               memory: 3Gi
           volumeMounts:
             - { name: ca, mountPath: /ca, readOnly: true }
+            - { name: monitoring, mountPath: /monitoring, readOnly: true }
       volumes:
         - name: ca
           configMap: { name: gameplane-ca-bundle }
+        - name: monitoring
+          secret: { secretName: gameplane-pki-monitoring }

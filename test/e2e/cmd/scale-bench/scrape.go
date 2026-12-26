@@ -9,16 +9,28 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/GameplanePanel/gameplane/pki"
 )
 
 type component struct {
-	name, selector, port string
+	name, selector string
+	port           int
+	role           pki.Role
 }
 
 var (
-	operatorComp = component{"operator", "app.kubernetes.io/name=gameplane-operator", "8080"}
-	apiComp      = component{"api", "app.kubernetes.io/name=gameplane-api", "9090"}
+	operatorComp = component{"operator", "app.kubernetes.io/name=gameplane-operator", 8080, pki.RoleOperator}
+	apiComp      = component{"api", "app.kubernetes.io/name=gameplane-api", 9090, pki.RoleAPI}
 )
+
+// metrics is the metrics port of one of the component's Pods.
+func (comp component) metrics(namespace, pod string) metricsPod {
+	return metricsPod{
+		namespace: namespace, name: pod, port: comp.port,
+		serverName: fmt.Sprintf("gameplane-%s.%s.svc", comp.name, namespace), expect: pki.Expect{Role: comp.role},
+	}
+}
 
 var keptPrefixes = []string{
 	"process_", "go_goroutines", "go_memstats_heap_inuse_bytes", "controller_runtime_reconcile", "workqueue_",
@@ -43,13 +55,12 @@ func (c *cluster) pods(ctx context.Context, namespace string, comp component) ([
 	return list.Items, nil
 }
 
-func (c *cluster) scrapePod(ctx context.Context, namespace, pod, port string) ([]Sample, error) {
+func (c *cluster) scrapePod(ctx context.Context, pod metricsPod) ([]Sample, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	data, err := c.kube.CoreV1().RESTClient().Get().Namespace(namespace).Resource("pods").
-		Name(pod + ":" + port).SubResource("proxy").Suffix("metrics").DoRaw(ctx)
+	data, err := c.metricsPage(ctx, pod)
 	if err != nil {
-		return nil, fmt.Errorf("scrape %s: %w", pod, err)
+		return nil, fmt.Errorf("scrape %s: %w", pod.name, err)
 	}
 	return parseMetrics(data, keepMetric)
 }
@@ -67,7 +78,7 @@ func (c *cluster) scrapeComponent(ctx context.Context, namespace string, comp co
 		if !podReady(&pods[i]) {
 			continue
 		}
-		samples, err := c.scrapePod(ctx, namespace, pods[i].Name, comp.port)
+		samples, err := c.scrapePod(ctx, comp.metrics(namespace, pods[i].Name))
 		if err != nil {
 			errs = append(errs, err)
 			continue

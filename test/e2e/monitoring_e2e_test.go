@@ -196,7 +196,7 @@ ThreadingHTTPServer(('0.0.0.0',25566),Handler).serve_forever()
 	otherProbe := name + "-other"
 	monitoringProbe(t, otherTenant, otherProbe)
 	// Remove one tenant from PodMonitor discovery while its pod remains ready.
-	monitors := envInstance.Dyn.Resource(schema.GroupVersionResource{Group: "monitoring.coreos.com", Version: "v1", Resource: "podmonitors"}).Namespace(ocGamesNS)
+	monitors := envInstance.Dyn.Resource(schema.GroupVersionResource{Group: "monitoring.coreos.com", Version: "v1", Resource: "podmonitors"}).Namespace(addonsNamespace)
 	monitor, err := monitors.Get(ctx, "gameplane-agent", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -230,13 +230,17 @@ ThreadingHTTPServer(('0.0.0.0',25566),Handler).serve_forever()
 	monitoringProbe(t, "monitoring", approvedProbe)
 	before := readCount()
 	scrapeStart := time.Now()
-	const scrapeMany = `import urllib.request,sys
+	const scrapeMany = `import subprocess,sys
 for _ in range(20):
-    with urllib.request.urlopen(sys.argv[1],timeout=2) as response:
-        assert b'gameplane_agent_performance_value' in response.read()
+    page=subprocess.run([sys.executable,'/monitoring/scrape.py',sys.argv[1]],check=True,capture_output=True,text=True).stdout
+    assert 'gameplane_agent_performance_value' in page
 `
-	if out, err := envInstance.Kubectl(ctx, "exec", "-n", "monitoring", approvedProbe, "--", "python", "-c", scrapeMany, "http://"+pod.Status.PodIP+":9090/metrics"); err != nil {
+	if out, err := envInstance.Kubectl(ctx, "exec", "-n", "monitoring", approvedProbe, "--", "python", "-c", scrapeMany, pod.Status.PodIP); err != nil {
 		t.Fatalf("repeated direct scrape failed: %v %s", err, out)
+	}
+	// The network lets this Pod in; without the certificate the agent does not.
+	if out, err := envInstance.Kubectl(ctx, "exec", "-n", "monitoring", approvedProbe, "--", "python", "/monitoring/scrape.py", pod.Status.PodIP, "NO_CERTIFICATE"); err == nil || !strings.Contains(out, "CERTIFICATE_REQUIRED") {
+		t.Fatalf("scrape without a certificate: %v %s, want it refused for that reason", err, out)
 	}
 	if after := readCount(); after-before > int(time.Since(scrapeStart)/(30*time.Second))+1 {
 		t.Fatalf("scrapes triggered RCON: %d -> %d", before, after)
@@ -274,28 +278,33 @@ for _ in range(20):
 	// The system namespace is deliberately outside the monitoring selector.
 	probeName := name + "-probe"
 	monitoringProbe(t, ocNS, probeName)
-	const denied = `import urllib.request,sys
+	// A connection is enough: the certificate is asked for only after it.
+	const denied = `import socket,sys
 try:
-    urllib.request.urlopen(sys.argv[1],timeout=2).read()
+    socket.create_connection((sys.argv[1],9090),timeout=2).close()
     print('ALLOWED')
-except (OSError,TimeoutError):
+except OSError:
     print('DENIED')
 `
 	for namespace, probe := range map[string]string{ocNS: probeName, otherTenant: otherProbe} {
-		out, err := envInstance.Kubectl(ctx, "exec", "-n", namespace, probe, "--", "python", "-c", denied, "http://"+pod.Status.PodIP+":9090/metrics")
+		out, err := envInstance.Kubectl(ctx, "exec", "-n", namespace, probe, "--", "python", "-c", denied, pod.Status.PodIP)
 		if err != nil || strings.TrimSpace(out) != "DENIED" {
 			t.Fatalf("unapproved namespace %s reached metrics, or probe failed: %v %s", namespace, err, out)
 		}
 	}
 }
 
+// monitoringProbe runs a Pod with a monitoring certificate and scrape.py.
 func monitoringProbe(t *testing.T, namespace, name string) {
 	t.Helper()
+	createMonitoringSecret(t, namespace, name, map[string]string{"scrape.py": agentScrape})
 	probe := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}, Spec: corev1.PodSpec{RestartPolicy: corev1.RestartPolicyNever, Containers: []corev1.Container{{Name: "probe", Image: "python:3.14-alpine", Command: []string{"python", "-c", "import time; time.sleep(900)"}}}}}
 	nonRoot, no, uid := true, false, int64(65532)
 	probe.Spec.AutomountServiceAccountToken = &no
 	probe.Spec.SecurityContext = &corev1.PodSecurityContext{RunAsNonRoot: &nonRoot, RunAsUser: &uid, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 	probe.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{AllowPrivilegeEscalation: &no, Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}}
+	probe.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "monitoring", MountPath: "/monitoring", ReadOnly: true}}
+	probe.Spec.Volumes = []corev1.Volume{{Name: "monitoring", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: name}}}}
 	if _, err := envInstance.K8s.CoreV1().Pods(namespace).Create(t.Context(), probe, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
