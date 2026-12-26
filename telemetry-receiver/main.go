@@ -456,7 +456,7 @@ func serve(ctx context.Context, cfg config) error {
 	slog.Info("telemetry-receiver starting", "auth", cfg.authToken != "", "dashboard", cfg.dashboardToken != "")
 	errCh := make(chan error, len(servers))
 	for _, l := range servers {
-		go func() { errCh <- l.serve() }()
+		go func() { errCh <- l.serve(ctx) }()
 	}
 	select {
 	case err := <-errCh:
