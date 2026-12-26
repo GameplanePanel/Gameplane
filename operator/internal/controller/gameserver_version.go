@@ -12,9 +12,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/GameplanePanel/gameplane/gameversion"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
@@ -32,6 +32,9 @@ var modVolumeDefaultSize = resource.MustParse("5Gi")
 // template's customVersion rule into an entry with Custom set (spec 050).
 func resolveVersion(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameTemplate) (*gameplanev1alpha1.GameVersion, error) {
 	if gs.Spec.CustomVersion != nil {
+		if gs.Spec.Version != "" {
+			return nil, fmt.Errorf("%w: custom version %q conflicts with a catalog version", gameversion.ErrInvalidRule, gs.Spec.CustomVersion.Version)
+		}
 		return resolveCustomVersion(gs.Spec.CustomVersion, tmpl)
 	}
 	vers := tmpl.Spec.Versions
@@ -82,6 +85,10 @@ func resolveCustomVersion(sel *gameplanev1alpha1.CustomVersionSelection, tmpl *g
 	entry, err := gameversion.Resolve(customVersionRule(tmpl), gameversion.Selection{Version: sel.Version, Loader: sel.Loader})
 	if err != nil {
 		return nil, fmt.Errorf("custom version %q with loader %q: %w", sel.Version, sel.Loader, err)
+	}
+	spec, err := templateAccessSpec(tmpl)
+	if err != nil || !sa.VersionEnvironmentAllowed(spec, entry.VersionEnv) {
+		return nil, fmt.Errorf("custom version %q: %w: unavailable version environment variable", sel.Version, gameversion.ErrInvalidRule)
 	}
 	loader := tmpl.Spec.CustomVersion.Loaders[entry.LoaderIndex]
 	env := make([]corev1.EnvVar, 0, len(loader.Env)+1)
@@ -283,8 +290,8 @@ func (r *GameServerReconciler) reconcileModPVC(
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: modPVCNameFor(gs, tmpl, ver), Namespace: gs.Namespace},
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, pvc, func() error {
-		if pvc.CreationTimestamp.IsZero() {
+	err := r.reconcileServerChild(ctx, gs, pvc, func() error {
+		if pvc.ResourceVersion == "" {
 			pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 			pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: modVolumeDefaultSize}
 			if gs.Spec.Storage != nil && gs.Spec.Storage.StorageClassName != nil {
@@ -295,7 +302,7 @@ func (r *GameServerReconciler) reconcileModPVC(
 				pvc.Spec.StorageClassName = ptr.To(r.DefaultStorageClassName)
 			}
 		}
-		return controllerutil.SetControllerReference(gs, pvc, r.Scheme)
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("reconcile mod PVC %s/%s: %w", gs.Namespace, pvc.Name, err)

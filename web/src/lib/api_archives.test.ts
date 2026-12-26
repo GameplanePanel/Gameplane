@@ -3,10 +3,15 @@ import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 import { FakeXHR } from "@/test/fakeXHR";
 import { APIError, backupDownloadURL, confirmRestore, uploadRestore } from "./api";
+import { bindBrowserSession } from "./browserSession";
 
 describe("backupDownloadURL", () => {
   it("builds a plain link for the local cluster", () => {
     expect(backupDownloadURL("local", undefined, "alpha-1", "tar.gz")).toBe("/backups/alpha-1:download?format=tar.gz");
+  });
+
+  it("pins the displayed Backup UID through the browser navigation", () => {
+    expect(backupDownloadURL("east", "games", "alpha-1", "zip", "old/id")).toBe("/backups/alpha-1:download?format=zip&expectedUID=old%2Fid&namespace=games&cluster=east");
   });
 
   it("adds the namespace and a non-local cluster", () => {
@@ -25,19 +30,40 @@ describe("uploadRestore", () => {
 
   it("posts the raw file with the query, headers and progress", async () => {
     const progress: Array<[number, number]> = [];
-    const done = uploadRestore("east", "games", "alpha", file, { format: "tar.gz", template: "minecraft" }, (l, t) => progress.push([l, t]));
+    const done = uploadRestore("east", "games", "alpha", file, { format: "tar.gz", template: "minecraft", serverUid: "server-uid" }, (l, t) => progress.push([l, t]));
     const xhr = FakeXHR.instances[0];
     expect(xhr.method).toBe("POST");
     expect(xhr.url).toBe("/restores:upload?server=alpha&format=tar.gz&fileName=my+world.tar.gz&template=minecraft&namespace=games&cluster=east");
     expect(xhr.withCredentials).toBe(true);
+    expect(xhr.headers["X-Gameplane-Server-UID"]).toBe("server-uid");
     expect(xhr.headers["Content-Type"]).toBe("application/octet-stream");
     expect(xhr.headers["Accept"]).toContain("application/problem+json");
     expect(xhr.headers).toHaveProperty("X-Gameplane-CSRF");
     xhr.progress(2, 4);
     xhr.upload.onprogress?.({ lengthComputable: false, loaded: 1, total: 0 });
-    xhr.finish(202, JSON.stringify({ restore: "restore-up-1" }));
-    await expect(done).resolves.toEqual({ restore: "restore-up-1" });
+    xhr.finish(202, JSON.stringify({ restore: "restore-up-1", restoreUid: "restore-uid" }));
+    await expect(done).resolves.toEqual({ restore: "restore-up-1", restoreUid: "restore-uid" });
     expect(progress).toEqual([[2, 4]]);
+  });
+
+  it("does not pass progress or the completed restore to the next session", async () => {
+    bindBrowserSession();
+    try {
+      const progress = vi.fn();
+      const done = uploadRestore("local", "games", "alpha", file, { format: "zip" }, progress);
+      const xhr = FakeXHR.instances[0];
+      xhr.progress(1, 4);
+      document.cookie = "gameplane_csrf=other-session; Path=/";
+      bindBrowserSession();
+      xhr.progress(3, 4);
+      xhr.finish(202, JSON.stringify({ restore: "private-restore", restoreUid: "prior-session" }));
+      await expect(done).rejects.toMatchObject({ name: "AbortError" });
+      expect(progress).toHaveBeenCalledTimes(1);
+      expect(progress).toHaveBeenCalledWith(1, 4);
+    } finally {
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("omits the template for a Gameplane archive and works without a progress callback", async () => {
@@ -121,7 +147,7 @@ describe("confirmRestore", () => {
       seen = { url: new URL(request.url).search, body: await request.json() };
       return new HttpResponse(null, { status: 204 });
     }));
-    await confirmRestore("east", "games", "restore-up-1", 3);
-    expect(seen).toEqual({ url: "?namespace=games&cluster=east", body: { generation: 3 } });
+    await confirmRestore("east", "games", "restore-up-1", "uid-restore-1", 3);
+    expect(seen).toEqual({ url: "?namespace=games&cluster=east", body: { generation: 3, uid: "uid-restore-1" } });
   });
 });

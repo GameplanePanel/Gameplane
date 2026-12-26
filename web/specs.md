@@ -19,26 +19,26 @@ These are CRD/API contracts; no new rollout controls or visual flow are defined.
 - Fetch and cache data via TanStack Query; invalidate caches on Kubernetes watch events (SSE)
 - Stream console input/output (WebSocket) and pod/game logs (WebSocket) to the Console and Logs tabs
 - Wrap the API client in three layers: thin fetch wrapper (`api<T>()`), typed endpoint namespaces (`Servers`, `Templates`, `Cluster`, etc.), and domain helpers (validations, RCON mode resolution, mod/modpack capability detection)
-- Present authorized resources from all clusters by default, with optional filters; bind each resource operation to its explicit cluster and namespace rather than an ambient global selection
-- Enforce role-based access control (RBAC) on frontend routes via `<RequirePermission>` middleware
+- Present authorized resources from all clusters and bind operations to an explicit cluster, namespace, name and UID
+- Check route permissions, current target grants and reviewed operation-specific decisions before exposing privileged actions
 - Validate form inputs against declared server/template schema before submit
 - Display real-time resource status (CPU, memory, uptime) and live action metrics from RCON/agent
 
 ### Standalone panel installations
 
 - Authenticated `GET /admin/installation` reports `standalone`, `localCluster`, the central API build `version`, and the saved `instanceName`. Both desktop and mobile sidebar headers show the saved instance name, trim surrounding whitespace, and fall back to gameplane for a missing or blank name. Unreadable or malformed general configuration also falls back to gameplane without disabling installation capabilities. Long names truncate within the header and retain the full text in a tooltip. A successful general-settings save invalidates the installation metadata immediately; failed saves retain the previous metadata. About displays that panel version even without local Kubernetes metadata. The dashboard waits for this capability response before making local infrastructure or module requests; a failed capability request does not imply a local cluster.
-- Module catalog/source background refresh failures retain the last loaded data and open drafts, with an inline Retry error. Initial load failures use the full error state. Failed identity loading has its own Retry state and is distinct from permission denial.
+- A transient background failure can retain the current module view and draft with a Retry message. Withdraw privileged actions on a failed refresh and hide protected data on denial. A failed identity read has its own Retry state.
 - Successful removal clears the currently selected registration to an explicit empty selection, preserved across reload, without selecting another workload. Removal errors stay inside the confirmation dialog and reset on dismissal/reopening. Remote Deploy labels use the cluster display name while navigation retains its registration ID.
 - Standalone `/clusters` may be empty. The UI must not synthesize a local registration or fetch local inventory, templates, or module catalogs in that state. Existing fleet pages continue to render their empty states.
 - Cluster managers can register an existing workload cluster from the Clusters page using its name, display name, and self-contained kubeconfig. Registration does not install an operator or make the panel host a workload node. Removing a registration requires confirmation and leaves running workloads intact. Agent features additionally require remote gateway configuration through the documented API.
 - On standalone installations, Modules and Admin → Module sources require an explicitly selected registered cluster. Catalogs, source mutations, module installation, uploads, builder installation, and deployment use that same captured target. Switching the target remounts dialogs so pending form state cannot be submitted to another cluster.
-- The Modules page exposes its source editor directly, so a workload module manager does not need central configuration permission to manage sources. Source controls use the catalog's target and permissions.
+- The Modules page exposes a source editor to users with the required source duties on the selected cluster. Central configuration rights are independent.
 - Standalone backup destination settings also require an explicitly selected registered workload cluster. Destination reads and mutations retain that target; switching clusters discards open destination forms.
 - Combined installations retain the local module catalog and local module deployment behavior. Account, authentication, configuration, registry, fleet, and sharing endpoints remain management APIs independent of workload selection.
 - Standalone About and Updates sections do not query local Kubernetes information; upgrades use panel/API container images.
-- Standalone System logs shows container-runtime guidance without opening a local Kubernetes log stream. Module reads and management controls check permissions against the selected workload cluster (local on combined installations); permissions granted on another cluster do not enable these controls.
+- Standalone System logs shows container-runtime guidance. On a combined installation, only primary administrators can view local API and operator logs. Discard the previous pod and output after a definitive denial. Cancel pending downloads on a source change. A transient download error leaves the displayed log available. Module reads and management controls check permissions against the selected workload cluster.
 - The local-only notifications SSE subscription starts only after installation capabilities confirm a local cluster. Standalone dashboards retain polling and do not retry an unscoped `/events` stream against the panel host.
-- Standalone user grants require explicit remote selection, omit the local workload option, and keep the primary panel role separate. Remote cluster-wide roles may contain module read/manage and template read/write permissions as well as inventory and namespaced permissions.
+- Standalone workload grants require explicit remote selection. Keep the primary panel role separate. Remote cluster-wide roles can include permitted module, template, inventory and namespaced duties.
 
 ### Website demo
 
@@ -67,14 +67,16 @@ resources across clusters. [Cluster administration](../docs/multicluster-ui.md)
 retains a separate inventory selection. `design.fig` and the
 [design exports](../assets/design-export/MANIFEST.md) define the visual surface.
 
-- Dashboard, Servers, Backups and global Search consume `/fleet/*` envelopes. Exact cluster/namespace filters request narrower backend results so they can recover resources omitted by the combined result limit. Authorized scope metadata keeps filter options available for empty or unavailable clusters.
-- Each row retains `{cluster, namespace, name, uid}`, resource data and exact target permissions. Same-named resources in different clusters remain distinct. Server routes carry `cluster` and `ns`; legacy routes without a cluster resolve local, independently of remembered infrastructure selection.
-- `createRequestClient`, `createResourceClient` and `ResourceTargetProvider` bind JSON requests, raw file/download paths, dialogs, chained mutations and WebSocket URLs to the original scope. Detail waits for matching resource/access identity before mounting actionable children. Instance query keys include UID; the current server-object lookup and namespace collections use stable scope keys so a replacement object can be detected and forms remounted.
-- Server controls consume `/servers/{name}/access` capabilities and exact named permissions. Owner/collaborator operations remain distinct from full-object writes, owner/admin management, strictly owner-only share links, backup permissions and capture management. The API remains authoritative.
+- Dashboard, Servers, Backups and global Search consume `/fleet/*` envelopes. Exact cluster/namespace filters request narrower backend results so they can recover resources omitted by the combined result limit. Authorized scope metadata keeps filter options available for empty or unavailable clusters. Fleet lists and search results clear on the first access denial. A throttled read gets one retry after `Retry-After`. The six fleet endpoints share an account budget, so the dashboard spaces concurrent retries at least one second apart. Cancelling a query releases its place. When a backup or destination read is tied to a UID, a missing or changed target also clears its details and actions immediately. Temporary service failures still use the backup retry policy.
+- Each row retains `{cluster, namespace, name, uid}`, resource data and exact target permissions. Same-named resources in different clusters remain distinct. Fleet, search and dashboard links carry `cluster`, `ns` and `uid`. Legacy routes without a cluster resolve local, independently of remembered infrastructure selection. When resolving a legacy namespace, record the returned UID as well.
+- `createRequestClient`, `createResourceClient` and `ResourceTargetProvider` bind JSON requests, raw file/download paths, dialogs, chained mutations and WebSocket URLs to the original scope. Each visit waits for fresh server and access responses with matching identities before mounting actionable children. A link with a UID sends it on the first read. A replacement cannot inherit the link or trigger permission probes through it. Background refreshes for the same identity preserve active edits. Instance query keys include UID; the current server-object lookup and namespace collections use stable scope keys so a replacement object can be detected and forms remounted.
+- Creation and cloning open only a response with the submitted name, the exact namespace and a new UID on the selected cluster. If the write succeeds with an empty or mismatched response, return to the refreshed server list. Never retry that write or reuse a clone source UID.
+- Server controls use `/servers/{name}/access` and operation-specific previews. Direct and inherited grants can contribute to the same decision. Owner-only sharing, management of a server, full-object writes, recovery and capture have distinct checks. The API is authoritative.
+- Networking links to an address conflict holder only when the detail response supplies its current UID and a valid server reference. Carry the holder’s UID, its namespace and the selected cluster. A missing identity or a message from an older panel shows the conflict without the name. Translate public failure causes independently of raw provider diagnostics.
 - Fleet totals visibly distinguish complete, partial, failed and truncated reads. CPU/memory percentages use summed measured usage divided by matching capacity; missing measurements are unknown. Fleet storage totals report provisioned capacity. Player totals indicate missing server readings.
 - Storage cards retain the Bound-PersistentVolume provisioned numerator and use IEC units. The optional stats `storageCapacitySource` selects the capacity caption: `openebs-lvm` is game-data capacity, `node-ephemeral` (or an omitted legacy field) is system storage, and combined inventory with different sources is combined capacity. Configured-pool read failures retain unavailable/partial inventory behavior without substituting system capacity or zero. Card layout, overcommit handling and non-storage byte formatting are unchanged.
 - The Disk card on a server's Overview shows a percentage when the agent reports both usage and a positive capacity. With usage alone it shows bytes used, including zero. An em dash means usage is unknown. When a percentage is unavailable, the subtitle shows the requested volume size if configured, labeled as a request.
-- Cluster registration and node selection remain in infrastructure administration; ordinary pages have no global cluster switcher. Accounts, roles, modules, audit and installation settings retain central ownership.
+- Cluster registration and node selection live in infrastructure administration. Accounts, panel roles, panel-wide audit and installation settings are central. Module actions and workload assignments are bound to a specific registration.
 - Creation uses eligible placements and templates supplied by `/fleet/placements`. An initial placement is captured once, changing placement resets the draft, and losing that placement does not automatically choose another. All creation follow-ups and success navigation retain the captured target. This adds no cross-cluster scheduler or data migration.
 
 Coverage includes duplicate-name navigation, exact permission boundaries, asynchronous target retention, unavailable and capped responses, weighted metrics, and desktop/mobile filtering. Repository suites run in GitHub Actions.
@@ -106,6 +108,7 @@ Screens import HeroUI components from `@heroui/react` and atoms from `@/componen
 
 **Composition root:**
 - **`AppLayout.tsx` (T042)** — layout orchestrator: composes `AppShell` (layout), `Sidebar` (fixed or drawer variant), `TopBar` (breadcrumbs + search + notifications), and the authenticated page outlet. Owns identity loading, 401 redirects, permission-aware navigation and appearance integration. The ordinary shell has no global cluster selector; infrastructure navigation uses the registry's inventory capabilities.
+- While a background identity poll retries or the service is temporarily unavailable, retain the last confirmed identity and keep editors mounted. A 401 or 403 clears that identity. Never restore it on a later failed poll. With no confirmed identity, wait for a successful read before rendering privileged views.
 
 **Layout atoms:**
 - **`ui/AppShell.tsx`** — pure layout wrapper: renders sidebar fixed-width, topbar + main content in flex column. No mobile logic (owned by Sidebar's drawer variant).
@@ -113,7 +116,7 @@ Screens import HeroUI components from `@heroui/react` and atoms from `@/componen
 - **`ui/TopBar.tsx`** — horizontal header: hamburger (mobile), breadcrumb slot, cluster selector slot, global search slot, notifications slot, user menu (avatar + logout). All four slots are ReactNode — each slot component fetches its own data (no centralized fetching in TopBar). `AppLayout` passes no cluster selector. The user menu also links to Theme & Appearance and MCP tokens.
 - **`ui/Breadcrumbs.tsx`** — route-hierarchy breadcrumbs: renders the tree path (gameplane / Servers / my-server) from `buildCrumbs`. Distinct from `ui/PageHeader.tsx`'s internal page-level breadcrumbs.
 - **`ui/NotificationsPanel.tsx` (T049)** — bell icon + popover + SSE notification list: owns the `openEventStream` subscription and local state (same as today's `Notifications()` in AppLayout). Fetching moved into the component, not centralized in AppLayout. Each watch event schedules an invalidation of the queries that show its kind (`queryFilterForKind` in `lib/sse.ts`: the `["templates"]` prefix, or a predicate matching the `["fleet", <kind>, …]` lists, the per-server `["resource", …, "collection", <kind>]` lists and, for servers, the server-detail `["resource", …, "server"]` query), and events of the same kind within 500 ms (`INVALIDATE_COALESCE_MS`) share one invalidation. A MODIFIED event is ignored (no notice, no invalidation) when the object's `(metadata.generation, status.phase)` signature equals the last one seen for it, which filters out the agent's ~20 s status heartbeat patches; ADDED and DELETED are always shown, DELETED forgets the signature. If a fetch for that kind is already in flight when the timer fires, the invalidation waits for it to settle (re-checking every 500 ms) and then refetches. The in-flight read is never cancelled, which would starve it under a steady event stream, and its possibly pre-event result is never taken as current. Pending timers are cleared on unmount.
-- **`ui/GlobalSearch.tsx` (T050)** — search field + results popover: owns the `useQuery` call for servers list and client-side filter. Kept from today's AppLayout.
+- **`ui/GlobalSearch.tsx` (T050)** filters the fleet results. Keyboard and pointer selections follow the cluster, namespace, name and server UID across refreshes. If the selected server disappears, Enter waits for a new selection or search. Copied links keep the UID and the dashboard base path, including `/demo/`. Returning to the input during the click delay keeps the results open.
 - **`ui/AppearanceToggle.tsx` (T052)** — three-state appearance mode selector (light/dark/system): dispatches `onChange` to parent (AppLayout), which owns the `useTheme()` hook. Uses HeroUI `ToggleButtonGroup` or fallback three-button set.
 
 **Page-level components:**
@@ -167,8 +170,8 @@ Spec: `specs/done_016-user-theme-customization/`. It covers the preset tokens, t
 
 **`useThemePreferences` (`web/src/lib/useThemePreferences.ts`) — AppLayout-owned preferences pipeline:**
 - Reconciles the backend `preferences` from `GET /users/me` over the localStorage cache: backend wins on drift (e.g. a change made on another device), rewriting the cache and re-applying the DOM
-- `updatePreferences(patch)`: optimistic DOM + cache first, then `PUT /users/me/preferences` via `Users.updatePreferences`; on failure the previous state is restored and the error is reported via the `onError` callback **and** a `gameplane-theme-error` window `CustomEvent` (there is no toast layer; Theme settings shows the error inline)
-- Offline resilience: a connectivity failure (non-`APIError`, or `navigator.onLine === false`) queues the PUT and replays it when the browser fires `online`; the server response then re-reconciles cache and DOM
+- `updatePreferences(patch)` updates the page and cache before `Users.updatePreferences` sends `PUT /users/me/preferences`. If the request fails in the same session, the hook restores the previous settings and reports the error through `onError` and the `gameplane-theme-error` window event. Theme settings displays the error inline.
+- A connectivity failure queues a retry for the next `online` event in the same session. A cookie change or a new sign-in invalidates the open editor. Discard queued writes and late results, including resets and rollbacks, so an earlier account cannot replace the active theme or restore its CSS in the shared browser cache.
 - PUT body follows FR-012 retention: optional custom fields are omitted when unset — never sent as explicit nulls
 - Keeps `data-theme-preset` / `data-theme-type` / `data-custom-css` and the `#gameplane-custom-css` overlay in sync on every change ((re)append keeps the overlay last in `<head>`), and re-resolves the base theme when the OS preference flips while in "system" mode (matchMedia subscription)
 - `AppLayout.tsx` consumes the hook through `useAppearance()`: when a profile is loaded, AppearanceToggle changes persist through the preferences pipeline (optimistic apply + PUT, syncing across devices); without a profile it falls back to the legacy `gameplane-theme` key + direct apply. `unmountCustomCssOverlay()` runs on AppLayout unmount and on logout — the overlay is an authenticated-only surface, and the stored stylesheet is never deleted by unmounting (disable-vs-reset)
@@ -199,96 +202,66 @@ Spec: `specs/043-theme-marketplace/`; API contract `contracts/themes-api.md`. Cl
 
 ### Screens and Routes
 
-1. **Servers Page** (`web/src/routes/Servers.tsx`, 695 lines)
-   - List all GameServers in a responsive table (desktop ≥768px) or stacked cards (mobile <768px)
-   - Renders server phase, game icon, player count, resource usage, and uptime via StatCard compositions
-   - Filter by phase (Running/Stopped/Pending/Failed), game template, and namespace via FilterPopover
-   - Inline lifecycle buttons (play/stop/restart) using HeroUI Button variants
-   - Server count summary via StatCard at the top; search box using HeroUI Input
-   - Action menu (clone, transfer, wipe, delete) via ServerActionsMenu composition (uses DropdownMenu)
+1. **Servers** (`web/src/routes/Servers.tsx`)
+   - List authorized servers in a responsive table or stacked mobile cards. Keep the cluster and namespace alongside the name.
+   - Filter by location, game and namespace. Search, phase and usage indicators apply to visible servers. Power controls require the specific verb from the matching fleet row.
 
-2. **ServerDetail Page** (`web/src/routes/ServerDetail.tsx`, 429 lines)
-   - Full server view with header showing phase chip, uptime, player count, and action buttons
-   - Both the header and Overview offer Stop during Pending and Starting to users with control access to that server.
-   - Tabbed interface (HeroUI Tabs) routing to eleven sub-views: Overview, Events, Console, Logs, Files, Mods, Modpacks, Players, Backups, Capture, Settings
-   - Phase chip from ui/PhaseChip; game icon from ui/GameIcon
-   - Lifecycle action buttons (start/stop/restart) gated by phase state
+2. **Server Detail** (`web/src/routes/ServerDetail.tsx`)
+   - The header displays status and permitted actions. Stop during Pending or Starting still requires `power.stop`.
+   - The available tabs depend on the effective template, server phase, deployment capabilities and current access.
 
 ### Tab Components
 
-Six of the nine ServerDetail tabs are rebuilt in this slice:
+The server detail view includes the following panels and tabs.
 
 1. **Overview** (`web/src/routes/tabs/Overview.tsx`)
    - Composes `ServerStatusCard`, `ServerSleepCard`, `ServerActionsCard`, `EventList` for status, sleep state, lifecycle actions, and recent pod events
    - Live metrics: CPU %, memory %, disk % with Sparkline
    - Uses HeroUI Card/CardHeader/CardContent/Alert; ui/ Sparkline
 
-2. **Events** (`web/src/routes/tabs/Events.tsx`, 97 lines)
+2. **Events on Overview** (`web/src/routes/tabs/Events.tsx`) for users with permission to view this server’s events. Previous event links open the panel on Overview.
    - Kubernetes events (image pull, scheduling, crash-loops, agent startup) rendered via `EventList` (`web/src/components/server/EventList.tsx`, imported line 6)
    - Filter state (all/info/warnings) via HeroUI Button
    - Uses HeroUI Button, Card
 
-3. **Console** (`web/src/routes/tabs/Console.tsx`, 176 lines)
-   - Interactive RCON/PTY terminal (xterm.js, lazy-loaded, NOT rebuilt — uses existing engine)
-   - LoadingCard during template resolution (line 28); ErrorCard if no console available (line 35)
-   - Uses ui/ LoadingCard, ErrorCard only (lines 4–5); console I/O engine unchanged
-   - Recent pod output opens at the newest line after the snapshot renders. Loading older history prepends it without discarding the current snapshot or moving the reader away from the currently visible output; closing or changing the resource resets history. Combined pages retain all source-container names and any clipped-history warning.
+3. **Console** (`web/src/routes/tabs/Console.tsx`)
+   - A single xterm surface combines recent output and the command bar. PTY uses the interactive channel with an optional authorized history snapshot. RCON pairs command replies with the live pod tail when allowed. Input requires both `console.send` and `logs.live`, a supported transport on this server's effective template, and a permitted preview for that transport. The console is read-only for users with output access alone. A disconnected terminal keeps the unsent draft and waits for an explicit submission after reconnecting.
    - RCON text replies normalize LF and CRLF to terminal CRLF, preserving indentation and content so each line starts in column zero. PTY output retains its raw terminal line endings and control sequences.
    - Command bar under the terminal (`ConsoleShell.tsx`): Send or Enter submits; ArrowUp/ArrowDown recall the last 100 commands sent from this tab (consecutive repeats collapsed), and ArrowDown past the newest restores the unsent line. History lives per mount and is not persisted
 
-4. **Logs** (`web/src/routes/tabs/Logs.tsx`, 307 lines)
-   - Pod stdout or configured game log file stream (WebSocket, NOT rebuilt — uses existing engine)
-   - Requests last 500 lines of history via `?tail=500` query parameter before streaming new output
-   - Search/filter input via HeroUI Input; download button
-   - Virtualized log viewer (TanStack Virtual, NOT rebuilt)
-   - Uses HeroUI Button, Input only (line 4); log streaming engine unchanged
+4. **Logs** (`web/src/routes/tabs/Logs.tsx`)
+   - The server's effective actions gate live output and filters (`logs.live`), Earlier output and paging (`logs.history`), and Download (`logs.download`) independently. Losing history access drops any replayed output and reopens an authorized live stream. Losing live access closes the socket.
+   - The full effective template indicates a configured log file through `spec.logPath`. The scoped projection provides `spec.hasGameLog: true` without exposing a path. Either allows the Game log choice beside Container output and makes the file eligible for download. A download-only grant shows Game log and Download, without opening a socket or reading history. No configured file means no file download. WebSocket upgrades and browser downloads carry the current server UID as `expectedUID`.
 
-5. **Files** (`web/src/routes/tabs/Files.tsx`, 767 lines)
-   - File browser and editor (Monaco, lazy-loaded, NOT rebuilt)
-   - Create folder/file dialogs via HeroUI Modal/ModalBackdrop/ModalContainer/ModalDialog/ModalHeader/ModalBody/ModalFooter (lines 9–19)
-   - Delete confirmation via ui/ ConfirmDialog (line 35, used at line 408)
-   - Error display via ui/ ErrorBanner (line 36, used at line 261)
-   - Folder rows carry a trash button (on row hover or focus on desktop, always visible on mobile) that opens the same delete confirmation without opening the folder
+5. **Files** (`web/src/routes/tabs/Files.tsx`)
+   - Monaco is lazy-loaded. Folder and file creation, deletion, upload and download require operation-specific decisions. Destructive actions ask for confirmation.
    - The new file/folder name prompt explains a rejected name inline ("Names can't contain "/" or be "." or "..".") and marks the input `aria-invalid`; Create stays disabled
-   - Monaco editor unchanged
-   - The tree expands folders on demand. A server URL with a `file` query opens the path directly, even if a directory listing is truncated. A trailing slash browses that directory.
-   - Open files have separate tabs and drafts scoped by cluster, namespace, server name, UID and path. Edits autosave after a pause, with one write at a time per file. A failed write retains the draft for retry within the current session. Closing a dirty tab waits for saving. Leaving the Files tab (unmount) writes pending autosaves immediately, including text queued behind an in-flight write, unless control permission was already lost. Deletion waits for outstanding writes and invalidates pending reads of removed paths. If deletion fails, dirty drafts resume autosaving. Browser navigation controls the visible mobile pane.
+   - A `file` deep link can open an authorized path directly, even without list access. A trailing slash browses a directory. Validate the exact path and requested operation before reading or writing.
+   - Open tabs and drafts are scoped by cluster, namespace, name, UID and path. Serialize writes per file. Save queued changes after the current write, even during navigation, while permission remains valid. Keep a failed draft for retry in the same session. Closing a dirty file waits for saving. Deletion waits for outstanding writes, invalidates stale reads and resumes autosave if deletion fails. Browser navigation controls the visible mobile pane.
    - Check one or more paths to download a ZIP, create a ZIP in the current directory, or confirm deletion. The file manager identifies failed paths and keeps them selected.
-   - New file uses POST `/files/create` with the encoded path, namespace/cluster scope, credentials and CSRF headers. The agent atomically refuses existing entries with 409; a conflict or unsupported older agent/gateway keeps the prompt open, shows the error and does not select a file or invalidate the list. Never fall back to `/files/write`; editor saves and uploads retain overwrite behavior.
+   - New file uses POST `/files/create` with the encoded path, namespace/cluster scope, credentials and CSRF headers. The agent atomically refuses existing entries with 409; a conflict or unsupported older agent/gateway keeps the prompt open, shows the error and does not select a file or invalidate the list. Never fall back to `/files/write`; editor saves and uploads retain overwrite behavior. The folder, file and ZIP name dialogs lock the name, Cancel, Escape and outside clicks until the request settles.
 
 6. **Players** (`web/src/routes/tabs/Players.tsx`)
    - Online player snapshot, ban list, whitelist management, and a read-only configured Operators list with its own count. Operators show names and optional UUIDs, including offline entries; loading, empty, and failed reads are distinct. Refresh reloads the snapshot and all supported lists. Failed operator reads hide previously loaded identities until a successful refresh.
-   - Operators require scoped `servers:read`, owner, or collaborator access and the agent's capability. When the initial RCON snapshot fails without an authorization error, the operator endpoint can discover support independently; 404/501 hide unsupported older agents or games until an explicit Refresh probes again. Authorization failures do not trigger discovery, and operator reads do not retry automatically.
-   - Rows come from `playerRows()` (`web/src/lib/players.ts`): when the snapshot carries `entries` (Nuclear Option), each row shows the display name, or the raw Steam ID in muted text when none resolved, plus a faction chip; otherwise rows render the flat `players` strings unchanged. The Overview `PlayersCard` uses the same rows (label only, no faction).
-   - Kick/ban always send the row's Steam ID, never the rendered display name
-   - Player count summary via ui/ StatCard (line 15)
-   - Kick/ban/unban actions with reason input via HeroUI Input (line 14)
-   - Error display via ui/ ErrorBanner (line 16, used at line 131)
-
-**Three tabs remain un-rebuilt (used only from legacy primitives or not yet touched):**
-
-- **Mods** — unchanged from slice 0 (not in scope)
-- **Modpacks** — unchanged from slice 0 (not in scope)
-- **Backups** — unchanged from slice 0 (not in scope)
-- **Settings** — unchanged from slice 0 (not in scope)
+   - Operators require `players.operators` and agent support. The retired `isCollaborator` response flag never permits an operator lookup, including with a legacy snapshot. A transient snapshot failure can still permit independent discovery. Authorization failures prevent discovery, and 404 or 501 hides unsupported operations.
+   - The player list separates display text from action targets. Overview can show an authorized count without revealing roster identities.
+   - Kick, Ban and Unban require positive grants and a current `GET /servers/{name}/players?projection=capabilities` response. This applies to named commands and native buttons. Use each row’s opaque, action-specific target when addressing that person. An entered name is a separate input. Kick and Ban require fresh-roster support.
 
 ### Console and Logs Engines
 
-Console input/output and Logs streaming use existing bidirectional WebSocket (console) and read-only WebSocket/SSE (logs) plumbing via `web/src/lib/ws.ts` and `web/src/lib/sse.ts`. These engines are **not rebuilt** in any slice; only the loading/error UI wrapper changes (LoadingCard, ErrorCard in slice 2a). The consumer-facing API (`openWS()`, `openEventStream()`) remains unchanged.
+Console and log WebSockets use `web/src/lib/ws.ts`. Bind each channel to the selected cluster, namespace and server UID. Review the concrete operation for each live stream, history source and download. A user may read logs even when command submission is denied.
 
 ### Server Component Helpers
 
-**Slice 2a adds/updates helper components in `web/src/components/server/`** (line counts are the file's current total, since internal structure shifts with every edit and precision there is not load-bearing):
+The action dialogs in `web/src/components/server/` use the current server target.
 
-- **ServerActionsMenu.tsx** (123 lines) — Dropdown menu context menu (clone/transfer/wipe/delete) using ui/ DropdownMenu (import lines 12–17, usage lines 48–86); wires the four dialogs below
-- **CloneServerDialog.tsx** (141 lines) — Clone form (name, description, template selector) built directly from HeroUI `Modal`/`ModalBackdrop`/`ModalContainer`/`ModalDialog`/`ModalHeader`/`ModalHeading`/`ModalBody`/`ModalFooter`/`Button`/`Input`/`Label`/`Description`/`FieldError` (import lines 4–17) — not ui/ConfirmDialog
-- **TransferServerDialog.tsx** (150 lines) — Transfer form (destination picker) from the HeroUI `Modal` family plus `ListBox`/`ListBoxItem`/`Popover`/`PopoverTrigger`/`PopoverContent` (import lines 3–16) — not ui/ConfirmDialog
-- **WipeServerDialog.tsx** (126 lines) — Wipe-world confirmation from the HeroUI `AlertDialog` family plus `Checkbox` (import lines 3–14) — not ui/ConfirmDialog
-- **DeleteServerDialog.tsx** (58 lines) — Delete server confirmation via ui/ ConfirmDialog (line 2)
-- **ServerStatusCard.tsx** (125 lines) — Status summary card in Overview tab, built on HeroUI Card (line 3); displays "—" when the agent reports no game version instead of falling back to template name
-- **ServerActionsCard.tsx** (659 lines) — Lifecycle action card in Overview tab; HeroUI Button/Card/CardHeader/CardContent/Modal family/Input/Label/Select/ListBox/ListBoxItem/Checkbox/Description/FieldError (import lines 20–39). A param with `currentFrom` is pre-filled from that status metric's live reading (shared `server-status` query; enum options match case-insensitively), falling back to `default`; the user's edits always take precedence. A button is enabled by its action's resolved transport (mirroring the API): stdin actions (explicit `transport: stdin`, or no transport on a game without RCON) only need an attachable console (`consoleMode` not `none`), rcon actions need RCON; when some action is blocked a hint says why
+- **Clone** previews the prospective name and the copy’s placement, policy and destination. Recheck the source UID and generation before submission. Capture starts off. Keep workload control pins and service credentials out of the copy.
+- **Transfer** requires owner or primary panel administrator authority and effective visibility. Read eligible recipients through the server’s `access/transfer-options` endpoint. With `users:list` or `users:read`, choose from the authorized directory. With only `users:lookup`, identify the recipient by exact username. Without either form of discovery, enter a known positive, safe integer user ID. A failed directory read cannot fall back to another mode. Show the exact recipient and recheck it at confirmation. Hide an undisclosed owner. An authority or target change withdraws the review. The server rejects an ineligible recipient. Other grants determine the previous owner’s remaining access.
+- **Wipe and delete** have separate confirmations. A wipe asks the operator to confirm the server name.
+- **ServerStatusCard** shows a dash when the agent reports no game version.
+- **ServerActionsCard** checks each named command’s declared transport, action and effects. A primary panel admin can see supported actions from installed Modules without publishing them for delegation. Use the server decision for each action ID. A `currentFrom` parameter can use a live metric until the user edits it. A moderation command also requires its current capability. The confirmation dialog takes its accessible name from the action heading. Escape cancels before submission. While a command is running, keep the confirmation open and disable dismissal, matching the disabled Cancel button. Permission or target changes still invalidate the selection.
 - **ServerSleepCard.tsx** (158 lines) — Server sleep/idle state summary; HeroUI Card/Alert (line 2) plus a `Chip` re-exported from ui/PhaseChip (line 6)
-- **EventList.tsx** (54 lines) — Kubernetes event list renderer, used from both Events.tsx (line 6) and Overview.tsx (line 12)
+- **EventList.tsx** renders the Kubernetes events panel on Overview.
 - **PortOverridesEditor.tsx** (82 lines) — Port configuration helper; HeroUI Input/Button (line 1) (Settings tab, deferred)
 - **ConfigFields.tsx** — `ConfigFieldInput`/`ConfigFields`: schema-driven config field renderer shared by the Create wizard (variant `wizard`, stacked) and Settings > Game configuration (variant `settings`: label-left rows, required marker, write-only passwords with Remove/Undo via `removing`/`onRemove`/`onUndo`, file note, inline errors); native selects for enum and bool, text input with numeric keyboard for int
 
@@ -303,61 +276,41 @@ The Files tab uploads through `routes/tabs/UploadTray.tsx` (the tray) and `uploa
 
 ## Mods, Modpacks, Backups and Settings tabs
 
-**Scope:** Slice 2b (tasks T097–T120, `specs/done_014-heroui-web-rebuild/tasks.md`) completes ServerDetail by rebuilding four tabbed interfaces — Mods (installed mod browsing and installation), Modpacks (modpack selection), Backups (per-server backup listing and restore), and Settings (11 sub-sections for server configuration). All nine tabs in ServerDetail are now HeroUI-based; legacy primitives are fully purged from the authenticated shell and server management surfaces.
+Slice 2b of the HeroUI rebuild covers the Mods, Modpacks, Backups and Settings tabs. Spec 039 adds separate authority and identity checks to their workflows.
 
 ### Screens and Routes
 
-1. **Mods Tab** (`web/src/routes/tabs/Mods.tsx`, 1291 lines)
-   - Browse installed mods (idList or file-based, per template capability)
-   - Install from registry or upload custom mods via dialogs
-   - Per-mod actions: upgrade, reinstall, uninstall using HeroUI Button + Dropdown
-   - Registry browser (CurseForge/Modrinth) picker via ui/ composition
-   - Rendering strategy differs by game: ARK/Project Zomboid use idList editor; others show file list
-   - Uses HeroUI Button, Input, Chip; ui/ ConfirmDialog (for destructive actions)
+1. **Mods** (`web/src/routes/tabs/Mods.tsx`)
+   - Templates declare file-based or ID-list management. Installed content and registry search use separate permissions. Show only authorized installation, upload, removal and update actions.
+   - ID-list editing requires a successful read and current ETag. Send the reviewed version in `If-Match`. A 412 requires a fresh review. A denied refresh withdraws the list, including an open dialog.
 
-2. **Modpacks Tab** (`web/src/routes/tabs/Modpacks.tsx`, 404 lines)
-   - Modpack-capable games render a selector/browser
-   - Select active pack, view pack contents, toggle mods within a pack
-   - Uses HeroUI Select, Table, Button, Chip
-   - "All loaders" switch (spec 035 FR-014, env-mode registries only, off by default): search drops the server's loader and Minecraft version filters, the install picker lists every version a template version entry runs ("Runs on …"), and the confirmation warns when the install switches the server version (sent as `serverVersion`). When no catalog entry runs a pack version but the template's `customVersion` rule covers it (spec 050), the row reads "Runs on 1.7.10 · Forge (custom)" and the install sends `customVersion` instead of `serverVersion`. Change version stays filtered.
+2. **Modpacks** (`web/src/routes/tabs/Modpacks.tsx`)
+   - Show declared providers, compatible versions and the visible active pack. Review the selected pack and its effects before installation or removal.
+   - “All loaders” is off by default for environment-based installs. Users with Version view and edit can turn it on to browse other game versions and loaders. The picker labels the version each pack runs on. If the template can run a pack only with a custom version, it shows the version, loader and “(custom)”. Confirm the switch before saving. The request carries either `serverVersion` or `customVersion`. Changing the version of an installed pack keeps the current filter.
 
-3. **Backups Tab** (`web/src/routes/tabs/Backups.tsx`, 395 lines)
-   - Per-server backup list (snapshots created via the /backups page or on-demand)
-   - Users with schedule write access can edit or delete standalone schedules here. The **Managed by server settings** action opens the selected server’s **Settings → Scheduled backups**, where users with server write access can edit its inline backup policy.
+3. **Backups** (`web/src/routes/tabs/Backups.tsx`)
+   - Independent views cover backups, schedules and restores on this server.
+   - Eligible users can edit independent schedules here. **Managed by server settings** opens Scheduled backups when the viewer is authorized. Otherwise a server-generated schedule is read-only.
    - Table columns: backup name, phase (Pending/Succeeded/Failed), size, completion time, actions
-   - A Succeeded backup without `status.snapshotID` shows the amber **Awaiting snapshot ID** phase chip (`PhaseChip` `awaitingSnapshot`, from `backupAwaitingSnapshot`) instead of green Succeeded, here, in the Backups index rows, the backup detail drawer and the Dashboard's recent backups. It is not a recovery point yet: Restore stays disabled until the ID is recorded (#961).
-   - Open backup detail drawer, trigger restore dialog, delete backup
+   - A successful Restic backup without a snapshot ID shows **Awaiting snapshot ID**. Restore requires a complete, currently eligible recovery point. Deletion, download and restore have separate previews and identity checks.
    - Uses HeroUI Table, Button, Modal (restore trigger), ui/ PhaseChip
 
-4. **Settings Tab** (`web/src/routes/tabs/Settings.tsx`, 429 lines)
-   - Sub-section navigation tabs (11 sections below) via HeroUI Tabs
-   - Opening Settings from the tab bar starts in **General**. The managed schedule action passes `initialSection="backups"` to start in **Scheduled backups**.
-   - Layout: left sidebar with section buttons, right panel for section content
-   - Each section maintains independent form state, save/discard flow, per-field validation
+4. **Settings** (`web/src/routes/tabs/Settings.tsx`)
+   - Open General or the first permitted section. An authorized managed schedule link opens Scheduled backups.
+   - A full editor shares the server draft. A restricted editor receives typed values and controls for its visible sections.
 
-### Modpacks tab (spec 035, planned)
+### Modpacks tab (specs 035 and 039)
 
-Status: the API and CRD side has landed, and the first web surfaces exist: `web/src/components/modpack-active-card.tsx`, `modpack-confirm-dialog.tsx`, `modpack-missing-files.tsx` and `modpack-version-picker.tsx`, all used by `web/src/routes/tabs/Modpacks.tsx`. Contracts: `specs/done_035-curseforge-modpacks/contracts/ui-modpacks-tab.md` and `api-modpack.md`; designs are in `design.fig`.
+`GET /servers/{name}/modpack` returns the visible active pack and current progress. Installation requires `content.view`, `content.browse` and the applicable install or replace operation. The active card can offer removal with `content.packRemove` even when the original provider is no longer declared. Removal needs no registry search.
 
-- **Types and client:** the `GET /servers/{name}/modpack` view is typed as `ModpackView` in `web/src/types.ts`, `Servers.installModpack` takes `ModpackInstallBody` (`{ provider, project, version, title, versionName, backupFirst, serverVersion }`), and `Servers.modpack` and `Servers.removeModpack(name, backupFirst)` are in `web/src/lib/endpoints.ts`. Still planned: the `ModpackDecl` fields `versionEnv`, `apiKeyEnv`, `needsKeyImageTags`, `missingFilesPath`, `adoptVersionFile`, the provider fields `modpacksOnly` and `ftb`, and an admin `Registries.curseforgeShare` get/put. The install call returns 202; the tab polls the GET view until `phase` is `Applied`.
-- **Surfaces (planned):** registry switch (Modrinth, CurseForge, FTB; CurseForge hidden when `modpacksBlockedReason` is set); version picker for the server's Minecraft version and loader with newest preselected and release/beta badges; confirmation dialog with "Back up first" and a downgrade warning; Active modpack card (title, registry, version or "Not pinned", phase, Change version, Remove, "Retry remove" after a failed removal backup); missing-files notice with links and the `downloads/` upload instructions, or a start-the-server note when `missingFilesUnknown`; admin Mod registries "Share the CurseForge key with game servers" switch, disabled with a reason when only the startup flag supplies the key.
-- Mods tab hides providers with `modsBrowse=false`. The Modpacks tab (`Modpacks.tsx`) already uses the active card, version picker, confirmation dialog and missing-files notice.
+- An environment provider selects a pack for the game launcher. Show a version picker, the change summary and any game version switch. The active card tracks application and removal, including backup failure. The missing-files notice offers authorized manual recovery guidance.
+- A dependency provider must explicitly declare `mode: "deps"`. Resolving a pack into installed files requires `content.installUrl`. An absent mode cannot enable installation. A pack-only provider stays out of the ordinary Mods catalog.
+- “Back up first” requires an authorized destination name and UID. Include it on the dependent write. A different destination, server identity, active version, provider or grant invalidates pending confirmation.
+- Mods and Modpacks can keep the previous search visible while the next one loads. Keep actions tied to the original provider. Clear its results if it becomes unavailable or the cluster, namespace, server UID or content type changes. When pages overlap, show one card per provider and project ID. Use the original page sizes for the next offset.
 
 ### Settings Sub-Sections
 
-All 11 sections render form controls from HeroUI (TextField, Select, Slider, Switch, Checkbox) with independent state management:
-
-1. **General** (`web/src/routes/tabs/settings/General.tsx`) — Server name, description, game-icon display (read-only)
-2. **Version** (`web/src/routes/tabs/settings/Version.tsx`) — Active version selector, available versions, rollback button. When the template has `customVersion` (spec 050), a "Custom version" choice closes the radio list and opens as a drawer with a typed version and a loader select (`components/server/CustomVersionFields.tsx`); picking a catalog entry clears `spec.customVersion`, picking Custom clears `spec.version`, and Save stays disabled while `lib/customVersion.ts` refuses the typed version.
-3. **Resources** (`web/src/routes/tabs/settings/Resources.tsx`) — CPU request/limit, memory request/limit, storage size sliders + TextField inputs
-4. **Networking** (`web/src/routes/tabs/settings/Networking.tsx`) — Port table (external/internal/protocol), address pool picker, firewall rules via HeroUI Table + Modal dialogs
-5. **Environment** (`web/src/routes/tabs/settings/EnvVars.tsx`) — Environment variable key/value editor (table, add/delete rows) via HeroUI Table + TextField
-6. **Lifecycle** (`web/src/routes/tabs/settings/Lifecycle.tsx`) — Stop command timeout (`spec.stopGracePeriodSeconds`), shutdown grace period (`spec.terminationGracePeriodSeconds`; the placeholder shows the template's value, or 30), auto-pause threshold, idle sleep settings, quiesce strategy selector via HeroUI Switch/Select/Slider. Inside the idle settings, a "Wake on connect" switch writes `spec.idle.wakeOnConnect`, which arms the wake sentinel. It is disabled when the template advertises no port whose `wakeProtocol` can wake the server (every advertised port is `none`, mirroring the operator's `wakeOnConnectEligible`), unless the server is already armed, so it can still be turned off. Switching idle auto-sleep off and on keeps `wakeOnConnect`.
-7. **Scheduled backups** (`web/src/routes/tabs/settings/Backups.tsx`) — Retention days selector, retention policy dropdown via HeroUI Select/TextField
-8. **Network capture** (`web/src/routes/tabs/settings/NetworkCapture.tsx`) — Capture enabled toggle, BPF filter input, retention policy via HeroUI Switch/TextField/Select; warning banner via ui/ component
-9. **Placement** (`web/src/routes/tabs/settings/Placement.tsx`) — Raw-JSON Monaco editors for `spec.tolerations` and `spec.affinity` (no node-selector builder)
-10. **RBAC & access** (`web/src/routes/tabs/settings/Access.tsx`) — Per-role read/exec/admin permissions toggle matrix via HeroUI Switch grid
-11. **Danger zone** (`web/src/routes/tabs/settings/Danger.tsx`) — Destructive action buttons (Delete server, Wipe world, Transfer ownership to another user) wired to confirmation dialogs via HeroUI Button (danger variant) + ui/ ConfirmDialog
+The [Settings sections](#serverdetail-settings-sub-sections) cover the full and restricted editors. HeroUI inputs share validation across sections. Lifecycle settings hold the stop command timeout (`spec.stopGracePeriodSeconds`) and the shutdown grace period (`spec.terminationGracePeriodSeconds`; the placeholder shows the template's value, or 30). There, “Wake on connect” writes `spec.idle.wakeOnConnect`. A server can enable it only when an advertised port can wake the game. An existing setting can still be turned off.
 
 ### Registry Browser and Capture Widget
 
@@ -367,93 +320,88 @@ All 11 sections render form controls from HeroUI (TextField, Select, Slider, Swi
 - Each result card is drawn by the parent tab
 - Handles selection and passes back to parent tab (via callback or state mutation)
 
-**CaptureWidget.tsx** (T112) is a per-server status indicator:
-- Displays "Capture running" state with live frame count
-- Shows download button (downloads captured PCAPNG) and stop button (halts capture)
-- Displays warning banner (ui/ component) if capture is in progress
-- Used in ServerDetail header or a separate Capture tab (depends on template capability)
+`CaptureWidget.tsx` uses the selected workload’s capture capabilities. Starting, stopping, inspecting metadata, downloading and deleting each require a current decision. The warning explains that downloadable captures can contain sensitive data. Disabling new captures leaves authorized historical rows available in Settings after a successful read. A failed refresh hides stale rows. If metadata deletion succeeds without confirmation of local file cleanup, show that outcome. While the start or delete request is pending, keep Cancel and keyboard dismissal disabled. A second delete must wait for the first response, including when the selected row disappears during refresh.
+
+The dashboard sends the reviewed `X-Gameplane-Capture-UID` as well as the
+server UID for details, stop, download and delete. History actions require
+a capture UID. The detail query, stop polling and delete confirmation all
+follow the selected UID. A same-name replacement closes a pending delete
+dialog even if its creation timestamp matches. See `CaptureWidget.test.tsx`
+and `resourceClient.test.ts`.
 
 ### State Preservation Rule
 
-Each Settings sub-section independently owns its form state (no shared parent provider):
-- Read/fetch on tab navigation (`useEffect` keyed to tab key)
-- State syncs to form fields (TextField.value = formState, etc.)
-- User edits mutate local state (e.g., `setFormState({...formState, name: e.target.value})`)
-- Save button triggers PATCH /servers/{name} with all changed fields
-- Discard button resets form to the last-fetched state
-- Navigation away without save prompts user (e.g., "You have unsaved changes")
+The full Settings editor keeps a shared server draft and validation state across sections. Scoped settings keep a draft for each permitted section. Refreshes must preserve active edits and in-flight saves. Compare the original, proposed and latest values before changing the server. Reject a conflict or replacement identity. The full editor writes `PUT /servers/{name}`, typed editors write `PUT /servers/{name}/settings/{section}`, and dedicated operations handle protected changes. See [Settings sub-sections](#serverdetail-settings-sub-sections).
+
+Keep the opaque settings revision header and resource version from the same read. A scoped draft uses its first edit as the baseline. A replacement tunnel credential uses the saved provider selection and its version even when the server poll advances. Removal uses the version shown by the editor. Keep the reviewed server with a dirty full draft so a newer recipient cannot silently inherit the operation. Strip the revision from a full GameServer body and send it only as `X-Gameplane-Settings-Revision`. The API can accept a newer heartbeat without a retry from the browser. Clear the secret and refresh on a real conflict, a replacement or loss of authority. Never replay the submitted secret on a new recipient.
+
+Settings → Version uses the same picker for full and scoped access. Scoped users see only the approved choices, loader labels and runtime tags. A preview covers the version and loader together. Changing either one while another editor changes the selection requires a fresh review. Unrelated edits can still merge. General and Version offer image controls only when the selected server reports `canOverrideImage`. If the version is private, content tabs use the server’s active loader hint without guessing a version from the template default.
 
 ## Create Server wizard, Modules catalog and Backups page
 
 ### Screens and Routes
 
-1. **Create Server Wizard** (`web/src/routes/CreateServer.tsx`, 101,809 bytes)
-   - Multi-step form guiding server creation through five steps; each step has validation, back/next navigation, and error display
-   - Step 1: Server name and template selection (game type pick)
-   - Step 2: Version selection (pick released/beta/unstable version per template). A template with `customVersion` (spec 050) adds a "Custom version" card under the catalog cards: a typed version and a loader, checked inline by `lib/customVersion.ts` (pattern, loader, image range) before Next. The created spec carries `customVersion` and no `version`; Review shows `1.7.10 · Forge (custom)`.
-   - Step 3: Game configuration (slots, difficulty, world size, etc. — rendered from template `spec.configSchema`)
-   - Step 4: Networking (service type, ports, tunnel config if enabled)
-   - Step 5: Review and confirmation (summary of all selections; triggers server creation on submit)
-   - Form state and validation managed per-step via React state; back button returns to previous step without data loss
-   - Tunnel credentials saved to a Kubernetes Secret after server creation if tunnel is enabled (error chain preserved if secret-save fails)
+1. **Create Server Wizard** (`web/src/routes/CreateServer.tsx`)
+   - Choose a template and, if offered, a version. Configure the server, network and resources before reviewing the submission.
+   - A template with `customVersion` (spec 050) adds a Custom version card. Enter a version and loader. The form checks the pattern, loader and image range before continuing. Review shows the selection as custom and the request omits `version`.
+   - Each step validates its fields. Returning to an earlier step preserves the draft on the same placement.
+   - After creation, use server Networking settings to configure the tunnel and its credentials.
 
-2. **Modules Catalog Page** (`web/src/routes/Modules.tsx`, 19,686 bytes)
-   - Browse available game modules (templates) from all registered ModuleSources
-   - Module cards display game icon, name, description, version, install status
-   - Actions: install from catalog, manage installed versions, bulk upload, add/edit ModuleSource
+2. **Modules Catalog Page** (`web/src/routes/Modules.tsx`)
+   - Display authorized catalog entries or installed modules with their names, versions and installation state.
+   - Restrict installation, upload, package removal and source changes to authorized targets.
    - Filter by game type or source; search by name
    - InstallDialog, UploadModuleDialog, SourceDialog (add/edit module source) for workflow UI
 
-3. **Backups Management Page** (`web/src/routes/Backups.tsx`, 46,064 bytes)
-   - Tabbed interface with three sub-views: Backups (index), Schedules, Restores
+3. **Backups Management Page** (`web/src/routes/Backups.tsx`)
+   - Show fleet lists and eligible destination settings.
    - All three table empty states use consistent horizontal and vertical padding, centered muted text, and wrapping for longer messages, including filtered and unavailable-data states. Empty messages use the table scroll viewport width and remain visible while wide column headers scroll horizontally.
-   - **Backups tab:** List all Backup CRs (manual + scheduled); filter by server/status; view backup metadata (size, created/expires); select row to open detail drawer, or restore — no inline delete action on the row
-   - **Schedules tab:** List BackupSchedule CRs; create (per-server, no edit mode) and suspend/delete schedules; plain cron-expression input (no daily/weekly template pickers); retention policy form
+   - **Backups** lists permitted manual and scheduled backups. Open the drawer to inspect a recovery point and its authorized actions.
+   - **Schedules** lists independent and server-managed jobs with their current state. Only independent schedules support direct changes.
    - **Restores tab:** List Restore operations in progress and completed; view status, source backup, destination server; no row actions (no view-details drawer, no cancel-restore)
    - BackupDetailDrawer (slide-out panel) for backup status, volume coverage, snapshot ID, size and times
    - RestoreDialog (modal) for restore workflow (pick source backup, destination server, confirm)
-   - ScheduleForm (inline, non-modal form) for creating a schedule with cron input and retention-window controls — no edit mode
+   - ScheduleForm supports creation and server-specific edits of independent schedules.
 
 ### HeroUI components in these pages
 
 Every component comes straight from `@heroui/react`; see each file's import.
 
 - **Table** — from `@heroui/react`, backup index table (Backups.tsx), schedules list (ScheduleForm.tsx scope), restores table in Backups tab 3
-- **Slider, NumberField, Switch** — from `@heroui/react`, resource/slot range inputs in Step 3 (CPU, memory, player slots), retention window/duration inputs in ScheduleForm, tunnel toggle in Step 4
+- **Slider, NumberField, Switch** — resource controls, reservation settings and schedule inputs
 - **Popover, PopoverTrigger, PopoverContent** — from `@heroui/react`, underlying the `FilterPopover` composition, which is used only in `web/src/routes/Servers.tsx` (not in the top-level `Backups.tsx` route, which uses `BackupFilters` instead), module source selector in Modules
-- **Alert** — from `@heroui/react`, success/info/warning displays in backup workflows, tunnel credential save status in Create Server Step 4
-- **Drawer** (or modal equivalent for side panel) — BackupDetailDrawer.tsx implements slide-out detail view via Modal with custom positioning (right-side panel style)
+- **Alert** — feedback for backup operations and creation
+- **Drawer** — `BackupDetailDrawer.tsx` displays a selected recovery point
 
-### Create Server Form Fields & Validation (Steps 1–5)
+### Create Server Form Fields & Validation
 
-**Step 1 — Name & Template Selection:**
-- Server name input (required, alphanumeric + hyphens, max length from API constraint)
-- Game template selector (required, ListBox with game icons, descriptions)
-- Validation: name must match the Kubernetes name format (lowercase letters, digits, dashes, max 63 chars); no client-side uniqueness query against the API (a name collision surfaces as a 409 from the create call)
+**Template**
+- Select a permitted cluster and namespace and one of the templates available for creation there. A `templates:use` selection can expose a restricted schema without granting catalog access.
 
-**Step 2 — Version Selection:**
+**Version (only for templates that offer versions)**
 - Version picker (ListBox or Radio group) showing released/beta/unstable versions per template
 - No changelog or version-notes display
 - Validation: selected version exists for the chosen template (`isValidVersion`)
 
-**Step 3 — Configuration:**
+**Configure**
+- The server name starts with a lowercase letter and uses up to 57 lowercase letters, digits and hyphens. It must end in a letter or digit. A collision on submission returns 409.
 - Dynamic form fields rendered from template's `spec.configSchema` (slots, difficulty, world size, etc.)
 - Input types: text (numeric keyboard for int) and native selects for enum and bool
 - Each field carries its schema-declared label and description (helper text)
-- Client-side validation against declared constraints (min/max, enum values, string patterns)
+- Validate required values, enums, numeric bounds and UTF-8 byte lengths. Respect `templatesLimited` and `securityFields` from the selected placement. Limited templates supply trusted `contentControl` hints. Full templates use their declared environment mappings. A managed content value comes from the server and cannot be set as a custom selection here.
+- Node placement requires `servers:write` at this placement. Creation-only users retain automatic placement.
 - CPU and memory (`ResourceInput`, defaults 2 cores / 4Gi, capped at the largest node's capacity when node data is available) are written as both requests and limits (Guaranteed QoS). The "Reserve less than the limit" switch (Burstable QoS) adds "Reserved CPU" / "Reserved memory" fields, which become the requests, from 0 (reserve nothing) up to the limit; turning the switch on starts them at the limits, and lowering a limit below its reservation lowers the reservation with it
 - Validation: all required fields present; values within declared ranges; CPU and memory (and, with the switch on, the reservations) are valid Kubernetes quantities, and CPU and memory do not exceed the largest node
 
-**Step 4 — Networking:**
+**Network**
 - Service type picker (ClusterIP/NodePort/LoadBalancer) via Select/ListBox
 - Port configuration: inline port overrides (game-specific ports like 25565 for Minecraft)
 - Address pool / explicit address request (if LoadBalancer mode, optional pool name + requested IP)
-- Tunnel configuration (if operator has `tunnel.enabled`): provider select (frp/Tailscale/playit), credentials form
-- IP allow-list textarea (CIDRs, optional, newline- or comma-separated); restricts which clients reach the LoadBalancer, but the client does not validate the CIDR syntax — malformed entries are only caught server-side
-- Validation (`validateStep`): tunnel credentials required if tunnel enabled; frp requires a server address, at least one complete port mapping, and port numbers in 1–65535 (server port too, when set); no client-side check on the LoadBalancer address/CIDR fields themselves
+- Show “Configure tunnel credentials in Networking settings after creation.” New servers have no UID to own a credential yet.
+- The optional LoadBalancer allowlist takes CIDRs separated by newlines or commas. The API validates the network ranges and requested address.
 
-**Step 5 — Review & Confirmation:**
-- Display-only summary of all prior steps' selections (name, template, version, config values, CPU and memory, plus the "Reserved CPU" / "Reserved memory" rows when the reserve-less switch is on, networking, tunnel). Values of password-type template config fields are shown as `********` (`maskPasswordConfig`, `web/src/lib/validation.ts`), never as typed text; the create payload is unchanged. The API never returns stored GameServer passwords (it sends the marker `__gameplane_redacted__`; see `api/specs.md`), so no screen may render a password-type `spec.config` value or that marker. The Settings tab's merged PUT (`mergeDraftOntoLatest`) preserves unchanged markers from the latest server: the API keeps the stored value for them.
+**Review**
+- Review the selected placement, template, version, configuration, CPU, memory, reservations and network settings. Unassigned node placement reads **Auto**. Mask all stored or typed password values, including RCON aliases. Never render `__gameplane_redacted__`. Capture starts off.
 - "Create server" button triggers POST to `/servers` endpoint
 - Error display if creation fails (network error, validation error, server name conflict)
 - On success, redirect to ServerDetail page for new server
@@ -462,8 +410,7 @@ Every component comes straight from `@heroui/react`; see each file's import.
 
 **Modules.tsx (main page):**
 - Category chips filter the catalog with `matchesAllCategories` and wrap to fit the available width. The search field and its adjacent Filters button stay together on smaller screens. Filters contains the source selector and, on standalone installations, the workload cluster selector. Each selection takes effect immediately. The cluster selector remains available when the catalog cannot load or no registered target is selected.
-- "Create module" button opens the Module Builder; "Upload module" button (shown when an upload-capable source exists) opens `UploadModuleDialog`
-- Manage sources opens the source editor for the current catalog target. Admin also exposes the editor through `ModuleSourcesPanel`.
+- Catalog permissions control browsing. Installed-only users see their installed modules, and source-only users see the sources panel. Check build, upload, install, upgrade, uninstall and source management separately. Hidden or unavailable sources cannot be selected through a direct link or an already open dialog.
 
 **ModuleCard.tsx (reusable card):**
 - Game icon (ui/GameIcon); module name, description
@@ -472,38 +419,30 @@ Every component comes straight from `@heroui/react`; see each file's import.
 - Manage button (if installed) → opens version picker or uninstall confirmation
 - Verify badge (`lib/verify.ts` `verifyForEntry`/`VerifyBadge`): a solid "verified" chip only when an installed entry's `CatalogEntry.verifiedDigest` is set — i.e. the operator actually ran cosign verification for that install (`Module.status.verifiedDigest`/`status.verifyPolicy`). A source's current `spec.verify` policy alone never sets this; it only supplies the outline "policy" chip's mode, so a policy added after install shows as declared-but-unchecked, not "verified". Mixed or absent policy across candidate sources suppresses the badge entirely.
 
-**InstallDialog.tsx:**
-- Modal with source/namespace pickers (destination cluster and namespace for module installation)
-- Version selector (pick which version to install)
-- Install button → POST to `/modules` endpoint
+**InstallDialog.tsx**
 
-**UploadModuleDialog.tsx:**
-- File drag-drop or file picker for OCI bundle upload
-- Module source selector (which ModuleSource to upload to)
-- Upload button → POST of the raw `.tar.gz` or `.zip` bundle as the request body to `/modules/sources/:source/upload`
+Choose from the versions offered by the selected source for the selected package. Recheck availability and installation rights before `POST /modules`. A version from a different source cannot authorize installation.
 
-**SourceDialog.tsx (ModuleSource CRUD):**
-- Modal form for create/edit ModuleSource (git URL, HTTP URL, local upload)
-- Source name, type picker, credentials/auth fields as needed
-- Add button → POST to `/modules/sources`; Update button → PUT to `/modules/sources/:name`
+**UploadModuleDialog.tsx and SourceDialog.tsx**
+
+- Restrict an upload to a permitted upload source. Preview the archive before posting to `/modules/sources/{source}/upload`. Changing source identity or archive invalidates the preview. Deleting an uploaded package has its own named-source check and confirmation.
+- Check source read and management rights for the selected cluster. Only a primary administrator can link a new transport Secret. A delegated editor can retain or explicitly drop an existing link. Lock recipient, transport and TLS settings while retaining it. A different recipient requires dropping the old credential or selecting a distinct permitted Secret.
+- Preserve an unchanged redacted URL. Supply a fresh credential-free URL when replacing it. Keep signature verification policy separate from transport credentials.
 
 ### Backups Management Surface
 
-**Backups.tsx (main page with three tabs):**
-- Tab structure (HeroUI Tabs) for Backups / Schedules / Restores
-- No shared summary header — each tab renders its own `BackupFilters` row with a trailing "N of M" count instead of a `StatCard` summary
+The fleet page shows Backups, Schedules and Restores. A destination viewer can also reach Destinations. Use each tab’s filters and result count, including partial or unavailable states.
 
 **Tab 1 — Backups Index:**
 - Table of Backup CRs (name, server, phase, size, completed date)
 - `BackupFilters`: search box, server picker, phase filter (no date-range filter)
-- Row actions from `BackupRow`: select (opens `BackupDetailDrawer`), restore (opens `RestoreDialog`) — no inline delete action on the row
-- Detail drawer (`BackupDetailDrawer`) opened on row click
+- Open the detail drawer from the selected row. Restore is available only for an eligible source and target. The fleet list carries the source’s current download and restore decisions. The dashboard indexes restore choices by cluster and namespace on every inventory refresh. Within that location it omits a server when its name or UID is missing, duplicated or inconsistent with its metadata. A CSI source must still match the UID on the backup. A replacement server can be selected as a new Restic target only after a fresh review.
 
 **Tab 2 — Schedules:**
 - Table of BackupSchedule CRs (name, server, cron expression, last/next run, active)
 - Next run displays as a future relative time (e.g., "in 2 hours"); shows "—" when schedule is suspended
-- Inline "New schedule for" server picker (not a button) opens `ScheduleForm` for that server
-- Row actions: suspend/resume toggle (`Switch`), delete (confirm dialog) — no edit action
+- “New schedule for” lists eligible servers. For an independent schedule, use the current toggle and delete decisions, then verify the exact operation on submit.
+- A server-managed schedule shows Active or Suspended. “Managed by server settings” links to the owning server’s scheduled-backups section only for authorized users. Other viewers see the text without a link.
 
 **Tab 3 — Restores:**
 - Table of Restore CRs (name, backup, target, phase, completed, message)
@@ -516,29 +455,28 @@ Every component comes straight from `@heroui/react`; see each file's import.
 - Shows phase, server, achieved consistency, snapshot ID, size, and start and completion times
 - Shows recorded capture coverage with archive roots and saved recovery prerequisites. Coverage guidance states that primary-only backups exclude extra data volumes and separate mod claims, and that rebuildable volumes are excluded.
 - Associated backup file listing (if applicable)
-- Footer Download (spec 041), when the page passes `onDownload` and the user has `backups:read`: a finished restic backup with a snapshot ID gets an outline Download button between Delete and Restore; a volume-snapshot backup gets the note "Snapshot backups stay inside the storage system." instead; other backups get neither. Download closes the drawer and opens `BackupDownloadDialog` for that backup, keeping its cluster and namespace on the Backups page and on a server's Backups tab.
+- Download requires a completed Restic snapshot, an affirmative current download decision and the verified backup UID. Keep the backup’s cluster and namespace from drawer to download. A changed or denied fleet row closes the dialog. CSI snapshots remain inside the storage system.
+- Deletion requires a matching action preview and a confirmation naming the backup and its location. Send the reviewed UID and resource version. A changed row or lost grant dismisses the confirmation.
 - Close button or swipe-to-close
 
-**RestoreDialog.tsx:**
-- Modal form for restore workflow
-- Source backup display (read-only; passed as prop from table row)
-- Destination server picker (Select/ListBox, namespace-aware)
-- Confirm restore button → POST to `/restores` endpoint
-- Cancel button → closes dialog
+**RestoreDialog.tsx and UploadBackupDialog.tsx**
 
-**ScheduleForm.tsx:**
-- Inline (non-modal) form for creating a new BackupSchedule for a given server — no edit mode
-- Backup destination picker (`Select`) and cron expression text input (no daily/weekly radio buttons)
-- Retention policy: `RetentionFields` sub-component — numeric count inputs per retention bucket (`keepLast`, `keepHourly`, `keepDaily`, `keepWeekly`, `keepMonthly`, `keepYearly`), not a duration/unit-dropdown picker
-- Create/Cancel buttons
+- Require a current `canRestore` decision and a complete recovery point. A Restic restore selects an eligible existing server in the same cluster and namespace. A CSI restore requires a live usable snapshot and a new server name. Preview the exact source UID, generation and intended target before `POST /restores`.
+- For protected writes, send the verified server, backup and destination UIDs when applicable. A destination for an existing target comes from that target’s own approved options. A copied inline policy must qualify at the new placement.
+- Upload uses `POST /restores:upload` with the server UID. Review the returned restore name and UID before confirming. A pending upload can be reopened from the server’s recent restores. Closing the dialog leaves an unconfirmed upload to expire after 30 minutes. The dashboard has no Restore DELETE operation.
+
+**ScheduleForm.tsx**
+
+- Create an independent schedule for an eligible server from the fleet or server view. Edit it from the server’s Backups tab. Review cron, destination, power policy, retention counts and applicable job effects. Check retention and deletion duties when a job can delete backups.
+- Load `GET /servers/{name}/access/recovery-options?expectedUid=…&projection=references` for authorized destination references. Reject ambiguous identities and selections that change while the form is open. Pin a selected destination with `X-Gameplane-Destination-UID` on dependent writes. Pausing or deleting alone does not select a new destination.
+- Changing a schedule, resuming it or retargeting it requires review of the complete proposed job. A stale schedule, changed owner or missing permission invalidates the operation.
 
 ### Backup-Related Components (`web/src/components/backups/`)
 
-- **BackupRow.tsx** (55 lines) — Single table row rendering one Backup CR; ID, server, phase chip, size, timestamps
-- **BackupDetailDrawer.tsx** (184 lines) — Slide-out detail panel for backup metadata
-- **BackupFilters.tsx** (145 lines) — Filter controls (search box, server picker, phase filter — no date-range filter)
-- **RestoreDialog.tsx** (221 lines) — Modal form for restore workflow (source backup, destination server, confirm)
-- **ScheduleForm.tsx** (222 lines) — Inline (non-modal) form for creating a schedule (cron expression, retention) — no edit mode
+- **BackupRow.tsx** and **BackupDetailDrawer.tsx** render authorized backup rows and details.
+- **BackupFilters.tsx** handles search, server and phase filters.
+- **RestoreDialog.tsx** and **UploadBackupDialog.tsx** verify the source, destination and confirmation.
+- **ScheduleForm.tsx** edits independent schedules. **ScheduleActions.tsx** renders current actions or the managed state.
 - **RetentionFields.tsx** (107 lines) — Sub-component with a numeric count input per retention bucket (keep last/hourly/daily/weekly/monthly/yearly)
 - **ErrorBanner.tsx** (15 lines) — Error display for backup/schedule operations
 - **BackupDownloadDialog.tsx**, **DownloadAction.tsx** and **DownloadStartedNote.tsx**: backup download (below)
@@ -564,7 +502,7 @@ Every component comes straight from `@heroui/react`; see each file's import.
 
 **serverDetail.spec.ts** opens every ServerDetail tab and fails on browser console errors. Console, Mods and Modpacks depend on the template, so the spec skips them when absent.
 
-**settingsSubTabs.spec.ts** updated with all 11 Settings sub-section names (General, Version, Resources, Networking, Environment, Lifecycle, Scheduled backups, Network capture, Placement, RBAC & access, Danger zone) to exercise the full configuration surface without console errors.
+**settingsSubTabs.spec.ts** exercises the available Settings tabs, including Security, Share Links and Danger Zone.
 
 ## Directory & Package Layout
 
@@ -575,7 +513,7 @@ src/
   router/tree.tsx           # TanStack Router route tree (root, login, app-layout, all pages)
   routes/                   # Page components: Login, Dashboard, Servers, ServerDetail, CreateServer,
                             # Modules, Cluster, Users, AdminSettings, AuditLog, AdminLogs, Backups;
-                            # ServerDetail sub-pages (tabs): Overview, Events, Console, Logs, Files,
+                            # ServerDetail sub-pages (tabs): Overview, Console, Logs, Files,
                             # Mods, Modpacks, Players, Backups, Settings;
                             # Settings sub-sections: General, Version, Resources, Networking,
                             # Environment, Lifecycle, Backups (scheduled), Network capture, Placement, Security, Access, Share links, Danger
@@ -642,6 +580,53 @@ eslint.config.js            # JavaScript, React Hooks and FormatJS rules
 package.json                # @gameplane/web v0.6.4; dev: vite, npm scripts for build/test/lint
 ```
 
+## Access management (spec 039)
+
+### Find a person or server
+
+`/users` shows the operations available to the signed-in person. An administrator can open Users, Panel Roles, Service Accounts, Identity Providers and Server Role Library. Identity providers are configured in Admin Settings → Authentication. At narrow widths, wrap whole tabs with single-line labels and counts. An unusually long translated label can scroll inside the tab list (OpenPencil `621384123-135`).
+
+`users:list` provides a limited directory. `users:read` provides full rows. `users:lookup` permits an exact lookup of a grant-eligible username without directory browsing. Check profile, edit, token, SFTP and role assignment privileges independently. A change of account or authority removes obsolete editors, receipts and private data. A failed directory request cannot be treated as an empty result.
+
+Server Detail → Access separates direct membership from inherited fleet or workload roles. Identify the contributing role, its source and scope. Distinguish duplicate names by ID. A user can hold several direct roles or individual actions. Inherited grants are managed at their source. A Block can still deny an action. Invite, edit and remove are independently gated. Current member decisions prevent self-edit, changes above the caller’s authority and changes that conflict with a pending review.
+
+### Invite and activate an account
+
+- In Users, choose a transferable panel role or **Assigned servers only** (`@assigned-servers-only`). That builtin grants zero panel permissions and is excluded from the Panel Roles count. An invitation can also assign access to selected servers. Review each target and its UID. A target, selection or grant change invalidates the review. Type the start of a translated role label to select it from the keyboard. The saved value is the role identifier.
+- An invitation from one server addresses an existing account by default. It preserves the person’s panel role. Selecting **Create account with Assigned servers only** explicitly requests `newAccount.role = "@assigned-servers-only"`. The checkbox starts clear. A username collision must be resolved before proceeding. Other panel roles belong in the general invitation flow.
+- An authorized creator may set an initial password in the general flow. Without a password, offer email delivery only with configured setup links and SMTP. Show a manual one-time link only to an authorized issuer. A passwordless invitation without email can remain pending when local login or the public URL is unavailable. Distinguish pending, sending, delivery failure and successful delivery.
+- Links expire in one hour. The recipient sets a password through `POST /auth/accept-invitation` and then signs in. Setup accepts 12 to 1024 UTF-8 bytes. Password reset is for accounts with an existing local password. Renewal requires reviewing the current account access and invalidates the old link. If the original issuer is deleted, preserve the pending account and its assignments. Only a primary administrator may issue a replacement.
+
+### Author roles and review changes
+
+- **Panel Roles** uses `/users?tab=roles`. The catalog lists duties and which ones the caller can grant. Check both the caller’s operation and the selected role’s current transfer, edit or delete decision. Keep existing selections visible if a target disappears. A failed or incomplete catalog must never silently remove grants. Scope the catalog and target options to the current account and its authority. A refusal closes the editor and stops background catalog requests. Reopening Panel Roles or refreshing the catalog reads the latest choices without restoring a discarded proposal.
+- Review changes to `cluster:manage`, registration reads, node joins, kubeconfig issuance and SFTP token read or issue permissions, including selector changes. `POST /roles/permissions/issuance-preview` shows before and after by duty and scope. Submit the matching receipt on create or edit. Refresh an expired or changed review.
+- **Workload access** is available for authorized cluster and namespace scopes and from a person’s details. Binding mutations require both `bindings:read` and `scopeRoles:read` on the exact scope plus the correct write duty. A role edit must account for the affected assignees. A stale binding stays inactive. Rebind only after confirming a replacement identity and an assignable role. If the old role no longer qualifies, require a new explicit choice. During a temporary assignment or role lookup failure, keep unfinished input for the same account and scope, hide cached assignment details and discard confirmation. Resume with a new preview once the reads recover. Access denial or a replaced binding closes the editor. When editing a role, a failed assignment refresh blocks review and saving until the affected people can be checked.
+- **Server Role Library** (`/users?tab=library`) is reserved for primary administrators. Preview reusable role changes against affected servers and assignees. Show dormant effects for suspended people and pending setup separately from current access.
+- **Game template roles** (`/users?tab=template-roles`) compares the candidate with the published role. Inspect the originating template and revision, selected contribution and effects before confirming. A server-specific review uses the effective template, including a pinned revision. Changed template or server identity, a different selection or an obsolete digest requires another review.
+- **Blocks** (`/users?tab=blocks`) deny matching actions for the selected subject and target. An empty selector list covers all targets of that kind. Server-local roles apply only on their server. A stale target requires explicit rebind to a verified replacement. Discard a preview when the subject, rule or identity changes.
+
+The [live referee test](e2e/specs/live/per-server-access.spec.ts) checks existing
+and future matches. It uses the CS2 permission and command IDs with a small
+[PTY fixture](e2e/specs/live/_referee.ts) that records delivery. A primary
+administrator blocks Pause on one server while the referee keeps the page
+open. The test checks the preview, direct refusal, continued use of Unpause
+and restoration of Pause after removal. Packaging and the real game's RCON
+transport are separate release checks.
+
+When replacing a fixture under the same name, wait for the operator to
+record the effective template on the new UID. A terminating object can be
+hidden while its finalizers still reserve its name. Only a refused create
+with HTTP 409 permits a retry. The test requires a new creation receipt,
+rejects cleanup using the previous UID and reads back the surviving server.
+The referee checks visible server identities without template settings.
+
+### Review access removed during the upgrade
+
+A primary administrator sees pending people, server assignments, scope assignments and unknown targets in Users. Person details show only that person’s entries. Inspect a removed assignment, preview keeping it removed or choose a reviewed replacement. Bind a replacement to the exact review ID, person and destination identity. A resolved or changed entry closes its outstanding review. Returning inventory can add observations to the queue without granting access.
+
+An affected account sees a generic, locally dismissible notice. Dismissing the notice leaves the administrator’s queue intact. Direct links and search results follow the same access rules as navigation.
+
 ## SSO Role Rules and Role Source (spec 034)
 
 **Status:** built. The rule editor is `web/src/components/ui/admin/RoleRulesEditor.tsx` (used by `AdminSettings.tsx`), and `web/src/routes/Users.tsx` shows the role-source badges and the Return to SSO control action.
@@ -653,24 +638,24 @@ package.json                # @gameplane/web v0.6.4; dev: vite, npm scripts for 
 **Rule editor (Authentication):**
 - Replaces the earlier per-role override card for dashboard providers and for the Helm provider's override (the Helm override now lives in `RoleRuleOverrideCard` in `AdminSettings.tsx`). Rules are one ordered list: each row is a group (exact, case-sensitive text) and a role picked from the existing roles, with add, remove and reorder.
 - The first rule whose group matches wins. The list states this in its helper text, and a later row with a group already used above shows a warning that it can never match.
-- The fallback control offers "viewer" (empty), "deny", and every existing role.
-- Save is refused for a role that does not exist. Deleting a role that a rule or fallback uses shows the API's `server.roles.in_use_by_sso` message, which names the provider.
+- The fallback control offers viewer, other panel roles and Refuse sign-in. A role named `deny` can appear in a group rule. In a fallback, `deny` always means Refuse sign-in.
+- Both Save buttons check every submitted role, including staged providers and the Helm override. Recheck the role list and the current Helm policy before writing credentials. A failed or obsolete lookup withdraws an open confirmation while preserving the draft. Deleting a referenced role reports `server.roles.in_use_by_sso` with the provider name.
 - The Helm provider: the override replaces the whole Helm rule list and fallback. "Reset to Helm default" removes the override and is shown only when one exists.
-- The admin-role confirmation (FR-015, `ConfirmAdminMappingDialog`) applies to any rule whose role is `admin` and is added or changed.
+- `ConfirmAdminMappingDialog` requires explicit confirmation before a new group mapping or an active fallback grants admin access. This includes reactivating a provider, resetting an override to Helm, and moving an admin rule above a previously earlier rule for people who belong to both groups. The fallback warning explains that people who match no rule can get full control.
 - A provider with both old `roleMappings` and `roleRules` cannot be saved; the form saves old-form providers in the rule form.
 
 **Users page:**
 - For SSO-linked users (`provider` is `oidc` in `GET /users`), show a role-source badge: "From SSO" for `sso`, "From SSO (applies at next sign-in)" for `sso_pending`, "Set by hand" for `manual`. Local users show no badge and no action.
-- "Return to SSO control" is offered on hand-set SSO users, gated by the existing `users:manage` check, and sends `PATCH /users/{id}` with `{ roleSource: "sso" }`. The result shows the `sso_pending` badge at once.
+- “Return to SSO control” requires an editable hand-set SSO account, `roles:read`, the ability to assign the current role, and `users:assignRole` or `users:manage`. Send `PATCH /users/{id}` with `{ roleSource: "sso" }`. The current role remains in effect until sign-in.
 - Changing a role on this page marks the user "Set by hand" (the API does this on every role change).
 
-**Tests (when built):** component tests for the rule list (add, remove, reorder, duplicate-group warning, missing-role refusal, Helm reset) and for the badge states, following the existing Vitest patterns in `web/src/routes/`. Test count rules and coverage floors from `CLAUDE.md` apply. Verification is by CI only.
+`AdminSettings_rolerules.test.tsx` covers rule order, group reuse, missing roles, Helm overrides and confirmation. The Users tests cover source badges and the return to SSO flow.
 
 ## Routing & Pages
 
 **Router:** TanStack Router v1.171 in `src/router/tree.tsx` defines a two-level structure:
 - Root route → `<Outlet>`
-- Login route (`/login`) → public, unauthenticated
+- Login route (`/login`) → public sign-in and one-time invitation acceptance through `#invite=…`
 - App layout (`/app-layout`) → contains all authenticated pages
 - Catch-all (`$` splat child of the app layout) → `NotFoundPage` ("Page not found", button "Go to dashboard") rendered inside the app shell; the layout's auth guard (401 → `/login`) applies, so unauthenticated visitors never see the page, and `/login` and `/share/$token` still match first. The breadcrumb reads "Page not found".
 
@@ -686,62 +671,47 @@ package.json                # @gameplane/web v0.6.4; dev: vite, npm scripts for 
    - Server and player totals, fleet status, items needing attention, cluster resources and recent audit activity
 
 3. **Servers** (`/servers`) → `ServersPage`
-   - List all GameServers in a table
-   - Filter by namespace, phase (Running/Stopped/Pending/Failed), template
-   - Create + clone + delete actions
-   - Namespace fan-out (F-263): fetches `Namespaces.list()` and issues one
-     `Servers.list(ns)` per namespace it returns, merging the results.
-     `namespaces: []` (servers:read in no namespace) fans out over nothing
-     rather than falling back to a default namespace, so a user who only
-     owns/collaborates on servers sees just "Shared with you" with no error.
-     The default namespace is used only while `/namespaces` is pending or
-     if it errors.
+   - `GET /fleet/servers` returns visible servers and permitted actions for each cluster and namespace. Filter the fleet without changing a server already open in another view. Show incomplete coverage when reported.
+   - The create wizard uses permitted placements. Lifecycle actions use each row’s current power verbs. Clone and deletion require confirmation of the exact server.
 
 4. **ServerDetail** (`/servers/$name`) → `ServerDetailPage`
-   - Full server view with query param `?ns=<namespace>` support
-   - Lifecycle buttons (start/stop/restart) gated on phase state
-   - Tabbed interface (below)
+   - Capture `cluster`, `ns`, server name and UID from the selected row and access response. A different UID invalidates the old target.
+   - Check each power action and current phase. Deep links for a file, events, scheduled backups or `access=members` require their corresponding view.
 
 5. **CreateServer** (`/servers/new`) → `CreateServerWizard`
    - Multi-step form (template select, version pick, name, config, storage, networking, resources)
    - Supports query param `?template=<name>` to pre-select from Modules page Deploy link
    - Validation on each step
-   - If tunnel is enabled with credentials entered at create time, the mutation saves the GameServer first, then saves tunnel credentials to a Kubernetes Secret. If credential-save fails after the server is created, the error is rethrown with `{ cause: err }` to preserve the original error chain, and includes remediation text (the server exists; credential can be set from Networking settings)
+   - Configure tunnel credentials from Networking settings after creation, once the Secret can be bound to the new server’s UID. New, cloned and CSI-restored servers start with capture off.
 
 6. **Modules** (`/modules`) → `ModulesPage`
-   - Merged catalog from all registered ModuleSources + installed Module CRs
-   - Browse by game, install from catalog, manage installations, bulk upload
+   - Show authorized installed modules, catalog packages and sources independently. Installation, deployment, upgrade, upload and removal actions follow the chosen source and cluster. A source editor retains the keyed OCI transparency log setting when saving other fields.
    - **Module Builder** (`BuildModuleDialog.tsx`): 3-step modal wizard for creating, validating, simulating, and packaging custom game modules directly from the dashboard:
      - **Step 1 (Preset & Metadata)**: Choose an archetype preset (`steamcmd`, `java`, `generic`), enter DNS-1123 module name with live validation, display title, summary, and canonical category chips.
      - **Step 2 (Container & Ports)**: Configure container image ref (with digest pinning verification badge), custom TCP/UDP ports with advertise flags, and persistent volume size and mount path.
-     - **Step 3 (Review & Export)**: Dual-pane view with syntax-editable YAML manifests (`module.yaml`, `template.yaml`, `README.md`), live offline validation diagnostics, memory scaling simulation (`autoFromMemoryLimit`), and action buttons to download a `.tar.gz` archive or install directly into a cluster upload `ModuleSource`.
+     - **Step 3 (Review & Export)**: Dual-pane view with syntax-editable YAML manifests (`module.yaml`, `template.yaml`, `README.md`), live offline validation diagnostics, memory scaling simulation (`autoFromMemoryLimit`), and action buttons to download a `.tar.gz` archive or publish to a cluster upload `ModuleSource`. For authors without upgrade rights, preview the archive against that source before enabling publication. Invalidate the result when the draft, cluster or source changes. A refused publication leaves draft download available.
 
 7. **Clusters** (`/clusters`) → `ClustersPage`; **Nodes** (`/nodes`) → `NodesPage`
    - Each cluster card offers **View Details**, **View Nodes** (with inventory permission), then **View Servers**. View Details opens `/clusters/$clusterId` with Overview, Nodes and Configuration tabs.
-   - Nodes combines authorized inventory by default with URL cluster, text and status filters, sortable columns and responsive stacked rows. Its compact search and Filter popover match Backups: Cluster/Status choices are drafts until Apply, Clear resets drafts, and the badge counts applied filters without search. Cluster details reuse the same inventory with a fixed target and status-only popover. Incomplete coverage and missing metrics remain visible.
-   - Add node requires an explicit target; node join and kubeconfig download remain local-only and capability/permission gated. Configuration owns kubeconfig, read-only storage, target-bound backup destinations and confirmed remote removal.
+   - Nodes combines authorized inventory by default with URL cluster, text and status filters, sortable columns and responsive stacked rows. Its compact search and Filter popover match Backups: Cluster/Status choices are drafts until Apply, Clear resets drafts, and the badge counts applied filters without search. Cluster details reuse the same inventory with a fixed target and status-only popover. Incomplete coverage and missing metrics remain visible. Offer the Nodes tab only when the registration grants inventory access. A direct link without that grant explains the denial without mounting inventory.
+   - Node joins and kubeconfig downloads require a local target, a supported deployment and the corresponding registration action. Configuration also exposes storage, backup destinations, root policy and confirmed remote removal under their own checks. Discard a join command on expiry, loss of authority or a changed browser session. Check the session and expiry again at Copy.
+   - Require an explicit `canRegister` to register. Check the exact `registrationUID` and `registrationActions` from `/clusters` for node enrollment, kubeconfig download and removal. Send `X-Gameplane-Registration-UID` with each request and withdraw confirmations or late credentials when the target or permission changes. A supported local registration reports `clusterOps` to authorized issuers without requiring access to health. For an older registry, use an authorized health read to verify support when possible.
    - `/cluster` remains a compatibility redirect to Nodes. Navigation and filters never retarget an existing server or pending mutation.
 
-8. **Users** (`/users`) → `UsersPage` (gated by `users:manage` permission)
-   - Create/edit/delete users and OIDC links
-   - Manage role bindings per namespace
-   - Row menu "MCP tokens" opens a dialog listing the selected user's personal MCP tokens (`GET /users/{id}/mcp-tokens`, query key `["user-mcp-tokens", id]`): name, prefix, expiry, last used, and an Active / Expired / Revoked state; no secrets. Revoke appears per active row only for viewers with `users:manage` (`DELETE /users/{id}/mcp-tokens/{tokenId}`), and the list refetches after a revoke. The dialog refreshes the Expired state each minute
+8. **Users** (`/users`) → `UsersPage`
+   - The route accepts account duties or a panel role reader with authoring rights. A role-only writer starts in Panel Roles. The primary administrator also sees the Server Role Library and upgrade review queue.
+   - Directory, profile, invitation, role, credential and destructive operations have separate checks. A token viewer sees metadata and state only. Revocation requires `userTokens:revoke` or user management. SFTP key removal and password revocation have separate duties.
+   - See [Access management](#access-management-spec-039) for the complete flows.
 
-9. **AdminSettings** (`/admin`) → `AdminSettingsPage` (gated by `config:manage` permission)
-   - Sections: General (version), Telemetry (destination, tiers, install ID, preview, status), Authentication (OIDC providers), Mod registries (API keys),
-     Notification sinks (Discord/Slack/SMTP/webhook). Backup destinations belong to cluster Configuration; legacy `section=backups` provides a link there.
+9. **Admin Settings** (`/admin`) → `AdminSettingsPage`
+   - Check `config:read` or the relevant `config:<section>:read` before showing or requesting a section, including on direct links. Mutations require the matching management or operation duty. Authentication changes are reserved for the primary administrator.
+   - General, Telemetry, Authentication, Mod registries, Notifications and localization use their own section permissions. Module sources and backup destinations require their own resource grants. The legacy `section=backups` entry links to cluster Configuration.
    - **General:** Instance name is optional. It names this install in cluster configuration and in notifications, which fall back to "Gameplane" when it is blank
-   - **Telemetry (spec 022):** the section reads `GET /admin/telemetry` (`Telemetry.get()`, query key `["telemetry"]`, refetched after a save and after an install-ID reset) and the stored consent via `GET /admin/config`. It shows the destination in effect (`default`, `custom`, `bundled`, `disabled` by the operator, `none`) with a link to the data-handling statement (`TELEMETRY_STATEMENT_URL` in `src/lib/links.ts`), two switches ("Enable/Disable telemetry" for basic, "Enable/Disable extended telemetry" for extended), the install ID with a confirmed "Reset ID" (`POST /admin/telemetry/install-id`), a read-only next-report preview identical to the payload, and a fixed-phrase delivery status (never, ok, failed, plus "Install ID replaced on <date>" when `lastIdRotationAt` is set; no failure detail is ever shown). Extended is disabled and shown off while basic is off, and turning basic off clears extended in the draft (the server also normalises it). When the operator disabled telemetry both switches are disabled and shown off and Save is disabled. Saves still go through `useSectionForm` and `PUT /admin/config/telemetry`.
-   - **Telemetry notice (spec 022):** `src/components/ui/TelemetryNotice.tsx` renders the first-login banner at the top of the dashboard body for users with `config:manage` while `GET /admin/telemetry/notice` reports `pending`. It posts `seen` once on first render, offers "Keep sharing", "Turn off extended" and "Turn off all" (each posts the matching ack and hides the banner), and links to Admin Settings → Telemetry and to `TELEMETRY_STATEMENT_URL`. It has no dismiss button.
-   - **Section save semantics:** each config section edits a local draft (`useSectionForm`). Nothing is stored until
-     that section's Save; leaving the section discards the draft.
-   - **Managed Secrets:** the API-managed Secrets behind identity providers (`gameplane-auth-<name>`), keyed mod
-     registries (`gameplane-modreg-<provider>`) and notification sinks (`gameplane-notify-<name>`) change only as part
-     of a section Save. Adding a row or replacing a key stages a Secret write; removing a row stages a Secret removal.
-     Save runs the staged writes first, then the config `PUT` (whose rows reference those Secrets), then the staged
-     removals once the `PUT` succeeds. A failed write or `PUT` shows in the section's save status and keeps the staged
-     changes for a retry. A row added or removed but never saved leaves its Secret as it was. Secrets the section
-     didn't create (a user-set `configRef`) are never removed.
+   - Telemetry readers see consent, destination, operator status and delivery history. Managers can change consent. The installation ID and exact report preview require `config:read`. Reset ID also requires effective telemetry management and confirmation of the current ID. An ID change or denied refresh withdraws that confirmation.
+   - When `GET /admin/telemetry/notice` reports a pending choice, users with telemetry read and management rights receive the first-login notice. Acknowledging a choice refreshes both the telemetry and configuration queries. The operator can disable telemetry for the installation.
+   - Authentication and notification drafts stage new managed credentials before saving their configuration. A new provider or sink uses `If-None-Match: *`. A new issuer or client needs a new provider name and a distinct credential. Verify sign-in before retiring the old provider.
+   - A successful configuration update can supply `cleanupVersions` for removed managed references. Only then request deletion with `?unreferenced=true` and `If-Match` for the exact version. An absent token or failed cleanup leaves a visible warning. Keep the committed configuration and preserve externally managed references.
+   - Testing a saved sink, replacing a managed credential and removing one are independent operations. Check the applicable duty even if the form is otherwise read-only. Keyed registries use the immediate save flow below.
 
 ### Immediate registry persistence
 
@@ -766,7 +736,7 @@ committed configuration, including after leaving or reloading settings.
 - `gameDataStorageClass` — the `operator.gameDataStorage.storageClassName` Helm value (a plain string; never null when the object is present)
 - `oidcHelmProvider` — OIDC provider metadata: `groupsClaim` (string), `defaultRole` (string), and `roleMappings` (the **Helm-seeded** role mappings as `{ admin?, operator?, viewer? }`, each role key optionally present)
 
-**Split display across two routes (not one):**
+**Where installation settings appear**
 1. **ClusterConfiguration.tsx** displays the **storage class card** — `gameDataStorageClass` value or "Cluster default" badge if unset; rendered with a contextual hint when unset
 2. **AdminSettings.tsx** displays the **OIDC provider and role mappings overrides** — all auth-related configuration
 
@@ -776,76 +746,49 @@ remain local until Save. If a refreshed section differs from the draft's baselin
 Save reports a conflict before any Secret or config writes; the administrator can
 copy their edits and reopen the section to start from current values. A successful
 save rebases on refreshed config without discarding edits made during the request.
-Dedicated role-mapping resets update both the baseline and draft.
+Resetting the Helm rule override updates the draft before Save.
 If the refresh following a successful PUT fails, the submitted values remain the
 committed baseline and visible draft (preserving newer local edits). Stale cached
 values cannot reset that draft. Save requires a successful refresh before any
 further writes when the last configuration read failed.
 
-**Why the split:**  
-A StorageClass is a cluster infrastructure concern, not an authentication concern. ClusterConfiguration.tsx is the natural home for infrastructure settings; AdminSettings.tsx owns auth-only config. This separation keeps concerns aligned with where users expect to find them.
+**Access to installation settings**
 
-**Permission gating:**  
-- **Route guard (web/src/router/tree.tsx):** The `/admin` route itself is guarded by `config:manage` permission (admin and operator roles only).
-- **AdminSettings.tsx** (OIDC/auth section): The `RoleRuleOverrideCard` component is gated by `config:manage` permission check at render time — since it is an editing surface for role mappings (not read-only display). The route-level and component-level gates are now aligned.
-- **ClusterConfiguration.tsx** (storage card): Is **not** already admin-only, so it requires an explicit `can(me, "config:read")` permission check on both the query (to avoid 403 errors) and the rendered card (to hide it from viewers lacking permission). Precedent: the explicit `can(me, ...)` checks on the Dashboard and Users pages.
-
-**OIDC Role Mapping Overrides (AdminSettings.tsx):**
-
-This describes the legacy per-role override. The current override card (`RoleRuleOverrideCard`) writes `helmOverride.roleRules`, one ordered rule list that replaces the whole Helm rule list and fallback (see the rule editor section above). The API still reads an older `helmOverride.roleMappings` value saved before the rule editor existed (`api/internal/auth/oidc.go`): it overrides the Helm-seeded role mappings **per role**, and each role (admin/operator/viewer) is independently optional:
-
-- **Key present** (including empty list `[]`): an override exists, stored in the dashboard database, superseding the Helm value
-- **Key absent**: no override; the role uses the Helm-seeded value
-- **Empty list `[]`**: distinct from absent; means "nobody maps to this role" (intentionally empty)
-
-**Provenance is derived client-side from key presence**, not from a server-provided `source` field:
-- If `helmOverride.roleMappings[role]` is present → "Overridden in dashboard"
-- If absent and Helm-seeded value exists → "From Helm values"
-- If absent and no Helm-seeded value → "Not configured"
-
-**Per-role UI (removed; superseded by the rule editor above):**
-
-For each role (admin/operator/viewer), the card displays:
-1. **Effective mapping:** the list of IdP group names currently mapped (from override if present, else from Helm-seeded)
-2. **Provenance badge:** one of the three states above
-3. **Edit controls:** add/remove IdP group names
-4. **Reset button:** "Reset to Helm default" shown only when an override exists (allows reverting to Helm values). A successful reset also drops that role's override from the section draft, so the card shows the Helm value at once and a later save doesn't write the override back. A failed reset shows its error in the Authentication card's save status and leaves the draft unchanged.
-5. **Empty state:** a visual indicator when zero groups are mapped
-
-**FR-012 — Empty state & remediation:**  
-When no role mappings exist (neither overridden nor Helm-seeded), the card displays an empty state. Two remediation paths:
-1. If the operator *is* configured (Helm `oidc.enabled`): add role mappings via the overrides editor
-2. If the operator *is not* configured: the Helm provider panel shows a banner; no override editor is available (no mappings to configure)
+- `ClusterConfiguration` requests the install-time storage setting only on the local cluster with `config:read`. Backup destinations, SFTP, security overrides and registration actions use separate target checks.
+- Open the SFTP drawer only when the cluster reports `canReadSftp`. Endpoint read and edit, token read, issue and revoke are independent duties. Editing a remote endpoint requires both the current registration and endpoint versions. Keep the address and fingerprint in a single draft if a concurrent edit changes the endpoint. Require the registration version on token writes, including for callers who cannot see endpoint metadata. Discard the one-time token when access changes or the token no longer appears on the same registration. A failed refresh never restores it. Before showing or copying, check the current browser session and match the active ID, creation time and prefix to the token.
+- The Admin Settings route requires at least one readable configuration section. Authentication edits and the Helm override editor require a primary panel administrator.
+- Existing `helmOverride.roleMappings` data uses key presence to distinguish an omitted role from an explicitly empty group list. The editor saves `helmOverride.roleRules` as a complete ordered list plus a fallback role. See [SSO role rules](#sso-role-rules-and-role-source-spec-034). If the Helm provider is unavailable, the dashboard explains where to configure it.
 
 **FR-015 — Admin-role mapping confirmation modal:**
 
 Mapping users to the admin role grants full cluster control. The dashboard enforces a two-step confirmation:
 
 - **Read-only Helm-seeded path (HelmOIDCProviderCard):** If Helm-seeded role mappings include admin mappings, show a warning banner (no confirm step; the admin already made this decision at deploy time)
-- **Editable override path (RoleRuleOverrideCard):** When a user tries to **add** an admin role mapping via the overrides editor, show `ConfirmAdminMappingDialog`
+- **Editable rules** use `ConfirmAdminMappingDialog` to review newly effective administrator grants. The Add provider form checks its own rules. Both section Save buttons check restored Helm rules and reactivated providers.
 
 The confirm dialog displays:
-- A fixed warning banner with exact copy: "Mapping users to the admin role grants full cluster control. Ensure the mapped group contains only authorized personnel. Anyone in these groups gets full admin access from their next login."
-- The group name(s) being mapped
+- A warning about full cluster control. For a new admin fallback the warning covers every sign-in that matches no rule.
+- Any groups being mapped to admin
 - Requires explicit user confirmation before the override is saved
 
 **Warning unconditional on group size:**  
 The warning is shown regardless of how many groups are being added (single or multiple). Gameplane cannot enumerate IdP membership at the dashboard layer, so it cannot verify that a group contains only authorized personnel — the warning applies uniformly.
 
-**Implementation:** Uses existing form patterns (`useSectionForm`, `useUpdateConfigSection`, `useResetRoleMapping` hook for the reset DELETE request) for unified save/cancel. Overrides are written via the existing `PUT /admin/config` endpoint's `AuthCfg` round-trip (no separate endpoint). Resets use `DELETE /admin/config/auth/role-mappings/{role}`.
+The Authentication section persists its draft with `PUT /admin/config/auth`. Reset to Helm default removes the override from that draft. Save commits the reset.
 
-10. **AuditLog** (`/admin/audit`) → `AuditLogPage` (gated by `audit:read` permission)
-    - Paginated audit event table (action, actor, resource, result, timestamp)
-    - Server ownership transfer actions display as "Transferred ownership of" in the action column
-    - Verify audit trail hash chain, export to CSV
+10. **Audit log** (`/admin/audit`) → `AuditLogRoute` ([scoped desktop and mobile views](../assets/design-export/screenshots/123759237-1.png))
+    - `audit:read` opens the panel trail. It includes actors, IPs, method filters, CSV export and chain verification. Ownership transfers display as “Transferred ownership of”. If the list, chain check or export denies access, hide all previous rows, counts and export controls. Cancel a pending CSV when the reader leaves the panel trail or loses access. Discard a late response even if the download already received its headers. A retry checks the current grant.
+    - `audit:scope:read` opens the same navigation item with an **Audit scope** picker. Only explicitly assigned registrations and namespaces appear. Accounts with both kinds of access can select **Entire panel**. A reviewer needs no server list or role administration grants. Hide the central-management notice and sidebar label on the scoped audit route. Link the parent Settings page in breadcrumbs only for accounts that can open it.
+    - For a workload scope, call `GET /scope-audit` only. Display the server’s filtered total, timestamps, actions, subjects, methods and outcomes. Never send the scope to panel-wide audit endpoints. The dashboard activity feed still requires panel access.
+    - Show 50 rows at a time. Use the extra row to enable **Older** and pass the last displayed ID as `before`. **Newer** retraces pages. **Refresh** starts with the latest page. Switching scopes cancels the outstanding request and drops the cursor history. Recheck the account every 10 seconds and the selected page every 30 seconds. Removing the selected grant clears the view until the user chooses another scope.
 
 11. **AdminLogs** (`/admin/logs`) → `AdminLogsPage` (gated by `*` wildcard permission)
     - API and system pod logs (tail, download)
     - Diagnostic endpoint for cluster issues
 
 12. **Backups** (`/backups`) → `BackupsPage`
-    - List Backups, Schedules, Restores (three sub-tabs)
-    - Manual backup trigger, schedule create/suspend (no edit mode), restore from backup
+    - Backups, Schedules and Restores use authorized fleet lists. Show each resource’s cluster and namespace. A list can be partial when a location is unavailable.
+    - Offer manual backup and independent schedule creation only on eligible servers. Preview edits and destructive operations against the selected target. A server-managed schedule links to Settings when permitted. Restore checks the recovery point and the proposed target.
 
 13. **Share** (`/share/$token`) → `SharePage` (public route, outside AppLayout)
     - Public, unauthenticated, no sidebar or top bar
@@ -860,9 +803,9 @@ The warning is shown regardless of how many groups are being added (single or mu
 
 14. **MCP tokens** (`/settings/mcp-tokens`) → `McpTokensPage` (`web/src/routes/McpTokens.tsx`)
     - No permission gate: every signed-in user manages their own tokens (spec 037, OD-5). Reached from the user menu and from the settings sub-nav (item under Theme)
-    - List via `GET /users/me/mcp-tokens` (query key `["mcp-tokens"]`) with loading, error and empty states; the empty state shows only after a successful load
+    - List via `GET /users/me/mcp-tokens` (query key `["mcp-tokens", me.id, me.username]`, refreshed every 30 seconds) with loading, error and empty states; the empty state shows only after a successful load
     - Rows show name, prefix, created, expiry, last used (relative, or "Never") and an Active / Expired / Revoked state. Expired and revoked rows are greyed with a badge and have no Revoke
-    - Create dialog: name required, lifetime 7, 30, 90 or 365 days, default 30. Success moves to a one-time reveal with Copy buttons for the token and for an MCP client config snippet that uses the panel origin, plus a copy-failure hint when the clipboard refuses. The secret is dropped from component state and from the mutation cache on Done (`gcTime: 0`)
+    - Enter a name and select a lifetime of 7, 30 (default), 90 or 365 days. Before showing a new token, refresh the account’s list and match its active ID, prefix, name, creation time and expiry. Both Copy buttons (token and client config) check that list and the browser session again. The token stays in the open page and never enters the query or mutation cache. Done, a lost session, an unsuccessful refresh or a token that is no longer active clears the reveal.
     - Revoke asks for confirmation, calls `DELETE /users/me/mcp-tokens/{id}`, and refetches the list
 
 15. **SFTP access** (`/settings/sftp`) → `ProfileSftpPage` (`web/src/routes/ProfileSftp.tsx`)
@@ -870,65 +813,78 @@ The warning is shown regardless of how many groups are being added (single or mu
 
 ## ServerDetail Tabs
 
-Visible tab set depends on server template + active version:
+The effective template, active version and verified permissions determine the visible tabs.
 
-1. **Overview** — GameServer status, phase, uptime, restart count; live metrics from RCON (if available); recent pod events
-2. **Events** — Kubernetes events: image pulls, scheduling, crash-loop, agent startup
-3. **Console** — Interactive RCON/WebSocket terminal (hidden if template has no console, or consoleMode=none)
-4. **Logs** — Live pod stdout OR configured game log file (agent-provided via mTLS; the path comes from the GameTemplate `spec.logPath` field)
-5. **Files** — Browser and editor for server data files (config, save games, logs)
-6. **Mods** — List/install/remove mods; browse by registry provider (Modrinth, CurseForge, etc.) if template declares one
-7. **Modpacks** — Install modpacks (only if template + active version supports loader with modpack capability)
-8. **Players** — Online player snapshot, configured operator identities, ban list, whitelist, kick/ban/unban actions
-9. **Backups** — Per-server backup list, schedule management, restore trigger; reads backup repository URL from Secret `key: "repo"`
-10. **Capture** — a `CaptureWidget` component driving start/stop of packet captures and a table of past captures for this server, gated on the `captures:manage` permission. Sits between the Backups and Settings tabs per `assets/design-export/json` node `O08uaD`/`b4eaUf` (start-capture modal) and `m5kOm4` (capture list). `CaptureWidget.tsx` with `Captures` client namespace (`web/src/lib/api.ts:218-272`) and router/tab wiring (`web/src/routes/ServerDetail.tsx:409`) are implemented in `web/src`.
-11. **Settings** — Grouped form with sub-sections (below); changes are draft-until-save; conflict detection on reload
+1. **Overview** shows status, phase, uptime, restarts and metrics. The filterable Kubernetes events panel requires permission to view events.
+2. **Console** combines permitted pod output and command input in one terminal. Command permission and live or historical output are checked independently.
+3. **Logs** provides pod and configured game log streams and older output.
+4. **Files** provides a browser and editor for server data.
+5. **Mods** supports browsing and managing compatible mods.
+6. **Modpacks** supports compatible game versions and loaders.
+7. **Players** shows the player snapshot and available moderation actions.
+8. **Backups** includes schedules, backups and restore actions.
+9. **Capture** lists packet captures and provides authorized controls.
+10. **Access** lists direct and inherited server access and available delegation actions.
+11. **Settings** groups draft changes and detects conflicts on reload.
 
 On narrow screens, server actions wrap and the detail tab strip scrolls inside its navigation container. Selecting a tab keeps that tab visible without horizontally scrolling the page or moving the panel controls off-screen.
 
+Keep account, credential, source, restore and share dialogs within the viewport. Their desktop widths are upper bounds. Let long names and footer actions wrap. The browser checks in `e2e/pages/phoneDialog.ts` measure the dialog and controls at a width of 360 pixels. Checking page width alone misses controls clipped by an overlay. Reserve space for the dropdown arrow and allow a selected role to wrap. The live French invitation check at 320 pixels checks a 64-character custom role and Assigned servers only. It measures each menu option and the selected label against the arrow and the field edges.
+
+For a dialog opened from a separate control or an async review, put `isOpen` and `onOpenChange` on the HeroUI backdrop. A trigger wrapper expects its own pressable child. Keep the heading inside the dialog so assistive technology announces the operation and target. Use a single alert dialog for destructive changes. Test Escape before submission and while the request is pending. See `ServerActionsCard.test.tsx`, `PanelRoles.test.tsx`, `StartCaptureModal.test.tsx`, `CaptureHistory.test.tsx` and `RestoreDialog.test.tsx`.
+
+For personal SFTP, check a generated password against the current profile’s length and exact creation timestamp before display. Clear it on failed refresh, replacement, revocation or account change and check the session again on Copy. The password stays out of both query and mutation caches.
+
 ### Permission Gates (Tab Visibility & Control Access)
 
-ServerDetail verifies the selected server's access response against its cluster,
-namespace, name and UID before providing access through `ResourceTargetProvider`:
+`ServerDetail` verifies the selected cluster, namespace, name and UID before passing access to `ResourceTargetProvider`. Use the target’s `availableActions` and, for actions with a concrete value or resource, a matching preview. A missing or denied decision cannot enable a mutation. Ownership, deletion, member visibility and capture can also have independent explicit projections. Withdrawing a view or changing the target hides its protected data and invalidates dependent confirmations.
 
-- **Capture tab:** Once identity resolves, visibility and controls require `resourceCan` to find `captures:manage` in the verified target's permissions. `/users/me` provides identity readiness, not a replacement permission source. While identity loads, the tab stays visible and the widget shows "Checking access…" with capture queries and controls closed. If identity loading fails, the widget offers a retry through the identity-unavailable state. A resolved identity without the target grant receives the access-denied card. Capture settings use the same target permission and suppress denial text until target permissions resolve.
-- **Mods/Modpacks tab controls:** Install/manage actions use the selected access response's `canControl`, which the API resolves from that server's permissions and allowed ownership/collaborator access. A grant in another cluster or namespace does not enable these controls.
+When opening server details or a standalone schedule editor, wait for fresh access to that server UID before showing controls or loading destinations. Server, access and preview reads retry a network error, HTTP 429, 500, 502, 503 or 504 once. A denial, missing target or UID conflict hides the controls on the first response.
 
-**Other permission checks:** The `can(me, permission, namespace?, cluster?)` helper (`web/src/lib/auth.ts`) mirrors the server's RBAC logic. With `permissionsByCluster`, namespaced callers pass the explicit target cluster; only that cluster or the `*` wildcard cluster can supply a cluster-wide (`*` namespace) or exact namespace grant. Control-plane callers omit both namespace and cluster and accept a cluster-wide grant on any cluster. When `permissionsByCluster` is absent, `can` retains the legacy flat `permissions` fallback. Server resource controls use their verified target access instead of a global cluster selector. The API enforces authorization independently of UI visibility.
+- Console input requires `console.send` and a supported mode. Live logs, history and downloads each have a separate decision. A read-only viewer can follow permitted output.
+- Files requires `files.list` or a permitted direct read. Check paths, operations and both ends of a move. An access refresh must preserve an authorized in-progress file save. Recheck each open file’s read and write access together. Changing a separate grant such as download or delete must leave the editor mounted and the pending save intact.
+- Mods and Modpacks distinguish `content.view` from `content.browse`. Check each install, replace, remove, upload and restart effect independently. Compatible loaders and declared providers determine which features can run. A modpack version choice belongs to one server UID, provider and installation configuration. If that provider becomes unavailable or the configuration changes, choose the pack again. A change to another provider leaves the choice intact. For a dependency pack, losing the source or URL install permission stops the remaining installs. Check the Mods list for files that already finished. Removing an active pack has its own permission and can remain available after its original provider disappears.
+- Players can expose a count, roster, bans, operators or allowlist independently. Moderation requires the relevant current server action and fresh capability.
+- Backups, restores and schedules use `backups.view`, `restores.view` and `schedules.view` respectively. Cache each scoped result separately. Hide protected rows after a denied refresh and retry on a fresh authorized read. Show destination setup help only after a successful empty response.
+- Capture requires read access and an enabled site and server for new captures. When new captures are unavailable, historical rows in Settings require a successful read for that exact server.
+- Access requires `members.view`. Settings can expose allowed sections, capture, sharing or deletion independently of full edit rights.
 
-The server Backups tab gates backups and restores on the selected target's
-`backups:read` permission, schedules on `schedules:read`, and destination lookup
-on `destinations:read`. Each query includes a stable scoped permission fingerprint
-in its cache key. HTTP 401/403 disables retries, polling, focus/reconnect and
-invalidation refetches for that query until access changes. Reopening a backup
-surface allows one fresh read of retained authorization failures, so access restored
-while a standalone drawer was unmounted can recover. Existing error banners show
-an access-denied message, and previously cached denied data is hidden. The shared
-destination hook applies the same scoped permission gate and cache key to the
-Backups tab, schedule form, and server backup settings. Configuration hints appear
-only after successful empty destination responses, never for denied or failed reads.
-The API remains authoritative; no role or server-side authorization rule changes.
+`can(me, permission, namespace?, cluster?)` in `lib/auth.ts` checks workload grants against the selected cluster and namespace or applicable wildcards. Installation-wide checks use the local primary grant or the primary administrator’s global wildcard. Explicit cluster-wide permissions require a grant for that cluster. The legacy flat `permissions` fallback applies only without `permissionsByCluster`. The API authorizes each operation independently.
 
 ## ServerDetail Settings Sub-sections
 
-Settings tab (`SettingsTab`, `web/src/routes/tabs/Settings.tsx`) displays up to 14 sections in a left sidebar (`SECTIONS` array; Version only when the template has versions, Game configuration only when the template declares a `configSchema` or the server carries config keys; Share links is described after the list):
+`SettingsTab` chooses the full editor only for `fullSettings` plus `canWrite`. Otherwise `ScopedSettings` reads authorized sections through `GET /servers/{name}/settings/{section}`. A field is editable only when its control permits the change. Preview the exact edits with the server UID and submit only changed fields. A typed reset sends null. Preserve each section’s working values and save state while switching sections or refreshing access.
 
-Save fetches the latest server and applies only the changes from the original baseline to the draft (`web/src/lib/settingsMerge.ts`). Untouched spec fields, labels, annotations, status and resourceVersion survive concurrent edits. Nested object keys merge independently; arrays are atomic. Divergent changes to the same field, including deleting a concurrently modified field, show the existing reload prompt before any PUT. Clearing config/label/annotation maps removes baseline keys while preserving concurrently added keys. Save waits for the template and validates the entire draft's game configuration regardless of the selected section; section-reported editor validity is retained across navigation. Discard, reload and successful save reset editor state and validity.
+The full editor compares the draft with its original baseline and fetches the latest server before PUT. `lib/settingsMerge.ts` preserves unrelated edits, labels, annotations, status and resource version. Object keys merge independently and arrays are atomic. A divergent change to the same field requests reload. Save validates all affected sections before writing. A completed step remains committed if a later protected action fails. Report the remaining error and let the user retry only unfinished work. A background refresh must never replace an active draft.
+
+The list below describes the full editor. The effective template, available fields and separate rights for capture, sharing, backup and lifecycle operations determine which sections and controls appear.
 
 1. **General** — Server name, description, game-icon image field with placeholder from template's image or "(template image)" when no template
-2. **Version** — Template version selector (triggers container restart)
-2a. **Game configuration** — `GameConfigSection` (`web/src/routes/tabs/settings/GameConfig.tsx`), key `config`, shown only when `template.spec.configSchema` has entries (or the server still carries `spec.config` keys, so stray keys can be removed). Edits `draft.spec.config` through the tab's shared draft/Save footer; renders fields with the shared `ConfigFields` (`web/src/components/server/ConfigFields.tsx`, variant `settings`). An unset key means the template default (or the auto value); a value equal to the schema default removes the key, and an emptied map is written as `undefined` (never `{}`). Client validation (`validateConfig`, `web/src/lib/validation.ts`): required, enum, int (whole number, min/max), bool, string/password length; failures show inline and disable Save through `onValidityChange` (the operator stays authoritative; the API does not validate against the schema). Password fields are write-only: the API returns the marker `__gameplane_redacted__` for a stored password, the input is empty with the placeholder "Unchanged — type to replace" and a "Write-only" note, the marker is never rendered, stays in the draft until the user types (the PUT then keeps the stored value) and typing replaces it. A stored OPTIONAL password also shows a "Remove password" button (spec 021 OD-2): pressing it drops the key from the draft (the API deletes an optional password whose key is absent) and shows "Password will be removed" with an Undo button; the state is derived from `storedConfig` (the saved `gs.spec.config` marker) so it survives section switches, Undo restores the key in its saved position, required passwords and read-only sessions get no button, and emptying a typed value still returns to "unchanged". `target: file` fields carry a "Written to file" note. Keys present in `spec.config` but absent from the schema are listed with a "Remove" button ("No longer in the template") because the operator rejects unknown keys. The notice follows the edited fields in the effective schema. Startup-only edits apply at the next container start. Ordinary configuration edits can restart the server. Minecraft Java groups supported startup options and previews the independently resolved heap sizes for the itzg launcher. When `status.conditions[type=Ready].message` starts with `invalid config:` a danger alert shows it. Without `servers:write` (`access.canWrite`) the fields are disabled, the alert is hidden and the footer shows "You need permission to change this server's settings." instead of Discard/Save.
+2. **Version** — Choose a catalog version or, where the template permits one, enter a custom version and loader. The full editor clears the other selection and validates the custom version before saving. A version change restarts the game.
+2a. **Game configuration** — `GameConfigSection` and `ConfigFields` use the effective schema and the current field controls. With a limited schema, use the typed game editor. Only a successful full schema read can identify obsolete keys for removal. Unset fields inherit a validated default or calculated value. Explicit empty values are distinct from clearing a setting. Validate required, enum, integer bounds, boolean spellings and UTF-8 byte lengths. The API repeats validation.
+    - Stored passwords, RCON password aliases and sibling fields targeting the same environment variable are write-only. Keep `__gameplane_redacted__` unchanged until the user explicitly replaces or removes the value. Clearing the text input alone preserves the stored value. Optional removal supports Undo. Never render the marker as a value.
+    - Content-controlled variables use Mods or Modpacks. Eligible legacy values may be cleared when `removalOnly` permits it. A protected registry credential also needs the registry removal duty. Supported append fields allow plain launch arguments without mod selection. Startup-only edits take effect at the next start. Other configuration edits can restart the server. Minecraft Java previews the resolved launcher heap sizes.
 3. **Resources** — `ResourcesSection` (`web/src/routes/tabs/settings/Resources.tsx`): CPU and memory (`spec.resources`), storage size and StorageClass. The CPU and memory fields show the saved limit (falling back to the request, then the 2 cores / 4Gi dashboard default). By default each field writes the same value to the request and the limit (Guaranteed QoS). The "Reserve less than the limit" switch (Burstable QoS) is not stored: it is on when a saved request differs from its limit, or once the user turns it on. While it is on, the CPU and memory fields are the limits and "Reserved CPU" / "Reserved memory (GiB)" (`ResourceInput` with its `label` prop) are the requests, from 0 (reserve nothing) up to the saved limit (uncapped when there is no saved limit). Lowering a limit below a saved request lowers that request to the new limit, since Kubernetes rejects a request above its limit. Each control writes only its own value, so an absent limit or request stays absent: the displayed fallbacks are never written back. Switching off copies each saved limit onto its request; a resource without a saved limit keeps its request.
-4. **Networking** — Service type (ClusterIP/NodePort/LoadBalancer), game hostname for LoadBalancer and NodePort connections, address pool / explicit address request, port overrides. `spec.networking.loadBalancerClass` is not editable in this form (it is set through the API or kubectl); a settings save keeps it as it is. Tunnel validation (`tunnel.enabled`, provider-specific config, credentials) is computed during render and reported via `onValidityChange` callback in an effect; local field state for `addressPool` and `address` is held in `useState` — so consecutive edits within one render are cumulative rather than each recomputing against the same stale `net` snapshot — and is re-seeded from props by two complementary mechanisms: on identity change, via a parent `key` remount; and in-render, whenever the incoming values differ by value from the last synced pair (so a save round-trip or a reload that returns changed values for the *same* server is picked up).
-5. **Environment** — Custom env var key=value pairs
+4. **Networking** — Service type (ClusterIP, NodePort, LoadBalancer or Hostport), hostname, DNS publication, port overrides, source ranges, address pool and explicit address. A save preserves the external `spec.networking.loadBalancerClass` setting. Address fields keep consecutive edits and follow reloaded values for the same server.
+    - Save the provider on a disabled tunnel first. For FRP, save the relay address, port and at least one advertised port mapping. An unfinished mapping stays in the draft and prevents saving. Changing a mapping or clearing the whole FRP configuration requires the applicable mapping permissions and a preview of every changed networking field.
+    - Both editors use the same tunnel credential panel. Store a credential for the saved provider, wait for confirmed presence, then enable the tunnel. Disabling preserves the settings and reference. Disable and save before removing a credential, then save a new recipient before configuring its credential.
+    - The credential read returns presence and separate `canReplace` and `canRemove` decisions. Require those decisions and the matching operation preview. Removal can clean up a broken reference when explicitly allowed. Credentials go only to the dedicated endpoint with the selected server UID and resource version. A conflicting version clears the draft secret and refreshes the selected server.
+5. **Environment** — Raw entries require full visibility of the effective template. Preserve hidden or reserved values and the position of masked entries. New Secret references must be owned exclusively by this server. Service credentials are reserved. Limited editors use the typed Environment fields.
 6. **Lifecycle** — Pre/post-start/stop scripts, quiesce grace period
-7. **Scheduled backups** — `BackupsSection` (`web/src/routes/tabs/settings/Backups.tsx`): a single inline toggle (enable/disable) and form editing `spec.backupPolicy` on the server draft — cron-expression input (no daily/weekly picker), destination picker, retention fields, and a suspend switch; not a separate CRUD list
-8. **Network capture** — `NetworkCaptureSection` (`web/src/routes/tabs/settings/NetworkCapture.tsx`). Enable/disable switch for `spec.capture.enabled` (the opt-in ephemeral-container sidecar); states plainly that disabling stops new captures immediately but the already-injected sidecar container stays in the pod, idle, until the pod is next recreated (Kubernetes has no API to remove an ephemeral container); admin-access + unredacted-data warning; a Retention Window control (numeric value + seconds/minutes/hours/days unit select) writing `spec.capture.retentionSeconds`, validated client-side against the cluster ceiling of 604,800 seconds (7 days — a storage-limitation-informed engineering default, explicitly not a legal requirement) mirroring the CRD's `+kubebuilder:validation:Maximum=604800` on `CaptureConfiguration.RetentionSeconds` (`operator/api/v1alpha1/gameserver_types.go`). Controls are disabled, with an explanatory note, for a session lacking the `captures:manage` permission (`api/internal/rbac/catalog.go`) — the API is still the real enforcer (FR-005: non-admin capture operations get 403).
+7. **Scheduled backups** — `BackupsSection` edits the server’s inline `spec.backupPolicy`. It previews the resulting schedule, destination, retention, power and backup effects. Editing, pausing, resuming and removing a policy have independent checks. The generated schedule is read-only on schedule lists.
+8. **Network capture** — `NetworkCaptureSection` records proposed changes in the draft. Save uses the dedicated enable or disable operation for the selected backend. Disabling stops active captures and asks for confirmation if needed. An injected sidecar can remain idle until pod recreation. A separate `capture.editRetention` decision controls the retention override. The minimum is 60 seconds and the maximum is the lesser of 604800 seconds and the site limit. Clearing the override restores the site default.
 9. **Placement** — Raw-JSON Monaco editors for `spec.tolerations` (array) and `spec.affinity` (object), each with inline parse-error feedback. Each label and its helper description stack vertically, with a separate gap before the editor on narrow screens. Below 768px, settings navigation becomes a horizontally scrollable tab row with horizontal keyboard navigation, leaving the editors and save controls the full content width; no node-selector builder UI (`web/src/routes/tabs/settings/Placement.tsx`)
-10. **RBAC & access** — Server owner + collaborator list, permission inheritance. The `setCollaborators` mutation runs unconditionally at component render (not gated by an early return), so hook invocation order is consistent. The mutation's namespace is derived from the GameServer's `metadata.namespace` (or `gameplane-games` as fallback); when no server is loaded, the mutation returns early without calling the API. On success, the mutation invalidates the `["server", gs.metadata.name]` query cache, clears input state, and resets errors; on error, it sets a locally-rendered error message and does not clear input, allowing retry.
-11. **Danger zone** — Wipe world data (confirm-dialog), transfer ownership (confirm-dialog), delete server (confirm-dialog); no Clone action (`web/src/routes/tabs/settings/Danger.tsx`)
+10. **Security** — Run-as user, group and volume ownership overrides follow the applicable field and root policy checks below.
+11. **Danger zone** — Each available operation has its own gate and confirmation. Wipe requires the server name. Transfer confirms the exact recipient. Delete rechecks the selected target.
+
+The server’s **Access** tab shows direct assignments, inherited access and the owner when disclosed. `access=members` opens this tab for a permitted viewer. See [Access management](#access-management-spec-039) for invitations, role changes and reviews.
 
 **Share links:** `ShareLinksSection` in `web/src/routes/tabs/settings/ShareLinks.tsx` lets the server owner create, list, edit and revoke links. The table shows each link's non-secret ID, creation date, expiry, wake permission and status. An active row has a **Can start** switch and a **Revoke** button. Changing the switch updates wake access for everyone with the existing URL. Expired and revoked rows show a read-only capability chip. Revocation takes precedence over expiry. The create dialog sets expiry and wake permission, then shows the same link ID alongside the URL and its one-time copy prompt. The revoke dialog confirms revocation. An empty state appears when the server has no links (design xCJlu).
+
+The owner’s current list must confirm the new ID as active before the dialog reveals its URL. The browser keeps the plaintext URL out of the query and mutation caches and clears it when the dialog closes. Ownership loss, server replacement and a denied list refresh dismiss the controls and discard late results. Refreshing server status alone preserves the dialog and the selected expiry. For a link the server accepted but the dashboard could not confirm, check the list before retrying and revoke unused links. The expiry menu supports typing the translated option labels.
+
+The public share page refreshes settled cards every 30 seconds and on focus or page restoration. During startup it polls every five seconds, with backoff after temporary failures. It pauses during a wake request and clears the previous details after rejection or timeout. The creator’s suspension or a Block on server visibility makes the card unavailable, even to a signed-in visitor. Revocation and expiry are permanent for that URL.
+
 
 **Configurable expiry (feature 017, `ShareLinks.tsx`):** The expiry selector offers exactly six choices — 15 days, 30 days, 60 days, 90 days, No expiry, Custom (date picker) — with 30 days pre-selected, replacing the old fixed 24h/7d/30d/90d menu and its "Maximum 90 days" help text. Selecting "No expiry" shows the warning "This link works until you revoke it." and sends `neverExpires: true`. Selecting "Custom" shows a date picker restricted to dates strictly after today (no maximum); choosing a date 365 days or more out additionally shows "Long-lived link — it stays valid for over a year unless you revoke it." Presets and the custom date are converted client-side to an absolute RFC3339 instant (a custom date is valid through 23:59:59 in the owner's local time) and sent as `expiresAt`; the dialog never sends the deprecated `expiresIn`. The Expires column renders "Never" for a link with `expiresAt: null`, and such a link is never shown as "Expired".
 
@@ -938,13 +894,13 @@ Save fetches the latest server and applies only the changes from the original ba
 
 One shared editor, `SecurityAdvanced` (`web/src/components/SecurityAdvanced.tsx`), edits `spec.security` on a GameServer: `runAsUser`, `runAsGroup` and `fsGroup` (each a whole number 0 to 4294967295, or "use image default" where the image's own user is kept) and `volumeOwnershipCheck` (`EveryStart` or `OnlyWhenWrong`). It shows each module default from the template's `spec.security` next to the override, the desired and applied values from `status.security`, and a root-override notice. A setting shows "Applied: X" once the server has an applied record, and "Next start: X" (the desired value) before it has ever started. The "Pending: X · applies on the next restart" chip appears only when an applied record exists and the desired value differs from it, so a server that has never started shows no Pending chip (FR-009). It exports `isValidSecurityId`, `securityOverrideCount` and `securityIsValid`. The operator decides what applies; the component only edits the spec. Unset fields are left out of the payload, and an empty override is omitted entirely.
 
-Three places mount it:
+The dashboard checks security at three points.
 
-- **Create server wizard** (`web/src/routes/CreateServer.tsx`, Configure step): an "Advanced" section below the other fields. The Configure step cannot continue while a typed value is not a valid ID (`securityDraftValid`). Picking a different template clears the overrides, since they were chosen (and any risky value confirmed) against the previous module. Its `server.security.*` refusals show as a "Not created: security settings refused" error with the API's message. The section is read-only when the session lacks `servers:security` (`can(me, "servers:security", ...)`).
-- **Server Settings, Security section** (`web/src/routes/tabs/settings/Security.tsx`, `SecuritySection`; registered in `web/src/routes/tabs/Settings.tsx` as the `security` section, with `Lock` icon): it wraps `SecurityAdvanced` in the settings draft. The section is read-only without `servers:security`, and the tab's Save footer applies it like any other section. Saving a changed `runAsUser` or `runAsGroup` on a server whose `status.security.applied` is set (it has already started, so it has data) opens a confirmation (`needsFileAccessWarning`): files written earlier keep their old owner, and saving does not restart the server.
-- **Cluster Security panel** (`web/src/components/clusters/SecuritySettingsPanel.tsx`, mounted in `ClusterConfiguration.tsx` for every cluster): the cluster-wide `allowRootOverrides` switch. Without `config:read` the section shows a no-permission note instead of the switch, and the switch is editable only with `config:manage`. It reads and writes `GET`/`PUT /security-settings?cluster=<id>` through `SecuritySettings` in `web/src/lib/endpoints.ts`. A 409 or the `server.cluster.security_settings_missing` message ID (or a response with `present: false`) shows a "Security settings missing" alert and disables the switch. Register Cluster (`RegisterClusterDialog.tsx`) has an optional control-plane namespace field (lowercase DNS label, default `gameplane`) sent as `controlPlaneNamespace` only when it differs from `gameplane`, and the cluster overview shows that namespace for remote clusters.
+- **Create server** uses `securityFields` at the selected placement. The wizard resets overrides when the template changes and checks IDs before continuing. A refused override shows the API’s reason.
+- **Server Settings** uses `GET /servers/{name}/settings/security` to identify editable fields and previews each proposed value. A change to an applied run-as user or group requires confirmation because existing files retain their owners. The setting takes effect at the next start.
+- **Cluster Security** reads `GET /security-settings?preview=disable` for the target cluster. A remote cluster requires `security:rootOverrides:read` and the corresponding enable or disable duty there. Local grants also support `config:read` and `config:manage`. A change requires the current `canEnable` or `canDisable` flag and an exact `policyVersion`. Display the restart impact before disabling. Send `X-Gameplane-Policy-Version` on PUT and pin the subsequent preview to the version returned after enabling. A stale version (412) refreshes the policy without repeating the change. A missing ConfigMap (409) disables the switch. The operator enforces the policy.
 
-Permission checks here are display only. The API and the operator enforce `servers:security` and the root rule.
+Register Cluster accepts an optional control-plane namespace (a lowercase DNS label, default `gameplane`). Remote cluster details show that namespace.
 
 ## External Interface / API Client
 
@@ -957,7 +913,7 @@ api<T>(path: string, opts?: Options): Promise<T>
 ```
 
 - Base URL: relative paths (Vite proxy in dev, same-origin in prod)
-- CSRF: reads `gameplane_csrf` cookie, injects `X-Gameplane-CSRF` header on POST/PUT/PATCH
+- CSRF protection sends the `gameplane_csrf` cookie value in `X-Gameplane-CSRF` for all mutating methods, including DELETE.
 - Cluster threading: uses the explicit `Options.cluster` or existing URL selector; defaults to local. Central endpoints do not inherit a workload cluster. Resource clients bind requests to the open target.
 - Error: throws `APIError(status, body, statusText?, contentType?)` on !ok; detects HTML response bodies (text/html or body starting with `<`) and sets isHTML flag; TanStack Query treats it uniformly
 - 204 No Content: returns `undefined as T`
@@ -971,7 +927,8 @@ api<T>(path: string, opts?: Options): Promise<T>
 
 Each namespace is an object of typed functions building and fetching URLs:
 
-- **Servers** — `list(ns?)`, `get(name, ns?)`, `create(body)`, `update(name, body, ns?)`, `remove(name, ns?)`, `lifecycle(name, verb, ns?)` (start/stop/restart), `clone(name, newName, ns?)`, `wipeData(name, confirm, ns?)`, `transfer(name, userId, ns?)`, `setCollaborators(name, ns, body)`, `getMyServers()`, `status(name, ns?)`, `events(name, ns?)`, `runAction(name, body, ns?)`, `mods(name, ns?)`, `installMod(name, body, ns?)`, `removeMod(name, mod, ns?)`, `modUpdates(name, ns?)`, `uploadMod(name, file, ns?)` (FormData), `registryProviders(name, ns?)`, `searchRegistry(name, opts?, ns?)`, `modVersions(name, project, provider?, ns?)`, `modpackDeps(name, project, provider?, ns?)`, `installModpack(name, body, provider?, ns?)`, `modIDs(name, ns?)`, `setModIDs(name, ids, ns?)`. **ServerCreate request shape:** `create(body)` accepts a `ServerCreate` object with optional `networking` sub-field carrying `expose`, `hostname`, `sourceRanges`, `portOverrides`, `addressPool` (load-balancer pool name), and `address` (requested IP); these are threaded into the `spec.networking` of the created GameServer. **Server response / GameServerEndpoint shape:** Each server's `status.endpoints` is an array of `GameServerEndpoint` objects, carrying: `name` (endpoint identifier), `host`, `port`, `protocol`, `private` (true for tailnet-only addresses), `tunnelProvider` (non-empty for tunnel-routed endpoints like frp/tailscale/playit), and `pool` (the load-balancer address pool the address was allocated from; set by the reconciler when a pool request is honored, absent for other address sources).
+- **Servers** — resource-bound methods include `list`, `get`, `create`, `update`, `remove`, lifecycle, `clonePreview`, `clone`, `wipeData`, `transfer`, `getMyServers`, status, events, named commands, effective template and content. The tunnel credential panel uses its own guarded requests. Request clients bind the selected cluster, namespace and UID. `ServerCreate.networking` supplies exposure, hostname, source ranges, port mappings and load balancer address or pool. `status.endpoints` supplies each endpoint’s name, host, port, protocol, private flag, provider and pool as available.
+- **Per-server access** — read `GET /servers/{name}/access` and preview concrete actions with `POST /servers/{name}/access/preview`. Direct member and role changes have their own previews. A legacy PUT to `:collaborators` returns 410.
 
 - **Templates** — `list()`, `get(name)`
 
@@ -981,29 +938,29 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **Clusters** — `list()`, `register(body)` and `remove(name)` (multi-cluster registry)
 
-- **Backups** — `list()`, `get(name)`, `create(opts)`, `remove(name)`
+- **Backups** — `list(ns?, cluster?, signal?)`, `get(name, ns?)`, `create(opts, ns?, serverUid?, destinationUid?)` and `remove(name, ns, confirmedMetadata)`
 
-- **Schedules** — `list()`, `create(opts)`, `patchSpec(name, patch)` (suspend toggle), `remove(name)`
+- **Schedules** — `list(ns?)`, `create(opts, ns?, serverUid?, destinationUid?)`, `patchSpec(name, patch, ns?, serverUid?, destinationUid?)` and `remove(name, ns, confirmedMetadata)`. Conditional edits fetch the current resource version before applying reviewed changes.
 
-- **Restores** — `list()`, `create(opts)`
+- **Restores** — `list(ns?)`, `get(name, ns?, signal?)` and `create(opts, ns?, serverUid?, backupUid?, destinationUid?)`
 
-- **BackupDestinations** — `list()`, `get(name)`, `upsert(body)` (POST), `remove(name)`
+- **BackupDestinations** — `list()`, `upsert(body, version?)` and `remove(name, version)`. Add requires `If-None-Match: *`. Replacement and removal send `If-Match` with the opaque version from the live list.
 
-- **Players** — `snapshot(server, ns?)`, `banned(server, ns?)`, `moderate(server, action, body, ns?)` (kick/ban/unban), `whitelist(server, ns?)`, `whitelistAdd(server, name, ns?)`, `whitelistRemove(server, name, ns?)`
+- **Players** — `snapshot`, `moderation`, `banned`, `operators` and the whitelist read and write methods use the selected server. `moderate(server, action, body, ns?)` takes an action-specific target or a manually entered name.
 
-- **Users** — `me()`, `list()`, `create(body)`, `update(id, body)`, `remove(id)`, `resetPassword(id, password)`, `bindings(id)`, `addBinding(id, body)`, `removeBinding(id, roleName, namespace)`, `updatePreferences(body)` (PUT `/users/me/preferences`; optional custom fields omitted, never null — server-side FR-012 retention keeps stored customs), `resetPreferences(body?)` (POST `/users/me/preferences/reset`, the only operation that clears customs)
+- **Users** — `me()`, `list()`, `create(body)`, `update(id, body)`, `remove(id)` and `resetPassword(id, password)`. Creation can return an account setup receipt. Access editors also call the scoped role, binding, invitation and review APIs. `updatePreferences(body)` preserves omitted custom fields. `resetPreferences(body?)` explicitly clears customizations. `setLanguage(language)` accepts an installed tag or null.
 
-- **Roles** — `list()`, `catalog()` (permission groups), `create(body)`, `update(name, body)`, `remove(name)`
+- **Roles** — `list()` returns current transfer, edit and delete decisions. `catalog()` includes `grantableKeys`. `create(body)` and `update(name, body)` accept selections and a fresh `issuancePreview` when required. `remove(name)` deletes eligible unused roles.
 
 - **Auth** — `login(body)` (local), `logout()`, `oidcStartURL(name?)`, `providers()` (pre-auth public)
 
-- **AuthProviders** — `putSecret(name, body)` (clientSecret), `deleteSecret(name)` (admin)
+- **AuthProviders** — `putSecret(name, body, createOnly?)` and `deleteSecret(name, cleanupVersion)`
 
-- **Audit** — `page(limit, before)` (pagination), `verify()` (hash chain), `exportCsv(filter?)` (blob)
+- **Audit** — `page(limit, before)` (pagination), `verify()` (hash chain), `exportCsv(filter?, signal?)` (blob)
 
-- **Notifications** — `test(name)`, `putSecret(name, body)` (sink credentials), `deleteSecret(name)`
+- **Notifications** — `test(name)`, `putSecret(name, body, createOnly?)` and `deleteSecret(name, cleanupVersion?)`
 
-- **ModRegistries** — `putSecret(provider, apiKey)`, `deleteSecret(provider)`
+- **ModRegistries** — `putSecret(provider, apiKey)`, `deleteSecret(provider, cleanupVersion?)`, `getShare()` and `putShare(share)`
 
 - **Files** — `list(server, path, ns?)`, `read(server, path, ns?)`, `write(server, path, content, ns?)`, `create(server, path, content, ns?)`, `mkdir(server, path, ns?)`, `remove(server, path, recursive?, ns?)`, `upload(server, dir, files, ns?)`, `downloadURL(server, path, ns?)`, `uploadStream(server, dir, file, opts?, ns?)` and `archive(server, paths, dest?, ns?)`
 
@@ -1015,7 +972,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 
 - **ModuleBuilder** — `archetypes()`, `scaffold(body)`, `validate(body)`, `preview(body)`, `installToCluster(body)`, `downloadArchive(body)`
 
-- **Captures** (`web/src/lib/api.ts:218-272`) — wraps the 10 REST routes `api/internal/handlers/capture.go` mounts under `MountCapture` (all gated by the `captures:manage` permission, `api/internal/rbac/catalog.go`): `POST /servers/{name}:capture-enable`, `POST /servers/{name}:capture-disable`, `POST /servers/{name}:capture-node-enable`, `POST /servers/{name}:capture-node-disable`, `POST /servers/{name}:capture-start`, `POST /servers/{name}:capture-stop`, `GET /servers/{name}:captures` (list), `GET /servers/{name}:capture?id=` (status), `GET /servers/{name}:capture-file?id=` (download), `DELETE /servers/{name}:capture?id=`. Per `specs/done_003-network-capture-sidecar/research.md`'s "Decision 1: Download Path" (T007, resolved): the download handler streams directly from the capture sidecar's `:9091 GET /captures/{id}/file` through the existing `<gs>-agent` ClusterIP Service's second port — not proxied through the agent's general `/files/*` file-browser surface (which is single-rooted at `--data-root` and cannot serve the capture emptyDir). The dashboard API client is expected to call through that one `:capture-file` indirection point rather than reconstructing the sidecar path itself.
+- **Captures** — `lib/api.ts` wraps dedicated server and node enable/disable operations and capture start, stop, list, status, download and deletion. Check each projected capability on the actual backend. Downloads go through `GET /servers/{name}:capture-file?id=…`. Follow the sidecar’s cleanup result when deleting a local capture.
 
 - **Themes**, **ThemeSources** and **SecuritySettings** — theme marketplace and root-override calls. `lib/api.ts` also holds the config, telemetry, share, MCP token, SFTP, DNS and backup upload and download calls.
 
@@ -1026,7 +983,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 `Players.operators(server, namespace?)` reads configured operator identities through the resource client's captured cluster and namespace. Its optional `capabilities.operators` flag is provided by the agent; the dashboard does not infer support from game names or read arbitrary game files. The method accepts the resource client's cancellation signal.
 
 - **capabilities.ts** — `resolveConsoleMode(template)`, `serverHasMods(template, server)`, `serverHasModpacks(template, server)` — drive tab visibility
-- **serverTemplate.ts** — `getServerTemplate(client, name, ns, templateName)` reads a server's template for ServerDetail, the Console tab and the Settings tab: the catalog `GET /templates/{name}` first, and only after a 403 the server-scoped `GET /servers/{name}/template`, which the API allows for the server's owner and collaborators without `templates:read` (#1063). The Settings tab keeps reading `Servers.effectiveTemplate` directly when a rollout revision is pinned.
+- **Effective templates** — `Servers.effectiveTemplate(name, ns)` reads `GET /servers/{name}/template`. The response reflects the server’s pinned revision and may expose only display-safe capabilities. Authoring starts from a separately authorized catalog or template read. Never round-trip a projected display template as a definition.
 - **useThemePreferences.ts** — theme preferences plumbing (feature 016; full behavior documented under "User Theme Customization" above): `useThemePreferences(me?, opts?)` reconciles the backend `preferences` from `/users/me` over the `gameplane-theme-prefs` localStorage cache (backend wins on drift), exposes `preferences` + an optimistic `updatePreferences(patch)` mutation (DOM + cache first, PUT via `Users.updatePreferences`, revert-and-report on failure, replay-on-`online` after connectivity loss), and keeps the DOM attributes (`class`/`data-theme`, `data-theme-preset`, `data-theme-type`, `data-custom-css`) and the `#gameplane-custom-css` overlay (always last in `<head>`; unmounted on logout and on `/login`/`/share/:token`) in sync. Plain helpers exported for routes and the boot script's post-boot path: `isSafeModeActive()` (`?safe-mode=1` or the `gameplane-safe-mode` sessionStorage flag — suspends only the overlay), `readThemePreferences` / `writeThemePreferences`, `normalizeThemePreferences`, `themePreferencesEqual`, `applyThemePreferences`, `unmountCustomCssOverlay`, plus the storage keys/element ids and the `gameplane-theme-error` window event. The inline `theme-boot` script in `index.html` applies the same cache synchronously pre-paint and is the authoritative boot path (never applies cached prefs on `/login` or `/share/:token`).
 - **servers.ts** — `countByState(items)` (running/stopped/pending/failed counts), `phaseGroups(items)` (items grouped by phase)
 - **games.ts** — category helpers: `gameCategory(game)`, `resolveCategories(explicit, game)`, `matchesCategory`, `matchesAllCategories`, `categoryFilters(categories)`
@@ -1047,7 +1004,7 @@ Each namespace is an object of typed functions building and fetching URLs:
 - **Storage key.** `localStorage["gameplane-language"]` holds `{choice, applied}`. `choice` is the viewer's pick on this browser; `applied` is the language last rendered. Every access is guarded, and failures mean "no preference".
 - **Boot snippet.** `<script id="i18n-boot">` in `web/index.html` reads `applied` before React mounts and sets `<html lang>` (and `dir="ltr"`). It accepts only tags matching `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`.
 - **Catalogs and generated files.** Messages come from the shared `i18n/locales/<tag>/app.json`. The build writes `src/generated/i18n/` (not committed; ignored by `.gitignore`): `<tag>.json` compiled AST catalogs, `extracted.json` (reference for `formatjs extract`), and `languages.json` (the manifest computed by `i18n/cmd/i18n-check`). A missing message renders its `defaultMessage`, and `MISSING_TRANSLATION` is not logged.
-- **Scripts** (`web/package.json`). `i18n:extract` runs `formatjs extract` and then `scripts/i18n-reference.mjs`. `i18n:compile` runs `scripts/i18n-compile.mjs`. `i18n:manifest` runs `i18n-check --manifest`. `build` runs `i18n:compile` first. Vite and Vitest alias `@i18n` to `../i18n/locales`.
+- **Scripts** (`web/package.json`). `i18n:extract` runs `formatjs extract` and then `scripts/i18n-reference.mjs`. `i18n:compile` runs `scripts/i18n-compile.mjs`. It launches the installed FormatJS entry point with Node so catalog paths work on Windows and Unix without a shell. `i18n:manifest` runs `i18n-check --manifest`. `build` runs `i18n:compile` first. Vite and Vitest alias `@i18n` to `../i18n/locales`.
 - **Fixture language (E2E only).** `npm run i18n:fixtures` (`scripts/i18n-fixtures.mjs`) writes `src/generated/i18n/languages.fixtures.json` (one listed row: tag `zz`, nativeName `Fixture 0%`, englishName `Fixture`, `completeness: 0`) and an empty `zz.json` catalog. `languages.ts` merges that manifest into the listing. `vite.config.ts` runs the same script only when `VITE_I18N_FIXTURES=1`. Fixtures are written only on request; release builds never request them, and `src/generated/` is gitignored, so `languages.json` never lists `zz` in a release. The Playwright i18n specs (spec 019 T037) run with the flag set.
 - **Pseudo-language (testing only).** `npm run i18n:pseudo` (`scripts/i18n-pseudo.mjs`, transform in `scripts/i18n-pseudo-lib.mjs`) writes `src/generated/i18n/en-XA.json` and `languages.pseudo.json` (one listed row: tag `en-XA`, nativeName `Pseudo`, ltr). The catalog is compiled from the English reference (`i18n/locales/en/app.json`) by parsing each message with `@formatjs/icu-messageformat-parser` and rewriting only literal text in the AST: letters become accented look-alikes, each literal is padded about 40% longer, and the whole message is wrapped in `[ ]`. Placeholders, plural/select syntax, the pound sign and rich-text tags are never touched. `languages.ts` merges the pseudo manifest like the fixture manifest, and `vite.config.ts` runs the script only when `VITE_I18N_PSEUDO=1` (dev server, and the Playwright `en-XA` run below). Release builds never set the flag, `src/generated/` is gitignored, and the Go checker never lists `en-XA` (`pack.Listed` excludes it), so a release `languages.json` never contains it (FR-038). Unit tests: `src/lib/i18n/pseudo.test.ts`.
 - **en-XA screenshot run (T100).** `npm run screenshots:pseudo` sets `VITE_I18N_PSEUDO=1`; `playwright.config.ts` then runs only the `en-XA` project over `e2e/screenshots/`. The specs still drive the UI in English; `e2e/screenshots/capture.ts` switches the app to `en-XA` through `window.gameplaneI18nTest.setOverride` (installed by `I18nProvider` only when `en-XA` is listed, so never in a release), waits for `<html lang>` and `data-i18n-loaded`, writes the capture to `test-results/en-XA/`, soft-fails on text that is cut off without a `title` to reveal it (FR-010, OD-019), and switches back. CI: the `en-XA screenshots` job in `.github/workflows/visual-diff.yaml`.
@@ -1074,16 +1031,16 @@ openWS(path: string, opts: WSOptions)
 
 **Behavior:**
 - Auto-reconnect with exponential backoff: 500ms × 2^attempt, capped at 30s
-- Attempt counter increments on each failed reconnection; resets to 0 on open
+- A connection open for at least five seconds resets the backoff. Repeated short connections increase the delay.
 - `reconnect=false` option disables auto-reconnect (e.g., for intentional closes)
 - Protocol detection: `wss://` on HTTPS, `ws://` on HTTP
 
 **Used by:**
 - Console tab: streams RCON/stdin input/output (bidirectional)
 - Logs tab: streams container stdout and/or game log file (read-only)
-- **Earlier output** opens a bounded historical page independently of the live connection. **Load older** follows the source cursor, including across completed init containers. Console shows recent pod output separately from the interactive PTY or RCON session, in a panel under the terminal that is open by default; its "Recent pod output" header (chevron and label) collapses and expands it. Live attachment begins immediately. The two transports can overlap or have a gap.
+- **Earlier output** in Logs opens a bounded historical page. **Load older** follows the source cursor across completed init containers. Console shows recent output in the same terminal as command replies. It keeps connection status outside the output and never replays buffered input after reconnecting.
 
-**Cluster routing:** WebSocket paths retain the open server's cluster and namespace. Pod startup/stdout logs and PTY attach use that cluster's Kubernetes client; remote RCON and game-file logs use its authenticated gateway. Reconnects retain the original target. Leaving the server view closes its streams; infrastructure selection cannot retarget them.
+WebSocket paths retain the open server’s cluster, namespace and UID. Pod stdout logs and PTY attach use that cluster’s Kubernetes client. Remote RCON and game-file logs use its authenticated gateway. Reconnects retain the original target. Leaving the server view closes its streams.
 
 ### Server-Sent Events (`lib/sse.ts`)
 
@@ -1115,7 +1072,7 @@ openEventStream(opts: EventStreamOptions)
 4. **Design-first for visuals** — all UI/layout changes start in `design.fig`, not React code
 5. **Pre-auth privacy** — login page and unauthenticated screens leak no internal state (rule 3, CLAUDE.md)
 6. **Fix, not silence** — ESLint / TypeScript flags are fixed at source, never suppressed inline (rule 4, CLAUDE.md)
-7. **Operator is authoritative** — business logic lives in the operator; the dashboard is a pure view layer
+7. **Server-side enforcement** — the API authorizes requests. The operator reconciles the accepted workload specification. Dashboard permissions and previews guide the caller.
 8. **Generic, template-driven rendering** — Game configuration (Create Server steps, Settings tab) and status (Overview metrics) render via the template's declared schema (`spec.configSchema`, `spec.capabilities.status.metrics`, etc.), with no per-game branching; the surface works identically for every game type (FR-024). The Create wizard's Configure step and Settings > Game configuration share one field renderer, `ConfigFields` (`web/src/components/server/ConfigFields.tsx`)
 
 ## DNS zones and server DNS records (spec 046)
@@ -1170,9 +1127,9 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 ## Security considerations
 
 - **Pre-auth privacy:** The login page and unauthenticated screens leak no internal state: no hostnames, cluster names, server counts, version strings, or user-enumeration signals. Errors are neutral ("invalid credentials" only) — see CLAUDE.md rule 3 and docs/security.md.
-- **CSRF protection:** Mutating requests carry a double-submit token; `gameplane_csrf` cookie is read and echoed as the `X-Gameplane-CSRF` header by `lib/api.ts` on POST/PUT/PATCH.
+- Mutating requests include the double-submit CSRF token from `gameplane_csrf` in `X-Gameplane-CSRF`, including DELETE.
 - **XSS surface:** User-controlled content rendered in the Monaco editor, xterm console, and log/event views is treated as untrusted. React's automatic escaping and avoiding `dangerouslySetInnerHTML` are the primary defenses.
-- **No secrets in the bundle:** The SPA holds no API keys, credentials, or tokens; all privileged actions flow through the authenticated API. Session auth is cookie-based (credentials: include).
+- Keep secrets out of the bundle. Limit invitation receipts and one-time token reveals to the authorized dialog. Discard pending SFTP token reveals if the issuer loses either issue or view rights, even if the permission returns before delivery. Authentication uses session cookies.
 - **Session handling:** Auth is cookie-based (credentials: include); the dashboard never stores tokens in localStorage and relies on secure, HttpOnly cookies set by the API.
 
 ## Testing & Coverage
@@ -1216,16 +1173,7 @@ Admin screens for the DNS layer and the server's DNS card. Code: `src/components
 
 ## Remote server feature parity
 
-The existing Mods, Modpacks and Capture screens use their immutable resource
-target for both local and remote servers. ID-list editing stays disabled until
-the target's current list has loaded successfully. Capture controls query
-GET `/servers/{name}/capabilities` and verify the returned target identity.
-Loading, unavailable or unsupported transport states cannot enable actions from
-stale successful data. Capture enable/start and file download capabilities are
-separate: disabling new captures at a site does not hide retained downloads.
-Permission checks remain independent, and an already-open start dialog respects
-subsequent capability loss. See [remote server feature parity](../docs/remote-parity.md)
-for routing, identity and integration coverage.
+Local and remote Mods, Modpacks and Capture screens use the resource target captured when the server was opened. Updating a mod ID list requires its current ETag. Capture controls verify the target returned by `GET /servers/{name}/capabilities`. An unavailable backend or lost permission withdraws affected controls, including an open Start dialog. When new captures are disabled, users with historical read access can still inspect existing rows and download authorized files. See [remote server feature parity](../docs/remote-parity.md) for routing and integration coverage.
 
 ## References
 

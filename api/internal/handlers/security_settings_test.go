@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -21,9 +20,8 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-// T047 (unit): the per-cluster allow-root-overrides switch, GET and PUT
-// /security-settings, against a fake clientset. No rbac middleware here; the
-// permission matrix is in security_settings_envtest_test.go.
+// Exercise the switch through the authenticated routes. The envtest matrix
+// uses a real ConfigMap and covers audit failures.
 
 const secSetNamespace = "gameplane-credentials"
 
@@ -32,7 +30,7 @@ const secSetNamespace = "gameplane-credentials"
 func secSetRegistry(objs ...runtime.Object) (*kube.Registry, *k8sfake.Clientset) {
 	cs := k8sfake.NewSimpleClientset(objs...)
 	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, &kube.Client{Typed: cs})
+	reg.Set(scope.DefaultCluster, &kube.Client{Typed: cs, Dynamic: fakeKubeClient().Dynamic})
 	reg.SetControlPlaneNamespace(secSetNamespace)
 	return reg, cs
 }
@@ -40,16 +38,16 @@ func secSetRegistry(objs ...runtime.Object) (*kube.Registry, *k8sfake.Clientset)
 // secSetConfigMap is the switch ConfigMap with the given value.
 func secSetConfigMap(value string) *corev1.ConfigMap {
 	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: securitySettingsConfigMap, Namespace: secSetNamespace},
+		ObjectMeta: metav1.ObjectMeta{Name: securitySettingsConfigMap, Namespace: secSetNamespace, UID: "settings-uid", ResourceVersion: "7"},
 		Data:       map[string]string{securitySettingsKey: value},
 	}
 }
 
-// secSetRouter mounts the handler on a bare router without auditor.
-func secSetRouter(reg *kube.Registry) http.Handler {
-	r := chi.NewRouter()
-	MountSecuritySettings(r, reg, nil)
-	return r
+func secSetRouter(t *testing.T, reg *kube.Registry) http.Handler {
+	t.Helper()
+	rt := fleetTestRuntime(t, reg)
+	actor := workloadTestActor(t, rt.Store, "switch-admin", "admin")
+	return testRuntimeSession(rt, actor)(mountedRootSettings(rt))
 }
 
 // secSetDo sends method with body to /security-settings and returns the response.
@@ -104,7 +102,6 @@ func TestSecuritySettingsDecode(t *testing.T) {
 	}{
 		{"true", `{"allowRootOverrides":true}`, true},
 		{"false", `{"allowRootOverrides":false}`, false},
-		{"unknown members dropped", `{"allowRootOverrides":true,"other":1}`, true},
 	}
 	for _, tc := range ok {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,6 +116,12 @@ func TestSecuritySettingsDecode(t *testing.T) {
 	}
 
 	bad := []string{
+		`{"allowRootOverrides":true,"other":1}`,
+		`{"allowRootOverrides":false,"allowRootOverrides":true}`,
+		`{"allowRootOverrides":false,"allowRoot\u004fverrides":true}`,
+		`{"allowRootOverrides":false,"AllowRootOverrides":true}`,
+		`{"AllowRootOverrides":true}`,
+		`{"allowRootOverrides":true} {}`,
 		`{"allowRootOverrides":"true"}`,
 		`{"allowRootOverrides":1}`,
 		`{"allowRootOverrides":null}`,
@@ -135,7 +138,7 @@ func TestSecuritySettingsDecode(t *testing.T) {
 
 func TestSecuritySettingsPUT_EmptyBody400(t *testing.T) {
 	reg, _ := secSetRegistry(secSetConfigMap("false"))
-	rr := secSetDo(secSetRouter(reg), http.MethodPut, "")
+	rr := secSetDo(secSetRouter(t, reg), http.MethodPut, "")
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("empty PUT = %d, want 400; body=%s", rr.Code, rr.Body.String())
 	}
@@ -145,9 +148,9 @@ func TestSecuritySettingsPUT_EmptyBody400(t *testing.T) {
 }
 
 func TestSecuritySettingsPUT_InvalidBody422(t *testing.T) {
-	for _, body := range []string{`{"allowRootOverrides":"yes"}`, `{}`, `not json`} {
+	for _, body := range []string{`{"allowRootOverrides":"yes"}`, `{}`, `not json`, `{"allowRootOverrides":false,"allowRootOverrides":true}`} {
 		reg, cs := secSetRegistry(secSetConfigMap("false"))
-		rr := secSetDo(secSetRouter(reg), http.MethodPut, body)
+		rr := secSetDo(secSetRouter(t, reg), http.MethodPut, body)
 		if rr.Code != http.StatusUnprocessableEntity {
 			t.Errorf("PUT %s = %d, want 422", body, rr.Code)
 		}
@@ -157,9 +160,18 @@ func TestSecuritySettingsPUT_InvalidBody422(t *testing.T) {
 	}
 }
 
+func TestSecuritySettingsPUT_OversizedBody(t *testing.T) {
+	reg, cs := secSetRegistry(secSetConfigMap("false"))
+	body := `{"allowRootOverrides":true}` + strings.Repeat(" ", 1<<20)
+	rr := secSetDo(secSetRouter(t, reg), http.MethodPut, body)
+	if rr.Code < 400 || rr.Code >= 500 || secSetWrites(cs) {
+		t.Fatalf("oversized policy accepted: %d", rr.Code)
+	}
+}
+
 func TestSecuritySettingsGET_Missing(t *testing.T) {
 	reg, _ := secSetRegistry()
-	rr := secSetDo(secSetRouter(reg), http.MethodGet, "")
+	rr := secSetDo(secSetRouter(t, reg), http.MethodGet, "")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("GET missing = %d, want 200; body=%s", rr.Code, rr.Body.String())
 	}
@@ -184,7 +196,7 @@ func TestSecuritySettingsGET_Values(t *testing.T) {
 	}
 	for _, tc := range cases {
 		reg, _ := secSetRegistry(secSetConfigMap(tc.value))
-		rr := secSetDo(secSetRouter(reg), http.MethodGet, "")
+		rr := secSetDo(secSetRouter(t, reg), http.MethodGet, "")
 		if rr.Code != http.StatusOK {
 			t.Fatalf("GET %q = %d, want 200", tc.value, rr.Code)
 		}
@@ -204,7 +216,7 @@ func TestSecuritySettingsGET_ReadErrorIs502(t *testing.T) {
 	cs.PrependReactor("get", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewInternalError(errors.New("injected read failure"))
 	})
-	rr := secSetDo(secSetRouter(reg), http.MethodGet, "")
+	rr := secSetDo(secSetRouter(t, reg), http.MethodGet, "")
 	if rr.Code != http.StatusBadGateway {
 		t.Fatalf("GET with read error = %d, want 502", rr.Code)
 	}
@@ -213,8 +225,8 @@ func TestSecuritySettingsGET_ReadErrorIs502(t *testing.T) {
 func TestSecuritySettingsGET_UnsetNamespaceIs502(t *testing.T) {
 	cs := k8sfake.NewSimpleClientset(secSetConfigMap("true"))
 	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, &kube.Client{Typed: cs})
-	rr := secSetDo(secSetRouter(reg), http.MethodGet, "")
+	reg.Set(scope.DefaultCluster, &kube.Client{Typed: cs, Dynamic: fakeKubeClient().Dynamic})
+	rr := secSetDo(secSetRouter(t, reg), http.MethodGet, "")
 	if rr.Code != http.StatusBadGateway {
 		t.Fatalf("GET without home namespace = %d, want 502 (fail closed)", rr.Code)
 	}
@@ -222,7 +234,7 @@ func TestSecuritySettingsGET_UnsetNamespaceIs502(t *testing.T) {
 
 func TestSecuritySettingsPUT_MissingConfigMap409AndNeverCreates(t *testing.T) {
 	reg, cs := secSetRegistry()
-	rr := secSetDo(secSetRouter(reg), http.MethodPut, `{"allowRootOverrides":true}`)
+	rr := secSetDo(secSetRouter(t, reg), http.MethodPut, `{"allowRootOverrides":true}`)
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("PUT missing = %d, want 409; body=%s", rr.Code, rr.Body.String())
 	}
@@ -239,7 +251,7 @@ func TestSecuritySettingsPUT_MissingConfigMap409AndNeverCreates(t *testing.T) {
 
 func TestSecuritySettingsPUT_UnchangedWritesNothing(t *testing.T) {
 	reg, cs := secSetRegistry(secSetConfigMap("false"))
-	rr := secSetDo(secSetRouter(reg), http.MethodPut, `{"allowRootOverrides":false}`)
+	rr := secSetDo(secSetRouter(t, reg), http.MethodPut, `{"allowRootOverrides":false}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("PUT unchanged = %d, want 200; body=%s", rr.Code, rr.Body.String())
 	}
@@ -257,7 +269,7 @@ func TestSecuritySettingsPUT_UnchangedWritesNothing(t *testing.T) {
 
 func TestSecuritySettingsPUT_FlipBothWays(t *testing.T) {
 	reg, cs := secSetRegistry(secSetConfigMap("false"))
-	h := secSetRouter(reg)
+	h := secSetRouter(t, reg)
 
 	rr := secSetDo(h, http.MethodPut, `{"allowRootOverrides":true}`)
 	if rr.Code != http.StatusOK {
@@ -285,7 +297,7 @@ func TestSecuritySettingsPUT_UpdateFailureIs502(t *testing.T) {
 	cs.PrependReactor("update", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewInternalError(errors.New("injected update failure"))
 	})
-	rr := secSetDo(secSetRouter(reg), http.MethodPut, `{"allowRootOverrides":true}`)
+	rr := secSetDo(secSetRouter(t, reg), http.MethodPut, `{"allowRootOverrides":true}`)
 	if rr.Code != http.StatusBadGateway {
 		t.Fatalf("PUT with update failure = %d, want 502; body=%s", rr.Code, rr.Body.String())
 	}

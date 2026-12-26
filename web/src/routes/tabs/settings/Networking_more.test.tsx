@@ -135,6 +135,7 @@ describe("NetworkingSection AddressInUse rendering (T065)", () => {
         networking: { address: "203.0.113.50" },
       },
       status: {
+        conditionArgs: { AddressAssignment: { address: "203.0.113.50", server: "competing-server", serverUID: "same-namespace-uid" } },
         conditions: [
           {
             type: "AddressAssignment",
@@ -161,6 +162,7 @@ describe("NetworkingSection AddressInUse rendering (T065)", () => {
     const link = screen.getByRole("link", { name: 'GameServer "competing-server"' });
     expect(link).toBeInTheDocument();
     expect(link).toHaveAttribute("href", expect.stringContaining("/servers/competing-server"));
+    expect(link).toHaveAttribute("href", expect.stringContaining("uid=same-namespace-uid"));
   });
 
   it("renders a link to cross-namespace conflicting server with correct namespace", () => {
@@ -171,6 +173,7 @@ describe("NetworkingSection AddressInUse rendering (T065)", () => {
         networking: { address: "203.0.113.50" },
       },
       status: {
+        conditionArgs: { AddressAssignment: { address: "203.0.113.50", server: "other-ns/other-server", serverUID: "other-namespace-uid" } },
         conditions: [
           {
             type: "AddressAssignment",
@@ -191,5 +194,22 @@ describe("NetworkingSection AddressInUse rendering (T065)", () => {
     // The href should contain the server name, and the search params should include the correct namespace
     expect(link).toHaveAttribute("href", expect.stringContaining("/servers/other-server"));
     expect(link).toHaveAttribute("href", expect.stringContaining("ns=other-ns"));
+    expect(link).toHaveAttribute("href", expect.stringContaining("uid=other-namespace-uid"));
+  });
+
+  it.each([undefined, "", " "])("hides an unverified conflict in both the message and arguments (UID %s)", serverUID => {
+    const draft = {
+      ...baseDraft,
+      spec: { ...baseDraft.spec, networking: { address: "203.0.113.50" } },
+      status: {
+        conditionArgs: {AddressAssignment: { address: "203.0.113.50", server: "production", ...(serverUID === undefined ? {} : {serverUID}) }},
+        conditions: [{ type: "AddressAssignment", status: "False", reason: "AddressInUse",
+          message: 'Requested address "203.0.113.50" is already in use by GameServer "production".' }],
+      },
+    };
+    renderWithQuery(<NetworkingSection draft={draft} onChange={() => {}} />);
+    expect(screen.getByText("The requested address is already in use.")).toBeVisible();
+    expect(screen.queryByText(/production/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /GameServer/ })).toBeNull();
   });
 });

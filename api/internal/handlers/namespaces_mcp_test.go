@@ -9,6 +9,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -20,21 +21,35 @@ func TestNamespaces_TokenUngrantedClusterLooksUnknown(t *testing.T) {
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, fakeKubeClient())
 	reg.Set("remote", fakeKubeClient())
+	rt := fleetTestRuntime(t, reg)
+	sessions := auth.NewSessionStore(rt.Store)
+	sessions.SetWorkloadPolicy(reg, rbac.WorkloadPermissionAllowed)
 	r := chi.NewRouter()
+	r.Use(sessions.Authenticate, sessions.MCPTokenGuard, rbac.MiddlewareWithServerAccess(rt, nil))
 	MountNamespaces(r, reg)
 
 	u := &auth.User{ID: 7, Perms: map[string]map[string]map[string]struct{}{
 		scope.DefaultCluster: {scope.DefaultNamespace: namespacesPermSet("servers:read")},
 	}}
+	seedFleetActor(t, rt, u)
+	_, raw, err := sessions.CreateMCPToken(t.Context(), u.ID, "namespace-read", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, _, err := sessions.Create(t.Context(), u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	get := func(query string, token bool) (int, string) {
 		t.Helper()
-		ctx := auth.WithUser(t.Context(), u)
-		if token {
-			ctx = auth.WithMCPToken(ctx, 42)
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/namespaces?"+query, nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "/namespaces?"+query, nil)
 		if err != nil {
 			t.Fatalf("new request: %v", err)
+		}
+		if token {
+			req.Header.Set("Authorization", "Bearer "+raw)
+		} else {
+			req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: cookie})
 		}
 		rr := httptest.NewRecorder()
 		r.ServeHTTP(rr, req)

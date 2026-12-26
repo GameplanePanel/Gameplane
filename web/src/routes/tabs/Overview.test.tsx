@@ -1,9 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { renderWithQuery } from "@/test/render";
+import { renderWithQuery as baseRenderWithQuery } from "@/test/render";
+import type { ReactElement } from "react";
+import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import { OverviewTab } from "./Overview";
 import type { GameServer, PlayersResp } from "@/types";
+
+function renderWithQuery(ui: ReactElement, availableActions: string[] = ["players.count","players.roster","events.view","metrics.view"]) {
+  return baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",cluster:"local",uid:"uid-1"}}
+    access={{availableActions,canWrite:false,canControl:false,canConsole:false,canDelete:false,isOwner:false,isCollaborator:false}}>
+    {ui}
+  </ResourceTargetProvider>);
+}
 
 const fetchMock = vi.fn();
 
@@ -32,6 +41,15 @@ function jsonRes(body: unknown): Response {
 }
 
 describe("OverviewTab recent events", () => {
+  it("does not reuse an agent count or query blocked events when only basic identity is allowed", async () => {
+    fetchMock.mockResolvedValue(jsonRes([]));
+    renderWithQuery(<OverviewTab name="s1" gs={gs({agent:{playersOnline:931}})}/>,["server.view"]);
+    expect(screen.getByText("Game status")).toBeVisible();
+    expect(screen.queryByText("931")).toBeNull();
+    expect(screen.queryByText("Recent events")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("renders mapped Kubernetes events including a Warning", async () => {
     fetchMock.mockImplementation((path: string) => {
       if (String(path).includes("/events")) {
@@ -130,6 +148,47 @@ describe("OverviewTab metric tiles", () => {
 });
 
 describe("OverviewTab players card", () => {
+  it.each([true,false])("applies each independent read and drops stale player information (roster %s)",async names=>{
+    let refused = false;
+    fetchMock.mockImplementation(()=> Promise.resolve(refused ? new Response(null,{status:403}) : jsonRes({
+      online:87, players:["Alex"], entries:[{displayName:"Alex",steamId:"private-id",faction:"private-faction"}],
+      capabilities:{},
+    })));
+    const {client} = baseRenderWithQuery(<ResourceTargetProvider target={{name:"s1",uid:"uid-1",cluster:"west",namespace:"games"}}
+      access={{availableActions:[names?"players.roster":"players.count"],canControl:false,canWrite:false,
+        canDelete:false,canConsole:false,isOwner:false,isCollaborator:false}}>
+      <OverviewTab name="s1" gs={gs({agent:{playersOnline:998}})} />
+    </ResourceTargetProvider>);
+    expect(await screen.findAllByText(names ? "Alex" : "87")).toHaveLength(names ? 1 : 2);
+    expect(screen.queryByText(names ? "87" : "Alex")).toBeNull();
+    expect(screen.queryByText(/private-/)).toBeNull();
+    if (names) expect(screen.queryByText("998")).toBeNull();
+    refused = true;
+    await act(async()=>{ await client.invalidateQueries(); });
+    await waitFor(()=>expect(screen.queryAllByText(names ? "Alex" : "87")).toHaveLength(0));
+    expect(screen.queryByText("998")).toBeNull();
+  });
+
+  it("renders the readable roster without a count and does not fetch events", async () => {
+    const paths: string[] = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      const path = new URL(url, "http://localhost").pathname;
+      paths.push(path);
+      return jsonRes({ players: ["Rowan"], capabilities: {} });
+    });
+    baseRenderWithQuery(
+      <ResourceTargetProvider target={{ name: "s1", uid: "u1", namespace: "games", cluster: "remote" }}
+        access={{ availableActions: ["players.roster"], canWrite: false, canControl: false, canDelete: false,
+          canConsole: false, isOwner: false, isCollaborator: false }}>
+        <OverviewTab gs={gs()} name="s1" />
+      </ResourceTargetProvider>,
+    );
+    expect(await screen.findByText("Rowan")).toBeInTheDocument();
+    expect(screen.queryByText("Recent events")).not.toBeInTheDocument();
+    expect(screen.queryByText("No players connected.")).not.toBeInTheDocument();
+    expect(paths).toEqual(["/servers/s1/players"]);
+  });
+
   it("shows 'No players connected.' when online is 0", async () => {
     fetchMock.mockImplementation(() => Promise.resolve(jsonRes({
       online: 0, max: 20, players: [], asOf: "now",
@@ -173,8 +232,7 @@ describe("OverviewTab players card", () => {
     expect(await screen.findByText("+ 2 more")).toBeInTheDocument();
   });
 
-  it("calls onViewAllEvents when the View all link is clicked", async () => {
-    const onViewAllEvents = vi.fn();
+  it("filters the event list inline on Overview", async () => {
     fetchMock.mockImplementation((path: string) => {
       if (String(path).includes("/events")) {
         return Promise.resolve(jsonRes([
@@ -187,10 +245,12 @@ describe("OverviewTab players card", () => {
       }
       return Promise.resolve(jsonRes({ online: 0, max: 20, players: [], asOf: "now" }));
     });
-    renderWithQuery(
-      <OverviewTab gs={gs()} name="s1" onViewAllEvents={onViewAllEvents} />,
-    );
-    expect(await screen.findByText(/View all/i)).toBeInTheDocument();
+    renderWithQuery(<OverviewTab gs={gs()} name="s1" />);
+    expect(await screen.findByText("Created: Pod created")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", {name: "Warnings"}));
+    expect(screen.queryByText("Created: Pod created")).not.toBeInTheDocument();
+    expect(screen.getByText("No warnings or errors.")).toBeVisible();
+    expect(screen.queryByText(/View all/i)).not.toBeInTheDocument();
   });
 });
 

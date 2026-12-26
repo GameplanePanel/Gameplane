@@ -46,7 +46,7 @@ for a configured Minecraft Java checkpoint adapter. Its pod-bound
 - **Players**: Query online count, names, ban lists, and moderation actions (kick, ban, unban) via RCON; capabilities advertise per-game support.
 - **Quiesce**: Pause auto-saves and flush in-flight state before snapshots; run module-declared sequences over RCON and handle games that don't support it gracefully.
 - **Lifecycle**: Run module-declared stop sequences over RCON before the operator scales the server to zero.
-- **Actions**: Execute module-declared operator actions (templated RCON commands with user parameters) without agent code changes.
+- **Actions**. Execute [reviewed RCON commands](../docs/module-authoring.md#actions) after matching the loaded implementation and validating the parameters. The API authorizes the caller and filters the game reply.
 - **Status metrics**: Query live game metrics (TPS, world time, etc.) via RCON and regex extraction; module-declared in `capabilities.status.metrics[]`. Optional `performance` declarations add closed numeric signal/unit semantics and decimal degradation thresholds. One shared source serves both protected route mounts and Prometheus: opted-in templates use a 30-second interval cache, 3-second command/10-second cycle budgets, one outstanding legacy RCON call, and 75-second sample freshness. Scrapes issue no commands; invalid or stale values are absent and valid zero is retained. See `docs/monitoring.md` for bounds and metric families.
 - **Mods**: List, install, and uninstall game mods from a registry; track per-volume metadata; guard downloads with strict SSRF egress validation.
 - **Heartbeat**: Periodically patch the owning GameServer's status with lastHeartbeat, playersOnline, playersMax, gameVersion, and resource usage (CPU, memory, disk).
@@ -93,7 +93,7 @@ agent/
 
 Per-package roles:
 
-- **`actions`**: Renders module-declared RCON command templates with user parameters; validates via `gameaction` package.
+- **`actions`** compares the scoped request's `gameaction.Definition` digest with the loaded commands and parameter declarations before rendering a module's RCON command.
 - **`auth`**: Two modes: mTLS (agent listens TLS, requires client cert signed by `--tls-client-ca`), or shared-secret bearer token (fallback for dev).
   mTLS validates the serving certificate/key and client CA at startup and
   reloads them for every new TLS handshake. The operator mounts all three
@@ -164,7 +164,7 @@ Mode: In-pod HTTP/HTTPS sidecar (runs as a container sidecar or as a pod share-p
 | `--log-level` | `info` (from env) | `GAMEPLANE_LOG_LEVEL` | Log verbosity: `debug`, `info`, `warn`, `error` |
 | `--cli-pipe` | `/var/run/gameplane/console.pipe` (from env) | `GAMEPLANE_CLI_PIPE` | Named FIFO pipe used by the `cli` RCON protocol to drive commands via container stdin/PTY |
 | `--max-upload-bytes` | `21474836480` (20 GiB) | — | Size limit in bytes for one `/files/stream` upload, counting the resume offset plus the body (Helm `files.maxUploadSize`) |
-| `--files-only` | `false` | — | Serve only `/files/*`, `/healthz` and metrics; console, logs, mods, players, RCON-backed routes, status, quiesce and the heartbeat are not started (see the file-only pod paragraph below) |
+| `--files-only` | `false` | — | Serve only `/files/*`, UID-scoped file operations, `/healthz` and metrics; console, logs, mods, players, RCON-backed routes, status, quiesce and the heartbeat are not started (see the file-only pod paragraph below) |
 
 Resource usage env vars (set by the operator):
 
@@ -174,7 +174,9 @@ Resource usage env vars (set by the operator):
 | `GAMEPLANE_CPU_LIMIT_MILLICORES` | Game container's CPU limit (for usage percentage calculation) |
 | `GAMEPLANE_MEM_LIMIT_BYTES` | Game container's memory limit |
 
-**File-only pod (`--files-only`, spec 040):** while a GameServer is stopped, the operator may run a short-lived pod `<gs>-files` whose agent is started with `--files-only`. That mode mounts only the file routes (`/files/*`), `/healthz` and the metrics listener, and runs no heartbeat, RCON polling or status writer, so it never patches `status.agent` of a server that is not running. The pod mounts the data volume, the agent TLS Secret and the active mod volume; it has no RCON password or mod-portal credentials and no service-account token.
+**File-only pod (`--files-only`, spec 040)**
+
+While a GameServer is stopped, the operator can run a short-lived `<gs>-files` pod. Its agent serves file routes, including [UID-scoped readiness](#versioned-gateway-targets), `/healthz` and the metrics listener. The agent runs no heartbeat, RCON polling or status writer. The pod mounts the data volume, agent TLS Secret and active mod volume. It has no RCON password, mod-portal credentials or service-account token.
 
 ### Endpoint groups (from mounted routes in cmd/main.go; openapi.yaml documents a subset)
 
@@ -209,13 +211,13 @@ Resource usage env vars (set by the operator):
 | `/files/list` | GET | List directory entries (`Entry` as in `/files/stat`); query param `path` (default `/`). New files and folders made by `/files/*` writes join the shared group (below). |
 | `/files/read` | GET | Read file inline (small files only); query param `path` |
 | `/files/download` | GET | Download file as attachment; query param `path` |
-| `/files/write` | POST | Overwrite or create file; query param `path`; raw body capped at 64 MiB. An oversized request returns 413 without changing an existing file or leaving a new file. |
-| `/files/create` | POST | Create only; query param `path`; raw body capped at 64 MiB. An oversized request returns 413 without publishing the file. Atomically refuses any existing final entry with 409 `file already exists`, including directories, symlinks and concurrent creators. Shares rooted traversal and 0644 (0664 in the shared group)/no inherited access-ACL new-file policy; cleans temporary files on failure and fails closed if atomic no-replace is unsupported. Older agents return 404; clients must never fall back to `/files/write`. |
+| `/files/write` | POST | Save an editor change at query parameter `path` within 30 seconds. The raw body is capped at 64 MiB. An oversized request returns 413. A failed body read leaves the previous file intact. Use `/files/upload` for longer transfers. |
+| `/files/create` | POST | Create only; query param `path`; raw body capped at 64 MiB. An oversized request returns 413 without publishing the file. Atomically refuses any existing final entry with 409 `file already exists`, including directories, symlinks and concurrent creators. Shares rooted traversal and 0644 (0664 in the shared group)/no inherited access-ACL new-file policy. See [publication on shared storage](#publication-on-shared-storage) for filesystems without rename flags. Older agents return 404; clients must never fall back to `/files/write`. |
 | `/files/upload` | POST | Upload one or more files to a directory; query param `path`; body is `multipart/form-data` with `files[]`; returns HTTP 400 if the destination directory or a destination file name is, or is reached through, a symlink |
 | `/files/stat` | GET | One `Entry` (`name, path, size, mode, dir, modTime, uid, gid`) for query param `path`; a symlink is reported as itself unless `follow=true` follows the last component; 404 when missing; reserved names 400. 30 s bounded group. |
 | `/files/chown` | POST | Query `path`, optional `uid` and `gid`; changes the owner and/or group of that one entry (never recursive). A symlink as the last component is followed inside the data root unless `nofollow=true` (SFTP lsetstat), which changes the link itself; the change itself is `fchownat(AT_SYMLINK_NOFOLLOW)` on the resolved entry. Allowed owners: `--chown-uid` and the agent's own uid; allowed groups: `--chown-gid`, the shared group and the agent's own gid; anything else (root included) is 403 `owner not allowed`. 501 when the agent has no `--chown-uid` (the operator passes it with the CHOWN capability, never under the restricted workload profile or for an unknown or root game uid). 30 s bounded group. |
-| `/files/rename` | POST | Body `{from, to, overwrite}`; renames within the data root with `renameat` on descriptors from the rooted walk; refuses the root and reserved names (400); `overwrite=false` uses `RENAME_NOREPLACE` and returns 409 on an existing destination; destination parent must exist (404). 30 s bounded group. |
-| `/files/stream` | PUT | Raw body to query param `path`, optional `offset=N` (resume): the first N bytes of the existing file (N ≤ its size, else 416) are copied into a temp file in the target directory, then the body is appended; fsync and `renameat` commit on success; any error or client cancel removes the temp file and leaves an existing file unchanged. Limit `--max-upload-bytes` (default 20 GiB) counts offset + body (413); every upload must leave 64 MiB (`streamHeadroomBytes`) free beyond the bytes other in-flight uploads have reserved. With a Content-Length it reserves offset + Content-Length and is refused with 507 before writing when that does not fit above the floor; the reservation shrinks by each byte written and the rest is released when the upload finishes. Without a Content-Length (chunked, as SFTP writes are) it reserves the resume offset plus one 8 MiB chunk (`streamRecheckBytes`) under the same rule, then claims each further 8 MiB chunk before copying it, and is aborted with 507 mid-copy when a chunk does not fit. The floor is best-effort: the game and other writers are not counted and quotas are not visible. No request timeout (transfer route). Spec 040. |
+| `/files/rename` | POST | Send `{from, to, overwrite}`. Both parents must exist (404). The scoped agent checks both canonical paths, moved descendants and any replacement with `FilePolicy.AllowsRename` and the live entry types. Root and reserved names are invalid (400). With `overwrite=false`, `RENAME_NOREPLACE` returns 409 if the destination exists. The rooted rename uses file descriptors and a 30 s timeout. |
+| `/files/stream` | PUT | Raw body to query param `path`, optional `offset=N` (resume): the first N bytes of the existing file (N ≤ its size, else 416) are copied into a temp file in the target directory, then the body is appended; the agent syncs the staged file before publication. Any error or client cancel removes the temp file and leaves an existing file unchanged. Limit `--max-upload-bytes` (default 20 GiB) counts offset + body (413); every upload must leave 64 MiB (`streamHeadroomBytes`) free beyond the bytes other in-flight uploads have reserved. With a Content-Length it reserves offset + Content-Length and is refused with 507 before writing when that does not fit above the floor; the reservation shrinks by each byte written and the rest is released when the upload finishes. Without a Content-Length (chunked, as SFTP writes are) it reserves the resume offset plus one 8 MiB chunk (`streamRecheckBytes`) under the same rule, then claims each further 8 MiB chunk before copying it, and is aborted with 507 mid-copy when a chunk does not fit. The floor is best-effort: the game and other writers are not counted and quotas are not visible. No request timeout (transfer route). Spec 040. |
 | `/files/setattr` | POST | Query `path` plus optional `mode` (octal, at most 0777; setuid, setgid and sticky are not settable and a folder keeps its setgid bit), `atime` and `mtime` (Unix seconds), `size` (truncate or extend a regular file; extending reserves disk space like uploads; the root or a folder is 409) and `nofollow` (default false: the last component is followed). Applied in the order size, mode, times; times use `AT_SYMLINK_NOFOLLOW`. A bad attribute is 400 `invalid attribute`; a size over `--max-upload-bytes` is 413. The agent has no `CAP_FOWNER`, so chmod and utime on a file it does not own fail with a permission error (403). 30 s bounded group. |
 | `/files/statfs` | GET | Query `path`; JSON `{blockSize, fragmentSize, blocks, blocksFree, blocksAvailable, files, filesFree, nameMax, readOnly, id}` of the volume that holds the path. |
 | `/files/symlink` | POST | Query `path` (the new link) and `target` (non-empty, at most 4096 bytes, no NUL). The target must be relative, may not climb above the data root when read from the link's real folder, and may not name a reserved entry (400 `path escapes root` / `dotfile access denied`). An existing name is 409. |
@@ -227,11 +229,12 @@ Resource usage env vars (set by the operator):
 | `/files/editstat` | GET | Query `path`, `id`; the size of the temp copy. |
 | `/files/edittruncate` | POST | Query `path`, `id`, `size`; truncates or extends the temp copy (413 over the limit, 507 when disk space is short). |
 | `/files/editsync` | POST | Query `path`, `id`; fsync of the temp copy. |
-| `/files/editcommit` | POST | Query `path`, `id`; replaces the target with one atomic rename, under the same access rules as other writes. With `excl` the rename uses `RENAME_NOREPLACE` (409 when the name now exists). |
+| `/files/editcommit` | POST | Query `path`, `id`. Replaces existing contents by atomic rename under the usual write checks. An exclusive create uses [no-replace publication](#publication-on-shared-storage) and returns 409 on collision. |
 | `/files/editabort` | DELETE | Query `path`, `id`; drops the session and leaves the old file unchanged. A session nobody uses for 15 minutes is aborted the same way; a dropped connection does not end it by itself (the SFTP server sends `editabort` when its client goes away). A commit after a failed write or truncate is refused (409) and aborts the session. |
 | `/files/mkdir` | POST | Create directory (recursive); query param `path` |
 | `/files/delete` | DELETE | Delete file or directory; query param `path`, optional `recursive` (boolean), optional `type` (`file` or `dir`, not with `recursive`): `type=file` refuses a directory and `type=dir` refuses anything else with 409, checked by the one `unlinkat` call that removes the entry, so the type cannot change between check and delete (SFTP `rm` and `rmdir` send it); any other `type` is 400. A removal the kernel refuses answers 403 `permission denied: <path>`, naming the entry that blocked it; a folder on the way to `path` that refuses access answers a plain 403 `forbidden` |
-| `/logs/tail` | GET | Tail game log over WebSocket; query params `from` (enum: `start`, `end`, default `end`) and `tail` (optional positive integer, capped at 20000 lines and 4 MiB bytes; replays last N lines before following; no replay after rotation) |
+| `/logs/tail` | GET | Follow the game log over WebSocket. `from=start` begins at the first line and `from=end` (default) begins at EOF. A positive `tail` replays the last N lines once, capped at 20,000 lines and 4 MiB. |
+| `/logs/live` | GET | Follow new game log lines only. Ignore replay parameters and seek to EOF on every open, including after rotation. |
 | `/console` | GET | Duplex console over WebSocket; client sends `{ kind: "cmd", body: "<command>" }` (JSON), server replies `{ kind: "out"\|"err", body: "<response>" }` |
 | `/players` | GET | Current online player count and names; response: `{ online, max, players[], asOf, capabilities }`. `online`/`max` are `-1` when unknown (RCON disabled, or no recognized player-list format) — the sole "unknown" representation, never `0`. |
 | `/players/kick` | POST | Kick a player; request: `{ name, reason? }`; response: `{ ok, raw? }`; 501 if unsupported; reason is validated with the gameaction input policy (no control characters, no ``; & \| $ ` \ " '``), max 256 bytes (excess truncated); 400 on violation |
@@ -246,8 +249,10 @@ Resource usage env vars (set by the operator):
 | `/v2/pods/{uid}/quiesce`, `/v2/pods/{uid}/unquiesce` | POST | Verified backup RPCs. HTTP 200 requires `outcome: paused` with `quiesced: true`, or `outcome: resumed` with `quiesced: false`. The shipped Minecraft Java sequence checks each vanilla English RCON reply, including already-on/off retries. Unsupported sequences return `outcome: unsupported`, `quiesced: false` and a reason without issuing commands. The whole sequence, including rollback, excludes other agent RCON calls. |
 | `/v2/pods/{uid}/flush` | POST | Minecraft Java checkpoint without pausing saves; mounted only when the template declares `backupFlush: minecraft-save-all` and no quiesce sequence |
 | `/lifecycle/stop` | POST | Run stop sequence before scale-to-zero; RCON connection drop is the expected outcome |
-| `/actions/run` | POST | Execute module-declared operator action; request: `{ id, params }`; response: `{ ok, raw? }` |
-| `/status` | GET | Live game metrics (module-declared); response: bare JSON array `[ { id, displayName?, value, unit? } ]` |
+| `/scoped/actions/run` | POST | The API sends `{ id, definition, params? }`. An unknown ID returns 404. A missing or mismatched definition or an explicit non-RCON transport returns 409. The agent returns `{ ok, raw? }` internally. The [public API](../api/specs.md#named-game-actions-spec-039) limits the reply. |
+| `/actions/run` | POST | Legacy agent route accepting `{ id, params? }` without a definition check. Scoped requests never retry here. |
+| `/status` | GET | Legacy game metrics as `[ { id, displayName?, value, unit? } ]`. |
+| `/v1/targets/{uid}/scoped/status/v1` | GET | The panel sends one `metric={id}:{definition}` query parameter per selected readout. Returns `[ { id, definition, value } ]`, or 204 when no samples are available. |
 | `/mods` | GET | List installed mods; response: bare JSON array `[ { name, size, modTime, meta? } ]` |
 | `/mods/install` | POST | Install a mod; request: `{ url, name?, replaces?, meta? }` (no `version` field; `meta` carries the registry identity) |
 | `/mods` | DELETE | Uninstall a mod; query param `?name=` (not a JSON body) |
@@ -303,17 +308,17 @@ For an uploaded archive with `ARCHIVE_SOURCE_GAME_BUILD`, the copy worker inspec
 - **Every protected request is authenticated**: The `auth` package gates all protected game-data routes (`/files`, `/logs`, `/console`, `/players`, RCON) with either mTLS verification or bearer-token matching. The documented public endpoints (`/healthz` on the control mux, `/metrics` on its separate listener) are the only exceptions; see above.
 - **File write access**: `files.write` and `files.savePart` publish replacements owned by the unprivileged agent. For a different original owner, a Linux POSIX access ACL preserves that exact UID's owner permissions. The original group and all existing effective named-user, named-group and other permissions are retained; widening the ACL mask never revives previously masked grants. Subsequent edits retain this ACL. New files use `0o644` (`0o664` when the agent has a shared group, see **New files join the game's group**) and do not inherit extra named grants. Replacing another UID's file requires POSIX ACL support; preserving the original group requires that group to be available to the agent. Unsupported access metadata, a refused group change, or a detected concurrent regular-file replacement returns a conflict and leaves the previous file intact. This does not add privileges or grant access to other users. As with ordinary rename-based writes, an external process can still replace the destination after the final metadata check; callers must coordinate concurrent writers.
 - **Cross-UID file access regression**: The amd64 agent CI job runs `TestFileAccessAcrossUIDs` from a compiled test binary under a root harness. The harness launches capability-free agent UID 65532 and game UID 1000 subprocesses, checks writes and multipart uploads over real game-owned `0600`/`0644` files, verifies masked named-user/group access, and verifies atomic failure. The normal unprivileged suite skips this harness; production privileges are unchanged.
-- **Direct mod file permissions**: Non-extracted mod uploads and downloads are set to `mods.moduleFileMode` (`0o644`) before rename. Extracted mod files remain covered by the existing world-readable invariant.
+- **Direct mod file permissions**: Non-extracted mod uploads and downloads are set to `mods.moduleFileMode` (`0o644`) before publication. Extracted mod files remain covered by the existing world-readable invariant.
 - **RCON is a lower-trust boundary**: The agent uses `netguard.IsAllowed()` for WebRcon dial operations (permissive, allows loopback and private addresses on the assumption game servers run inside the cluster), and `netguard.IsPublic()` (strict, permissive only for well-known registries) for mod-install downloads, assuming modules are less trusted than the operator.
-- **Gameaction validation is independent**: Both the API (stdin pod-attach) and the agent (RCON) call `gameaction.Resolve()` independently to validate action inputs (no control characters, 512-char cap, required-ness checks, etc.). Neither trusts the other. The players moderation endpoints (kick/ban reason) also call gameaction.CheckText, so moderation text follows the same character policy as actions.
+- **Independent validation**. The API calls `gameaction.Resolve` before dispatch on either transport. The agent repeats validation on the RCON path, including required fields, the 512-character string limit and character checks. Kick and Ban reasons use `gameaction.CheckText` too.
 - **No persistent storage**: The agent has no database. GameServer status patches flow through the operator; all transient state (WebSocket streams, RCON sessions) is in-memory.
-- **Path confinement via chroot-style resolution and per-component validation**: The `files` package validates the requested path lexically in `resolve()` (direct traversal: `..`, `/`, absolute paths; reserved names are rejected with HTTP 400 `dotfile access denied`: names starting with `.gameplane` and the temp names `.write-`, `.create-`, `.upload-`, `.stream-`, `.edit-`, `.archive-`, `.manifest-`, `.ex-`, `.up-`, `.dl-`). Other dotfiles such as `.env` are ordinary files. It then resolves the path with `openat2` on the data-root descriptor using `RESOLVE_IN_ROOT|RESOLVE_NO_MAGICLINKS`, so a symlink with an absolute target or `..` resolves inside the root and never leaves it. Intermediate components are always followed; the last component is followed by operations that act on the target (list, read, download, write, upload, stream, setattr, `stat` with `follow=true`, statfs) and not by operations on the entry itself (delete, rename, mkdir, chown with nofollow, lstat, readlink, create-only writes). A resolved path that lands on a reserved name is refused too, also as a link target. The resolved real path is then walked with `openat(O_NOFOLLOW)` per component (directories also `O_DIRECTORY`) on a directory descriptor opened on the data root (`rooted_linux.go`), so a link swapped in after resolution is refused with HTTP 400 (`path escapes root (symbolic link in path)`) instead of followed. A kernel without `openat2` (before 5.6) answers 400 for any path through a link. Reads, writes, creates, deletes and listings use the descriptors they obtained (`fstatat`, `mkdirat`, `unlinkat`, `renameat`, `ServeContent` on the opened fd) and never re-open a path string, so replacing a checked directory or file with a symlink between validation and use cannot move the operation outside the root; a delete removes a symlink as the link it is and a recursive delete never follows links. The data-root path itself is the one trusted, followed component (it may be a symlink). `savePart` rejects reserved upload filenames; `/files/list` excludes reserved names from its output and a delete refuses trees containing them. The `mods` package retains `ConfinePath(rootDir, untrustedName)` for upload, download and archive swap, and `ConfineRelPath(root, relPath)` for archive entry paths during extraction; these validate paths before those operations. Mod deletion instead validates a bare name with `safeName()` and opens an `os.Root` at the trusted data-volume root. It refuses symlinks in each configured mods-directory component, checks the opened directory identity, and retains the resulting directory handle for removal and the HTTP DELETE manifest update. Existing mod-entry symlinks are rejected, including aliases to the mods root; recursive deletion never follows child symlinks. Replacing a checked path cannot redirect the operation to a symlink target. Missing mods directories still return HTTP 404. Listing, upload and install refuse with 400 when the mods folder or a folder on the way to it below the data root is a symlink, since they work on plain paths. Manifest writes remain best-effort and publish through a temporary file and atomic rename on that same handle, cleaning the temporary file on failure. Separate upload, download and archive-publication paths are unchanged by this deletion boundary.
+- **Path confinement via chroot-style resolution and per-component validation**: The `files` package validates the requested path lexically in `resolve()` (direct traversal: `..`, `/`, absolute paths; reserved names are rejected with HTTP 400 `dotfile access denied`: names starting with `.gameplane` and the temp names `.write-`, `.create-`, `.upload-`, `.stream-`, `.edit-`, `.archive-`, `.manifest-`, `.ex-`, `.up-`, `.dl-`). Other dotfiles such as `.env` are ordinary files. It then resolves the path with `openat2` on the data-root descriptor using `RESOLVE_IN_ROOT|RESOLVE_NO_MAGICLINKS`, so a symlink with an absolute target or `..` resolves inside the root and never leaves it. Intermediate components are always followed; the last component is followed by operations that act on the target (list, read, download, write, upload, stream, setattr, `stat` with `follow=true`, statfs) and not by operations on the entry itself (delete, rename, mkdir, chown with nofollow, lstat, readlink, create-only writes). A resolved path that lands on a reserved name is refused too, also as a link target. The resolved real path is then walked with `openat(O_NOFOLLOW)` per component (directories also `O_DIRECTORY`) on a directory descriptor opened on the data root (`rooted_linux.go`), so a link swapped in after resolution is refused with HTTP 400 (`path escapes root (symbolic link in path)`) instead of followed. A kernel without `openat2` (before 5.6) answers 400 for any path through a link. Reads, writes, creates, deletes and listings use the descriptors they obtained (`fstatat`, `mkdirat`, `unlinkat`, `renameat`, `ServeContent` on the opened fd) and never re-open a path string, so replacing a checked directory or file with a symlink between validation and use cannot move the operation outside the root; a delete removes a symlink as the link it is and a recursive delete never follows links. The data-root path itself is the one trusted, followed component (it may be a symlink). `savePart` rejects reserved upload filenames; `/files/list` excludes reserved names from its output and a delete refuses trees containing them. For mod files, see [Scoped mod installs](#scoped-mod-installs).
 - **WebRcon dials through netguard**: `rcon/websocket.go`'s `ensureLocked()` method dials the Rust WebSocket using `netguard.IsAllowed()` dial policy for defense-in-depth, allowing loopback and private addresses (since game servers legitimately run inside the cluster) while blocking the ranges `netguard.IsAllowed` rejects (link-local, multicast, NAT64/6to4).
 - **WebRcon dial errors are redacted**: On dial failure, `ensureLocked()` strips the URL path (which carries the escaped password) from any `*url.Error` via `redactURLErr`. If the redacted message still contains the password in raw, path-escaped, or query-escaped form (`errorLeaksSecret`; passwords shorter than three characters are not checked), it returns a generic `connection failed` error without the original cause; otherwise it wraps the redacted error with `%w` so `errors.Is`/`errors.As` still work.
 - **Agent-created directories are 0755 without a shared group**: `files` (mkdir, upload and write ancestors) and `mods` (mods dir, archive extraction dirs) create directories 0o755, matching the 0o644 files (a `files` write with a shared group then sets 0o775, see the next invariant), because the game container runs as a different uid and on templates without an fsGroup reaches the shared volume only through the "other" bits. The gosec G301 finding for these two files is scoped in `.golangci.yml`.
 - **New files join the game's group**: at start the agent takes its one supplementary group other than its primary group as the game's filesystem group (the pod `fsGroup`; the operator sets no other supplementary group). When there is one, every file and folder a `files` write creates (mkdir, upload, stream, create, write, and folders made on the way) gets that group with mode 0o664 (files) or 0o775 (folders), so the game container (another uid in the same group) can change, rename or delete what was uploaded. A new folder keeps the set-group-ID bit it inherited (Kubernetes sets it on `fsGroup` volumes), so what the game creates inside also joins the group. Without a shared group, new entries stay 0o644 and 0o755. Replaced files keep their group, mode and owner access as described under **File write access**. The agent changes an owner only through `/files/chown` and the owner hand-over below, both off unless the operator passed `--chown-uid`.
 - **Owner hand-over**: with `--chown-uid`, the agent walks the data root once in the background at start (`files.HandOver`): entries owned by an agent uid (65532, 643143, its own) or a `--chown-from-uid` take `--chown-uid`, and entries in an agent group take `--chown-gid` when set. It never follows a symbolic link, skips reserved names, keeps going past an entry it cannot change and logs how many it changed. A folder whose content was not all handed over keeps its owner and group, so a 0700 folder still lets the agent in when a later walk finishes the job. A folder it moves but cannot enter (a 0700 folder of a former game uid) first becomes the agent's own, then goes to the game once its content is done; a folder it cannot enter and does not move (the game's own, including one a walk already finished) is skipped while the game runs, so repeating the walk never fails on finished work. Before the game starts (`--hand-over-only`, `files.HandOverBeforeStart`) a game folder it cannot enter is taken for the time of the walk and given back, so former-uid files an older walk left inside one are moved too. After a change of game uid the same walk first runs to completion with `--hand-over-only` in the `agent-owner-move` init container, so the game never starts on files of the former uid: a failed walk exits 1 and the kubelet retries it.
-- **Partial uploads never linger, and never destroy an existing file**: `files.savePart` writes to a temp file in the destination directory and renames it over the final name only once the copy succeeds. A save that fails after the temp file is opened — a source read error, an `io.ErrUnexpectedEOF` from a truncated multipart body, or an over-the-limit part — removes only the temp file, so a client abort mid-upload can't leave a half-written file where a later `/files/read` or `/files/download` would serve it as complete, and can't delete a file that already existed at that name. `/files/stream` follows the same temp-and-rename rule, including resumed uploads.
+- **Partial uploads never linger, and never destroy an existing file**: `files.savePart` writes to a temp file in the destination directory and publishes it at the final name only once the copy succeeds. A save that fails after the temp file is opened — a source read error, an `io.ErrUnexpectedEOF` from a truncated multipart body, or an over-the-limit part — removes only the temp file, so a client abort mid-upload can't leave a half-written file where a later `/files/read` or `/files/download` would serve it as complete, and can't delete a file that already existed at that name. `/files/stream` follows the same staging rule, including resumed uploads.
 - **Symlink handling on upload**: `files.savePart` (multipart `/files/upload`) refuses a symlink as the destination file name with HTTP 400 (`errLinkTraversal`, or `errDotfile` when the link points at a reserved name), leaving the link untouched; links in the destination folder path are followed inside the root (chroot-style resolution). This differs from `/files/stream`, `/files/write` and edit sessions, which follow a final link inside the root and write its target. Regular (non-symlink) files are overwritten by a successful upload through an atomic `renameat` in the same directory descriptor.
 - **Extracted mod files stay world-readable**: `mods.moduleFileMode` is `0o644`, not a tighter `0o600`, because the mods volume is shared with the game container, which runs as whatever uid its image needs — a different uid than the agent's own. At `0o600` the game process couldn't read its own mods. This is the rationale behind the `.golangci.yml` gosec G302 exclusion scoped to `agent/internal/mods/mods.go`.
 - **Uploaded backup archives are checked end to end**: the archive worker (`archive.Unpack`, spec 041) reads a tar.gz to its gzip trailer, so a bad CRC32 or size, a missing trailer, or non-zero data after the tar end marker refuses the archive; zero padding after the end marker is accepted up to 1 MiB (`maxTarTrailerBytes`), so trailing padding cannot cost more decompression than that. A hard link entry must name an already extracted regular file: a name later replaced by a symlink or directory is forgotten, and the on-disk target is checked with `fstatat` before `linkat`.
@@ -389,6 +394,49 @@ The agent, operator and api modules all use `k8s.io/apimachinery`/`k8s.io/client
 
 ## Versioned gateway targets
 
+The scoped status route requires the server UID on both local and remote
+requests. It checks the full selection before querying the game. Each
+definition covers the game, RCON protocol, metric ID, command, extraction
+regex, display name, unit and optional performance declaration. Duplicate
+IDs, missing declarations and mismatched definitions fail with 409.
+The scoped route requires a single named `value` group in the extraction
+regex. The agent excludes known writes and protected player lists before
+compiling readouts for any route or automatic polling. It checks each
+statement, including adapter aliases. The Minecraft Java Source command
+`list` permits only the reviewed numeric online-count extraction. The
+Palworld adapter rejects `settings` and `players`. Its `metrics` response
+contains player counts alongside FPS. The API requires `players.count`
+for the Minecraft count and for Palworld metrics other than the exact
+bundled FPS extraction. This prerequisite participates in the readout
+definition. Module authors must ensure custom queries are read-only and
+their selected values respect separate visibility rules.
+On-demand reads execute only selected commands and cache their values for
+five seconds per readout. Games with automatic monitoring use the existing
+sample cache. A panel request cannot start or reschedule a monitoring cycle.
+
+Panel file requests use `/v1/targets/{uid}/scoped/files/{operation}`. The
+panel sends the effective path selectors for that server over mTLS. The agent
+filters listings, returns minimal ancestor directory entries, and checks the
+source, destination and file type at the descriptor that performs the I/O.
+Uploads validate all multipart destinations before writing the selected files.
+Each recursive deletion and archive checks the entries it visits. Directory
+moves also require subtree rights covering new children that a running game
+could create before the rename. Scoped paths have at most 128 components
+below the data root. The agent checks every existing source path and the
+resulting path of each moved descendant. If either exceeds the limit, the
+agent returns 413 before moving the directory. Older agents return 404 on
+the scoped route.
+
+For a stopped server, the API waits until the game pod is gone, then calls
+`GET /v1/targets/{uid}/scoped/files/ready` over mTLS. The probe takes no
+query or body and requires exactly one `X-Gameplane-File-Policy` header
+encoding the selected UID with an empty allow map and no other grants.
+The UID guard rejects a replacement agent. The scoped handler returns
+`200` with `{"uid":"<server UID>"}` without opening the volume. An error,
+a generic health response or a different UID leaves the transfer waiting.
+The API rechecks the original session and file policy separately before
+forwarding the requested operation.
+
 The optional private cluster gateway uses `/v1/targets/{uid}` followed by an
 existing protected agent route. These endpoints apply the same authentication,
 input validation, and operation handlers as local routes, then reject any UID
@@ -404,3 +452,69 @@ Pod templates gain the UID environment variable on reconciliation, which can
 roll existing game workloads during an operator upgrade.
 
 Disk scans run every five minutes, with a one-minute budget, a two-million-entry ceiling, and at most 128 nested directories. A failed or incomplete scan clears the reading. A blocked filesystem call can delay cancellation of the single reader. The heartbeat continues and expires stale usage. On shared filesystems a scan counts allocated blocks, so sparse files can use less space than their logical length.
+
+## Scoped mod installs
+
+The panel uses `/v1/targets/{uid}/scoped/content/v1/mods` for the installed
+list and removal. It adds `/install` or `/upload` for writes. Both the
+local agent and the paired gateway must support these paths. A missing
+route ends the request. See the [panel permissions](../api/specs.md#mod-installation-and-updates-spec-039).
+
+The agent opens the configured mods directory from the data root, checks
+each component and confirms the identity of each opened directory.
+A link or a non-directory in that path returns 400. When the directory
+is missing, listing returns an empty array, removal returns 404 and
+update returns 409. New installs and uploads can create it. All four
+operations keep the directory handle through the manifest read or write.
+The agent rejects a symlink at the entry being removed and never follows
+links inside a recursively removed directory.
+
+A new download to an occupied name returns 409 before contacting the
+download host. Another writer can claim the name during transfer, so
+publication also checks for collisions. For an update, the agent verifies
+the installed project and file identity before fetching and again at
+publication. Manifest writes are best effort and use a temporary file
+in the open directory.
+
+The download client can repeat an anonymous HTTPS GET once on a
+502, 503 or 504 from the original URL. It closes the failed response
+before waiting 250 ms. Both attempts share the two-minute timeout
+and the caller's cancellation. A redirect, URL user information, query,
+fragment, authorization header, cookie or `Retry-After` prevents a retry.
+Transport errors and interrupted bodies also end the download. Both
+attempts use the same host and network checks. The agent never retries
+the installation request or the filesystem operation.
+
+When installation returns 502, the agent logs a failure category such
+as `dns`, `tls`, `storage` or `upstream-503`. The public response stays
+generic. The category excludes the download URL, credentials, file path
+and underlying error message.
+
+### Publication on shared storage
+
+Linux tries `RENAME_NOREPLACE` for new files and mods, and `RENAME_EXCHANGE`
+for same-name mod updates. The Linux 6.12 [NFS](https://github.com/torvalds/linux/blob/v6.12/fs/nfs/dir.c#L2550-L2561)
+and [CephFS](https://github.com/torvalds/linux/blob/v6.12/fs/ceph/dir.c#L1358-L1369)
+clients reject rename flags. The agent uses the following alternatives
+only when the flagged rename returns `EINVAL`, `EOPNOTSUPP` or `ENOSYS`.
+
+- For a regular file, the agent pins the completed staging inode and
+  rechecks the original operation. It [links the open descriptor](https://man7.org/linux/man-pages/man2/linkat.2.html)
+  into the selected directory and drops the temporary name. A competing
+  entry, including a symlink, wins the name and remains untouched. The
+  volume must support hard links and the agent needs its own `/proc/self/fd`.
+  This also covers new scoped writes, uploads and exclusive SFTP edits.
+- For an extracted mod, the agent reserves the folder name with `mkdir` and
+  moves the staged tree over the empty reservation. A populated reservation
+  stops the move. Other processes may briefly see an empty directory.
+- A same-name mod update on these volumes can briefly leave the installed
+  name absent. The agent saves the previous entry as `.ex-rollback-*` in
+  the same directory, checks the project again and restores the entry on
+  failure if the name remains available. If a competing writer claims
+  the name, rollback fails or the agent stops during the move, preserve
+  both entries. Stop writers, compare the installed project and manifest
+  with the saved contents, and recover the verified version before retrying.
+
+Coordinate external writers during installs. Without either safe method
+the agent refuses publication. An explicit no-overwrite move between user
+paths still requires the native no-replace rename operation.

@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -70,7 +69,8 @@ func TestModIDs_RejectsNonLocalCluster(t *testing.T) {
 		newIDListTemplateObj("ark"),
 		newModIDsServerObj("gameplane-games", "alpha", "ark", nil),
 	)
-	r := mountModIDsRouter(k)
+	r := chi.NewRouter()
+	MountModIDs(r, k)
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/ids?cluster=remote-1", nil)
 	if rr.Code != http.StatusNotImplemented {
@@ -95,7 +95,7 @@ func TestModIDs_LocalClusterStillWorks(t *testing.T) {
 		newIDListTemplateObj("ark"),
 		newModIDsServerObj("gameplane-games", "alpha", "ark", nil),
 	)
-	r := mountModIDsRouter(k)
+	r := mountModIDsRouter(t, k)
 
 	for _, q := range []string{"", "?cluster=local"} {
 		rr := do(t, r, "GET", "/servers/alpha/mods/ids"+q, nil)
@@ -109,7 +109,8 @@ func TestModIDs_LocalClusterStillWorks(t *testing.T) {
 // TestModIDs_RejectsNonLocalCluster.
 func TestModUpdates_RejectsNonLocalCluster(t *testing.T) {
 	lister := &fakeModLister{mods: nil}
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: &fakeVersionsProvider{}}, lister)
+	r := chi.NewRouter()
+	MountModUpdates(r, updatesFixtureKube(), fakeSet{p: &fakeVersionsProvider{}}, lister)
 
 	rr := do(t, r, "GET", "/servers/alpha/mods/updates?cluster=remote-1", nil)
 	if rr.Code != http.StatusNotImplemented {
@@ -123,8 +124,8 @@ func TestModUpdates_RejectsNonLocalCluster(t *testing.T) {
 // TestModUpdates_LocalClusterStillWorks proves the guard doesn't regress
 // the single-cluster (and explicit-local) case.
 func TestModUpdates_LocalClusterStillWorks(t *testing.T) {
-	lister := &fakeModLister{mods: nil}
-	r := mountUpdatesRouter(updatesFixtureKube(), fakeSet{p: &fakeVersionsProvider{}}, lister)
+	lister := &fakeModLister{mods: []installedMod{}}
+	r := mountUpdatesRouter(t, updatesFixtureKube(), fakeSet{p: &fakeVersionsProvider{}}, lister)
 
 	for _, q := range []string{"", "?cluster=local"} {
 		rr := do(t, r, "GET", "/servers/alpha/mods/updates"+q, nil)
@@ -186,7 +187,8 @@ func TestRegistry_ServesHomeClusterOnly(t *testing.T) {
 	for _, rt := range registryRoutes {
 		t.Run(rt.method+" "+rt.path, func(t *testing.T) {
 			k := registryHomeClient()
-			r := mountRegistryRouter(k, fakeSet{p: &fakeProvider{}})
+			r := chi.NewRouter()
+			MountRegistry(r, k, fakeSet{p: &fakeProvider{}})
 
 			rr := do(t, r, rt.method, rt.path+"?cluster=remote-1", rt.body)
 			if rr.Code != http.StatusNotImplemented {
@@ -201,7 +203,7 @@ func TestRegistry_ServesHomeClusterOnly(t *testing.T) {
 
 			for _, q := range []string{"", "?cluster=local"} {
 				lk := registryHomeClient()
-				lr := mountRegistryRouter(lk, fakeSet{p: &fakeProvider{}})
+				lr := mountRegistryRouter(t, lk, fakeSet{p: &fakeProvider{}})
 				rr := do(t, lr, rt.method, rt.path+q, rt.body)
 				want := http.StatusOK
 				if rt.path == "/servers/alpha/modpack" && rt.method == http.MethodPost {
@@ -220,18 +222,17 @@ func TestRegistry_ServesHomeClusterOnly(t *testing.T) {
 func TestCaptureDownload_RequiresRemoteGateway(t *testing.T) {
 	const server, captureID = "dl-home-only", "cap-home-only"
 	fixtures := func() *kube.Client {
-		return fakeCaptureClient(
-			newCaptureServerObj(server, true),
-			newCompletedNetworkCapture(t, captureID, server, time.Minute, 86400),
-		)
+		gs, nc := localCaptureObjects(t, server, captureID)
+		return fakeCaptureClient(gs, nc)
 	}
 	home, remote := fixtures(), fixtures()
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, home)
 	reg.Set("remote-1", remote)
 	store := newTestStore(t)
-	r := chi.NewRouter()
-	MountCapture(r, reg, audit.New(store), captureTestCfg, "", "", "")
+	auditor := audit.New(store)
+	r := captureTestRouter(t, reg, auditor)
+	MountCapture(r, reg, auditor, captureTestCfg, "", "", "")
 
 	path := "/servers/" + server + ":capture-file?id=" + captureID
 	rr := do(t, r, http.MethodGet, path+"&cluster=remote-1", nil)
@@ -278,7 +279,7 @@ func mountHomeClientRoutes(t *testing.T, r chi.Router, home *kube.Client, reg *k
 	MountNotifications(r, notify.New(store, home, controlNS), home, controlNS)
 	MountAuthProviderSecrets(r, home, controlNS)
 	MountClusterActions(r, home, true, "")
-	MountClustersWithSFTP(r, reg, home, controlNS, SFTPClusterMount{
+	MountClustersWithSFTP(r, reg, home, controlNS, false, SFTPClusterMount{
 		Sessions: auth.NewSessionStore(store), Kube: home, Namespace: controlNS,
 		HostKeySecret: "gameplane-sftp-host-key", Enabled: true,
 	})
@@ -290,12 +291,10 @@ func mountHomeClientRoutes(t *testing.T, r chi.Router, home *kube.Client, reg *k
 // TestHomeClientMounts_ServeHomeClusterOnly calls every route of the
 // handlers that hold the home-cluster client, through the RBAC middleware,
 // as a user whose only grant is on a registered non-local cluster, with
-// ?cluster= naming that cluster. Server-scoped routes pass the namespaced
-// permission check for that cluster and must answer 501 from the handler;
-// the other routes need a cluster-wide grant and answer 403. Registry-backed
-// Pod streams are mounted alongside them and must query only the remote
-// client. Discovery may list central registration metadata; every other request
-// leaves the home-cluster client untouched.
+// ?cluster= naming that cluster. The legacy middleware has no bound session
+// or server identity. Scoped transfers, discovery and selected mod routes
+// must refuse before consulting either client. Remaining home-only handlers
+// reject remote dispatch or require a cluster-wide grant.
 func TestHomeClientMounts_ServeHomeClusterOnly(t *testing.T) {
 	const remote = "remote-1"
 	home := fakeKubeClient()
@@ -327,26 +326,14 @@ func TestHomeClientMounts_ServeHomeClusterOnly(t *testing.T) {
 		routes++
 		path := routeParam.ReplaceAllString(route, "alpha")
 		want := http.StatusForbidden
-		discovery := method == http.MethodGet && strings.TrimSuffix(path, "/") == "/clusters"
-		if discovery {
-			want = http.StatusOK
-		}
 		if strings.HasPrefix(path, "/servers/") || strings.HasPrefix(path, "/ws/servers/") {
 			want = http.StatusNotImplemented
 		}
-		selectedPodRoute := path == "/ws/servers/alpha/console-pty" || path == "/servers/alpha/logs/pod/history"
-		// Only the registry and ID-list handlers above use the selected client.
-		// ws.Mount has no gateway options here, so install/upload keep their
-		// legacy 501 guard rather than performing a remote target lookup.
-		selectedModRoute := strings.HasPrefix(path, "/servers/alpha/mods/registry/") ||
-			path == "/servers/alpha/mods/ids" || path == "/servers/alpha/modpack"
-		if selectedPodRoute || selectedModRoute {
-			// The registered remote cluster has no alpha GameServer.
-			want = http.StatusNotFound
-		} else if path == "/ws/servers/alpha/logs/pod" {
-			// Pod logs preserve their upgrade-before-lookup retry protocol.
-			// Full remote streaming is covered in ws/multicluster_test.go.
-			want = http.StatusUpgradeRequired
+		requiresBinding := strings.HasPrefix(path, "/ws/servers/") ||
+			strings.HasPrefix(path, "/servers/alpha/logs/") || strings.HasPrefix(path, "/servers/alpha/files/") ||
+			strings.HasPrefix(path, "/servers/alpha/mods") || path == "/servers/alpha/modpack"
+		if requiresBinding {
+			want = http.StatusForbidden
 		}
 		before := kubeClientCalls(t, home)
 		remoteBefore := kubeClientCalls(t, remoteClient)
@@ -361,22 +348,11 @@ func TestHomeClientMounts_ServeHomeClusterOnly(t *testing.T) {
 		if want == http.StatusNotImplemented && !strings.Contains(rr.Body.String(), httperr.RemoteClusterNotImplemented) {
 			t.Errorf("%s %s?cluster=%s: body = %q, want it to contain %q", method, path, remote, rr.Body.String(), httperr.RemoteClusterNotImplemented)
 		}
-		wantHomeCalls := 0
-		if discovery {
-			// Discovery may read central registration metadata, never inventory
-			// or credentials. Namespace grants still cannot read node inventory.
-			wantHomeCalls = 1
-			actions := home.Dynamic.(*dynamicfake.FakeDynamicClient).Actions()
-			last := actions[len(actions)-1]
-			if last.GetVerb() != "list" || last.GetResource() != kube.GVRCluster {
-				t.Errorf("discovery accessed %s %s, want only list clusters", last.GetVerb(), last.GetResource())
-			}
+		if n := kubeClientCalls(t, home) - before; n != 0 {
+			t.Errorf("%s %s?cluster=%s: home client saw %d API calls, want none", method, path, remote, n)
 		}
-		if n := kubeClientCalls(t, home) - before; n != wantHomeCalls {
-			t.Errorf("%s %s?cluster=%s: home client saw %d API calls, want %d", method, path, remote, n, wantHomeCalls)
-		}
-		if (selectedPodRoute || selectedModRoute) && kubeClientCalls(t, remoteClient) == remoteBefore {
-			t.Errorf("%s %s?cluster=%s: remote client saw no lookup", method, path, remote)
+		if requiresBinding && kubeClientCalls(t, remoteClient) != remoteBefore {
+			t.Errorf("%s %s reached a remote workload without server dispatch", method, path)
 		}
 		return nil
 	})

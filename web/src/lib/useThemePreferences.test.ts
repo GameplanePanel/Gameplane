@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { createElement, type ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { APIError } from "@/lib/api";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { makeClient } from "@/test/render";
 import { makeUser } from "@/test/factories";
 import type { User, UserThemePreferences } from "@/types";
@@ -344,6 +345,69 @@ describe("useThemePreferences — updatePreferences failure paths", () => {
       result.current.updatePreferences({ presetId: "legacy" });
     });
     await waitFor(() => expect(result.current.error).toBe("Theme update failed"));
+  });
+
+  it.each(["paused", "in flight"])("ignores a %s save after another sign-in", async (stage) => {
+    const wasOnline = onlineManager.isOnline();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    updatePreferencesMock.mockImplementationOnce(async () => {
+      await pending;
+      return { ...DEFAULT_THEME_PREFERENCES, presetId: "legacy" as const };
+    });
+    document.cookie = "gameplane_csrf=original; Path=/";
+    bindBrowserSession();
+    try {
+      onlineManager.setOnline(stage === "in flight");
+      const { result } = renderThemeHook(() => useThemePreferences());
+      act(() => result.current.updatePreferences({ presetId: "legacy" }));
+      await waitFor(() => expect(result.current.isUpdating).toBe(true));
+      const sent = stage === "paused" ? 0 : 1;
+      expect(updatePreferencesMock).toHaveBeenCalledTimes(sent);
+      document.cookie = "gameplane_csrf=replacement; Path=/";
+      bindBrowserSession();
+      writeThemePreferences(DEFAULT_THEME_PREFERENCES);
+      applyThemePreferences(DEFAULT_THEME_PREFERENCES);
+      await act(async () => {
+        onlineManager.setOnline(true);
+        release();
+      });
+      await waitFor(() => expect(result.current.isUpdating).toBe(false));
+      expect(updatePreferencesMock).toHaveBeenCalledTimes(sent);
+      expect(result.current.error).toBeNull();
+      expect(readThemePreferences()?.presetId).toBe("pink");
+      expect(document.documentElement.dataset.themePreset).toBe("pink");
+    } finally {
+      release();
+      onlineManager.setOnline(wasOnline);
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
+  });
+
+  it("drops a queued retry and ignores edits from a previous sign-in", async () => {
+    document.cookie = "gameplane_csrf=before; Path=/";
+    bindBrowserSession();
+    try {
+      updatePreferencesMock.mockRejectedValueOnce(new TypeError("offline"));
+      const { result } = renderThemeHook(() => useThemePreferences());
+      act(() => result.current.updatePreferences({ presetId: "legacy" }));
+      await waitFor(() => expect(result.current.error).toBe("offline"));
+      document.cookie = "gameplane_csrf=after; Path=/";
+      bindBrowserSession();
+      writeThemePreferences(DEFAULT_THEME_PREFERENCES);
+      applyThemePreferences(DEFAULT_THEME_PREFERENCES);
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        result.current.updatePreferences({ presetId: "legacy" });
+      });
+      expect(updatePreferencesMock).toHaveBeenCalledTimes(1);
+      expect(readThemePreferences()?.presetId).toBe("pink");
+      expect(document.documentElement.dataset.themePreset).toBe("pink");
+    } finally {
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("does nothing on 'online' when no update is queued", async () => {

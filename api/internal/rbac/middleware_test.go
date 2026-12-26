@@ -10,7 +10,10 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
+	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -28,6 +31,74 @@ func TestMiddleware_Unauthenticated(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("code=%d", rr.Code)
+	}
+}
+
+func TestServerMiddlewareRefusesMissingDependencies(t *testing.T) {
+	reg, store := compatRegistry(t), migratedStore(t)
+	for name, rt := range map[string]*access.Runtime{
+		"absent":            nil,
+		"missing-registry":  {Store: store},
+		"missing-store":     {Registry: reg},
+		"missing-database":  {Registry: reg, Store: &db.Store{}},
+		"replaced-registry": {Registry: reg, Store: store},
+		"replaced-store":    {Registry: reg, Store: store},
+		"missing-id":        {Registry: reg, Store: store},
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("dispatched with incomplete runtime") })
+			handler := MiddlewareWithServerAccess(rt, nil)(next)
+			switch name {
+			case "replaced-registry":
+				rt.Registry = compatRegistry(t)
+			case "replaced-store":
+				rt.Store = migratedStore(t)
+			}
+			actor := clusterWide(RoleAdmin, "*")
+			if name == "missing-id" {
+				actor.ID = 0
+			}
+			ctx := auth.WithUser(t.Context(), actor)
+			for _, path := range []string{"/servers", "/servers/srv", "/admin/config", "/events", "/backups/archive:download"} {
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, req)
+				if w.Code != http.StatusForbidden {
+					t.Fatalf("%s returned %d %s", path, w.Code, w.Body)
+				}
+			}
+		})
+	}
+}
+
+func TestMiddlewareRejectsAmbiguousTargetsBeforeDispatch(t *testing.T) {
+	reg := kube.NewRegistry(scope.DefaultCluster)
+	reg.Set(scope.DefaultCluster, &kube.Client{})
+	actor := clusterWide("reader", "servers:read", "servers:write", "users:read")
+	for _, mw := range []func(http.Handler) http.Handler{
+		Middleware(reg), MiddlewareWithServerAccess(&access.Runtime{Registry: reg, Store: migratedStore(t)}, nil),
+	} {
+		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		})
+		for _, test := range []struct {
+			method, path string
+			want         int
+		}{
+			{"GET", "/servers?cluster=local&cluster=remote", 400},
+			{"GET", "/servers?namespace=gameplane-games&namespac%65=gameplane-games", 400},
+			{"POST", "/servers?cluster=%zz", 400},
+			{"POST", "/cluster/nodes:join?cluster=local&cl%75ster=other", 400},
+			{"GET", "/users/me?namespace=not;valid", 400},
+			{"GET", "/servers?key=a&key=b&cluster=local", 204},
+		} {
+			req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), actor), test.method, test.path, nil)
+			res := httptest.NewRecorder()
+			mw(next).ServeHTTP(res, req)
+			if res.Code != test.want {
+				t.Errorf("%s %s returned %d want %d: %s", test.method, test.path, res.Code, test.want, res.Body)
+			}
+		}
 	}
 }
 
@@ -376,7 +447,7 @@ func TestMiddleware_OwnershipFallback_Collaborator(t *testing.T) {
 		}
 	})
 
-	t.Run("collaborator allowed on sub-resource write", func(t *testing.T) {
+	t.Run("collaborator denied on sub-resource write", func(t *testing.T) {
 		called := false
 		h := Middleware(&fakeFetcher{
 			obj: newServerWithAnnotations(1, []int64{2}),
@@ -391,12 +462,12 @@ func TestMiddleware_OwnershipFallback_Collaborator(t *testing.T) {
 		req = req.WithContext(auth.WithUser(req.Context(), user))
 		h.ServeHTTP(rr, req)
 
-		if rr.Code != 204 || !called {
-			t.Errorf("collaborator should be allowed on sub-resource write, got %d called=%v", rr.Code, called)
+		if rr.Code != http.StatusForbidden || called {
+			t.Errorf("collaborator should be denied on sub-resource write, got %d called=%v", rr.Code, called)
 		}
 	})
 
-	t.Run("collaborator allowed on :clone", func(t *testing.T) {
+	t.Run("collaborator denied on :clone", func(t *testing.T) {
 		called := false
 		h := Middleware(&fakeFetcher{
 			obj: newServerWithAnnotations(1, []int64{2}),
@@ -411,12 +482,12 @@ func TestMiddleware_OwnershipFallback_Collaborator(t *testing.T) {
 		req = req.WithContext(auth.WithUser(req.Context(), user))
 		h.ServeHTTP(rr, req)
 
-		if rr.Code != 204 || !called {
-			t.Errorf("collaborator should be allowed on :clone, got %d called=%v", rr.Code, called)
+		if rr.Code != http.StatusForbidden || called {
+			t.Errorf("collaborator should be denied on :clone, got %d called=%v", rr.Code, called)
 		}
 	})
 
-	t.Run("collaborator allowed on :start", func(t *testing.T) {
+	t.Run("collaborator denied on :start", func(t *testing.T) {
 		called := false
 		h := Middleware(&fakeFetcher{
 			obj: newServerWithAnnotations(1, []int64{2}),
@@ -431,8 +502,8 @@ func TestMiddleware_OwnershipFallback_Collaborator(t *testing.T) {
 		req = req.WithContext(auth.WithUser(req.Context(), user))
 		h.ServeHTTP(rr, req)
 
-		if rr.Code != 204 || !called {
-			t.Errorf("collaborator should be allowed on :start, got %d called=%v", rr.Code, called)
+		if rr.Code != http.StatusForbidden || called {
+			t.Errorf("collaborator should be denied on :start, got %d called=%v", rr.Code, called)
 		}
 	})
 }
@@ -542,8 +613,8 @@ func TestMiddleware_OwnerAllowedOnOwnedServer(t *testing.T) {
 	}
 }
 
-func TestMiddleware_CollaboratorAllowedOnServer(t *testing.T) {
-	// Collaborator should be allowed on GET/POST/console but not on :transfer/:collaborators.
+func TestMiddleware_RetiredCollaboratorDeniedOnServer(t *testing.T) {
+	// A retained collaborator annotation supplies no ordinary server access.
 	called := false
 	h := Middleware(fakeServerFetcher{
 		"gameplane-games/alpha": newOwnershipObj("alpha", 42, "alice", "100,200"),
@@ -555,12 +626,12 @@ func TestMiddleware_CollaboratorAllowedOnServer(t *testing.T) {
 	// User 100 is a collaborator.
 	user := &auth.User{ID: 100, Role: "viewer"}
 
-	// Test read allowed
+	// A direct GET uses the same policy as discovery.
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/servers/alpha", nil)
 	req = req.WithContext(auth.WithUser(req.Context(), user))
 	h.ServeHTTP(rr, req)
-	if rr.Code != 204 || !called {
+	if rr.Code != http.StatusForbidden || called {
 		t.Fatalf("collaborator GET: code=%d called=%v", rr.Code, called)
 	}
 }

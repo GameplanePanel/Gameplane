@@ -1,11 +1,14 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -34,34 +37,39 @@ func targetAnnotation(address string) map[string]any {
 // A user who is not an admin cannot put annotations on a server's Service,
 // neither on an existing server nor on a new one.
 func TestResources_Security_ServiceAnnotationsNeedAdmin(t *testing.T) {
-	r := mountResourcesRouter(fakeKubeClient(newServerObj("gameplane-games", "alpha")))
+	rt := fakeWorkloadRuntime(t, fakeKubeClient(templateObj("minecraft", nil), newServerObj("gameplane-games", "alpha")), scope.DefaultCluster)
+	seedRole(t, rt.Store, "server-writer", "templates:read", "servers:read", "servers:write")
+	seedRole(t, rt.Store, "server-creator", "templates:read", "servers:create")
+	admin := workloadTestActor(t, rt.Store, "alice", "admin")
+	writer := workloadTestActor(t, rt.Store, "bob", "server-writer")
+	createOnly := workloadTestActor(t, rt.Store, "carol", "server-creator")
+	r := authenticatedWorkloadRoutes(rt, nil)
 	evil := targetAnnotation("198.51.100.66")
-	createOnly := userWithPerms(map[string]map[string]map[string]struct{}{
-		scope.DefaultCluster: {"gameplane-games": {"servers:create": {}}},
-	})
+	update := serverBodyWithAnnotations("alpha", evil)
+	update["metadata"].(map[string]any)["resourceVersion"] = "1"
 
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithAnnotations("alpha", evil), testOperatorUser())
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("operator PUT with annotations: got %d %s, want 403", rr.Code, rr.Body)
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", update, writer)
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "serviceAnnotations") {
+		t.Fatalf("writer PUT with annotations: got %d %s, want 403", rr.Code, rr.Body)
 	}
-	rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithAnnotations("delta", evil), testOperatorUser())
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("operator POST with annotations: got %d %s, want 403", rr.Code, rr.Body)
+	rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithAnnotations("delta", evil), writer)
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "serviceAnnotations") {
+		t.Fatalf("writer POST with annotations: got %d %s, want 403", rr.Code, rr.Body)
 	}
 	rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithAnnotations("delta", evil), createOnly)
-	if rr.Code != http.StatusForbidden {
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "serviceAnnotations") {
 		t.Fatalf("create-only POST with annotations: got %d %s, want 403", rr.Code, rr.Body)
 	}
 
-	rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithAnnotations("delta", nil), testOperatorUser())
+	rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithAnnotations("delta", nil), writer)
 	if rr.Code != http.StatusCreated {
-		t.Fatalf("operator POST without annotations: got %d %s, want 201", rr.Code, rr.Body)
+		t.Fatalf("writer POST without annotations: got %d %s, want 201", rr.Code, rr.Body)
 	}
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithAnnotations("alpha", evil), testAdminUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", update, admin)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin PUT with annotations: got %d %s, want 200", rr.Code, rr.Body)
 	}
-	rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithAnnotations("echo", evil), testAdminUser())
+	rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithAnnotations("echo", evil), admin)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("admin POST with annotations: got %d %s, want 201", rr.Code, rr.Body)
 	}
@@ -70,13 +78,13 @@ func TestResources_Security_ServiceAnnotationsNeedAdmin(t *testing.T) {
 // A clone copies the source's annotations, so it is refused like a create.
 func TestLifecycle_CloneWithServiceAnnotationsNeedsAdmin(t *testing.T) {
 	src := &unstructured.Unstructured{Object: serverBodyWithAnnotations("alpha", targetAnnotation("203.0.113.5"))}
-	r := mountLifecycleRouter(fakeKubeClient(src))
+	r, admin, writer := serverPermissionRoutes(t, fakeKubeClient(templateObj("minecraft", nil), src))
 
-	rr := doWithUser(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"}, testOperatorUser())
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("operator clone: got %d %s, want 403", rr.Code, rr.Body)
+	rr := doWithUser(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"}, writer)
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "serviceAnnotations") {
+		t.Fatalf("writer clone: got %d %s, want 403", rr.Code, rr.Body)
 	}
-	rr = doWithUser(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"}, testAdminUser())
+	rr = doWithUser(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"}, admin)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin clone: got %d %s, want 200", rr.Code, rr.Body)
 	}
@@ -134,27 +142,40 @@ func TestProtectServiceAnnotations(t *testing.T) {
 	}
 }
 
-// Every permission on the server's own namespace is enough; every permission
-// on another cluster is not.
-func TestResources_Security_ServiceAnnotationsWildcardScope(t *testing.T) {
-	r := mountResourcesRouter(fakeKubeClient(newServerObj("gameplane-games", "alpha")))
-	body := serverBodyWithAnnotations("alpha", targetAnnotation("203.0.113.5"))
-
-	otherCluster := userWithPerms(map[string]map[string]map[string]struct{}{
-		"other-cluster":      {"*": {"*": {}}},
-		scope.DefaultCluster: {"gameplane-games": {"servers:read": {}, "servers:write": {}}},
-	})
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, otherCluster)
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("PUT with * on another cluster: got %d %s, want 403", rr.Code, rr.Body)
+// Every permission on another cluster is not enough.
+func TestServiceAnnotationsWildcardScope(t *testing.T) {
+	live := &unstructured.Unstructured{Object: serverBodyWithAnnotations("alpha", nil)}
+	k := fakeKubeClient(templateObj("minecraft", nil), live)
+	validate := func(perms map[string]map[string]map[string]struct{}) error {
+		desired := &unstructured.Unstructured{Object: serverBodyWithAnnotations("alpha", targetAnnotation("203.0.113.5"))}
+		ctx := auth.WithUser(t.Context(), &auth.User{ID: 3, Username: "carol", Role: "custom", Perms: perms})
+		return validateAndProtectGameServer(ctx, k, scope.DefaultCluster, "gameplane-games", "alpha", desired, live)
 	}
 
-	namespaceAdmin := userWithPerms(map[string]map[string]map[string]struct{}{
-		scope.DefaultCluster: {"gameplane-games": {"*": {}}},
-	})
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, namespaceAdmin)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("PUT with * on the namespace: got %d %s, want 200", rr.Code, rr.Body)
+	otherCluster := map[string]map[string]map[string]struct{}{
+		"other-cluster":      {"*": {"*": {}}},
+		scope.DefaultCluster: {"gameplane-games": {"servers:read": {}, "servers:write": {}}},
+	}
+	if err := validate(otherCluster); !errors.Is(err, errServiceAnnotationsAdminOnly) {
+		t.Fatalf("* on another cluster: got %v, want %v", err, errServiceAnnotationsAdminOnly)
+	}
+	if err := validate(testAdminUser().Perms); err != nil {
+		t.Fatalf("* on this cluster: %v", err)
+	}
+}
+
+// A CSI restore creates a server from its source, so the source's annotations
+// may stay, but the restore cannot bring different ones.
+func TestServiceAnnotationsOfARestoreSource(t *testing.T) {
+	source := &unstructured.Unstructured{Object: serverBodyWithAnnotations("alpha", targetAnnotation("203.0.113.5"))}
+	k := fakeKubeClient(templateObj("minecraft", nil), source)
+	ctx := auth.WithUser(t.Context(), testOperatorUser())
+	for address, want := range map[string]error{"203.0.113.5": nil, "198.51.100.66": errServiceAnnotationsAdminOnly} {
+		restored := &unstructured.Unstructured{Object: serverBodyWithAnnotations("beta", targetAnnotation(address))}
+		err := validateGameServer(ctx, k, scope.DefaultCluster, "gameplane-games", "beta", restored, nil, source)
+		if !errors.Is(err, want) {
+			t.Errorf("restore with target %s: got %v, want %v", address, err, want)
+		}
 	}
 }
 

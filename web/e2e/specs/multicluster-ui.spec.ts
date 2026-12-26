@@ -52,11 +52,11 @@ test.describe("multicluster administration", () => {
       await expect(links).toHaveCount(2);
       const targets = await links.evaluateAll((elements) => elements.map((element) => {
         const url = new URL((element as HTMLAnchorElement).href);
-        return [url.pathname, url.searchParams.get("cluster"), url.searchParams.get("ns")];
+        return [url.pathname, url.searchParams.get("cluster"), url.searchParams.get("ns"), url.searchParams.get("uid")];
       }));
       expect(targets).toEqual([
-        ["/servers/smoke-same", "local", "gameplane-games"],
-        ["/servers/smoke-same", "remote-demo", "gameplane-games"],
+        ["/servers/smoke-same", "local", "gameplane-games", "local-servers-uid"],
+        ["/servers/smoke-same", "remote-demo", "gameplane-games", "remote-demo-servers-uid"],
       ]);
       await expect(main.getByText("local / gameplane-games", { exact: true })).toBeVisible();
       await expect(main.getByText("remote-demo / gameplane-games", { exact: true })).toBeVisible();
@@ -117,6 +117,17 @@ test.describe("multicluster administration", () => {
       await expectInventoryFits(page, localNode);
       await page.goto("/clusters/remote-demo?tab=configuration");
       await expect(page.getByRole("button", { name: /Download kubeconfig/i })).toBeDisabled();
+      const tabs = page.getByRole("tablist", {name: "Cluster detail tabs"});
+      await expect(tabs.getByRole("tab", {name: "Configuration"})).toHaveAttribute("aria-selected", "true");
+      const layout = await tabs.evaluate(list => ({
+        right: list.getBoundingClientRect().right,
+        overflow: list.scrollWidth - list.clientWidth,
+        clipped: Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]')).some(tab =>
+          tab.scrollWidth > tab.clientWidth || tab.scrollHeight > tab.clientHeight),
+      }));
+      expect(layout.right).toBeLessThanOrEqual(width);
+      expect(layout.overflow).toBeLessThanOrEqual(0);
+      expect(layout.clipped).toBe(false);
       await page.goto("/clusters");
       await page.getByRole("button", { name: "View Servers in Remote demo", exact: true }).click();
       await expect(page).toHaveURL(/\/servers\?cluster=remote-demo$/);

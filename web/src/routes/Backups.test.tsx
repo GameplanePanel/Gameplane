@@ -2,15 +2,16 @@ import { useTestLocation, navigateTestSearch, resetTestSearch } from "@/test/rou
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
-import { makeBackup, makeSchedule, makeRestore } from "@/test/factories";
+import { makeBackup, makeSchedule, makeRestore, makeUser } from "@/test/factories";
 
+const navigation = vi.fn(navigateTestSearch);
 vi.mock("@tanstack/react-router", () => ({
   useLocation: () => useTestLocation(),
-  useNavigate: () => navigateTestSearch,
+  useNavigate: () => navigation,
   Link: ({ children, to, params, search }: { children: ReactNode; to: string; params?: { clusterId: string }; search?: Record<string, string> }) => (
     <a href={params && search ? to.replace("$clusterId", params.clusterId) + "?" + new URLSearchParams(search) : to}>{children}</a>
   ),
@@ -23,6 +24,43 @@ describe("BackupsPage", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", "/");
     resetTestSearch();
+    navigation.mockClear();
+  });
+
+  it("opens a projected backup without fleet reads and previews actions on the source UID", async () => {
+    const target = { cluster: "remote", namespace: "games", name: "nightly", uid: "backup-uid" };
+    const accessTarget = { name: "alpha", uid: "server-uid" };
+    const resource = makeBackup({ metadata: target, accessTarget });
+    let canDownload = true;
+    const checked = vi.fn();
+    server.use(
+      http.get("/fleet/backups", () => HttpResponse.json({
+        items: [{ target, resource:{...resource,canDownload}, permissions: [] }], partial: false, issues: [], totalReturned: 1,
+      })),
+      http.get("/backups/nightly", () => HttpResponse.json(resource)),
+      http.post("/servers/alpha/access/preview", async ({ request }) => {
+        const body = await request.json() as { expectedUid: string; requests: { action: string }[] };
+        checked(body.expectedUid, new URL(request.url).searchParams.get("cluster"));
+        return HttpResponse.json(body.requests.map(({ action }) => ({ status: action === "backups.download" ? "permitted" : "denied" })));
+      }),
+    );
+    const {client} = renderWithQuery(<BackupsPage />);
+    await userEvent.click(await screen.findByText("nightly"));
+    const drawer = await screen.findByRole("dialog", { name: /Backup details/i });
+    expect(await within(drawer).findByRole("button", { name: "Download" })).toBeEnabled();
+    expect(within(drawer).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(drawer).queryByRole("button", { name: "Restore" })).toBeNull();
+    expect(checked).toHaveBeenCalledWith("server-uid", "remote");
+    await userEvent.click(within(drawer).getByRole("button",{name:"Download"}));
+    expect(await screen.findByRole("dialog",{name:/Download backup/i})).toBeInTheDocument();
+    canDownload = false;
+    await act(() => client.invalidateQueries({queryKey:["fleet","backups"]}));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button",{name:"Download"})).toBeNull();
+    await userEvent.click(await screen.findByText("nightly"));
+    const reopened = await screen.findByRole("dialog", {name:/Backup details/i});
+    await within(reopened).findByText("Succeeded");
+    expect(within(reopened).queryByRole("button",{name:"Download"})).toBeNull();
   });
 
   it("renders the Backups tab and loads rows", async () => {
@@ -75,6 +113,71 @@ describe("BackupsPage", () => {
     );
   });
 
+  it.each([true,false])("renders managed status and authorizes a UID-pinned Settings link (%s)",async permitted=>{
+    const target = {cluster:"west",namespace:"games",name:"nightly",uid:"nightly-1"};
+    const accessTarget = {name:"alpha",uid:"server-1"};
+    const resource = makeSchedule({metadata:target,accessTarget,serverManaged:true,canOpenSettings:permitted,
+      spec:{serverRef:{name:"alpha"},schedule:"0 1 * * *",suspend:true},canToggle:true,canDelete:true});
+    const preview = vi.fn(()=>HttpResponse.json([]));
+    server.use(http.get("/fleet/schedules",()=>HttpResponse.json({items:[{target,resource,permissions:["*"]}]})),
+      http.post("/servers/alpha/access/preview",preview));
+    renderWithQuery(<BackupsPage/>);
+    await userEvent.click(screen.getByRole("tab",{name:"Schedules"}));
+    expect(await screen.findByText("Suspended")).toBeVisible();
+    expect(screen.queryByRole("switch",{name:"Schedule active"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Delete"})).toBeNull();
+    expect(screen.getByText("Managed by server settings")).toBeVisible();
+    const link = screen.queryByRole("button",{name:"Managed by server settings"});
+    if (permitted) {
+      // The mock Router records a functional search update.
+      await userEvent.click(link!);
+      expect(navigation).toHaveBeenCalledWith(expect.objectContaining({to:"/servers/$name",params:{name:"alpha"}}));
+      const next = navigation.mock.calls.at(-1)![0].search!({});
+      expect(next).toEqual({cluster:"west",ns:"games",uid:"server-1",tab:"scheduled-backups"});
+    } else expect(link).toBeNull();
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it("requires projected schedule duties, rechecks the change, and withdraws an open confirmation", async()=>{
+    const target = {cluster:"west",namespace:"games",name:"nightly",uid:"nightly-1"};
+    const accessTarget = {name:"alpha",uid:"server-1"};
+    let granted = true;
+    const checked = vi.fn(), written = vi.fn();
+    server.use(http.get("/fleet/schedules",()=>HttpResponse.json({items:[{target,permissions:["*"],
+      resource:makeSchedule({metadata:target,accessTarget,canToggle:granted,canDelete:granted})}]})),
+      http.post("/servers/alpha/access/preview",async({request})=>{
+        checked(await request.json());
+        return HttpResponse.json([{status:"denied"}]);
+      }),http.put("/schedules/nightly",()=>{written();return HttpResponse.json({});}));
+    const {client}=renderWithQuery(<BackupsPage/>);
+    await userEvent.click(screen.getByRole("tab",{name:"Schedules"}));
+    await userEvent.click(await screen.findByRole("switch",{name:"Schedule active"}));
+    expect(await screen.findByText(/This schedule changed/i)).toBeVisible();
+    expect(checked).toHaveBeenCalledWith(expect.objectContaining({expectedUid:"server-1",requests:[expect.objectContaining({
+      action:"schedules.pause",resource:{name:"nightly",uid:"nightly-1",generation:1},
+    })]}));
+    expect(written).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button",{name:"Delete"}));
+    expect(await screen.findByRole("alertdialog")).toBeVisible();
+    granted=false;
+    await act(()=>client.invalidateQueries({queryKey:["fleet","schedules"]}));
+    await waitFor(()=>expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByRole("button",{name:"Delete"})).toBeNull();
+    expect(screen.queryByRole("switch",{name:"Schedule active"})).toBeNull();
+  });
+
+  it.each([{}, {recovery:[]}])("hides recovery entry points when a legacy wildcard has no authority %j",async access=>{
+    const target = {cluster:"west",namespace:"games",name:"alpha",uid:"alpha-1"};
+    server.use(http.get("/fleet/servers",()=>HttpResponse.json({items:[{target,permissions:["*"],access,resource:{metadata:target}}]})),
+      http.get("/users/me",()=>HttpResponse.json(makeUser({permissions:{"*":[]},permissionsByCluster:{}}))));
+    renderWithQuery(<BackupsPage/>);
+    await userEvent.click(screen.getByRole("tab",{name:"Schedules"}));
+    await screen.findByText("alpha-daily");
+    expect(screen.queryByText("New schedule for")).toBeNull();
+    expect(screen.queryByRole("button",{name:"Back up now"})).toBeNull();
+    expect(screen.queryByRole("tab",{name:"Destinations"})).toBeNull();
+  });
+
   it("runs a snapshot from the 'Back up now' header dialog", async () => {
     type BackupBody = {
       kind?: string;
@@ -92,7 +195,7 @@ describe("BackupsPage", () => {
       }),
     );
     renderWithQuery(<BackupsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Back up now/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Back up now/i }));
 
     const dialog = await screen.findByRole("dialog");
     const serverButton = within(dialog).getByRole("button", { name: /Server/i });
@@ -260,7 +363,7 @@ describe("BackupsPage", () => {
       ),
     );
     renderWithQuery(<BackupsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Back up now/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Back up now/i }));
     const dialog = await screen.findByRole("dialog");
     const serverButton = within(dialog).getByRole("button", { name: /Server/i });
     await userEvent.click(serverButton);
@@ -274,12 +377,12 @@ describe("BackupsPage", () => {
 
   it("disables BackupNow button when no destination configured", async () => {
     server.use(
-      http.get("/backup-destinations", () =>
-        HttpResponse.json({ items: [] }),
+      http.get("/servers/alpha/access/recovery-options", () =>
+        HttpResponse.json([]),
       ),
     );
     renderWithQuery(<BackupsPage />);
-    await userEvent.click(screen.getByRole("button", { name: /Back up now/i }));
+    await userEvent.click(await screen.findByRole("button", { name: /Back up now/i }));
     const dialog = await screen.findByRole("dialog");
     const run = within(dialog).getByRole("button", { name: /Run snapshot/i });
     await waitFor(() => expect(run).toBeDisabled());
@@ -426,6 +529,28 @@ describe("BackupsPage", () => {
     expect(await screen.findByText(/No restores have been run/)).toBeInTheDocument();
   });
 
+  it("filters CSI restores without a destination by the verified source UID", async () => {
+    const current = { name: "alpha", uid: "current" };
+    server.use(
+      http.get("/servers", () => HttpResponse.json({ items: [{ metadata: current }] })),
+      http.get("/restores", () => HttpResponse.json({ items: [
+        { metadata: { name: "pending-restore" }, accessTarget: current, status: { phase: "Pending" } },
+        { metadata: { name: "former-restore" }, accessTarget: { ...current, uid: "former" }, status: { phase: "Pending" } },
+        { metadata: { name: "unbound-restore" }, status: { phase: "Failed" } },
+      ] })),
+    );
+    renderWithQuery(<BackupsPage />);
+    await userEvent.click(screen.getByRole("tab", { name: /Restores/i }));
+    await screen.findByText("former-restore");
+    await userEvent.click(screen.getByRole("button", { name: /^Filter$/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Filter by server/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /^alpha · local \/ gameplane-games$/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(screen.getByText("pending-restore")).toBeInTheDocument();
+    expect(screen.queryByText("former-restore")).toBeNull();
+    expect(screen.queryByText("unbound-restore")).toBeNull();
+  });
+
   it("searches restores by name", async () => {
     server.use(
       http.get("/restores", () =>
@@ -454,9 +579,12 @@ describe("BackupsPage", () => {
   });
 
   it("deletes a schedule", async () => {
-    const deleteHandler = vi.fn(() =>
-      HttpResponse.json({})
-    );
+    const deleteHandler = vi.fn(({request}:{request:Request})=>{
+      const params = new URL(request.url).searchParams;
+      expect(params.get("expectedUID")).toBe("alpha-daily-uid");
+      expect(params.get("expectedResourceVersion")).toBe("1");
+      return HttpResponse.json({});
+    });
     server.use(
       http.get("/schedules", () =>
         HttpResponse.json({
@@ -488,7 +616,7 @@ describe("BackupsPage", () => {
       }),
     );
     renderWithQuery(<BackupsPage />);
-    const tab = screen.getByRole("tab", { name: /Destinations/i });
+    const tab = await screen.findByRole("tab", { name: /Destinations/i });
     await userEvent.click(tab);
     await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"));
     expect(await screen.findByRole("region", { name: "local" })).toBeInTheDocument();
@@ -511,6 +639,26 @@ describe("BackupsPage", () => {
     await navigateTestSearch({ search: () => ({ tab: "destinations" }) });
     renderWithQuery(<BackupsPage />);
     expect(await screen.findByText("No clusters available.")).toBeInTheDocument();
+  });
+
+  it("opens a destination-only namespace even when the fleet has no servers or backups", async () => {
+    const reads: string[] = [];
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({ permissionsByCluster: {
+        east: { tournament: ["destinations:read", "destinations:create"] },
+      } }))),
+      http.get("/fleet/:kind", () => HttpResponse.json({ items: [], scopes: [], partial: false, issues: [], totalReturned: 0 })),
+      http.get("/backup-destinations", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        reads.push(params.get("cluster") + "/" + params.get("namespace"));
+        return HttpResponse.json({ items: [] });
+      }),
+    );
+    await navigateTestSearch({ search: () => ({ tab: "destinations" }) });
+    renderWithQuery(<BackupsPage />);
+    const panel = await screen.findByRole("region", { name: "east / tournament" });
+    expect(await within(panel).findByRole("button", { name: "Add destination" })).toBeInTheDocument();
+    await waitFor(() => expect(reads).toEqual(["east/tournament"]));
   });
 
   it("shows a loading line on the Destinations tab until the clusters are known", async () => {

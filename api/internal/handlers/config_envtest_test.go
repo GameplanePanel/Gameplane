@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 )
 
@@ -26,20 +27,31 @@ import (
 // DELETE /admin/config/auth/role-mappings/{role} (resetting role to Helm seed),
 // and audit event emission for both paths.
 //
-// Like capture_rbac_envtest_test.go, these tests build their own chi.Mux
-// with rbac.Middleware wired in front of MountConfig, reusing the shared
-// envtest apiserver (testEnv/cfg/kubeC) and database (captureAuditStore).
+// Use a separate store per scenario. Clearing audit rows in the shared
+// envtest store would invalidate another test's event history.
+func settingsEnvMiddleware(t *testing.T, store *db.Store, actors ...*auth.User) func(http.Handler) http.Handler {
+	t.Helper()
+	for _, actor := range actors {
+		name := actor.Username + "-" + strconv.FormatInt(actor.ID, 10)
+		if _, err := store.DB.ExecContext(t.Context(), "INSERT INTO users(id,username,role) VALUES(?,?,?)", actor.ID, name, actor.Role); err != nil {
+			t.Fatal(err)
+		}
+		pgBind(t, store, actor.ID, actor.Role)
+	}
+	return rbac.MiddlewareWithServerAccess(settingsRuntime(store, kubeC), nil)
+}
 
-// newConfigRBACRouter builds a chi.Mux with rbac.Middleware wired in
-// front of MountConfig, backed by the shared envtest database store
-// (captureAuditStore) that suite_envtest_test.go's TestMain already opened.
-func newConfigRBACRouter(t *testing.T) *chi.Mux {
+func configEnvRouter(t *testing.T, store *db.Store, storageClass string, policy *auth.ProviderPolicy) *chi.Mux {
 	t.Helper()
 	r := chi.NewRouter()
-	r.Use(rbac.Middleware(kube.NewRegistry("default")))
-	// No Helm OIDC, no storage class, no Helm policy for tests.
-	MountConfig(r, captureAuditStore, audit.New(captureAuditStore), false, "", nil)
+	r.Use(settingsEnvMiddleware(t, store, configAdminUser(), configOperatorUser(), configViewerUser()))
+	MountConfig(r, store, audit.New(store), policy != nil, storageClass, policy)
 	return r
+}
+
+func newConfigRBACRouter(t *testing.T) *chi.Mux {
+	t.Helper()
+	return configEnvRouter(t, secAuditStore(t), "", nil)
 }
 
 // doConfigAsUser sends method+path through h with u (nil for unauthenticated)
@@ -181,8 +193,6 @@ func TestConfigRBAC_DeleteRoleMappingForbiddenWithoutManagePermission(t *testing
 	}
 }
 
-// TestConfigRBAC_AdminCanManage tests that admin role can successfully PUT
-// and DELETE config routes (downstream behavior, not rejection).
 func TestConfigRBAC_AdminCanManage(t *testing.T) {
 	r := newConfigRBACRouter(t)
 	admin := configAdminUser()
@@ -202,16 +212,13 @@ func TestConfigRBAC_AdminCanManage(t *testing.T) {
 		},
 	}
 
-	// Admin should reach the PUT handler (not 403).
 	rr := doConfigAsUser(t, r, admin, http.MethodPut, "/admin/config/auth", payload)
-	if rr.Code == http.StatusForbidden {
-		t.Errorf("admin PUT /admin/config/auth = 403, want non-403; body=%s", rr.Body.String())
+	if rr.Code != http.StatusOK {
+		t.Fatalf("admin PUT returned %d: %s", rr.Code, rr.Body)
 	}
-
-	// Admin should reach the DELETE handler (not 403).
 	rr = doConfigAsUser(t, r, admin, http.MethodDelete, "/admin/config/auth/role-mappings/admin", nil)
-	if rr.Code == http.StatusForbidden {
-		t.Errorf("admin DELETE .../role-mappings/admin = 403, want non-403; body=%s", rr.Body.String())
+	if rr.Code != http.StatusOK {
+		t.Fatalf("admin DELETE returned %d: %s", rr.Code, rr.Body)
 	}
 }
 
@@ -540,11 +547,9 @@ func TestConfig_DeleteRoleMappingInvalidRole(t *testing.T) {
 // a PUT /admin/config/auth changes a helmOverride. Assert set membership
 // (no exact count checks, per the flake note in the task brief).
 func TestConfig_AuditEventsOnPutChange(t *testing.T) {
-	r := newConfigRBACRouter(t)
+	store := secAuditStore(t)
+	r := configEnvRouter(t, store, "", nil)
 	admin := configAdminUser()
-
-	// Clear any existing audit events.
-	_, _ = captureAuditStore.DB.ExecContext(t.Context(), `DELETE FROM audit_events`)
 
 	// PUT an auth config with helmOverride for admin role.
 	payload := map[string]any{
@@ -569,7 +574,7 @@ func TestConfig_AuditEventsOnPutChange(t *testing.T) {
 	}
 
 	// Query audit events and verify at least one event exists with the expected reason.
-	rows, err := captureAuditStore.DB.QueryContext(t.Context(),
+	rows, err := store.DB.QueryContext(t.Context(),
 		`SELECT reason FROM audit_events WHERE reason LIKE 'oidc role mapping override%'`)
 	if err != nil {
 		t.Fatalf("query audit events: %v", err)
@@ -603,11 +608,9 @@ func TestConfig_AuditEventsOnPutChange(t *testing.T) {
 // TestConfig_AuditEventsOnDeleteChange tests that audit events are recorded when
 // a DELETE /admin/config/auth/role-mappings/{role} removes an override.
 func TestConfig_AuditEventsOnDeleteChange(t *testing.T) {
-	r := newConfigRBACRouter(t)
+	store := secAuditStore(t)
+	r := configEnvRouter(t, store, "", nil)
 	admin := configAdminUser()
-
-	// Clear any existing audit events.
-	_, _ = captureAuditStore.DB.ExecContext(t.Context(), `DELETE FROM audit_events`)
 
 	// PUT an auth config with an override for admin role.
 	payload := map[string]any{
@@ -631,9 +634,6 @@ func TestConfig_AuditEventsOnDeleteChange(t *testing.T) {
 		t.Fatalf("PUT = %d; body=%s", rr.Code, rr.Body.String())
 	}
 
-	// Clear audit events again so we only see the DELETE event.
-	_, _ = captureAuditStore.DB.ExecContext(t.Context(), `DELETE FROM audit_events`)
-
 	// DELETE the admin role's override.
 	rr = doConfigAsUser(t, r, admin, http.MethodDelete, "/admin/config/auth/role-mappings/admin", nil)
 	if rr.Code != http.StatusOK {
@@ -641,7 +641,7 @@ func TestConfig_AuditEventsOnDeleteChange(t *testing.T) {
 	}
 
 	// Query audit events and verify the DELETE event.
-	rows, err := captureAuditStore.DB.QueryContext(t.Context(),
+	rows, err := store.DB.QueryContext(t.Context(),
 		`SELECT reason FROM audit_events WHERE reason LIKE 'oidc role mapping override reset%'`)
 	if err != nil {
 		t.Fatalf("query audit events: %v", err)
@@ -674,11 +674,9 @@ func TestConfig_AuditEventsOnDeleteChange(t *testing.T) {
 // TestConfig_NoAuditEventOnIdempotentDelete tests that no audit event is
 // recorded when DELETE is called on a role with no existing override.
 func TestConfig_NoAuditEventOnIdempotentDelete(t *testing.T) {
-	r := newConfigRBACRouter(t)
+	store := secAuditStore(t)
+	r := configEnvRouter(t, store, "", nil)
 	admin := configAdminUser()
-
-	// Clear any existing audit events.
-	_, _ = captureAuditStore.DB.ExecContext(t.Context(), `DELETE FROM audit_events`)
 
 	// PUT an auth config with NO overrides.
 	payload := map[string]any{
@@ -697,28 +695,16 @@ func TestConfig_NoAuditEventOnIdempotentDelete(t *testing.T) {
 		t.Fatalf("PUT = %d; body=%s", rr.Code, rr.Body.String())
 	}
 
-	// Clear audit events again.
-	_, _ = captureAuditStore.DB.ExecContext(t.Context(), `DELETE FROM audit_events`)
-
 	// DELETE admin role (which has no override).
 	rr = doConfigAsUser(t, r, admin, http.MethodDelete, "/admin/config/auth/role-mappings/admin", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("DELETE = %d; body=%s", rr.Code, rr.Body.String())
 	}
 
-	// Query audit events and verify none exist (idempotent DELETE should not emit).
-	rows, err := captureAuditStore.DB.QueryContext(t.Context(),
-		`SELECT COUNT(*) FROM audit_events WHERE reason LIKE 'oidc role mapping override%'`)
-	if err != nil {
-		t.Fatalf("query audit events: %v", err)
-	}
-	defer rows.Close()
-
 	var count int
-	if rows.Next() {
-		if err := rows.Scan(&count); err != nil {
-			t.Fatalf("scan count: %v", err)
-		}
+	if err := store.DB.QueryRowContext(t.Context(),
+		"SELECT COUNT(*) FROM audit_events WHERE reason LIKE 'oidc role mapping override%'").Scan(&count); err != nil {
+		t.Fatalf("count role override events: %v", err)
 	}
 
 	if count > 0 {
@@ -726,15 +712,9 @@ func TestConfig_NoAuditEventOnIdempotentDelete(t *testing.T) {
 	}
 }
 
-// newConfigRBACRouterWithSettings builds a chi.Mux with rbac.Middleware and
-// configHandler initialized with gameDataStorageClass and helmPolicy.
-// Passes the shared captureAuditStore for audit tracking.
 func newConfigRBACRouterWithSettings(t *testing.T, gameDataStorageClass string, helmPolicy *auth.ProviderPolicy) *chi.Mux {
 	t.Helper()
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(kube.NewRegistry("default")))
-	MountConfig(r, captureAuditStore, audit.New(captureAuditStore), helmPolicy != nil, gameDataStorageClass, helmPolicy)
-	return r
+	return configEnvRouter(t, secAuditStore(t), gameDataStorageClass, helmPolicy)
 }
 
 // TestConfig_InstallTimeSettingsWithStorageClass tests that installTimeSettings

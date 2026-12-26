@@ -111,19 +111,27 @@ func isRecoveryPointCleanupFor(job *batchv1.Job, restoreUID string) bool {
 		job.Annotations[recoveryPointRestoreUIDAnnotation] == restoreUID
 }
 
+// A legacy cleanup has neither an approval nor an identity requirement.
+// Pinned Jobs must keep both the reviewed name and UID across retries.
+func matchingPointApproval(job *batchv1.Job, name string, approval map[string]string) bool {
+	want, pinned := approval[accessDestinationUID]
+	got, present := job.Annotations[accessDestinationUID]
+	return pinned == present && (!pinned || want != "" && got == want && name != "" && job.Annotations[recoveryPointRepoAnnotation] == name)
+}
+
 // ensureRecoveryPointCleanupJob creates the suspended forget Job for the
 // recovery point id in repository repo. It exists already on a retry; a Job of
 // that name that is not this Restore's record is an error, so the Restore
 // waits (nothing written) instead of trusting it.
 func (r *RestoreReconciler) ensureRecoveryPointCleanupJob(
-	ctx context.Context, rs *gameplanev1alpha1.Restore, id, repo string, takenAt time.Time,
+	ctx context.Context, rs *gameplanev1alpha1.Restore, id, repo string, approval map[string]string, takenAt time.Time,
 ) error {
 	forget := &BackupReconciler{ResticImage: r.ResticImage, BackupResources: r.BackupResources}
 	podSpec := forget.buildForgetPodSpec(&gameplanev1alpha1.Backup{
 		Spec:   gameplanev1alpha1.BackupSpec{RepoRef: &gameplanev1alpha1.SecretKeySelector{Name: repo}},
 		Status: gameplanev1alpha1.BackupStatus{SnapshotID: id},
 	})
-	if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, repo, &podSpec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
+	if err := applyRepoAccess(ctx, r.apiReader(), rs.Namespace, repo, approval, &podSpec, r.AgentImage, r.AgentImagePullPolicy); err != nil {
 		return err
 	}
 	backoff := forgetJobBackoffLimit
@@ -154,6 +162,10 @@ func (r *RestoreReconciler) ensureRecoveryPointCleanupJob(
 			},
 		},
 	}
+	if uid, pinned := approval[accessDestinationUID]; pinned {
+		job.Annotations[accessDestinationUID] = uid
+		job.Annotations[recoveryPointRepoAnnotation] = repo
+	}
 	err := r.Create(ctx, job)
 	if err == nil {
 		return nil
@@ -165,7 +177,7 @@ func (r *RestoreReconciler) ensureRecoveryPointCleanupJob(
 	if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(job), &existing); err != nil {
 		return fmt.Errorf("get recovery point cleanup job %s: %w", job.Name, err)
 	}
-	if !isRecoveryPointCleanupFor(&existing, string(rs.UID)) {
+	if !isRecoveryPointCleanupFor(&existing, string(rs.UID)) || !matchingPointApproval(&existing, repo, approval) {
 		return fmt.Errorf("job %s exists but is not the recovery point cleanup of restore %s; the restore waits until that name is free", job.Name, rs.Name)
 	}
 	return nil
@@ -176,11 +188,19 @@ func (r *RestoreReconciler) ensureRecoveryPointCleanupJob(
 // Job after it succeeded.
 type RecoveryPointCleanupReconciler struct {
 	client.Client
+	APIReader client.Reader
 	// KeepDays is how many days a recovery point is kept; 0 keeps them all.
 	KeepDays int
 	// EventRecorder reports failed and abandoned forgets on the Job; nil (unit
 	// tests) records nothing.
 	EventRecorder recorder.EventRecorder
+}
+
+func (r *RecoveryPointCleanupReconciler) reader() client.Reader {
+	if r.APIReader != nil {
+		return r.APIReader
+	}
+	return r.Client
 }
 
 // Job writes are granted by the namespace Roles (role_namespace.yaml and the
@@ -191,7 +211,7 @@ type RecoveryPointCleanupReconciler struct {
 
 func (r *RecoveryPointCleanupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var job batchv1.Job
-	if err := r.Get(ctx, req.NamespacedName, &job); err != nil {
+	if err := r.reader().Get(ctx, req.NamespacedName, &job); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if job.Labels[recoveryPointCleanupLabel] != "true" || !job.DeletionTimestamp.IsZero() {
@@ -199,7 +219,7 @@ func (r *RecoveryPointCleanupReconciler) Reconcile(ctx context.Context, req ctrl
 	}
 	if job.Status.Succeeded > 0 {
 		// The recovery point is forgotten; the record has done its work.
-		if err := r.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil &&
+		if err := r.Delete(ctx, &job, client.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion}, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil &&
 			!apierrors.IsNotFound(err) {
 			return ctrl.Result{}, fmt.Errorf("delete recovery point cleanup job %s: %w", job.Name, err)
 		}
@@ -231,7 +251,20 @@ func (r *RecoveryPointCleanupReconciler) Reconcile(ctx context.Context, req ctrl
 		// forget --prune locks the repository; never run it under the restore.
 		return ctrl.Result{RequeueAfter: recoveryPointCleanupBusyPoll}, nil
 	}
-	patch := client.MergeFrom(job.DeepCopy())
+	// This worker can start days after it was created. Never run forget
+	// against a same-name replacement or an unapproved destination.
+	if _, pinned := job.Annotations[accessDestinationUID]; pinned {
+		ref := &gameplanev1alpha1.SecretKeySelector{Name: job.Annotations[recoveryPointRepoAnnotation]}
+		ok, err := readApprovedDestination(ctx, r.reader(), job.Namespace, ref, job.Annotations)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !ok {
+			r.recordEvent(&job, corev1.EventTypeWarning, "DestinationUnavailable", "Recovery point cleanup remains suspended because its approved repository is unavailable")
+			return ctrl.Result{RequeueAfter: recoveryPointCleanupBusyPoll}, nil
+		}
+	}
+	patch := client.MergeFromWithOptions(job.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	job.Spec.Suspend = ptrTo(false)
 	if err := r.Patch(ctx, &job, patch); err != nil {
 		return ctrl.Result{}, fmt.Errorf("start recovery point cleanup job %s: %w", job.Name, err)
@@ -279,15 +312,19 @@ func (r *RecoveryPointCleanupReconciler) retryFailedCleanup(ctx context.Context,
 			Template:              *template,
 		},
 	}
+	if uid, pinned := job.Annotations[accessDestinationUID]; pinned {
+		retry.Annotations[accessDestinationUID] = uid
+		retry.Annotations[recoveryPointRepoAnnotation] = job.Annotations[recoveryPointRepoAnnotation]
+	}
 	if err := r.Create(ctx, retry); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create retry %s of recovery point cleanup job %s: %w", retry.Name, job.Name, err)
 		}
 		var existing batchv1.Job
-		if err := r.Get(ctx, client.ObjectKeyFromObject(retry), &existing); err != nil {
+		if err := r.reader().Get(ctx, client.ObjectKeyFromObject(retry), &existing); err != nil {
 			return fmt.Errorf("get recovery point cleanup job %s: %w", retry.Name, err)
 		}
-		if !isRecoveryPointCleanupFor(&existing, restoreUID) {
+		if !isRecoveryPointCleanupFor(&existing, restoreUID) || !matchingPointApproval(&existing, job.Annotations[recoveryPointRepoAnnotation], job.Annotations) {
 			return fmt.Errorf("job %s exists but is not a recovery point cleanup of restore UID %s", retry.Name, restoreUID)
 		}
 	} else {
@@ -295,7 +332,7 @@ func (r *RecoveryPointCleanupReconciler) retryFailedCleanup(ctx context.Context,
 			"forgetting the recovery point failed (Job %s, attempt %d of %d); this Job tries again after %s",
 			job.Name, attempt, recoveryPointCleanupMaxAttempts, delay))
 	}
-	if err := r.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil &&
+	if err := r.Delete(ctx, job, client.Preconditions{UID: &job.UID, ResourceVersion: &job.ResourceVersion}, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil &&
 		!apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete failed recovery point cleanup job %s: %w", job.Name, err)
 	}
@@ -362,7 +399,7 @@ func (r *RecoveryPointCleanupReconciler) restoreStillRunning(ctx context.Context
 		return false, nil
 	}
 	var rs gameplanev1alpha1.Restore
-	if err := r.Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: name}, &rs); err != nil {
+	if err := r.reader().Get(ctx, types.NamespacedName{Namespace: job.Namespace, Name: name}, &rs); err != nil {
 		if apierrors.IsNotFound(err) {
 			return false, nil
 		}
@@ -376,6 +413,9 @@ func (r *RecoveryPointCleanupReconciler) restoreStillRunning(ctx context.Context
 }
 
 func (r *RecoveryPointCleanupReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.APIReader == nil {
+		r.APIReader = mgr.GetAPIReader()
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("recoverypointcleanup").
 		For(&batchv1.Job{}, builder.WithPredicates(predicate.NewPredicateFuncs(func(o client.Object) bool {

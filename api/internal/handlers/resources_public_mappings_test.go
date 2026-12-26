@@ -1,13 +1,13 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 func serverBodyWithMappings(name string, mappings []any) map[string]any {
@@ -18,7 +18,7 @@ func serverBodyWithMappings(name string, mappings []any) map[string]any {
 	return map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name, "namespace": "gameplane-games"},
+		"metadata":   map[string]any{"name": name, "namespace": "gameplane-games", "resourceVersion": "1"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"networking": map[string]any{
@@ -33,100 +33,111 @@ func publicMapping(address string) []any {
 	return []any{map[string]any{"port": "game", "address": address, "publicPort": int64(40000)}}
 }
 
-// A user who is not an admin cannot point a server's DNS records at an
-// address of their choice.
-func TestResources_Security_PublicMappingsNeedAdmin(t *testing.T) {
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountResourcesRouter(k)
+// grantPublicMappings delegates the one field that points the source server's
+// DNS records at an address typed by hand.
+func (f *initialContentFixture) grantPublicMappings(t *testing.T) {
+	t.Helper()
+	grants, err := json.Marshal([]sa.Grant{{Action: "settings.networking.edit", Selectors: []sa.Selector{{Field: "dns.publicMappings"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns := f.src.GetNamespace()
+	if _, err := f.rt.Store.DB.ExecContext(t.Context(), `INSERT INTO server_access_memberships
+		(user_id,cluster,registration_uid,namespace,namespace_uid,server_name,server_uid,grants)
+		VALUES(?,'local','local-generation',?,?,'arena','server-uid',?)`, f.u.ID, ns, "uid-"+ns, string(grants)); err != nil {
+		t.Fatal(err)
+	}
+}
 
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithMappings("alpha", publicMapping("198.51.100.66")), testOperatorUser())
+// Broad write access does not let a user point a server's DNS records at an
+// address of their choice; an admin can.
+func TestResources_Security_PublicMappingsNeedMoreThanBroadWrite(t *testing.T) {
+	tmpl := redactTemplate()
+	if err := unstructured.SetNestedSlice(tmpl.Object, []any{map[string]any{"name": "game", "advertise": true}}, "spec", "ports"); err != nil {
+		t.Fatal(err)
+	}
+	k := fakeKubeClient(tmpl, newServerObj("gameplane-games", "alpha"))
+	r, admin, writer := serverPermissionRoutes(t, k)
+
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithMappings("alpha", publicMapping("198.51.100.66")), writer)
 	if rr.Code != http.StatusForbidden {
-		t.Fatalf("operator PUT with publicMappings: got %d %s, want 403", rr.Code, rr.Body)
+		t.Fatalf("writer PUT with publicMappings: got %d %s, want 403", rr.Code, rr.Body)
 	}
-	rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithMappings("delta", publicMapping("198.51.100.66")), testOperatorUser())
+	rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithMappings("delta", publicMapping("198.51.100.66")), writer)
 	if rr.Code != http.StatusForbidden {
-		t.Fatalf("operator POST with publicMappings: got %d %s, want 403", rr.Code, rr.Body)
+		t.Fatalf("writer POST with publicMappings: got %d %s, want 403", rr.Code, rr.Body)
 	}
-
-	// Without a mapping the same user may set the hostname.
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithMappings("alpha", nil), testOperatorUser())
-	if rr.Code != http.StatusOK {
-		t.Fatalf("operator PUT without publicMappings: got %d %s, want 200", rr.Code, rr.Body)
-	}
-
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithMappings("alpha", publicMapping("203.0.113.5")), testAdminUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithMappings("alpha", publicMapping("203.0.113.5")), admin)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin PUT with publicMappings: got %d %s, want 200", rr.Code, rr.Body)
 	}
 }
 
-// The mappings an admin set stay when another user edits the server: sent
-// back unchanged they are accepted, left out they are kept, changed or
-// emptied they are refused.
-func TestProtectPublicMappingsKeepsAdminValue(t *testing.T) {
-	live := &unstructured.Unstructured{Object: serverBodyWithMappings("alpha", publicMapping("203.0.113.5"))}
-
-	same := &unstructured.Unstructured{Object: serverBodyWithMappings("alpha", publicMapping("203.0.113.5"))}
-	if err := protectPublicMappings(same, live); err != nil {
-		t.Fatalf("unchanged mappings refused: %v", err)
-	}
-
-	omitted := &unstructured.Unstructured{Object: serverBodyWithMappings("alpha", nil)}
-	if err := protectPublicMappings(omitted, live); err != nil {
-		t.Fatalf("omitted mappings refused: %v", err)
-	}
-	kept, _, _ := unstructured.NestedSlice(omitted.Object, "spec", "networking", "dns", "publicMappings")
-	if len(kept) != 1 || kept[0].(map[string]any)["address"] != "203.0.113.5" {
-		t.Fatalf("kept mappings = %v, want the live ones", kept)
-	}
-
-	emptied := &unstructured.Unstructured{Object: serverBodyWithMappings("alpha", []any{})}
-	if err := protectPublicMappings(emptied, live); err != nil {
-		t.Fatalf("emptied mappings refused: %v", err)
-	}
-	kept, _, _ = unstructured.NestedSlice(emptied.Object, "spec", "networking", "dns", "publicMappings")
-	if len(kept) != 1 {
-		t.Fatalf("an empty list removed the live mappings: %v", kept)
-	}
-
-	changed := &unstructured.Unstructured{Object: serverBodyWithMappings("alpha", publicMapping("198.51.100.66"))}
-	if err := protectPublicMappings(changed, live); err == nil {
-		t.Fatal("changed mappings accepted")
-	}
-
-	noDNS := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{"templateRef": map[string]any{"name": "minecraft"}}}}
-	if err := protectPublicMappings(noDNS, live); err != nil {
-		t.Fatalf("spec without networking refused: %v", err)
-	}
-	kept, _, _ = unstructured.NestedSlice(noDNS.Object, "spec", "networking", "dns", "publicMappings")
-	if len(kept) != 1 {
-		t.Fatalf("spec without networking lost the live mappings: %v", kept)
-	}
-
-	if err := protectPublicMappings(&unstructured.Unstructured{Object: serverBodyWithMappings("new", nil)}, nil); err != nil {
-		t.Fatalf("create without mappings refused: %v", err)
+// The field can be delegated on its own. Without the grant a writer can still
+// save the server with the mappings unchanged, but not change or remove them.
+func TestPublicMappingsFollowTheirFieldPermission(t *testing.T) {
+	for _, granted := range []bool{false, true} {
+		for _, tc := range []struct {
+			name     string
+			mappings []any
+			change   bool
+		}{
+			{"unchanged", publicMapping("203.0.113.5"), false},
+			{"changed", publicMapping("198.51.100.66"), true},
+			{"removed", nil, true},
+		} {
+			name := tc.name + "/broad-write"
+			if granted {
+				name = tc.name + "/field-grant"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := resourceDefaultsFixture(t)
+				if err := unstructured.SetNestedSlice(f.src.Object, publicMapping("203.0.113.5"), "spec", "networking", "dns", "publicMappings"); err != nil {
+					t.Fatal(err)
+				}
+				f.persistSource(t)
+				if granted {
+					f.grantPublicMappings(t)
+				}
+				next := f.src.DeepCopy()
+				if tc.mappings == nil {
+					unstructured.RemoveNestedField(next.Object, "spec", "networking", "dns", "publicMappings")
+				} else if err := unstructured.SetNestedSlice(next.Object, tc.mappings, "spec", "networking", "dns", "publicMappings"); err != nil {
+					t.Fatal(err)
+				}
+				want := http.StatusOK
+				if tc.change && !granted {
+					want = http.StatusForbidden
+				}
+				if rr := doWithUser(t, f.router, "PUT", "/servers/arena", next, f.u); rr.Code != want {
+					t.Fatalf("got %d %s, want %d", rr.Code, rr.Body, want)
+				}
+			})
+		}
 	}
 }
 
-func userWithPerms(perms map[string]map[string]map[string]struct{}) *auth.User {
-	return &auth.User{ID: 7, Username: "carol", Role: "operator", Perms: perms}
-}
-
-// A user who is not an admin can save a server whose mappings an admin set:
-// the request carries the port as a JSON number, the stored object as an
-// integer, and the two are the same mapping.
-func TestResources_Security_UnchangedPublicMappingsAccepted(t *testing.T) {
-	live := &unstructured.Unstructured{Object: serverBodyWithMappings("alpha", publicMapping("203.0.113.5"))}
-	k := fakeKubeClient(live)
-	r := mountResourcesRouter(k)
-
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithMappings("alpha", publicMapping("203.0.113.5")), testOperatorUser())
-	if rr.Code != http.StatusOK {
-		t.Fatalf("operator PUT with unchanged publicMappings: got %d %s, want 200", rr.Code, rr.Body)
+// Only the unchanged mappings of a restore source reach a new server without
+// an admin.
+func TestCheckNewPublicMappings(t *testing.T) {
+	body := func(mappings []any) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: serverBodyWithMappings("new", mappings)}
 	}
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithMappings("alpha", publicMapping("198.51.100.66")), testOperatorUser())
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("operator PUT with changed publicMappings: got %d %s, want 403", rr.Code, rr.Body)
+	source := body(publicMapping("203.0.113.5"))
+	for _, tc := range []struct {
+		name            string
+		desired, source *unstructured.Unstructured
+		ok              bool
+	}{
+		{"none", body(nil), nil, true},
+		{"empty", body([]any{}), nil, true},
+		{"typed by hand", body(publicMapping("198.51.100.66")), nil, false},
+		{"same as the source", body(publicMapping("203.0.113.5")), source, true},
+		{"different from the source", body(publicMapping("198.51.100.66")), source, false},
+	} {
+		if err := checkNewPublicMappings(tc.desired, tc.source); (err == nil) != tc.ok {
+			t.Errorf("%s: error %v, want allowed=%v", tc.name, err, tc.ok)
+		}
 	}
 }
 
@@ -137,30 +148,5 @@ func TestSameJSONComparesNumbersByValue(t *testing.T) {
 	}
 	if sameJSON(fromRequest, publicMapping("203.0.113.6")) {
 		t.Fatal("different addresses compare as equal")
-	}
-}
-
-// Every permission on the server's own namespace is enough; every permission
-// on another cluster is not.
-func TestResources_Security_PublicMappingsWildcardScope(t *testing.T) {
-	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountResourcesRouter(k)
-	body := serverBodyWithMappings("alpha", publicMapping("203.0.113.5"))
-
-	otherCluster := userWithPerms(map[string]map[string]map[string]struct{}{
-		"other-cluster":      {"*": {"*": {}}},
-		scope.DefaultCluster: {"gameplane-games": {"servers:read": {}, "servers:write": {}}},
-	})
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, otherCluster)
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("PUT with * on another cluster: got %d %s, want 403", rr.Code, rr.Body)
-	}
-
-	namespaceAdmin := userWithPerms(map[string]map[string]map[string]struct{}{
-		scope.DefaultCluster: {"gameplane-games": {"*": {}}},
-	})
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", body, namespaceAdmin)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("PUT with * on the namespace: got %d %s, want 200", rr.Code, rr.Body)
 	}
 }

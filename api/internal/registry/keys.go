@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // RegistryKeySecretLabel must be set to "true" on a Secret before a
@@ -50,18 +53,37 @@ func DefaultKeySecretName(provider string) string {
 // NewK8sSecretReader; tests substitute a map-backed stub.
 type SecretReader func(ctx context.Context, name string) (map[string][]byte, error)
 
-// NewK8sSecretReader reads Secrets from ns, refusing any not labelled
-// RegistryKeySecretLabel=true.
+// KeyNameAllowed also protects the installation's configured SFTP key
+// when a registry credential is created before the host key exists.
+func KeyNameAllowed(name string) bool {
+	return name != "" && !serveraccess.CredentialReserved(name, "", nil, os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET"))
+}
+
+// ValidKeySecret checks the same identity and credential purpose for
+// registry reads, sharing, rotation and removal. A label alone cannot
+// authorize a Secret that belongs to another controller or service.
+func ValidKeySecret(sec *corev1.Secret, ns, name string) bool {
+	return sec != nil && ns != "" && sec.Namespace == ns && sec.Name == name &&
+		sec.UID != "" && sec.ResourceVersion != "" && sec.DeletionTimestamp == nil &&
+		serveraccess.ManagedRegistrySecretAllowed(name, string(sec.Type), sec.Labels, sec.Annotations,
+			len(sec.OwnerReferences), os.Getenv("GAMEPLANE_SFTP_HOST_KEY_SECRET"))
+}
+
+// NewK8sSecretReader reads a dedicated registry credential from ns.
 func NewK8sSecretReader(k *kube.Client, ns string) SecretReader {
 	return func(ctx context.Context, name string) (map[string][]byte, error) {
-		sec, err := k.Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+		vault := k.Secrets(ns)
+		if vault == nil || ns == "" || !KeyNameAllowed(name) {
+			return nil, fmt.Errorf("invalid registry-key secret location")
+		}
+		sec, err := vault.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("get registry-key secret %s/%s: %w", ns, name, err)
 		}
-		if sec.Labels[RegistryKeySecretLabel] != "true" {
-			return nil, fmt.Errorf("secret %s/%s is not labelled %s=true", ns, name, RegistryKeySecretLabel)
+		if !ValidKeySecret(sec, ns, name) || len(sec.Data["apiKey"]) == 0 {
+			return nil, fmt.Errorf("invalid registry-key secret %s/%s", ns, name)
 		}
-		return sec.Data, nil
+		return map[string][]byte{"apiKey": sec.Data["apiKey"]}, nil
 	}
 }
 

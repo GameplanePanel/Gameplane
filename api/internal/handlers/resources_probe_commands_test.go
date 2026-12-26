@@ -1,12 +1,15 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -22,6 +25,13 @@ func serverBodyWithProbes(name string, probes any) map[string]any {
 		"metadata":   map[string]any{"name": name, "namespace": "gameplane-games"},
 		"spec":       spec,
 	}
+}
+
+// serverUpdateWithProbes is a full update of the server's current version.
+func serverUpdateWithProbes(name string, probes any) map[string]any {
+	body := serverBodyWithProbes(name, probes)
+	body["metadata"].(map[string]any)["resourceVersion"] = "1"
+	return body
 }
 
 func execProbe(command string) map[string]any {
@@ -44,27 +54,30 @@ func templateWithProbes(probes map[string]any) *unstructured.Unstructured {
 // A user who is not an admin cannot make a probe run a command in the game
 // container, on an existing server or on a new one.
 func TestResources_Security_ProbeCommandsNeedAdmin(t *testing.T) {
-	createOnly := userWithPerms(map[string]map[string]map[string]struct{}{
-		scope.DefaultCluster: {"gameplane-games": {"servers:create": {}}},
-	})
 	for _, probe := range []string{"readiness", "liveness", "startup"} {
 		t.Run(probe, func(t *testing.T) {
-			r := mountResourcesRouter(fakeKubeClient(newServerObj("gameplane-games", "alpha")))
+			rt := fakeWorkloadRuntime(t, fakeKubeClient(templateObj("minecraft", nil), newServerObj("gameplane-games", "alpha")), scope.DefaultCluster)
+			seedRole(t, rt.Store, "server-writer", "templates:read", "servers:read", "servers:write")
+			seedRole(t, rt.Store, "server-creator", "templates:read", "servers:create")
+			admin := workloadTestActor(t, rt.Store, "alice", "admin")
+			writer := workloadTestActor(t, rt.Store, "bob", "server-writer")
+			createOnly := workloadTestActor(t, rt.Store, "carol", "server-creator")
+			r := authenticatedWorkloadRoutes(rt, nil)
 			evil := map[string]any{probe: execProbe("id")}
 
-			rr := doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithProbes("alpha", evil), testOperatorUser())
-			if rr.Code != http.StatusForbidden {
-				t.Fatalf("operator PUT: got %d %s, want 403", rr.Code, rr.Body)
+			rr := doWithUser(t, r, "PUT", "/servers/alpha", serverUpdateWithProbes("alpha", evil), writer)
+			if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "spec.probes") {
+				t.Fatalf("writer PUT: got %d %s, want 403", rr.Code, rr.Body)
 			}
 			rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithProbes("delta", evil), createOnly)
 			if rr.Code != http.StatusForbidden {
 				t.Fatalf("create-only POST: got %d %s, want 403", rr.Code, rr.Body)
 			}
-			rr = doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithProbes("alpha", evil), testAdminUser())
+			rr = doWithUser(t, r, "PUT", "/servers/alpha", serverUpdateWithProbes("alpha", evil), admin)
 			if rr.Code != http.StatusOK {
 				t.Fatalf("admin PUT: got %d %s, want 200", rr.Code, rr.Body)
 			}
-			rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithProbes("delta", evil), testAdminUser())
+			rr = doWithUser(t, r, "POST", "/servers/", serverBodyWithProbes("delta", evil), admin)
 			if rr.Code != http.StatusCreated {
 				t.Fatalf("admin POST: got %d %s, want 201", rr.Code, rr.Body)
 			}
@@ -74,24 +87,24 @@ func TestResources_Security_ProbeCommandsNeedAdmin(t *testing.T) {
 
 // Probes that run no command stay open to every user who can edit a server.
 func TestResources_Security_NetworkProbesStayOpen(t *testing.T) {
-	r := mountResourcesRouter(fakeKubeClient(newServerObj("gameplane-games", "alpha")))
-	body := serverBodyWithProbes("alpha", map[string]any{"readiness": tcpProbe()})
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, testOperatorUser())
+	r, _, writer := serverPermissionRoutes(t, fakeKubeClient(templateObj("minecraft", nil), newServerObj("gameplane-games", "alpha")))
+	body := serverUpdateWithProbes("alpha", map[string]any{"readiness": tcpProbe()})
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, writer)
 	if rr.Code != http.StatusOK {
-		t.Fatalf("operator PUT with a tcpSocket probe: got %d %s, want 200", rr.Code, rr.Body)
+		t.Fatalf("writer PUT with a tcpSocket probe: got %d %s, want 200", rr.Code, rr.Body)
 	}
 }
 
 // A clone copies the source's probes, so it is refused like a create.
 func TestLifecycle_CloneWithProbeCommandNeedsAdmin(t *testing.T) {
 	src := &unstructured.Unstructured{Object: serverBodyWithProbes("alpha", map[string]any{"readiness": execProbe("check")})}
-	r := mountLifecycleRouter(fakeKubeClient(src))
+	r, admin, writer := serverPermissionRoutes(t, fakeKubeClient(templateObj("minecraft", nil), src))
 
-	rr := doWithUser(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"}, testOperatorUser())
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("operator clone: got %d %s, want 403", rr.Code, rr.Body)
+	rr := doWithUser(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"}, writer)
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "spec.probes") {
+		t.Fatalf("writer clone: got %d %s, want 403", rr.Code, rr.Body)
 	}
-	rr = doWithUser(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"}, testAdminUser())
+	rr = doWithUser(t, r, "POST", "/servers/alpha:clone", map[string]any{"newName": "beta"}, admin)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("admin clone: got %d %s, want 200", rr.Code, rr.Body)
 	}
@@ -170,17 +183,17 @@ func TestProtectProbeCommandsNullProbes(t *testing.T) {
 // its timing, and drops it again on reset. Neither needs an admin.
 func TestResources_Security_TemplateProbeTimingStaysOpen(t *testing.T) {
 	tmpl := templateWithProbes(map[string]any{"startup": execProbe("mc-health")})
-	r := mountResourcesRouter(fakeKubeClient(newServerObj("gameplane-games", "alpha"), tmpl))
+	r, _, writer := serverPermissionRoutes(t, fakeKubeClient(newServerObj("gameplane-games", "alpha"), tmpl))
 	slower := execProbe("mc-health")
 	slower["periodSeconds"] = int64(30)
 
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithProbes("alpha", map[string]any{"startup": slower}), testOperatorUser())
+	rr := doWithUser(t, r, "PUT", "/servers/alpha", serverUpdateWithProbes("alpha", map[string]any{"startup": slower}), writer)
 	if rr.Code != http.StatusOK {
-		t.Fatalf("operator PUT with the template's command: got %d %s, want 200", rr.Code, rr.Body)
+		t.Fatalf("writer PUT with the template's command: got %d %s, want 200", rr.Code, rr.Body)
 	}
-	rr = doWithUser(t, r, "PUT", "/servers/alpha", serverBodyWithProbes("alpha", nil), testOperatorUser())
+	rr = doWithUser(t, r, "PUT", "/servers/alpha", serverUpdateWithProbes("alpha", nil), writer)
 	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), "mc-health") {
-		t.Fatalf("operator reset to the template: got %d %s, want 200 without the override", rr.Code, rr.Body)
+		t.Fatalf("writer reset to the template: got %d %s, want 200 without the override", rr.Code, rr.Body)
 	}
 }
 
@@ -188,11 +201,30 @@ func TestResources_Security_TemplateProbeTimingStaysOpen(t *testing.T) {
 func TestResources_Security_ProbeCommandTemplateUnavailable(t *testing.T) {
 	live := newServerObj("gameplane-games", "alpha")
 	live.SetAnnotations(map[string]string{kube.EffectiveTemplateRevisionAnnotation: "not-a-revision"})
-	r := mountResourcesRouter(fakeKubeClient(live))
-
-	body := serverBodyWithProbes("alpha", map[string]any{"startup": execProbe("id")})
-	rr := doWithUser(t, r, "PUT", "/servers/alpha", body, testOperatorUser())
+	desired := &unstructured.Unstructured{Object: serverBodyWithProbes("alpha", map[string]any{"startup": execProbe("id")})}
+	ctx := auth.WithUser(t.Context(), testOperatorUser())
+	err := validateAndProtectGameServer(ctx, fakeKubeClient(live), scope.DefaultCluster, "gameplane-games", "alpha", desired, live)
+	if !errors.Is(err, errProbeTemplateUnavailable) {
+		t.Fatalf("got %v, want %v", err, errProbeTemplateUnavailable)
+	}
+	rr := httptest.NewRecorder()
+	writeServerValidationError(rr, httptest.NewRequestWithContext(ctx, http.MethodPut, "/servers/alpha", nil), err)
 	if rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("operator PUT: got %d %s, want 503", rr.Code, rr.Body)
+		t.Fatalf("got %d %s, want 503", rr.Code, rr.Body)
+	}
+}
+
+// A CSI restore creates a server from its source, so the source's command may
+// stay, but the restore cannot bring a different one.
+func TestProbeCommandsOfARestoreSource(t *testing.T) {
+	source := &unstructured.Unstructured{Object: serverBodyWithProbes("alpha", map[string]any{"startup": execProbe("check")})}
+	k := fakeKubeClient(templateObj("minecraft", nil), source)
+	ctx := auth.WithUser(t.Context(), testOperatorUser())
+	for command, want := range map[string]error{"check": nil, "id": errProbeCommandAdminOnly} {
+		restored := &unstructured.Unstructured{Object: serverBodyWithProbes("beta", map[string]any{"startup": execProbe(command)})}
+		err := validateGameServer(ctx, k, scope.DefaultCluster, "gameplane-games", "beta", restored, nil, source)
+		if !errors.Is(err, want) {
+			t.Errorf("restore with command %q: got %v, want %v", command, err, want)
+		}
 	}
 }

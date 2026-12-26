@@ -415,12 +415,14 @@ cloud load balancer or of external-dns.
 
 Only an admin can add, change or remove these annotations, because external-dns
 can read both a DNS name and the address it points to from them. An admin here
-is a user with the admin role, or with every permission (`*`) on the server's
-namespace. Other users keep the annotations an admin set when they edit the
+is a user with the built-in Administrator role for the whole panel. No
+settings permission covers these annotations, so they cannot be delegated.
+Other users keep the annotations an admin set when they edit the
 server: a save that changes some of them is refused, and a save that leaves
 them all out keeps them. They cannot create a server with annotations, or clone
-one that has them. The same limit applies to
-[DNS public mappings](dns.md#public-mappings).
+one that has them. A restore into a new server keeps the annotations of its
+source. [DNS public mappings](dns.md#public-mappings) are different: an admin
+can delegate them with their own permission.
 
 ### Default player hostname per game template
 

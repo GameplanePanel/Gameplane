@@ -33,13 +33,12 @@ func lifecycleSuspendServer() *unstructured.Unstructured {
 	return server
 }
 
-func lifecycleBoundRouter(k *kube.Client) http.Handler {
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
-	MountLifecycle(r, reg)
-	return r
+func lifecycleBoundRouter(t *testing.T, k *kube.Client) http.Handler {
+	t.Helper()
+	rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+	owner := &auth.User{ID: 42}
+	seedFleetActor(t, rt, owner)
+	return authenticatedWorkloadRoutes(rt, owner)
 }
 
 func TestLifecycleSuspendRetriesOnlyUnchangedTarget(t *testing.T) {
@@ -58,11 +57,11 @@ func TestLifecycleSuspendRetriesOnlyUnchangedTarget(t *testing.T) {
 				a[ownerIDAnnotation] = "99"
 				gs.SetAnnotations(a)
 			}, http.StatusConflict},
-			{"collaborator", func(gs *unstructured.Unstructured) {
+			{"retired annotation", func(gs *unstructured.Unstructured) {
 				a := gs.GetAnnotations()
 				delete(a, collaboratorsAnnotation)
 				gs.SetAnnotations(a)
-			}, http.StatusConflict},
+			}, http.StatusAccepted},
 			{"replacement", func(gs *unstructured.Unstructured) { gs.SetUID("replacement-uid") }, http.StatusNotFound},
 			{"deleting", func(gs *unstructured.Unstructured) { now := metav1.Now(); gs.SetDeletionTimestamp(&now) }, http.StatusNotFound},
 		} {
@@ -104,9 +103,8 @@ func TestLifecycleSuspendRetriesOnlyUnchangedTarget(t *testing.T) {
 					}
 					return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "alpha", errors.New("resourceVersion changed"))
 				})
-				// Exercise real UID-bound collaborator authorization, including
-				// revocation between the initial patch and its retry.
-				response := doWithUser(t, lifecycleBoundRouter(k), http.MethodPost, "/servers/alpha:"+verb, nil, &auth.User{ID: 43})
+				// Exercise the UID-bound owner's grant during a conditional retry.
+				response := doWithUser(t, lifecycleBoundRouter(t, k), http.MethodPost, "/servers/alpha:"+verb, nil, &auth.User{ID: 42})
 				wantAttempts := 1
 				if test.want == http.StatusAccepted {
 					wantAttempts = 2
@@ -158,7 +156,7 @@ func TestLifecycleSuspendRetryFailures(t *testing.T) {
 			})
 			request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/servers/alpha:stop", nil)
 			response := httptest.NewRecorder()
-			mountLifecycleRouter(k).ServeHTTP(response, request)
+			adminWorkloadRoutes(t, k).ServeHTTP(response, request)
 			if attempts != test.attempts || (test.want != 0 && response.Code != test.want) || response.Code == http.StatusAccepted {
 				t.Fatalf("status=%d want=%d attempts=%d want=%d", response.Code, test.want, attempts, test.attempts)
 			}
@@ -190,7 +188,7 @@ func TestLifecycleSuspendRejectsChangedBoundUID(t *testing.T) {
 		return false, nil, nil
 	})
 	dyn.PrependReactor("patch", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) { patches++; return false, nil, nil })
-	response := doWithUser(t, lifecycleBoundRouter(k), http.MethodPost, "/servers/alpha:stop", nil, &auth.User{ID: 42})
+	response := doWithUser(t, lifecycleBoundRouter(t, k), http.MethodPost, "/servers/alpha:stop", nil, &auth.User{ID: 42})
 	if response.Code != http.StatusNotFound || patches != 0 {
 		t.Fatalf("replacement accepted: status=%d patches=%d", response.Code, patches)
 	}
@@ -203,6 +201,9 @@ func TestLifecycleSuspendPreservesRetryReadErrors(t *testing.T) {
 			dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
 			reads, patches := 0, 0
 			dyn.PrependReactor("get", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) {
+				if patches == 0 {
+					return false, nil, nil
+				}
 				reads++
 				return true, nil, readErr
 			})
@@ -210,7 +211,14 @@ func TestLifecycleSuspendPreservesRetryReadErrors(t *testing.T) {
 				patches++
 				return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "alpha", errors.New("write conflict"))
 			})
-			err := patchServerSuspend(t.Context(), k, lifecycleSuspendServer(), true)
+			rt := fakeWorkloadRuntime(t, k, scope.DefaultCluster)
+			router := chi.NewRouter()
+			router.Use(testRuntimeSession(rt, workloadTestActor(t, rt.Store, "power", "admin")), rbac.MiddlewareWithServerAccess(rt, nil))
+			var err error
+			router.Post("/servers/{name}:stop", func(_ http.ResponseWriter, r *http.Request) {
+				err = patchServerSuspend(r.Context(), k, lifecycleSuspendServer(), true)
+			})
+			do(t, router, http.MethodPost, "/servers/alpha:stop", nil)
 			if !errors.Is(err, readErr) || reads != 1 || patches != 1 {
 				t.Fatalf("retry read error changed or retried: err=%v reads=%d patches=%d", err, reads, patches)
 			}
@@ -218,28 +226,82 @@ func TestLifecycleSuspendPreservesRetryReadErrors(t *testing.T) {
 	}
 }
 
-func TestLifecycleSuspendUnidentifiedFixtureCannotRetry(t *testing.T) {
-	for _, conflict := range []bool{false, true} {
-		t.Run(fmt.Sprintf("conflict-%t", conflict), func(t *testing.T) {
+func TestLifecycleSuspendRequiresIdentityBeforeFirstWrite(t *testing.T) {
+	for _, missing := range []string{"uid", "resourceVersion"} {
+		t.Run(missing, func(t *testing.T) {
 			server := lifecycleSuspendServer()
-			server.SetUID("") // Real API objects always have a UID.
 			k := fakeKubeClient(server)
+			router := adminWorkloadRoutes(t, k)
+			if missing == "uid" {
+				server.SetUID("")
+			} else {
+				server.SetResourceVersion("")
+			}
+			if err := k.Dynamic.(*dynamicfake.FakeDynamicClient).Tracker().Update(kube.GVRs["servers"], server, scope.DefaultNamespace); err != nil {
+				t.Fatal(err)
+			}
 			patches := 0
 			k.Dynamic.(*dynamicfake.FakeDynamicClient).PrependReactor("patch", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) {
 				patches++
-				if conflict {
-					return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "alpha", errors.New("changed"))
-				}
 				return false, nil, nil
 			})
-			response := do(t, mountLifecycleRouter(k), http.MethodPost, "/servers/alpha:stop", nil)
-			want := http.StatusAccepted
-			if conflict {
-				want = http.StatusNotFound
-			}
-			if response.Code != want || patches != 1 {
-				t.Fatalf("unidentified fixture behavior: status=%d want=%d patches=%d", response.Code, want, patches)
+			response := do(t, router, http.MethodPost, "/servers/alpha:stop", nil)
+			if response.Code != http.StatusNotFound || patches != 0 {
+				t.Fatalf("missing %s: status=%d patches=%d", missing, response.Code, patches)
 			}
 		})
+	}
+}
+
+func TestLifecyclePowerRechecksAfterLookupAndBeforeRetry(t *testing.T) {
+	for _, verb := range []string{"start", "stop", "restart", "wake"} {
+		for _, retryConflict := range []bool{false, true} {
+			if retryConflict && verb != "start" && verb != "stop" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/retry-%t", verb, retryConflict), func(t *testing.T) {
+				rt, user, k, gs := inlineTestPlacement(t, "servers:read", "servers:write")
+				if verb == "wake" {
+					_ = unstructured.SetNestedField(gs.Object, true, "spec", "idle", "enabled")
+					if _, err := k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(gs.GetNamespace()).Update(t.Context(), gs, metav1.UpdateOptions{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r := chi.NewRouter()
+				r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+				MountLifecycle(r, rt.Registry)
+				resource := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+				deny := func() {
+					t.Helper()
+					if err := blockContentAction(t.Context(), rt, user.ID, "power."+verb); err != nil {
+						t.Fatal(err)
+					}
+				}
+				reads, writes := 0, 0
+				resource.PrependReactor("get", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) {
+					reads++
+					if reads == 2 && !retryConflict {
+						deny()
+					}
+					return false, nil, nil
+				})
+				resource.PrependReactor("patch", "gameservers", func(ktesting.Action) (bool, runtime.Object, error) {
+					writes++
+					if retryConflict && writes == 1 {
+						deny()
+						return true, nil, apierrors.NewConflict(kube.GVRs["servers"].GroupResource(), "arena", errors.New("busy"))
+					}
+					return false, nil, nil
+				})
+				response := doWithUser(t, r, http.MethodPost, "/servers/arena:"+verb, nil, user)
+				wantStatus, wantWrites := 403, 0
+				if retryConflict {
+					wantStatus, wantWrites = 409, 1
+				}
+				if reads < 2 || response.Code != wantStatus || writes != wantWrites {
+					t.Fatalf("response %d writes %d reads %d body %s", response.Code, writes, reads, response.Body)
+				}
+			})
+		}
 	}
 }

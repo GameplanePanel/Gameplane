@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { compareVersions, customVersionId, imageTag, parseVersion, resolveCustomVersion } from "./customVersion";
+import { compareVersions, customVersionId, imageTag, parseVersion, resolveCustomVersion, selectedVersion, versionChoice } from "./customVersion";
 import type { CustomVersionRule } from "@/types";
 
 // Mirror of gameversion/gameversion_test.go (spec 050 T005): the dashboard
@@ -111,6 +111,37 @@ describe("resolveCustomVersion", () => {
     expect(resolveCustomVersion(r, { version: "24w14a", loader: "forge" })).toEqual({ ok: false, problem: "no_image" });
     r.pattern = "^.+$";
     expect(resolveCustomVersion(r, { version: "latest", loader: "forge" })).toEqual({ ok: false, problem: "no_image" });
+  });
+
+  it("projects only selection metadata and displays a runtime tag without launch settings", () => {
+    const projected: CustomVersionRule = {
+      selectionOnly: true, pattern: minecraftPattern,
+      loaders: [{ loader: "forge", displayName: "Forge" }],
+      images: [{ below: "1.17", runtimeTag: "java8" }, { runtimeTag: "java17" }],
+      snapshotImages: [{ runtimeTag: "weekly" }],
+    };
+    const result = resolveCustomVersion(projected, { version: "1.17", loader: "forge" });
+    expect(result).toMatchObject({ ok: true, runtimeTag: "java17", image: "", entry: { id: "1.17+forge" } });
+    if (result.ok) {
+      expect(result.entry).not.toHaveProperty("image");
+      expect(result.entry).not.toHaveProperty("env");
+    }
+    expect(resolveCustomVersion(projected, { version: "24w14a", loader: "forge" })).toMatchObject({ runtimeTag: "weekly" });
+    delete projected.selectionOnly;
+    expect(resolveCustomVersion(projected, { version: "1.17", loader: "forge" })).toMatchObject({ problem: "not_supported" });
+  });
+
+  it("enforces the API lengths and round-trips incomplete custom drafts", () => {
+    const custom = { version: "1-" + "a".repeat(30), loader: "forge" };
+    const config = { ...rule(), pattern: "^.+$" };
+    expect(resolveCustomVersion(config, custom).ok).toBe(true);
+    expect(resolveCustomVersion(config, { ...custom, version: custom.version + "a" })).toMatchObject({ problem: "invalid" });
+    for (const id of ["", "stable", "+forge", "1.12.2+forge", "invalid+text+forge"]) {
+      expect(selectedVersion(versionChoice(id))).toBe(id);
+    }
+    const invalid = { ...config, loaders: [{ loader: "a".repeat(41), displayName: "Example" }] };
+    expect(resolveCustomVersion(invalid, custom)).toMatchObject({ problem: "not_supported" });
+    expect(resolveCustomVersion({ ...config, versionEnv: "A".repeat(129) }, custom)).toMatchObject({ problem: "not_supported" });
   });
 
   it("leaves a pattern this browser cannot compile to the API", () => {

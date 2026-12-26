@@ -8,8 +8,6 @@ import {
   Input,
   Label,
   ListBox,
-  ListBoxItem,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -21,6 +19,7 @@ import {
   TextArea,
 } from "@heroui/react";
 import { Loader2 } from "lucide-react";
+import { TextOption } from "@/components/ui/TextOption";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import type { DNSRecordInput, DNSRecordRow, DNSRecordType, DNSZoneView } from "@/types";
 import { DialogField, HINT_CLASS, LABEL_CLASS, MONO_INPUT_CLASS } from "./fields";
@@ -84,8 +83,10 @@ function RecordForm({ onOpenChange, zone, record, busy, error, onSubmit }: Omit<
   };
 
   return (
-    <Modal isOpen onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)]">
             <ModalHeader>
@@ -115,7 +116,7 @@ function RecordForm({ onOpenChange, zone, record, busy, error, onSubmit }: Omit<
                   <Select.Popover className="rounded border border-border">
                     <ListBox aria-label={intl.formatMessage(M.type)}>
                       {DNS_RECORD_TYPES.map((t) => (
-                        <ListBoxItem key={t} id={t}>{t}</ListBoxItem>
+                        <TextOption key={t} id={t}>{t}</TextOption>
                       ))}
                     </ListBox>
                   </Select.Popover>
@@ -143,7 +144,6 @@ function RecordForm({ onOpenChange, zone, record, busy, error, onSubmit }: Omit<
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

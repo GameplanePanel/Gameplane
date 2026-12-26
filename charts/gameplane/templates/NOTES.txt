@@ -4,6 +4,18 @@
   persistence and dashboard blocks are absent.
 */ -}}
 {{- $r := .Values.api.telemetry.receiver }}
+{{- /* validate.yaml rejects a pre-cutover Deployment outside maintenance. */}}
+{{- if and .Values.api.accessMaintenance (eq (include "gameplane.apiEnabled" .) "true") }}
+
+The API is held at zero replicas. Keep traffic fenced through verification.
+For the first cutover, review the fenced inventory and backup before running
+access-reset activate. For an already activated database, skip activation.
+Check a restored database against its trusted checkpoint before taking a new one.
+Run access-reset checkpoint on the trusted installation and verify the result.
+Supply its policy digest in api.accessResetCheckpoint when setting
+api.accessMaintenance=false.
+Follow docs/upgrades/per-server-access.md.
+{{- end }}
 {{- if include "gameplane.sourceEdge" . }}
 
 No image.tag set, using edge. These images track current master. For a

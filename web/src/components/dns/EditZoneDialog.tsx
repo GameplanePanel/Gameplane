@@ -8,7 +8,6 @@ import {
   Button,
   Chip,
   Input,
-  Modal,
   ModalBackdrop,
   ModalBody,
   ModalContainer,
@@ -97,8 +96,10 @@ function EditZoneForm({ zone, onOpenChange, busy, error, onSubmit }: Omit<EditZo
   };
 
   return (
-    <Modal isOpen onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)]">
             <ModalHeader>
@@ -168,7 +169,6 @@ function EditZoneForm({ zone, onOpenChange, busy, error, onSubmit }: Omit<EditZo
             </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

@@ -110,7 +110,7 @@ In the Gameplane web dashboard:
 3. Follow the 3-step modal wizard:
    - **Step 1 (Preset & Metadata)**: Choose an archetype card (`SteamCMD Dedicated Server`, `Java Application Server`, or `Generic Container Server`), enter the module name (validated live against DNS-1123 standards), and select category chips.
    - **Step 2 (Container & Ports)**: Configure container image (with digest pinning verification), dynamic port mappings (TCP/UDP, advertise flag), and storage volume size and mount path.
-   - **Step 3 (Review & Export)**: View generated files across tabs (`module.yaml`, `template.yaml`, `README.md`) with live syntax editing, monitor instant offline validation results, simulate memory limit scaling, and either download the `.tar.gz` archive or install directly into your cluster's upload source.
+   - **Step 3 (Review & Export)** lets you edit the generated files, validate the draft, simulate memory scaling and download a `.tar.gz` archive. **Install to Cluster** publishes to the selected [upload source](#uploaded-bundles). Use **Install** in the catalog for a new installation.
 
 ---
 
@@ -356,6 +356,12 @@ local kind registry legitimately live there.
 
 ### Module source credentials
 
+The panel requires a primary administrator to link a credential to a new
+Git, HTTP or OCI source, change the destination or replace the reference.
+This includes adding a source again after removing it. A source editor can
+keep an existing link when the source and recipient stay the same. These
+panel permissions apply in addition to the operator's destination checks.
+
 For a private Git or HTTP source, an administrator authorizes the destination
 on the referenced Secret in `operator.moduleNamespace` (the release namespace
 by default). For the Git source above, annotate its existing credential with
@@ -377,13 +383,47 @@ configure the final repository URL directly.
 
 ### Uploaded bundles
 
+Publishing a new package takes `moduleSources:read` and
+`moduleSources:upload` in the selected cluster. The builder also requires
+draft authoring access. Downloading the archive leaves the cluster unchanged.
+
+**Treat a replacement as an upgrade.** The operator can apply a new image or
+command when the bundle digest changes, even under the same version. All
+upload sources on a cluster share the same bundles. For example, if you
+installed `mygame` from source A as `prod`, publishing `mygame` to source B
+can change the template for `prod`. Both the preview and the write require
+`modules:upgrade`, `modules:catalog:read` and `modules:installed:read`
+in that cluster as well. This applies even to a first panel upload over a
+hand-applied package, a pending installation or a pinned version or digest.
+A digest pin still prevents the operator from applying different bytes.
+Uninstall all references before removing an uploaded package.
+
+Keep source editors and upstream publishers within the same trust boundary.
+Changing a referenced source's location, signing policy or selection of an
+installed package also requires upgrade access. Editors can still adjust
+the refresh interval or select unrelated packages. To retain keyed OCI
+verification, include the `verify` object on updates. Omitting its
+`requireTransparencyLog` field preserves an existing requirement.
+Only set it to `false` when you intend to disable that check.
+
 `type: upload` sources index ConfigMaps labeled `gameplane.local/module-upload: "true"`.
-Each ConfigMap holds one bundle's files under their canonical names. On combined
-installations the chart points the operator's `--module-configmap-namespace` at
-the API credentials namespace. The dashboard's **Upload module**
-flow creates these via `POST /modules/sources/{name}/upload`
-(tar.gz/zip, ≤ 900 KiB), but a hand-applied ConfigMap indexes exactly
-the same way:
+On combined installations the chart sets the operator's
+`--module-configmap-namespace` to the API credentials namespace.
+**Upload module** calls `POST /modules/sources/{name}/upload` with a tar.gz or
+zip archive. Keep the archive and the unpacked bundle files within 900 KiB.
+
+For a canary, publish to a separate test cluster. A second upload source
+shares the package. Keep the previous archive for recovery. A version pin
+can stop resolving after a replacement, and the same version can carry
+changed bytes. Verify the synchronized digest before updating production.
+
+For a hand-applied ConfigMap, use `data` for plain text or `binaryData`
+for base64-encoded file contents. Use each file key only once. For the panel
+to replace the package, the ConfigMap name must be `module-upload-` followed
+by the name in `module.yaml`. Include both labels below and use the same
+package name in `gameplane.local/module-name`. Avoid duplicate ConfigMaps
+for a package. Direct Kubernetes writes bypass panel permissions, so restrict
+write access to this namespace.
 
 ```yaml
 apiVersion: v1
@@ -391,8 +431,10 @@ kind: ConfigMap
 metadata:
   name: module-upload-mygame
   namespace: gameplane-system-credentials
-  labels: { gameplane.local/module-upload: "true" }
-binaryData:        # or stringData for plain YAML
+  labels:
+    gameplane.local/module-upload: "true"
+    gameplane.local/module-name: mygame
+binaryData:
   module.yaml: <base64>
   template.yaml: <base64>
 ```
@@ -617,6 +659,40 @@ dashboard — the app no longer hardcodes a per-game palette, so a new
 game shows the right color without any frontend change. Omit it for a
 neutral default.
 
+### Server permissions (`spec.serverAccess`)
+
+Use [the permission catalog](../specs/039-per-server-access/contracts/permission-catalog.md#gametemplate-roles)
+to propose a named command, a setting, a metric or a file operation. The
+catalog includes a CS2 example. Give each permission a stable local ID.
+Reference that ID in `baseRoleAdditions` to propose a grant for everyone
+with a particular base role. Put optional suggestions in
+`baseRoleRecommendations`. Use `roles` to offer a named bundle that a
+membership manager can assign separately.
+
+Run `gp-module validate` against the module directory. For `actions.run`,
+set `selector.actionId` to a unique ID in `capabilities.actions`. Check
+the [supported command templates](#actions) before submitting a mapping.
+A `metrics.view` selector needs a unique `capabilities.status.metrics`
+ID in `field`. Use the key from `configSchema[].name` for a setting,
+including one exported under another `envName`. A field with `target: file`
+is available through Game configuration only. Every command needs a review
+of its in-game effects. Grant moderation through the matching player action.
+
+Choose a literal data-relative path with `mode: exact` or `mode: subtree`.
+An entire subtree includes files rendered into it by `configFiles`, so
+choose a narrower path that excludes them. For Operator, keep maintenance
+grants away from the data root, mod and plugin directories for every loader,
+startup files, passwords and mod-controlled inputs. Document how the game
+uses each file or setting in your module README.
+
+A primary panel administrator previews and approves the declarations.
+Only the bases you list receive additions. An optional recommendation needs
+its own activation. Test a rollout with an existing server on its previous
+revision. The panel compares the implementation in use on each server.
+Changing a provider policy, backing field, command or loader path can suspend
+the corresponding grants until a fresh review. Rolling back a change leaves
+the suspension in place.
+
 ### Version catalog (`spec.versions`)
 
 `spec.versions` declares the selectable game versions/flavors. The "New
@@ -700,9 +776,15 @@ customVersion:
     - { image: itzg/minecraft-server:java21 }
 ```
 
-Rules (checked by `gp-module validate`, the operator and the API, all
-through the shared `gameversion` module):
+The API, operator and `gp-module validate` share the version resolver and
+the checks on environment variables.
 
+- The typed version must fit in 32 characters. Use a loader ID of at most
+  40 lowercase letters, digits and internal hyphens. Use a shell variable
+  name of at most 128 characters for `versionEnv`. Reserve it for the
+  version. The validator rejects a name used for a password, an RCON or
+  registry credential, a mod ID list or a modpack variable. A loader can
+  still supply a fixed default such as `TYPE` that a pack overrides.
 - `pattern` is anchored (`^…$`) and uses only syntax Go and JavaScript
   read the same way: no inline flags (`(?i)`), named groups, `\A`, `\z`,
   `\Q…\E`, `\p{…}` or `[[:class:]]`. The dashboard checks the typed
@@ -858,9 +940,11 @@ writing or revising a module:
   version flows to servers that never overrode it.
 - `password` values are write-only in the dashboard: the API never returns a
   stored password, and the form shows an empty "Unchanged" input.
-- `min`/`max` (int) and `minLength`/`maxLength` (string, password) are
-  checked in the form for early feedback; the operator re-checks them and is
-  authoritative.
+- Integer bounds are inclusive. For strings and passwords, `minLength`
+  and `maxLength` count UTF-8 bytes. Removing an override restores the
+  template default. A required field must still resolve to a value.
+  The operator uses Go's `strconv.ParseBool` for booleans. Prefer
+  `"true"` and `"false"` in module examples.
 - **Removing or renaming a field orphans it.** A server that stored a value
   for the old name keeps that key in `spec.config`, and the operator rejects
   unknown keys: the server reports `invalid config: unknown config keys ...`
@@ -944,11 +1028,21 @@ Materialization rules:
   the GameServer (phase `Failed`, message on the `Ready` condition)
   instead of materializing a pod that ignores user intent. Fixing
   `spec.config` recovers automatically.
-- **`password` fields never appear inline in the pod spec.** Values
-  are stored in an owned `<server>-config` Secret and injected via
-  `SecretKeyRef`.
-- **Precedence**: template `env` < schema-resolved config <
-  GameServer `spec.env` — an explicit env override always wins.
+- **Keep credentials private.** Declare `type: password` for credentials.
+  For environment fields the operator writes the value to the owned
+  `<server>-config` Secret and uses `secretKeyRef`. It applies that rule
+  to fields feeding `rcon.passwordEnv` or a provider's `apiKeyEnv` too.
+  Use a valid Kubernetes Secret key for each such field. Keep passwords
+  out of defaults, examples, choices and placeholder text.
+- Before changing a populated password field's target, console variable or
+  provider, clear the protected value on the old revision. Apply the revision,
+  then supply a fresh credential for that recipient. Check raw environment
+  overrides as well. Reusing a credential variable for a modpack project ID
+  prevents legacy pack discovery.
+- **Ordinary environment precedence** runs from template and version
+  defaults to schema-resolved config and then explicit `spec.env` values.
+  Gameplane reserves managed content and console variables. Select packs,
+  IDs and passwords through their dedicated controls.
 - **`target: file` fields feed `configFiles` templates** instead of
   becoming env vars — see the next section.
 - **`envName` exports a field under another env var name.** By default
@@ -1247,6 +1341,14 @@ operator retries until the grant matches. Each server needs its own
 annotation, including a server recreated with the same name. A template
 that explicitly references `<server>-rcon` also requires a grant. Generated
 credentials continue to work automatically.
+
+Use a dedicated Secret. An unowned Secret can carry grants for several
+servers. The generated name `<server>-rcon` also permits a Secret owned
+solely by that GameServer. Leave the grant off automatically generated
+passwords. Adding a grant reserves the Secret for explicit use and prevents
+automatic rotation or removal. The operator checks the exact key, Secret UID,
+resource version and type. A backup destination, tunnel credential, panel
+service Secret or other server's credential cannot supply this password.
 
 Removing the annotation blocks starts and pod-template updates that use the
 reference. An existing GameServer can still stop. Its ordinary scale-down
@@ -1634,91 +1736,168 @@ capabilities:
   declaring it has no effect since the operator has no transport to run
   it over and scales straight down instead.
 
-> The agent has **no per-game special-casing** — every capability above
-> (and the two below) comes from this block. A template that declares
-> nothing reports those features unsupported and the UI hides them.
-
 #### Actions
 
-`capabilities.actions` declares named operator buttons on the server
-detail page. Each runs a console command built from a Go `text/template`
-rendered with the parameters the user fills in, sent over RCON.
+Define each action in `spec.capabilities.actions`. Primary panel admins can
+run supported controls on servers using the installed Module. To delegate
+a new command, declare the corresponding `actions.run` permission and
+submit it for [approval](#server-permissions-specserveraccess). For example,
+the following Minecraft Java fragment offers two independent permissions
+on a template with working RCON.
 
 ```yaml
-capabilities:
-  actions:
-    - id: broadcast                 # stable, unique within the template
-      displayName: Broadcast message
-      description: Send a chat message to everyone.   # shown in the dialog
-      icon: megaphone               # optional lucide-react icon name
-      command: "say {{.Params.message}}"
-      params:
-        - name: message             # referenced as {{.Params.message}}
-          displayName: Message
-          type: string              # string | int | bool | enum
-          required: true
-    - id: set-weather
-      displayName: Set weather
-      command: "weather {{.Params.weather}}"
-      confirm: false                # require a confirm step in the UI
-      danger: false                 # red styling for destructive actions
-      params:
-        - name: weather
-          type: enum
-          enum: ["clear", "rain", "thunder"]
-          default: clear
-    - id: save-world
-      displayName: Save world
-      command: "save-all"           # no params is fine
-    - id: announce-restart
-      displayName: Announce restart
-      group: Server                 # buttons are grouped by this label
-      danger: true
-      commands:                     # a sequence, run in order
-        - 'say "Server restarting in 60s"'
-        - "save-all"
-        - "stop"
+spec:
+  capabilities:
+    actions:
+      - id: broadcast
+        displayName: Broadcast message
+        description: Send a chat message to everyone.
+        icon: megaphone
+        group: Server
+        command: "say {{.Params.message}}"
+        params:
+          - name: message
+            displayName: Message
+            type: string
+            required: true
+      - id: save-world
+        displayName: Save world
+        group: World
+        command: "save-all flush"
+  serverAccess:
+    permissions:
+      - id: send-announcement
+        action: actions.run
+        selector: {actionId: broadcast}
+      - id: save-now
+        action: actions.run
+        selector: {actionId: save-world}
 ```
 
-- **`command` vs `commands`** — set exactly one. `command` is a single
-  console command; `commands` is a sequence run in order (each a Go
-  template rendered with the same `.Params`), mirroring how
-  `capabilities.lifecycle.stop` and `capabilities.quiesce` express
-  sequences. A mid-sequence failure aborts the remaining steps.
-- **`group`** (optional) labels a section on the server detail page, so a
-  game with many actions reads as World / Server / Players groups rather
-  than one flat list. Ungrouped actions fall under a trailing "Actions"
-  section; if no action declares a group the card stays a flat list.
-- **`transport`** (optional, `rcon` | `stdin`) selects how the commands
-  reach the game. Empty resolves to `rcon` when `rcon.protocol` isn't
-  `none`, else `stdin`. Stdin actions are written to the game container's
-  stdin via pod-attach — this is what lets a `consoleMode: pty` game
-  (Terraria, Don't Starve Together) carry actions at all. Stdin is
-  **fire-and-forget**: no output is returned inline (it appears in the
-  Console tab), so the dashboard shows "sent" rather than command output.
-- Parameter values are validated by `type` and sanitized before
-  rendering: CR/LF, other control characters and the shell/RCON metacharacters ``; & | $ ` \ " '`` are rejected so a value
-  can never chain a second console command. `int`/`bool`/`enum` values
-  must parse/match; missing optional params fall back to `default`. The
-  same validation runs on both transports and on both the API and the
-  agent — the shared `gameaction` module — so neither is trusted blind.
-- A command template that fails to parse disables only that one action
-  (logged), never the whole panel.
-- **`currentFrom`** (optional, on a param) names a
-  `capabilities.status.metrics[].id`. When the dialog opens, the dashboard
-  pre-fills the param with that metric's live value, so a "set" action
-  starts on the current setting. An `enum` param takes the option that
-  matches case-insensitively (a reading of `Easy` selects `easy`), a `bool`
-  takes `true`/`false` and an `int` takes an integer. With no reading, or
-  no valid match, the param falls back to `default`; the user's own choice
-  always wins. Readings come from the Status metrics below, so they need
-  RCON. Minecraft's `set-difficulty` uses `currentFrom: difficulty`.
+The panel checks `server.view`, `actions.run`, the current definition and
+any extra permissions on that GameServer UID. Review the transport, input
+schema, game commands and effects before approving a permission. A Block
+on the action or a required operation still applies. The primary admin's
+installation access depends on a live template or pinned copy with a
+single controlling Module and verified access evidence. A manually created
+template still needs an approved mapping. Installing a module grants
+nothing to a server Administrator, owner or fleet writer.
+
+**Which commands can I propose?** A module can supply its own game verbs.
+For example, `SaveWorld` and `weather {{.Params.weather}}` can be separate
+permissions. Use a fixed verb and simple arguments separated by spaces.
+An argument can be a literal or a declared `{{.Params.name}}` placeholder,
+optionally in double quotes. The [classifier](../gp-module/pkg/serveraccess/module_commands.go)
+rejects command chaining, arbitrary template expressions and known command
+dispatchers. A closed Terraria time enum and specific Don't Starve Together
+expressions have dedicated checks. Verify the behavior of the game's
+plugins and aliases yourself before delegating a new command.
+
+Some commands have exact mappings. Keep the spelling, quoting and
+parameter names shown here.
+
+| Command template | Additional checks |
+| --- | --- |
+| `mp_pause_match`, `mp_unpause_match` | Review pause and resume individually. |
+| `say {{.Params.message}}`, `say "{{.Params.message}}"`, `AdminBroadcast {{.Params.message}}` | Match the game's expected quoting and declare the message parameter. |
+| `save-all flush` | Use the full Minecraft Java command, including `flush`. |
+| `/kick {{.Params.player}} {{.Params.reason}}` | `players.kick` and `players.roster` |
+| `/ban {{.Params.player}} {{.Params.reason}}` | `players.ban` and `players.bans`, plus `players.roster` for a connected player |
+| `/unban {{.Params.player}}` | `players.unban` and `players.bans` |
+| `stats` | Only `game: vintage-story`, action ID `server-stats`, Source RCON, no parameters and `players.count`. |
+| `exec {{.Params.cfg}}`, `op {{.Params.player}}`, `/mute {{.Params.player}}` | Require `console.send` on the server's console and `logs.live`. |
+
+Kick and Ban check a fresh roster before dispatch. Prefer the
+[standard player controls](../specs/039-per-server-access/contracts/permission-catalog.md#operations)
+for moderation and the power controls for stops and restarts. The validator
+rejects attempts to publish bare `kick`, `ban`, `pardon` or `shutdown` as
+ordinary buttons. Renaming an action or putting the command in a metric
+does not authorize its effects.
+
+Use one `command` or a nonempty `commands` sequence. The panel checks every
+step before dispatch. A sequence cannot mix different protected effects
+or perform moderation. Minecraft Java's installed announce/save/stop
+sequence requires `power.stop`. The supported restart controls in Rust,
+Palworld and V Rising require `power.restart`. A round restart in CS2
+changes the match only. Use the dedicated power controls when delegating
+server lifecycle changes.
+
+Raw player lists, ban lists and actions without a usable target check stay
+unavailable. A new spelling of a kick command cannot establish support for
+that game's player identifiers. Use a supported player list and the exact
+moderation mapping. Review changed permissions again before delegating
+them, even if only the panel's interpretation of the effect has changed.
+
+**Transport and replies.** Set `transport` to `rcon` or `stdin`. If omitted,
+the panel uses RCON when `rcon.protocol` is set to a value other than
+`none`, otherwise stdin. Stdin requires a PTY console and uses pod attach.
+A successful stdin write acknowledges delivery only. RCON normally returns
+an acknowledgement too. The panel can return `Saved the game` for a
+recognized flush acknowledgement or `Players online: N / M` for the
+authorized Vintage Story query. The rest of the game's reply stays private.
+Reading console output requires separate access.
+
+**Parameters and presentation.** Use Go `text/template` expressions such
+as `{{.Params.message}}`. The API validates declared values before dispatch.
+The RCON agent also checks the command definition and validates the values
+before rendering. A required parameter must have a value. A missing value
+can use its declared `default`. Strings are limited to 512 characters.
+String and enum values reject control characters and shell or RCON
+metacharacters. Integers, booleans and enums must match their types.
+If a command template fails to parse, the agent disables that action.
+
+Use `group` to organize buttons and `icon` for a Lucide icon name. Set
+`confirm: true` to require confirmation or `danger: true` to style a destructive
+button. Both flags are optional booleans. Quoted values such as `"false"`
+make a selected action unavailable for review and execution. A parameter's
+`currentFrom` can name a live status metric. The dashboard uses an available
+reading until the user edits the value. Without a usable reading it falls
+back to the default. The user needs access to that metric separately.
+
+##### Quick action exceptions
+
+Even a primary panel admin cannot use these buttons. The [module revision
+reviewed for the cutover](https://github.com/GameplanePanel/module/tree/3e3197ec30f73cb1a4b0da52f16c971614872e9c)
+declares 124 actions across 26 games. The [panel checks](../api/internal/access/shipped_commands_test.go)
+cover each action and withhold the 26 below. A Block, a missing prerequisite
+or an unavailable transport can hide more actions on a particular server.
+
+| Module | Withheld action IDs | Reason |
+| --- | --- | --- |
+| `ark-survival-ascended` | `kick-player`, `ban-player` | The panel cannot verify the EOS ID against a current roster. |
+| `ark-survival-evolved` | `kick-player` | The game command has no verified target mapping. |
+| `conan-exiles` | `list-players`, `list-bans`, `kick-player`, `ban-player` | Both lists return raw data. The moderation commands lack verified target mappings. |
+| `dayz` | `kick-player` | The numbered kick command lacks a verified mapping to a live connection. |
+| `factorio` | `ban-player`, `unban-player` | Both require a ban list. This module provides an online roster only. |
+| `left-4-dead-2` | `kick-player` | The user argument lacks a verified target mapping. |
+| `minecraft-bedrock` | `list-players`, `allow-player`, `disallow-player`, `kick-player` | The roster is raw. The panel lacks a verified allowlist view and kick target. |
+| `project-zomboid` | `kick-player`, `ban-player`, `unban-player` | The game commands lack verified target mappings and a ban list. |
+| `squad` | `kick-player` | The admin command lacks a verified target mapping. |
+| `terraria` | `kick-player`, `ban-player` | The panel cannot check a fresh roster or a ban list. |
+| `the-isle` | `kick-player` | The user argument lacks a verified target mapping. |
+| `unturned` | `list-players`, `kick-player` | The roster is raw and the kick command lacks a verified target mapping. |
+| `vintage-story` | `list-players`, `kick-player` | The client list is raw and the kick command lacks a verified target mapping. |
+
+Use the scoped player controls where available. Raw output requires separate
+console access. To add a moderation action, provide a supported command and
+player lookup, verify the intended target on the running server and test the
+required views and Blocks. Granting `actions.run` alone cannot enable it.
 
 #### Status
 
-`capabilities.status.metrics` declares live readouts on the Overview
-tab. Each runs an RCON command and extracts a value via a named-group
-regex (the group must be `value`).
+`capabilities.status.metrics` declares live readouts on Overview. Use one
+read-only query and exactly one named regex group called `value`. Both
+the effective permission and the running agent must agree on the readout.
+Keep the game, protocol, command and extraction rule together during rollout.
+The dashboard withdraws the label and any automatic command prefill if the
+user loses `metrics.view` for that ID. An edit the user typed stays in the
+dialog while the command and its parameters are otherwise unchanged.
+
+Review the effect of the query before publishing. In Minecraft, `difficulty`
+reads the current setting and `difficulty hard` changes it. Use a named
+action for the latter. Never use a roster, settings dump or moderation
+command as a metric. This rule also applies to automatic monitoring, which
+can run without an open dashboard.
 
 ```yaml
 capabilities:
@@ -1735,10 +1914,17 @@ capabilities:
         unit: ""                    # optional suffix, e.g. "ms", "TPS"
 ```
 
-Values are cached for a few seconds. A metric whose command errors or
-doesn't match this cycle is shown with an empty value rather than
-dropped, so the panel layout stays stable. When the game has no RCON the
-endpoint returns nothing and the dashboard omits the panel.
+The agent caches on-demand values for five seconds per readout. A failed
+query or a missing regex match leaves an empty value. For a monitored
+game, Overview uses the agent's existing samples. Opening the page does
+not schedule another monitoring cycle.
+
+Readouts that can disclose a player count need `players.count` as well as
+`metrics.view`. The reviewed Minecraft Java `list` extraction captures only
+the number in `There are (?P<value>\d+) of a max`. Keep the shipped
+Palworld frame-rate rule when granting FPS alone. Other extractions from
+that adapter's `metrics` response can include player counts. A Block on
+either required action hides the readout.
 
 Add `performance` to a metric that measures how well the game runs, so it is
 also exported to Prometheus and can raise alerts:
@@ -2037,6 +2223,12 @@ data:
   token: <base64-encoded-api-token>
 ```
 
+Use one independent namespace Secret per provider. It must have no owner
+references or RCON grants. Keep it separate from server environment inputs,
+tunnel and backup credentials, generated Secrets and panel infrastructure.
+A missing optional Secret permits an anonymous install. An existing Secret
+reserved for a different consumer prevents the workload from starting.
+
 The agent mounts the Secret read-only at `/etc/gameplane/mod-creds/factorio/`
 and transparently appends `username` and `token` query parameters to mod portal
 download links (`https://mods.factorio.com/download/<mod>/<release id>`) during
@@ -2070,9 +2262,26 @@ Env-mode providers can also declare these `modpacks` fields (all optional):
 | `adoptVersionFile` | `{ path, field }`: JSON file and top-level field where the image records the installed pack version (`.modrinth-modpack-manifest.json`, `versionId`). Lets Gameplane adopt servers that already run an unpinned pack and pin them to that version. |
 | `installMarkers` | Files relative to the data mount in which the image records a finished install without checking that the mods are still there (`.ftb-installed` for itzg FTBA). The mods live on their own volume per version and loader, so removing a pack or changing the server version leaves these files next to an empty mods folder and the image would skip the install. Before each start with the pack applied, the operator deletes the listed files when the mods mount is empty (`lost+found` and its own wipe markers do not count), and the image installs the pack again. Max 4 entries, each max 128 characters, no absolute path, no `..`. Omit for installers that check their files themselves (mc-image-helper for Modrinth and CurseForge). |
 
-Provider-level `modpacksOnly: true` hides the provider from the Mods tab and offers it only in Modpacks (FTB has packs but no single-mod listing). `provider: ftb` is a keyless, modpack-only registry; pair it with `modpacksOnly: true`, `refEnv: FTB_MODPACK_ID`, `versionEnv: FTB_MODPACK_VERSION_ID`, `installMarkers: [.ftb-installed]` and `env: [{ name: TYPE, value: FTBA }]` on the itzg image.
+Use `modpacksOnly: true` for a provider such as FTB that offers packs
+through the game image. The dashboard lists it under Modpacks. The API
+rejects individual installs and updates for that provider. A provider
+declaring `modpacks` without `refEnv` still installs individual dependencies
+through the ordinary mod workflow. The FTB example below uses the itzg
+image and `installMarkers: [.ftb-installed]`.
 
 Once a server has a pack in `spec.modpack`, the operator drops every env name declared in any provider's `modpacks` block (`refEnv`, `versionEnv`, `apiKeyEnv`, `env[].name`) from its `spec.env` and renders only the active pack's set, so a module never needs to guard against two packs. The active pack lives in `GameServer.spec.modpack`, not `spec.env`.
+
+Reserve `idList.env`, `refEnv`, `versionEnv`, `apiKeyEnv` and pack
+`env[].name` for the corresponding content controls. This also applies to
+configuration keys mapped to those names through `envName`. The panel hides
+a provider key even when a legacy field has `type: string`. Leave credentials
+out of defaults and examples. Use the dedicated provider Secret.
+
+For an ID list in append mode, the exact format ` -mods={{ids}}` allows a
+separate, plain launch argument value. Keep mod flags, quoting, substitutions
+and escapes out of that value. Use Mods to change the IDs. Migrate old raw
+overrides before cloning or restoring a server. A copy must pass the
+destination's current content and placement checks.
 
 ```yaml
 - provider: curseforge
@@ -2115,11 +2324,13 @@ when another sleeping game can start. [Cold-wake qualification](wake-qualificati
 
 On a server, only an admin can add, change or remove a probe that runs a
 command (`exec`), because the command runs in the game container. An admin here
-is a user with the admin role, or with every permission (`*`) on the server's
-namespace. Other users can set `httpGet`, `tcpSocket` and `grpc` probes, and
+is a user with the built-in Administrator role for the whole panel. No
+settings permission covers these commands, so they cannot be delegated. Other
+users can set `httpGet`, `tcpSocket` and `grpc` probes, and
 change the timing of a template's `exec` probe as long as its command stays the
 same. When they edit the server they keep a command an admin set, and they
-cannot clone a server that has one.
+cannot clone a server that has one. A restore into a new server keeps the
+probes of its source.
 
 ### Storage layout
 

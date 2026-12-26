@@ -10,11 +10,18 @@ nativeRBAC:
   remoteClusters: false
   runtimeSecretNames: [oidc-production]
   gameSecretManagement: false
+  backupDestinationNames: [restic-prod]
   podAttach: false
   operatorStopAttach: true
   snapshotContentReclamation: false
   additionalAPIGameNamespaces: [tenant-b]
 ```
+
+With Secret management disabled, set `backupDestinationNames` to the names of pre-provisioned Restic Secrets labelled `gameplane.local/backup-destination=true`. The API can get each named Secret, including credentials, in every configured API game namespace. It cannot list or change them. Leave this list empty for no Secret access. Set the server's `spec.backupPolicy.repoRef.name` to the approved destination so a delegated operator can resume schedules using it. The API verifies the destination UID and pins it on admission. No implicit first destination is chosen without list access.
+
+Use a dedicated Secret for each destination. Gameplane ignores Secrets owned by a GameServer, marked for RCON, or labelled for a second service such as an authentication provider, gateway or notification sink. Infrastructure names such as `gameplane-sftp-service-token`, the configured SFTP host key and `gameplane-agent-ca` are reserved. An external Secret controller may own a dedicated destination.
+
+Provide nonempty `repo` and `password` keys. SFTP repositories also require `ssh-privatekey` and `known_hosts`. A role with only `destinations:use` sees the name and UID of each selected, usable destination. Replacing the Secret requires a new selection. If a key is missing, a user with `destinations:read` can still locate the incomplete destination and arrange for its credentials to be restored.
 
 | Kubernetes identity | Resources and allowed actions | Boundary |
 | --- | --- | --- |

@@ -149,6 +149,17 @@ func (r *GameServerReconciler) planHostportSentinel(ctx context.Context, gs *gam
 			return sentinelPlan{}, err
 		}
 	}
+	ownedGames, err := serverListenerPods(ctx, reader, gs, "gameplane-game", gamePods.Items)
+	if err != nil {
+		return sentinelPlan{}, err
+	}
+	var ownedSentinels []corev1.Pod
+	if idle == idleAsleep {
+		ownedSentinels, err = serverListenerPods(ctx, reader, gs, sentinelValue, sentinelPods.Items)
+		if err != nil {
+			return sentinelPlan{}, err
+		}
+	}
 	plan := sentinelPlan{}
 	hostportPending := func(reason, message string) {
 		plan.hostportCondition = hostportCondition(gs, reason, message, false)
@@ -158,7 +169,7 @@ func (r *GameServerReconciler) planHostportSentinel(ctx context.Context, gs *gam
 	// this during sleep also avoids rolling an already-running game merely to
 	// add the new affinity after an operator upgrade.
 	if nodeName == "" && idle == idleAsleep {
-		for _, pod := range gamePods.Items {
+		for _, pod := range ownedGames {
 			if pod.Name == gs.Name+"-0" && pod.Spec.NodeName != "" {
 				nodeName = pod.Spec.NodeName
 				break
@@ -177,7 +188,7 @@ func (r *GameServerReconciler) planHostportSentinel(ctx context.Context, gs *gam
 			}
 			gs.Annotations[hostportNodeAnnotation] = nodeName
 			gs.Annotations[hostportNodeUIDAnnotation] = string(node.UID)
-			if err := r.Patch(ctx, gs, client.MergeFrom(base)); err != nil {
+			if err := r.Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 				return sentinelPlan{}, err
 			}
 		}
@@ -199,14 +210,14 @@ func (r *GameServerReconciler) planHostportSentinel(ctx context.Context, gs *gam
 		if !hostportNodeReady(node) {
 			plan.blockGame = true
 			if idle == idleAsleep {
-				for _, pod := range sentinelPods.Items {
+				for _, pod := range ownedSentinels {
 					if pod.Spec.NodeName == nodeName && pod.DeletionTimestamp.IsZero() && pod.Status.Phase == corev1.PodRunning {
 						plan.wantSentinel = true
 						break
 					}
 				}
 			}
-			for _, pod := range gamePods.Items {
+			for _, pod := range ownedGames {
 				if pod.Name == gs.Name+"-0" && pod.Spec.NodeName == nodeName && pod.DeletionTimestamp.IsZero() && pod.Status.Phase == corev1.PodRunning {
 					plan.blockGame = false
 					break
@@ -222,17 +233,17 @@ func (r *GameServerReconciler) planHostportSentinel(ctx context.Context, gs *gam
 		if err != nil && !apierrors.IsNotFound(err) {
 			return plan, err
 		}
-		if len(gamePods.Items) != 0 || (err == nil && (ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.ObservedGeneration < ss.Generation || ss.Status.Replicas != 0)) {
+		if len(gamePods.Items) != 0 || (err == nil && (!currentServerWorkload(&ss, gs) || ss.Spec.Replicas == nil || *ss.Spec.Replicas != 0 || ss.Status.ObservedGeneration < ss.Generation || ss.Status.Replicas != 0)) {
 			hostportPending("GameDraining", "Waiting for the game Pod to disappear before acquiring its Hostport.")
 			return plan, nil
 		}
 		plan.wantSentinel = true
-		plan.hostportCondition = hostportListenerCondition(gs, sentinelPods.Items, nodeName)
+		plan.hostportCondition = hostportListenerCondition(gs, ownedSentinels, nodeName)
 		plan.routeToSentinel = plan.hostportCondition.Status == metav1.ConditionTrue
 		return plan, nil
 	}
 	var dep appsv1.Deployment
-	err := reader.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-waker"}, &dep)
+	err = reader.Get(ctx, client.ObjectKey{Namespace: gs.Namespace, Name: gs.Name + "-waker"}, &dep)
 	if err != nil && !apierrors.IsNotFound(err) {
 		return plan, err
 	}
@@ -241,7 +252,7 @@ func (r *GameServerReconciler) planHostportSentinel(ctx context.Context, gs *gam
 		hostportPending("SentinelDraining", "Waiting for the sentinel Deployment and Pods to disappear before scheduling the game on its endpoint node.")
 		return plan, nil
 	}
-	plan.hostportCondition = hostportListenerCondition(gs, gamePods.Items, nodeName)
+	plan.hostportCondition = hostportListenerCondition(gs, ownedGames, nodeName)
 	return plan, nil
 }
 

@@ -78,10 +78,12 @@ func (a *Auditor) deferWrite(ctx context.Context, e Event) bool {
 	if len(l.queue) >= lateWriteMax {
 		return false
 	}
+	e.attribution = currentAttribution(ctx)
 	l.queue = append(l.queue, e)
 	if l.idle == nil {
 		l.idle = make(chan struct{})
-		// The request ends before the worker does: keep only its values.
+		// The request ends before the worker does: keep only its values. Each
+		// event brings its own attribution (see writeLate).
 		go a.writeLate(context.WithoutCancel(ctx))
 	}
 	return true
@@ -101,7 +103,11 @@ func (a *Auditor) writeLate(ctx context.Context) {
 		e := l.queue[0]
 		l.mu.Unlock()
 
-		err := a.tryInsert(ctx, e)
+		// The worker's context belongs to the first deferred request. Index
+		// this event under its own request's scope.
+		eventCtx := withAttribution(ctx)
+		attribute(eventCtx, e.attribution)
+		err := a.tryInsert(eventCtx, e)
 		if neverWritten(err) {
 			time.Sleep(lateWritePause)
 			continue

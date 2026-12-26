@@ -69,7 +69,8 @@ func TestGameServer_TeamFortress2_RCON(t *testing.T) {
 				"port":        int64(27015),
 				"passwordEnv": "SRCDS_RCONPW",
 			},
-			"consoleMode": "rcon",
+			"consoleMode":  "rcon",
+			"serverAccess": fixtureCommandDeclaration("broadcast"),
 			"capabilities": map[string]any{
 				"lifecycle": map[string]any{
 					"stop": []any{"quit"},
@@ -126,6 +127,7 @@ func TestGameServer_TeamFortress2_RCON(t *testing.T) {
 
 	requireAgentReady(t, ns, gsName)
 	waitAgentReachable(t, cli, gsName)
+	approveFixtureCommand(t, cli, "local", ns, gsName, tmplName)
 
 	resp, body, err := cli.Post(
 		fmt.Sprintf("/servers/%s/actions/run", gsName),

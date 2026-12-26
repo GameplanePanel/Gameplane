@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -68,7 +67,7 @@ func wantMessage(t *testing.T, gotStatus int, body []byte, status int, id string
 // --- T028: role changes are hand-set, every response carries roleSource ---
 
 func TestUsersRoleSource_PatchRoleSetsManual(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "rs-patch-role", "viewer", "")
 	linkSSO(t, store, id, "rs-patch-role", db.RoleSourceSSO)
 
@@ -90,7 +89,7 @@ func TestUsersRoleSource_PatchRoleSetsManual(t *testing.T) {
 
 // FR-010: setting the same role again still marks it hand-set.
 func TestUsersRoleSource_PatchSameRoleSetsManual(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "rs-same-role", "viewer", "")
 	linkSSO(t, store, id, "rs-same-role", db.RoleSourceSSO)
 
@@ -105,7 +104,7 @@ func TestUsersRoleSource_PatchSameRoleSetsManual(t *testing.T) {
 
 // A PATCH without role leaves the source alone.
 func TestUsersRoleSource_PatchWithoutRoleKeepsSource(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	id := seedUser(t, store, "rs-display", "viewer", "")
 	linkSSO(t, store, id, "rs-display", db.RoleSourceSSO)
 
@@ -119,7 +118,7 @@ func TestUsersRoleSource_PatchWithoutRoleKeepsSource(t *testing.T) {
 }
 
 func TestUsersRoleSource_EveryResponseCarriesRoleSource(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Username: "rs-caller", Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	ssoID := seedUser(t, store, "rs-every-sso", "viewer", "")
 	linkSSO(t, store, ssoID, "rs-every-sso", db.RoleSourceSSOPending)
 	localID := seedUser(t, store, "rs-every-local", "viewer", "longenoughpw1")
@@ -129,19 +128,22 @@ func TestUsersRoleSource_EveryResponseCarriesRoleSource(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("list: %d %s", status, body)
 	}
-	var list []map[string]any
+	var list []userDTO
 	if err := json.Unmarshal(body, &list); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	want := map[float64]string{float64(ssoID): db.RoleSourceSSOPending, float64(localID): db.RoleSourceManual}
+	want := map[int64]string{ssoID: db.RoleSourceSSOPending, localID: db.RoleSourceManual}
 	for _, u := range list {
-		src, ok := u["roleSource"]
-		if !ok {
-			t.Fatalf("list entry %v has no roleSource", u)
+		if u.ID <= 0 || u.RoleSource == "" {
+			t.Fatalf("list entry %q has no ID or roleSource", u.Username)
 		}
-		if w, tracked := want[u["id"].(float64)]; tracked && src != w {
-			t.Fatalf("list entry %v: roleSource = %v, want %s", u["username"], src, w)
+		if w, tracked := want[u.ID]; tracked && u.RoleSource != w {
+			t.Fatalf("list entry %v: roleSource = %v, want %s", u.Username, u.RoleSource, w)
 		}
+		delete(want, u.ID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing expected accounts in list: %v", want)
 	}
 
 	// Create, PATCH and /users/me carry it too.
@@ -152,7 +154,7 @@ func TestUsersRoleSource_EveryResponseCarriesRoleSource(t *testing.T) {
 		body   any
 		want   string
 	}{
-		{"create", http.MethodPost, "/users", map[string]any{"username": "rs-every-new", "password": "longenoughpw1"}, db.RoleSourceManual},
+		{"create", http.MethodPost, "/users", map[string]any{"username": "rs-every-new", "password": "longenoughpw1", "role": "viewer"}, db.RoleSourceManual},
 		{"patch", http.MethodPatch, usersPath(ssoID), map[string]any{"displayName": "Every"}, db.RoleSourceSSOPending},
 		{"me", http.MethodGet, "/users/me", nil, db.RoleSourceManual},
 	}
@@ -174,7 +176,7 @@ func TestUsersRoleSource_EveryResponseCarriesRoleSource(t *testing.T) {
 // --- T040: return to SSO control ---
 
 func TestUsersRoleSource_ReturnToSSOSetsPendingAndKeepsRole(t *testing.T) {
-	srv, store, sessions := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, sessions := newAdminUsersServer(t)
 	id := seedUser(t, store, "rs-return", "operator", "")
 	linkSSO(t, store, id, "rs-return", db.RoleSourceManual)
 	if _, _, err := sessions.Create(t.Context(), id); err != nil {
@@ -205,7 +207,7 @@ func TestUsersRoleSource_ReturnToSSOSetsPendingAndKeepsRole(t *testing.T) {
 }
 
 func TestUsersRoleSource_ReturnToSSORefusals(t *testing.T) {
-	srv, store, _ := newUsersServer(t, &auth.User{ID: 999, Role: "admin"})
+	srv, store, _ := newAdminUsersServer(t)
 	ssoID := seedUser(t, store, "rs-refuse-sso", "operator", "")
 	linkSSO(t, store, ssoID, "rs-refuse-sso", db.RoleSourceManual)
 	localID := seedUser(t, store, "rs-refuse-local", "viewer", "longenoughpw1")
@@ -243,15 +245,24 @@ func TestUsersRoleSource_ReturnToSSORefusals(t *testing.T) {
 // The target check of a role change applies: a delegated manager cannot
 // return a privileged account to SSO control; a full admin can.
 func TestUsersRoleSource_ReturnToSSOTargetCheck(t *testing.T) {
-	caller := pgUser(0, "users:manage")
+	caller := pgUser(0)
 	srv, store, _ := newUsersServer(t, caller)
-	caller.ID = seedUser(t, store, "rs-delegate", "viewer", "")
+	seedRole(t, store, "rs-manager", "users:manage", "users:profile:read", "roles:read")
+	caller.ID = seedUser(t, store, "rs-delegate", "rs-manager", "longenoughpw1")
+	bindAccountActor(t, store, caller, "rs-manager")
+	ordinary := seedUser(t, store, "rs-ordinary", assignedServersOnly, "")
+	pgBind(t, store, ordinary, assignedServersOnly)
+	linkSSO(t, store, ordinary, "rs-ordinary", db.RoleSourceManual)
+	status, body := doReq(t, http.MethodPatch, srv.URL+usersPath(ordinary), map[string]any{"roleSource": "sso"})
+	if status != http.StatusOK || storedSource(t, store, ordinary) != db.RoleSourceSSOPending {
+		t.Fatalf("delegated manager could not update ordinary account: %d %s", status, body)
+	}
 	seedRole(t, store, "rs-priv", "users:manage")
 	target := seedUser(t, store, "rs-priv-target", "viewer", "")
 	pgBind(t, store, target, "rs-priv")
 	linkSSO(t, store, target, "rs-priv-target", db.RoleSourceManual)
 
-	status, body := doReq(t, http.MethodPatch, srv.URL+usersPath(target), map[string]any{"roleSource": "sso"})
+	status, body = doReq(t, http.MethodPatch, srv.URL+usersPath(target), map[string]any{"roleSource": "sso"})
 	if status != http.StatusForbidden {
 		t.Fatalf("delegated manager on privileged target: %d %s, want 403", status, body)
 	}
@@ -259,8 +270,7 @@ func TestUsersRoleSource_ReturnToSSOTargetCheck(t *testing.T) {
 		t.Fatalf("refused request changed role_source to %q", src)
 	}
 
-	caller.Role = rbac.RoleAdmin
-	caller.Perms = nil
+	bindAccountActor(t, store, caller, rbac.RoleAdmin)
 	status, body = doReq(t, http.MethodPatch, srv.URL+usersPath(target), map[string]any{"roleSource": "sso"})
 	if status != http.StatusOK {
 		t.Fatalf("full admin: %d %s, want 200", status, body)

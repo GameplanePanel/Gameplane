@@ -38,6 +38,8 @@ export interface ServerActionDecl {
   confirm?: boolean;
   danger?: boolean;
   commands?: string[];
+  /** Canonical effect of an approved named action from the effective server template. */
+  moderation?: "kick" | "ban" | "unban";
   transport?: "rcon" | "stdin";
   group?: string;
 }
@@ -76,6 +78,7 @@ export interface ModLoaderDecl {
 // means install-by-URL only.
 export interface ModRegistryDecl {
   providers: ModProviderDecl[];
+  credentialsSecretRef?: { name: string };
 }
 
 // The closed set of built-in registry engines (mirrors ModProvider.Provider's
@@ -88,6 +91,7 @@ export type ModRegistryProvider =
   | "curseforge"
   | "hangar"
   | "factorio"
+  | "ftb"
   | "steam"
   | "spigot"
   | "github"
@@ -97,6 +101,8 @@ export type ModRegistryProvider =
 // One declared registry provider on a template.
 export interface ModProviderDecl {
   provider: ModRegistryProvider;
+  credentialsSecretRef?: { name: string };
+  modpacksOnly?: boolean;
   community?: string;
   // Required (>0) when provider is "steam" — facets Workshop browse/search
   // to this Steam app id. Ignored otherwise.
@@ -115,7 +121,11 @@ export interface ModProviderDecl {
 // provider. refEnv set = env-mode install (e.g. Minecraft/itzg
 // MODRINTH_MODPACK); empty = deps-mode (resolve + install the pack's deps).
 export interface ModpackDecl {
+  // Effective-template responses disclose the workflow without exposing environment variables.
+  mode?: "env" | "deps";
   refEnv?: string;
+  versionEnv?: string;
+  apiKeyEnv?: string;
   env?: { name: string; value?: string }[];
 }
 
@@ -159,6 +169,7 @@ export interface ModpackView {
   backupAvailable: boolean;
   // Name of the backup destination the pre-change backup uses; absent when none.
   backupDestination?: string;
+  backupDestinationUid?: string;
 }
 
 export interface ModpackInstallBody {
@@ -190,9 +201,8 @@ export interface CurseForgeShare {
 // lists) rather than the agent dropping files into a mods directory. Its
 // presence on a template is the dashboard's signal to render the
 // id-managed mods editor instead of the file-based install/list UI.
-// Mirrors ModIDListSpec (operator/api/v1alpha1/gametemplate_types.go); the
-// dashboard only needs to know this exists, not env/separator/format/mode
-// (those drive the operator's projection, not the UI).
+// The dashboard uses env, format and mode to protect custom configuration
+// fields shared with the operator's projection of the mod list.
 export interface ModIDListDecl {
   env: string;
   separator?: string;
@@ -207,6 +217,9 @@ export interface ModIDListDecl {
 // `idList` is mutually exclusive with path/loaders in practice — see
 // ModIDListDecl.
 export interface ModsCapability {
+  // Server-only hint for choosing the right mod directory when the current
+  // version is hidden. An empty string means no active loader.
+  activeLoader?: string;
   path?: string;
   loaders?: Record<string, ModLoaderDecl>;
   extensions?: string[];
@@ -331,7 +344,9 @@ export interface CustomVersionRule {
   displayName?: string;
   placeholder?: string;
   pattern: string;
-  versionEnv: string;
+  /** Scoped selections include runtime tags and omit the launch environment. */
+  selectionOnly?: boolean;
+  versionEnv?: string;
   loaders: CustomVersionLoader[];
   images: CustomVersionImage[];
   snapshotImages?: CustomVersionImage[];
@@ -345,7 +360,8 @@ export interface CustomVersionLoader {
 
 export interface CustomVersionImage {
   below?: string;
-  image: string;
+  image?: string;
+  runtimeTag?: string;
 }
 
 // A typed game version and the loader to run it with
@@ -413,6 +429,12 @@ export interface GameTemplate {
     categories?: string[];
     version: string;
     description?: string;
+    serverAccess?: {
+      permissions?: Array<{id: string; action: string; selector?: {field?: string; actionId?: string; path?: string; mode?: "exact" | "subtree"}}>;
+      roles?: Array<{id: string; displayName: string; permissions: string[]}>;
+      baseRoleAdditions?: Array<{baseRole: string; permissions: string[]}>;
+      baseRoleRecommendations?: Array<{baseRole: string; permissions: string[]}>;
+    };
     icon?: string;
     accentColor?: string;
     image: string;
@@ -434,10 +456,12 @@ export interface GameTemplate {
     // DNS SRV records published for servers of this template (spec 046).
     srv?: GameTemplateSRV[];
     logPath?: string;
+    /** Effective template projection for readers who cannot see the file path. */
+    hasGameLog?: boolean;
     consoleMode?: "rcon" | "pty" | "none";
     // authentication: whether the console requires a password (default true).
     // false means no password Secret is minted (e.g. Nuclear Option's loopback port).
-    rcon?: { protocol?: string; port?: number; authentication?: boolean };
+    rcon?: { protocol?: string; port?: number; authentication?: boolean; passwordEnv?: string; passwordSecretRef?: SecretKeyRef };
     probes?: ProbeSet;
     // Default pod shutdown time for this game, in seconds (1–600).
     terminationGracePeriodSeconds?: number;
@@ -453,6 +477,9 @@ export interface GameTemplate {
       target?: "env" | "file";
       // Env var the value is exported as instead of name (target "env").
       envName?: string;
+      // Authoritative only for a limited placement response. Full templates
+      // derive this from the environment written by the content controls.
+      contentControl?: "mods" | "modpack" | "appendMods" | "protected";
       autoFromMemoryLimit?: { percent: number };
       applyOnRestart?: boolean;
       // Bounds mirror the CRD ConfigField: min/max apply to int fields,
@@ -604,7 +631,7 @@ export interface IdleSpec {
 // -injected ephemeral capture container — see CaptureStatus.ready below.
 export interface CaptureConfiguration {
   enabled?: boolean;
-  // Seconds; 1..604800 (cluster max). Omit to use the cluster default (86400).
+  // Dashboard retention overrides accept 60..604800 seconds, subject to the site ceiling.
   retentionSeconds?: number;
 }
 
@@ -632,6 +659,8 @@ export type CapturePhase = "Pending" | "Running" | "Completed" | "Failed" | "Exp
 // capture has completed. startedAt/completedAt are "" (not null) until set
 // — the API's formatOptionalTime never emits null.
 export interface NetworkCapture {
+  controls?: { stop: boolean; download: boolean; delete: boolean };
+  uid: string;
   captureId: string;
   phase: CapturePhase;
   serverName: string;
@@ -664,6 +693,8 @@ export interface NetworkCaptureList {
 export interface InlineBackupPolicy {
   schedule: string;
   repoRef: { name: string; key: string };
+  powerPolicy?: "preserve" | "stop-copy-restart";
+  volumePolicy?: "primary-only" | "all-data";
   retention?: {
     keepLast?: number;
     keepHourly?: number;
@@ -703,9 +734,19 @@ export interface SecuritySettings { runAsUser?: SecurityIDStatus; runAsGroup?: S
 export interface GameServerSecurityStatus { desired?: SecuritySettings; applied?: SecuritySettings; pending?: boolean }
 export interface SecurityRiskNote { reason?: string }
 export interface GameTemplateSecurity { runAsUser?: number; runAsGroup?: number; fsGroup?: number; volumeOwnershipCheck?: VolumeOwnershipCheck; risky?: Partial<Record<SecuritySetting, SecurityRiskNote>> }
-export interface SecuritySettingsResponse { cluster: string; allowRootOverrides: boolean; present: boolean }
+export interface SecuritySettingsResponse {
+  cluster: string;
+  policyVersion?: string;
+  allowRootOverrides: boolean;
+  present: boolean;
+  canEnable?: boolean;
+  canDisable?: boolean;
+  restartImpact?: { visibleServers: number; partial: boolean };
+}
 
 export interface GameServer {
+  /** Transport only. Send alongside the reviewed resourceVersion as a header. */
+  settingsRevision?: string;
   metadata: ObjectMeta & { resourceVersion?: string };
   spec: {
     templateRef: { name: string };
@@ -860,7 +901,10 @@ export interface BackupCaptureManifest {
 }
 
 export interface Backup {
-  metadata: ObjectMeta;
+  metadata: ObjectMeta & {resourceVersion?:string};
+  accessTarget?: { name: string; uid: string };
+  canDownload?: boolean;
+  canRestore?: boolean;
   // strategy: restic-snapshot writes to a restic repo; volume-snapshot takes a
   // CSI snapshot and is restored by provisioning a NEW server from it.
   spec: { serverRef: { name: string }; strategy?: "restic-snapshot" | "volume-snapshot"; powerPolicy?: "preserve" | "stop-copy-restart"; volumePolicy?: "primary-only" | "all-data" };
@@ -869,6 +913,7 @@ export interface Backup {
     startTime?: string;
     completionTime?: string;
     snapshotID?: string;
+    snapshotReady?: boolean;
     size?: string;
     bytesAdded?: string;
     // Bytes of server data at capture; absent = unknown (spec 042).
@@ -879,6 +924,13 @@ export interface Backup {
 }
 
 export interface BackupSchedule {
+  apiVersion?: string;
+  kind?: string;
+  accessTarget?: {name:string;uid:string};
+  serverManaged?: boolean;
+  canToggle?: boolean;
+  canDelete?: boolean;
+  canOpenSettings?: boolean;
   metadata: ObjectMeta & {
     resourceVersion?: string;
     ownerReferences?: { kind: string; name: string; uid: string; controller?: boolean }[];
@@ -888,6 +940,10 @@ export interface BackupSchedule {
     schedule: string;
     repoRef?: { name: string; key: string };
     strategy?: "restic-snapshot" | "volume-snapshot";
+    volumeSnapshotClassName?: string;
+    startingDeadlineSeconds?: number;
+    concurrencyPolicy?: "Allow" | "Forbid" | "Replace";
+    quiesce?: boolean;
     powerPolicy?: "preserve" | "stop-copy-restart";
     volumePolicy?: "primary-only" | "all-data";
     suspend?: boolean;
@@ -950,6 +1006,7 @@ export interface RestoreUploadStatus {
 
 export interface Restore {
   metadata: ObjectMeta;
+  accessTarget?: { name: string; uid: string };
   // Exactly one of backupRef and upload is set.
   spec: {
     backupRef?: { name: string };
@@ -993,10 +1050,15 @@ export interface Restore {
 // BackupDestination is a labelled Kubernetes Secret holding restic repo
 // credentials. The API only ever returns a redacted projection — the
 // password is never shipped to the browser; `hasPassword` confirms it
-// is stored. Mutating the password requires re-POSTing both fields.
+// is stored. Posting just the name and password preserves the connection settings.
 export interface BackupDestination {
   name: string;
+  uid?: string;
   url: string;
+  /** A query, fragment or part of the recipient was withheld. Never send the displayed value back. */
+  urlRedacted?: boolean;
+  /** Opaque, quoted precondition tied to the workload identity and Secret revision. */
+  version?: string;
   hasPassword: boolean;
   // sftp: destinations only: the SSH private key and known_hosts are stored
   // (never returned).
@@ -1017,6 +1079,18 @@ export type BuiltinRole = "admin" | "operator" | "viewer";
 // the oidc_links table; "local" = password-backed local account.
 export type UserProvider = "local" | "oidc" | "pending";
 
+/** Only a one-time creation or renewal response can carry the private URL. */
+export interface Enrollment {
+  userId: number;
+  status: "existing" | "pending" | "manual" | "emailed" | "emailFailed" | "sending";
+  setupUrl?: string;
+}
+
+export interface InvitationOptions {
+  setupLinks: boolean;
+  emailInvites: boolean;
+}
+
 // Where a user's role came from (spec 034, contracts/users-api.md): "sso" =
 // each sign-in applies the SSO group rules; "sso_pending" = returned to SSO
 // control, the rules apply at the next sign-in; "manual" = set by hand and
@@ -1025,11 +1099,16 @@ export type UserRoleSource = "sso" | "sso_pending" | "manual";
 
 export interface User {
   id: number;
+  editable?: boolean;
+  /** Only /users/me indicates a removed beta assignment. Never includes the target. */
+  accessResetNotice?: boolean;
   username: string;
   displayName: string;
   email: string;
   role: UserRole;
   provider?: UserProvider;
+  /** Server-projected renewal channel for an authorized issuer only. */
+  enrollment?: "manual" | "email";
   // Every user payload carries it; optional only so payloads typed before
   // spec 034 still type-check. The dashboard shows it for non-local users.
   roleSource?: UserRoleSource;
@@ -1480,6 +1559,10 @@ export interface DNSZone {
 
 // A named set of catalog permissions.
 export interface Role {
+  transferable?: boolean;
+  editable?: boolean;
+  deletable?: boolean;
+  selections?: Record<string,string[]>;
   name: string;
   description: string;
   builtin: boolean;
@@ -1491,6 +1574,8 @@ export interface Permission {
   key: string;
   label: string;
   namespaced: boolean;
+  broad?: boolean;
+  overlaps?: string[];
 }
 
 // Permissions grouped by resource, for the permission picker.
@@ -1517,6 +1602,7 @@ export interface List<T> {
 export type StorageCapacitySource = "node-ephemeral" | "openebs-lvm";
 
 export interface ClusterStats {
+  usage?: Partial<Record<"cpu" | "memory", { capacity: number; measuredCapacity: number; used?: number }>>;
   nodes?: number;
   totalStorageBytes?: number;
   usedStorageBytes?: number;
@@ -1561,6 +1647,12 @@ export interface NodeJoinInfo {
 }
 
 export interface ClusterRegistry {
+  /** Readable role or assignment scopes. "*" denotes the whole cluster. */
+  accessScopes?: string[];
+  registrationActions?: string[];
+  registrationUID?: string;
+  clusterOps?: boolean;
+  canReadSftp?: boolean;
   name: string;
   displayName: string;
   controlPlaneNamespace?: string;
@@ -1570,6 +1662,7 @@ export interface ClusterRegistry {
   lastCheckTime?: string;
   /** Explicit selected-cluster inventory capability; absent on older APIs. */
   canViewInventory?: boolean;
+  canViewHealth?: boolean;
 }
 
 export interface LoginProvider {
@@ -1596,20 +1689,22 @@ export interface PlayerCapabilities {
 }
 
 export interface PlayerEntry {
-  steamId: string;
+  steamId?: string;
+  name?: string;
+  targets?: Record<string,string>;
   faction?: string;
   displayName?: string;
 }
 
 export interface PlayersResp {
-  /** -1 when the agent cannot determine the player count. */
-  online: number;
-  /** -1 when the agent cannot determine the player cap. */
-  max: number;
+  /** Omitted for roster-only views. -1 when the agent cannot determine the count. */
+  online?: number;
+  /** Omitted for roster-only views. -1 when the agent cannot determine the cap. */
+  max?: number;
   players: string[];
   /** Structured roster (Nuclear Option): Steam ID, optional faction and resolved display name. Other games omit it. */
   entries?: PlayerEntry[];
-  asOf: string;
+  asOf?: string;
   capabilities: PlayerCapabilities;
 }
 
@@ -1620,6 +1715,7 @@ export interface ServerOperator {
 
 export interface BannedPlayer {
   name: string;
+  targets?: Record<string,string>;
   reason?: string;
   source?: string;
 }
@@ -1724,11 +1820,15 @@ export interface ModuleEntry {
 export interface SourceRef {
   name: string;
   type: ModuleSourceType;
+  versions?: string[];
+  latestVersion?: string;
 }
 
 export interface ModuleSource {
   metadata: ObjectMeta;
   spec: ModuleSourceSpec;
+  // A projected URL may omit private recipient data. Never send it over a changed transport.
+  urlRedacted?: boolean;
   status?: {
     lastSync?: string;
     modules?: ModuleEntry[];
@@ -1755,6 +1855,8 @@ export interface Module {
     phase?: ModulePhase;
     appliedVersion?: string;
     appliedDigest?: string;
+    verifiedDigest?: string;
+    verifyPolicy?: string;
     appliedTemplate?: string;
     previousVersion?: string;
     previousDigest?: string;

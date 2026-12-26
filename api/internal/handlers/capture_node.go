@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 	"github.com/go-chi/chi/v5"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,7 +24,11 @@ func (h *captureHandler) captureNodeDisable(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Request, enabled bool) {
-	k, ok := resolveCluster(w, req, h.reg)
+	suffix := ":capture-node-disable"
+	if enabled {
+		suffix = ":capture-node-enable"
+	}
+	k, ok := h.captureCluster(w, req, http.MethodPost, suffix)
 	if !ok {
 		return
 	}
@@ -48,9 +53,16 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 		httperr.WriteCode(w, req, http.StatusConflict, errors.New("server is terminating"))
 		return
 	}
+	if gs.GetResourceVersion() == "" || rbac.ValidateServerIdentity(req.Context(), scope.RequestedCluster(req), ns, name, string(gs.GetUID())) != nil {
+		http.NotFound(w, req)
+		return
+	}
 	reason := "node_diagnostics_opt_out"
 	if enabled {
 		reason = "node_diagnostics_opt_in_host_privileges"
+	}
+	if !h.requireCurrentCapture(w, req, k, name) {
+		return
 	}
 	// Record intent synchronously before granting host capabilities. A failed
 	// audit write prevents the exception; Kubernetes status remains separate.
@@ -62,6 +74,9 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 		httperr.Write(w, req, err)
 		return
 	}
+	if !h.requireCurrentCapture(w, req, k, name) {
+		return
+	}
 	_, err = k.Dynamic.Resource(kube.GVRs["servers"]).Namespace(ns).Patch(req.Context(), name, types.MergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
 		if h.auditWriteOrFail(w, req, req.Method, req.URL.Path, name, "node_diagnostics_update_failed", http.StatusInternalServerError) {
@@ -70,7 +85,16 @@ func (h *captureHandler) captureNodeOptIn(w http.ResponseWriter, req *http.Reque
 		return
 	}
 	if !enabled {
-		if err := h.stopActiveCaptures(req.Context(), k, ns, name); err != nil {
+		target := access.Target{UID: string(gs.GetUID()), Name: name, Namespace: ns}
+		active, err := activeCapturesForDisable(req.Context(), k, target, rbac.CaptureDuty{Node: true}, true)
+		if err == nil {
+			err = stopActiveCaptures(req.Context(), k, active)
+		}
+		if errors.Is(err, errScopeDenied) {
+			h.captureBackendDenied(w, req, name)
+			return
+		}
+		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
@@ -95,11 +119,5 @@ func (h *captureHandler) proxyNodeCaptureDownload(w http.ResponseWriter, req *ht
 		http.Error(w, "capture artifacts unavailable", http.StatusServiceUnavailable)
 		return http.StatusServiceUnavailable
 	}
-	u := url.URL{Scheme: "https", Host: string(host), Path: "/v1/targets/" + bound.UID + "/captures/" + bound.Capture + "/uids/" + bound.CaptureUID + "/file"}
-	resp, err := h.getCaptureFile(req, u.String())
-	if err != nil {
-		return writeCaptureFetchError(w, req, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	return streamCaptureResponse(w, req, resp, nc.Name)
+	return h.proxyFileDownload(w, req, host, bound)
 }

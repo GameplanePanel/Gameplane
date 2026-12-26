@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { defineMessages } from "react-intl";
 import { APIError } from "@/lib/api";
+import { watchSession } from "@/lib/browserSession";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { Users, type UserPreferencesUpdate } from "@/lib/endpoints";
 import { sanitizeCustomCss } from "@/lib/theme-sanitize";
@@ -470,6 +471,8 @@ export interface UseThemePreferencesResult {
    * server response.
    */
   updatePreferences: (patch: Partial<UserThemePreferences>) => void;
+  /** Detect a cookie change or a new sign-in since this editor opened. */
+  sessionChanged: () => boolean;
   isUpdating: boolean;
   /** Message of the last failed update, if any. */
   error: string | null;
@@ -495,6 +498,8 @@ export function useThemePreferences(
   );
   const [error, setError] = useState<string | null>(null);
   const intl = useOptionalIntl();
+  // A late rollback writes shared storage and can remount the previous user's CSS.
+  const [sessionChanged] = useState(watchSession);
   const pendingRetryRef = useRef<UpdateVars | null>(null);
   // Pulled into its own binding (rather than the optional-chain expression
   // inline) so the memo has a single, stable dependency to key off.
@@ -520,14 +525,14 @@ export function useThemePreferences(
     }
   }
   useEffect(() => {
-    if (!mePreferences) return;
+    if (!mePreferences || sessionChanged()) return;
     const cached = readThemePreferences();
     if (!cached || !themePreferencesEqual(cached, mePreferences)) {
       writeThemePreferences(mePreferences);
     }
     // An active preview stays on screen over the refreshed saved theme.
     applySavedThemeOrPreview(mePreferences);
-  }, [mePreferences]);
+  }, [mePreferences, sessionChanged]);
 
   // Re-resolve the base theme when the OS preference flips while in
   // "system". This subscribes for custom-colors themes too: a catalog
@@ -537,10 +542,12 @@ export function useThemePreferences(
     if (preferences?.appearanceMode !== "system") return;
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleChange = () => applySavedThemeOrPreview(readThemePreferences());
+    const handleChange = () => {
+      if (!sessionChanged()) applySavedThemeOrPreview(readThemePreferences());
+    };
     mq.addEventListener("change", handleChange);
     return () => mq.removeEventListener("change", handleChange);
-  }, [preferences?.appearanceMode]);
+  }, [preferences?.appearanceMode, sessionChanged]);
 
   const reportError = useCallback(
     (message: string) => {
@@ -553,9 +560,13 @@ export function useThemePreferences(
     [onError],
   );
 
-  const mutation = useMutation({
-    mutationFn: (vars: UpdateVars) => Users.updatePreferences(vars.body),
+  const { mutate, isPending } = useMutation({
+    mutationFn: (vars: UpdateVars) => {
+      if (sessionChanged()) throw new DOMException("Session changed", "AbortError");
+      return Users.updatePreferences(vars.body);
+    },
     onSuccess: (server) => {
+      if (sessionChanged()) return;
       pendingRetryRef.current = null;
       setError(null);
       const next = normalizeThemePreferences(server) ?? readThemePreferences();
@@ -565,6 +576,7 @@ export function useThemePreferences(
       applySavedThemeOrPreview(next);
     },
     onError: (err: unknown, vars) => {
+      if (sessionChanged()) return;
       // Revert the optimistic application.
       setPreferences(vars.previous);
       if (vars.previous) {
@@ -592,24 +604,21 @@ export function useThemePreferences(
   });
 
   // Replay a queued PUT once the browser reports connectivity again.
-  const mutateRef = useRef(mutation.mutate);
-  useEffect(() => {
-    mutateRef.current = mutation.mutate;
-  }, [mutation.mutate]);
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleOnline = () => {
       const pending = pendingRetryRef.current;
       if (!pending) return;
       pendingRetryRef.current = null;
-      mutateRef.current(pending);
+      if (!sessionChanged()) mutate(pending);
     };
     window.addEventListener("online", handleOnline);
     return () => window.removeEventListener("online", handleOnline);
-  }, []);
+  }, [mutate, sessionChanged]);
 
   const updatePreferences = useCallback(
     (patch: Partial<UserThemePreferences>) => {
+      if (sessionChanged()) return;
       const current = readThemePreferences() ?? preferences ?? DEFAULT_THEME_PREFERENCES;
       const next: UserThemePreferences = {
         ...current,
@@ -629,15 +638,16 @@ export function useThemePreferences(
         applySavedThemeOrPreview(next);
       }
       // …then the authoritative PUT.
-      mutation.mutate({ body: toUpdateBody(next), previous: current });
+      mutate({ body: toUpdateBody(next), previous: current });
     },
-    [preferences, mutation.mutate],
+    [preferences, mutate, sessionChanged],
   );
 
   return {
     preferences,
     updatePreferences,
-    isUpdating: mutation.isPending,
+    sessionChanged,
+    isUpdating: isPending,
     error,
   };
 }

@@ -22,14 +22,16 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 interface ModuleCardProps {
   cluster?: string;
   clusterDisplayName?: string;
-  canManage?: boolean;
+  canDeploy?: boolean;
+  readTemplates?: boolean;
+  installationOnly?: boolean;
   entry: CatalogEntry;
   // Verification posture for this entry, joined client-side from the
   // sources list by the parent (see lib/verify.verifyForEntry).
   verify?: EntryVerify;
-  onInstall: (entry: CatalogEntry) => void;
-  onUpgrade: (entry: CatalogEntry) => void;
-  onUninstall: (entry: CatalogEntry) => void;
+  onInstall?: (entry: CatalogEntry) => void;
+  onUpgrade?: (entry: CatalogEntry) => void;
+  onUninstall?: (entry: CatalogEntry) => void;
   onRemoveUpload?: (entry: CatalogEntry) => void;
   busy?: boolean;
 }
@@ -47,7 +49,9 @@ export function ModuleCard({
   entry,
   cluster = "local",
   clusterDisplayName = cluster,
-  canManage = true,
+  canDeploy = false,
+  readTemplates = false,
+  installationOnly = false,
   verify,
   onInstall,
   onUpgrade,
@@ -56,7 +60,7 @@ export function ModuleCard({
   busy,
 }: ModuleCardProps) {
   const intl = useOptionalIntl();
-  const { gameCodes, byName } = useGameCodes(cluster);
+  const { gameCodes, byName } = useGameCodes(cluster, readTemplates);
   const navigate = useNavigate();
   const deploy = async () => {
     await navigate({ to: "/servers/new", search: { template: entry.moduleName, cluster } });
@@ -84,7 +88,7 @@ export function ModuleCard({
     );
   };
 
-  const versionUnavailable = isVersionUnavailable(entry);
+  const versionUnavailable = !!onUpgrade && isVersionUnavailable(entry);
 
   // A module is in-flight if it's installed and the phase is actively
   // changing (neither Ready nor a terminal failure state). Failed is terminal
@@ -115,7 +119,7 @@ export function ModuleCard({
           />
           <div className="flex items-center gap-1.5">
             {verify && <VerifyBadge verify={verify} />}
-            <StatusPill entry={entry} />
+            <StatusPill entry={entry} update={versionUnavailable} />
           </div>
         </div>
         <div>
@@ -145,9 +149,9 @@ export function ModuleCard({
         )}
       </CardHeader>
       <CardContent className="flex flex-col gap-3 flex-1 py-0">
-        <p className="line-clamp-4 text-xs text-muted leading-[1.4]" title={entry.summary ?? undefined}>
+        {!installationOnly && <p className="line-clamp-4 text-xs text-muted leading-[1.4]" title={entry.summary ?? undefined}>
           {entry.summary ?? intl.formatMessage({ id: "web.components.modules.module_card.no_summary", defaultMessage: "No summary.", description: "Module card: text shown when a module has no summary" })}
-        </p>
+        </p>}
         {versionUnavailable ? (
           <div className="rounded border border-primary/40 bg-primary/10 px-2 py-1 text-[11px] text-primary">{intl.formatMessage({ id: "web.components.modules.module_card.pinned_to_vpinnedversion_no_longer_in", defaultMessage: "Pinned to v{pinnedVersion} — no longer in the catalog. Update to v{latestVersion}.", description: "Module card: sentence with pinnedVersion, latestVersion in div" }, { pinnedVersion: entry.pinnedVersion, latestVersion: entry.latestVersion })}</div>
         ) : entry.phase === "Failed" &&
@@ -170,12 +174,12 @@ export function ModuleCard({
         )}
       >
         <span className="font-mono">
-          {entry.sources.length === 1
+          {installationOnly ? entry.installedFrom : entry.sources.length === 1
             ? intl.formatMessage({ id: "web.components.modules.module_card.source_label", defaultMessage: "{name} ({type})", description: "Module card: module source name and type; {name} is the source name, {type} is the source type" }, { name: entry.sources[0].name, type: entry.sources[0].type })
             : intl.formatMessage({ id: "web.components.modules.module_card.sources_count", defaultMessage: "{count, plural, one {# source} other {# sources}}", description: "Module card: number of module sources; {count} is the count" }, { count: entry.sources.length })}
         </span>
         <div className="flex max-w-full flex-wrap items-center gap-1">
-          {entry.installed && entry.phase === "Ready" && entry.moduleName && (
+          {canDeploy && entry.installed && entry.phase === "Ready" && entry.moduleName && (
             <Button
               size="sm"
               variant="outline"
@@ -185,48 +189,48 @@ export function ModuleCard({
               <ExternalLink className="h-3.5 w-3.5" /> {cluster === "local" ? intl.formatMessage({ id: "web.components.modules.module_card.deploy_locally", defaultMessage: "Deploy locally", description: "Module card: button label to deploy the module to the local cluster" }) : intl.formatMessage({ id: "web.components.modules.module_card.deploy_to", defaultMessage: "Deploy to {cluster}", description: "Module card: button label to deploy the module to a remote cluster; {cluster} is the cluster name" }, { cluster: clusterDisplayName })}
             </Button>
           )}
-          {upgradeAvailable && entry.phase === "Ready" && (
+          {onUpgrade && upgradeAvailable && entry.phase === "Ready" && (
             <Button
               size="sm"
               onPress={() => onUpgrade(entry)}
-              isDisabled={busy || !canManage}
+              isDisabled={busy}
               className="h-8"
             >
               <ArrowUpCircle className="h-3.5 w-3.5" />{intl.formatMessage({ id: "web.components.modules.module_card.upgrade", defaultMessage: "Upgrade", description: "Module card: button that upgrades an installed module to its latest version; keep it short" })}</Button>
           )}
-          {versionUnavailable && (
+          {versionUnavailable && onUpgrade && (
             <Button
               size="sm"
               onPress={() => onUpgrade(entry)}
-              isDisabled={busy || !canManage}
+              isDisabled={busy}
               className="h-8"
             >
               <ArrowUpCircle className="h-3.5 w-3.5" />{intl.formatMessage({ id: "web.components.modules.module_card.update_to_vlatestversion", defaultMessage: "Update to v{latestVersion}", description: "Module card: sentence with latestVersion in Button" }, { latestVersion: entry.latestVersion })}</Button>
           )}
-          {!entry.installed && (
+          {onInstall && !entry.installed && (
             <Button
               size="sm"
               onPress={() => onInstall(entry)}
-              isDisabled={busy || !canManage}
+              isDisabled={busy}
               className="h-8"
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}{intl.formatMessage({ id: "web.components.modules.module_card.install", defaultMessage: "Install", description: "Module card: button that installs a module that is not installed yet; keep it short" })}</Button>
           )}
-          {entry.installed && (
+          {onUninstall && entry.installed && (
             <Button
               size="sm"
               variant="outline"
               onPress={() => onUninstall(entry)}
-              isDisabled={busy || !!inFlight || !canManage}
+              isDisabled={busy || !!inFlight}
               className="h-8"
             >{intl.formatMessage({ id: "web.components.modules.module_card.uninstall", defaultMessage: "Uninstall", description: "Module card: button that removes an installed module; keep it short" })}</Button>
           )}
-          {entry.sources.some((s) => s.type === "upload") && (
+          {onRemoveUpload && entry.sources.filter((s) => s.type === "upload").length === 1 && (
             <Button
               size="sm"
               variant="outline"
               onPress={() => onRemoveUpload?.(entry)}
-              isDisabled={busy || !canManage}
+              isDisabled={busy}
               className="h-8"
             >
               <Trash2 className="h-3.5 w-3.5" />{intl.formatMessage({ id: "web.components.modules.module_card.remove_upload", defaultMessage: "Remove upload", description: "Module card: button that removes an uploaded module bundle; keep it short" })}</Button>
@@ -290,7 +294,7 @@ function shortDigest(d: string): string {
   return algo ? `${algo}:${short}` : short;
 }
 
-function StatusPill({ entry }: { entry: CatalogEntry }) {
+function StatusPill({ entry, update }: { entry: CatalogEntry; update: boolean }) {
   const intl = useOptionalIntl();
   let label = intl.formatMessage({ id: "web.components.modules.module_card.status_available", defaultMessage: "available", description: "Module card: status chip for a module that is not installed" });
   let color: "default" | "success" | "accent" | "danger" | "warning" = "default";
@@ -298,14 +302,7 @@ function StatusPill({ entry }: { entry: CatalogEntry }) {
     if (entry.phase === "Ready") {
       label = intl.formatMessage({ id: "web.components.modules.module_card.status_installed", defaultMessage: "installed", description: "Module card: status chip for an installed module" });
       color = "success";
-    } else if (
-      entry.installed &&
-      entry.phase === "Failed" &&
-      entry.reason === "VersionUnavailable" &&
-      !!entry.pinnedVersion &&
-      !(entry.versions ?? []).includes(entry.pinnedVersion) &&
-      !!entry.latestVersion
-    ) {
+    } else if (update) {
       // Failed, but recoverable via an update — read as actionable, not broken.
       // Guarded on the pin genuinely being gone (not a stale status mid-re-pin)
       // and that a newer version is available.

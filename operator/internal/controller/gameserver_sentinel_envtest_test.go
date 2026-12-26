@@ -672,6 +672,11 @@ func TestGameServer_WakeOnConnectHostportNoHoldOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	gamePod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "wakehp-0", Namespace: ns, Labels: map[string]string{"app.kubernetes.io/name": "gameplane-game", "app.kubernetes.io/instance": gs.Name}}, Spec: corev1.PodSpec{NodeName: node.Name, Containers: []corev1.Container{{Name: "game", Image: "busybox"}}}}
+	var gameWorkload appsv1.StatefulSet
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(gs), &gameWorkload); err != nil {
+		t.Fatal(err)
+	}
+	gamePod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(&gameWorkload, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}
 	if err := k8sClient.Create(ctx, gamePod); err != nil {
 		t.Fatal(err)
 	}

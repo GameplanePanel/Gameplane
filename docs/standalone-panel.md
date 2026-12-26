@@ -59,6 +59,46 @@ the dashboard on an ordinary remote HTTP origin will not work.
 Run exactly one `gameplane-api` container. Do not scale it through Compose or
 start another API process against the same database, including PostgreSQL.
 
+### Account and server invitations
+
+Use **Users & RBAC → Invite user** to choose a primary panel role and optionally add server assignments. Select **Assigned servers only** (`@assigned-servers-only`) for a user who should receive access entirely through assignments. Choosing a different primary role also requires permission to read and assign that role.
+
+In a server's **Access** tab, **Invite member** looks for an existing username by default. Creating an account requires checking **Create account with Assigned servers only**. API clients must supply `newAccount.role` explicitly. A misspelled username cannot create an account on its own. Preview the impact, then confirm to save the account and the reviewed assignments together. Canceling a preview creates no account and sends no email.
+
+Inviting an existing account requires `users:lookup` or `users:read` and the server invitation permission. Creating a passwordless account also requires `users:invite` or `users:manage`. Inviting with a password requires `users:create` or `users:manage`. Password resets can only replace an existing password.
+
+#### Enabling setup links
+
+Enable local sign-in and configure the same public HTTPS dashboard origin on every API replica. The origin can include a port. Leave out the login path, user information, query and fragment. In Helm, use these values for both standalone and combined deployments.
+
+```yaml
+api:
+  invitations:
+    publicURL: "https://panel.example.org"
+    smtpSecretName: "gameplane-invitation-mail"
+```
+
+For manual setup links only, omit `smtpSecretName`. For email, create the Secret separately in the release namespace and restart the API after changing it. The chart references only the listed keys. Keep credentials out of Helm values and version control. For a deployment without Helm, use the equivalent environment variables.
+
+| Secret key | API environment variable | Purpose |
+| --- | --- | --- |
+| Configured separately | `GAMEPLANE_INVITE_PUBLIC_URL` | Public HTTPS origin, equivalent to `api.invitations.publicURL` |
+| `host` | `GAMEPLANE_INVITE_SMTP_HOST` | Required relay hostname or IP without port |
+| `from` | `GAMEPLANE_INVITE_SMTP_FROM` | Required sender email address |
+| `port` | `GAMEPLANE_INVITE_SMTP_PORT` | Port from 1 through 65535, default 587 |
+| `tls` | `GAMEPLANE_INVITE_SMTP_TLS` | `starttls` (default) or `implicit` |
+| `username`, `password` | `GAMEPLANE_INVITE_SMTP_USERNAME`, `GAMEPLANE_INVITE_SMTP_PASSWORD` | Optional relay credentials. Set both or neither. |
+
+A missing origin or disabled local provider leaves manual invitations pending. An invalid relay configuration disables email delivery. Check API startup warnings. With email configured, enter the recipient's address to send a one-time setup link after confirmation. The inviter never receives the emailed credential. For manual delivery, leave the email blank. An inviter with `users:create` or `users:manage` can copy a setup link and share it privately.
+
+#### Renewal and first sign-in
+
+Links expire after one hour. Use **Account setup** on the account or the originating server to retry a failed delivery or renew an expired link. A replacement invalidates the previous link. Renewal keeps the original delivery method and recipient. The original inviter or a primary administrator must still be allowed to grant the account's current access. Deleting the original inviter leaves the account pending for primary-administrator review.
+
+Activation checks the account, issuer and server assignments again. A suspended account, a replaced server or an extra assignment can prevent setup. Review those changes before renewing. Once the recipient sets a password, they sign in with their username.
+
+### First administrator
+
 Create the first administrator using the same database volume. This Bash example
 reads the password without including it in shell history or process arguments:
 
@@ -93,6 +133,12 @@ backup storage. Both are needed for recovery, but a database backup should not
 automatically include the decryption key. Restore generated volumes with
 ownership `65532:65532`. Normal `docker compose down` retains both volumes;
 `down --volumes` deletes them.
+
+After the per-server access cutover, [refresh the recovery checkpoint](upgrades/per-server-access.md#refresh-the-recovery-checkpoint)
+from the trusted panel whenever you change the management key, a stored Secret
+or a cluster registration. Keep the matching SQL backup, key and checkpoint
+in separate protected storage. Routine cluster health updates do not require
+a new checkpoint.
 
 With the supplied Compose project name, Docker names these volumes
 `gameplane-panel_panel-data` and `gameplane-panel_panel-keys`. Inspect both before
@@ -201,17 +247,120 @@ For a secret manager or read-only Kubernetes Secret, durably provision a new
 maintenance container. Add `--new-key-provisioned` to the command; a missing new
 key fails without creating a replacement. Use the same database configuration
 as the API (`GAMEPLANE_DB_DRIVER` and `GAMEPLANE_DB_DSN`). After success, update the
-API's mounted key/path and restart it. For Helm Secret projections, switch
-`api.panelKey.existingSecret` or its `secretKey` entry to the new key while keeping
-the old Secret protected for retained backups. Changing the mounted key without
-running the rotation command cannot decrypt existing records.
+API's mounted key/path and restart it. Helm installations use the fenced
+procedure below. Changing the mounted key without running the rotation
+command cannot decrypt existing records.
 
-For a generated Helm key PVC, scale the API Deployment to zero before running a
-maintenance Job with the same database and key volumes. Rotate into a new file
-under `/keys`, then set `api.panelKey.fileName` to that filename in your Helm
-values and upgrade the release to restart its single API replica. The chart
-keeps the selected filename across future upgrades. Preserve the old key file
-for retained backups.
+#### Rotate a Helm key
+
+Use this procedure on a trusted, already activated panel. An API at zero
+replicas can also indicate an unfinished [access cutover](upgrades/per-server-access.md).
+Complete any pending cutover first. For a restore, [verify the independently
+retained checkpoint](upgrades/per-server-access.md#restore-under-a-fence)
+before rotating anything. A checkpoint created from an unverified restore
+cannot establish that it is safe to reopen.
+
+Fence ingress and other writers, pause automatic reconciliation and keep
+the database running. Select the installed release, namespace and matching
+chart version. Clear any previous digest in the maintenance revision so
+`--reuse-values` cannot carry it into the restart.
+
+```sh
+set -eu
+ns=gameplane-system
+release=gameplane
+chart=charts/gameplane
+kubectl -n "$ns" scale deployment/gameplane-api --replicas=0
+helm upgrade "$release" "$chart" -n "$ns" --reuse-values --wait \
+  --set api.accessMaintenance=true --set-string api.accessResetCheckpoint=
+kubectl -n "$ns" get deployment gameplane-api -o json |
+  jq -e '.spec.replicas == 0 and .metadata.annotations["gameplane.local/access-reset-protocol"] == "pending"'
+kubectl -n "$ns" get pods -l app.kubernetes.io/name=gameplane-api
+```
+
+Wait for every API Pod to exit. Use the deployed API binary, database
+environment, namespace and exact remote CIDR allowlist in the maintenance
+environment. Disable service account token mounting. For [bundled
+PostgreSQL](upgrades/per-server-access.md#bundled-postgresql), copy the CA
+mount, TLS settings and backup Pod label. Use a private working directory
+outside the key and database volumes. Mount the current key read-only for
+inspection. Use a primary administrator session on stdin or the
+[local recovery credential](upgrades/per-server-access.md#refresh-the-recovery-checkpoint).
+Set `ns` and `allowed_cidrs` to the panel's values, using an empty string
+when no CIDRs are configured.
+
+```sh
+set -eu
+umask 077
+inspect_access() {
+  /api access-reset "$@" --standalone --namespace="$ns" \
+    --remote-allowed-cidrs="$allowed_cidrs" --panel-key-file="/keys/$key" \
+    < /run/secrets/panel-session
+}
+key=panel.key  # the current file, which may differ after a previous rotation
+inspect_access dry-run > before-inventory.json
+jq -e 'all(.scopes[]; .unknown == false)' before-inventory.json
+inspect_access checkpoint > before.json
+```
+
+Review the registered cluster and namespace identities. Resolve any unknown
+inventory before proceeding. Take a matching SQL backup and back up the old
+key separately. Retain `before.json` independently. Verify the checkpoint
+with the original key after the backup.
+
+```sh
+inspect_access verify-recovery --checkpoint-file=before.json > /dev/null
+```
+
+For a generated key PVC, give only the rotation Job write access to `/keys`.
+Keep the Deployment's user, group and `fsGroupChangePolicy`. Run the following
+command once with the current filename and a new filename. For provisioned
+keys, mount both Secrets read-only and add `--new-key-provisioned`.
+
+```sh
+/api rotate-panel-key --old-key-file=/keys/panel.key --new-key-file=/keys/panel-rotated.key
+```
+
+With the new file mounted read-only, repeat the inspection in the same
+protected workspace. Rotation preserves the existing access boundary.
+There is no second activation.
+
+```sh
+key=panel-rotated.key
+inspect_access dry-run > after-inventory.json
+jq -e --slurpfile old before-inventory.json '.scopes == $old[0].scopes' after-inventory.json
+inspect_access checkpoint > after.json
+```
+
+Compare the inventories, then take a separate SQL backup and protect the
+new key and checkpoint. Keep both recovery sets. Verify the new checkpoint
+after the backup. A failed check leaves the panel fenced.
+
+```sh
+inspect_access verify-recovery --checkpoint-file=after.json > verified.json
+policy=$(jq -er --slurpfile old before.json '
+  select(.version == 2 and .boundary == $old[0].boundary and
+    .auditId == $old[0].auditId and .auditHash == $old[0].auditHash and
+    .policy != $old[0].policy) | .policy | select(test("^[0-9a-f]{64}$"))
+' verified.json)
+```
+
+Transfer only that verified digest to the Helm operator as `policy`. The
+chart checks the format, so
+never reuse a prior digest or `fresh`. For a projected Secret, also set
+`api.panelKey.existingSecret` and `api.panelKey.secretKey` to the new source
+in the same upgrade. Keep the old Secret for retained backups.
+
+```sh
+helm upgrade "$release" "$chart" -n "$ns" --reuse-values --wait \
+  --set api.accessMaintenance=false --set-string api.panelKey.fileName=panel-rotated.key \
+  --set-string "api.accessResetCheckpoint=${policy:?verify the new checkpoint first}"
+```
+
+Persist the new filename, key source and digest in the release configuration.
+For offline rendering or Argo CD, apply the same two revisions in order.
+Confirm the Deployment has one ready API replica, sign in and check registered
+cluster health before reopening ingress or resuming synchronization.
 
 ## Central panel on Kubernetes
 
@@ -286,6 +435,7 @@ remain available, but agent-backed operations are unavailable.
 The central API must reach each target's Kubernetes API directly. The gateway
 does not tunnel Kubernetes traffic. Use a kubeconfig containing credentials and
 CA data that are usable from the central host. Grant the credential's identity
+[named Namespace reads](gateway-install.md#remote-workload-identity) and
 Kubernetes access to the required Gameplane resources, plus the
 [streaming](install.md#pod-logs-and-pty-console-permissions) and
 [inventory](gateway-install.md#remote-inventory-permissions) permissions for
@@ -365,37 +515,33 @@ deleting and re-registering a cluster just to replace its kubeconfig.
 
 ## Grant workload access
 
-Registration does not grant workload access, including to the bootstrap admin.
-Its initial role administers the central panel. In **Users**, use the **Roles**
-tab to create a custom role containing the target permissions you need:
+The built-in primary panel administrator already covers new registrations.
+To delegate access, wait for the registration to connect and open the cluster's
+**Access** tab. Choose the whole cluster for inventory, modules and templates,
+or select a game namespace for narrower duties. Create or select a role with
+the permissions the person needs.
 
 - `cluster:read` for node inventory.
 - `modules:read` and `modules:manage` for the catalog, sources, and module installation.
-- `templates:read` and `templates:write` for game templates.
+- `templates:read` with `templates:create`, `templates:edit` or `templates:delete` for the corresponding template operations. The historical `templates:write` covers all three. Creation and edits beyond display name, description, categories, icon and accent color also require `templates:admin` on that cluster.
 - The server, backup, and other namespace permissions needed for your workloads.
 
-Open your user in the Users tab, then under **Cluster &
-namespace grants**, select the remote cluster and that role. Choose a game
-namespace for a namespace grant, or **All namespaces** for an allowed role that
-should apply across that remote cluster, and click **Add**. Inventory, module,
-and template permissions need an **All namespaces** grant on that target; a grant
-limited to one game namespace does not grant those cluster-wide operations.
-The grant applies to the user's next request and they stay signed in; if a page they already have open does not show the new access, they reload it. Grant other
-users access the same way. Do not remove the bootstrap user's primary role to
-add remote access.
-
-Remote grants cannot include central administration permissions or the built-in
-admin wildcard. Use a custom workload role rather than assigning the built-in
-admin role to all namespaces. Wait for the registration to connect before adding
-a target grant; registration metadata can appear before its client is loaded.
+Leave server-role inheritance empty for infrastructure-only work. Inherited
+server roles apply to current and future matching servers. Remote roles cannot
+include central administration permissions or the built-in admin wildcard.
+Choose **Assign role**, select the person, review the affected scope and
+confirm the assignment. The current session picks up the change on its next
+request. Reload any page that still shows the old permissions. Keep the
+bootstrap user's primary role when adding remote access.
+See [User access](multicluster-ui.md#user-access) for identity checks.
 
 On **Modules**, select the remote cluster before installing a module or opening
 **Manage sources**. Module managers can edit sources there without central
-`config:manage` permission. Under **Admin settings → Backup destinations**, select
-the workload cluster before adding a repository. Those credentials remain in
-that cluster's game namespace. Creating a destination also requires
-`destinations:manage` on the target namespace; the panel's primary admin role
-alone does not grant it. Switching clusters discards an open destination form.
+`config:manage` permission. In the cluster's **Configuration** tab, select
+the namespace under **Backup destinations** before adding a repository. Those credentials remain in
+that cluster's game namespace. Creating a destination requires
+`destinations:read` and either `destinations:create` or `destinations:manage`
+on that namespace. Switching clusters discards an open destination form.
 
 ## Configure remote agent access
 
@@ -422,6 +568,12 @@ network and certificate requirements; that document's central Kubernetes Secret
 instructions apply to combined mode, while standalone uses the API above.
 
 ## Upgrading
+
+If this is the first upgrade to per-server access, follow the
+[fenced upgrade procedure](upgrades/per-server-access.md) first. Run the
+reset command against the existing database with the original panel key.
+Keep the old and new API services stopped until activation succeeds.
+The routine restart below assumes a fresh or already activated database.
 
 Stop the Compose services and back up the database and key separately before upgrading.
 From the repository root, check out the new release or commit, then rebuild both
@@ -458,7 +610,7 @@ for the singleton boundary and the separate database readiness probe.
 | API cannot write `/data` | Restore volume ownership to `65532:65532`. A host bind mount needs those permissions too. |
 | API reports a missing key or credential authentication failure | Restore the original `panel.key` with its database. A new key cannot decrypt existing credentials. |
 | Registered cluster is unhealthy | Check the Kubernetes API address from the panel's network, embedded credentials, CA data, and target RBAC. Registration polling runs every 30 seconds. |
-| Cluster appears, but workload requests return 403 | Add the user's remote cluster/namespace grant, then sign in again. Also check the registered kubeconfig's Kubernetes permissions. |
+| Cluster is healthy, but workloads are empty or return 403 or 404 | Check [named Namespace reads](gateway-install.md#remote-workload-identity) with the registered kubeconfig, then review the person's access for that registration and namespace. |
 | Inventory works, but files or RCON do not | Check gateway routing, its cluster ID, certificate hostname, and central client URI SAN. Kubernetes health does not test the gateway. |
 | Module uploads fail | Check ConfigMap permissions and the matching operator namespace on the panel and target. |
 

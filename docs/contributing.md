@@ -104,7 +104,7 @@ Reopen the container with one of the named profiles (or `full`) and run the targ
 relevant screen, regenerate the export with `hack/design/fig-export.ts` (see
 `assets/design-export/MANIFEST.md`; it renders only the screens that changed, and the
 `design export` workflow commits it on pull requests from branches of this repository), review with the maintainers, *then*
-translate to React. This keeps the 362 designed screens (`assets/design-export/screens.json`) the source of truth and
+translate to React. This keeps the 419 designed screens (`assets/design-export/screens.json`) the source of truth and
 prevents the dashboard from drifting into code-led redesigns.
 
 Backend/operator/API changes do not need a design pass.
@@ -239,7 +239,9 @@ justification comments:
   historical max for full image build and push across all components).
 - **design-export.yaml**: the `export` job runs at 90 minutes (no inline justification comment yet).
 - **qualify-release.yaml**: the `consumer` job runs at 50 minutes (no inline justification comment yet).
-- **race-weekly.yaml**: the `race` job runs at 45 minutes (no inline justification comment yet).
+- **race-weekly.yaml** allows 45 minutes for a cold build and the full Go suite with the race detector.
+  Both scheduled and manual runs check out `master` for the release report. The API and `gp-module` jobs
+  load the game templates pinned by that checkout before testing.
 - **stability.yaml**: the `soak` job runs at 355 minutes. It runs once a month and by hand, never on a
   pull request, and its load phase alone lasts as long as the `duration` input asks for, by default 4 hours.
 - **scalability.yaml**: the `bench` job runs at 75 minutes. It runs once a month and by hand, and measures three
@@ -428,13 +430,19 @@ S3 audit sink at an in-cluster MinIO (`test/e2e/fixtures/s3-store.yaml`) and
 checks that audit events arrive, also after a store outage, an API restart and
 a lost bucket.
 
-The `e2e postgres / amd64 (kind)` job runs the API against PostgreSQL. It
-boots the cluster with `./deploy/kind/e2e.sh up "$CLUSTER" e2e postgres`,
-which applies `deploy/kind/postgres.yaml` and installs the chart with
-`api.db.driver=postgres`. It then runs the `api-auth`, `api-roles` and
-`api-rbac` buckets, restarting the API between them to reset the in-memory
-login rate limiter. The frozen 001–012 upgrade path is covered separately by
-`TestPostgres_MigrateFromFrozenBaseline` in the `api (postgres)` job.
+The two `api (postgres)` jobs run every API package with the `postgres,envtest`
+build tags. Each runner starts its own PostgreSQL service. Tests using
+`internal/db/dbtest` migrate a fresh schema for each store. To keep the handler
+suite within its timeout, one runner selects `-run=^Test[A-P]` and the other
+uses `-skip=^Test[A-P]`. Each top-level test runs with all its subtests.
+`TestPostgres_MigrateFromFrozenBaseline` covers the frozen 001–012 upgrade path.
+
+The `e2e postgres / amd64 (kind)` job boots the cluster with
+`./deploy/kind/e2e.sh up "$CLUSTER" e2e postgres`, which applies
+`deploy/kind/postgres.yaml` and installs the chart with `api.db.driver=postgres`.
+It runs the `api-auth`, `api-roles` and `api-rbac` buckets. Between buckets
+it restarts the API and waits for the shared login budget to refill.
+PostgreSQL keeps this budget across restarts.
 
 ## Where design docs go
 

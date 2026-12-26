@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	// Pure-Go SQLite driver; registered as "sqlite" via database/sql.
@@ -38,8 +39,12 @@ var migrations embed.FS
 // Store wraps the database connection and driver name, providing methods
 // for migrations and access to user/session/audit data.
 type Store struct {
-	DB     *sql.DB
-	Driver string
+	DB           *sql.DB
+	Driver       string
+	moduleWrites sync.Mutex
+	// HelmOIDCIssuer is the verified install-time issuer, when enabled.
+	// Set once during startup before concurrent user-management transactions.
+	HelmOIDCIssuer string
 	// AllowNewerSchema lets Migrate proceed when schema_migrations records a
 	// version this binary does not ship (see ErrNewerSchema). Set only from
 	// the --allow-newer-schema flag, for emergency rollbacks.
@@ -144,6 +149,13 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return fmt.Errorf("begin migrations: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := s.migrate(ctx, tx); err != nil {
+		return fmt.Errorf("apply schema migrations: %w", err)
+	}
+	return tx.Commit()
+}
+
+func (s *Store) migrate(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx,
 		`CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
 	); err != nil {
@@ -180,6 +192,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if err := applyMigration(ctx, tx, f.name, string(content)); err != nil {
 			return fmt.Errorf("migration %s: %w", f.name, err)
 		}
+		if f.name == "029_server_access.sql" {
+			if err := initializeServerAccess(ctx, tx, fresh); err != nil {
+				return fmt.Errorf("initialize server access: %w", err)
+			}
+		}
 	}
 	// Refuse to run on a schema this binary does not understand (a rollback
 	// across a schema change). Returning the error rolls back the transaction,
@@ -192,7 +209,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := seedTelemetryState(ctx, tx, fresh); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Migration directories inside the embedded FS. legacyMigrationDirs maps a
@@ -282,6 +299,11 @@ func migrationApplied(ctx context.Context, q Reader, name string) (bool, error) 
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// HasMigration reads a migration marker in the same snapshot as inspection.
+func HasMigration(ctx context.Context, q Reader, name string) (bool, error) {
+	return migrationApplied(ctx, q, name)
 }
 
 // checkNoNewerSchema returns an error wrapping ErrNewerSchema, naming each

@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
@@ -22,6 +23,14 @@ import (
 // MountSystemLogs registers the system logs API handlers.
 func MountSystemLogs(r chi.Router, k *kube.Client, namespace string) {
 	r.Get("/admin/system-logs/{component}", func(w http.ResponseWriter, req *http.Request) {
+		ctx := req.Context()
+		if !auth.UserFromContext(ctx).IsPrimaryAdmin() || !auth.RevalidateBoundStreamSession(ctx) {
+			accountDenied(w, req)
+			return
+		}
+		if rejectRemoteCluster(w, req) {
+			return
+		}
 		if k == nil || k.Typed == nil {
 			httperr.WriteCode(w, req, http.StatusNotImplemented, errors.New("standalone panel logs are available from the container runtime"))
 			return
@@ -63,6 +72,10 @@ func MountSystemLogs(r chi.Router, k *kube.Client, namespace string) {
 		pods, err := k.Typed.CoreV1().Pods(namespace).List(req.Context(), metav1.ListOptions{
 			LabelSelector: selector,
 		})
+		if !auth.RevalidateBoundStreamSession(ctx) {
+			accountDenied(w, req)
+			return
+		}
 		if err != nil {
 			httperr.Write(w, req, fmt.Errorf("list pods: %w", err))
 			return
@@ -113,10 +126,6 @@ func MountSystemLogs(r chi.Router, k *kube.Client, namespace string) {
 			"pod", targetPod.Name,
 			"follow", follow)
 
-		// Set response headers
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("X-Gameplane-Pod", targetPod.Name)
-
 		// Set up context for streaming
 		streamCtx := req.Context()
 		if follow {
@@ -133,11 +142,22 @@ func MountSystemLogs(r chi.Router, k *kube.Client, namespace string) {
 			Follow:     follow,
 			Timestamps: true,
 		}).Stream(streamCtx)
+		if logStream != nil {
+			defer func() { _ = logStream.Close() }()
+		}
+		// Both the pod name and the bytes are protected. Kubernetes may
+		// have waited for a pod while this administrator was demoted.
+		if !auth.RevalidateBoundStreamSession(streamCtx) {
+			accountDenied(w, req)
+			return
+		}
 		if err != nil {
 			httperr.Write(w, req, fmt.Errorf("open log stream: %w", err))
 			return
 		}
-		defer func() { _ = logStream.Close() }()
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Gameplane-Pod", targetPod.Name)
 
 		// Stream logs to client with flushing
 		flusher, ok := w.(http.Flusher)
@@ -149,6 +169,9 @@ func MountSystemLogs(r chi.Router, k *kube.Client, namespace string) {
 		buf := make([]byte, 32*1024) // 32 KiB chunks
 		for {
 			n, err := logStream.Read(buf)
+			if streamCtx.Err() != nil {
+				return
+			}
 			if n > 0 {
 				if _, writeErr := w.Write(buf[:n]); writeErr != nil {
 					slog.Warn("system logs write failed",

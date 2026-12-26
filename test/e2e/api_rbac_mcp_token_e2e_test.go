@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 )
@@ -19,11 +18,9 @@ import (
 // reset each cut the token off. Budget: two logins (the
 // e2e-admin fixture and the throwaway user).
 func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
-	t.Parallel()
-
 	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	admin := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer admin.Close()
+	admin := envInstance.cleanupAPIClient(t, adminUsername, adminPassword)
+	admin.retryMutationLimit = true
 
 	suffix := time.Now().UnixNano()
 	const grantedNS = "gameplane-games"
@@ -46,10 +43,7 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 		t.Fatalf("create reader role: status=%d body=%s", resp.StatusCode, body)
 	}
 	t.Cleanup(func() {
-		r, _, _ := admin.Delete("/roles/" + readerRole)
-		if r != nil {
-			_ = r.Body.Close()
-		}
+		checkedWorkloadRequest(t, admin, http.MethodDelete, "/roles/"+readerRole, nil, http.StatusNoContent)
 	})
 
 	resp, body, err = admin.Post("/roles", map[string]any{
@@ -65,41 +59,50 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 		t.Fatalf("create empty role: status=%d body=%s", resp.StatusCode, body)
 	}
 	t.Cleanup(func() {
-		r, _, _ := admin.Delete("/roles/" + emptyRole)
-		if r != nil {
-			_ = r.Body.Close()
-		}
+		checkedWorkloadRequest(t, admin, http.MethodDelete, "/roles/"+emptyRole, nil, http.StatusNoContent)
 	})
 
 	userName, userPW, userID := envInstance.CreateUser(t, admin, emptyRole, "e2e-mcp-reads")
 	t.Cleanup(func() {
-		r, _, _ := admin.Delete("/users/" + userID)
-		if r != nil {
-			_ = r.Body.Close()
-		}
+		checkedWorkloadRequest(t, admin, http.MethodDelete, "/users/"+userID, nil, http.StatusNoContent)
 	})
 
-	resp, body, err = admin.Post("/users/"+userID+"/bindings", map[string]any{
-		"roleName":  readerRole,
-		"namespace": grantedNS,
-	})
-	if err != nil {
-		t.Fatalf("add namespace binding: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("add namespace binding: status=%d body=%s", resp.StatusCode, body)
-	}
+	assignE2EWorkloadRole(t, admin, userID, readerRole, "local", grantedNS)
 
 	// Log in after the binding (binding changes keep existing sessions).
 	user := envInstance.APIClient(t, userName, userPW)
+	user.retryMutationLimit = true
 	defer user.Close()
 
-	// Create all tokens while the session is valid; the admin's later
-	// binding removal and password reset end that session.
+	// Create all tokens before exercising their responses to binding
+	// removal, explicit token revocation, and password reset.
 	readID, tokenRead := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-read-%d", suffix))
 	revokeID, tokenRevoke := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-revoke-%d", suffix))
-	_, tokenReset := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-reset-%d", suffix))
+	resetID, tokenReset := mcpTokenReadsCreate(t, user, fmt.Sprintf("e2e-mcp-reset-%d", suffix))
+	checkList := func(client *APIClient, owner string, revoked bool) {
+		t.Helper()
+		raw := credentialRequest(t, client, http.MethodGet, "/users/"+owner+"/mcp-tokens", nil, http.StatusOK)
+		requireTokensHidden(t, raw, tokenRead, tokenRevoke, tokenReset)
+		var listed struct {
+			Items []struct {
+				ID        int64
+				RevokedAt *time.Time
+				Token     json.RawMessage
+				Digest    json.RawMessage
+			}
+		}
+		want := map[int64]bool{readID: false, revokeID: revoked, resetID: false}
+		if json.Unmarshal(raw, &listed) != nil || len(listed.Items) != 3 {
+			t.Fatal("expected the three MCP token records")
+		}
+		for _, it := range listed.Items {
+			if removed, ok := want[it.ID]; !ok || (it.RevokedAt != nil) != removed || it.Token != nil || it.Digest != nil {
+				t.Fatalf("unexpected MCP token metadata or revocation state for ID %d", it.ID)
+			}
+			delete(want, it.ID)
+		}
+	}
+	checkList(user, "me", false)
 
 	// --- Reads and refusals with the granted token ---------------------------
 	status, b := mcpTokenReadsCall(t, user.BaseURL, tokenRead, http.MethodGet, "/servers")
@@ -145,28 +148,15 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 	}
 
 	// --- Revocation by the owner ---------------------------------------------
-	resp, body, err = user.Delete(fmt.Sprintf("/users/me/mcp-tokens/%d", revokeID))
-	if err != nil {
-		t.Fatalf("revoke token: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("revoke token: status=%d want 204 body=%s", resp.StatusCode, body)
-	}
+	credentialRequest(t, user, http.MethodDelete, fmt.Sprintf("/users/me/mcp-tokens/%d", revokeID), nil, http.StatusNoContent)
+	checkList(user, "me", true)
 	status, b = mcpTokenReadsCall(t, user.BaseURL, tokenRevoke, http.MethodGet, "/servers")
 	if status != http.StatusUnauthorized {
 		t.Errorf("GET /servers with revoked token: status=%d want 401 body=%s", status, b)
 	}
 
 	// --- Admin removes the namespace grant -----------------------------------
-	resp, body, err = admin.Delete("/users/" + userID + "/bindings/" + readerRole + "/" + grantedNS)
-	if err != nil {
-		t.Fatalf("remove binding: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("remove binding: status=%d want 204 body=%s", resp.StatusCode, body)
-	}
+	revokeE2EWorkloadRole(t, admin, userID, readerRole, "local", grantedNS)
 	status, b = mcpTokenReadsCall(t, user.BaseURL, tokenRead, http.MethodGet, "/pods?namespace="+grantedNS)
 	// With no grant left on the cluster, the token gets the unknown-cluster
 	// answer (FR-021: 400 cluster not permitted).
@@ -175,42 +165,8 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 	}
 
 	// --- Admin lists the user's tokens and revokes one -----------------------
-	resp, body, err = admin.Get("/users/" + userID + "/mcp-tokens")
-	if err != nil {
-		t.Fatalf("admin list tokens: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("admin list tokens: status=%d want 200 body=%s", resp.StatusCode, body)
-	}
-	if strings.Contains(string(body), tokenRead) {
-		t.Errorf("admin list tokens: response contains a token secret")
-	}
-	var listed struct {
-		Items []struct {
-			ID int64 `json:"id"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(body, &listed); err != nil {
-		t.Fatalf("admin list tokens: decode: %v body=%s", err, body)
-	}
-	found := false
-	for _, it := range listed.Items {
-		if it.ID == readID {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("admin list tokens: token %d missing from body=%s", readID, body)
-	}
-	resp, body, err = admin.Delete(fmt.Sprintf("/users/%s/mcp-tokens/%d", userID, readID))
-	if err != nil {
-		t.Fatalf("admin revoke token: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("admin revoke token: status=%d want 204 body=%s", resp.StatusCode, body)
-	}
+	checkList(admin, userID, true)
+	credentialRequest(t, admin, http.MethodDelete, fmt.Sprintf("/users/%s/mcp-tokens/%d", userID, readID), nil, http.StatusNoContent)
 	status, b = mcpTokenReadsCall(t, user.BaseURL, tokenRead, http.MethodGet, "/users/me")
 	if status != http.StatusUnauthorized {
 		t.Errorf("GET /users/me with admin-revoked token: status=%d want 401 body=%s", status, b)
@@ -218,16 +174,9 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 
 	// --- Admin password reset ends remaining tokens --------------------------
 	const newPW = "e2e-mcp-reset-password-1234"
-	resp, body, err = admin.Post("/users/"+userID+"/reset-password", map[string]string{
+	credentialRequest(t, admin, http.MethodPost, "/users/"+userID+"/reset-password", map[string]string{
 		"password": newPW,
-	})
-	if err != nil {
-		t.Fatalf("reset-password: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("reset-password: status=%d want 204 body=%s", resp.StatusCode, body)
-	}
+	}, http.StatusNoContent)
 	status, b = mcpTokenReadsCall(t, user.BaseURL, tokenReset, http.MethodGet, "/users/me")
 	if status != http.StatusUnauthorized {
 		t.Errorf("GET /users/me with token after password reset: status=%d want 401 body=%s", status, b)
@@ -238,28 +187,10 @@ func TestAPI_RBAC_MCPTokenReads(t *testing.T) {
 // session and returns its id and the one-time token string.
 func mcpTokenReadsCreate(t *testing.T, cli *APIClient, name string) (int64, string) {
 	t.Helper()
-	resp, body, err := cli.Post("/users/me/mcp-tokens", map[string]any{
+	return issueTestToken(t, cli, "/users/me/mcp-tokens", map[string]any{
 		"name":          name,
 		"expiresInDays": 30,
-	})
-	if err != nil {
-		t.Fatalf("create MCP token %s: %v", name, err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create MCP token %s: status=%d body=%s", name, resp.StatusCode, body)
-	}
-	var out struct {
-		ID    int64  `json:"id"`
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		t.Fatalf("decode MCP token %s: %v body=%s", name, err, body)
-	}
-	if !strings.HasPrefix(out.Token, "gpmcp_") {
-		t.Fatalf("MCP token %s: unexpected token format", name)
-	}
-	return out.ID, out.Token
+	}, "gpmcp_")
 }
 
 // mcpTokenReadsCall sends a request authenticated only by the bearer token:

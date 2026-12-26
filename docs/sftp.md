@@ -59,6 +59,7 @@ The service token the SFTP pod uses to talk to the API works the same way: the
 chart creates `gameplane-sftp-service-token` once, unless `sftp.serviceTokenSecret`
 names a Secret of yours. With Argo CD or `helm template`, make both Secrets
 yourself, as described in [Argo CD and offline renders](#argo-cd-and-offline-renders).
+To replace the token later, see [Local service token](#local-service-token).
 
 Check that the pod is running:
 
@@ -103,8 +104,29 @@ at the end; the API ignores any other value and logs
 key, copy the `host_key` value of `gameplane-sftp-host-key` into your Secret
 instead of making a new key.
 
-To replace either value, create a Secret with a new name and change the
-reference. That restarts the pods that read it.
+If your secret manager should fill the default name instead, leave
+`sftp.serviceTokenSecret` empty, set `sftp.useExistingLocalServiceToken=true`
+and provide `gameplane-sftp-service-token` yourself, before either pod starts.
+
+## Local service token
+
+The API and the SFTP pod read the `token` key of the same Secret:
+`sftp.serviceTokenSecret` when it is set, otherwise
+`gameplane-sftp-service-token`. Keep `sftp.apiURL` empty on the panel's own
+cluster; [remote clusters](#remote-clusters) use a token made in the central
+panel instead. Never put a token in Git or Helm values.
+
+To rotate, create a Secret with a new name and change
+`sftp.serviceTokenSecret`, which restarts the pods that read it. If you keep
+the same Secret, update it, restart all API replicas, then restart the SFTP
+pods. A new seed revokes the previous seed and ends its sessions. Verify a
+login with a scoped account. If the registration already has two active
+administrator-issued tokens, revoke an unused token before retrying the
+rollout. Check the API log if the new credential cannot log in.
+
+A revoked token stays revoked across restarts, including after it leaves
+the 30-day history. For a rollback, retain the current Secret or generate
+a fresh one. Keep the SSH host key unchanged.
 
 ## Set up your credentials
 
@@ -127,6 +149,13 @@ session that used it.
 **Generated password.** Click **Generate password**, choose a length from 20 to
 40, and copy it. The password is shown once. Gameplane stores only a hash, so
 it cannot be shown again. The password does not expire.
+
+The dashboard checks the length and creation time against your current
+profile before showing a password. It closes the dialog if a refresh shows
+that the password changed or was revoked. Copy also checks the current
+browser session. If the dashboard cannot confirm a password, check that the
+API is up to date, refresh the page and generate a new password. The first
+request may already have replaced your old password.
 
 You have one password at a time. **Regenerate** replaces it, and the old one
 stops working at the next login. **Revoke** removes it and closes the sessions
@@ -188,8 +217,9 @@ created through SSO is usually named by its email address, for example
 `alice@example.com`. OpenSSH splits the host at the last `@`, so
 `sftp -P 2222 alice@example.com@sftp.example.com` and
 `sftp -P 2222 alice@example.com+survival@sftp.example.com` work as written.
-A username that itself contains `+` cannot be used over SFTP, because `+`
-starts the server part.
+Email tags work too. Use `alice+games@example.com` for the server tree or
+`alice+games@example.com+survival` for direct access to `survival`.
+The target separator follows the complete email address.
 
 Your SFTP username, shown under **Settings, SFTP**, is your display name by
 default, so SSO users do not have to type their email address: `alice` and
@@ -198,12 +228,28 @@ space, `/` or `+`, your SFTP username is your panel username instead. You can
 choose another SFTP username on the same page, or reset it to the default. Your
 panel username always keeps working too.
 
-Permissions:
+### Permissions
 
-- Reading needs `servers:read` on the server, or the usual ownership or
-  collaborator access.
-- Writing, renaming and deleting need `servers:write`, or ownership or
-  collaborator access, the same as in the Files tab.
+- A server appears in SFTP when your account can view that server, use
+  `sftp.connect` and list at least one path. When you use a target login,
+  the session stays bound to that server's UID.
+- The Files tab and SFTP use the same path selectors and Blocks. Reading a file
+  over SFTP needs both read and download access. An upload needs upload access
+  plus create on a new file or write on an existing file. A rename checks both
+  paths, including each moved file and any destination it replaces.
+- On Linux, a scoped file rename needs `files.rename` on both paths,
+  `files.delete` and `files.read` on the source, and `files.create` and
+  `files.list` on the destination. An overwrite also needs `files.write`
+  and `files.read` on the existing destination. The Files tab and SFTP
+  both refuse an overwrite-only grant. Another process can remove the
+  destination between the agent's inspection and the kernel's rename.
+  For directories, the destination needs `files.mkdir` and `files.list`,
+  plus `files.delete` to replace an existing empty directory. Moving a
+  directory also requires coverage of its descendants at both paths.
+  A path can contain up to 128 components below the server root. A move
+  fails if any child would exceed that limit at its new location.
+- Surviving panel grants and server ownership retain their documented file
+  operations, subject to each operation's view requirements and Blocks.
 - The root and the server folders are read-only over SFTP. You create, rename
   and delete files inside a server, not the server folder itself.
 - Dotfiles such as `.env` are listed and can be read, written, renamed and
@@ -212,6 +258,39 @@ Permissions:
   temporary names of writes in progress. The Files tab shows the same.
 - An SFTP session has no shell, no commands and no port forwarding. It only
   moves files.
+
+### Preview a move
+
+From a signed-in panel session, send `POST /servers/{name}/access/preview`
+with the server's cluster and namespace, the usual CSRF header and
+`X-Gameplane-Server-UID`. Use the same UID in `expectedUid`. Both paths are
+relative to the server's data root. For example, to check whether SFTP can
+move a file to an unused name, send the following body.
+
+```json
+{
+  "expectedUid": "replace-with-the-server-uid",
+  "requests": [
+    {
+      "action": "files.rename",
+      "selector": { "mode": "exact", "path": "incoming/map.zip" },
+      "operation": { "transport": "SFTP", "name": "rename" },
+      "value": { "kind": "file", "to": "maps/map.zip", "overwrite": false }
+    }
+  ]
+}
+```
+
+Use `kind: "directory"` for a folder and `overwrite: true` to check
+replacement of an existing entry. Supply all three fields in `value`.
+To check the same move over HTTP, use `HTTP` and
+`POST /servers/{name}/files/rename` for the operation. An SFTP Block can
+deny the SSH move while the separate HTTP grant remains usable.
+
+Read the returned decision's `status`. A `permitted` result covers the
+proposed permissions only. The preview neither reads the files nor reserves
+the name. The agent checks the actual entries again, including any overwrite
+and each moved child. Both parent directories must already exist.
 
 ### Owners and chown
 
@@ -233,11 +312,12 @@ where Kubernetes applies `fsGroup` (not `hostPath` volumes).
 
 `chown` and `chgrp` work when the game pod is not under Restricted admission
 (`podSecurity.enforceRestricted=false`) and the template sets the game's
-`runAsUser`. They need `servers:write`, change one entry at a time (use
-`chown` per file or folder; OpenSSH has no recursive `chown`), and accept only
-the game's uid and gid, the `fsGroup` and the agent's own ids. Any other owner,
-root included, is refused with "Permission denied". Under Restricted admission
-they fail with "Bad message".
+`runAsUser`. Both require `files.read` and `files.write` across the volume.
+Changing an inode can affect hard links outside the selected folder. Use
+`chown` per file or folder. OpenSSH has no recursive `chown`. The agent
+accepts only the game's UID and GID, the `fsGroup` and the agent's own
+IDs. Any other owner, including root, is refused with "Permission denied".
+Under Restricted admission these commands fail with "Bad message".
 
 A login that is refused for any reason (wrong password, revoked key, no access
 to the server in the username, a disabled account) gets the same generic
@@ -299,18 +379,36 @@ What does not work:
 
 ### Listing cache
 
-Each SFTP connection remembers the folders it listed, so commands that list a
-folder and then work on every file in it, such as `rm *`, make one API call
-per file instead of three while the listing is cached. For 5 seconds after a listing, `stat` answers from
-it, so a change made by another client or in the dashboard can show up to
-5 seconds late. `rm` uses a listed entry for up to 2 minutes to tell a file
-from a folder, but the delete itself only removes a file, so if another client
-put a folder in place of a listed file, `rm` fails and the folder stays.
-`rmdir` likewise only removes an empty folder. Changes made through the same
-connection are never answered from the cache. A connection caches at most
-20,000 entries in all: a listing that would go past that is not cached, even a
-folder smaller than 20,000 entries when the connection already holds many, and
-then each file costs a check again.
+An SFTP connection can cache up to 20,000 entries for five seconds from
+the start of a listing. The cache key includes the server UID. Another
+client's changes can take up to five seconds to appear. A write or delete
+on this connection invalidates the affected entry, even if an earlier
+listing finishes later. A listing that exceeds the limit stays uncached.
+
+For a cached `stat` or `lstat`, the daemon still asks the API to check the
+session, server UID and `files.stat` grant on that path. The API can confirm
+permission without asking the agent to fetch the same metadata again.
+When a client runs `rm *`, each file then needs one typed delete. The agent
+checks the current grant and file type. If a folder replaced the file, the
+delete fails. Likewise, `rmdir` only removes an empty folder.
+
+An open directory handle refreshes the original path and UID before
+returning more names after five seconds. The same rule covers virtual
+server and namespace folders. If access changes, a name moves to a
+different position or a server gets a new UID, reopen the directory.
+A targeted session must reconnect to select a replacement server.
+
+An active transfer stops within five seconds of access being withdrawn.
+The daemon checks access again when at least two seconds have passed
+since the previous read finished. A queued read can reuse the response.
+Time spent waiting for a download or probe still counts toward the
+five-second limit. The daemon rechecks slow packets before delivery.
+Each new download or range request checks access itself.
+If a file shrinks, a slow retry at the end of the file
+requires a fresh check before the client receives a partial packet.
+A denial discards that packet, the open response and all held bytes.
+A reader keeps at most 128 skipped ranges and 4 MiB of data for
+out-of-order requests.
 
 ## Remote clusters
 
@@ -337,8 +435,17 @@ drawer:
 
    The Secret `gameplane-sftp-remote-token` must hold the token in its `token`
    key. Add `sftp.apiCASecret` if the panel uses a private CA.
-3. Set the endpoint address and host key fingerprint in the drawer, so the
-   users of that cluster see the right address.
+3. Enter the address and host-key fingerprint together. Use a DNS name,
+   IPv4 address or bracketed IPv6 address with an optional port, for
+   example `[2001:db8::1]:2222`. Use the full OpenSSH `SHA256:` fingerprint.
+   If the endpoint changes while the drawer is open, copy any edits,
+   reopen the drawer and verify both fields against the endpoint.
+
+The drawer checks that the registration and token are still current before
+showing a new service token. If the connection drops before you copy it,
+check the active token list. Revoke the unusable token before issuing a
+replacement. Removing someone's issuance permission does not revoke
+tokens they already issued.
 
 The remote endpoint sends each login and file operation to the central API, and
 the API reaches the files through the remote gateway. The remote cluster must
@@ -368,7 +475,11 @@ Revoking a key, revoking or regenerating the password, disabling a user, or
 deleting a user closes their open SFTP sessions. This happens within about 60
 seconds. New logins with the revoked credential fail straight away.
 
-Admins do this from the user's row in **Users**, with `users:manage`.
+On the user's row in **Users**, `userSftp:read` shows key fingerprints
+and password status. Revoking a key also needs `userSftp:revokeKey`.
+Revoking the password instead needs `userSftp:revokePassword`. The broader
+`users:manage` covers these operations. The panel checks whether you can
+manage credentials for that account.
 
 Resetting a user's dashboard password, there or with `bootstrap-admin --force`,
 also removes all of their SFTP keys and their SFTP password. The user adds their
@@ -394,9 +505,9 @@ page. If it differs, the endpoint's key changed, for example after the
 `gameplane-sftp-host-key` Secret was deleted. Do not accept the new key until
 an admin confirms it.
 
-**"Permission denied" on upload or rename.** You can read the server but do not
-have `servers:write` on it, or the path is a server folder itself. Server
-folders are read-only over SFTP.
+**"Permission denied" on upload or rename.** Check the source and destination
+path grants in **Server → Access**, including both destination rights for an
+overwrite. Server folders themselves are read-only over SFTP.
 
 **The game cannot write a world or config I uploaded.** Files uploaded before
 this version belong to the agent without group write. Uploading over an
@@ -410,6 +521,11 @@ each entry where `chown` is available (see [Owners and chown](#owners-and-chown)
 **Files of a stopped server do not appear.** Wait a minute and retry. If it keeps failing,
 check that the server's file-only pod (`<server>-files`, label
 `app.kubernetes.io/name=gameplane-files`) in the games namespace is running.
+Verify that the pod uses the upgraded agent image and that any [remote
+gateway](multicluster-agent-gateway.md) is on the same release. The API waits
+for the agent to confirm the current server UID on `/scoped/files/ready`.
+An older image can pass its health check and still fail this probe. Granting
+the user broader file access will not resolve a version mismatch.
 
 **The session closes on its own.** It was idle for longer than
 `sftp.idleTimeout`, the key or password was revoked, the SFTP pod could not

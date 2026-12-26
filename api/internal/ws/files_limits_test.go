@@ -37,6 +37,9 @@ func (r *readingTransport) Do(_ context.Context, op agentRequest) (*http.Respons
 	r.mu.Lock()
 	r.calls++
 	r.mu.Unlock()
+	if op.path == "/scoped/files/ready" && op.rawQuery == "" {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"uid":"` + filesTestUID + `"}`))}, nil
+	}
 	var (
 		n   int64
 		err error
@@ -69,6 +72,8 @@ func (r *readingTransport) callCount() int {
 func limitRequest(t *testing.T, h http.Handler, body string, contentLength int64) *httptest.ResponseRecorder {
 	t.Helper()
 	router := chi.NewRouter()
+	reg := streamTestRegistry(&kube.Client{})
+	router.Use(fileSession(t, reg, scope.DefaultCluster))
 	router.Put("/servers/{name}/files/stream", h.ServeHTTP)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/servers/alpha/files/stream?path=/a", io.NopCloser(strings.NewReader(body)))
 	req.ContentLength = contentLength
@@ -80,7 +85,7 @@ func limitRequest(t *testing.T, h http.Handler, body string, contentLength int64
 
 func TestHTTPProxyLimitDeclaredLengthOverCapIs413(t *testing.T) {
 	tr := &readingTransport{}
-	p := &proxy{transport: tr}
+	p := &proxy{transport: tr, remoteUID: "gs-uid"}
 	rec := limitRequest(t, p.httpProxyLimit("/files/stream", 16), strings.Repeat("x", 64), 64)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status = %d, want 413: %s", rec.Code, rec.Body.String())
@@ -95,7 +100,7 @@ func TestHTTPProxyLimitDeclaredLengthOverCapIs413(t *testing.T) {
 
 func TestHTTPProxyLimitUnknownLengthOverCapIs413(t *testing.T) {
 	tr := &readingTransport{}
-	p := &proxy{transport: tr}
+	p := &proxy{transport: tr, remoteUID: "gs-uid"}
 	// No Content-Length (-1), so the cap trips during the upstream copy.
 	rec := limitRequest(t, p.httpProxyLimit("/files/stream", 16), strings.Repeat("x", 64), -1)
 	if rec.Code != http.StatusRequestEntityTooLarge {
@@ -108,7 +113,7 @@ func TestHTTPProxyLimitUnknownLengthOverCapIs413(t *testing.T) {
 
 func TestHTTPProxyLimitWithinCapAndOtherErrors(t *testing.T) {
 	tr := &readingTransport{}
-	p := &proxy{transport: tr}
+	p := &proxy{transport: tr, remoteUID: "gs-uid"}
 	if rec := limitRequest(t, p.httpProxyLimit("/files/stream", 16), strings.Repeat("x", 16), 16); rec.Code != http.StatusOK {
 		t.Fatalf("at-limit upload status = %d, want 200", rec.Code)
 	}
@@ -125,8 +130,10 @@ func TestHTTPProxyLimitWithinCapAndOtherErrors(t *testing.T) {
 // refreshFixture is a stopped (or running) GameServer behind fake clients. Patches are counted
 // through a channel, so a refresher goroutine can be observed without a data race.
 type refreshFixture struct {
-	proxy   *proxy
-	patched chan string
+	ctx       context.Context
+	authorize func(http.Handler) http.Handler
+	proxy     *proxy
+	patched   chan string
 }
 
 func newRefreshFixture(t *testing.T, suspend bool, patchErr error) *refreshFixture {
@@ -146,6 +153,8 @@ func newRefreshFixture(t *testing.T, suspend bool, patchErr error) *refreshFixtu
 		transport: &readingTransport{},
 		remoteUID: filesTestUID,
 	}
+	f.authorize = fileSession(t, filesTestRegistry(t, f.proxy.k), scope.DefaultCluster)
+	f.ctx = transferContext(t, f.authorize, "files/download?path=/a")
 	return f
 }
 
@@ -181,7 +190,7 @@ func waitPatch(t *testing.T, f *refreshFixture) {
 func TestKeepFilesRequestedRefreshesUntilStopped(t *testing.T) {
 	f := newRefreshFixture(t, true, nil)
 	req := filesRefreshRequest(t, "/servers/alpha/files/download?path=/a")
-	stop := f.proxy.keepFilesRequested(t.Context(), req, 5*time.Millisecond, advancingClock())
+	stop := f.proxy.keepFilesRequested(f.ctx, req, 5*time.Millisecond, advancingClock())
 
 	// The stamp is rewritten again and again while the request is in flight.
 	waitPatch(t, f)
@@ -202,7 +211,7 @@ func TestKeepFilesRequestedRefreshesUntilStopped(t *testing.T) {
 func TestKeepFilesRequestedStopsWithItsContext(t *testing.T) {
 	f := newRefreshFixture(t, true, nil)
 	req := filesRefreshRequest(t, "/servers/alpha/files/download?path=/a")
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(f.ctx)
 	stop := f.proxy.keepFilesRequested(ctx, req, 5*time.Millisecond, advancingClock())
 	waitPatch(t, f)
 	cancel()
@@ -212,7 +221,7 @@ func TestKeepFilesRequestedStopsWithItsContext(t *testing.T) {
 func TestKeepFilesRequestedLeavesRunningServerAlone(t *testing.T) {
 	f := newRefreshFixture(t, false, nil)
 	req := filesRefreshRequest(t, "/servers/alpha/files/download?path=/a")
-	stop := f.proxy.keepFilesRequested(t.Context(), req, 2*time.Millisecond, advancingClock())
+	stop := f.proxy.keepFilesRequested(f.ctx, req, 2*time.Millisecond, advancingClock())
 	time.Sleep(60 * time.Millisecond)
 	stop()
 	if n := len(f.patched); n != 0 {
@@ -235,19 +244,19 @@ func TestKeepFilesRequestedNoopWithoutClusterOrNamespace(t *testing.T) {
 func TestRefreshFilesStampFailuresAreSwallowed(t *testing.T) {
 	// A failing patch is logged, not returned.
 	f := newRefreshFixture(t, true, errors.New("patch refused"))
-	f.proxy.refreshFilesStamp(t.Context(), scope.DefaultNamespace, "alpha", filesTestStart)
+	f.proxy.refreshFilesStamp(f.ctx, scope.DefaultNamespace, "alpha", filesTestStart)
 	waitPatch(t, f)
 
 	// A server that is gone, and one replaced under the same name, are both left alone.
-	f.proxy.refreshFilesStamp(t.Context(), scope.DefaultNamespace, "missing", filesTestStart)
+	f.proxy.refreshFilesStamp(f.ctx, scope.DefaultNamespace, "missing", filesTestStart)
 	f.proxy.remoteUID = "another-uid"
-	f.proxy.refreshFilesStamp(t.Context(), scope.DefaultNamespace, "alpha", filesTestStart)
+	f.proxy.refreshFilesStamp(f.ctx, scope.DefaultNamespace, "alpha", filesTestStart)
 	if n := len(f.patched); n != 0 {
 		t.Fatalf("%d unexpected patches", n)
 	}
 
 	// A cancelled context hides the error log but still returns quietly.
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(f.ctx)
 	cancel()
 	f.proxy.remoteUID = filesTestUID
 	f.proxy.refreshFilesStamp(ctx, scope.DefaultNamespace, "alpha", filesTestStart)
@@ -256,6 +265,7 @@ func TestRefreshFilesStampFailuresAreSwallowed(t *testing.T) {
 func TestFilesRouteServesStoppedServerAndStopsRefresher(t *testing.T) {
 	f := newRefreshFixture(t, true, nil)
 	router := chi.NewRouter()
+	router.Use(f.authorize)
 	router.Get("/servers/{name}/files/download", f.proxy.filesRoute("/files/download", defaultBodyLimit))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/files/download?path=/a", nil)
 	rec := httptest.NewRecorder()
@@ -268,12 +278,13 @@ func TestFilesRouteServesStoppedServerAndStopsRefresher(t *testing.T) {
 }
 
 func TestMountWithGatewayNamespaceOption(t *testing.T) {
-	reg := kube.NewRegistry(scope.DefaultCluster)
+	reg := streamTestRegistry(&kube.Client{})
 	r := chi.NewRouter()
+	r.Use(fileSession(t, reg, scope.DefaultCluster))
 	Mount(r, reg, "", "", "", AgentGatewayOptions{Namespace: "gameplane-system", MaxUploadBytes: 1 << 20})
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/servers/alpha/files/stat?path=/", nil))
-	// Without mTLS material or a cluster client the route answers 503 instead of panicking.
+	// A properly authorized caller still needs the local mTLS client.
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
 	}

@@ -9,6 +9,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
 import { makeHostedZone } from "@/test/dnsFactories";
+import { makeUser } from "@/test/factories";
 
 const route = vi.hoisted(() => ({
   location: { pathname: "/admin/dns-zones/games-example-org", search: {} as { cluster?: string } },
@@ -64,6 +65,23 @@ describe("AppLayout DNS zone breadcrumb", () => {
       expect(nav.queryByText("games-example-org")).toBeNull();
       // The layout only reads the cache.
       expect(asked).toBe(0);
+    } finally {
+      view.unmount();
+      queryClient.clear();
+    }
+  });
+
+  it("withdraws a cached zone domain after primary admin access is lost", async () => {
+    const queryClient = client();
+    const zone = makeHostedZone();
+    queryClient.setQueryData(["dns-zone","local",zone.name],zone);
+    const view = renderWithQuery(<AppLayout />, {client:queryClient});
+    try {
+      const nav = await crumbs();
+      expect(await nav.findByText(zone.zone)).toBeInTheDocument();
+      await act(() => queryClient.setQueryData(["me"],makeUser({role:"operator",permissionsByCluster:{local:{"*":["*"]}}})));
+      await waitFor(() => expect(nav.queryByText(zone.zone)).toBeNull());
+      expect(nav.getByText(zone.name)).toBeInTheDocument();
     } finally {
       view.unmount();
       queryClient.clear();

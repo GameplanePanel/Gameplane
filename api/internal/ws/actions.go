@@ -8,13 +8,19 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/strictjson"
 	"github.com/GameplanePanel/gameplane/gameaction"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // actionsBodyLimit caps the /actions/run request body — plenty for an
@@ -35,8 +41,9 @@ type stdinWriter interface {
 }
 
 type actionRunReq struct {
-	ID     string            `json:"id"`
-	Params map[string]string `json:"params,omitempty"`
+	ID         string            `json:"id"`
+	Definition string            `json:"definition,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
 }
 
 type actionRunResp struct {
@@ -52,8 +59,17 @@ type actionRunResp struct {
 // agent does for RCON actions, so validation is never skipped just
 // because a UI layer already checked.
 func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
+	p.runActionFor(w, req, "")
+}
+
+func (p *proxy) runActionFor(w http.ResponseWriter, req *http.Request, common string) {
 	if p.k == nil {
 		http.Error(w, "kube client not configured", http.StatusServiceUnavailable)
+		return
+	}
+	b, scoped := access.ServerFrom(req.Context())
+	if !p.matchesSelection(req) || !scoped && access.RuntimeFrom(req.Context()) != nil || scoped && (p.remoteUID == "" || p.remoteUID != b.Server.Target.UID) {
+		http.NotFound(w, req)
 		return
 	}
 	name := chi.URLParam(req, "name")
@@ -71,7 +87,7 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 	_ = req.Body.Close()
 
 	var body actionRunReq
-	if err := json.Unmarshal(raw, &body); err != nil {
+	if !strictjson.UniqueFields(json.NewDecoder(bytes.NewReader(raw))) || json.Unmarshal(raw, &body) != nil {
 		httperr.WriteCode(w, req, http.StatusBadRequest, errors.New("invalid json body"))
 		return
 	}
@@ -85,7 +101,15 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 	// leave req.Body drained for that second read.
 	req.Body = io.NopCloser(bytes.NewReader(raw))
 
-	server, tmpl, err := p.k.LoadServerAndTemplate(req.Context(), ns, name)
+	var server, tmpl *unstructured.Unstructured
+	if scoped {
+		server, err = p.k.GetServer(req.Context(), ns, name)
+		if err == nil {
+			tmpl, err = p.k.EffectiveGameTemplate(req.Context(), server)
+		}
+	} else {
+		server, tmpl, err = p.k.LoadServerAndTemplate(req.Context(), ns, name)
+	}
 	if err != nil {
 		httperr.Write(w, req, err)
 		return
@@ -105,20 +129,107 @@ func (p *proxy) runAction(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	allowed := func(ctx context.Context, check access.Binding) bool {
+		if !check.Server.SameCommand(tmpl, body.ID) {
+			return false
+		}
+		if common != "" {
+			verb := strings.TrimPrefix(common, "players.")
+			return check.Snapshot.MappedModeration(check.Server, common) == body.ID && gameOperation(ctx, check, common, "POST", "/players/"+verb, sa.Selector{})
+		}
+		return gameOperation(ctx, check, "actions.run", "POST", "/actions/run", sa.Selector{ActionID: body.ID})
+	}
+	var effect string
+	stillAllowed := func(ctx context.Context) bool {
+		current, ok := refreshGameBinding(ctx, b, effect)
+		return ok && allowed(ctx, current)
+	}
+	if scoped {
+		if b.Server.Target.UID != string(server.GetUID()) || !allowed(req.Context(), b) {
+			http.Error(w, "command unavailable", http.StatusForbidden)
+			return
+		}
+		effect, _ = b.Server.NamedCommand(body.ID)
+		switch effect {
+		case "players.count":
+			if len(body.Params) != 0 {
+				http.Error(w, "invalid command parameters", http.StatusBadRequest)
+				return
+			}
+		case "players.kick", "players.ban", "players.unban":
+			if !p.preparePlayerAction(w, req, b, effect, body.Params) {
+				return
+			}
+		}
+		if _, err := gameaction.Resolve(actionParams(action), body.Params); err != nil {
+			http.Error(w, "invalid command parameters", http.StatusBadRequest)
+			return
+		}
+		if !stillAllowed(req.Context()) {
+			http.Error(w, "command unavailable", http.StatusForbidden)
+			return
+		}
+		body.Definition = gameaction.Definition(actionCommands(action), actionParams(action))
+		data, err := json.Marshal(body)
+		if err != nil {
+			http.Error(w, "invalid command", http.StatusBadRequest)
+			return
+		}
+		req.Body = io.NopCloser(bytes.NewReader(data))
+		req.ContentLength = int64(len(data))
+	}
 	actionTransport, _ := action["transport"].(string)
 	rconProtocol, _, _ := unstructured.NestedString(tmpl.Object, "spec", "rcon", "protocol")
 	transport := resolveTransport(actionTransport, rconProtocol)
 
 	if transport == "rcon" {
-		// Unchanged proxy path: same mTLS, headers, and agentHost
-		// resolution as every other /servers/{name}/... route. Nothing
-		// about the request other than its body-read state has changed,
-		// and that was restored above.
+		// Scoped actions require the agent to match the reviewed definition.
+		// Only the permitted projection of its reply may reach the caller.
+		if scoped {
+			result, ok := gameResult(req, p.httpProxy("/scoped/actions/run"))
+			if !ok {
+				http.Error(w, "command unavailable", gameErrorStatus(result.status))
+				return
+			}
+			if effect == "players.count" {
+				// The query may outlive a grant or the reviewed implementation.
+				if !stillAllowed(req.Context()) {
+					http.Error(w, "command unavailable", http.StatusForbidden)
+					return
+				}
+				count := vintageStoryPlayerCount(result.body.Bytes())
+				if count == "" {
+					http.Error(w, "player query unavailable", http.StatusBadGateway)
+					return
+				}
+				writeJSON(w, actionRunResp{OK: true, Raw: count})
+				return
+			}
+			command, _ := action["command"].(string)
+			writeJSON(w, scopedActionReply(command, result.body.Bytes()))
+			return
+		}
 		p.httpProxy("/actions/run")(w, req)
 		return
 	}
 
 	p.runStdinAction(w, req, ns, name, action, body.Params)
+}
+
+func (p *proxy) preparePlayerAction(w http.ResponseWriter, req *http.Request, b access.Binding, effect string, params map[string]string) bool {
+	body := moderationRequest{Name: params["player"], Target: params["target"]}
+	if !body.hasOneTarget() {
+		http.Error(w, "invalid player target", http.StatusBadRequest)
+		return false
+	}
+	target, ok := p.currentTarget(req, b, effect, body, false)
+	if !ok {
+		http.Error(w, "target unavailable", http.StatusForbidden)
+		return false
+	}
+	delete(params, "target")
+	params["player"] = target
+	return true
 }
 
 // resolveTransport picks how an action's commands reach the game: the
@@ -274,11 +385,45 @@ func (p *proxy) runStdinAction(w http.ResponseWriter, req *http.Request, ns, nam
 			fmt.Errorf("write stdin to pod %s/%s: %w", ns, pod, err))
 		return
 	}
-	writeJSON(w, http.StatusOK, actionRunResp{OK: true})
+	writeJSON(w, actionRunResp{OK: true})
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
+var vintageStoryCountLine = regexp.MustCompile(`(?m)^[ \t]*Players online: ([0-9]+) / ([0-9]+)[ \t]*\r?$`)
+
+// Vintage Story's stats reply also contains private server information. Return
+// only the same two numbers as the anonymous /players projection.
+func vintageStoryPlayerCount(body []byte) string {
+	var ack actionRunResp
+	if !strictjson.Decode(body, &ack) || !ack.OK {
+		return ""
+	}
+	matches := vintageStoryCountLine.FindAllStringSubmatch(ack.Raw, 2)
+	if len(matches) != 1 {
+		return ""
+	}
+	online, err := strconv.Atoi(matches[0][1])
+	maximum, maxErr := strconv.Atoi(matches[0][2])
+	if err != nil || maxErr != nil {
+		return ""
+	}
+	return fmt.Sprintf("Players online: %d / %d", online, maximum)
+}
+
+func scopedActionReply(command string, body []byte) actionRunResp {
+	response := actionRunResp{OK: true}
+	var ack actionRunResp
+	if command == "save-all flush" && json.Unmarshal(body, &ack) == nil && ack.OK {
+		reply := strings.TrimSpace(ack.Raw)
+		reply = strings.TrimSpace(strings.TrimPrefix(reply, "Saving the game (this may take a moment!)"))
+		if reply == "Saved the game" {
+			response.Raw = reply
+		}
+	}
+	return response
+}
+
+func writeJSON(w http.ResponseWriter, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
+	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(body)
 }

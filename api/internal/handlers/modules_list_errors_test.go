@@ -23,7 +23,7 @@ func dynamicWithListError(resource string, err error) *dynamicfake.FakeDynamicCl
 func TestListSources_DBError(t *testing.T) {
 	k := fakeKubeClient()
 	k.Dynamic = dynamicWithListError("modulesources", errors.New("internal"))
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 	rr := do(t, r, "GET", "/modules/sources", nil)
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -33,7 +33,7 @@ func TestListSources_DBError(t *testing.T) {
 func TestListInstalled_DBError(t *testing.T) {
 	k := fakeKubeClient()
 	k.Dynamic = dynamicWithListError("modules", errors.New("internal"))
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 	rr := do(t, r, "GET", "/modules/", nil)
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
@@ -45,7 +45,7 @@ func TestListInstalled_DBError(t *testing.T) {
 func TestCatalog_SourcesListError(t *testing.T) {
 	k := fakeKubeClient()
 	k.Dynamic = dynamicWithListError("modulesources", errors.New("internal"))
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 	rr := do(t, r, "GET", "/modules/catalog", nil)
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("got %d", rr.Code)
@@ -59,7 +59,7 @@ func TestCatalog_ModulesListError(t *testing.T) {
 	c.PrependReactor("list", "modules", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, errors.New("internal")
 	})
-	r := mountModulesRouter(k)
+	r := mountModulesRouter(t, k)
 	rr := do(t, r, "GET", "/modules/catalog", nil)
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("got %d", rr.Code)

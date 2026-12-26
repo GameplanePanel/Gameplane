@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 )
 
 // TestBackup_FailsOnMissingPVC: a Backup that targets a nonexistent
-// GameServer must transition to phase=Failed with a non-empty message.
+// GameServer must transition to Failed and identify the missing target.
 // Operator is allowed to retry the resolve a few times, so we give a
 // generous timeout. No restic server or PVC is required — the
 // reconciler's serverRef resolution short-circuits before the Job spec
@@ -23,11 +24,11 @@ func TestBackup_FailsOnMissingPVC(t *testing.T) {
 
 	ctx := context.Background()
 	ns := "gameplane-games"
-	bkName := "e2e-fail-missing-pvc"
+	bkName := fmt.Sprintf("e2e-fail-missing-pvc-%d", time.Now().UnixNano())
 
 	// We still need the restic creds Secret for the spec to be admissible
 	// — only the serverRef is missing.
-	envInstance.ApplyYAML(t, "backup-restic-secret.yaml")
+	ensureResticCredentials(t)
 
 	bk := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
@@ -41,7 +42,7 @@ func TestBackup_FailsOnMissingPVC(t *testing.T) {
 		},
 	}}
 	if _, err := envInstance.Dyn.Resource(backupGVR).Namespace(ns).
-		Create(ctx, bk, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		Create(ctx, bk, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create backup: %v", err)
 	}
 	t.Cleanup(func() {
@@ -60,8 +61,8 @@ func TestBackup_FailsOnMissingPVC(t *testing.T) {
 			return false, "phase=" + phase
 		}
 		msg, _, _ := unstructured.NestedString(got.Object, "status", "message")
-		if msg == "" {
-			return false, "Failed phase but empty status.message — controller should explain why"
+		if want := fmt.Sprintf("GameServer %q not found in namespace %s", "definitely-no-such-server", ns); msg != want {
+			return false, fmt.Sprintf("backup failed with %q, want %q", msg, want)
 		}
 		return true, ""
 	})

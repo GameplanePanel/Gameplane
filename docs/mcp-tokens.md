@@ -72,8 +72,12 @@ lists the tools and other ways to run it.
 | Templates, modules, clusters, namespaces, DNS zones and the list of captures | Read credentials |
 | Users, roles and the audit log | Create, list or revoke tokens |
 
-Your permissions are checked on every request. If your role changes, the token
-follows at once. The assistant receives what it reads, including log lines and
+Each request checks your current cluster, namespace and server access.
+A Block also applies to a token. On a server with live logs alone, the token
+cannot replay earlier lines. MCP uses the history permission and cannot open
+a live socket. It cannot read pack status or export logs or audit records.
+
+The assistant receives what it reads, including permitted log lines and
 player names, so use one you trust with that data.
 
 ## Revoke a token
@@ -92,16 +96,17 @@ Expired and revoked tokens stay in the list for 30 days.
 
 ## What an administrator sees
 
-On the **Users** page, open the menu of a user and select **MCP tokens**. The
-dialog shows each token's name, expiry and last use, and can revoke it. It never
-shows the token itself.
+On the **Users** page, open the menu for a user and select **MCP tokens**.
+The dialog shows token names, expiry and last use. It never shows a stored
+token value. The account holder can still manage personal tokens in Settings.
 
 | To | Permission |
 | --- | --- |
-| See a user's tokens | `users:read` |
-| Revoke them | `users:manage` |
+| See another user's token metadata | `userTokens:read` or `users:read` |
+| Revoke a token | The same view and either `userTokens:revoke` or `users:manage` |
 
-Of the built-in roles, only `admin` has these.
+The panel checks whether you can change credentials for the chosen account.
+A token revocation grant alone cannot change a protected administrator.
 
 The audit log records token use under the name `<user> (mcp)`. `mcp-session`
 marks a new client session, and `mcp-refused` a request that was refused.

@@ -12,28 +12,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
-
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
 )
 
 func setupTestBuilderRouter(t *testing.T, objects ...runtime.Object) (http.Handler, *kubefake.Clientset) {
 	t.Helper()
-	scheme := runtime.NewScheme()
-	dyn := dynamicfake.NewSimpleDynamicClient(scheme, objects...)
-	k8s := kubefake.NewSimpleClientset()
-	k := &kube.Client{
-		Dynamic: dyn,
-		Typed:   k8s,
-	}
-	r := chi.NewRouter()
-	MountModules(r, k, "gameplane-system")
-	return r, k8s
+	k := fakeKubeClient(objects...)
+	return mountModulesRouter(t, k), k.Typed.(*kubefake.Clientset)
 }
 
 func TestBuilderScaffold(t *testing.T) {
@@ -583,6 +571,7 @@ func TestBuilderExport_InstallToCluster_UpdateAndConflicts(t *testing.T) {
 
 	// 2. Pre-create ConfigMap with labelModuleUpload="true" -> successfully updates
 	existingCM := &corev1.ConfigMap{
+		Data: map[string]string{"module.yaml": validModule},
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "module-upload-cs2-match",
 			Namespace: "gameplane-system",
@@ -598,6 +587,22 @@ func TestBuilderExport_InstallToCluster_UpdateAndConflicts(t *testing.T) {
 	}
 
 	reqBody.TargetSource = "uploads"
+	author := moduleSourceEditor()
+	author.Perms["local"]["*"]["modules:author"] = struct{}{}
+	author.Perms["local"]["*"]["modules:catalog:read"] = struct{}{}
+	delete(author.Perms["local"]["*"], "moduleSources:read")
+	author.Perms["local"]["*"]["moduleSources:upload"] = struct{}{}
+	if rr := doWithUser(t, r, http.MethodPost, "/modules/builder/export", reqBody, author); rr.Code != http.StatusForbidden {
+		t.Fatalf("published without a source view: %d %s", rr.Code, rr.Body)
+	}
+	author.Perms["local"]["*"]["moduleSources:read"] = struct{}{}
+	limited := newUploadSource("uploads")
+	limited.Object["spec"].(map[string]any)["allow"] = []any{"other-*"}
+	restricted, _ := setupTestBuilderRouter(t, limited)
+	if rr := doWithUser(t, restricted, http.MethodPost, "/modules/builder/export", reqBody, author); rr.Code != http.StatusForbidden {
+		t.Fatalf("published disallowed package: %d %s", rr.Code, rr.Body)
+	}
+	checkBuilderUploadAuthority(t, reqBody)
 	reqBody.IconBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" // 1x1 png
 	jb, _ = json.Marshal(reqBody)
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/modules/builder/export", bytes.NewReader(jb))

@@ -4,7 +4,9 @@ import (
 	"context"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -12,19 +14,22 @@ import (
 )
 
 func TestReconcileNodePlacement_SetsAndClears(t *testing.T) {
-	s := wipeScheme(t) // gameplane + batch + core
+	s := testScheme(t)
 
 	gs := &gameplanev1alpha1.GameServer{}
 	gs.Name = "alpha"
 	gs.Namespace = "ns"
+	gs.UID = "gs-uid"
 	gs.Spec.TemplateRef.Name = "mc"
 
 	pod := &corev1.Pod{}
 	pod.Name = "alpha-0"
 	pod.Namespace = "ns"
 	pod.Spec.NodeName = "node-7"
+	ss := wipeStoppedSet(gs)
+	pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}
 
-	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, pod).Build()
+	cl := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, ss, pod).Build()
 	r := &GameServerReconciler{Client: cl, APIReader: cl, Scheme: s}
 	ctx := context.Background()
 	key := types.NamespacedName{Name: "alpha", Namespace: "ns"}

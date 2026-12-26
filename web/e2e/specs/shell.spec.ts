@@ -39,26 +39,31 @@ test.describe("shell", () => {
       await expect(hamburger).not.toBeVisible();
     });
 
-    test("hamburger opens mobile drawer sidebar", async ({ page }) => {
+    test("mobile navigation returns focus to the hamburger after dismissal", async ({ page }) => {
       await page.goto("/");
       await loginIfNeeded(page);
 
       await page.setViewportSize({ width: 375, height: 667 });
       const hamburger = page.getByRole("button", { name: /open navigation/i });
-      // The drawer's nav carries its own accessible name ("Mobile
-      // navigation"), distinct from the fixed sidebar's "Primary" — see
-      // Sidebar.tsx — so this targets the drawer's own landmark rather
-      // than one that (before that split) ambiguously matched both.
-      const sidebarNav = page.getByRole("navigation", { name: /mobile navigation/i });
+      const dialog = page.getByRole("dialog", { name: "Mobile navigation", exact: true });
+      const sidebarNav = dialog.getByRole("navigation", { name: "Mobile navigation", exact: true });
+      const closeButton = dialog.getByRole("button", { name: /close navigation/i });
 
-      // Initially, nav might be off-screen or hidden via modal
-      await hamburger.click();
+      await expect(dialog).toBeHidden();
+      await hamburger.focus();
+      await hamburger.press("Enter");
+      await expect(dialog).toBeVisible();
       await expect(sidebarNav).toBeVisible();
+      await expect(closeButton).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(hamburger).toBeFocused();
 
-      // Close the drawer
-      const closeButton = page.getByRole("button", { name: /close navigation/i });
+      await hamburger.click();
       await expect(closeButton).toBeVisible();
       await closeButton.click();
+      await expect(dialog).toBeHidden();
+      await expect(hamburger).toBeFocused();
     });
 
     test("user menu button displays initials from username", async ({ page }) => {

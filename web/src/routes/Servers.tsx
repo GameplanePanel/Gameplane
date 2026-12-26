@@ -29,7 +29,7 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { describeStorageProvisioned, formatBytes, cn } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/media";
 import type { GameServer, GameServerPhase, GameTemplate } from "@/types";
-import { Servers, type LifecycleVerb } from "@/lib/endpoints";
+import { createResourceClient, type LifecycleVerb } from "@/lib/endpoints";
 import { countByState } from "@/lib/servers";
 import { connectionAddress } from "@/lib/connectionAddress";
 import { useFleetLocation, Fleet, inventoryTotals, playerCoverage, templateKey, useFleetGameCodes, located, resourceTarget, targetKey, targetLabel, targetSearch, useFleetPlacements, useFleetServerSelection, useFleetServers, type FleetTarget, type Located } from "@/lib/fleet";
@@ -62,11 +62,13 @@ export function ServersPage() {
   const { data: scopes } = useFleetServers();
   const { data: fleet, isLoading, error } = useFleetServerSelection(location, appliedNamespaces);
   const runningSubLabel: MessageDescriptor = fleet?.partial ? RUNNING_SUB_LABELS.ofReturned : RUNNING_SUB_LABELS.ofTotal;
-  const { data: inventory, error: inventoryError } = useQuery({
+  const { data: lastInventory, error: inventoryError } = useQuery({
     queryKey: ["fleet", "inventory", location],
     queryFn: ({ signal }) => Fleet.inventory({ cluster: location || undefined }, signal),
     staleTime: 30_000,
+    refetchInterval: 30_000,
   });
+  const inventory = inventoryError ? undefined : lastInventory;
   const allServers = useMemo(() => (fleet?.items ?? []).map(located), [fleet]);
   const servers = useMemo(() => allServers.filter((server) => !location || server.fleetTarget.cluster === location), [allServers, location]);
   const clusterView = inventoryTotals((inventory?.items ?? []).filter((item) => !location || item.cluster === location));
@@ -74,7 +76,7 @@ export function ServersPage() {
   const { gameCodes, byName, templatesByCluster } = useFleetGameCodes(fleet?.items);
   const act = useMutation({
     mutationFn: (args: { target: FleetTarget; verb: LifecycleVerb }) =>
-      Servers.lifecycle(args.target.name, args.verb, args.target.namespace, args.target.cluster),
+      createResourceClient(args.target).Servers.lifecycle(args.target.name, args.verb),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["fleet", "servers"] }),
   });
 
@@ -87,7 +89,7 @@ export function ServersPage() {
 
   const counts = useMemo(() => countByState(servers), [servers]);
   const players = playerCoverage(servers);
-  const vcpus = (clusterView?.nodes ?? []).reduce((s, n) => s + (n.cpu?.capacity ?? 0), 0);
+  const vcpus = clusterView.usage.cpu.capacity;
   const emptyValue = intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" });
   const inventoryUnavailable = intl.formatMessage({ id: "web.routes.servers.inventory_unavailable", defaultMessage: "inventory unavailable", description: "Servers: sub-label on the storage and inventory-nodes cards when inventory cannot be read" });
   const storage = cluster.usedStorageBytes === undefined ? { valueText: emptyValue, subText: inventoryUnavailable, overcommitted: false } : describeStorageProvisioned(cluster.usedStorageBytes, cluster.totalStorageBytes, intl, cluster.storageCapacitySource);
@@ -242,7 +244,7 @@ export function ServersPage() {
             label={intl.formatMessage({ id: "web.routes.servers.inventory_nodes", defaultMessage: "Inventory nodes", description: "Servers: label of the summary card counting the nodes in the cluster inventory" })}
             icon={<ServerIcon className="h-4 w-4" />}
             value={!inventoryError && cluster.nodes > 0 ? cluster.nodes : emptyValue}
-            sub={inventoryError
+            sub={inventoryError || !clusterView.hasNodes
               ? inventoryUnavailable
               : cluster.nodes === 0
                 ? intl.formatMessage({ id: "web.routes.servers.no_node_data", defaultMessage: "no node data", description: "Servers: sub-label on the inventory-nodes card when no nodes are reported" })
@@ -544,6 +546,10 @@ function ServerLifecycleActions({
 }) {
   const intl = useOptionalIntl();
   const qc = useQueryClient();
+  const { fleetTarget: target, metadata, fleetAccess } = gs;
+  const bound = !!target.uid && !!target.cluster && !!target.namespace && target.uid === metadata.uid &&
+    target.name === metadata.name && target.namespace === metadata.namespace;
+  const allowed = (verb: LifecycleVerb) => bound && Array.isArray(fleetAccess?.power) && fleetAccess.power.includes(verb);
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["fleet", "servers"] });
   };
@@ -552,7 +558,7 @@ function ServerLifecycleActions({
       {asleep ? (
         <ActionButton
           title={intl.formatMessage({ id: "web.routes.servers.wake", defaultMessage: "Wake", description: "Servers: tooltip of the icon button that wakes a sleeping server; keep it short" })}
-          disabled={pending || !gs.fleetAccess?.canControl}
+          disabled={pending || !allowed("wake")}
           tone="start"
           onClick={() => onAct({ target: gs.fleetTarget, verb: "wake" })}
         >
@@ -562,7 +568,7 @@ function ServerLifecycleActions({
         <ActionButton
           title={intl.formatMessage({ id: "web.routes.servers.start", defaultMessage: "Start", description: "Servers: tooltip of the icon button that starts a stopped server; keep it short" })}
           tone="start"
-          disabled={pending || !gs.fleetAccess?.canControl || phase === "Running" || phase === "Starting"}
+          disabled={pending || !allowed("start") || phase === "Running" || phase === "Starting"}
           onClick={() => onAct({ target: gs.fleetTarget, verb: "start" })}
         >
           <Play className="h-4 w-4" />
@@ -574,7 +580,7 @@ function ServerLifecycleActions({
         // action there — it patches spec.suspend=true, which the operator
         // honors immediately, distinct from an idle sleep a wake window
         // would otherwise resurrect.
-        disabled={pending || !gs.fleetAccess?.canControl || (!asleep && (phase === "Stopped" || phase === "Suspended"))}
+        disabled={pending || !allowed("stop") || (!asleep && (phase === "Stopped" || phase === "Suspended"))}
         tone="stop"
         onClick={() => onAct({ target: gs.fleetTarget, verb: "stop" })}
       >
@@ -582,7 +588,7 @@ function ServerLifecycleActions({
       </ActionButton>
       <ActionButton
         title={intl.formatMessage({ id: "web.routes.servers.restart", defaultMessage: "Restart", description: "Servers: tooltip of the icon button that restarts a server; keep it short" })}
-        disabled={pending || !gs.fleetAccess?.canControl}
+        disabled={pending || !allowed("restart")}
         onClick={() => onAct({ target: gs.fleetTarget, verb: "restart" })}
       >
         <RotateCw className="h-4 w-4" />

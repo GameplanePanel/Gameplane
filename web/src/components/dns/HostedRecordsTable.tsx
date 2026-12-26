@@ -21,7 +21,23 @@ import { RecordDialog } from "./RecordDialog";
 
 const COLUMN_CLASS = "px-3 py-2 text-xs font-normal text-muted";
 
+function useRecords(zone: DNSZoneView) {
+  return useQuery({
+    queryKey: [DNS_RECORDS_KEY, zone.cluster, zone.name],
+    queryFn: () => listDNSRecords(zone.name, zone.cluster),
+    gcTime: 0,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+}
+
 export function HostedRecordsTable({ zone }: { zone: DNSZoneView }) {
+  const recordsQuery = useRecords(zone);
+  const key = JSON.stringify([zone.cluster, zone.name, zone.kind, recordsQuery.isError]);
+  return <RecordsContent key={key} zone={zone} recordsQuery={recordsQuery} />;
+}
+
+function RecordsContent({zone, recordsQuery}: { zone: DNSZoneView; recordsQuery: ReturnType<typeof useRecords> }) {
   const intl = useOptionalIntl();
   const queryClient = useQueryClient();
   const hosted = zone.kind === "Hosted";
@@ -34,11 +50,7 @@ export function HostedRecordsTable({ zone }: { zone: DNSZoneView }) {
   const [importOpen, setImportOpen] = useState(false);
   const [importResult, setImportResult] = useState<DNSImportResult | null>(null);
 
-  const recordsQuery = useQuery({
-    queryKey: [DNS_RECORDS_KEY, zone.cluster, zone.name],
-    queryFn: () => listDNSRecords(zone.name, zone.cluster),
-  });
-  const rows = recordsQuery.data?.items ?? [];
+  const rows = recordsQuery.isSuccess ? recordsQuery.data.items : [];
   const hasAdminRecords = rows.some((r) => r.owner === "admin");
 
   // A record change also moves the zone's serial and record count.
@@ -246,7 +258,7 @@ export function HostedRecordsTable({ zone }: { zone: DNSZoneView }) {
         </Card.Content>
       </Card>
 
-      {hosted && (
+      {hosted && recordsQuery.isSuccess && (
         <>
           <RecordDialog
             open={recordOpen}

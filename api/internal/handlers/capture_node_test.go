@@ -1,18 +1,55 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/audit"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
-	"github.com/go-chi/chi/v5"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
+
+func TestNodeCaptureOptOutDrainsOnlyThisServersNodeWorkers(t *testing.T) {
+	server := newCaptureServerObj("game", true)
+	server.SetUID("server-uid")
+	if err := unstructured.SetNestedField(server.Object, true, "spec", "capture", "nodeDiagnostic"); err != nil {
+		t.Fatal(err)
+	}
+	child := func(name, phase, backend string, owner types.UID) *unstructured.Unstructured {
+		c := newCaptureNetworkCapture(name, "game", phase)
+		c.SetUID(types.UID(name))
+		c.SetAnnotations(map[string]string{kube.CaptureBackendAnnotation: backend})
+		c.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: "game", UID: owner}})
+		return c
+	}
+	k := fakeCaptureClient(server, child("node", "Running", "node", server.GetUID()), child("starting", "", "node", server.GetUID()),
+		child("server", "Running", "server", server.GetUID()), child("previous", "Running", "node", "previous-uid"),
+		child("finished", "Completed", "node", server.GetUID()))
+	target := access.Target{Name: "game", Namespace: scope.DefaultNamespace, UID: string(server.GetUID())}
+	if active, err := activeCapturesForDisable(t.Context(), k, target, rbac.CaptureDuty{Node: true}, false); !errors.Is(err, errScopeDenied) || len(active) != 0 {
+		t.Fatalf("generic disable on mixed active backends must fail before stopping any: %v, %v", active, err)
+	}
+	router := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	res := doWithUser(t, router, http.MethodPost, "/servers/game:capture-node-disable", nil, testAdminUser())
+	if res.Code != http.StatusOK {
+		t.Fatalf("disable node workers: %d %s", res.Code, res.Body)
+	}
+	for name, stop := range map[string]bool{"node": true, "starting": true, "server": false, "previous": false, "finished": false} {
+		c, err := k.GetNetworkCapture(t.Context(), scope.DefaultNamespace, name)
+		if err != nil || c.StopRequested() != stop {
+			t.Fatalf("capture %s: want stop=%v, got %+v err=%v", name, stop, c, err)
+		}
+	}
+}
 
 func TestNodeCaptureExceptionRequiresAuditedAdministrator(t *testing.T) {
 	for _, admin := range []bool{false, true} {
@@ -21,13 +58,13 @@ func TestNodeCaptureExceptionRequiresAuditedAdministrator(t *testing.T) {
 			gs.SetUID("server-uid")
 			k := fakeCaptureClient(gs)
 			store := newTestStore(t)
-			router := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, audit.New(store))
-			user := &auth.User{Username: "manager", Role: "custom", Perms: map[string]map[string]map[string]struct{}{"local": {"gameplane-games": {"captures:manage": {}}}}}
+			user := compatPrincipal(scope.DefaultNamespace, "captures:manage", "servers:read")
 			want := http.StatusForbidden
 			if admin {
 				user = testAdminUser()
 				want = http.StatusOK
 			}
+			router := mountCaptureTestRouter(t, k, captureTestCfg, audit.New(store), user)
 			rr := doWithUser(t, router, http.MethodPost, "/servers/game:capture-node-enable", nil, user)
 			if rr.Code != want {
 				t.Fatalf("status %d %s", rr.Code, rr.Body)
@@ -57,33 +94,41 @@ func TestNodeExceptionRequiresAdministratorOnSelectedCluster(t *testing.T) {
 	}{
 		{"other-cluster", "cluster-b", "cluster-a", "*", false},
 		{"namespace-only", "cluster-b", "cluster-b", "gameplane-games", false},
-		{"selected-cluster", "cluster-b", "cluster-b", "*", true},
-		{"default-local", "", "local", "*", true},
-		{"explicit-local", "local", "local", "*", true},
-		{"normalized-local", " local ", "local", "*", true},
+		{"scoped-wildcard", "cluster-b", "cluster-b", "*", false},
+		{"selected-cluster", "cluster-b", "*", "*", true},
+		{"default-local", "", "*", "*", true},
+		{"explicit-local", "local", "*", "*", true},
+		{"normalized-local", " local ", "*", "*", true},
 		{"other-cluster-local-target", "local", "cluster-a", "*", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			gs := newCaptureServerObj("game", true)
 			gs.SetUID("server-uid")
 			k := fakeCaptureClient(gs)
-			reg := kube.NewRegistry(scope.DefaultCluster)
-			reg.Set("local", k)
-			reg.Set("cluster-b", k)
-			router := chi.NewRouter()
-			MountCapture(router, reg, audit.New(newTestStore(t)), CaptureConfig{FeatureEnabled: true}, "", "", "")
-			user := &auth.User{Username: "custom-admin", Role: "custom", Perms: map[string]map[string]map[string]struct{}{test.grantCluster: {test.grantNamespace: {"*": {}}}}}
+			reg := clusterTestRegistry(fakeCaptureClient(gs.DeepCopy()))
+			reg.Set("cluster-a", fakeCaptureClient())
+			reg.Set("cluster-b", fakeCaptureClient(gs.DeepCopy()))
+			user := &auth.User{ID: 23, Username: "custom-admin", Role: "custom", Perms: map[string]map[string]map[string]struct{}{test.grantCluster: {test.grantNamespace: {"*": {}}}}}
 			target := strings.TrimSpace(test.target)
 			if target == "" {
 				target = "local"
 			}
-			if user.Perms[target] == nil {
-				user.Perms[target] = map[string]map[string]struct{}{}
+			reg.Set(target, k)
+			if test.allowed {
+				user = testAdminUser()
+			} else {
+				if user.Perms[target] == nil {
+					user.Perms[target] = map[string]map[string]struct{}{}
+				}
+				if user.Perms[target]["*"] == nil {
+					user.Perms[target]["*"] = map[string]struct{}{}
+				}
+				user.Perms[target]["*"]["captures:manage"] = struct{}{}
+				user.Perms[target]["*"]["servers:read"] = struct{}{}
 			}
-			if user.Perms[target][scope.DefaultNamespace] == nil {
-				user.Perms[target][scope.DefaultNamespace] = map[string]struct{}{}
-			}
-			user.Perms[target][scope.DefaultNamespace]["captures:manage"] = struct{}{}
+			auditor := newCaptureAuditor(t)
+			router := captureTestRouter(t, reg, auditor, user)
+			MountCapture(router, reg, auditor, captureTestCfg, "", "", "")
 			path := "/servers/game:capture-node-enable"
 			if test.target != "" {
 				path += "?cluster=" + url.QueryEscape(test.target)
@@ -116,10 +161,13 @@ func TestNodeExceptionLocalAdministratorCannotEscalateRemoteCaptureGrant(t *test
 	reg.Set(scope.DefaultCluster, fakeCaptureClient())
 	reg.Set("remote", remote)
 	store := newTestStore(t)
-	router := chi.NewRouter()
-	MountCapture(router, reg, audit.New(store), CaptureConfig{FeatureEnabled: true}, "", "", "")
-	user := testAdminUser()
-	user.Perms["remote"] = map[string]map[string]struct{}{scope.DefaultNamespace: {"captures:manage": {}}}
+	user := &auth.User{ID: 25, Role: "custom", Perms: map[string]map[string]map[string]struct{}{
+		"local":  {"*": {"*": {}}},
+		"remote": {"*": {"captures:manage": {}, "servers:read": {}}},
+	}}
+	auditor := audit.New(store)
+	router := captureTestRouter(t, reg, auditor, user)
+	MountCapture(router, reg, auditor, captureTestCfg, "", "", "")
 	rr := doWithUser(t, router, http.MethodPost, "/servers/game:capture-node-enable?cluster=remote", nil, user)
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("home administrator acquired remote host privileges: %d %s", rr.Code, rr.Body)
@@ -139,15 +187,18 @@ func TestNodeExceptionLocalAdministratorCannotEscalateRemoteCaptureGrant(t *test
 
 func TestNodeExceptionCannotBeGrantedByGenericEditOrClone(t *testing.T) {
 	src := newServerObj("gameplane-games", "alpha")
+	if err := unstructured.SetNestedMap(src.Object, map[string]any{"enabled": true, "retentionSeconds": int64(1800)}, "spec", "capture"); err != nil {
+		t.Fatal(err)
+	}
 	if err := unstructured.SetNestedField(src.Object, true, "spec", "capture", "nodeDiagnostic"); err != nil {
 		t.Fatal(err)
 	}
-	k := fakeKubeClient(src)
+	k := fakeKubeClient(src, templateObj("minecraft", nil))
 	err := validateAndProtectGameServer(auth.WithUser(t.Context(), testAdminUser()), k, "local", "gameplane-games", "new", src, nil)
 	if err == nil || !strings.Contains(err.Error(), "capture-node-enable") {
 		t.Fatalf("generic create granted exception: %v", err)
 	}
-	rr := doWithUser(t, mountLifecycleRouter(k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"}, testAdminUser())
+	rr := doWithUser(t, adminWorkloadRoutes(t, k), http.MethodPost, "/servers/alpha:clone", map[string]any{"newName": "beta"}, testAdminUser())
 	if rr.Code != http.StatusOK {
 		t.Fatalf("clone: %d %s", rr.Code, rr.Body)
 	}
@@ -157,6 +208,12 @@ func TestNodeExceptionCannotBeGrantedByGenericEditOrClone(t *testing.T) {
 	}
 	if enabled, _, _ := unstructured.NestedBool(clone.Object, "spec", "capture", "nodeDiagnostic"); enabled {
 		t.Fatal("clone inherited node exception")
+	}
+	if enabled, _, _ := unstructured.NestedBool(clone.Object, "spec", "capture", "enabled"); enabled {
+		t.Fatal("clone inherited capture opt-in")
+	}
+	if ttl, _, _ := unstructured.NestedInt64(clone.Object, "spec", "capture", "retentionSeconds"); ttl != 1800 {
+		t.Fatalf("allowed retention lost: %d", ttl)
 	}
 }
 
@@ -202,7 +259,7 @@ func TestNodeCaptureExceptionAuditFailureDoesNotGrant(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	rr := doWithUser(t, mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, auditor), http.MethodPost, "/servers/game:capture-node-enable", nil, testAdminUser())
+	rr := doWithUser(t, mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, auditor), http.MethodPost, "/servers/game:capture-node-enable", nil, testAdminUser())
 	if rr.Code != http.StatusInternalServerError {
 		t.Fatalf("status %d", rr.Code)
 	}

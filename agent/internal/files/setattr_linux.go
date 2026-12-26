@@ -263,7 +263,7 @@ func (h *handler) truncateAt(dirFD int, parents []string, name string, size int6
 		return errNotFile
 	}
 	if size > st.Size {
-		res, err := h.reserve(dirFD, nonNegative(size-st.Size))
+		res, err := h.volume().reserve(dirFD, nonNegative(size-st.Size))
 		if err != nil {
 			return err
 		}

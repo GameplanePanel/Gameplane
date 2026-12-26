@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type { Query } from "@tanstack/react-query";
+import { bindBrowserSession } from "./browserSession";
 import { openEventStream, queryFilterForKind, type GameplaneEvent } from "./sse";
 
 // matches runs a kind's filter predicate against a bare query key.
@@ -88,6 +89,32 @@ describe("openEventStream with EventSource", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     FakeEventSource.instances = [];
+  });
+
+  it.each([false, true])("ignores frames and errors after a session change (rebound=%s)", rebound => {
+    vi.stubGlobal("EventSource", FakeEventSource);
+    document.cookie = "gameplane_csrf=original; Path=/";
+    bindBrowserSession();
+    const onEvent = vi.fn();
+    const onError = vi.fn();
+    const dispose = openEventStream({ onEvent, onError });
+    try {
+      const source = FakeEventSource.instances[0];
+      const frame = { data: JSON.stringify({ kind: "servers", eventType: "ADDED", object: {} }) };
+      source.onmessage?.(frame);
+      expect(onEvent).toHaveBeenCalledTimes(1);
+      document.cookie = "gameplane_csrf=next; Path=/";
+      if (rebound) bindBrowserSession();
+      source.onmessage?.(frame);
+      source.onerror?.();
+      expect(onError).not.toHaveBeenCalled();
+      expect(onEvent).toHaveBeenCalledTimes(1);
+      expect(source.closed).toBe(true);
+    } finally {
+      dispose();
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
   });
 
   it("parses frames, ignores malformed ones, reconnects on error, and disposes", () => {
@@ -260,6 +287,13 @@ describe("openEventStream with EventSource", () => {
     expect(onReconnect).toHaveBeenCalledTimes(1);
     const es2 = FakeEventSource.instances[1];
     expect(es2.closed).toBe(false);
+    const frame = { data: JSON.stringify({ kind: "servers", eventType: "ADDED", object: {} }) };
+    es1.onmessage?.(frame);
+    es1.onerror?.();
+    expect(events).toEqual([]);
+    expect(es2.closed).toBe(false);
+    es2.onmessage?.(frame);
+    expect(events).toHaveLength(1);
 
     dispose();
     vi.unstubAllGlobals();

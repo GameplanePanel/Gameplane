@@ -275,6 +275,45 @@ class FullScopeTests(unittest.TestCase):
             main()
         self.assertEqual(self.read_output(output), FULL_VALUES)
 
+    def test_summary_exports_file_lists_only_for_partial_runs(self):
+        """Keep full-run file lists out of the shell environment and partial citations intact."""
+        workflow = (ROOT / CI_FILE).read_text(encoding="utf-8")
+        step = workflow.partition("id: summary\n")[2].partition("run: python3 hack/ci_scope.py summary")[0]
+        self.assertEqual([line.strip() for line in step.splitlines() if "FILTER_OUTPUTS:" in line], [
+            "FILTER_OUTPUTS: ${{ (steps.scope.outputs.all == 'true' || steps.e2e.outputs.all == 'true') "
+            "&& '{}' || toJSON(steps.filter.outputs) }}",
+        ])
+
+        files = [f"web/src/f{i}.tsx" for i in range(7)]
+        filters = json.dumps({"web": "true", "web_files": json.dumps(files)})
+        output = self.root / "output"
+        for event, scope_all, e2e_reason, expected in (
+                ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/master"}, "true", "master push", "master push"),
+                ({"CI_FULL_RUN": "true"}, "true", "label ci: full-run", "label ci: full-run"),
+                ({}, "true", "", "selection fallback (see detect changes log)"),
+                ({}, "false", "unmapped path new/file", "unmapped path new/file"),
+                ({}, "false", "", "")):
+            with self.subTest(event=event, scope_all=scope_all, e2e_reason=e2e_reason):
+                e2e_all = json.dumps(bool(e2e_reason))
+                env = {
+                    "GITHUB_EVENT_NAME": "pull_request", "CI_FULL_RUN": "false", **event,
+                    "SCOPE_OUTPUTS": json.dumps({**SUMMARY_WEB_SCOPE, "all": scope_all}),
+                    "E2E_OUTPUTS": json.dumps({"all": e2e_all, "reason": json.dumps(e2e_reason)}),
+                    "FILTER_OUTPUTS": "{}" if "true" in (scope_all, e2e_all) else filters,
+                    "GATE_OUTPUTS": json.dumps(SUMMARY_WEB_GATES),
+                    "GITHUB_OUTPUT": str(output),
+                }
+                output.write_text("", encoding="utf-8")
+                with patch("ci_scope.ROOT", self.root), patch("sys.argv", ["ci_scope.py", "summary"]), \
+                        patch.dict("os.environ", env, clear=True), patch("ci_scope.changed_paths", return_value=files):
+                    main()
+                values = self.read_output(output)
+                self.assertEqual(values["scope"], "full" if expected else "partial")
+                self.assertEqual(values["reason"], expected)
+                web = next(row for row in values["selection"] if row["suite"] == "web")
+                self.assertEqual(web["reason"], f"full: {expected}" if expected else
+                                 "changed: " + ", ".join(files[:5]) + " (+2)")
+
     def test_summary_on_master_push_is_full_scope(self):
         """Check a master push summary reports full scope and the master push reason."""
         output = self.root / "output"
@@ -592,8 +631,37 @@ class VerifySuitesTests(unittest.TestCase):
                                        workspace_modules(ROOT)), [])
 
 
+class GoWorkflowTests(unittest.TestCase):
+    def test_shipped_templates_are_ready_before_go_tests(self):
+        # The API checks access to the same real game actions that gp-module validates.
+        for path, job in [(CI_FILE, "go"), (CI_FILE, "api-postgres"),
+                          (".github/workflows/race-weekly.yaml", "race")]:
+            with self.subTest(job=job):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                owner, _ = ci_blocks(text)
+                body = "\n".join(line for n, line in enumerate(text.splitlines(), 1) if owner[n] == job)
+                steps = body.split("\n      - ")
+                command = "run: git submodule update --init modules"
+                fixture = next((step for step in steps if command in map(str.strip, step.splitlines())), "")
+                self.assertTrue(fixture, f"{job} must load the pinned game templates")
+                self.assertLess(body.index(fixture), body.index("go test "))
+                guards = [line.strip()[4:] for line in fixture.splitlines() if line.strip().startswith("if: ")]
+                expected = [] if job == "api-postgres" else ["matrix.module == 'gp-module' || matrix.module == 'api'"]
+                self.assertEqual(guards, expected)
+
+
 class E2ERunTests(unittest.TestCase):
     """The e2e-run regexes that replace buckets.sh regex in the e2e jobs (T016)."""
+
+    def test_live_cluster_jobs_never_reuse_go_test_results(self):
+        # Image, cluster and policy state can change without any Go edits.
+        for workflow in [CI_FILE, ".github/workflows/go-component.yaml"]:
+            text = (ROOT / workflow).read_text(encoding="utf-8")
+            commands = [line for line in text.splitlines() if "go test -tags=e2e " in line]
+            self.assertTrue(commands, workflow)
+            for command in commands:
+                self.assertIn("-count=1", command.split(), f"{workflow}: {command}")
+
 
     def test_bucket_registry_matches_workflow_matrices(self):
         """Every matrix bucket emits a run pattern and reports its real architectures."""

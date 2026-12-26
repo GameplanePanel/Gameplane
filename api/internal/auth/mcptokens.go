@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 )
@@ -173,16 +174,20 @@ func (s *SessionStore) CreateMCPToken(ctx context.Context, userID int64, name st
 		ExpiresAt: expires.Truncate(time.Second),
 	}
 
-	tx, err := s.db.DB.BeginTx(ctx, nil)
+	tx, err := s.db.BeginUserManagement(ctx)
 	if err != nil {
 		return MCPToken{}, "", fmt.Errorf("begin mcp token tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	epoch, err := credentialEpoch(ctx, tx, userID)
+	if err != nil {
+		return MCPToken{}, "", fmt.Errorf("authorize mcp token: %w", err)
+	}
 	var active int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM mcp_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?`,
-		userID, now.Format(time.RFC3339),
+		`SELECT COUNT(*) FROM mcp_tokens WHERE user_id = ? AND session_epoch = ? AND revoked_at IS NULL AND expires_at > ?`,
+		userID, epoch, now.Format(time.RFC3339),
 	).Scan(&active); err != nil {
 		return MCPToken{}, "", fmt.Errorf("count mcp tokens: %w", err)
 	}
@@ -192,8 +197,8 @@ func (s *SessionStore) CreateMCPToken(ctx context.Context, userID int64, name st
 
 	var one int
 	err = tx.QueryRowContext(ctx,
-		`SELECT 1 FROM mcp_tokens WHERE user_id = ? AND name = ? AND revoked_at IS NULL AND expires_at > ?`,
-		userID, name, now.Format(time.RFC3339),
+		`SELECT 1 FROM mcp_tokens WHERE user_id = ? AND session_epoch = ? AND name = ? AND revoked_at IS NULL AND expires_at > ?`,
+		userID, epoch, name, now.Format(time.RFC3339),
 	).Scan(&one)
 	switch {
 	case err == nil:
@@ -204,8 +209,8 @@ func (s *SessionStore) CreateMCPToken(ctx context.Context, userID int64, name st
 
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO mcp_tokens(id, user_id, name, digest, prefix, session_epoch, created_at, expires_at)
-		 VALUES (?, ?, ?, ?, ?, (SELECT session_epoch FROM users WHERE id = ?), ?, ?)`,
-		tok.ID, userID, name, sessionDigest(token), tok.Prefix, userID,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		tok.ID, userID, name, sessionDigest(token), tok.Prefix, epoch,
 		now.Format(time.RFC3339), expires.Format(time.RFC3339),
 	); err != nil {
 		return MCPToken{}, "", fmt.Errorf("insert mcp token: %w", err)
@@ -224,7 +229,8 @@ func (s *SessionStore) ListMCPTokens(ctx context.Context, userID int64) ([]MCPTo
 		SELECT id, name, prefix, created_at, expires_at, last_used_at, revoked_at
 		FROM mcp_tokens
 		WHERE user_id = ? AND expires_at >= ? AND (revoked_at IS NULL OR revoked_at >= ?)
-		ORDER BY created_at DESC, id DESC`, userID, cutoff, cutoff)
+		  AND (revoked_at IS NOT NULL OR session_epoch=(SELECT session_epoch FROM users WHERE id=?))
+		ORDER BY created_at DESC, id DESC`, userID, cutoff, cutoff, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list mcp tokens: %w", err)
 	}
@@ -273,7 +279,26 @@ func parseOptionalTime(v sql.NullString) (*time.Time, error) {
 
 // RevokeMCPToken revokes an active token owned by userID.
 func (s *SessionStore) RevokeMCPToken(ctx context.Context, userID, tokenID int64) error {
-	res, err := s.db.DB.ExecContext(ctx,
+	tx, err := s.db.BeginUserManagement(ctx)
+	if err != nil {
+		return fmt.Errorf("begin personal MCP token revocation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := credentialEpoch(ctx, tx, userID); err != nil {
+		return fmt.Errorf("authorize personal MCP token revocation: %w", err)
+	}
+	if err := RevokeMCPTokenWith(ctx, tx, userID, tokenID); err != nil {
+		return fmt.Errorf("revoke personal MCP token: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit personal MCP token revocation: %w", err)
+	}
+	return nil
+}
+
+// RevokeMCPTokenWith changes a credential inside the delegated target check transaction.
+func RevokeMCPTokenWith(ctx context.Context, ex db.Execer, userID, tokenID int64) error {
+	res, err := ex.ExecContext(ctx,
 		`UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
 		time.Now().UTC().Format(time.RFC3339), tokenID, userID)
 	if err != nil {
@@ -300,12 +325,13 @@ func (s *SessionStore) lookupMCPToken(ctx context.Context, raw string) (*User, i
 		tokenID int64
 		expires string
 	)
+	u.mcpDigest = sessionDigest(raw)
 	err := s.db.DB.QueryRowContext(ctx, `
-		SELECT t.id, u.id, u.username, u.display_name, u.email, u.role, t.expires_at
+		SELECT t.id, u.id, u.username, COALESCE(u.display_name,''), COALESCE(u.email,''), u.role, t.expires_at, t.session_epoch
 		FROM mcp_tokens t JOIN users u ON u.id = t.user_id
-		WHERE t.digest = ? AND t.revoked_at IS NULL AND t.session_epoch = u.session_epoch`,
-		sessionDigest(raw),
-	).Scan(&tokenID, &u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &expires)
+		WHERE t.digest = ? AND t.revoked_at IS NULL AND t.session_epoch = u.session_epoch AND `+activeAccountSQL,
+		u.mcpDigest,
+	).Scan(&tokenID, &u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Role, &expires, &u.sessionEpoch)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -314,7 +340,7 @@ func (s *SessionStore) lookupMCPToken(ctx context.Context, raw string) (*User, i
 		slog.Warn("mcp token expires_at parse", "err", perr)
 		return nil, 0, errSessionInvalid
 	}
-	if time.Now().After(exp) {
+	if !time.Now().Before(exp) {
 		return nil, 0, errSessionExpired
 	}
 	perms, err := s.LoadPerms(ctx, u.ID)
@@ -461,6 +487,10 @@ func mcpTokenRouteAllowed(path string) bool {
 	return false
 }
 
+// MCPReadRoute applies the token route allowlist to a projected prerequisite
+// or access preview. The regular request guard also checks the HTTP method.
+func MCPReadRoute(path string) bool { return mcpTokenRouteAllowed(path) }
+
 // statusRecorder captures the status code written by the wrapped handler.
 type statusRecorder struct {
 	http.ResponseWriter
@@ -534,7 +564,7 @@ func (s *SessionStore) MCPTokenGuard(next http.Handler) http.Handler {
 		}
 		ctx := req.Context()
 		if (req.Method != http.MethodGet && req.Method != http.MethodHead) ||
-			req.Header.Get("Upgrade") != "" || !mcpTokenRouteAllowed(req.URL.Path) {
+			len(req.Header.Values("Upgrade")) != 0 || !mcpTokenRouteAllowed(req.URL.Path) {
 			s.mcpAudit(ctx, req, "mcp-refused", http.StatusForbidden)
 			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 			return

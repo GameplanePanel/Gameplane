@@ -49,6 +49,13 @@ func (f *streamTestServers) GetServer(_ context.Context, cluster, ns, name strin
 
 func (*streamTestServers) IDs() []string { return []string{scope.DefaultCluster, "remote"} }
 
+func (*streamTestServers) ResolveWorkloadScope(_ context.Context, cl, ns string) (scope.WorkloadIdentity, error) {
+	if cl == "remote" && ns == "*" {
+		return scope.WorkloadIdentity{Cluster: cl, Namespace: ns, RegistrationUID: "registered"}, nil
+	}
+	return scope.WorkloadIdentity{}, errors.New("unknown test scope")
+}
+
 // streamTestPanel is one API process: the protected middleware chain in front
 // of a console socket that records every message it is sent.
 type streamTestPanel struct {
@@ -67,11 +74,12 @@ func newStreamTestPanel(t *testing.T, store *db.Store, interval time.Duration, s
 		received: make(chan string, 16),
 		closed:   make(chan struct{}, sockets),
 	}
+	p.sessions.SetWorkloadPolicy(p.servers, rbac.WorkloadPermissionAllowed)
 	game := &unstructured.Unstructured{}
 	game.SetName("game")
 	game.SetNamespace(scope.DefaultNamespace)
 	game.SetUID("original")
-	game.SetAnnotations(map[string]string{"gameplane.local/collaborators": "42"})
+	game.SetAnnotations(map[string]string{"gameplane.local/owner-id": "42"})
 	p.servers.current.Store(game)
 
 	console := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,14 +126,29 @@ func (p *streamTestPanel) call(t *testing.T, method, path, session, csrf string)
 	return resp.StatusCode
 }
 
+// A reverse proxy may combine tokens on one line or send repeated Upgrade
+// headers. Exercise the handshake parser and stream middleware together.
+type repeatedUpgradeTransport struct{}
+
+func (repeatedUpgradeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	out := req.Clone(req.Context())
+	out.Header["Upgrade"] = []string{"h2c", "other, WebSocket"}
+	return http.DefaultTransport.RoundTrip(out)
+}
+
 // openConsole opens the console socket and returns it with a context that is
 // done once the server has closed it.
 func (p *streamTestPanel) openConsole(t *testing.T, session string) (*websocket.Conn, context.Context) {
 	t.Helper()
+	return p.dialConsole(t, session, nil)
+}
+
+func (p *streamTestPanel) dialConsole(t *testing.T, session string, client *http.Client) (*websocket.Conn, context.Context) {
+	t.Helper()
 	header := http.Header{}
 	header.Set("Cookie", (&http.Cookie{Name: "gameplane_session", Value: session}).String())
 	conn, resp, err := websocket.Dial(t.Context(), strings.Replace(p.url, "http://", "ws://", 1)+"/ws/servers/game/console?cluster=remote",
-		&websocket.DialOptions{HTTPHeader: header})
+		&websocket.DialOptions{HTTPHeader: header, HTTPClient: client})
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
@@ -151,9 +174,10 @@ func runStreamRevocation(t *testing.T, streamStore, revokeStore *db.Store) {
 	cases := []struct {
 		name string
 		// roleGrant opens the console through a namespace-wide role instead of
-		// the collaborator grant on the server.
-		roleGrant bool
-		revoke    func(t *testing.T, p *streamTestPanel, session, csrf string)
+		// the ownership grant on the server.
+		roleGrant       bool
+		repeatedUpgrade bool
+		revoke          func(t *testing.T, p *streamTestPanel, session, csrf string)
 	}{
 		{name: "logout", revoke: func(t *testing.T, p *streamTestPanel, session, csrf string) {
 			if got := p.call(t, http.MethodPost, "/auth/logout", session, csrf); got != http.StatusNoContent {
@@ -164,10 +188,13 @@ func runStreamRevocation(t *testing.T, streamStore, revokeStore *db.Store) {
 			streamTestExec(t, revokeStore, `UPDATE sessions SET expires_at = ? WHERE user_id = 42`,
 				time.Now().Add(-time.Minute).UTC().Format(time.RFC3339))
 		}},
+		{name: "repeated upgrade headers", repeatedUpgrade: true, revoke: func(t *testing.T, _ *streamTestPanel, _, _ string) {
+			streamTestExec(t, revokeStore, "DELETE FROM sessions WHERE user_id=42")
+		}},
 		{name: "password reset", revoke: func(t *testing.T, _ *streamTestPanel, _, _ string) {
 			streamTestExec(t, revokeStore, `UPDATE users SET session_epoch = session_epoch + 1 WHERE id = 42`)
 		}},
-		{name: "collaborator removed", revoke: func(_ *testing.T, p *streamTestPanel, _, _ string) {
+		{name: "ownership removed", revoke: func(_ *testing.T, p *streamTestPanel, _, _ string) {
 			next := p.servers.current.Load().DeepCopy()
 			next.SetAnnotations(nil)
 			p.servers.current.Store(next)
@@ -181,17 +208,23 @@ func runStreamRevocation(t *testing.T, streamStore, revokeStore *db.Store) {
 			p := newStreamTestPanel(t, streamStore, streamTestInterval, 1)
 			streamTestExec(t, revokeStore, `DELETE FROM user_role_bindings WHERE user_id = 42`)
 			if tc.roleGrant {
-				// The role is the only grant: the user is no collaborator here.
+				// The role is the only grant for a non-owner.
 				plain := p.servers.current.Load().DeepCopy()
 				plain.SetAnnotations(nil)
 				p.servers.current.Store(plain)
-				streamTestExec(t, revokeStore, `INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (42, 'admin', 'remote', '*')`)
+				streamTestExec(t, revokeStore, "INSERT INTO roles(name) VALUES ('stream-operator')")
+				streamTestExec(t, revokeStore, "INSERT INTO role_permissions(role_name,permission) VALUES ('stream-operator','servers:console')")
+				streamTestExec(t, revokeStore, "INSERT INTO user_role_bindings(user_id,role_name,cluster,namespace,registration_uid,binding_kind) VALUES (42,'stream-operator','remote','*','registered','workload')")
 			}
 			session, csrf, err := p.sessions.Create(t.Context(), 42)
 			if err != nil {
 				t.Fatal(err)
 			}
-			conn, open := p.openConsole(t, session)
+			var client *http.Client
+			if tc.repeatedUpgrade {
+				client = &http.Client{Transport: repeatedUpgradeTransport{}}
+			}
+			conn, open := p.dialConsole(t, session, client)
 
 			// Several re-checks pass while the user is still authorized.
 			select {

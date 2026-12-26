@@ -210,7 +210,7 @@
                   "x": 244,
                   "y": 0,
                   "width": 888,
-                  "height": 231,
+                  "height": 295,
                   "fills": [{"type": "SOLID", "color": "#1C1A20"}],
                   "strokes": [{"type": "SOLID", "color": "#2C2932"}],
                   "strokeWeight": 1,
@@ -325,7 +325,7 @@
                       "x": 0,
                       "y": 89,
                       "width": 888,
-                      "height": 142,
+                      "height": 206,
                       "layout": {
                         "mode": "VERTICAL",
                         "gap": 0,
@@ -743,7 +743,7 @@
                               "type": "FRAME",
                               "x": 28,
                               "y": 12,
-                              "width": 578,
+                              "width": 588,
                               "height": 37,
                               "layout": {
                                 "mode": "VERTICAL",
@@ -829,9 +829,9 @@
                               "id": "1:3653",
                               "name": "frame",
                               "type": "FRAME",
-                              "x": 618,
+                              "x": 628,
                               "y": 13.5,
-                              "width": 150,
+                              "width": 140,
                               "height": 34,
                               "layout": {
                                 "mode": "VERTICAL",
@@ -846,7 +846,7 @@
                                   "id": "1:3654",
                                   "name": "frame",
                                   "type": "FRAME",
-                                  "x": 119,
+                                  "x": 109,
                                   "y": 0,
                                   "width": 31,
                                   "height": 16,
@@ -922,10 +922,10 @@
                                   "type": "TEXT",
                                   "x": 0,
                                   "y": 18,
-                                  "width": 150,
+                                  "width": 140,
                                   "height": 16,
                                   "fills": [{"type": "SOLID", "color": "#9E98A6"}],
-                                  "text": "0 modules · synced 6m ago",
+                                  "text": "1 module · synced 6m ago",
                                   "font": ["Geist", 400, 12],
                                   "variables": {"fontFamily": "typography/font-sans", "fills/0/color": "muted"}
                                 }
@@ -1030,6 +1030,101 @@
                                       ]
                                     }
                                   ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "name": "Bundle actions for uploads",
+                          "type": "FRAME",
+                          "x": 20,
+                          "y": 122,
+                          "width": 848,
+                          "height": 64,
+                          "fills": [{"type": "SOLID", "color": "#17151A"}],
+                          "strokes": [{"type": "SOLID", "color": "#343038"}],
+                          "strokeWeight": 1,
+                          "cornerRadius": 12,
+                          "children": [
+                            {
+                              "name": "cs2",
+                              "type": "TEXT",
+                              "x": 26,
+                              "y": 10,
+                              "width": 470,
+                              "height": 20,
+                              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                              "layoutAlignSelf": "STRETCH",
+                              "text": "cs2",
+                              "font": ["Geist", 600, 14],
+                              "lineHeight": {"value": 20, "unit": "PIXELS"},
+                              "variables": {"fontFamily": "typography/font-sans"}
+                            },
+                            {
+                              "name": "uploads  /  1.2.0",
+                              "type": "TEXT",
+                              "x": 26,
+                              "y": 32,
+                              "width": 470,
+                              "height": 20,
+                              "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                              "layoutAlignSelf": "STRETCH",
+                              "text": "uploads  /  1.2.0",
+                              "font": ["Geist", 400, 12],
+                              "lineHeight": {"value": 20, "unit": "PIXELS"},
+                              "variables": {"fontFamily": "typography/font-sans"}
+                            },
+                            {
+                              "name": "Upload module",
+                              "type": "FRAME",
+                              "x": 552,
+                              "y": 16,
+                              "width": 132,
+                              "height": 32,
+                              "strokes": [{"type": "SOLID", "color": "#3A3640"}],
+                              "strokeWeight": 1,
+                              "cornerRadius": 11,
+                              "children": [
+                                {
+                                  "name": "Upload module",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 6,
+                                  "width": 132,
+                                  "height": 20,
+                                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                                  "layoutAlignSelf": "STRETCH",
+                                  "text": "Upload module",
+                                  "font": ["Geist", 600, 13],
+                                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                                  "align": "CENTER",
+                                  "variables": {"fontFamily": "typography/font-sans"}
+                                }
+                              ]
+                            },
+                            {
+                              "name": "Remove upload",
+                              "type": "FRAME",
+                              "x": 692,
+                              "y": 16,
+                              "width": 140,
+                              "height": 32,
+                              "children": [
+                                {
+                                  "name": "Remove upload",
+                                  "type": "TEXT",
+                                  "x": 0,
+                                  "y": 6,
+                                  "width": 140,
+                                  "height": 20,
+                                  "fills": [{"type": "SOLID", "color": "#FF7887"}],
+                                  "layoutAlignSelf": "STRETCH",
+                                  "text": "Remove upload",
+                                  "font": ["Geist", 600, 13],
+                                  "lineHeight": {"value": 20, "unit": "PIXELS"},
+                                  "align": "CENTER",
+                                  "variables": {"fontFamily": "typography/font-sans"}
                                 }
                               ]
                             }

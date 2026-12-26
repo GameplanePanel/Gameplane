@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 	gameplanev1alpha1 "github.com/GameplanePanel/gameplane/operator/api/v1alpha1"
 )
 
@@ -85,7 +86,8 @@ func resolveRCON(gs *gameplanev1alpha1.GameServer, tmpl *gameplanev1alpha1.GameT
 var errExternalRCONNotGranted = errors.New("external Secret owner has not authorized this RCON key for the GameServer")
 
 // reconcileExternalRCON checks the Secret owner's grant before replacing a
-// generated credential. Only Secret metadata is needed to authorize a projection.
+// generated credential. Reject missing grants from metadata alone. Only
+// then read the approved version to check its Kubernetes Secret type.
 func (r *GameServerReconciler) reconcileExternalRCON(ctx context.Context, gs *gameplanev1alpha1.GameServer, rc resolvedRCON) error {
 	if !rc.external {
 		return nil
@@ -100,8 +102,20 @@ func (r *GameServerReconciler) reconcileExternalRCON(ctx context.Context, gs *ga
 	if err := reader.Get(ctx, key, sec); err != nil {
 		return fmt.Errorf("read RCON Secret %s metadata: %w", key, err)
 	}
-	if gs.UID == "" || rc.secretKey == "" || !sec.DeletionTimestamp.IsZero() ||
+	if gs.UID == "" || rc.secretKey == "" || !sec.DeletionTimestamp.IsZero() || client.ObjectKeyFromObject(sec) != key ||
+		!rconPurposeAllowed(gs, rc.secretName, sec.Labels) ||
+		len(sec.OwnerReferences) > 0 && (rc.secretName != rconSecretName(gs) || !ownedServerInput(sec, gs)) ||
 		sec.Annotations["gameplane.local/rcon-server-"+string(gs.UID)] != rc.secretKey {
+		return fmt.Errorf("RCON Secret %s for GameServer %s: %w", key, gs.Name, errExternalRCONNotGranted)
+	}
+	// PartialObjectMetadata omits type. A different version requires a
+	// new pass, even if the replacement kept the same name and grant.
+	var approved corev1.Secret
+	if err := reader.Get(ctx, key, &approved); err != nil {
+		return fmt.Errorf("check granted RCON Secret %s: %w", key, err)
+	}
+	if client.ObjectKeyFromObject(&approved) != key || approved.UID != sec.UID || approved.ResourceVersion != sec.ResourceVersion ||
+		approved.DeletionTimestamp != nil || sa.CredentialReserved(approved.Name, string(approved.Type), approved.Labels, hostKeySecret()) {
 		return fmt.Errorf("RCON Secret %s for GameServer %s: %w", key, gs.Name, errExternalRCONNotGranted)
 	}
 	if rc.secretName == rconSecretName(gs) {
@@ -184,7 +198,7 @@ func (r *GameServerReconciler) reconcileRCONSecret(
 		// to create Secrets (e.g. a backup destination named "<gs>-rcon") could
 		// otherwise choose the server's RCON password. Operator-created Secrets
 		// always carry the controller reference, so they stay reusable.
-		if sec.ResourceVersion != "" && !metav1.IsControlledBy(sec, gs) {
+		if !r.generatedSecretAllowed(gs, sec) {
 			return errRCONSecretNotOwned
 		}
 		sec.Type = corev1.SecretTypeOpaque

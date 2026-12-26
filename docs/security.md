@@ -51,13 +51,17 @@ flowchart LR
 
 ### Snapshot data and namespace storage trust
 
-Creating or changing a GameServer's `spec.storage.dataSource` through the API
-requires both `servers:write` and `backups:restore` in that cluster and namespace.
-The API checks that the named VolumeSnapshot has a Backup controller owner whose
-UID matches the live Backup in the same namespace. Imported snapshots, orphaned
-snapshots and references to replaced Backup objects are rejected, including for
-administrators. Removing the source also requires both permissions; editing
-other fields while retaining an unchanged source does not.
+Setting, replacing or removing `spec.storage.dataSource` requires
+`servers:write` and `backups:restore` at the placement. For an existing
+target, the caller also needs `restores.view` and `restores.applyExisting`
+on that server. Saving an unrelated field with the same selection does
+not repeat these checks.
+
+Selecting a snapshot requires `backups.view`, `backups.download`,
+`restores.view` and `restores.createNew` on its source server. The API
+checks the snapshot, the successful Backup that controls it and their
+UIDs in the same namespace. It rejects imported or orphaned snapshots
+and references to replaced Backups, including for administrators.
 
 Direct Kubernetes CRD writers bypass this API gate and are trusted over the
 namespace's storage. Kubernetes PVC data sources are name references, so those
@@ -90,6 +94,21 @@ Two modes, configurable independently:
   State validated through a short-lived cookie; `id_token` signature
   verified against the provider's JWKS.
 
+A dashboard tab binds requests to the session present when the page loads
+or when its own sign-in succeeds. Signing in from another tab replaces the
+shared cookies. The old tab stops using its previous editors and streams,
+discards private query data and loads the dashboard again at the next
+identity check. Save edits before changing accounts. Ordinary permission
+refreshes and temporary connection errors preserve the current account’s
+drafts. A rejected identity clears its cached data. The API checks the
+session, CSRF header and current access independently on each mutation.
+
+The dashboard checks the original session again when a response body
+finishes, before handing a file, log or backup to the browser, and as it
+receives stream messages. A new sign-in in the same tab also invalidates
+requests from the previous session. Downloads already handed to the browser
+remain in its download manager. Changing accounts cannot erase a saved file.
+
 On first OIDC login for a subject, Gameplane creates a user row. Without
 role rules, new users are refused unless the provider's fallback names a role;
 with role rules the role comes from the user's IdP groups (see
@@ -97,18 +116,24 @@ with role rules the role comes from the user's IdP groups (see
 
 ### Dashboard-managed providers
 
-OIDC providers can be added at runtime under **Admin Settings →
-Authentication**: issuer + client id live in the auth config row (they
-are public OAuth identifiers), and the client secret is stored as an
-API-managed Secret `gameplane-auth-<name>` in the control-plane
-namespace. Two labels bound the API's reach: it only *reads* Secrets
-labelled `gameplane.local/auth-provider=true`, and only *deletes* ones
-additionally labelled `gameplane.local/managed-by=gameplane-api` — so an
-administrator editing providers can neither exfiltrate arbitrary control-plane
-Secrets through a provider's `configRef` nor delete kubectl-/GitOps-
-created ones over HTTP. Provider changes apply on save, no restart: the
-registry re-reads the config row per auth request and rebuilds OIDC
-clients lazily (issuer discovery cached, failures back off). The issuer
+Only primary panel administrators can edit OIDC providers under
+**Admin Settings → Authentication**. The auth configuration stores public
+issuer and client identifiers. The API stores the client secret separately
+as `gameplane-auth-<name>` in the API credentials namespace or the
+standalone encrypted credential store.
+
+Sign-in reads a dedicated Secret labelled `gameplane.local/auth-provider=true`.
+The API verifies its name, namespace, UID, revision and service labels. It
+rejects reserved infrastructure names, GameServer owners and console
+credentials. Rotation and deletion through the panel also require
+`gameplane.local/managed-by=gameplane-api` and no owner references. Rotate
+external Secrets in GitOps or the controller that supplies them.
+
+When changing the issuer or client ID, [add a provider](oidc.md#adding-a-provider)
+with a new name, separate Secret reference and fresh client secret. Verify
+sign-in before retiring the old provider. Changes apply on save. The
+registry reads settings on each auth request and caches issuer discovery
+with backoff after failures. The issuer
 must be `https://`, and so must the endpoints its discovery document names
 (see [URLs that carry credentials](#urls-that-carry-credentials)).
 
@@ -128,14 +153,11 @@ kubectl -n gameplane-system exec deploy/gameplane-api -- \
   /api bootstrap-admin --enable-local-login
 ```
 
-It force-enables the local provider in the auth config row, keeping
-everything else in that row as it was (the other providers and the
-`helmOverride` role-mapping overlay), and takes effect on the next login
-attempt.
+The command enables local sign-in while preserving the other providers and Helm overrides in a valid configuration. A fresh database with no auth row already allows local sign-in. Both SQLite and PostgreSQL refuse local sign-in when the stored configuration is malformed.
 
-`bootstrap-admin --username <name> --force` resets that account's password,
-promotes it to `admin`, ends every existing session of the account and deletes
-its SFTP keys and SFTP password, the same way a dashboard password reset does.
+For a malformed row, first inspect the error and take a database backup. Only if the stored configuration needs replacement, add `--archive-invalid-auth` to `--enable-local-login`. The command preserves the original value and timestamp in the private SQL config entry `authRecoveryArchive-<sha256>` and replaces the row with local-only settings. Reconfigure and test the intended providers after recovery. Helm-supplied providers remain installation settings.
+
+To create a recovery administrator, add `--username recovery-admin --password-stdin`, use `kubectl exec -i` and supply the password from a private file. Prefer a new username. The command rejects a pending invitation even with `--force`. For an existing account, `--force` replaces its password, lifts suspension, sets a manual primary `admin` role, invalidates earlier sessions and tokens, and deletes the account's SFTP keys and SFTP password, as a dashboard password reset does. Pass `--display-name` and `--email` to retain those values. They otherwise default to the username and an empty address. The provider change, optional archive and administrator update commit together. A failure leaves all three unchanged.
 
 ### Client IP extraction from forwarded headers
 
@@ -219,98 +241,43 @@ in a single rate-limit bucket.
 
 ## Authorization
 
-RBAC is **permission-based**. A *permission* is a fixed `resource:action`
-string from the server-defined catalog (`api/internal/rbac/catalog.go`,
-e.g. `servers:write`, `backups:restore`, `users:manage`). A *role* is a
-named set of permissions, and a user is bound to roles **per namespace**.
+Gameplane separates panel administration, workload scope and server access. The panel role lives in SQL with its logical primary binding at `local/*`. Only the built-in primary `admin` resolves to a wildcard on every current and future registration. A scoped grant cannot confer that authority. **Assigned servers only** (`@assigned-servers-only`) is an explicit primary role with no fleet grants.
 
-- **Roles** live in the API database (`roles` / `role_permissions`). The
-  built-in `admin`, `operator`, and `viewer` roles are seeded so their
-  cluster-wide grants reproduce the historical role matrix exactly. `admin`
-  holds the `*` wildcard and is immutable; `operator`/`viewer` are editable
-  templates; custom roles can be created with any subset of the catalog (the
-  `*` wildcard is never grantable through the API). Built-in roles and roles
-  still assigned to a user cannot be deleted.
-- **Bindings** (`user_role_bindings`) grant a role in a namespace; `*` means
-  cluster-wide. A user's primary role (`PATCH /users/{id}`) is their
-  cluster-wide binding; additional per-namespace grants are managed via
-  `…/users/{id}/bindings`. Allowed namespaces are the `GAMEPLANE_EXTRA_NAMESPACES`
-  allow-list plus the default `gameplane-games`.
-- **Enforcement** (`api/internal/rbac/rbac.go`): each route maps to one
-  required permission; the middleware resolves the request's target namespace
-  and checks the caller's resolved permission set. A *namespaced* permission
-  is granted by a cluster-wide binding **or** a binding in the target
-  namespace; a *cluster-scoped* permission requires a cluster-wide binding —
-  the same Role vs ClusterRole split Kubernetes uses. Unmatched routes fail
-  closed.
-- **Lockout guards.** The API refuses to demote or delete the last user who
-  can manage users, and refuses self-demotion below `users:manage`. Role
-  edits follow the same rules: a change that removes `users:manage` from the
-  caller's own primary role, or from the role every user manager holds, is
-  refused.
-- **Admin-only grants.** `users:manage`, `roles:manage`, `config:manage` and
-  `cluster:manage` lead to full administrator access, so only a holder of
-  the `*` wildcard may add them to a role, assign a role that carries them
-  (or `admin`), or edit, reset, delete or re-bind another account that holds
-  them. Sign-in provider settings (`/admin/config/auth`, `/admin/auth/…`)
-  also need `*`. Other managers can still grant every other permission.
-- **Password reset** bumps the account's `session_epoch`; a session is valid
-  only while its epoch matches the account's, so a reset ends every earlier
-  session, including one a concurrent login was still creating. It also
-  deletes the account's SFTP keys and SFTP password, so a key added by
-  whoever held the account stops working; the user adds their keys again.
-- **Event stream.** `GET /events` carries only the resource kinds the caller
-  may read in the resolved cluster and namespace, using the same read
-  permission as each kind's list route.
-- **Account removal.** `DELETE /users/{id}` removes the account and every row
-  tied to it in one transaction (SSO links, preferences, sessions, API
-  tokens, role bindings) and revokes the share links the account created.
-  The API does this itself rather than relying on foreign-key cascades,
-  which the shipped SQLite DSN leaves off. An SSO user who is deleted and
-  signs in again is provisioned as a new user.
+- **Panel roles** define panel duties and can retain historical fleet grants. The role editor uses the caller's current primary authority to decide which keys they may grant. The wildcard cannot be placed in a custom role. A change to credential issuance or its required view needs a current impact preview. Review node join commands, kubeconfigs and SFTP service tokens separately. Removing issuance rights does not cancel existing credentials.
+- **Workload roles** grant infrastructure duties and optional server roles on an exact registration or namespace. Manage them through `/scope-roles` and `/scope-bindings`. The API verifies registration and namespace UIDs. Replacing an object under the same name requires a new preview and explicit rebind. A primary administrator can revoke an assignment while its cluster is offline.
+- **Enforcement** combines the caller's live permissions with the credential's limits. Mutations require the applicable view and write permissions on the same target. Unknown routes fail closed. The `/events` stream filters each object and rechecks access while idle, including registration and namespace identity. Control-plane logs require primary panel administration. The API checks the opening credential before returning even the pod name and while streaming. A remote cluster selector cannot open the home panel's logs.
+- **Account changes** protect the last usable primary administrator and user manager from manual removal or demotion. See [SSO role decisions](oidc.md#audit-log-reasons) for verified identity-provider changes. Only a primary administrator can grant protected authority or manage sign-in providers.
+- **Password reset** replaces an existing password, advances the session epoch and deletes the account's SFTP keys and SFTP password. The user adds their keys again. Pending accounts need invitation setup to establish their first password. Deleting the inviter leaves the pending account in place. A primary administrator can review its access and renew the invitation.
+- **Account removal** deletes the account's sign-in links, sessions, tokens, preferences and assignments, and revokes its share links. A later OIDC sign-in with that identity goes through new-user provisioning. Pending reset reviews close as `account-deleted`. Existing decisions and the original evidence remain available for audit.
 
-The middleware decides each request as follows:
+### Per-server access
 
-```mermaid
-flowchart TD
-  A["Authenticated request"] --> B{"Route in the permission table?"}
-  B -- no --> X["Refused (fail closed)"]
-  B -- yes --> C{"Route needs no permission?"}
-  C -- yes --> OK["Allowed"]
-  C -- no --> D["Resolve cluster (cluster selector) and namespace"]
-  D --> E{"Permission namespaced?"}
-  E -- no --> F{"Cluster-wide binding on any cluster?"}
-  E -- yes --> G{"Cluster-wide or same-namespace binding grants it?"}
-  F -- yes --> OK
-  F -- no --> X
-  G -- yes --> OK
-  G -- no --> X
-```
+The primary panel role controls panel administration. A cluster or namespace role can grant infrastructure duties and optionally include server roles. A direct membership grants access to one server UID. Server-role assignments reference their current definitions, so edits take effect for existing members and for future matching servers.
 
-### Per-GameServer access (owner + collaborators)
+The API evaluates the selected registration, namespace and server identities. It combines the primary role, verified scope grants, direct membership and ownership, then applies Blocks on that target. An operation requires `server.view` and its applicable view and selector. For example, someone who can restart Survival sees Survival in the server list. That membership reveals no sibling. A namespace inventory duty can expose its permitted inventory projection without granting server operation rights.
 
-In addition to namespace-based RBAC, GameServers support ownership and
-collaboration: the **owner** (who created the server) and any **collaborators**
-(managed via `PUT /servers/{name}:collaborators`) gain operational control over
-that specific server, regardless of their namespace role. This is purely additive
-— it does not override namespace bindings. Collaborators retain: read, console,
-WebSocket access, start/stop/restart/clone operations, and files/players/config
-subroutes. Destructive operations are owner-only: delete, wipe-data, ownership
-transfer, and collaborator list edits. Only the server's owner or an admin (a
-role holding `*` in the server's cluster and namespace) can perform owner-only
-operations. The namespace `servers:write` permission alone does not grant them,
-and a server with no recorded owner (for example one created with kubectl or
-GitOps) can be transferred, wiped or deleted only by an admin. Generic POST/PUT never take
-`metadata.ownerReferences` or `metadata.finalizers` from the client (POST clears
-them, PUT keeps the stored values), so the owner-only delete rule cannot be
-bypassed by planting a dangling ownerReference that makes the garbage collector
-delete the object, or a finalizer that blocks its deletion. The transfer,
-collaborator-edit and wipe patches are conditional on the server's
-`resourceVersion` as read by the ownership check: if the server changes in
-between (for example its ownership is transferred), the API re-reads it and
-repeats the check, so a caller who is no longer the owner is refused, and
-after three conflicting attempts the request fails with 409. Backups,
-restore jobs, schedules, and events remain namespace-gated in this release.
+A server owner or primary panel administrator needs effective visibility to delete, wipe or transfer the server. A Block on `server.view` closes all three paths. The protected primary administrator can inspect and remove a Block in the panel access editor. Files and SFTP additionally check the paths reached. Long-running streams revalidate access within five seconds.
+
+When several server streams reach a periodic check together, the API
+groups registration and namespace reads for the same pinned clients and
+namespace for up to 25 ms inside the check deadline. The group closes
+before the Kubernetes read starts. Each stream compares its own expected
+UIDs and checks its own credential, server and grants. Later checks and
+new requests always get a fresh lookup. Leaving a stream cancels only that
+subscriber's wait. The API cancels the shared lookup when the last
+subscriber leaves or the service shuts down.
+
+The shipped server roles are Viewer, Power User, Operator and Administrator. Only a primary panel administrator can edit these definitions, create shared roles or approve GameTemplate contributions. Retiring a custom role preserves existing assignments and prevents new ones. New invitations require an explicit role choice.
+
+A member manager can save a role for just one server. Creating it requires member view and invite. Deleting it requires member view and remove. Both operations check the manager’s authority over every permission in the role. Remove assignments and Blocks that refer to the role before deleting it. Only the owner of the live server UID or a primary panel administrator may pass on `members.*` duties. A transfer takes effect before the next membership change, even if the former owner keeps a server Administrator role.
+
+In **GameTemplate proposals**, a primary panel administrator can withdraw an approved addition or active recommendation for one named base. The preview shows which holders lose rights across verified installations and which keep them through an independent assignment. A recommendation stays available for withdrawal even when a later module release stops offering it. Approving a later declaration set can restore a withdrawn addition after the administrator reviews that gain.
+
+The operator records changes to each server’s effective template permission definitions, including while the panel is offline. If a delegated command changes or disappears, rolling back the template leaves that grant suspended on the affected server. A primary panel administrator can review its current meaning and affected users under **GameTemplate proposals**. Other servers still using the approved version keep it.
+
+Only primary panel admins can use [installed Module actions](module-authoring.md#actions) without a separate permission approval. The panel checks the controlling Module, template UID and effective definition. Delegates need a reviewed mapping. Check each new game command against the server's plugins before approving it. Blocks and required player, power and console permissions apply to both paths.
+
+The beta upgrade retires collaborator annotations and previous supplemental bindings installation-wide. The old collaborator endpoint returns 410. Operators can inspect what survived, review verified replacements and leave an item unassigned. [Upgrade and reassignment procedure](upgrades/per-server-access.md)
 
 Generic GameServer create/update requests cannot set or remove annotations in
 the `gameplane.local` domain or its subdomains, except the user-editable
@@ -723,24 +690,25 @@ installed until cleanup finishes. Disabling the deployment option deletes the
 diagnostics namespace and retained files. No games-namespace or RuntimeClass
 exemption is used.
 
-**Data sensitivity**: Captures contain binary game protocols, player IP addresses,
-and may include sensitive data like in-game chat or credentials. An admin with
-`captures:manage` permission can start a capture and read all traffic reaching
-that pod, including other players' packets. This access is admin-only and fully
-audited (every capture operation is logged). Default capture retention is 24 hours,
-reducing the exposure window for captured data.
+Captures contain player IP addresses and may contain chat or credentials. Exporting
+packet contents requires download and read permission on the capture's actual
+server or node backend. Collection, stopping and deletion have separate duties.
+The capture history exposes metadata to authorized readers and redacts packet
+filters in their granular view. The default retention window is 24 hours.
+Local capture download and cleanup require a capture sidecar that verifies both the server UID and the capture UID. A missing cleanup acknowledgement can leave a local file behind. Check `fileCleanupUnconfirmed` in the delete response and the audit record. Never retry against a replacement capture using its old name alone.
 
 ### Server security overrides
 
 A module sets default run-as ids, the filesystem group and the ownership check in
 `spec.security` of its `GameTemplate` (see [`module-authoring.md`](module-authoring.md#security-context)).
-A server owner can override these per server in `GameServer.spec.security`. An
-override never changes a running pod: the new values apply at the server's next
-start, and the dashboard shows the value as pending until then.
+A server editor with access to the relevant security fields can override these
+defaults in `GameServer.spec.security`. The new values apply at the server's next
+start. The dashboard shows the override as pending until then.
 
-**Who may override.** Writing `spec.security` needs the `servers:security`
-permission, which the admin role holds by default. A user without it gets 403 on
-create and update.
+**Who may override.** Changing an existing field requires its
+`settings.security.view` and `settings.security.edit` selectors. Creating,
+updating or cloning a server with protected overrides also requires the
+`servers:security` fleet permission for the selected fields at the destination.
 
 **The root rule.** A root value is `runAsUser` or `runAsGroup` set to `0` or to
 the image default, or `fsGroup` set to `0`. Root values are refused unless the
@@ -798,7 +766,7 @@ setting itself. Restrict it with Kubernetes RBAC.
 
 A `GameTemplate` materialized from a module chooses the container image,
 command, and config a game pod runs — so a module source is a trust
-boundary. Three controls protect it:
+boundary. Apply these controls.
 
 - **Fetch SSRF guard.** The operator's `git`/`http` source fetchers
   (`netguard.IsAllowed`) refuse link-local, cloud-metadata
@@ -806,18 +774,24 @@ boundary. Three controls protect it:
   (so a DNS name rebinding to one is caught). This blocks a source from being
   aimed at the instance-metadata endpoint to steal the operator's IAM
   credentials. Private/loopback addresses stay reachable for self-hosted
-  registries. `ModuleSource` mutation is admin-only, so this is
-  defense-in-depth.
+  registries. Restrict source creation and editing to trusted operators.
+- **Publication authority.** The panel checks upgrade rights when an
+  [uploaded bundle](module-authoring.md#uploaded-bundles) can replace an
+  installed module, even through another upload source. It also checks
+  changes to that installation's source location, package selection or
+  verification policy. Restrict direct Kubernetes writes to Modules,
+  ModuleSources and bundle ConfigMaps, and protect the upstream registry
+  and repository. Those writers operate outside the panel checks.
 - **Signature verification.** `ModuleSource.spec.verify` (OCI sources) makes
   the operator refuse any bundle without a valid cosign signature — keyed (a
   public key) or keyless (a pinned Fulcio issuer + identity). Use it for any
   source you don't fully control. The official `modules/*` bundles are
-  keyed-signed by the release pipeline (and now also recorded in the public
-  Sigstore Rekor log), and verify **offline** (no Rekor/Fulcio reachability
-  needed). The operator's verification is intentionally offline/keyed, keeping
-  air-gapped and self-hosted clusters functional. Opt-in enforcement of
-  transparency log inclusion is future work. Signing is an OCI concept, so
-  it applies to the default `type: oci` source, where
+  signed by the release pipeline and recorded in the public Sigstore Rekor
+  log. Keyed verification works offline by default. Set
+  `spec.verify.requireTransparencyLog: true` to require inclusion evidence
+  as well. This requires access to the Sigstore trust root. Keyless
+  verification always enforces inclusion. The chart configures verification
+  for the default `type: oci` source, where
   `defaultModuleSource.oci.verify.enabled` is on by default: the operator
   refuses an official bundle that is not signed by the shipped key. The
   official theme source (`themes.officialSource.verify.enabled`) is verified
@@ -957,12 +931,13 @@ second internet-facing listener, so it gets the same treatment as the dashboard:
   logins (FR-007, SC-006). The SFTP pod fails closed: when it cannot confirm a
   session with the API for 2 minutes (for example, the API is down), it closes
   the connection, and a file request the API answers with 401 closes it at once.
-  The API also re-checks every running SFTP upload or download against its
-  session every 5 seconds, on SQLite as well as PostgreSQL, so a transfer stops
-  when its session is revoked or expires. Dashboard streams (console, logs, live
-  events, file transfers) are re-checked the same way: logout, session expiry, a
-  password reset, a changed role or a removed server grant closes them within
-  about 5 seconds.
+  Running SFTP uploads and downloads and dashboard streams recheck the
+  original credential and required grants every 2.5 seconds. A failed check
+  closes the stream within five seconds on SQLite and PostgreSQL. Revocation,
+  expiry, a Block on a required action, loss of primary admin status or a
+  changed server, owner, registration, namespace or effective template
+  identity ends the affected stream. An unrelated role edit or unavailable
+  registration can leave the current server’s stream open.
 - **API hop.** The SFTP pod refuses an `http` API URL unless it is started with
   `--allow-insecure-api`. The chart sets that only in local mode, where the pod
   talks to the API Service over the cluster's pod network and its
@@ -1079,7 +1054,7 @@ mods/plugins at runtime if its template declares
 the server's data volume (see
 [`module-authoring.md`](module-authoring.md#mods)). This is a distinct trust
 boundary: the target is whatever host the logged-in user types, not an
-admin-configured `ModuleSource`, so it is guarded more strictly
+source configured by a trusted operator, so it is guarded more strictly
 (`netguard.IsPublic`): only globally routable addresses are allowed —
 loopback, private/ULA, link-local, and CGNAT/reserved ranges are all
 refused, not just the cloud-metadata range. An `allowedHosts` allow-list is
@@ -1092,7 +1067,9 @@ being collapsed into one.
 
 ## Sharing the CurseForge key with game servers
 
-CurseForge modpacks on Java 17+ images use a key built into the image, so by default no CurseForge key ever reaches a game server. Images without a built-in key (the `java8` tags, Minecraft 1.16.5 and older) need the admin's key. An admin can opt in through the API (`PUT /admin/registries/curseforge/share`, `config:manage`; the dashboard switch **Share the CurseForge key with game servers** is on the Mod registries card in Admin Settings), which sets annotation `gameplane.local/share-with-game-servers` on the managed Secret `gameplane-modreg-curseforge`. Only a key stored through admin config can be shared; a key supplied only by the `--curseforge-api-key` flag cannot, and the dashboard switch is disabled in that case. Server-scoped roles can neither read nor change the setting, and the key is never returned by the API or written to the audit log.
+CurseForge modpacks on Java 17+ images use a key built into the image. The `java8` tags for Minecraft 1.16.5 and older need the admin’s key. To share the managed key, use **Share the CurseForge key with game servers** in Admin Settings or `PUT /admin/registries/curseforge/share`. The account needs the Mod registries view and management duties. Server roles cannot grant this panel setting. A key supplied only by `--curseforge-api-key` cannot be shared.
+
+Use a dedicated `Opaque` Secret named `gameplane-modreg-curseforge` in the credentials namespace, labelled `gameplane.local/mod-registry=true`, with a non-empty `apiKey`. The API and operator check its live identity, resource version and purpose. A Secret with another controller or owner, an RCON grant, a conflicting credential label or a reserved name cannot supply the key. The operator only copies the key when `gameplane.local/share-with-game-servers=true` is present as an annotation. Resolve conflicting ownership at the source before changing the sharing policy. The key is never returned by the panel or recorded in the audit log.
 
 **Residual risk.** While sharing is on, anything that runs inside the game container can read the key: every mod and plugin on a CurseForge server, and any console user who can run commands there. This is the reason sharing is off by default. Treat the shared key as exposed to all server owners and mod authors on the cluster: use a key dedicated to Gameplane, scoped and rate-limited by CurseForge, and rotate it if a server runs an untrusted mod. Turning sharing off (or deleting the admin key) removes the per-server copies, but only once each server has 0 players online (or is stopped or asleep). Until then the copy Secret and the `CF_API_KEY` env stay on every server with players online, so the key remains readable there. To revoke it at once, stop the server.
 
@@ -1109,11 +1086,11 @@ operator's `ModuleSource`s. They get the same guard: every sink dial
 receivers (ntfy, a syslog bridge, an SMTP smarthost) keep working while
 link-local (cloud metadata), unspecified, multicast, and NAT64/6to4
 destinations are refused at dial time — DNS rebinding can't slip past.
-Two further containments: sink credentials resolve only from Secrets
-labelled `gameplane.local/notification-sink=true` in the control-plane
-namespace (so a sink `configRef` can't be aimed at an arbitrary Secret),
-and delivery errors are sanitized to never echo the sink URL, whose path
-often embeds a capability token. Sink URLs must be `https://` (see
+The notifier reads only [dedicated sink credentials](notifications.md#sink-credentials-secrets)
+labelled `gameplane.local/notification-sink=true` in the API credentials
+namespace or the standalone credential store. External Secrets remain under
+their original controller. Delivery errors omit the sink URL, whose path
+can contain a capability token. Sink URLs must use `https://` (see
 [URLs that carry credentials](#urls-that-carry-credentials)).
 
 ## URLs that carry credentials
@@ -1245,6 +1222,38 @@ retention sweep, and a per-insert head anchors the newest row, so a
 `DELETE FROM audit_events WHERE id > N` — truncating only the tail, which
 would otherwise leave every surviving link internally consistent — is
 detected too.
+
+On SQLite and PostgreSQL, retention checks events in ID order and removes
+only a verified sequence at the start of the trail. It compares timestamps
+including fractional seconds without rewriting them. For example, if event
+41 is still current and event 42 has an older timestamp, both stay until
+41 expires. An unreadable timestamp also stops the sweep. With a durable
+webhook and `api.audit.retentionKeepUndelivered=true`, delivery must reach
+an event before retention can remove it.
+
+A sweep commits the checkpoint, event deletion and removal of the matching
+scope index rows together. If verification fails, preserve the database and
+external records, run `GET /admin/audit/verify` with `audit:read`, and inspect
+the first reported event. Do not edit timestamps or delete individual rows
+to advance retention.
+
+Panel audit downloads require `audit:read` throughout the transfer.
+The first read fixes the last event ID. Events recorded later appear in
+the next export. The API releases the database between small batches so
+that a slow client leaves room for a session check or a revocation.
+If a grant expires, a read fails or retention removes unread events, the
+download stops. Discard partial CSV and JSON files and start a new export
+with an authorized account. Check earlier archives for any events that
+retention removed. The dashboard also discards an unfinished CSV when
+you leave the panel trail or change sessions.
+
+Audit targets can contain text supplied by another user. Import CSV with
+a comma delimiter and treat text fields as text. The API adds a visible
+`[text] ` prefix to cells that a spreadsheet could read as formulas.
+It doubles an existing prefix so an original label stays distinguishable.
+Spreadsheet import rules vary. Use `GET /admin/audit/export?format=json`
+for automation or to examine the original values. The prefix never enters
+the database or the audit chain.
 
 **Be precise about what this catches.** The chain is unkeyed: it recomputes
 hashes from row content and two config-table entries, and `config` is
@@ -1485,6 +1494,10 @@ or apply anything. It runs in one of two modes.
   accepts an MCP token only for `GET` and `HEAD` on a fixed list of read routes. The
   server itself holds no Kubernetes permissions in this mode, so the RBAC
   described below does not apply to it.
+  The dashboard confirms a newly created token against the active entries
+  in your account before showing it once. If confirmation fails, review the
+  list and revoke any unused token before creating another. Both Copy buttons
+  check the latest list and browser session again.
 - **Break-glass mode.** `kubectl exec -i deploy/gameplane-mcp-server -n <release-namespace> -- /mcp-server serve`.
   Access is admin-only by virtue of `kubectl exec` rights; no Gameplane user
   check happens on this path. The pod's ServiceAccount has namespaced Roles
@@ -1738,8 +1751,7 @@ fallback and the role sources (`sso`, `sso_pending`, `manual`) are described in
 A refused result (fallback `deny`, or a matched rule or fallback that names a role that
 no longer exists) refuses a new or SSO-managed user. The refusal is the same generic
 403 as any other refused sign-in, so the response does not reveal the group, the rule
-or the role. A `manual` user is always let in with their stored role, even when the
-result is a refusal, so a fallback of `deny` cannot lock out a hand-set admin.
+or the role. An active `manual` account retains its stored role even when the fallback is `deny`. Suspension and incomplete invitation setup take precedence over role source.
 
 An SSO sign-in with mapping on writes one audit event when it changes, keeps or refuses
 a role. The reason has the form:
@@ -1749,27 +1761,23 @@ oidc role decision: provider=<name> rule=<n|default|none> group=<group|-> role=<
 ```
 
 `result` is one of `applied`, `unchanged`, `kept_manual`, `admitted_manual`,
-`guard_last_manager`, `refused_deny` or `refused_missing_role`. Refusals are recorded
-with status 403; the others with 200. The event is part of the audit hash chain (see
+`guard_last_manager`, `refused_suspended`, `refused_pending`, `refused_deny` or
+`refused_missing_role`. Refusals have status 403 and other results have status 200. The event is part of the audit hash chain (see
 "Audit log integrity"). A sign-in whose rule result equals the stored role writes no
 event, as before, except when it moves an `sso_pending` user to `sso`
 (`result=unchanged`).
 
+Account creation, a primary role change, and a return to SSO control require a
+successful audit commit before sign-in can issue a session. The account change
+and its audit event share a transaction. For a decision that leaves authority
+unchanged, an audit failure logs a warning and the sign-in follows the original
+decision. An existing manual administrator can still sign in with their stored
+role during an audit-write failure.
+
 If no rule and no old-form mapping is configured for a provider, new OIDC users receive
 an account only when `defaultRole` names a role, and existing users' roles are never re-evaluated.
 
-Two guards prevent lockout during re-evaluation:
-
-- **No lockout rule at login**: If re-evaluating a user's role would remove the
-  last user able to manage users (hold the `users:manage` permission), the
-  re-evaluation is **not applied** — that user retains their old role and can
-  still manage other users. The decision is recorded as `guard_last_manager`. This
-  prevents an operator from accidentally creating an unrecoverable lockout via a rule
-  change.
-- **Break-glass mechanism**: If role mappings are misconfigured such that nobody
-  can reach admin, an operator can run the `bootstrap-admin` break-glass command
-  to create a local admin account and fix the mappings. Bootstrap-admin and
-  OIDC-mapped admin accounts coexist peacefully.
+A delegated manager who would lose the last assigned or usable user-management grant retains the role. This is recorded as `guard_last_manager`. A verified demotion of an SSO-managed primary `admin` takes effect even if it leaves the panel without an administrator. Keep a tested local administrator or use [bootstrap recovery](#lockout-guard-and-break-glass).
 
 ### Admin-Mapping Warning (FR-015)
 

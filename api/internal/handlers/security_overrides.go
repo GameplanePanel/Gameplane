@@ -10,20 +10,51 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
+	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
+	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
-// canSetSecurityOverrides reports whether the caller may change spec.security
-// of a GameServer in cluster cl, namespace ns. It follows the captures:manage
-// precedent: admins and holders of servers:security. A nil user holds nothing.
-func canSetSecurityOverrides(ctx context.Context, cl, ns string) bool {
-	u := auth.UserFromContext(ctx)
-	if u == nil {
-		return false
+// Check the original credential, current grant and field selection together.
+// Legacy unrestricted grants retain their four fields. A primary administrator
+// receives them through the protected wildcard only while it remains current.
+func securityOverrideFields(ctx context.Context, cl, ns string) (map[string]bool, error) {
+	rt := access.RuntimeFrom(ctx)
+	caller := auth.UserFromContext(ctx)
+	if !accessRuntimeReady(rt) || !isPanelSession(ctx) || caller.ID <= 0 || ctx.Err() != nil || cl == "" || ns == "" || ns == "*" {
+		return nil, errScopeDenied
 	}
-	return u.Role == "admin" || u.Can("*", false, cl, ns) || u.Can("servers:security", true, cl, ns)
+	k, ok := rt.Registry.Get(cl)
+	if !ok || !workloadClientReady(k) {
+		return nil, errScopeChanged
+	}
+	const key = "servers:security"
+	var fields map[string]bool
+	actor, err := currentWorkloadRead(ctx, rt, k, cl, ns, workloadReadCheck{verify: func(id scope.WorkloadIdentity, q db.Reader) error {
+		if !caller.Can(key, true, cl, ns) {
+			return nil
+		}
+		var err error
+		fields, err = auth.SelectedFleetTargets(ctx, q, caller.ID, id, key)
+		return err
+	}})
+	if err != nil || ctx.Err() != nil {
+		return nil, errScopeChanged
+	}
+	if !actor.Can(key, true, cl, ns) {
+		return nil, nil
+	}
+	if actor.IsPrimaryAdmin() {
+		fields = map[string]bool{}
+		for _, field := range sa.StaticFields("settings.security.edit") {
+			fields[field] = true
+		}
+	}
+	return fields, nil
 }
 
 // securityOverrideValue returns spec.security of obj. A JSON null counts as absent.
@@ -87,7 +118,36 @@ func validateSecurityOverride(ctx context.Context, cl, ns string, desired, live 
 		return nil
 	}
 
-	canSet := canSetSecurityOverrides(ctx, cl, ns)
+	if desired == nil || desired.GetNamespace() != ns || live != nil && live.GetNamespace() != ns {
+		return messages.New("server.security.forbidden", nil)
+	}
+	fields, err := securityOverrideFields(ctx, cl, ns)
+	if err != nil || hasDesired && len(fields) == 0 {
+		return messages.New("server.security.forbidden", nil)
+	}
+	canSet := len(fields) != 0
+	before, _ := liveVal.(map[string]any)
+	after, _ := desiredVal.(map[string]any)
+	if hasDesired && after == nil {
+		return invalidSecurity("security", "must be an object")
+	}
+	for _, id := range sa.StaticFields("settings.security.edit") {
+		if fields[id] || securityValuesEqual(before[id], after[id]) {
+			continue
+		}
+		// A whole-block omission by a limited editor preserves the stored
+		// block. Explicit changes to hidden fields always fail.
+		if !hasDesired {
+			canSet = false
+			continue
+		}
+		if _, set := after[id]; set {
+			return messages.New("server.security.forbidden", nil)
+		}
+		if err := unstructured.SetNestedField(desired.Object, before[id], "spec", "security", id); err != nil {
+			return fmt.Errorf("restore security field: %w", err)
+		}
+	}
 	if !hasDesired {
 		if canSet {
 			// Removing the override is a change the caller may make.
@@ -98,10 +158,6 @@ func validateSecurityOverride(ctx context.Context, cl, ns string, desired, live 
 			return fmt.Errorf("restore spec.security: %w", err)
 		}
 		return nil
-	}
-
-	if !canSet {
-		return messages.New("server.security.forbidden", nil)
 	}
 	// Case 4: shape. Runs only for a changed or new block, after the permission
 	// check (case 3), so a caller without servers:security gets 403 first.

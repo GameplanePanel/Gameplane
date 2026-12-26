@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
-import { makeConfig } from "@/test/factories";
+import { makeConfig, makeUser } from "@/test/factories";
 import { IntlProvider } from "react-intl";
 import type { AuthProvider } from "@/lib/config";
 
@@ -22,7 +22,190 @@ async function gotoSection(name: RegExp) {
   await userEvent.click(await screen.findByRole("button", { name }));
 }
 
+async function enterProvider(name = "corp") {
+  await userEvent.click(await screen.findByRole("button", { name: "Add provider" }));
+  fireEvent.change(screen.getByPlaceholderText("corp-sso"), { target: { value: name } });
+  fireEvent.change(screen.getByPlaceholderText(/idp\.example/i), { target: { value: "https://new.example" } });
+  fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "new-client" } });
+  fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "test-only" } });
+  return screen.getByRole("button", { name: "Add provider" });
+}
+
 describe("AdminSettings sections", () => {
+  it.each(["modules", "backups"])("does not use panel configuration authority to open the %s workload bookmark", async section => {
+    const previous = window.location.href;
+    const read = vi.fn(() => HttpResponse.json({items:[]}));
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({
+        permissionsByCluster: {local: {"*": ["config:read", "config:manage"]}},
+      }))),
+      http.get("/modules/sources", read),
+      http.get("/clusters", read),
+    );
+    window.history.replaceState({}, "", "/admin?section=" + section);
+    try {
+      renderWithQuery(<AdminSettingsPage />);
+      await screen.findByRole("button", {name: "General"});
+      expect(screen.queryByRole("button", {name: "Module sources"})).toBeNull();
+      expect(screen.queryByRole("button", {name: "Add source"})).toBeNull();
+      expect(screen.queryByText("Backup destinations moved")).toBeNull();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState({}, "", previous);
+    }
+  });
+
+  it("does not read unrelated sections or expose auth writes to an editor with one section view", async () => {
+    const share = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({
+        role: "editor", permissionsByCluster: { local: { "*": ["config:manage", "config:i18n:read"] } },
+      }))),
+      http.get("/admin/registries/curseforge/share", () => { share(); return HttpResponse.json({}); }),
+    );
+    renderWithQuery(<AdminSettingsPage />);
+    const language = await screen.findByRole("region", { name: "Language" });
+    expect(within(language).getByRole("button", { name: "Save changes" })).toBeEnabled();
+    expect(screen.queryByRole("region", { name: "General" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Authentication" })).toBeNull();
+    expect(share).not.toHaveBeenCalled();
+  });
+
+  it("unmounts the cached settings after the server stops authorizing the read", async () => {
+    let allowed = true;
+    server.use(http.get("/admin/config", () => allowed
+      ? HttpResponse.json(makeConfig()) : new HttpResponse(null, { status: 403 })));
+    renderWithQuery(<AdminSettingsPage />);
+    await screen.findByDisplayValue("Gameplane (mock)");
+    allowed = false;
+    await userEvent.click(screen.getByRole("button", { name: "General" }));
+    expect(await screen.findByText(/Failed to load configuration/)).toBeVisible();
+    expect(screen.queryByDisplayValue("Gameplane (mock)")).toBeNull();
+  });
+
+  it("does not fetch the CurseForge share or expose settings changes with only config:read", async () => {
+    const share = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({
+        role: "reader", permissionsByCluster: { local: { "*": ["config:read"] } },
+      }))),
+      http.get("/admin/registries/curseforge/share", () => { share(); return HttpResponse.json({}); }),
+    );
+    renderWithQuery(<AdminSettingsPage />);
+    await screen.findByRole("region", { name: "Mod registries" });
+    expect(screen.queryByRole("button", { name: "Set API key" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add sink" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    expect(share).not.toHaveBeenCalled();
+  });
+
+  it("waits for the current identity and clears authentication controls after authority is withdrawn", async () => {
+    const me = makeUser();
+    server.use(http.get("/users/me", () => HttpResponse.json(me)));
+    const { client } = renderWithQuery(<AdminSettingsPage />);
+    expect(screen.queryByRole("button", { name: "Authentication" })).toBeNull();
+    await gotoSection(/Authentication/i);
+    await enterProvider();
+    Object.assign(me, { role: "editor", permissionsByCluster: {local: {"*": ["config:read", "config:manage"]}} });
+    await act(async () => { await client.invalidateQueries({queryKey: ["me"]}); });
+    await waitFor(() => expect(screen.queryByLabelText("Client secret")).toBeNull());
+    await gotoSection(/Authentication/i);
+    expect(await screen.findByText("Authentication providers")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add provider" })).toBeNull();
+  });
+
+  it("reserves provider names and references across a staged removal and rejects unencrypted issuers", async () => {
+    const providers: AuthProvider[] = [
+      { name: "local", kind: "local", enabled: true },
+      { name: "corp", kind: "oidc", enabled: true, configRef: "gameplane-auth-legacy" },
+    ];
+    server.use(http.get("/admin/config", () => HttpResponse.json(makeConfig({ auth: { providers } }))));
+    renderWithQuery(<AdminSettingsPage />);
+    await gotoSection(/Authentication/i);
+    await userEvent.click(await screen.findByRole("button", { name: "Delete provider corp" }));
+    const submit = await enterProvider("corp");
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(/verify sign-in/i)).toBeVisible();
+    const name = screen.getByPlaceholderText("corp-sso");
+    fireEvent.change(name, { target: { value: "legacy" } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(name, { target: { value: "replacement" } });
+    expect(submit).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Issuer URL"), { target: { value: "http://example.com" } });
+    expect(submit).toBeDisabled();
+  });
+
+  it.each(["collision", "different receipt", "cancel unsaved", "config retry"])(
+    "does not claim or delete the wrong provider secret on %s", async scenario => {
+      const secret = vi.fn(), remove = vi.fn(), save = vi.fn();
+      server.use(
+        http.put("/admin/auth/providers/corp/secret", ({ request }) => {
+          secret(request.headers.get("If-None-Match"));
+          if (scenario === "collision") return new HttpResponse(null, { status: 412 });
+          return HttpResponse.json({ name: scenario === "different receipt" ? "unexpected" : "gameplane-auth-corp", keys: ["clientSecret"] });
+        }),
+        http.delete("/admin/auth/providers/corp/secret", () => { remove(); return new HttpResponse(null, {status: 204}); }),
+        http.put("/admin/config/auth", () => {
+          save();
+          if (scenario === "config retry" && save.mock.calls.length === 1) return HttpResponse.text("Try later", { status: 503 });
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      renderWithQuery(<AdminSettingsPage />);
+      await gotoSection(/Authentication/i);
+      await userEvent.click(await enterProvider());
+      const drop = await screen.findByRole("button", { name: "Delete provider corp" });
+      if (scenario === "cancel unsaved") await userEvent.click(drop);
+      const persist = screen.getByRole("button", { name: "Save changes" });
+      await userEvent.click(persist);
+      if (scenario === "config retry") {
+        await screen.findByText(/Try later/);
+        await userEvent.click(persist);
+      }
+      if (scenario === "cancel unsaved" || scenario === "config retry") {
+        await screen.findByText("Saved");
+        expect(save).toHaveBeenCalledTimes(scenario === "cancel unsaved" ? 1 : 2);
+      } else {
+        await screen.findByText(/Choose a different name/);
+        expect(save).not.toHaveBeenCalled();
+      }
+      if (scenario === "cancel unsaved") expect(secret).not.toHaveBeenCalled();
+      else {
+        expect(secret).toHaveBeenCalledExactlyOnceWith("*");
+      }
+      expect(remove).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([undefined, "*", '"corp-v1"'])("warns after failed cleanup and never retries unconditionally (token %s)", async version => {
+    let removed = false;
+    const cleanup = vi.fn();
+    const local: AuthProvider = { name: "local", kind: "local", enabled: true };
+    const corp: AuthProvider = { name: "corp", kind: "oidc", enabled: true };
+    server.use(
+      http.get("/admin/config", () => HttpResponse.json({auth: {providers: removed ? [local] : [local, corp]}})),
+      http.put("/admin/config/auth", () => {
+        removed = true;
+        return HttpResponse.json({ section: "auth", value: {providers: [local]}, cleanupVersions: {corp: version} });
+      }),
+      http.delete("/admin/auth/providers/corp/secret", ({request}) => {
+        cleanup(new URL(request.url).search, request.headers.get("If-Match"));
+        return new HttpResponse(null, {status: 409});
+      }),
+    );
+    renderWithQuery(<AdminSettingsPage />);
+    await gotoSection(/Authentication/i);
+    await userEvent.click(await screen.findByRole("button", {name: "Delete provider corp"}));
+    await userEvent.click(screen.getByRole("button", {name: "Save changes"}));
+    expect(await screen.findByText(/saved, but a credential could not be removed/i)).toBeVisible();
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(screen.queryByRole("button", {name: "Delete provider corp"})).toBeNull();
+    await userEvent.click(screen.getByRole("button", {name: "Save changes"}));
+    await screen.findByText("Saved");
+    if (version === '"corp-v1"') expect(cleanup).toHaveBeenCalledExactlyOnceWith("?unreferenced=true", version);
+    else expect(cleanup).not.toHaveBeenCalled();
+  });
+
   it("saves an edited General field", async () => {
     renderWithQuery(<AdminSettingsPage />);
     const nameInput = await screen.findByDisplayValue("Gameplane (mock)");
@@ -87,6 +270,7 @@ describe("AdminSettings sections", () => {
     let saved: { providers: Array<Record<string, unknown>> } | undefined;
     server.use(
       http.put("/admin/auth/providers/:name/secret", async ({ params, request }) => {
+        expect(request.headers.get("If-None-Match")).toBe("*");
         calls.push("secret");
         secretBody = (await request.json()) as Record<string, string>;
         return HttpResponse.json({ name: `gameplane-auth-${String(params.name)}`, keys: ["clientSecret"] });
@@ -115,7 +299,9 @@ describe("AdminSettings sections", () => {
     expect(calls).toEqual([]);
     await userEvent.click(screen.getByRole("button", { name: /Save changes/i }));
     await waitFor(() => expect(saved).toBeDefined());
-    expect(secretBody).toEqual({ clientSecret: "s3cret" });
+    expect(secretBody).toEqual({
+      kind: "oidc", issuer: "https://idp.corp.example", clientID: "gameplane", clientSecret: "s3cret",
+    });
     expect(calls).toEqual(["secret", "config"]);
     expect(saved?.providers).toContainEqual({
       name: "corp",
@@ -239,6 +425,7 @@ describe("AdminSettings sections", () => {
     await gotoSection(/Authentication/i);
     const toggles = await screen.findAllByRole("button", { name: /^Enabled$/i });
     await userEvent.click(toggles[1]);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Save changes/i })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: /Save changes/i }));
     await waitFor(() => expect(saved).toBeDefined());
     // The toggle flipped enabled; every mapping field survived untouched.
@@ -372,6 +559,68 @@ describe("AdminSettings sections", () => {
     await gotoSection(/About/i);
     expect(await screen.findByText("AGPL-3.0")).toBeInTheDocument();
     expect(screen.getByText("Gameplane")).toBeInTheDocument();
+  });
+
+  it.each([true, false])("cleans up only managed sinks after a delegated save (managed=%s)", async (managed) => {
+    const calls: string[] = [];
+    const sink = {
+      name: "alerts", kind: "webhook", enabled: true,
+      credentialReferenceConfigured: true, credentialReferenceManaged: managed,
+    };
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({
+        role: "editor",
+        permissionsByCluster: { local: { "*": [
+          "config:notifications:read", "config:notifications:manage", "config:notifications:removeCredential",
+        ] } },
+      }))),
+      http.get("/admin/config", () => HttpResponse.json({ notifications: { sinks: calls.includes("save") ? [] : [sink] } })),
+      http.put("/admin/config/notifications", async ({ request }) => {
+        expect(await request.json()).toEqual({ sinks: [] });
+        calls.push("save");
+        return HttpResponse.json({ section: "notifications", value: {sinks: []}, cleanupVersions: {alerts: '"v1"'} });
+      }),
+      http.delete("/admin/notifications/sinks/alerts/secret", () => {
+        calls.push("delete");
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderWithQuery(<AdminSettingsPage />);
+    const section = within(await screen.findByRole("region", { name: "Notifications" }));
+    await userEvent.click(section.getByRole("button", { name: "Delete sink alerts" }));
+    expect(calls).toEqual([]);
+    await userEvent.click(section.getByRole("button", { name: /Save changes/i }));
+    expect(await section.findByText("Saved")).toBeVisible();
+    await waitFor(() => expect(calls).toEqual(managed ? ["save", "delete"] : ["save"]));
+  });
+
+  it("lets a notification tester test a saved sink without offering credential replacement",async()=>{
+    const sent=vi.fn();
+    server.use(
+      http.get("/users/me",()=>HttpResponse.json(makeUser({role:"tester",permissionsByCluster:{local:{"*":["config:notifications:read","config:notifications:test"]}}}))),
+      http.get("/admin/config",()=>HttpResponse.json({notifications:{sinks:[{name:"alerts",kind:"webhook",enabled:true,credentialReferenceConfigured:true}]}})),
+      http.post("/admin/notifications/sinks/alerts/test",()=>{sent();return HttpResponse.json({delivered:true})}),
+    );
+    renderWithQuery(<AdminSettingsPage/>);
+    await userEvent.click(await screen.findByRole("button",{name:"Test delivery"}));
+    await waitFor(()=>expect(sent).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("button",{name:"Replace credential"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Remove credential"})).toBeNull();
+  });
+
+  it("allows a language-only editor to save without mounting another settings section", async () => {
+    const put = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({role:"translator",permissionsByCluster:{local:{"*":["config:i18n:read","config:i18n:manage"]}}}))),
+      http.get("/admin/config",() => HttpResponse.json({i18n:{defaultLanguage:"en"}})),
+      http.put("/admin/config/i18n",async ({request})=>{put(await request.json());return new HttpResponse(null,{status:204})}),
+    );
+    renderWithQuery(<AdminSettingsPage/>);
+    const card=await screen.findByRole("region",{name:"Language"});
+    expect(screen.queryByRole("region",{name:"General"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Authentication"})).toBeNull();
+    await userEvent.click(within(card).getByRole("button",{name:/Save changes/i}));
+    await waitFor(()=>expect(put).toHaveBeenCalledWith({defaultLanguage:"en"}));
   });
 
   it("saves the instance default language to the i18n section", async () => {

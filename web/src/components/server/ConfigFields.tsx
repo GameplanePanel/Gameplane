@@ -3,9 +3,10 @@ import { Button, Input } from "@heroui/react";
 import { ChevronDown } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { CONFIG_REDACTED_MARKER, type ConfigField } from "@/lib/validation";
+import { booleanChoice, CONFIG_REDACTED_MARKER, type ConfigField } from "@/lib/validation";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { identityText, moduleIds, type ModuleText } from "@/lib/i18n/moduleText";
+import { ManagedContentField } from "./ManagedContentField";
 
 // ConfigFields renders a template's configSchema as form fields. It is the
 // single implementation shared by the Create wizard (variant "wizard", the
@@ -47,6 +48,7 @@ export interface ConfigFieldInputProps {
    * control shows "will be removed" and an Undo button instead of Remove.
    */
   removing?: boolean;
+  removalOnly?: boolean;
   /** Settings variant: offered for a stored optional password. */
   onRemove?: () => void;
   onUndo?: () => void;
@@ -60,6 +62,7 @@ export function ConfigFieldInput({
   disabled = false,
   error,
   removing = false,
+  removalOnly,
   onRemove,
   onUndo,
   text = identityText,
@@ -70,13 +73,17 @@ export function ConfigFieldInput({
   const noteId = `${id}-note`;
   const labelId = `${id}-label`;
   const label = text(moduleIds.configDisplayName(field.name), field.displayName ?? field.name);
+  if (removalOnly || (field.contentControl && field.contentControl !== "appendMods")) {
+    return <ManagedContentField label={label} canRemove={removalOnly} removing={removing}
+      onRemove={onRemove} onUndo={onUndo} disabled={disabled}/>;
+  }
   const settings = variant === "settings";
   const invalid = settings && error !== undefined && error !== "";
   // While the API reports a stored value (the redaction marker: always for a
   // password, and for every key when the API cannot read the template and
   // redacts everything) the control is shown empty/"Unchanged" and the marker
   // is never rendered, whatever the field type or variant.
-  const stored = value === CONFIG_REDACTED_MARKER;
+  const stored = (value ?? field.default) === CONFIG_REDACTED_MARKER;
 
   const common = {
     id,
@@ -115,7 +122,7 @@ export function ConfigFieldInput({
     // An optional bool with no value/default reads "false" (unset is valid). A
     // REQUIRED one has no implicit value: show the empty option so Save stays
     // disabled until a real value is chosen (and choosing "false" fires onChange).
-    const current = stored ? "" : (value ?? field.default ?? (field.required ? "" : "false"));
+    const current = stored ? "" : booleanChoice(value ?? field.default ?? (field.required ? "" : "false")) ?? "";
     control = (
       <div className="relative">
         <select
@@ -165,7 +172,7 @@ export function ConfigFieldInput({
         onPress={onUndo}
       >{intl.formatMessage({ id: "web.components.server.config_fields.undo", defaultMessage: "Undo", description: "Config fields: button under a password field that cancels the pending removal of the stored password; keep it short" })}</Button>
     );
-  } else if (settings && stored && field.type === "password" && !field.required && onRemove && !disabled) {
+  } else if (settings && value === CONFIG_REDACTED_MARKER && field.type === "password" && !field.required && onRemove && !disabled) {
     removeAction = (
       <Button
         variant="ghost"
@@ -232,6 +239,8 @@ export interface ConfigFieldsProps {
   errors?: Record<string, string>;
   /** Settings variant: names of stored optional passwords marked for removal. */
   removing?: ReadonlySet<string>;
+  removalOnly?: ReadonlySet<string>;
+  locked?: ReadonlySet<string>;
   onRemove?: (name: string) => void;
   onUndo?: (name: string) => void;
 }
@@ -245,6 +254,8 @@ export function ConfigFields({
   text = identityText,
   errors,
   removing,
+  removalOnly,
+  locked,
   onRemove,
   onUndo,
 }: ConfigFieldsProps) {
@@ -257,7 +268,8 @@ export function ConfigFields({
           value={values[f.name]}
           onChange={(v) => onChange(f.name, v)}
           variant={variant}
-          disabled={disabled}
+          disabled={disabled || locked?.has(f.name)}
+          removalOnly={removalOnly?.has(f.name)}
           text={text}
           error={errors?.[f.name]}
           removing={removing?.has(f.name)}

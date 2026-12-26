@@ -24,11 +24,12 @@ import { DashboardPage } from "./Dashboard";
 import { BackupsPage } from "./Backups";
 
 function item(cluster: string, namespace: string, canControl = false): FleetItem<GameServer> {
+  const uid = `${cluster}-${namespace}`;
   return {
-    target: { cluster, namespace, name: "same", uid: `${cluster}-${namespace}` },
-    resource: makeServer({ metadata: { name: "same", namespace }, status: { phase: "Stopped" } }),
+    target: { cluster, namespace, name: "same", uid },
+    resource: makeServer({ metadata: { name: "same", namespace, uid }, status: { phase: "Stopped" } }),
     permissions: canControl ? ["servers:read", "servers:write"] : ["servers:read"],
-    access: { canWrite: canControl, canControl, canConsole: false, canDelete: canControl, isOwner: false, isCollaborator: false },
+    access: { canWrite: canControl, canControl, power: canControl ? ["start"] : [], canConsole: false, canDelete: canControl, isOwner: false, isCollaborator: false },
   };
 }
 
@@ -40,25 +41,36 @@ afterEach(() => { resetTestSearch(); setCurrentCluster("local"); window.history.
 
 describe("unified fleet pages", () => {
   it("keeps duplicate names distinct and binds row actions to their originating site", async () => {
-    const requests: URL[] = [];
+    const requests: Request[] = [];
+    const stale = item("remote", "other", true);
+    stale.resource.metadata.uid = "replacement";
     server.use(
-      http.get("/fleet/servers", () => HttpResponse.json(result([item("local", "games"), item("remote", "games", true), item("remote", "other")]))),
-      http.post("/servers/same:start", ({ request }) => { requests.push(new URL(request.url)); return new HttpResponse(null, { status: 202 }); }),
+      http.get("/fleet/servers", () => HttpResponse.json(result([item("local", "games"), item("remote", "games", true), stale]))),
+      http.post("/servers/same:start", ({ request }) => { requests.push(request); return new HttpResponse(null, { status: 202 }); }),
     );
     setCurrentCluster("unrelated-stored-selection");
     renderWithQuery(<ServersPage />);
     const links = await screen.findAllByRole("link", { name: "same" });
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/servers/same?cluster=local&ns=games", "/servers/same?cluster=remote&ns=games", "/servers/same?cluster=remote&ns=other",
+      "/servers/same?cluster=local&ns=games&uid=local-games",
+      "/servers/same?cluster=remote&ns=games&uid=remote-games",
+      "/servers/same?cluster=remote&ns=other&uid=remote-other",
     ]);
     const rows = screen.getAllByRole("row");
     const local = rows.find((row) => row.textContent?.includes("local / games"))!;
     const remote = rows.find((row) => row.textContent?.includes("remote / games"))!;
     expect(within(local).getByRole("button", { name: "Start" })).toBeDisabled();
-    await userEvent.click(within(remote).getByRole("button", { name: "Start" }));
+    const changed = rows.find((row) => row.textContent?.includes("remote / other"))!;
+    expect(within(changed).getByRole("button", { name: "Start" })).toBeDisabled();
+    expect(within(remote).getByRole("button", { name: "Restart" })).toBeDisabled();
+    const start = within(remote).getByRole("button", { name: "Start" });
+    expect(start).toBeEnabled();
+    await userEvent.click(start);
     await waitFor(() => expect(requests).toHaveLength(1));
-    expect(requests[0].searchParams.get("cluster")).toBe("remote");
-    expect(requests[0].searchParams.get("namespace")).toBe("games");
+    const url = new URL(requests[0].url);
+    expect(url.searchParams.get("cluster")).toBe("remote");
+    expect(url.searchParams.get("namespace")).toBe("games");
+    expect(requests[0].headers.get("X-Gameplane-Server-UID")).toBe("remote-games");
   });
 
   it("sends the selected location to the API so a truncated global list can be narrowed", async () => {
@@ -80,7 +92,7 @@ describe("unified fleet pages", () => {
     expect(requested).not.toContain("remote");
     await userEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(requested).toContain("remote"));
-    await waitFor(() => expect(screen.getByRole("link", { name: "same" })).toHaveAttribute("href", "/servers/same?cluster=remote&ns=games"));
+    await waitFor(() => expect(screen.getByRole("link", { name: "same" })).toHaveAttribute("href", "/servers/same?cluster=remote&ns=games&uid=remote-games"));
   });
 
   it("does not report an unavailable fleet as zero healthy servers", async () => {
@@ -97,13 +109,14 @@ describe("unified fleet pages", () => {
   });
   it("keeps schedule mutations in the originating scope and disables read-only rows", async () => {
     const requests: URL[] = [];
-    const schedule = makeSchedule({ metadata: { name: "same-schedule", namespace: "games" } });
+    const schedule = (cluster:string) => makeSchedule({metadata:{name:"same-schedule", namespace:"games",uid:cluster+"-schedule"},
+      accessTarget:{name:"alpha",uid:cluster+"/games/alpha"}, canToggle:cluster==="remote"});
     server.use(
       http.get("/fleet/schedules", () => HttpResponse.json(result(["local", "remote"].map((cluster) => ({
-        target: { cluster, namespace: "games", name: "same-schedule", uid: `${cluster}-schedule` }, resource: schedule,
+        target: { cluster, namespace: "games", name: "same-schedule", uid: `${cluster}-schedule` }, resource: schedule(cluster),
         permissions: cluster === "remote" ? ["schedules:read", "schedules:write"] : ["schedules:read"],
       }))))),
-      http.get("/schedules/same-schedule", ({ request }) => { requests.push(new URL(request.url)); return HttpResponse.json(schedule); }),
+      http.get("/schedules/same-schedule", ({ request }) => { requests.push(new URL(request.url)); return HttpResponse.json(schedule("remote")); }),
       http.put("/schedules/same-schedule", async ({ request }) => { requests.push(new URL(request.url)); return HttpResponse.json(await request.json()); }),
     );
     renderWithQuery(<BackupsPage />);
@@ -112,7 +125,8 @@ describe("unified fleet pages", () => {
     const rows = screen.getAllByRole("row");
     const local = rows.find((row) => row.textContent?.includes("local / games"))!;
     const remote = rows.find((row) => row.textContent?.includes("remote / games"))!;
-    expect(within(local).getByRole("switch", { name: "Schedule active" })).toBeDisabled();
+    expect(within(local).queryByRole("switch", { name: "Schedule active" })).toBeNull();
+    expect(within(local).getByText("Active")).toBeVisible();
     await userEvent.click(within(remote).getByRole("switch", { name: "Schedule active" }));
     await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests.every((url) => url.searchParams.get("cluster") === "remote" && url.searchParams.get("namespace") === "games")).toBe(true);

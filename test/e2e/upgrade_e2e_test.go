@@ -70,6 +70,9 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	// credentials afterwards is what proves the database and its migrations
 	// survived: the user row only exists in the pre-upgrade SQLite file.
 	envInstance.BootstrapAdmin(t, adminUser, adminPass)
+	// The bootstrap command alone may leave the old audit chain empty. Log in
+	// before fencing so both published upgrade paths have a retained event.
+	envInstance.APIClient(t, adminUser, adminPass).Close()
 
 	applyBusyboxTemplate(t, tmpl)
 	if out, err := envInstance.Kubectl(ctx, "patch", "gametemplate", tmpl, "--type=merge", "-p",
@@ -100,7 +103,7 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	}
 	if chart := os.Getenv("GAMEPLANE_PUBLISHED_CHART"); chart != "" {
 		checkPublishedRuntime(t, os.Getenv("GAMEPLANE_PREVIOUS_RELEASE_DIGESTS"), "api", "operator", "agent")
-		upgradePublishedChart(t, chart)
+		upgradePublishedChart(t, chart, adminUser, adminPass, gs)
 		verifyPopulatedUpgrade(t, ns, gs, marker, adminUser, adminPass, claim.UID, seedPod)
 		checkPublishedRuntime(t, os.Getenv("GAMEPLANE_RELEASE_DIGESTS"), "api", "operator", "web", "agent")
 		return
@@ -180,14 +183,18 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 	// the release namespace, so only that baseline has anything to migrate.
 	// CI keeps one upgrade job on v0.3.0 for these checks.
 	if from := upgradeFromVersion(); isPre040Release(from) {
-		verifyUpgradeMigration(ctx, t, upgradeArgs)
+		verifyUpgradeMigration(ctx, t, append(upgradeArgs, "--set", "api.accessMaintenance=true"))
 	} else {
 		t.Logf("skipping the credentials-namespace migration checks: %s already keeps API credentials in %s", from, credentialsNS)
 	}
-	upgrade := exec.CommandContext(ctx, "helm", upgradeArgs...)
+	migrationDryRun(ctx, t, upgradeArgs, "unfenced legacy access upgrade", "api.accessMaintenance=true")
+	checkpoint := rehearseUpgradeAccessReset(t, upgradeArgs, "gameplane-test/api:"+tag, adminUser, adminPass, gs)
+	upgrade := exec.CommandContext(ctx, "helm", append(upgradeArgs, "--set-string", "api.accessResetCheckpoint="+checkpoint)...)
 	upgrade.Env = append(os.Environ(), "KUBECONFIG="+os.Getenv("KUBECONFIG"))
 	if out, err := upgrade.CombinedOutput(); err != nil {
 		t.Fatalf("helm upgrade to the working-tree chart failed: %v\n%s", err, out)
+	} else if bytes.Contains(out, []byte("require a fenced upgrade")) || bytes.Contains(out, []byte("The API is held at zero replicas")) {
+		t.Fatal("activated release still warns that the API needs a fenced upgrade")
 	}
 	operator, err := envInstance.K8s.AppsV1().Deployments("gameplane-system").Get(ctx, "gameplane-operator", metav1.GetOptions{})
 	if err != nil {
@@ -258,7 +265,7 @@ func TestUpgrade_FromPreviousRelease(t *testing.T) {
 
 	if os.Getenv("GAMEPLANE_E2E_ARGOCD") == "1" {
 		t.Run("ArgoCD", func(t *testing.T) {
-			checkArgoUpgrade(t, ns, gs, marker, adminUser, adminPass, credentialsNS)
+			checkArgoUpgrade(t, ns, gs, marker, adminUser, adminPass, credentialsNS, checkpoint)
 			checkNativeCatalogAccess(t, tmpl, false)
 		})
 	}

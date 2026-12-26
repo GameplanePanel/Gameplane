@@ -39,15 +39,22 @@ var errDataClaimNotOwned = errors.New("data claim exists and is not controlled b
 // names this GameServer. A claim that does not exist yet, or that this
 // GameServer already controls, returns (false, nil).
 func dataClaimAdoption(gs *gameplanev1alpha1.GameServer, pvc *corev1.PersistentVolumeClaim) (adopt bool, err error) {
-	if pvc.ResourceVersion == "" || metav1.IsControlledBy(pvc, gs) {
+	key := client.ObjectKeyFromObject(pvc)
+	if gs.UID == "" || gs.DeletionTimestamp != nil || gs.Name == "" || gs.Namespace == "" ||
+		pvc.Name != gs.Name+"-data" || pvc.Namespace != gs.Namespace || pvc.DeletionTimestamp != nil {
+		return false, fmt.Errorf("%w: %s has no live matching server or is being deleted", errDataClaimNotOwned, key)
+	}
+	if pvc.ResourceVersion == "" {
+		if pvc.UID != "" || len(pvc.OwnerReferences) != 0 {
+			return false, fmt.Errorf("%w: %s has no resource version", errDataClaimNotOwned, key)
+		}
 		return false, nil
 	}
-	key := client.ObjectKeyFromObject(pvc)
-	if owner := metav1.GetControllerOf(pvc); owner != nil {
-		return false, fmt.Errorf("%w: %s is controlled by %s %s", errDataClaimNotOwned, key, owner.Kind, owner.Name)
+	if hasSoleController(pvc, gs, "GameServer") {
+		return false, nil
 	}
-	if !pvc.DeletionTimestamp.IsZero() {
-		return false, fmt.Errorf("%w: %s is being deleted", errDataClaimNotOwned, key)
+	if len(pvc.OwnerReferences) != 0 {
+		return false, fmt.Errorf("%w: %s already has an owner", errDataClaimNotOwned, key)
 	}
 	want, ok := pvc.Annotations[dataClaimReattachAnnotation]
 	switch {
@@ -92,7 +99,7 @@ func (r *GameServerReconciler) setDataClaimBlocked(
 	})
 	// The dashboard renders condition.ready.dataclaimnotowned as "{detail}".
 	setConditionArgs(&gs.Status, "Ready", map[string]string{"detail": msg})
-	if err := r.Status().Patch(ctx, gs, client.MergeFrom(base)); err != nil {
+	if err := r.Status().Patch(ctx, gs, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("report blocked data claim: %w", err)
 	}
 	return nil

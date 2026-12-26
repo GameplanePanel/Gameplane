@@ -113,7 +113,7 @@ func TestFileAccessPermissionMatrix(t *testing.T) {
 		{"other namespace", faUser(3, faLocal, "other-ns", "servers:read", "servers:write"), false, false},
 		{"cluster-wide wildcard", faUser(4, "*", "*", "servers:read", "servers:write"), true, true},
 		{"owner", faBare(7), true, true},
-		{"collaborator", faBare(8), true, true},
+		{"retired collaborator", faBare(8), false, false},
 	}
 	for _, tc := range cases {
 		for _, action := range readActions {
@@ -233,7 +233,7 @@ func TestVisibleServers(t *testing.T) {
 	}{
 		{"namespace reader sees the whole namespace", faUser(1, faLocal, ns, "servers:read"), "alpha,other,srv"},
 		{"owner sees owned servers", faBare(7), "alpha,srv"},
-		{"collaborator sees collaborated servers", faBare(8), "srv"},
+		{"retired collaborator sees no servers", faBare(8), ""},
 		{"no grant sees nothing", faBare(9), ""},
 	}
 	for _, tc := range cases {
@@ -355,7 +355,7 @@ func TestFileAccessMatchesRuleTable(t *testing.T) {
 		for _, u := range users {
 			old := allow(u, rt.method, rt.path, faLocal, ns)
 			if !old {
-				_, old = bindServerGrant(t.Context(), fetch, faLocal, ns, server, u.ID, false)
+				_, old = bindServerGrant(t.Context(), fetch, faLocal, ns, server, u.ID)
 			}
 			got := files.Allow(t.Context(), u, action, target) == nil
 			if old != got {

@@ -1,10 +1,23 @@
 package handlers
 
 import (
+	"net/http"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+// rejectRetiredAnnotations applies before normalization so a client cannot
+// mistake an accepted generic save for a successful authorization change.
+func rejectRetiredAnnotations(w http.ResponseWriter, obj *unstructured.Unstructured) bool {
+	for _, key := range []string{collaboratorsAnnotation, collaboratorNamesAnnotation} {
+		if _, found := obj.GetAnnotations()[key]; found {
+			http.Error(w, "retired collaborator annotations cannot be submitted; use the server access members endpoint", http.StatusBadRequest)
+			return true
+		}
+	}
+	return false
+}
 
 // protectServerAnnotations reserves Gameplane's annotation domains for the
 // controller and dedicated, authorized API operations. Generic CRUD must not
@@ -17,9 +30,10 @@ func protectServerAnnotations(desired, live *unstructured.Unstructured) {
 }
 
 func protectBackupRestoreAnnotations(resource string, desired, live *unstructured.Unstructured) {
-	if resource == "backups" || resource == "restores" {
+	if resource == "backups" || resource == "restores" || resource == "backupschedules" {
 		protectAnnotations(desired, live, func(key string) bool {
-			return strings.HasPrefix(key, "backup.gameplane.local/") || strings.HasPrefix(key, "restore.gameplane.local/")
+			return strings.HasPrefix(key, "gameplane.local/access-") ||
+				strings.HasPrefix(key, "backup.gameplane.local/") || strings.HasPrefix(key, "restore.gameplane.local/")
 		})
 	}
 }

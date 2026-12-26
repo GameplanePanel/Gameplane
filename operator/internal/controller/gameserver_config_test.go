@@ -354,7 +354,7 @@ func TestMaterializeConfig_Errors(t *testing.T) {
 				{Name: "SERVER_NAME", Type: "string", MinLength: int32Ptr(3)},
 			},
 			config:  map[string]string{"SERVER_NAME": "ab"},
-			wantErr: `config field "SERVER_NAME" must be at least 3 characters`,
+			wantErr: `config field "SERVER_NAME" must be at least 3 bytes`,
 		},
 		{
 			name: "string field above MaxLength",
@@ -362,7 +362,7 @@ func TestMaterializeConfig_Errors(t *testing.T) {
 				{Name: "SERVER_NAME", Type: "string", MaxLength: int32Ptr(64)},
 			},
 			config:  map[string]string{"SERVER_NAME": "a very long server name that exceeds the maximum allowed length of 64 characters total"},
-			wantErr: `config field "SERVER_NAME" must be at most 64 characters`,
+			wantErr: `config field "SERVER_NAME" must be at most 64 bytes`,
 		},
 		{
 			name: "password field respects MinLength",
@@ -370,7 +370,7 @@ func TestMaterializeConfig_Errors(t *testing.T) {
 				{Name: "ADMIN_PASSWORD", Type: "password", MinLength: int32Ptr(8)},
 			},
 			config:  map[string]string{"ADMIN_PASSWORD": "short"},
-			wantErr: `config field "ADMIN_PASSWORD" must be at least 8 characters`,
+			wantErr: `config field "ADMIN_PASSWORD" must be at least 8 bytes`,
 		},
 		{
 			name: "password field respects MaxLength",
@@ -378,7 +378,7 @@ func TestMaterializeConfig_Errors(t *testing.T) {
 				{Name: "ADMIN_PASSWORD", Type: "password", MaxLength: int32Ptr(32)},
 			},
 			config:  map[string]string{"ADMIN_PASSWORD": "this is a very long password that exceeds the limit"},
-			wantErr: `config field "ADMIN_PASSWORD" must be at most 32 characters`,
+			wantErr: `config field "ADMIN_PASSWORD" must be at most 32 bytes`,
 		},
 	}
 	for _, tc := range cases {

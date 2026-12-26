@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GameplanePanel/gameplane/agent/internal/filepublish"
 	"golang.org/x/sys/unix"
 )
 
@@ -149,6 +150,11 @@ func fileModeFromStat(m uint32) os.FileMode {
 // is reported as errDotfile (so the response matches a direct request for that
 // dotfile), anything else as errLinkTraversal.
 func (h *handler) symlinkError(dirFD int, parents []string, name string) error {
+	if h.policy != nil && !h.followLinks {
+		// The target may be outside the caller's selectors. Do not even
+		// inspect its spelling to choose a more specific error.
+		return os.ErrPermission
+	}
 	buf := make([]byte, 4096)
 	n, err := unix.Readlinkat(dirFD, name, buf)
 	if err != nil || n <= 0 {
@@ -177,6 +183,13 @@ func (h *handler) openChild(dirFD int, parents []string, name string, flags int)
 	h.fire("open", parents, name)
 	fd, err := openat(dirFD, name, flags, 0)
 	if err == nil {
+		if h.policy != nil && flags == fileFlags {
+			var st unix.Stat_t
+			if unix.Fstat(fd, &st) != nil || !h.allowsInode(&st) {
+				closeFD(fd)
+				return -1, os.ErrPermission
+			}
+		}
 		return fd, nil
 	}
 	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
@@ -198,9 +211,25 @@ func (h *handler) walkDirs(rootFD int, comps []string, create, target bool) (int
 	if err != nil {
 		return -1, fmt.Errorf("open root dir: %w", err)
 	}
+	checked := false
 	for i, name := range comps {
 		next, oerr := h.openChild(cur, comps[:i], name, dirFlags)
 		if errors.Is(oerr, unix.ENOENT) && create {
+			// Validate the entire missing suffix before creating its first
+			// directory. This request's selector projection is immutable.
+			if h.policy != nil && !checked {
+				for j := i + 1; j <= len(comps); j++ {
+					if !h.allowed(relative(comps[:j]), "mkdir", "list") {
+						closeFD(cur)
+						return -1, os.ErrPermission
+					}
+				}
+				checked = true
+			}
+			if h.policy != nil && h.ctx.Err() != nil {
+				closeFD(cur)
+				return -1, os.ErrPermission
+			}
 			merr := unix.Mkdirat(cur, name, dirMode)
 			if merr != nil && !errors.Is(merr, unix.EEXIST) {
 				closeFD(cur)
@@ -241,25 +270,32 @@ func (h *handler) locate(rootFD int, comps []string) (int, string, error) {
 	return fd, comps[len(comps)-1], err
 }
 
-// dirNames lists the entry names of the directory open as fd, sorted. It
-// reads through a fresh descriptor for the same directory so the caller's fd
-// offset is untouched.
-func dirNames(fd int) ([]string, error) {
+// visitNames reads only a bounded batch per open directory. Descendant
+// checks may have to inspect a whole subtree before a single mutation.
+func visitNames(fd int, visit func(string) error) error {
 	rd, err := openat(fd, ".", dirFlags, 0)
 	if err != nil {
-		return nil, fmt.Errorf("reopen directory: %w", err)
+		return fmt.Errorf("reopen directory: %w", err)
 	}
 	f, err := fileFromFD(rd, ".")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = f.Close() }()
-	names, err := f.Readdirnames(-1)
-	if err != nil {
-		return nil, fmt.Errorf("read directory: %w", err)
+	for {
+		names, err := f.Readdirnames(128)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("read directory: %w", err)
+		}
+		for _, name := range names {
+			if err := visit(name); err != nil {
+				return err
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
 	}
-	slices.Sort(names)
-	return names, nil
 }
 
 // listDir returns visible (non-reserved) entries, directories first and then files,
@@ -283,35 +319,53 @@ func (h *handler) listDir(comps []string) ([]Entry, error) {
 		}
 		defer closeFD(dirFD)
 	}
-	names, err := dirNames(dirFD)
+	out := make([]Entry, 0)
+	err = visitNames(dirFD, func(n string) error {
+		if h.policy != nil && h.ctx.Err() != nil {
+			return h.ctx.Err()
+		}
+		if reservedName(n) {
+			return nil
+		}
+		path := entryPath(comps, n)
+		location := strings.TrimPrefix(path, "/")
+		visible := h.allowed(location, "list")
+		if !visible && !h.policy.Reachable("files.list", location) {
+			return nil
+		}
+		var st unix.Stat_t
+		err := unix.Fstatat(dirFD, n, &st, unix.AT_SYMLINK_NOFOLLOW)
+		// A name may disappear between Readdirnames and the stat. Other
+		// filesystem errors must not look like a successful partial list.
+		if errors.Is(err, unix.ENOENT) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("stat directory entry: %w", err)
+		}
+		if !h.allowsInode(&st) {
+			return nil
+		}
+		mode := fileModeFromStat(st.Mode)
+		if !visible {
+			if mode.IsDir() {
+				out = append(out, Entry{Name: n, Path: path, Dir: true})
+			}
+			return nil
+		}
+		out = append(out, Entry{
+			Name: n, Path: path, Size: st.Size, Mode: mode.String(), Dir: mode.IsDir(),
+			ModTime: time.Unix(st.Mtim.Unix()).UTC().Format(time.RFC3339),
+			UID:     st.Uid, GID: st.Gid,
+		})
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Entry, 0, len(names))
-	for _, n := range names {
-		// Skip reserved entries (Gameplane's state and temporary files).
-		if reservedName(n) {
-			continue
-		}
-		var st unix.Stat_t
-		if unix.Fstatat(dirFD, n, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
-			continue
-		}
-		mode := fileModeFromStat(st.Mode)
-		out = append(out, Entry{
-			Name:    n,
-			Path:    entryPath(comps, n),
-			Size:    st.Size,
-			Mode:    mode.String(),
-			Dir:     mode.IsDir(),
-			ModTime: time.Unix(st.Mtim.Unix()).UTC().Format(time.RFC3339),
-			UID:     st.Uid,
-			GID:     st.Gid,
-		})
-	}
-	slices.SortStableFunc(out, func(a, b Entry) int {
+	slices.SortFunc(out, func(a, b Entry) int {
 		if a.Dir == b.Dir {
-			return 0 // dirNames already sorted each group by name.
+			return strings.Compare(a.Name, b.Name)
 		}
 		if a.Dir {
 			return -1
@@ -383,16 +437,42 @@ type storeMode uint8
 const (
 	storeReplace storeMode = iota
 	storeCreate
+	storeExisting
 )
 
-// storeFile fills, applies access metadata, syncs and closes a temporary file
-// in dirFD before committing it. Create uses RENAME_NOREPLACE to atomically
-// refuse any existing entry, including a symlink or concurrent creator.
-// Replace keeps the existing access-preserving renameat behavior. Failures
-// remove only the temporary entry; no unsupported no-replace fallback exists.
+// Fill, apply access metadata and sync in the pinned destination directory.
+// An exclusive create cannot overwrite any entry, even a dangling symlink.
 func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mode storeMode, fill func(io.Writer) error) error {
 	var access fileAccess
 	var err error
+	p := strings.TrimPrefix(entryPath(parents, name), "/")
+	if h.policy != nil {
+		if (h.operation == "upload" || h.operation == "stream" || h.operation == "editopen") && !h.allowed(p, "upload") {
+			return os.ErrPermission
+		}
+		// The final publication still enforces absence after this early probe.
+		var st unix.Stat_t
+		err = unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		switch {
+		case errors.Is(err, unix.ENOENT) && mode == storeExisting:
+			return os.ErrNotExist
+		case errors.Is(err, unix.ENOENT):
+			if !h.allowed(p, "create", "list") {
+				return os.ErrPermission
+			}
+			mode = storeCreate
+		case err != nil:
+			return err
+		case mode == storeCreate:
+			if !h.allowed(p, "create", "list") {
+				return os.ErrPermission
+			}
+		default:
+			if !h.allowed(p, "write", "read") || st.Mode&unix.S_IFMT != unix.S_IFREG || !h.allowsInode(&st) {
+				return os.ErrPermission
+			}
+		}
+	}
 	if mode == storeCreate {
 		// This probe avoids copying a body for an existing name. It never
 		// opens the entry or inspects a symlink target; the commit syscall,
@@ -412,14 +492,26 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 		if err != nil {
 			return err
 		}
+		if mode == storeExisting && !access.exists {
+			return os.ErrNotExist
+		}
+		if h.policy != nil && (!access.exists || !h.allowsInode(&access.stat)) {
+			return errPreserveAccess
+		}
 	}
 	tmp, tmpName, err := createTemp(dirFD, prefix)
 	if err != nil {
 		return err
 	}
+	var staged fileAccess
 	abort := func(cause error) error {
+		if !staged.exists {
+			staged.exists = unix.Fstat(int(tmp.Fd()), &staged.stat) == nil
+		}
 		_ = tmp.Close()
-		_ = unix.Unlinkat(dirFD, tmpName, 0)
+		if staged.exists {
+			filepublish.Discard(dirFD, tmpName, &staged.stat)
+		}
 		return cause
 	}
 	if err = fill(tmp); err != nil {
@@ -441,12 +533,23 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 	if err = tmp.Sync(); err != nil {
 		return abort(fmt.Errorf("sync %q: %w", name, err))
 	}
+	// The game shares this directory. Do not publish a name it substituted
+	// for our temporary file, or an inode with a second, unreviewed name.
+	if err = unix.Fstat(int(tmp.Fd()), &staged.stat); err != nil {
+		return abort(fmt.Errorf("stat staged file: %w", err))
+	}
+	staged.exists = true
 	if err = tmp.Close(); err != nil {
 		return abort(fmt.Errorf("close %q: %w", name, err))
 	}
 	h.fire("commit", parents, name)
+	if h.policy != nil || mode == storeCreate {
+		if err := h.checkStaged(dirFD, parents, tmpName, staged); err != nil {
+			return abort(err)
+		}
+	}
 	if mode == storeCreate {
-		if err = unix.Renameat2(dirFD, tmpName, dirFD, name, unix.RENAME_NOREPLACE); err != nil {
+		if err = h.publishNew(dirFD, parents, tmpName, name, staged); err != nil {
 			if errors.Is(err, unix.EEXIST) {
 				return abort(errFileExists)
 			}
@@ -454,13 +557,78 @@ func (h *handler) storeFile(dirFD int, parents []string, name, prefix string, mo
 		}
 		return nil
 	}
-	if !access.unchanged(dirFD, name) {
+	if !access.unchanged(dirFD, name, h.policy == nil) {
 		return abort(fmt.Errorf("%w: destination changed during upload", errPreserveAccess))
 	}
 	if err = unix.Renameat(dirFD, tmpName, dirFD, name); err != nil {
 		return abort(fmt.Errorf("rename %q: %w", name, err))
 	}
 	return nil
+}
+
+func (h *handler) checkStaged(dirFD int, parents []string, tmpName string, staged fileAccess) error {
+	if h.ctx != nil && h.ctx.Err() != nil {
+		return h.ctx.Err()
+	}
+	if staged.stat.Nlink != 1 || !staged.unchanged(dirFD, tmpName, false) ||
+		h.policy != nil && !h.currentParent(dirFD, parents) {
+		return os.ErrPermission
+	}
+	if h.ctx != nil {
+		return h.ctx.Err()
+	}
+	return nil
+}
+
+func (h *handler) publishNew(dirFD int, parents []string, tmpName, name string, staged fileAccess) error {
+	rename := h.volume().renameat2
+	if rename == nil {
+		rename = unix.Renameat2
+	}
+	err := rename(dirFD, tmpName, dirFD, name, unix.RENAME_NOREPLACE)
+	if !filepublish.Unsupported(err) {
+		return err
+	}
+	// Some network volumes refuse flagged renames. Link only the pinned
+	// upload. The kernel still rejects a name claimed during the transfer.
+	return filepublish.Link(dirFD, tmpName, name, func(st *unix.Stat_t) error {
+		if st.Dev != staged.stat.Dev || st.Ino != staged.stat.Ino || st.Ctim != staged.stat.Ctim {
+			return os.ErrPermission
+		}
+		return h.checkStaged(dirFD, parents, tmpName, staged)
+	})
+}
+
+// A long-running transfer keeps a descriptor even if the game moves its
+// directory. Refuse publication when that directory no longer occupies the
+// authorized path. The actual rename still goes through the pinned descriptor.
+func (h *handler) currentParent(dirFD int, parents []string) bool {
+	root, err := openRoot(h.root)
+	if err != nil {
+		return false
+	}
+	defer closeFD(root)
+	current, err := h.walkDirs(root, parents, false, false)
+	if err != nil {
+		return false
+	}
+	defer closeFD(current)
+	var before, now unix.Stat_t
+	return unix.Fstat(dirFD, &before) == nil && unix.Fstat(current, &now) == nil &&
+		before.Dev == now.Dev && before.Ino == now.Ino
+}
+
+// A missing parent implies a new file. An overwrite-only caller may use
+// existing parents, but cannot cause mkdir side effects on a refused write.
+func (h *handler) writeParent(rootFD int, parents []string, name string, create bool) (int, error) {
+	if create && h.policy != nil && !h.allowed(strings.TrimPrefix(entryPath(parents, name), "/"), "create", "list") {
+		fd, err := h.walkDirs(rootFD, parents, false, false)
+		if errors.Is(err, unix.ENOENT) {
+			return -1, os.ErrPermission
+		}
+		return fd, err
+	}
+	return h.walkDirs(rootFD, parents, create, false)
 }
 
 // storeIn opens the directory comps (creating missing ancestors when create is
@@ -471,7 +639,7 @@ func (h *handler) storeIn(comps []string, name, prefix string, create bool, mode
 		return err
 	}
 	defer closeFD(rootFD)
-	dirFD, err := h.walkDirs(rootFD, comps, create, false)
+	dirFD, err := h.writeParent(rootFD, comps, name, create)
 	if err != nil {
 		return err
 	}
@@ -564,10 +732,26 @@ func (h *handler) removePath(comps []string, recursive bool, kind removeKind) er
 	defer closeFD(parentFD)
 	parents := parentsOf(comps)
 	if !recursive {
+		if h.policy != nil {
+			checked, err := h.removalType(parentFD, parents, name, "")
+			if err != nil {
+				return err
+			}
+			h.fire("remove", parents, name)
+			if kind != removeAny && kind != checked {
+				return os.ErrPermission
+			}
+			return removeOnly(parentFD, name, checked)
+		}
 		h.fire("remove", parents, name)
 		return deniedAt(removeOnly(parentFD, name, kind), parents, name)
 	}
-	if err = h.checkNoDotAt(parentFD, parents, name); err != nil {
+	if h.policy != nil {
+		err = h.entryEffects(parentFD, parents, name, "")
+	} else {
+		err = h.checkNoDotAt(parentFD, parents, name)
+	}
+	if err != nil {
 		return err
 	}
 	return h.removeTree(parentFD, parents, name)
@@ -618,39 +802,36 @@ func (h *handler) checkNoDotIn(dirFD int, parents []string, name string) error {
 		return err
 	}
 	defer closeFD(fd)
-	names, err := dirNames(fd)
-	if err != nil {
-		return err
-	}
 	here := append(slices.Clone(parents), name)
-	for _, n := range names {
+	return visitNames(fd, func(n string) error {
 		if reservedName(n) {
 			return errDotfile
 		}
-		if err = h.checkNoDotAt(fd, here, n); err != nil {
-			return err
-		}
-	}
-	return nil
+		return h.checkNoDotAt(fd, here, n)
+	})
 }
 
 // removeTree removes name inside dirFD, recursing into real directories only.
 // A missing entry is not an error (os.RemoveAll semantics).
 func (h *handler) removeTree(dirFD int, parents []string, name string) error {
-	return deniedAt(h.removeTreeIn(dirFD, parents, name), parents, name)
+	err := h.removeTreeIn(dirFD, parents, name)
+	// A denied descendant may be hidden from a scoped caller.
+	if h.policy != nil {
+		return err
+	}
+	return deniedAt(err, parents, name)
 }
 
 // removeTreeIn is removeTree without naming a refused entry.
 func (h *handler) removeTreeIn(dirFD int, parents []string, name string) error {
-	var st unix.Stat_t
-	err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	kind, err := h.removalType(dirFD, parents, name, "")
 	if errors.Is(err, unix.ENOENT) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("stat %q: %w", name, err)
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+	if kind == removeFile {
 		err = unix.Unlinkat(dirFD, name, 0)
 		if err != nil && !errors.Is(err, unix.ENOENT) {
 			return fmt.Errorf("remove %q: %w", name, err)
@@ -674,20 +855,12 @@ func (h *handler) removeTreeIn(dirFD int, parents []string, name string) error {
 }
 
 // removeChildren removes every entry of the directory open as fd. A
-// dot-prefixed entry (created after the pre-check) stops the removal with
-// errDotfile instead of being deleted.
+// reserved entry created after the pre-check stops the removal.
 func (h *handler) removeChildren(fd int, path []string) error {
-	names, err := dirNames(fd)
-	if err != nil {
-		return err
-	}
-	for _, n := range names {
+	return visitNames(fd, func(n string) error {
 		if reservedName(n) {
 			return errDotfile
 		}
-		if err = h.removeTree(fd, path, n); err != nil {
-			return err
-		}
-	}
-	return nil
+		return h.removeTree(fd, path, n)
+	})
 }

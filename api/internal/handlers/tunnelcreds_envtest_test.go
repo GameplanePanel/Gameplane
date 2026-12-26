@@ -14,128 +14,83 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-// TestTunnelCreds_Put_KeepsActiveProviderKeyDuringSwitch_Envtest exercises
-// the credential-rotation patch against a real apiserver. Unlike the
-// package's fake-clientset tests, a real Secret converts stringData into
-// data on write and drops stringData, so this is the test that actually
-// proves the merge patch built by tunnelCredentialPatch deletes and keeps
-// the right keys once the apiserver applies it.
-func TestTunnelCreds_Put_KeepsActiveProviderKeyDuringSwitch_Envtest(t *testing.T) {
+// The API server folds stringData into data. Exercise a provider switch
+// against real Secret ownership, resource versions and merge patches.
+func TestTunnelCreds_ProviderSwitch_Envtest(t *testing.T) {
+	r, admin, _, _ := workloadEnvRoutes(t, secAuditSetup(t, kubeC))
 	name := uniqueResourceName("tun")
-
+	const ns = scope.DefaultNamespace
+	servers := kubeC.Dynamic.Resource(gvrServers()).Namespace(ns)
+	secrets := kubeC.Typed.CoreV1().Secrets(ns)
 	gs := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "gameplane.local/v1alpha1",
-		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name},
+		"apiVersion": gameServerAPIVersion, "kind": "GameServer",
+		"metadata": map[string]any{"name": name},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
-			"networking": map[string]any{
-				"tunnel": map[string]any{
-					"enabled":  false,
-					"provider": "frp",
-				},
-			},
+			"networking":  map[string]any{"tunnel": disabledFRP()},
 		},
 	}}
-	if _, err := kubeC.Dynamic.Resource(gvrServers()).Namespace(scope.DefaultNamespace).
-		Create(context.Background(), gs, metav1.CreateOptions{}); err != nil {
-		t.Fatalf("create gameserver: %v", err)
+	created, err := servers.Create(t.Context(), gs, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createdUID := created.GetUID()
+	t.Cleanup(func() {
+		_ = servers.Delete(context.Background(), name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &createdUID}})
+	})
+	path := "/servers/" + name + ":tunnel-credentials"
+	secretName := name + "-tunnel-auth"
+	expect := func(method, url string, body any, status int) {
+		t.Helper()
+		resp := doWithUser(t, r, method, url, body, admin)
+		if resp.Code != status {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, url, resp.Code, status, resp.Body)
+		}
+	}
+	switchProvider := func(want int) {
+		t.Helper()
+		serverPath := "/servers/" + name
+		resp := doWithUser(t, r, http.MethodGet, serverPath, nil, admin)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("read server: %d %s", resp.Code, resp.Body)
+		}
+		var current map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&current); err != nil {
+			t.Fatal(err)
+		}
+		if err := unstructured.SetNestedField(current, "tailscale", "spec", "networking", "tunnel", "provider"); err != nil {
+			t.Fatal(err)
+		}
+		expect(http.MethodPut, serverPath, current, want)
+	}
+	checkSecret := func(key, value string) {
+		t.Helper()
+		s, err := secrets.Get(t.Context(), secretName, metav1.GetOptions{})
+		if err != nil || !validTunnelSecret(s, created, secretName) || len(s.StringData) != 0 || len(s.Data) != 1 || string(s.Data[key]) != value {
+			t.Fatalf("expected only %s on the owned Secret: %v", key, err)
+		}
+	}
+	expect(http.MethodPut, path, putReq{Provider: "frp", Values: map[string]string{"token": "frp-token"}}, http.StatusNoContent)
+	// Both credential-first and provider-first attempts must fail while
+	// the old provider remains linked.
+	ts := putReq{Provider: "tailscale", Values: map[string]string{"authKey": "ts-key"}}
+	expect(http.MethodPut, path, ts, http.StatusForbidden)
+	switchProvider(http.StatusForbidden)
+	checkSecret("token", "frp-token")
+	expect(http.MethodDelete, path, nil, http.StatusNoContent)
+
+	// Simulate an unlinked multi-provider Secret from an earlier beta.
+	legacy := ownedTunnelAuthSecret(ns, name, string(created.GetUID()), map[string]string{"token": "frp-token", "authKey": "old-ts"})
+	legacy.UID, legacy.ResourceVersion = "", ""
+	seeded, err := secrets.Create(t.Context(), legacy, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = kubeC.Dynamic.Resource(gvrServers()).Namespace(scope.DefaultNamespace).
-			Delete(context.Background(), name, metav1.DeleteOptions{})
+		_ = secrets.Delete(context.Background(), secretName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &seeded.UID}})
 	})
-
-	path := "/servers/" + name + ":tunnel-credentials"
-
-	// The frp tunnel is already running with a saved token.
-	resp := doJSON(t, http.MethodPut, path, putReq{
-		Provider: "frp",
-		Values:   map[string]string{"token": "frp-token"},
-	})
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("frp PUT status = %d, want 204; body=%s", resp.StatusCode, readBody(t, resp))
-	}
-
-	// The dashboard saves tailscale credentials before the GameServer's
-	// spec.networking.tunnel.provider is switched away from frp.
-	resp = doJSON(t, http.MethodPut, path, putReq{
-		Provider: "tailscale",
-		Values:   map[string]string{"authKey": "ts-key"},
-	})
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("tailscale PUT status = %d, want 204; body=%s", resp.StatusCode, readBody(t, resp))
-	}
-
-	secretName := name + "-tunnel-auth"
-	secret, err := kubeC.Typed.CoreV1().Secrets(scope.DefaultNamespace).
-		Get(context.Background(), secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get secret: %v", err)
-	}
-	if got := string(secret.Data["token"]); got != "frp-token" {
-		t.Fatalf("token = %q, want frp-token (active provider key must survive an in-flight switch)", got)
-	}
-	if got := string(secret.Data["authKey"]); got != "ts-key" {
-		t.Fatalf("authKey = %q, want ts-key", got)
-	}
-	if len(secret.StringData) != 0 {
-		t.Fatalf("stringData = %v, want empty (apiserver folds writes into data)", secret.StringData)
-	}
-
-	// Once the spec provider field actually switches to tailscale — via the
-	// generic /servers/{name} PUT the dashboard uses to save the spec, not a
-	// direct dynamic-client Update — the now-inactive frp key must be pruned
-	// as part of that same request (pruneTunnelProviderOnSpecChange in
-	// resources.go), without waiting on another credential PUT.
-	resp = doJSON(t, http.MethodGet, "/servers/"+name, nil)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /servers/%s status = %d; body=%s", name, resp.StatusCode, readBody(t, resp))
-	}
-	var current map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&current); err != nil {
-		t.Fatalf("decode gameserver: %v", err)
-	}
-	resp.Body.Close()
-	if err := unstructured.SetNestedField(current, "tailscale", "spec", "networking", "tunnel", "provider"); err != nil {
-		t.Fatalf("set provider: %v", err)
-	}
-	resp = doJSON(t, http.MethodPut, "/servers/"+name, current)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("PUT /servers/%s (provider switch) status = %d; body=%s", name, resp.StatusCode, readBody(t, resp))
-	}
-
-	secret, err = kubeC.Typed.CoreV1().Secrets(scope.DefaultNamespace).
-		Get(context.Background(), secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get secret after spec switch: %v", err)
-	}
-	if _, ok := secret.Data["token"]; ok {
-		t.Fatal("frp key still present right after the spec provider switched away from frp")
-	}
-	if got := string(secret.Data["authKey"]); got != "ts-key" {
-		t.Fatalf("authKey = %q, want ts-key (kept across the spec switch)", got)
-	}
-
-	// A later credential re-save must still work normally on top of the
-	// already-pruned Secret.
-	resp = doJSON(t, http.MethodPut, path, putReq{
-		Provider: "tailscale",
-		Values:   map[string]string{"authKey": "ts-key-2"},
-	})
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("tailscale re-save PUT status = %d, want 204; body=%s", resp.StatusCode, readBody(t, resp))
-	}
-
-	secret, err = kubeC.Typed.CoreV1().Secrets(scope.DefaultNamespace).
-		Get(context.Background(), secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get secret after credential re-save: %v", err)
-	}
-	if _, ok := secret.Data["token"]; ok {
-		t.Fatal("frp key reappeared after credential re-save")
-	}
-	if got := string(secret.Data["authKey"]); got != "ts-key-2" {
-		t.Fatalf("authKey = %q, want ts-key-2", got)
-	}
+	switchProvider(http.StatusOK)
+	checkSecret("authKey", "old-ts")
+	expect(http.MethodPut, path, ts, http.StatusNoContent)
+	checkSecret("authKey", "ts-key")
 }

@@ -21,11 +21,12 @@ const (
 	// Neither prefix is a prefix of the other ("gpsftps_" differs at index 6).
 	SFTPSessionTokenPrefix = "gpsftp_"
 
-	sftpTokenRandomBytes = 32
-	sftpTokenBodyLen     = 43 // base64 raw URL encoding of 32 bytes
-	sftpSessionTTL       = 15 * time.Minute
-	sftpSlideInterval    = lastUsedInterval // at most one expiry write per session per minute
-	sftpTokenPrefixLen   = 12
+	sftpTokenRandomBytes  = 32
+	sftpTokenBodyLen      = 43 // base64 raw URL encoding of 32 bytes
+	sftpSessionTTL        = 15 * time.Minute
+	sftpSlideInterval     = lastUsedInterval // at most one expiry write per session per minute
+	sftpTokenPrefixLen    = 12
+	sftpRevokedListWindow = 30 * 24 * time.Hour
 )
 
 // sftpLastSlide records the last expiry slide per SFTP session id.
@@ -40,10 +41,20 @@ func newSFTPToken(prefix string) string {
 	return prefix + base64.RawURLEncoding.EncodeToString(raw)
 }
 
-// validSFTPToken reports whether raw has the prefix and the fixed length of a generated token.
+// validSFTPToken accepts the URL-safe alphabet used by the API and Helm.
 // It runs before any query, so malformed bearer values never reach the database.
 func validSFTPToken(raw, prefix string) bool {
-	return strings.HasPrefix(raw, prefix) && len(raw) == len(prefix)+sftpTokenBodyLen
+	body, ok := strings.CutPrefix(raw, prefix)
+	if !ok || len(body) != sftpTokenBodyLen {
+		return false
+	}
+	for _, c := range body {
+		if c == '-' || c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // errSFTPSeedFormat is returned by SeedSFTPServiceToken for a value that is not a generated service token.
@@ -51,24 +62,14 @@ var errSFTPSeedFormat = errors.New("sftp service token has the wrong format")
 
 // SeedSFTPServiceToken registers a service token supplied by the deployment (the chart's local SFTP
 // token, spec 040) for cluster, so the SFTP pod in the panel's own cluster can log in without an admin
-// step. It is idempotent: a digest already stored, revoked or not, is left alone, so a token an admin
-// revoked stays revoked across restarts. A new digest replaces the cluster's previously seeded token
-// (and its sessions) in the same transaction, so offline renders that generate a fresh secret never
-// count twice against the active limit. At the per-cluster active limit it logs and returns nil; the
-// seeded token then stays unusable until an admin revokes one.
+// step. Only an active, unbound seed can enroll on upgrade. A fresh digest
+// replaces the earlier seed and ends its sessions in the same transaction.
+// At the per-registration limit, startup continues without the new token.
 func (s *SessionStore) SeedSFTPServiceToken(ctx context.Context, cluster, raw string) error {
 	if !validSFTPToken(raw, SFTPServicePrefix) {
 		return fmt.Errorf("seed sftp service token: %w", errSFTPSeedFormat)
 	}
-	digest := sessionDigest(raw)
-	exists, err := sftpExists(ctx, s.db.DB, `SELECT 1 FROM sftp_service_tokens WHERE digest = ?`, digest)
-	if err != nil {
-		return fmt.Errorf("seed sftp service token: lookup: %w", err)
-	}
-	if exists {
-		return nil
-	}
-	if _, err := s.insertServiceToken(ctx, cluster, digest, raw[:sftpTokenPrefixLen], true); err != nil {
+	if _, err := s.insertServiceToken(ctx, cluster, sessionDigest(raw), raw[:sftpTokenPrefixLen], true); err != nil {
 		if errors.Is(err, ErrSFTPServiceTokenLimit) {
 			slog.Warn("sftp: seeded service token not stored, the cluster is at its active token limit; revoke one to use it", "cluster", cluster)
 			return nil
@@ -76,6 +77,32 @@ func (s *SessionStore) SeedSFTPServiceToken(ctx context.Context, cluster, raw st
 		return fmt.Errorf("seed sftp service token: %w", err)
 	}
 	return nil
+}
+
+// bindStoredSFTPSeed recognizes an existing digest under the same writer lock
+// as rotation and issuance. A known digest must never replace another token,
+// even if the record is revoked or belongs to a different registration.
+func bindStoredSFTPSeed(ctx context.Context, tx *sql.Tx, cluster, uid, digest string) (bool, error) {
+	var eligible int
+	err := tx.QueryRowContext(ctx, `SELECT CASE WHEN seeded=1 AND cluster=? AND
+		registration_uid='' AND revoked_at IS NULL THEN 1 ELSE 0 END
+		FROM sftp_service_tokens WHERE digest=?`, cluster, digest).Scan(&eligible)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("look up SFTP seed: %w", err)
+	case eligible == 0 || uid == "":
+		return true, nil
+	}
+	if err := checkSFTPTokenLimit(ctx, tx, cluster, uid); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sftp_service_tokens SET registration_uid=?
+		WHERE digest=? AND seeded=1 AND cluster=? AND revoked_at IS NULL AND registration_uid=''`, uid, digest, cluster); err != nil {
+		return false, fmt.Errorf("bind SFTP seed: %w", err)
+	}
+	return true, nil
 }
 
 // CreateSFTPServiceToken makes a service token for cluster (e.g. "local"). The token is returned once.

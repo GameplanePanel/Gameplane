@@ -277,7 +277,7 @@ func (r *GameServerReconciler) getFilesPod(ctx context.Context, gs *gameplanev1a
 		}
 		return nil, fmt.Errorf("get files pod: %w", err)
 	}
-	if !metav1.IsControlledBy(&pod, gs) {
+	if !hasSoleController(&pod, gs, "GameServer") {
 		return nil, fmt.Errorf("pod %s exists and is not controlled by this GameServer", key.Name)
 	}
 	return &pod, nil
@@ -473,7 +473,7 @@ func (r *GameServerReconciler) holdStartForFilesPod(
 	key := types.NamespacedName{Namespace: gs.Namespace, Name: filesPodName(gs)}
 	switch err := r.wipeReader().Get(ctx, key, &live); {
 	case err == nil:
-		if !metav1.IsControlledBy(&live, gs) {
+		if !hasSoleController(&live, gs, "GameServer") {
 			return 0, 0, fmt.Errorf("pod %s exists and is not controlled by this GameServer", key.Name)
 		}
 		pod = &live

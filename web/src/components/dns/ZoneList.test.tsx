@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { http, HttpResponse } from "msw";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
 import { renderWithQuery } from "@/test/render";
@@ -118,7 +118,7 @@ describe("ZoneList", () => {
       }),
     );
     renderWithQuery(<ZoneList />);
-    expect(await screen.findByText("Only administrators of a cluster can manage its DNS zones.")).toBeInTheDocument();
+    expect(await screen.findByText("Only primary panel administrators can manage DNS zones.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add zone" })).toBeNull();
     expect(asked).toBe(false);
   });
@@ -334,7 +334,60 @@ describe("ZoneList", () => {
     expect(await screen.findByText("No DNS zones yet")).toBeInTheDocument();
   });
 
-  it("asks only the clusters the user administers", async () => {
+  it("loads zones from registered clusters for a primary administrator", async () => {
+    const seen: Array<string | null> = [];
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({role:"admin", permissionsByCluster: {"*": {"*": ["*"]}}}))),
+      http.get("/admin/installation", () => HttpResponse.json({standalone:true, localCluster:false, version:"0.6.1"})),
+      http.get("/clusters", () => HttpResponse.json({items:[
+        {name:"homelab-01", displayName:"Homelab", phase:"Healthy"},
+        {name:"remote-lab", displayName:"", phase:"Healthy"},
+      ]})),
+      http.get("/dns/zones", ({request}) => {
+        const cluster = new URL(request.url).searchParams.get("cluster");
+        seen.push(cluster);
+        return HttpResponse.json({items:cluster === "homelab-01" ? [{...connected, cluster}] : []});
+      }),
+    );
+    renderWithQuery(<ZoneList />);
+    await waitFor(() => expect(rowOf(connected.zone)).toBeInTheDocument());
+    expect(seen.sort()).toEqual(["homelab-01", "remote-lab"]);
+  });
+
+  it("omits a cluster that denies access from the Add zone dialog and create request", async () => {
+    const create = vi.fn();
+    server.use(
+      http.get("/users/me", () => HttpResponse.json(makeUser({role: "admin", permissionsByCluster: {"*": {"*": ["*"]}}}))),
+      http.get("/admin/installation", () => HttpResponse.json({standalone: true, localCluster: false, version: "0.6.1"})),
+      http.get("/clusters", () => HttpResponse.json({items: [
+        {name: "denied", displayName: "Restricted cluster", phase: "Healthy"},
+        {name: "homelab-01", displayName: "Homelab", phase: "Healthy"},
+      ]})),
+      http.get("/dns/zones", ({request}) => new URL(request.url).searchParams.get("cluster") === "denied"
+        ? new HttpResponse("forbidden", {status: 403})
+        : HttpResponse.json({items: [connected]})),
+      http.post("/dns/zones", async ({request}) => {
+        const body = await request.json() as DNSZoneCreate;
+        create(new URL(request.url).searchParams.get("cluster"), body.clusters);
+        return HttpResponse.json(connected, {status: 201});
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<ZoneList />);
+    expect(await screen.findByText(/Restricted cluster/)).toBeVisible();
+    await user.click(await screen.findByRole("button", {name: "Add zone"}));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("checkbox", {name: "Homelab"})).toBeChecked();
+    expect(dialog.queryByRole("checkbox", {name: "Restricted cluster"})).toBeNull();
+    expect(dialog.getAllByRole("checkbox")).toHaveLength(1);
+    await user.type(dialog.getByLabelText("Zone"), "new.example.com");
+    await user.type(dialog.getByLabelText("API token"), "cf-token");
+    await user.click(dialog.getByRole("button", {name: "Add zone"}));
+    await waitFor(() => expect(create).toHaveBeenCalledWith("homelab-01", ["homelab-01"]));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not query DNS for a workload-scoped wildcard", async () => {
     const seen: Array<string | null> = [];
     server.use(
       http.get("/users/me", () => HttpResponse.json(makeUser({
@@ -355,13 +408,33 @@ describe("ZoneList", () => {
       }),
     );
     renderWithQuery(<ZoneList />);
-    expect(await screen.findAllByTestId("dns-zone-row")).toHaveLength(1);
-    expect(seen).toEqual(["homelab-01"]);
-    // The cluster the user does not administer is not offered for a new zone either.
-    await userEvent.click(screen.getByRole("button", { name: "Add zone" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("checkbox", { name: "Homelab" })).toBeInTheDocument();
-    expect(within(dialog).queryByRole("checkbox", { name: "remote-lab" })).toBeNull();
+    expect(await screen.findByText(/Only primary panel administrators/)).toBeInTheDocument();
+    expect(seen).toEqual([]);
+    expect(screen.queryByTestId("dns-zone-row")).toBeNull();
+  });
+
+  it.each(["account", "zones"])("closes the edit dialog when the %s refresh withdraws access", async (scope) => {
+    seed([connected]);
+    const {client} = renderWithQuery(<ZoneList />);
+    await userEvent.click(await screen.findByRole("button", { name: "Actions for example.com" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Edit zone" }));
+    await screen.findByRole("dialog");
+    if (scope === "account") {
+      await act(() => client.setQueryData(["me"],makeUser({role:"operator",permissionsByCluster:{local:{"*":["*"]}}})));
+    } else {
+      server.use(http.get("/dns/zones", () => new HttpResponse("forbidden",{status:403})));
+      await act(async () => { await client.refetchQueries({queryKey:["dns-zones"]}); });
+    }
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("dns-zone-row")).toBeNull();
+    expect(screen.queryByRole("button",{name:"Add zone"})).toBeNull();
+    seed([connected]);
+    await act(async () => {
+      client.setQueryData(["me"],makeUser());
+      await client.refetchQueries({queryKey:["dns-zones"]});
+    });
+    await screen.findByTestId("dns-zone-row");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("creates a provider zone in several clusters with one request", async () => {

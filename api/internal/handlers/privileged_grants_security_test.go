@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
@@ -28,12 +30,22 @@ func pgUser(id int64, perms ...string) *auth.User {
 	}
 }
 
-// pgBind attaches role to userID as a cluster-wide binding on the default cluster.
+func pgPrimaryAdmin() *auth.User {
+	return &auth.User{ID: 1, Role: rbac.RoleAdmin, Perms: map[string]map[string]map[string]struct{}{"*": {"*": {"*": {}}}}}
+}
+
+// pgBind installs a primary role and matching protected binding.
 func pgBind(t *testing.T, store *db.Store, userID int64, role string) {
 	t.Helper()
-	if _, err := store.DB.ExecContext(t.Context(),
-		`INSERT INTO user_role_bindings(user_id, role_name, cluster, namespace) VALUES (?, ?, ?, '*')`,
-		userID, role, scope.DefaultCluster); err != nil {
+	pgBindContext(t.Context(), t, store, userID, role)
+}
+
+func pgBindContext(ctx context.Context, t *testing.T, store *db.Store, userID int64, role string) {
+	t.Helper()
+	if _, err := store.DB.ExecContext(ctx, "UPDATE users SET role=? WHERE id=?", role, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetClusterRoleBinding(ctx, nil, userID, scope.DefaultCluster, role); err != nil {
 		t.Fatalf("bind %s to %d: %v", role, userID, err)
 	}
 }
@@ -41,9 +53,13 @@ func pgBind(t *testing.T, store *db.Store, userID int64, role string) {
 // pgGuardRequest returns a request carrying caller in its context.
 func pgGuardRequest(t *testing.T, caller *auth.User) *http.Request {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/guard", nil)
+	return pgGuardRequestContext(t.Context(), caller)
+}
+
+func pgGuardRequestContext(ctx context.Context, caller *auth.User) *http.Request {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/guard", nil)
 	if caller != nil {
-		req = req.WithContext(auth.WithUser(req.Context(), caller))
+		req = req.WithContext(auth.WithUser(ctx, caller))
 	}
 	return req
 }
@@ -65,14 +81,14 @@ func TestPrivGrant_IsFullAdmin(t *testing.T) {
 	if isFullAdmin(nil) {
 		t.Fatal("nil user must not be a full admin")
 	}
-	if !isFullAdmin(&auth.User{Role: rbac.RoleAdmin}) {
-		t.Fatal("built-in admin role must be a full admin")
+	if isFullAdmin(&auth.User{Role: rbac.RoleAdmin}) {
+		t.Fatal("a role name alone cannot prove primary admin identity")
 	}
 	wildcard := &auth.User{Role: "pg-custom", Perms: map[string]map[string]map[string]struct{}{
 		scope.DefaultCluster: {"*": {"*": {}}},
 	}}
-	if !isFullAdmin(wildcard) {
-		t.Fatal("holder of the * permission must be a full admin")
+	if isFullAdmin(wildcard) {
+		t.Fatal("a workload wildcard cannot prove primary admin identity")
 	}
 	if isFullAdmin(pgUser(1, "users:manage", "roles:manage")) {
 		t.Fatal("delegated manager must not be a full admin")
@@ -130,31 +146,6 @@ func TestPrivGrant_UserIsPrivileged(t *testing.T) {
 	}
 }
 
-func TestPrivGrant_AddsPrivileged(t *testing.T) {
-	store := newTestStore(t)
-	seedRole(t, store, "pg-add-role", "servers:read", "roles:manage")
-	ctx := t.Context()
-
-	// config:manage is not on the role yet, so it is an addition.
-	if ok, err := addsPrivileged(ctx, store.DB, "pg-add-role", []string{"servers:read", "config:manage"}); err != nil || !ok {
-		t.Fatalf("new privileged perm: ok=%v err=%v, want true", ok, err)
-	}
-	// roles:manage is already granted, so keeping it is not an addition.
-	if ok, err := addsPrivileged(ctx, store.DB, "pg-add-role", []string{"roles:manage"}); err != nil || ok {
-		t.Fatalf("already granted privileged perm: ok=%v err=%v, want false", ok, err)
-	}
-	// Non-privileged permissions never count.
-	if ok, err := addsPrivileged(ctx, store.DB, "pg-add-role", []string{"servers:write"}); err != nil || ok {
-		t.Fatalf("non-privileged perm: ok=%v err=%v, want false", ok, err)
-	}
-
-	closed := newTestStore(t)
-	_ = closed.Close()
-	if _, err := addsPrivileged(ctx, closed.DB, "pg-add-role", []string{"users:manage"}); err == nil {
-		t.Fatal("closed store with privileged perm: want error")
-	}
-}
-
 func TestPrivGrant_AllowRoleGrant(t *testing.T) {
 	store := newTestStore(t)
 	seedRole(t, store, "pg-grant-priv", "users:manage")
@@ -162,7 +153,7 @@ func TestPrivGrant_AllowRoleGrant(t *testing.T) {
 
 	// Full administrator may grant a privileged role.
 	rr := httptest.NewRecorder()
-	if !allowRoleGrant(rr, pgGuardRequest(t, &auth.User{ID: 1, Role: rbac.RoleAdmin}), store.DB, "pg-grant-priv") {
+	if !allowRoleGrant(rr, pgGuardRequest(t, pgPrimaryAdmin()), store.DB, "pg-grant-priv") {
 		t.Fatal("full admin refused a privileged grant")
 	}
 
@@ -204,7 +195,7 @@ func TestPrivGrant_AllowTargetChange(t *testing.T) {
 	seedRole(t, store, "pg-target-priv", "config:manage")
 	privileged := seedUser(t, store, "pg-target-admin", "viewer", "")
 	pgBind(t, store, privileged, "pg-target-priv")
-	plain := seedUser(t, store, "pg-target-plain", "viewer", "")
+	plain := seedUser(t, store, "pg-target-plain", assignedServersOnly, "")
 
 	// A delegated manager cannot change a privileged account.
 	rr := httptest.NewRecorder()
@@ -215,9 +206,15 @@ func TestPrivGrant_AllowTargetChange(t *testing.T) {
 		t.Fatalf("privileged target refusal: status %d, want 403", rr.Code)
 	}
 
-	// A delegated manager may change an ordinary account.
+	// Delegation requires a complete ownership inventory even for ordinary accounts.
+	req := pgGuardRequest(t, pgUser(10, "users:manage"))
 	rr = httptest.NewRecorder()
-	if !allowTargetChange(rr, pgGuardRequest(t, pgUser(10, "users:manage")), store.DB, plain) {
+	if allowTargetChange(rr, req, store.DB, plain) || rr.Code != http.StatusForbidden {
+		t.Fatal("delegated manager changed an account without a workload inventory")
+	}
+	req = req.WithContext(access.WithRuntime(req.Context(), &access.Runtime{Registry: bindingTestRegistry(), Store: store}))
+	rr = httptest.NewRecorder()
+	if !allowTargetChange(rr, req, store.DB, plain) {
 		t.Fatal("delegated manager refused an ordinary account")
 	}
 
@@ -229,7 +226,7 @@ func TestPrivGrant_AllowTargetChange(t *testing.T) {
 
 	// A full administrator may change any account.
 	rr = httptest.NewRecorder()
-	if !allowTargetChange(rr, pgGuardRequest(t, &auth.User{ID: 1, Role: rbac.RoleAdmin}), store.DB, privileged) {
+	if !allowTargetChange(rr, pgGuardRequest(t, pgPrimaryAdmin()), store.DB, privileged) {
 		t.Fatal("full admin refused a privileged account change")
 	}
 

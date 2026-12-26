@@ -49,6 +49,20 @@ func New(ctx context.Context, store *db.Store, keyFile string) (*kube.Client, er
 	return NewWithOptions(ctx, store, KeyOptions{File: keyFile})
 }
 
+// OpenInspection opens the original encryption key read-only. Dry runs never
+// provision a key, initialize key state, register a remote or rotate secrets.
+func OpenInspection(store *db.Store, keyFile string) (*kube.Client, error) {
+	key, err := readKey(keyFile)
+	if err != nil {
+		return nil, err
+	}
+	b, err := backendForKey(store.DB, key)
+	if err != nil {
+		return nil, err
+	}
+	return &kube.Client{SecretStore: func(ns string) kube.SecretStore { return &secrets{objects{b, "secrets", ns}} }, ClusterStore: &clusters{objects{b, "clusters", ""}}}, nil
+}
+
 // NewWithOptions opens standalone management storage with explicit key custody.
 func NewWithOptions(ctx context.Context, store *db.Store, opts KeyOptions) (*kube.Client, error) {
 	var count int
@@ -251,9 +265,22 @@ func (s *objects) decode(name, uid string, version int64, payload string) (*unst
 }
 
 func (s *objects) get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
+	return s.getIn(ctx, s.db, name)
+}
+
+// GetRegistrationIn reads the authoritative standalone registration on the
+// caller's transaction. Opening another connection here would deadlock SQLite.
+func (s *clusters) GetRegistrationIn(ctx context.Context, tx *sql.Tx, name string) (*unstructured.Unstructured, error) {
+	if tx == nil {
+		return nil, db.ErrAccessConflict
+	}
+	return s.getIn(ctx, tx, name)
+}
+
+func (s *objects) getIn(ctx context.Context, q db.Reader, name string) (*unstructured.Unstructured, error) {
 	var uid, payload string
 	var version int64
-	err := s.db.QueryRowContext(ctx, `SELECT uid, version, payload FROM management_objects WHERE kind = ? AND namespace = ? AND name = ?`, s.kind, s.ns, name).Scan(&uid, &version, &payload)
+	err := q.QueryRowContext(ctx, `SELECT uid, version, payload FROM management_objects WHERE kind = ? AND namespace = ? AND name = ?`, s.kind, s.ns, name).Scan(&uid, &version, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, apierrors.NewNotFound(s.resource(), name)
 	}

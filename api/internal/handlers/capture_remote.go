@@ -15,6 +15,7 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/gatewayprotocol"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
 
@@ -69,15 +70,10 @@ func captureTarget(cluster string, gs *kube.GameServer, nc *kube.NetworkCapture)
 	if _, err := gatewayprotocol.CapturePath(target); err != nil {
 		return target, err
 	}
-	if gs.DeletionTimestamp != nil || nc.DeletionTimestamp != nil || nc.Spec.ServerRef.Name != gs.Name {
+	if gs.DeletionTimestamp != nil || !kube.CaptureOwnedBy(nc, gs.Namespace, gs.Name, gs.UID) {
 		return target, errCaptureNotFound
 	}
-	for _, owner := range nc.OwnerReferences {
-		if owner.APIVersion == "gameplane.local/v1alpha1" && owner.Kind == "GameServer" && owner.Name == gs.Name && owner.UID == gs.UID {
-			return target, nil
-		}
-	}
-	return target, errCaptureNotFound
+	return target, nil
 }
 
 func (h *captureHandler) remoteCaptureDownload(w http.ResponseWriter, req *http.Request, gs *kube.GameServer, nc *kube.NetworkCapture) int {
@@ -90,12 +86,16 @@ func (h *captureHandler) remoteCaptureDownload(w http.ResponseWriter, req *http.
 		http.NotFound(w, req)
 		return http.StatusNotFound
 	}
+	if !rbac.CaptureDownloadAdmitted(req, target) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return http.StatusForbidden
+	}
 	resp, err := h.gateway.Download(req.Context(), target, req.Header)
 	if err != nil {
 		return writeUpstreamError(w, req, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	return streamCaptureResponse(w, req, resp, nc.Name)
+	return streamCaptureResponse(w, req, resp, target)
 }
 
 func (h *captureHandler) remoteCaptureCleanup(req *http.Request, target gatewayprotocol.CaptureTarget) error {
@@ -109,7 +109,7 @@ func (h *captureHandler) remoteCaptureCleanup(req *http.Request, target gatewayp
 		return fmt.Errorf("remote capture cleanup: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusGone {
+	if len(resp.Header.Values("Upgrade")) != 0 || resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusGone {
 		return fmt.Errorf("remote capture cleanup returned %d", resp.StatusCode)
 	}
 	return nil
@@ -154,14 +154,21 @@ func (h *captureHandler) captureRetentionView(req *http.Request, namespace, name
 }
 
 func deleteCaptureWithUID(ctx context.Context, k *kube.Client, nc *kube.NetworkCapture) error {
-	uid := nc.UID
-	if err := k.Dynamic.Resource(kube.GVRNetworkCapture).Namespace(nc.Namespace).Delete(ctx, nc.Name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil {
+	if err := k.Dynamic.Resource(kube.GVRNetworkCapture).Namespace(nc.Namespace).Delete(ctx, nc.Name, metav1.DeleteOptions{Preconditions: objectDeletePreconditions(nc)}); err != nil {
 		return fmt.Errorf("delete bound capture: %w", err)
 	}
 	return nil
 }
 
-func streamCaptureResponse(w http.ResponseWriter, req *http.Request, resp *http.Response, captureID string) int {
+func streamCaptureResponse(w http.ResponseWriter, req *http.Request, resp *http.Response, target gatewayprotocol.CaptureTarget) int {
+	if !rbac.CaptureDownloadAdmitted(req, target) || !ws.StreamAuthorized(req.Context()) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return http.StatusForbidden
+	}
+	if resp.StatusCode < 200 || len(resp.Header.Values("Upgrade")) != 0 || (resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified) {
+		http.Error(w, "invalid capture worker response", http.StatusBadGateway)
+		return http.StatusBadGateway
+	}
 	if resp.StatusCode == http.StatusNotModified {
 		copyResponseHeaders(w.Header(), resp.Header)
 		w.WriteHeader(resp.StatusCode)
@@ -180,10 +187,10 @@ func streamCaptureResponse(w http.ResponseWriter, req *http.Request, resp *http.
 	}
 	copyResponseHeaders(w.Header(), resp.Header)
 	w.Header().Set("Content-Type", "application/vnd.tcpdump.pcap")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"capture-%s.pcapng\"", captureID))
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"capture-%s.pcapng\"", target.Capture))
 	w.WriteHeader(resp.StatusCode)
 	if _, err := io.Copy(w, resp.Body); err != nil {
-		slog.Warn("capture stream interrupted", "capture", captureID, "err", err)
+		slog.Warn("capture stream interrupted", "capture", target.Capture, "err", err)
 		return http.StatusBadGateway
 	}
 	return resp.StatusCode

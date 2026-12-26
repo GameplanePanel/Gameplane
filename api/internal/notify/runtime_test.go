@@ -24,7 +24,7 @@ func TestPostgresNotifierDispatchesEachObservedVersionOncePerSink(t *testing.T) 
 	var sent atomic.Int32
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { sent.Add(1); w.WriteHeader(http.StatusNoContent) }))
 	defer endpoint.Close()
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "hook", Namespace: "panel", Labels: map[string]string{SinkSecretLabel: "true"}}, Data: map[string][]byte{"url": []byte(endpoint.URL)}}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "hook", UID: "hook", ResourceVersion: "1", Namespace: "panel", Labels: map[string]string{SinkSecretLabel: "true"}}, Data: map[string][]byte{"url": []byte(endpoint.URL)}}
 	replicas := []*Notifier{
 		New(store, &kube.Client{Typed: kubefake.NewClientset(secret.DeepCopy())}, "panel"),
 		New(store, &kube.Client{Typed: kubefake.NewClientset(secret.DeepCopy())}, "panel"),

@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"net/http"
 	"testing"
 	"time"
 )
@@ -14,6 +15,15 @@ import (
 func TestGameServer_VintageStory_RCON(t *testing.T) {
 	skipUnlessGameInScope(t, "vintage-story")
 
+	// The game port opens before the RCON mod starts to listen, so RCON gets
+	// longer than the default. The 7 comes from VS_CFG_MAX_CLIENTS, so this
+	// also proves settings apply.
+	control := pathAControl{
+		Mode:         "rcon",
+		Action:       "server-stats",
+		ExpectRaw:    "Players online: 0 / 7",
+		RCONDeadline: 3 * time.Minute,
+	}
 	gs, ns := createGameBotServer(t, envInstance, gameBotSpec{
 		Game:        "vintage-story",
 		Template:    "e2e-vintage-story",
@@ -57,14 +67,24 @@ func TestGameServer_VintageStory_RCON(t *testing.T) {
 		Actions: []any{
 			map[string]any{"id": "server-stats", "displayName": "Server stats", "command": "stats"},
 		},
+		Control: control,
 	})
-	// The game port opens before the RCON mod starts to listen, so RCON gets
-	// longer than the default. The 7 comes from VS_CFG_MAX_CLIENTS, so this
-	// also proves settings apply.
-	runGameBotPathA(t, gs, ns, pathAControl{
-		Mode:         "rcon",
-		Action:       "server-stats",
-		ExpectRaw:    "Players online: 0 / 7",
-		RCONDeadline: 3 * time.Minute,
-	})
+	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
+	cli := envInstance.APIClient(t, adminUsername, adminPassword)
+	defer cli.Close()
+
+	// A module declaration alone cannot make a command usable, even by the
+	// primary administrator. Approve this server's effective implementation.
+	resp, _, err := cli.Post("/servers/"+gs+"/actions/run", map[string]string{"id": control.Action})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("unapproved stats returned %d, want 403", resp.StatusCode)
+	}
+	approveFixtureCommand(t, cli, "local", ns, gs, "e2e-vintage-story")
+	if got := runControlActionRCON(t, cli, gs, ns, control); got != control.ExpectRaw {
+		t.Fatal("stats reply disclosed more than the anonymous player count")
+	}
 }

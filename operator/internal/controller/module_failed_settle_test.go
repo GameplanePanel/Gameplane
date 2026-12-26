@@ -128,3 +128,65 @@ func TestModuleReconcile_FailedModuleSettles(t *testing.T) {
 		t.Errorf("lastError after fix = %q, want empty", ready.Status.LastError)
 	}
 }
+
+func TestReadyModuleRetriesOnlyItsInstalledTranslations(t *testing.T) {
+	ctx := t.Context()
+	const digest = "sha256:installed"
+	src := &gameplanev1alpha1.ModuleSource{ObjectMeta: metav1.ObjectMeta{Name: "translations", UID: "source-uid"}}
+	src.Status.Modules = []gameplanev1alpha1.ModuleEntry{{Name: "demo", Reference: "local/demo", Versions: []string{"1.0.0"}, LatestVersion: "1.0.0", Digest: digest}}
+	mod := &gameplanev1alpha1.Module{ObjectMeta: metav1.ObjectMeta{Name: "demo", UID: "installed", Generation: 2, Finalizers: []string{gameplanev1alpha1.ModuleFinalizer}},
+		Spec: gameplanev1alpha1.ModuleSpec{Source: corev1.LocalObjectReference{Name: src.Name}, Name: "demo"},
+	}
+	mod.Status = gameplanev1alpha1.ModuleStatus{
+		AppliedVersion: "1.0.0", AppliedTemplate: mod.Name, Phase: gameplanev1alpha1.ModulePhaseReady, ObservedGeneration: mod.Generation, AppliedDigest: digest,
+	}
+	tmpl := &gameplanev1alpha1.GameTemplate{ObjectMeta: metav1.ObjectMeta{Name: mod.Name, UID: "template", Generation: 1,
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(mod, gameplanev1alpha1.GroupVersion.WithKind("Module"))},
+		Annotations:     map[string]string{localesPendingAnnotation: digest, gameplanev1alpha1.LabelModuleDigest: digest},
+	}}
+	scheme := scrapeScheme(t)
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(src, mod, tmpl).WithStatusSubresource(mod, tmpl).Build()
+	bundle := localesBundle(map[string][]byte{"fr": []byte(`{"template.displayName":{"defaultMessage":"Jeu"}}`)})
+	bundle.Digest = "sha256:moved"
+	fetches := 0
+	r := &ModuleReconciler{Client: cl, Scheme: scheme, Namespace: "gp-system",
+		NewFetcher: func(context.Context, *gameplanev1alpha1.ModuleSource) (modsrc.Fetcher, error) {
+			fetches++
+			return settleFetcher{bundle: bundle}, nil
+		},
+		NewVerifier: func(context.Context, *gameplanev1alpha1.ModuleSource) (verify.Verifier, error) {
+			return verify.Nop{}, nil
+		},
+	}
+	key := types.NamespacedName{Name: "demo"}
+	if err := cl.Get(ctx, key, mod); err != nil {
+		t.Fatal(err)
+	}
+	revision := mod.ResourceVersion
+	for _, phase := range []string{"moved", "restored", "settled"} {
+		result, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cl.Get(ctx, key, mod); err != nil {
+			t.Fatal(err)
+		}
+		if mod.ResourceVersion != revision || mod.Status.Phase != gameplanev1alpha1.ModulePhaseReady {
+			t.Fatalf("%s changed Module: %+v", phase, mod.Status)
+		}
+		if err := cl.Get(ctx, key, tmpl); err != nil {
+			t.Fatal(err)
+		}
+		cm, err := getLocalesCM(t, r)
+		if phase == "moved" {
+			if err == nil || result.RequeueAfter != retryLocalesAfter || tmpl.Annotations[localesPendingAnnotation] != digest {
+				t.Fatalf("reused or forgot moved digest: %+v %v", cm, result)
+			}
+			bundle.Digest = digest
+			continue
+		}
+		if err != nil || cm.Data["fr.json"] == "" || result.RequeueAfter != 0 || tmpl.Annotations[localesPendingAnnotation] != "" || fetches != 2 {
+			t.Fatalf("%s publication did not settle: %v %+v %+v, fetches=%d", phase, err, cm, result, fetches)
+		}
+	}
+}

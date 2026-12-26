@@ -1,5 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import { LoginPage } from "../pages/LoginPage";
+import { expectNarrowUsersTabs } from "../pages/usersTabs";
+import { pseudoLiteral } from "../../scripts/i18n-pseudo-lib.mjs";
+import { expectPhoneDialog } from "../pages/phoneDialog";
 
 // Users / RBAC / Audit-log flows. Covers:
 //   - The Users page list rendering from /users.
@@ -43,6 +46,53 @@ test.describe("users page", () => {
     await expect(page.getByText("viewer-carol")).toBeVisible();
   });
 
+  test("wraps whole tabs at 390px and confines an overlong translation to the tab list", async ({page}) => {
+    await page.setViewportSize({width:390, height:844});
+    await page.goto("/users");
+    await expectNarrowUsersTabs(page, "en");
+
+    // A single translation may exceed the entire viewport. Exercise that
+    // case separately from the ordinary en-XA run in the screenshot suite.
+    const track = page.locator(".users-rbac-tabs");
+    const label = "[" + pseudoLiteral("Server Role Library ".repeat(5)) + "]";
+    await track.getByRole("tab").last().evaluate((tab, text) => {
+      const node = document.createTreeWalker(tab, NodeFilter.SHOW_TEXT).nextNode();
+      if (!node) throw new Error("Missing tab label");
+      node.textContent = text;
+    }, label);
+    const widths = await track.evaluate(list => {
+      const main = list.closest("main")!;
+      list.scrollLeft = list.scrollWidth;
+      return {moved: list.scrollLeft, overflow: main.scrollWidth - main.clientWidth};
+    });
+    expect(widths.moved).toBeGreaterThan(0);
+    expect(widths.overflow).toBeLessThanOrEqual(1);
+  });
+
+  test("keeps personal SFTP dialogs and the one-time password controls within a phone viewport", async ({page}) => {
+    // The mock service worker handles requests before Playwright routing.
+    await page.addInitScript(() => localStorage.setItem("gameplane-e2e-dataset", "personal-sftp"));
+    await page.setViewportSize({width:320, height:844});
+    await page.goto("/settings/sftp");
+    for (const button of ["Change", "Add key"]) {
+      await page.getByRole("button",{name:button, exact:true}).click();
+      const editor = page.getByRole("dialog");
+      await expectPhoneDialog(editor);
+      await editor.getByRole("button",{name:"Cancel"}).click();
+      await expect(editor).toHaveCount(0);
+    }
+    await page.getByRole("button",{name:"Generate password"}).click();
+    const generate = page.getByRole("dialog",{name:"Generate SFTP password"});
+    await expectPhoneDialog(generate);
+    await generate.getByRole("button",{name:"Generate", exact:true}).click();
+    const reveal = page.getByRole("dialog",{name:"Your SFTP password"});
+    await expectPhoneDialog(reveal);
+    await expect(reveal.getByRole("button",{name:"Copy"})).toBeEnabled();
+    await reveal.getByRole("button",{name:"Done"}).click();
+    await expect(reveal).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"Regenerate"})).toBeVisible();
+  });
+
   test("invite dialog submits POST /users", async ({ page }) => {
     await page.goto("/users");
     await page.waitForLoadState("domcontentloaded");
@@ -55,9 +105,12 @@ test.describe("users page", () => {
     // regex so we only match the username field's exact placeholder.
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
+  await expectPhoneDialog(dialog);
     await dialog.getByPlaceholder(/^alice$/i).fill("e2e-invitee");
-    // Password field: needs ≥12 chars to pass client-side validation.
+    // Password field: the API and client enforce a 12-byte minimum in UTF-8.
     await dialog.locator('input[type="password"]').fill("e2e-mock-pw-1234");
+    await dialog.locator("#invite-role").click();
+    await page.getByRole("option",{name:"viewer",exact:true}).click();
 
     const created = page.waitForRequest(
       (req) => req.url().endsWith("/users") && req.method() === "POST",
@@ -74,7 +127,7 @@ test.describe("users page", () => {
 
     // HeroUI Tabs render each sub-tab with role="tab"; click "Roles" and
     // verify the role cards render.
-    await page.getByRole("tab", { name: /^roles/i }).first().click();
+    await page.getByRole("tab", { name: /^panel roles/i }).first().click();
     await expect(page.getByText(/full access to all resources/i)).toBeVisible();
 
     // Back to Users.

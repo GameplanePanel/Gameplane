@@ -346,6 +346,16 @@ func TestMountAudit_ExportTimeWindow(t *testing.T) {
 	if len(got) != 1 || got[0].TS != "2026-02-01T00:00:00Z" {
 		t.Fatalf("window export = %+v, want only the Feb event", got)
 	}
+	for _, query := range []string{
+		"since=invalid", "until=2026-01-15", "since=2026-01-15T00:00:00.1234567891Z", "until=%zz",
+		"since=2026-01-15T00:00:00Z&since=2026-02-15T00:00:00Z", "until=2026-01-15T00:00:00%2B24:00",
+	} {
+		response := auditGet(t, srv.URL+"/admin/audit/export?format=json&"+query)
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusBadRequest || response.Header.Get("Content-Disposition") != "" {
+			t.Fatalf("invalid bounds %q started an export, HTTP %d", query, response.StatusCode)
+		}
+	}
 }
 
 func TestMountAudit_ExportFilteredByActor(t *testing.T) {

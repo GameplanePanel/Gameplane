@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -74,6 +75,15 @@ func runtimeReplicas(t *testing.T) [2]*db.Store {
 }
 
 func TestPostgresWaitingDemotionCannotRemoveLastManager(t *testing.T) {
+	// Spec 039 rechecks the caller's primary role under the writer lock.
+	// A demoted caller is denied before the manager guard. To exercise that
+	// guard, keep the admin session valid but remove its only sign-in method.
+	t.Run("caller demoted", func(t *testing.T) { testWaitingDemotion(t, true) })
+	t.Run("last usable manager", func(t *testing.T) { testWaitingDemotion(t, false) })
+}
+
+func testWaitingDemotion(t *testing.T, demoteCaller bool) {
+	t.Helper()
 	stores := runtimeReplicas(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -84,8 +94,35 @@ func TestPostgresWaitingDemotionCannotRemoveLastManager(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := stores[0].DB.ExecContext(ctx, `INSERT INTO users(id, username, display_name, email, role) VALUES
-		(101, 'manager-a', '', '', 'admin'), (102, 'manager-b', '', '', 'admin')`); err != nil {
+	auth.SetFastHashParams(t)
+	hash, err := auth.HashPassword(ctx, "replica-manager-passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetRole := "admin"
+	if !demoteCaller {
+		// A delegated manager exercises the usable-manager guard independently
+		// of the separate last-primary-admin check.
+		targetRole = "managers"
+		if _, err := stores[0].DB.ExecContext(ctx, "INSERT INTO roles(name, builtin, description) VALUES (?, 0, '')", targetRole); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stores[0].DB.ExecContext(ctx, "INSERT INTO role_permissions(role_name, permission) VALUES (?, 'users:manage')", targetRole); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := stores[0].DB.ExecContext(ctx, `INSERT INTO users(id, username, display_name, email, role, pw_hash) VALUES
+		(101, 'manager-a', '', '', 'admin', ?), (102, 'manager-b', '', '', ?, ?)`, hash, targetRole, hash); err != nil {
+		t.Fatal(err)
+	}
+	for id, role := range map[int64]string{101: "admin", 102: targetRole} {
+		if err := stores[0].SetClusterRoleBinding(ctx, nil, id, "local", role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessions := auth.NewSessionStore(stores[1])
+	token, csrf, err := sessions.Create(ctx, 101)
+	if err != nil {
 		t.Fatal(err)
 	}
 	var waiterPID int
@@ -97,16 +134,26 @@ func TestPostgresWaitingDemotionCannotRemoveLastManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = first.Rollback() }()
-	if _, err := first.ExecContext(ctx, "UPDATE users SET role='viewer' WHERE id=101"); err != nil {
+	if demoteCaller {
+		if _, err := first.ExecContext(ctx, "UPDATE users SET role='viewer' WHERE id=101"); err != nil {
+			t.Fatal(err)
+		}
+		if err := stores[0].SetClusterRoleBinding(ctx, first, 101, "local", "viewer"); err != nil {
+			t.Fatal(err)
+		}
+	} else if _, err := first.ExecContext(ctx, "UPDATE users SET pw_hash=NULL WHERE id=101"); err != nil {
 		t.Fatal(err)
 	}
 
-	// This request was authenticated before the other replica's demotion commits.
+	// Authenticate before the other replica's change commits.
 	router := chi.NewRouter()
-	handlers.MountUsers(router, stores[1], auth.NewSessionStore(stores[1]), nil)
-	caller := auth.WithUser(ctx, &auth.User{ID: 101, Role: "admin"})
-	req := httptest.NewRequestWithContext(caller, http.MethodPatch, "/users/102", strings.NewReader(`{"role":"viewer"}`))
+	router.Use(sessions.Authenticate, rbac.Middleware(nil))
+	handlers.MountUsers(router, stores[1], sessions, nil)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/users/102", strings.NewReader(`{"role":"viewer"}`))
 	req.Header.Set("Accept", "application/problem+json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Gameplane-CSRF", csrf)
+	req.AddCookie(&http.Cookie{Name: "gameplane_session", Value: token})
 	resp := httptest.NewRecorder()
 	finished := make(chan struct{})
 	go func() {
@@ -130,7 +177,7 @@ func TestPostgresWaitingDemotionCannotRemoveLastManager(t *testing.T) {
 		}
 		select {
 		case <-finished:
-			t.Fatalf("peer returned before waiting on the lock: HTTP %d", resp.Code)
+			t.Fatalf("peer returned before waiting on the lock: HTTP %d, body %s", resp.Code, resp.Body)
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
@@ -142,8 +189,29 @@ func TestPostgresWaitingDemotionCannotRemoveLastManager(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "server.users.cannot_demote_last_manager") || count != 1 {
+	wantStatus, wantCount := http.StatusConflict, 2
+	wantID, wantDetail := "server.generic.409", db.ErrLastUsableManager.Error()
+	if demoteCaller {
+		wantStatus, wantCount = http.StatusForbidden, 1
+		wantID, wantDetail = "server.forbidden", "forbidden"
+	}
+	var problem struct {
+		Status    int    `json:"status"`
+		MessageID string `json:"messageId"`
+		Detail    string `json:"detail"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &problem); err != nil {
+		t.Fatalf("waiting demotion: HTTP %d, body %s: %v", resp.Code, resp.Body, err)
+	}
+	if resp.Code != wantStatus || problem.Status != wantStatus || problem.MessageID != wantID || problem.Detail != wantDetail || count != wantCount {
 		t.Fatalf("waiting demotion: HTTP %d, body %s, remaining managers %d", resp.Code, resp.Body.String(), count)
+	}
+	state, err := stores[0].ManagementState(ctx, stores[0].DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.OnlyManager(102) {
+		t.Fatal("the target must remain the only manager who can sign in")
 	}
 }
 

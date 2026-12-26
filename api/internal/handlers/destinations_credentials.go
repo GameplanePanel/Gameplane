@@ -70,6 +70,9 @@ func validateDestinationCredentials(in *destinationCreate) error {
 		if v == "" {
 			continue
 		}
+		if v == configRedactedMarker {
+			return fmt.Errorf("supply a fresh provider credential")
+		}
 		if !slices.Contains(allowed, k) {
 			if len(allowed) == 0 {
 				return fmt.Errorf("credentials are not used by %s: repositories", scheme)

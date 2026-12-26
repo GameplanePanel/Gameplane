@@ -2,6 +2,9 @@ import { defineMessages, type IntlShape } from "react-intl";
 
 import { englishIntl } from "@/lib/i18n/format";
 import type { GameTemplate } from "@/types";
+import { plainLaunchArguments } from "./contentConfig";
+import { CONFIG_REDACTED_MARKER } from "./configCredentials";
+export { CONFIG_REDACTED_MARKER };
 
 // Descriptors with placeholders are passed inline to formatMessage (typed values);
 // descriptors without placeholders live in defineMessages.
@@ -65,12 +68,13 @@ export interface ConfigError {
   text: string;
 }
 
-// CONFIG_REDACTED_MARKER is what the API sends instead of a stored
-// password-type spec.config value (or of any value when it cannot read the template). Sending it back in a PUT keeps the stored
-// value. It must never be rendered.
-export const CONFIG_REDACTED_MARKER = "__gameplane_redacted__";
 
-const GO_BOOLS = ["1", "t", "T", "TRUE", "true", "True", "0", "f", "F", "FALSE", "false", "False"];
+// Follow strconv.ParseBool. Canonicalize the display choice without
+// rewriting an untouched stored string or template default.
+export function booleanChoice(value: string) {
+  if (["1", "t", "T", "TRUE", "true", "True"].includes(value)) return "true";
+  if (["0", "f", "F", "FALSE", "false", "False"].includes(value)) return "false";
+}
 
 // fieldValueProblem mirrors the operator's materializeConfig checks for one
 // non-empty value. The operator stays authoritative; this only gives early
@@ -100,20 +104,20 @@ function fieldValueProblem(field: ConfigField, value: string, intl: IntlShape): 
       return null;
     }
     case "bool":
-      return GO_BOOLS.includes(value) ? null : intl.formatMessage(MESSAGES.true_false);
+      return booleanChoice(value) ? null : intl.formatMessage(MESSAGES.true_false);
     case "string":
     case "password": {
       const len = new TextEncoder().encode(value).length;
       const { minLength, maxLength } = field;
       if (minLength != null && len < minLength) return intl.formatMessage({
         id: "web.lib.validation.chars_at_least",
-        defaultMessage: "Must be at least {min} characters.",
-        description: "Config field validation: text shorter than the minimum length; {min} is the minimum number of characters",
+        defaultMessage: "Must be at least {min} bytes in UTF-8.",
+        description: "Config field validation: text shorter than the minimum length; {min} is the minimum number of UTF-8 bytes",
       }, { min: String(minLength) });
       if (maxLength != null && len > maxLength) return intl.formatMessage({
         id: "web.lib.validation.chars_at_most",
-        defaultMessage: "Must be at most {max} characters.",
-        description: "Config field validation: text longer than the maximum length; {max} is the maximum number of characters",
+        defaultMessage: "Must be at most {max} bytes in UTF-8.",
+        description: "Config field validation: text longer than the maximum length; {max} is the maximum number of UTF-8 bytes",
       }, { max: String(maxLength) });
       return null;
     }
@@ -126,12 +130,25 @@ export function validateConfig(
   schema: ConfigField[],
   values: Record<string, string>,
   intl: IntlShape = englishIntl,
+  stored?: Record<string, string>,
 ): ConfigError[] {
   const errors: ConfigError[] = [];
   for (const field of schema) {
     const raw = values[field.name];
     const provided = raw ?? field.default ?? "";
     const label = field.displayName ?? field.name;
+    if (field.contentControl) {
+      // An unchanged legacy selection must survive unrelated edits. A missing
+      // key inherits the template's own default, even when that default is private.
+      if (raw === undefined || raw === stored?.[field.name]) continue;
+      if (field.contentControl !== "appendMods" || !plainLaunchArguments(raw)) {
+        const text = field.contentControl === "appendMods"
+          ? intl.formatMessage({ id: "web.lib.validation.launch_arguments", defaultMessage: "Use plain launch arguments without mod flags.", description: "Configuration field shared with the template's appended mod list" })
+          : intl.formatMessage({ id: "web.lib.validation.content_managed", defaultMessage: "Managed through Mods or Modpacks.", description: "A template configuration field controlled through the content actions" });
+        errors.push({ name: field.name, message: text, text });
+        continue;
+      }
+    }
     if (field.required && provided === "") {
       const message = intl.formatMessage({
         id: "web.lib.validation.required",

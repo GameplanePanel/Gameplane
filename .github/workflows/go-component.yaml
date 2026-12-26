@@ -334,7 +334,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            "${prefix[@]}" go test -tags=e2e -timeout "$TEST_TIMEOUT" -v \
+            "${prefix[@]}" go test -tags=e2e -count=1 -timeout "$TEST_TIMEOUT" -v \
               -parallel "$PARALLEL" -run "$RUN_REGEX" ./...
       - name: run go e2e (ratelimit tail)
         # Last on purpose: it drains the shared login buckets.
@@ -343,7 +343,7 @@ jobs:
           cd test/e2e && \
             GAMEPLANE_E2E_REUSE_CLUSTER=1 \
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
-            go test -tags=e2e -timeout 5m -v -run "$TAIL_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 5m -v -run "$TAIL_REGEX" ./...
       - name: dump cluster state on failure
         if: failure()
         uses: ./.github/actions/dump-cluster-state
@@ -395,7 +395,7 @@ jobs:
             GAMEPLANE_E2E_CLUSTER="$CLUSTER" \
             GAMEPLANE_E2E_CLUSTER_B="$CLUSTER_B" \
             GAMEPLANE_E2E_REQUIRE_GATEWAY=1 \
-            go test -tags=e2e -timeout 45m -v -run "$RUN_REGEX" ./...
+            go test -tags=e2e -count=1 -timeout 45m -v -run "$RUN_REGEX" ./...
       - name: dump cluster state on failure (cluster A)
         if: failure()
         uses: ./.github/actions/dump-cluster-state

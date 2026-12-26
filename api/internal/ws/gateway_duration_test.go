@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func durationGatewayTransport(t *testing.T, handler http.Handler) *gatewayAgentTransport {
+func durationGatewayResolver(t *testing.T, handler http.Handler) *agentGatewayResolver {
 	t.Helper()
 	srv := newGatewayTLSTestServer(t, handler)
 	t.Cleanup(srv.Close)
@@ -28,6 +29,12 @@ func durationGatewayTransport(t *testing.T, handler http.Handler) *gatewayAgentT
 	if _, err := home.Typed.CoreV1().Secrets("gameplane-system").Update(t.Context(), secret, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	return resolver
+}
+
+func durationGatewayTransport(t *testing.T, handler http.Handler) *gatewayAgentTransport {
+	t.Helper()
+	resolver := durationGatewayResolver(t, handler)
 	_, transport, err := resolver.resolve(t.Context(), "remote", agentTarget{name: "alpha", namespace: "gameplane-games"})
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +86,16 @@ func TestGatewayTransportKeepsOperationPoliciesIndependent(t *testing.T) {
 		{"/mods/install", http.MethodPost, false, false},
 		{"/status", http.MethodGet, false, true},
 		{"/mods/upload", http.MethodPost, true, true},
+		{"/scoped/content/v1/mods/install", http.MethodPost, false, false},
+		{"/scoped/content/v1/mods/upload", http.MethodPost, true, true},
+		{"/scoped/files/archive", http.MethodPost, false, false},
+		{"/scoped/files/download", http.MethodGet, false, false},
+		{"/scoped/files/editwrite", http.MethodPut, false, false},
+		{"/scoped/files/upload", http.MethodPost, true, true},
+		{"/scoped/files/stream", http.MethodPut, true, true},
+		{"/scoped/files/write", http.MethodPost, false, true},
+		{"/scoped/files/review", http.MethodGet, false, true},
+		{"/logs/history", http.MethodGet, false, true},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			t.Parallel()
@@ -105,5 +122,54 @@ func TestGatewayTransportKeepsOperationPoliciesIndependent(t *testing.T) {
 				t.Fatalf("long operation failed: response=%v err=%v", resp, err)
 			}
 		})
+	}
+}
+
+func TestGatewayStreamHandshakeHonorsOperationPolicy(t *testing.T) {
+	transport := durationGatewayTransport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(r.URL.RawQuery)); err != nil {
+			t.Error(err)
+		}
+	}))
+	base := transport.http.Transport.(*http.Transport)
+	base.ResponseHeaderTimeout = 10 * time.Millisecond
+	target := agentTarget{name: "alpha", namespace: "gameplane-games", uid: "remote-uid"}
+	for _, path := range []string{"/logs/live", "/logs/tail", "/console"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		conn, resp, err := transport.Dial(ctx, target, path, "from=start&tail=10&cluster=another")
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if err != nil {
+			cancel()
+			t.Fatalf("%s: %v", path, err)
+		}
+		_, data, err := conn.Read(ctx)
+		_ = conn.CloseNow()
+		cancel()
+		want := ""
+		if path == "/logs/tail" {
+			want = "from=start&tail=10"
+		}
+		if err != nil || string(data) != want || base.ResponseHeaderTimeout != 10*time.Millisecond {
+			t.Fatalf("%s: query=%q, error=%v, ordinary timeout=%v", path, data, err, base.ResponseHeaderTimeout)
+		}
+	}
+	if _, err := transport.endpoint(target, http.MethodGet, "/logs/live", "", false); err == nil {
+		t.Fatal("live stream accepted through HTTP transport")
+	}
+	if _, err := transport.endpoint(target, http.MethodGet, "/scoped/files/download", "", true); err == nil {
+		t.Fatal("file download accepted through WebSocket transport")
 	}
 }

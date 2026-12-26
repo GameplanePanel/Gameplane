@@ -55,16 +55,16 @@ func fakeBackupClient(objs ...runtime.Object) *kube.Client {
 		kube.GVRBackupExport: "BackupExportList",
 		kube.GVRs["servers"]: "GameServerList",
 	}
-	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scm, gvkr, objs...)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scm, gvkr, archiveObjects(objs)...)
 	return &kube.Client{Dynamic: dyn, Typed: kubefake.NewClientset()}
 }
 
 // newBackupFixture builds a Backup for server "alpha" with the given phase and strategy.
 func newBackupFixture(name, phase, strategy string) *unstructured.Unstructured {
-	return &unstructured.Unstructured{Object: map[string]any{
+	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Backup",
-		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace, "uid": "backup-uid-1"},
+		"metadata":   map[string]any{"annotations": map[string]any{kube.RecoveryServerUID: "server-uid"}, "name": name, "namespace": scope.DefaultNamespace, "uid": "backup-uid-1"},
 		"spec":       map[string]any{"serverRef": map[string]any{"name": "alpha"}, "strategy": strategy},
 		"status": map[string]any{
 			"phase":          phase,
@@ -72,6 +72,11 @@ func newBackupFixture(name, phase, strategy string) *unstructured.Unstructured {
 			"completionTime": "2026-01-02T03:04:05Z",
 		},
 	}}
+	if phase == "Succeeded" && strategy != "volume-snapshot" {
+		obj.Object["spec"].(map[string]any)["repoRef"] = map[string]any{"name": "repository", "key": "repo"}
+		obj.Object["status"].(map[string]any)["snapshotID"] = "stored-snapshot"
+	}
+	return obj
 }
 
 // newExportFixture builds a BackupExport in the given phase (empty means not yet reconciled).
@@ -117,18 +122,19 @@ func exportReactor(phase, message string) clienttesting.ReactionFunc {
 	}
 }
 
-func newBackupTestHandler(t *testing.T, store *db.Store, k *kube.Client, maxExports int) *backupArchiveHandler {
+func newBackupTestHandler(t *testing.T, store *db.Store, k *kube.Client, maxExports int) *archiveTestHandler {
 	t.Helper()
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
-	h := newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: maxExports})
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: maxExports}))
 	h.pollInterval = 2 * time.Millisecond
 	h.startTimeout = 2 * time.Second
 	return h
 }
 
-func newBackupTestRouter(h *backupArchiveHandler) *chi.Mux {
+func newBackupTestRouter(h *archiveTestHandler) *chi.Mux {
 	r := chi.NewRouter()
+	r.Use(h.authorized)
 	r.Get("/backups/{name}:download", h.download)
 	return r
 }
@@ -218,6 +224,22 @@ func TestBackupDownloadNotFinishedIs409(t *testing.T) {
 	expectBackupRefusal(t, rr, http.StatusConflict, "server.backup.download.not_ready")
 }
 
+func TestBackupDownloadIncompleteSuccessIsNotExportable(t *testing.T) {
+	for _, path := range [][]string{{"spec", "repoRef"}, {"status", "snapshotID"}} {
+		backup := newBackupFixture("b1", "Succeeded", "")
+		unstructured.RemoveNestedField(backup.Object, path...)
+		k := fakeBackupClient(backup)
+		h := newBackupTestHandler(t, newTestStore(t), k, 3)
+		rr := doProblem(t, newBackupTestRouter(h), "/backups/b1:download")
+		expectBackupRefusal(t, rr, http.StatusConflict, "server.backup.download.not_ready")
+		for _, a := range k.Dynamic.(*dynamicfake.FakeDynamicClient).Actions() {
+			if a.GetVerb() == "create" {
+				t.Fatalf("scheduled a worker for missing %s", path)
+			}
+		}
+	}
+}
+
 func TestBackupDownloadSnapshotStrategyIs400(t *testing.T) {
 	store := newTestStore(t)
 	h := newBackupTestHandler(t, store, fakeBackupClient(newBackupFixture("b1", "Succeeded", "volume-snapshot")), 3)
@@ -287,7 +309,7 @@ func TestBackupDownloadLocalStreamsArchiveAndAudits(t *testing.T) {
 		return u
 	}
 
-	rr := do(t, newBackupTestRouter(h), http.MethodGet, "/backups/b1:download?format=tar.gz", nil)
+	rr := do(t, newBackupTestRouter(h), http.MethodGet, "/backups/b1:download?format=tar.gz&expectedUID=backup-uid-1", nil)
 	if rr.Code != http.StatusOK || rr.Body.String() != "ARCHIVE" {
 		t.Fatalf("status %d body %q; want 200 ARCHIVE", rr.Code, rr.Body)
 	}
@@ -352,6 +374,58 @@ func TestBackupDownloadMidStreamFailureAbortsAndCorrectsAudit(t *testing.T) {
 	}
 }
 
+type revokingArchiveWriter struct {
+	*httptest.ResponseRecorder
+	revoke context.CancelFunc
+}
+
+func (w revokingArchiveWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseRecorder.Write(p)
+	w.revoke()
+	return n, err
+}
+
+func TestBackupDownloadRevokedBeforeCleanEOF(t *testing.T) {
+	for _, tc := range []struct{ name, tail string }{
+		{"clean end", ""},
+		{"buffered bytes", "more"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			store := newTestStore(t)
+			k := fakeBackupClient(newBackupFixture("b1", "Succeeded", ""))
+			h := newBackupTestHandler(t, store, k, 3)
+			src, err := loadBackupSource(ctx, k, scope.DefaultNamespace, "b1")
+			if err != nil || src == nil {
+				t.Fatalf("load backup fixture: %v", err)
+			}
+			const path = "/backups/b1:download"
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+			w := revokingArchiveWriter{httptest.NewRecorder(), cancel}
+			// Drop access after the first write. The worker returns a clean
+			// EOF, possibly with another buffered chunk, without a read error.
+			body := io.MultiReader(strings.NewReader("part"), strings.NewReader(tc.tail))
+			resp := &http.Response{Body: io.NopCloser(body)}
+			defer func() { _ = resp.Body.Close() }()
+			defer func() {
+				got := recover()
+				if err, ok := got.(error); !ok || !errors.Is(err, http.ErrAbortHandler) {
+					t.Fatalf("recovered %v, want http.ErrAbortHandler", got)
+				}
+				if got := w.Body.String(); got != "part" {
+					t.Fatalf("downloaded %q after revocation, want only the first chunk", got)
+				}
+				rows := readBackupAuditRows(t, store)
+				if len(rows) != 1 || rows[0].Status != http.StatusBadGateway {
+					t.Fatalf("audit rows %+v, want one stream failure correction", rows)
+				}
+			}()
+			h.stream(w, req, resp, src, backupArchiveFormatTarGz, path, "b1:tar.gz")
+		})
+	}
+}
+
 func TestBackupDownloadRemoteRoutesThroughGateway(t *testing.T) {
 	store := newTestStore(t)
 	home := fakeBackupClient()
@@ -370,7 +444,7 @@ func TestBackupDownloadRemoteRoutesThroughGateway(t *testing.T) {
 	reg.Set(scope.DefaultCluster, home)
 	reg.Set("remote", remote)
 	gateway := &fakeBackupExportGateway{body: "REMOTE"}
-	h := newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3})
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3}))
 	h.pollInterval = 2 * time.Millisecond
 	h.gateway = gateway
 
@@ -424,7 +498,7 @@ func TestBackupDownloadStampsClusterAnnotationOnExport(t *testing.T) {
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, home)
 	reg.Set("remote", remote)
-	h := newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3})
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3}))
 	h.pollInterval = 2 * time.Millisecond
 	h.gateway = &fakeBackupExportGateway{body: "REMOTE"}
 

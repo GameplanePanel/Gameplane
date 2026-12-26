@@ -19,13 +19,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-// applyModsExtractTemplate is applyModsTemplate (see api_mods_e2e_test.go)
-// plus "extract": true on the mods capability, so an uploaded archive is
-// actually unpacked via swapInArchive/unzipInto instead of being stored as
-// an inert file (agent/internal/mods/mods.go: with extract unset, uploads
-// are just os.Rename'd into place and the confinement guard on the
-// extraction path never runs). The confinement tests in this file need
-// extraction enabled to exercise the guard they claim to verify.
+// Enable extraction so the tests exercise the same archive guard as a
+// deployed game, including rejection before publication.
 func applyModsExtractTemplate(t *testing.T, tmplName string) {
 	t.Helper()
 	ctx := context.Background()
@@ -64,37 +59,74 @@ func applyModsExtractTemplate(t *testing.T, tmplName string) {
 	})
 }
 
+func modArchiveServer(t *testing.T, name string) (*APIClient, string) {
+	t.Helper()
+	const ns = "gameplane-games"
+	tmpl, gs := name+"-tmpl", name+"-gs"
+	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
+	cli := envInstance.APIClient(t, adminUsername, adminPassword)
+	t.Cleanup(cli.Close)
+	applyModsExtractTemplate(t, tmpl)
+	applyBusyboxGameServer(t, ns, gs, tmpl)
+	waitPVCBound(t, ns, gs+"-data", 90*time.Second)
+	requireAgentReady(t, ns, gs)
+	waitForMods(t, cli, gs)
+	return cli, gs
+}
+
+func postModArchive(t *testing.T, cli *APIClient, gs, name string, data []byte, want int) []byte {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("file", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, cli.BaseURL+"/servers/"+gs+"/mods/upload", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("X-Gameplane-CSRF", cli.CSRF)
+	resp, err := cli.HTTP.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != want {
+		t.Fatalf("upload %s: got %d, want %d: %s (%v)", name, resp.StatusCode, want, raw, err)
+	}
+	return raw
+}
+
+func requireRejectedArchive(t *testing.T, cli *APIClient, gs, name string, data []byte) {
+	t.Helper()
+	postModArchive(t, cli, gs, name, data, http.StatusBadRequest)
+	if mods := listServerMods(t, cli, gs); len(mods) != 0 {
+		t.Fatalf("invalid archive published content: %+v", mods)
+	}
+	for _, entry := range listFiles(t, cli, gs, "/mods") {
+		if entry.Name == name || entry.Name == strings.TrimSuffix(name, ".zip") ||
+			strings.HasPrefix(entry.Name, ".ex-") || strings.HasPrefix(entry.Name, ".up-") {
+			t.Fatalf("invalid archive left a partial file: %s", entry.Name)
+		}
+	}
+}
+
 // TestAPI_ModArchiveConfinement_PathTraversalRejected proves that the mod
 // archive extraction confinement guard rejects path traversal entries
 // (e.g., ../../../etc/passwd) that attempt to escape the sandbox.
 func TestAPI_ModArchiveConfinement_PathTraversalRejected(t *testing.T) {
 	t.Parallel()
 
-	ns := "gameplane-games"
-	tmpl := "e2e-mods-confinement-traverse-tmpl"
-	gs := "e2e-mods-confinement-traverse-gs"
-
-	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	cli := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer cli.Close()
-
-	applyModsExtractTemplate(t, tmpl)
-	applyBusyboxGameServer(t, ns, gs, tmpl)
-	waitPVCBound(t, ns, gs+"-data", 90*time.Second)
-	requireAgentReady(t, ns, gs)
-
-	// Wait for mods endpoint readiness
-	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
-		resp, _, err := cli.Get("/servers/" + gs + "/mods")
-		if err != nil {
-			return false, "GET /mods: " + err.Error()
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false, "status=" + http.StatusText(resp.StatusCode)
-		}
-		return true, ""
-	})
+	cli, gs := modArchiveServer(t, "e2e-mods-confinement-traverse")
 
 	// Create a zip archive with a path traversal entry
 	var buf bytes.Buffer
@@ -119,55 +151,7 @@ func TestAPI_ModArchiveConfinement_PathTraversalRejected(t *testing.T) {
 		t.Fatalf("close zip: %v", err)
 	}
 
-	// Upload the malicious archive via multipart
-	mpBuf := &bytes.Buffer{}
-	mw := multipart.NewWriter(mpBuf)
-	fw, err := mw.CreateFormFile("file", "malicious.zip")
-	if err != nil {
-		t.Fatalf("form file: %v", err)
-	}
-	if _, err := fw.Write(buf.Bytes()); err != nil {
-		t.Fatalf("write archive: %v", err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatalf("close multipart: %v", err)
-	}
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, cli.BaseURL+"/servers/"+gs+"/mods/upload", mpBuf)
-	if err != nil {
-		t.Fatalf("build upload req: %v", err)
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("X-Gameplane-CSRF", cli.CSRF)
-	resp, err := cli.HTTP.Do(req)
-	if err != nil {
-		t.Fatalf("POST /mods/upload: %v", err)
-	}
-	_, _ = io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-
-	// With extraction enabled, unzipInto rejects the traversal entry via
-	// ConfineRelPath, the staging dir is discarded, and the upload fails —
-	// this is the expected, common outcome.
-	// CodeQL alerts are cleared when the confinement validation rejects the traversal.
-	if resp.StatusCode != http.StatusOK {
-		// Rejection at upload time is acceptable (agent caught it)
-		return
-	}
-
-	// If upload appeared to succeed despite the traversal entry, verify
-	// nothing was actually extracted by listing mods and confirming the
-	// archive did not land. Extraction installs archives under a folder
-	// named after the archive with its extension stripped (see
-	// agent/internal/mods/mods.go archiveFolderName), not the raw upload
-	// filename.
-	installName := strings.TrimSuffix("malicious.zip", ".zip")
-	mods := listServerMods(t, cli, gs)
-	for _, m := range mods {
-		if m.Name == "malicious.zip" || m.Name == installName {
-			t.Fatalf("malicious archive landed in mods list: %+v (confinement validation failed)", m)
-		}
-	}
+	requireRejectedArchive(t, cli, gs, "malicious.zip", buf.Bytes())
 }
 
 // TestAPI_ModArchiveConfinement_SymlinkEscapeRejected proves that the mod
@@ -176,31 +160,7 @@ func TestAPI_ModArchiveConfinement_PathTraversalRejected(t *testing.T) {
 func TestAPI_ModArchiveConfinement_SymlinkEscapeRejected(t *testing.T) {
 	t.Parallel()
 
-	ns := "gameplane-games"
-	tmpl := "e2e-mods-confinement-symlink-tmpl"
-	gs := "e2e-mods-confinement-symlink-gs"
-
-	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	cli := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer cli.Close()
-
-	applyModsExtractTemplate(t, tmpl)
-	applyBusyboxGameServer(t, ns, gs, tmpl)
-	waitPVCBound(t, ns, gs+"-data", 90*time.Second)
-	requireAgentReady(t, ns, gs)
-
-	// Wait for mods endpoint readiness
-	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
-		resp, _, err := cli.Get("/servers/" + gs + "/mods")
-		if err != nil {
-			return false, "GET /mods: " + err.Error()
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false, "status=" + http.StatusText(resp.StatusCode)
-		}
-		return true, ""
-	})
+	cli, gs := modArchiveServer(t, "e2e-mods-confinement-symlink")
 
 	// Create a zip archive with a symlink entry that escapes the sandbox.
 	// ZIP format stores symlinks as regular files with a symlink flag bit and
@@ -237,50 +197,7 @@ func TestAPI_ModArchiveConfinement_SymlinkEscapeRejected(t *testing.T) {
 		t.Fatalf("close zip: %v", err)
 	}
 
-	// Upload the archive with escaping symlink
-	mpBuf := &bytes.Buffer{}
-	mw := multipart.NewWriter(mpBuf)
-	fw, err := mw.CreateFormFile("file", "symlink-escape.zip")
-	if err != nil {
-		t.Fatalf("form file: %v", err)
-	}
-	if _, err := fw.Write(buf.Bytes()); err != nil {
-		t.Fatalf("write archive: %v", err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatalf("close multipart: %v", err)
-	}
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, cli.BaseURL+"/servers/"+gs+"/mods/upload", mpBuf)
-	if err != nil {
-		t.Fatalf("build upload req: %v", err)
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("X-Gameplane-CSRF", cli.CSRF)
-	resp, err := cli.HTTP.Do(req)
-	if err != nil {
-		t.Fatalf("POST /mods/upload: %v", err)
-	}
-	_, _ = io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-
-	// Rejection (error response) or non-listing is acceptable.
-	// ConfinePath validation on symlink resolution should reject this.
-	if resp.StatusCode != http.StatusOK {
-		return
-	}
-
-	// Verify the symlink was not created or listed.
-	// Extraction installs archives under a folder named after the archive
-	// with its extension stripped (see agent/internal/mods/mods.go archiveFolderName).
-	uploadFilename := "symlink-escape.zip"
-	installName := strings.TrimSuffix(uploadFilename, ".zip")
-	mods := listServerMods(t, cli, gs)
-	for _, m := range mods {
-		if m.Name == uploadFilename || m.Name == installName {
-			t.Fatalf("symlink-escape archive landed in mods list: %+v (symlink escape was not rejected, expected neither %q nor %q)", m, uploadFilename, installName)
-		}
-	}
+	requireRejectedArchive(t, cli, gs, "symlink-escape.zip", buf.Bytes())
 }
 
 // TestAPI_ModArchiveConfinement_ValidArchiveExtracts proves that the mod
@@ -290,31 +207,7 @@ func TestAPI_ModArchiveConfinement_SymlinkEscapeRejected(t *testing.T) {
 func TestAPI_ModArchiveConfinement_ValidArchiveExtracts(t *testing.T) {
 	t.Parallel()
 
-	ns := "gameplane-games"
-	tmpl := "e2e-mods-confinement-valid-tmpl"
-	gs := "e2e-mods-confinement-valid-gs"
-
-	envInstance.BootstrapAdmin(t, adminUsername, adminPassword)
-	cli := envInstance.APIClient(t, adminUsername, adminPassword)
-	defer cli.Close()
-
-	applyModsExtractTemplate(t, tmpl)
-	applyBusyboxGameServer(t, ns, gs, tmpl)
-	waitPVCBound(t, ns, gs+"-data", 90*time.Second)
-	requireAgentReady(t, ns, gs)
-
-	// Wait for mods endpoint readiness
-	envInstance.Eventually(t, 30*time.Second, func() (bool, string) {
-		resp, _, err := cli.Get("/servers/" + gs + "/mods")
-		if err != nil {
-			return false, "GET /mods: " + err.Error()
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return false, "status=" + http.StatusText(resp.StatusCode)
-		}
-		return true, ""
-	})
+	cli, gs := modArchiveServer(t, "e2e-mods-confinement-valid")
 
 	// Create a well-formed zip archive with valid files and optional subdirectory
 	var buf bytes.Buffer
@@ -346,36 +239,12 @@ func TestAPI_ModArchiveConfinement_ValidArchiveExtracts(t *testing.T) {
 	uploadFilename := "e2e-mod-confinement.zip"
 	installName := strings.TrimSuffix(uploadFilename, ".zip")
 
-	// Upload the valid archive via multipart
-	mpBuf := &bytes.Buffer{}
-	mw := multipart.NewWriter(mpBuf)
-	fw, err := mw.CreateFormFile("file", uploadFilename)
-	if err != nil {
-		t.Fatalf("form file: %v", err)
-	}
-	if _, err := fw.Write(buf.Bytes()); err != nil {
-		t.Fatalf("write archive: %v", err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatalf("close multipart: %v", err)
-	}
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, cli.BaseURL+"/servers/"+gs+"/mods/upload", mpBuf)
-	if err != nil {
-		t.Fatalf("build upload req: %v", err)
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("X-Gameplane-CSRF", cli.CSRF)
-	resp, err := cli.HTTP.Do(req)
-	if err != nil {
-		t.Fatalf("POST /mods/upload: %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-
-	// The upload MUST succeed (200 OK)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("upload expected 200, got %d body=%q", resp.StatusCode, string(body))
+	body := postModArchive(t, cli, gs, uploadFilename, buf.Bytes(), http.StatusOK)
+	postModArchive(t, cli, gs, uploadFilename, buf.Bytes(), http.StatusConflict)
+	for name, expected := range files {
+		if data, err := readDataFile(cli, gs, "/mods/"+installName+"/"+name); err != nil || data != expected {
+			t.Fatalf("extracted %s = %q, want %q: %v", name, data, expected, err)
+		}
 	}
 
 	// Parse the response to get the uploaded mod entry

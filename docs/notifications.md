@@ -2,10 +2,10 @@
 
 Gameplane can push cluster events — a server going unhealthy, a backup or
 restore finishing — to external sinks: **Discord**, **Slack**, **ntfy**,
-**SMTP** (email), or a **generic webhook**. Sinks are configured in the
-dashboard under **Admin Settings → Notifications** (persisted via
-`PUT /admin/config/notifications`); their credentials live in Kubernetes
-Secrets, never in the database.
+**SMTP** (email), or a **generic webhook**. Configure sinks under
+**Admin Settings → Notifications** or with `PUT /admin/config/notifications`.
+The settings row holds references. Credential values live in Kubernetes
+Secrets or the standalone installation's encrypted credential store.
 
 Like the [audit sinks](install.md#audit-log), notifications **mirror, they
 never gate**: delivery is best-effort from a bounded in-memory queue, and a
@@ -53,25 +53,29 @@ flowchart TD
 
 ## Sink credentials (Secrets)
 
-The **Add sink** form takes the credential material directly — the webhook
-URL, ntfy topic + token, or SMTP settings — and the API stores it as a
-Secret named `gameplane-notify-<sink>` in the **API credentials namespace**
-(`PUT /admin/notifications/sinks/{name}/secret`, permission
-`config:manage`). The sink's `configRef` is set to that Secret
-automatically, and deleting the sink in the dashboard also deletes the
-Secret (only API-created ones — see below).
+**Add sink** stores the credential as `gameplane-notify-<sink>` in the
+**API credentials namespace** and sets the sink's `configRef`. The form uses
+`PUT /admin/notifications/sinks/{name}/secret` and then saves the settings.
+You need `config:notifications:read`, `config:notifications:manage` and
+`config:notifications:replaceCredential` to do both. The panel-wide
+`config:read` and `config:manage` permissions also cover these operations.
 
-Each sink references its Secret by name (`configRef`). Two labels bound
-what the API may touch:
-
-- `gameplane.local/notification-sink: "true"` — the API refuses to *read
-  or overwrite* Secrets without it, so granting someone `config:manage`
-  does not let them exfiltrate other feature credentials by pointing
-  a sink at one.
-- `gameplane.local/managed-by: gameplane-api` — set on Secrets the API
-  created from the form. Deletes over HTTP require it, so Secrets created
-  with `kubectl` or a GitOps pipeline are never deleted through the
-  dashboard.
+- Give each sink a dedicated Secret labelled
+  `gameplane.local/notification-sink=true`. The notifier rejects reserved
+  infrastructure names, conflicting service labels, GameServer owners and
+  console credentials. Reads require a live Secret with a UID and revision.
+- The panel can rotate or delete only its own Secrets with
+  `gameplane.local/managed-by=gameplane-api`, no owner references and no
+  other sink using that name. Rotation and removal need read access and
+  `config:notifications:replaceCredential` or
+  `config:notifications:removeCredential`, respectively. A credential
+  operator can rotate an existing sink without editing the settings.
+- When a sink is removed, the dashboard requests cleanup only for the
+  reviewed revision. A changed or newly referenced Secret stays in place.
+  Review remaining credentials before removing them at their source.
+- An empty SMTP password keeps the hidden value when the host, port,
+  transport, username, sender and recipients stay the same. Enter a new
+  password to change those settings on a password-protected sink.
 
 Expected keys per kind. Every `url` must be `https://`: plain `http://` is
 refused when the sink is saved and again at each delivery, so a sink saved
@@ -88,9 +92,9 @@ its URL is changed. For a receiver with a private CA, set
 | `webhook` | `url`; optional `authorization` (sent verbatim as the `Authorization` header) |
 | `smtp` | `host`; `from`; `to` (comma-separated); optional `port` (default `587`), `username` + `password` (AUTH PLAIN), `tls` = `starttls` (default) \| `implicit` \| `none` |
 
-Pre-creating a labelled Secret with `kubectl` still works — the notifier
-only cares about the label, not who created it. Write the sink row with a
-matching `configRef` via `PUT /admin/config/notifications`:
+To manage credentials with `kubectl` or GitOps, provision a dedicated
+Secret and set the sink's `configRef` to its name via
+`PUT /admin/config/notifications`. Rotate or remove the Secret at its source.
 
 ```sh
 # A Discord sink Secret named "team-alerts", managed outside the dashboard:
@@ -152,11 +156,12 @@ and value. `language` is the language the text was rendered in.
 
 ## Testing a sink
 
-`POST /admin/notifications/sinks/{name}/test` (permission `config:manage`)
-delivers a synthetic event to the *persisted* sink synchronously and returns
-the real outcome: `200 {"delivered":true}`, `404` (unknown sink), `422`
-(no `configRef` yet), or `502` with the delivery error. The endpoint is
-rate-limited (~12/min per IP) since every hit dials out.
+`POST /admin/notifications/sinks/{name}/test` requires read access and
+`config:notifications:test`. It sends a synthetic event to the saved sink.
+A successful delivery returns `200 {"delivered":true}`. An unknown sink
+returns `404` and a missing `configRef` returns `422`. Lookup and delivery
+errors return a generic `502` to protect the recipient and credentials.
+The endpoint limits each IP to about 12 requests per minute.
 
 ## Delivery semantics and observability
 

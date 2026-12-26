@@ -133,8 +133,8 @@ implementation task re-checks every itzg fact below against the image digests th
 
 ## R6: Existing unpinned Modrinth servers (Clarification Q2)
 
-- **Decision**: an API startup sweep (repeated lazily when the Modpacks tab loads a server
-  still unmigrated) finds GameServers with a template `refEnv` value in `spec.env` and no
+- **Decision updated by spec 039.** The API leader's startup sweep finds
+  GameServers with a template `refEnv` value in `spec.env` and no
   `spec.modpack`. For running servers it reads `/data/.modrinth-modpack-manifest.json`
   through the agent and writes `spec.modpack` with that `versionId` and the annotation
   `gameplane.local/modpack-adopted: "true"`. Unreadable (server stopped or file missing):

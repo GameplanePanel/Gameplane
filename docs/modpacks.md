@@ -50,15 +50,14 @@ runs with the new pack setting. A large pack can still take several minutes to
 download and start, so watch the **Logs** tab.
 
 If the backup fails, the pack is not changed and the card shows
-**Backup failed**. **Back up first** is only offered when the server's namespace
-has a backup destination.
+**Backup failed**. To use **Back up first**, you need backup access and a
+destination you can use. See [Permissions](#permissions).
 
 ## All loaders
 
 By default the list shows packs for the server's current version and loader.
 Turn on **All loaders** to see packs for other versions and loaders too.
-Installing a pack that changes the server's version needs `servers:write`; see
-[Permissions](#permissions).
+A change of game version needs its own [permissions](#permissions).
 
 When a pack version needs another game version, the picker shows
 **Runs on …**, and installing also changes the server's version. Gameplane uses
@@ -116,13 +115,19 @@ without the mods. Back up first.
 
 | To | You need |
 | --- | --- |
-| See the active pack and browse packs | `servers:read`, or be the server's owner or a collaborator |
-| Install, change or remove a pack, with or without a backup first | `servers:write`, or be the server's owner or a collaborator |
-| Install a pack that also changes the server's version | `servers:write`. Being the owner or a collaborator is not enough. |
+| See the active pack | `server.view` and `content.view` |
+| Search a registry for packs | `server.view` and `content.browse` |
+| Install the first pack | Both views above, `content.packInstall` and `power.restart` |
+| Replace or downgrade the active pack | Both views above, `content.packReplace` and `power.restart` |
+| Remove a pack | `server.view`, `content.view`, `content.packRemove` and `power.restart`. The original provider can be gone. |
+| Switch the game version too | Also `settings.version.view` and `settings.version.edit` for `version` |
+| Back up first | Also `backups.view`, `backups.create` and permission to use the selected destination |
 
-The built-in `operator` role has both permissions, and `viewer` only has
-`servers:read`. See
-[owners and collaborators](security.md#per-gameserver-access-owner--collaborators).
+**All loaders** needs the version view. If the provider installs the pack
+as individual downloads, you also need the actions for those downloads,
+including `content.installUrl`. A provider that selects packs through the
+game image can restrict installs to whole packs. A Block on a required
+action prevents that change. See [per-server access](security.md#per-server-access).
 
 ## Set it in YAML
 
@@ -159,5 +164,5 @@ kubectl -n gameplane-games get gameserver <server> \
 | "This server can't run any version of this pack." | The pack needs another version or loader. Turn on **All loaders**. |
 | "a modpack change is already in progress; wait for it to finish" | Wait until the card leaves **Backing up**, **Applying** or **Removing**. |
 | "no backup destination is configured for this server" | Add a backup destination, or untick **Back up first**. |
-| "changing the server version needs permission to edit the server" | Ask someone with `servers:write` to install it, or pick a pack for the current version. |
+| The panel refuses a version change | Check both version permissions on this server or pick a pack for its current version. |
 | The pack is **Applied** but the game does not start | Read the **Logs** tab. Usual causes are too little memory and files you must download yourself. |

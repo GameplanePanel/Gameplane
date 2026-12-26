@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-helm template gameplane charts/gameplane --set-string image.tag=dev -f docs/examples/monitoring/gameplane-values.yaml \
+helm template gameplane charts/gameplane --set-string image.tag=dev,api.accessResetCheckpoint=fresh -f docs/examples/monitoring/gameplane-values.yaml \
   --set 'operator.gameNamespaces={tenant-b,gameplane-games}' > "$scratch/rendered.yaml"
 python3 - "$scratch" <<'PY'
 import pathlib,sys,yaml
@@ -29,7 +29,7 @@ docker run --rm --volume "$scratch:/work:ro" --workdir /work --entrypoint /bin/p
   prom/prometheus:v3.13.4 test rules tests.yaml
 
 # Control-plane alerts, rendered with every optional component enabled.
-helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev \
+helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
   -f docs/examples/monitoring/gameplane-values.yaml --set 'operator.gameNamespaces={tenant-b,gameplane-games}' \
   --set sftp.enabled=true --set dns.enabled=true --set dns.clusterID=test \
   --set dns.managers.cloudflare.enabled=true > "$scratch/platform.yaml"
@@ -51,7 +51,7 @@ docker run --rm --volume "$scratch:/work:ro" --workdir /work --entrypoint /bin/p
 # panel, which gets no other rule: with three copies (the default), with two,
 # and with one, which has no copy that could confirm.
 for copies in 3 2 1; do
-  helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev \
+  helm template gameplane charts/gameplane --namespace gameplane-system --set-string image.tag=dev,api.accessResetCheckpoint=fresh \
     -f docs/examples/monitoring/gameplane-values.yaml --set api.standalone=true --set operator.enabled=false \
     --set api.db.driver=postgres --set api.db.bundled.instances="$copies" --api-versions postgresql.cnpg.io/v1 \
     --api-versions postgresql.cnpg.io/v1/DatabaseRole > "$scratch/database.yaml"

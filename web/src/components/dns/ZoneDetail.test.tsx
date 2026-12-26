@@ -138,6 +138,21 @@ describe("ZoneDetail", () => {
     expect(patches).toEqual([{ paused: true }, { paused: false }]);
   });
 
+  it("does not reopen a zone editor after a denied read recovers", async () => {
+    seed(makeZone());
+    const {client} = renderWithQuery(<ZoneDetail name="example-com" cluster="local" />);
+    await userEvent.click(await screen.findByRole("button", {name:"Edit"}));
+    await screen.findByRole("dialog");
+    server.use(http.get("/dns/zones/example-com", () => new HttpResponse("forbidden",{status:403})));
+    await act(async () => { await client.refetchQueries({queryKey:["dns-zone"]}); });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("dns-zone-summary")).toBeNull();
+    seed(makeZone());
+    await act(async () => { await client.refetchQueries({queryKey:["dns-zone"]}); });
+    await screen.findByTestId("dns-zone-summary");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("saves an edit from the header", async () => {
     const state = seed(makeZone());
     const patches: DNSZonePatch[] = [];

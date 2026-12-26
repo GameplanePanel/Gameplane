@@ -35,7 +35,9 @@ import {
   formatRelative,
   type StorageReading,
 } from "@/lib/utils";
-import { useMe, can } from "@/lib/auth";
+import { useMe, can, accountAuthority } from "@/lib/auth";
+import { accessReadRetry } from "@/lib/queryClient";
+import { isSnapshotBackup } from "@/lib/backupArchives";
 import { Audit } from "@/lib/endpoints";
 import { useFleetLocation, Fleet, inventoryTotals, playerCoverage, templateKey, useFleetGameCodes, located, resourceTarget, sumNodeUsage, targetKey, targetLabel, targetSearch, useFleetPlacements, useFleetServers } from "@/lib/fleet";
 import { FleetCoverage, FleetScopeFilter } from "@/components/FleetScope";
@@ -63,25 +65,30 @@ export function DashboardPage() {
   const canCreate = (placements?.items.length ?? 0) > 0;
   const [location, setLocation] = useFleetLocation();
   const navigate = useNavigate();
-  const { data: me } = useMe();
+  const identity = useMe();
+  const me = identity.isSuccess ? identity.data : undefined;
   const canAudit = can(me, "audit:read");
   const { data: scopes } = useFleetServers();
   const { data: fleet, isLoading: serversLoading, error: serversError } = useFleetServers({ cluster: location || undefined });
   const { gameCodes, byName } = useFleetGameCodes(fleet?.items);
-  const { data: inventory, isLoading: clusterLoading, error: clusterError } = useQuery({
-    queryKey: ["fleet", "inventory", location], queryFn: ({ signal }) => Fleet.inventory({ cluster: location || undefined }, signal), staleTime: 30_000,
+  const { data: lastInventory, isLoading: clusterLoading, error: clusterError } = useQuery({
+    queryKey: ["fleet", "inventory", location], queryFn: ({ signal }) => Fleet.inventory({ cluster: location || undefined }, signal), staleTime: 30_000, refetchInterval: 30_000,
   });
-  const { data: backupsFleet, isLoading: backupsLoading, error: backupsError } = useQuery({
-    queryKey: ["fleet", "backups", location], queryFn: ({ signal }) => Fleet.backups({ cluster: location || undefined }, signal), staleTime: 30_000,
+  const { data: lastBackups, isLoading: backupsLoading, error: backupsError } = useQuery({
+    queryKey: ["fleet", "backups", location], queryFn: ({ signal }) => Fleet.backups({ cluster: location || undefined }, signal), staleTime: 30_000, refetchInterval: 30_000,
   });
+  const inventory = clusterError ? undefined : lastInventory;
+  const backupsFleet = backupsError ? undefined : lastBackups;
   const serversData = useMemo(() => ({ items: (fleet?.items ?? []).filter((item) => !location || item.target.cluster === location).map(located) }), [fleet, location]);
   const backupsData = useMemo(() => ({ items: (backupsFleet?.items ?? []).filter((item) => !location || item.target.cluster === location).map(located) }), [backupsFleet, location]);
   const clusterView = inventoryTotals((inventory?.items ?? []).filter((item) => !location || item.cluster === location));
-  const canCluster = (inventory?.items.length ?? 0) > 0;
-  const { data: audit, isLoading: auditLoading } = useQuery({
-    queryKey: ["audit", "dashboard"],
-    queryFn: () => Audit.page(8, 0),
+  const { data: audit, isLoading: auditLoading, error: auditError } = useQuery({
+    queryKey: ["audit", "dashboard", accountAuthority(me)],
+    queryFn: ({ signal }) => Audit.page(8, 0, signal),
+    ...accessReadRetry,
     enabled: canAudit,
+    gcTime: 0,
+    refetchInterval: 30_000,
     staleTime: 30_000,
   });
 
@@ -98,9 +105,9 @@ export function DashboardPage() {
   const nodes = clusterError ? [] : clusterView.nodes;
   const nodesReady = clusterView.ready;
   const nodesTotal = clusterView.total;
-  const cpu = inventory?.partial ? { known: false, pct: 0 } : sumUsage(intl, nodes, "cpu");
-  const mem = inventory?.partial ? { known: false, pct: 0 } : sumUsage(intl, nodes, "memory");
-  const vcpus = nodes.reduce((sum, n) => sum + (n.cpu?.capacity ?? 0), 0);
+  const cpu = inventory?.partial || clusterError ? { known: false, pct: 0 } : formatUsage(intl, clusterView.usage.cpu, "cpu");
+  const mem = inventory?.partial || clusterError ? { known: false, pct: 0 } : formatUsage(intl, clusterView.usage.memory, "memory");
+  const vcpus = clusterView.usage.cpu.capacity;
   const emptyValue = intl.formatMessage({ id: "web.common.empty_value", defaultMessage: "—", description: "Shown in place of a value that is not set" });
   const inventoryUnavailable = intl.formatMessage({ id: "web.routes.dashboard.inventory_unavailable", defaultMessage: "inventory unavailable", description: "Dashboard: sub-label on the storage and nodes cards when inventory cannot be read" });
   const storage = clusterView.usedStorageBytes === undefined ? { valueText: emptyValue, subText: inventoryUnavailable, overcommitted: false } : describeStorageProvisioned(clusterView.usedStorageBytes, clusterView.totalStorageBytes, intl, clusterView.storageCapacitySource);
@@ -175,7 +182,7 @@ export function DashboardPage() {
               icon={<ServerIcon className="h-4 w-4" />}
               value={!clusterError && nodesTotal > 0 ? intl.formatMessage({ id: "web.routes.dashboard.ready_of_total", defaultMessage: "{ready}/{total}", description: "Dashboard: nodes ready shown as ready/total; both are counts" }, { ready: nodesReady, total: nodesTotal }) : emptyValue}
               sub={
-                clusterError
+                clusterError || !clusterView.hasNodes
                   ? inventoryUnavailable
                   : nodesTotal === 0
                   ? intl.formatMessage({ id: "web.routes.dashboard.no_node_data", defaultMessage: "no node data", description: "Dashboard: sub-label on the Nodes ready card when no nodes are reported" })
@@ -202,13 +209,13 @@ export function DashboardPage() {
               nodes={nodes}
               nodesReady={nodesReady}
               nodesTotal={nodesTotal}
-              canViewCluster={canCluster}
+              canViewCluster={clusterView.hasNodes}
               clusterId={location || undefined}
             />
           </div>
 
           <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
-            {canAudit && <div className="space-y-2"><p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.dashboard.central_gameplane_audit_activity", defaultMessage: "Central Gameplane audit activity", description: "Dashboard: small caption above the recent audit events card, shown only to users who can view the audit log" })}</p><RecentActivityCard events={audit ?? []} /></div>}
+            {canAudit && !auditError && <div className="space-y-2"><p className="text-xs text-muted">{intl.formatMessage({ id: "web.routes.dashboard.central_gameplane_audit_activity", defaultMessage: "Central Gameplane audit activity", description: "Dashboard: small caption above the recent audit events card, shown only to users who can view the audit log" })}</p><RecentActivityCard events={audit ?? []} /></div>}
             {backupsError
               ? <ErrorCard message={intl.formatMessage({ id: "web.routes.dashboard.backups_load_failed", defaultMessage: "Couldn't load backups. Backup status is unavailable.", description: "Dashboard: error card when the backup list cannot be loaded" })} />
               : <RecentBackupsCard complete={!backupsFleet?.partial} backups={recentBackups} gameCodes={gameCodes} byName={byName} servers={serversData?.items} />}
@@ -515,7 +522,7 @@ function BackupRow({
       {backup.status?.size && (
         <span className="shrink-0 font-mono text-xs text-foreground">{backup.status.size}</span>
       )}
-      <PhaseChip phase={backup.status?.phase} awaitingSnapshot={backupAwaitingSnapshot(backup.status)} />
+      <PhaseChip phase={backup.status?.phase} awaitingSnapshot={!isSnapshotBackup(backup) && backupAwaitingSnapshot(backup.status)} />
     </div>
   );
 }
@@ -529,13 +536,7 @@ function LegendDot({ cls, label }: { cls: string; label: string }) {
   );
 }
 
-// sumUsage aggregates a resource across nodes into a percentage and a
-// human-readable "used / capacity" subtitle (bytes for memory, cores for
-// CPU). `known` is false when not a single node reported a `used` reading
-// (no metrics-server anywhere in the cluster) — callers must render that as
-// "—", not a 0% bar that implies a measured idle cluster.
-function sumUsage(intl: ReturnType<typeof useOptionalIntl>, nodes: ClusterNode[], key: "cpu" | "memory"): Usage {
-  const reading = sumNodeUsage(nodes, key);
+function formatUsage(intl: ReturnType<typeof useOptionalIntl>, reading: ReturnType<typeof sumNodeUsage>, key: "cpu" | "memory"): Usage {
   if (!reading.known) return { pct: 0, known: false };
   const sub = key === "memory"
     ? intl.formatMessage({ id: "web.routes.dashboard.memory_used_of_capacity", defaultMessage: "{used} / {capacity}", description: "Dashboard: memory usage sub-label on the Cluster resources card; both are formatted byte sizes" }, { used: formatBytes(reading.used), capacity: formatBytes(reading.capacity) })

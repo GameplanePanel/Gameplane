@@ -1,0 +1,102 @@
+{
+  "file": "1233483730-1",
+  "name": "Gameplane/Admin Settings — DNS zones (Permission denied)",
+  "type": "FRAME",
+  "x": 4920,
+  "y": 148489,
+  "width": 936,
+  "height": 188,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "children": [
+    {
+      "name": "Settings Panel",
+      "type": "FRAME",
+      "x": 24,
+      "y": 24,
+      "width": 888,
+      "height": 140,
+      "fills": [{"type": "SOLID", "color": "#1C1A20"}],
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "cornerRadius": 10,
+      "children": [
+        {
+          "name": "Card Header",
+          "type": "FRAME",
+          "x": 0,
+          "y": 0,
+          "width": 888,
+          "height": 99,
+          "layout": {
+            "mode": "HORIZONTAL",
+            "gap": 16,
+            "padding": [20, 20, 20, 20],
+            "primary": "SPACE_BETWEEN",
+            "counter": "MIN",
+            "sizing": ["FIXED", "HUG"]
+          },
+          "children": [
+            {
+              "name": "Title Col",
+              "type": "FRAME",
+              "x": 20,
+              "y": 20,
+              "width": 848,
+              "height": 59,
+              "layout": {
+                "mode": "VERTICAL",
+                "gap": 4,
+                "padding": [0, 0, 0, 0],
+                "primary": "MIN",
+                "counter": "MIN",
+                "sizing": ["HUG", "FIXED"]
+              },
+              "layoutGrow": 1,
+              "children": [
+                {
+                  "name": "panelTitle",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 0,
+                  "width": 82,
+                  "height": 21,
+                  "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+                  "text": "DNS zones",
+                  "font": ["Geist", 500, 16],
+                  "variables": {"fills/0/color": "foreground/foreground"}
+                },
+                {
+                  "name": "panelDesc",
+                  "type": "TEXT",
+                  "x": 0,
+                  "y": 25,
+                  "width": 848,
+                  "height": 34,
+                  "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+                  "layoutAlignSelf": "STRETCH",
+                  "text": "Domains Gameplane publishes server address and SRV records into, through a provider API or as a zone hosted by Gameplane. Credentials are stored as Secrets and are never shown again.",
+                  "font": ["Geist", 400, 13],
+                  "variables": {"fills/0/color": "foreground/muted"}
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Only primary panel administrators can manage DNS zones.",
+          "type": "TEXT",
+          "x": 20,
+          "y": 99,
+          "width": 848,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Only primary panel administrators can manage DNS zones.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        }
+      ]
+    }
+  ]
+}

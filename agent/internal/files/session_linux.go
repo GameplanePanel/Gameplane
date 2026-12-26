@@ -1,7 +1,9 @@
 package files
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +16,7 @@ import (
 	"time"
 
 	"github.com/GameplanePanel/gameplane/agent/internal/httpjson"
-	"golang.org/x/sys/unix"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // An edit session lets a client change a file in any order: write at any
@@ -24,7 +26,7 @@ import (
 // preserving rename as every other write. An abort or an idle session leaves
 // the file untouched.
 //
-//	POST   /files/editopen?path=&keep=&excl=      -> {"id"}
+//	POST   /files/editopen?path=&keep=&excl=      -> {"id","size"}
 //	PUT    /files/editwrite?path=&id=&offset=     body = bytes
 //	GET    /files/editread?path=&id=&offset=&length=
 //	GET    /files/editstat?path=&id=              -> {"size"}
@@ -37,6 +39,8 @@ import (
 // not exist yet starts empty); excl=true refuses an existing file at the
 // commit as at the open. Every call names the path the session was opened
 // for, so the API checks the caller's access to it as for any other write.
+// Scoped callers can require existing=true when they already found the
+// destination. A missing entry then fails even for callers allowed to create.
 
 const (
 	// editIdleTimeout aborts a session nobody used for this long.
@@ -60,6 +64,11 @@ var (
 	errEditFailed = errors.New("an earlier write in this edit session failed")
 )
 
+type editDecision struct {
+	commit bool
+	ctx    context.Context
+}
+
 // editSession is one open session. ops hold rw for reading while they use
 // tmp, so the commit and the abort (which take it for writing) wait for
 // writes in progress.
@@ -69,7 +78,7 @@ type editSession struct {
 	rw    sync.RWMutex
 	tmp   *os.File
 	done  bool
-	cmd   chan bool  // true commits, false aborts
+	cmd   chan editDecision
 	res   chan error // the result of the commit or abort
 	timer *time.Timer
 	// failed is set by a write or truncate that returned an error.
@@ -115,7 +124,15 @@ func (h *handler) editPath(req *http.Request) (string, []string, error) {
 	if len(comps) == 0 {
 		return "", nil, errNotFile
 	}
-	return strings.Join(comps, "/"), comps, nil
+	key := strings.Join(comps, "/")
+	if h.policy != nil {
+		// Pin both spellings, the UID, the authenticated credential and the
+		// exact grants and Blocks checked at open. Legacy sessions have no
+		// prefix and cannot name a scoped session even with the same ID.
+		policy := sha256.Sum256([]byte(req.Header.Get(sa.FilePolicyHeader)))
+		key = fmt.Sprintf("%x\x00%s\x00%s", policy, strings.TrimPrefix(raw, "/"), key)
+	}
+	return key, comps, nil
 }
 
 // editFail answers a session error.
@@ -146,30 +163,34 @@ func (h *handler) editOpen(w http.ResponseWriter, req *http.Request) {
 	}
 	q := req.URL.Query()
 	keep, excl := q.Get("keep") == "true", q.Get("excl") == "true"
-	h.edits.mu.Lock()
-	if h.edits.byID == nil {
-		h.edits.byID = map[string]*editSession{}
+	edits := &h.volume().edits
+	edits.mu.Lock()
+	if edits.byID == nil {
+		edits.byID = map[string]*editSession{}
 	}
-	full := len(h.edits.byID)+h.edits.opening >= maxEditSessions
+	full := len(edits.byID)+edits.opening >= maxEditSessions
 	if !full {
-		h.edits.opening++
+		edits.opening++
 	}
-	h.edits.mu.Unlock()
+	edits.mu.Unlock()
 	if full {
 		h.editFail(w, errTooManyEdits)
 		return
 	}
 	defer func() {
-		h.edits.mu.Lock()
-		h.edits.opening--
-		h.edits.mu.Unlock()
+		edits.mu.Lock()
+		edits.opening--
+		edits.mu.Unlock()
 	}()
-	e := &editSession{id: rand.Text(), path: key, cmd: make(chan bool, 1), res: make(chan error, 1)}
+	e := &editSession{id: rand.Text(), path: key, cmd: make(chan editDecision, 1), res: make(chan error, 1)}
 	ready := make(chan error, 1)
 	mode := storeReplace
 	if excl {
 		mode = storeCreate
+	} else if h.policy != nil && q.Get("existing") == "true" {
+		mode = storeExisting
 	}
+	var copied int64
 	parents, name := parentsOf(comps), comps[len(comps)-1]
 	go func() {
 		started := false
@@ -178,16 +199,27 @@ func (h *handler) editOpen(w http.ResponseWriter, req *http.Request) {
 			if !ok {
 				return errors.New("edit session needs a file")
 			}
-			if keep {
-				if err := h.copyCurrent(tmp, comps); err != nil {
-					return err
+			// A create-only opener cannot copy a file that appeared after
+			// the absence check. Publication still atomically refuses a collision.
+			if keep && !excl && h.allowed(relative(comps), "read", "write") {
+				n, copyErr := h.copyCurrent(tmp, comps, mode == storeExisting)
+				if copyErr != nil {
+					return copyErr
 				}
+				copied = n
 			}
 			e.tmp = tmp
 			started = true
 			ready <- nil
-			if commit := <-e.cmd; !commit {
+			decision := <-e.cmd
+			if !decision.commit {
 				return errEditAborted
+			}
+			// The original HTTP request ended when we returned the ID.
+			// Only the private scoped handler may adopt the newly authorized
+			// commit's cancellation signal for the publication check.
+			if h.policy != nil {
+				h.ctx = decision.ctx
 			}
 			return nil
 		})
@@ -202,50 +234,51 @@ func (h *handler) editOpen(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	e.timer = time.AfterFunc(editIdleTimeout, func() { _ = h.editFinish(e, false) })
-	h.edits.mu.Lock()
-	h.edits.byID[e.id] = e
-	h.edits.mu.Unlock()
-	httpjson.Write(w, http.StatusOK, map[string]string{"id": e.id})
+	edits.mu.Lock()
+	edits.byID[e.id] = e
+	edits.mu.Unlock()
+	httpjson.Write(w, http.StatusOK, map[string]any{"id": e.id, "size": copied})
 }
 
 // copyCurrent copies the current content of the regular file comps into dst.
-// A missing file copies nothing.
-func (h *handler) copyCurrent(dst *os.File, comps []string) error {
+// Report the number copied so an appending client starts at that exact byte.
+func (h *handler) copyCurrent(dst *os.File, comps []string, required bool) (int64, error) {
 	f, err := h.openFile(comps)
-	if errors.Is(err, unix.ENOENT) || errors.Is(err, os.ErrNotExist) {
-		return nil
+	if !required && errors.Is(err, os.ErrNotExist) {
+		return 0, nil
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = f.Close() }()
 	fi, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("stat: %w", err)
+		return 0, fmt.Errorf("stat: %w", err)
 	}
 	if !fi.Mode().IsRegular() {
-		return errNotFile
+		return 0, errNotFile
 	}
 	if fi.Size() > h.maxUploadBytes {
-		return errTooLarge
+		return 0, errTooLarge
 	}
 	// The copy takes as much space as the file: claim it under the same
 	// free-space rule as uploads before writing anything.
-	res, err := h.reserve(int(dst.Fd()), nonNegative(fi.Size()))
+	res, err := h.volume().reserve(int(dst.Fd()), nonNegative(fi.Size()))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer res.release()
-	// The file can grow after the stat: copy at most the limit plus one
-	// byte, and refuse a copy that reached it.
-	n, err := io.Copy(dst, io.LimitReader(f, h.maxUploadBytes+1))
-	if n > h.maxUploadBytes {
-		return errTooLarge
+	// Growth cannot consume space beyond the reservation. The publication
+	// check also refuses a source that changed during the edit.
+	var src io.Reader = f
+	if h.policy != nil {
+		src = archiveReader{h.ctx, f}
 	}
+	n, err := io.CopyN(dst, src, fi.Size())
 	if err != nil {
-		return fmt.Errorf("copy current content: %w", err)
+		return 0, fmt.Errorf("copy current content: %w", err)
 	}
-	return nil
+	return n, nil
 }
 
 // editFinish commits or aborts e once and returns the result.
@@ -257,9 +290,9 @@ func (h *handler) editFinish(e *editSession, commit bool) error {
 	}
 	e.done = true
 	e.rw.Unlock()
-	h.edits.drop(e.id)
+	h.volume().edits.drop(e.id)
 	failed := commit && e.failed.Load()
-	e.cmd <- commit && !failed
+	e.cmd <- editDecision{commit: commit && !failed, ctx: h.ctx}
 	err := <-e.res
 	if failed {
 		return errEditFailed
@@ -278,7 +311,7 @@ func (h *handler) editUse(w http.ResponseWriter, req *http.Request, fn func(e *e
 		h.fail(w, err)
 		return
 	}
-	e, err := h.edits.get(req.URL.Query().Get("id"), key)
+	e, err := h.volume().edits.get(req.URL.Query().Get("id"), key)
 	if err != nil {
 		h.editFail(w, err)
 		return
@@ -290,6 +323,11 @@ func (h *handler) editUse(w http.ResponseWriter, req *http.Request, fn func(e *e
 		return
 	}
 	err = fn(e)
+	if err != nil {
+		// A failed write, truncate or sync invalidates the entire edit,
+		// including failures parsing offsets or checking the size limit.
+		e.failed.Store(true)
+	}
 	e.rw.RUnlock()
 	if err != nil {
 		h.editFail(w, err)
@@ -315,12 +353,7 @@ func (h *handler) editWrite(w http.ResponseWriter, req *http.Request) {
 		if err != nil {
 			return err
 		}
-		err = h.editWriteBody(w, req, e, off)
-		if err != nil {
-			// The copy may hold part of this write: never commit it.
-			e.failed.Store(true)
-		}
-		return err
+		return h.editWriteBody(w, req, e, off)
 	})
 }
 
@@ -343,7 +376,7 @@ func (h *handler) editRead(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	length = min(length, maxEditRead)
-	e, err := h.edits.get(req.URL.Query().Get("id"), key)
+	e, err := h.volume().edits.get(req.URL.Query().Get("id"), key)
 	if err != nil {
 		h.editFail(w, err)
 		return
@@ -374,7 +407,7 @@ func (h *handler) editStat(w http.ResponseWriter, req *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	e, err := h.edits.get(req.URL.Query().Get("id"), key)
+	e, err := h.volume().edits.get(req.URL.Query().Get("id"), key)
 	if err != nil {
 		h.editFail(w, err)
 		return
@@ -403,11 +436,7 @@ func (h *handler) editTruncate(w http.ResponseWriter, req *http.Request) {
 		if size > h.maxUploadBytes {
 			return errTooLarge
 		}
-		if err := h.truncateCopy(e, size); err != nil {
-			e.failed.Store(true)
-			return err
-		}
-		return nil
+		return h.truncateCopy(e, size)
 	})
 }
 
@@ -428,7 +457,7 @@ func (h *handler) editEnd(commit bool) http.HandlerFunc {
 			h.fail(w, err)
 			return
 		}
-		e, err := h.edits.get(req.URL.Query().Get("id"), key)
+		e, err := h.volume().edits.get(req.URL.Query().Get("id"), key)
 		if err != nil {
 			h.editFail(w, err)
 			return
@@ -448,6 +477,10 @@ func (h *handler) editEnd(commit bool) http.HandlerFunc {
 // never aborted as idle; a body that stops arriving for editStallTimeout
 // fails the request.
 func (h *handler) editWriteBody(w http.ResponseWriter, req *http.Request, e *editSession, off int64) error {
+	if off > h.maxUploadBytes || req.ContentLength > h.maxUploadBytes-off {
+		return errTooLarge
+	}
+	start := off
 	rc := http.NewResponseController(w)
 	buf := make([]byte, 256<<10)
 	for {
@@ -455,11 +488,14 @@ func (h *handler) editWriteBody(w http.ResponseWriter, req *http.Request, e *edi
 		// recorder); without one the request runs as before.
 		_ = rc.SetReadDeadline(time.Now().Add(editStallTimeout))
 		n, rerr := req.Body.Read(buf)
+		if err := req.Context().Err(); err != nil {
+			return err
+		}
 		if n > 0 {
 			if off > h.maxUploadBytes-int64(n) {
 				return errTooLarge
 			}
-			res, err := h.reserve(int(e.tmp.Fd()), uint64(n))
+			res, err := h.volume().reserve(int(e.tmp.Fd()), uint64(n))
 			if err != nil {
 				return err
 			}
@@ -474,6 +510,9 @@ func (h *handler) editWriteBody(w http.ResponseWriter, req *http.Request, e *edi
 		switch {
 		case rerr == nil:
 		case errors.Is(rerr, io.EOF):
+			if req.ContentLength >= 0 && off-start != req.ContentLength {
+				return io.ErrUnexpectedEOF
+			}
 			return nil
 		default:
 			return fmt.Errorf("read body: %w", rerr)
@@ -489,7 +528,7 @@ func (h *handler) truncateCopy(e *editSession, size int64) error {
 		return fmt.Errorf("stat copy: %w", err)
 	}
 	if size > fi.Size() {
-		res, err := h.reserve(int(e.tmp.Fd()), nonNegative(size-fi.Size()))
+		res, err := h.volume().reserve(int(e.tmp.Fd()), nonNegative(size-fi.Size()))
 		if err != nil {
 			return err
 		}

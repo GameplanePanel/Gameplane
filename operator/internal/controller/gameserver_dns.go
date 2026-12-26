@@ -354,7 +354,7 @@ func (r *GameServerReconciler) dnsNodeAddresses(ctx context.Context, gs *gamepla
 		return nodeExternalIPs(node, nil), nil
 	}
 	if svc != nil && svc.Spec.Type == corev1.ServiceTypeNodePort {
-		return r.nodePortExternalIPs(ctx, svc)
+		return r.nodePortExternalIPs(ctx, gs, svc)
 	}
 	return nil, nil
 }
@@ -421,7 +421,7 @@ func (r *GameServerReconciler) reconcileDNSRecordSet(
 		}
 	case err != nil:
 		return fmt.Errorf("get DNSRecordSet %s: %w", gs.Name, err)
-	case !metav1.IsControlledBy(&rs, gs):
+	case rs.DeletionTimestamp != nil || !hasSoleController(&rs, gs, "GameServer"):
 		// A record set with this server's name that this server does not
 		// control belongs to someone else: leave it alone and say so.
 		gs.Status.DNS = &gameplanev1alpha1.GameServerDNSStatus{Reason: dnsRecordSetCollisionReason}
@@ -553,11 +553,11 @@ func (r *GameServerReconciler) deleteDNSRecordSet(ctx context.Context, gs *gamep
 		}
 		return fmt.Errorf("get DNSRecordSet %s: %w", gs.Name, err)
 	}
-	if !metav1.IsControlledBy(&rs, gs) {
+	if !hasSoleController(&rs, gs, "GameServer") {
 		// Not this server's record set: never delete it.
 		return nil
 	}
-	if err := r.Delete(ctx, &rs); err != nil && !apierrors.IsNotFound(err) {
+	if err := r.Delete(ctx, &rs, client.Preconditions{UID: &rs.UID, ResourceVersion: &rs.ResourceVersion}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete DNSRecordSet %s: %w", gs.Name, err)
 	}
 	return nil

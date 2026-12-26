@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -19,6 +20,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 )
 
 // GVRs for the Gameplane CRDs the new tests touch. The existing
@@ -137,7 +140,12 @@ func waitPVCBound(t *testing.T, ns, pvcName string, timeout time.Duration) {
 // the e2e-restic-creds Secret installed by fixtures/backup-restic-secret.yaml.
 func createBackup(t *testing.T, ns, name, gsName, repoSecretName, repoKey string) *unstructured.Unstructured {
 	t.Helper()
-	ctx := context.Background()
+	return createBackupAt(t, envInstance, ns, name, gsName, repoSecretName, repoKey)
+}
+
+func createBackupAt(t *testing.T, env *Env, ns, name, gsName, repoSecretName, repoKey string) *unstructured.Unstructured {
+	t.Helper()
+	ctx := t.Context()
 	bk := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Backup",
@@ -149,16 +157,43 @@ func createBackup(t *testing.T, ns, name, gsName, repoSecretName, repoKey string
 			"quiesce":   false,
 		},
 	}}
-	created, err := envInstance.Dyn.Resource(backupGVR).Namespace(ns).
-		Create(ctx, bk, metav1.CreateOptions{})
-	if err != nil && !apierrors.IsAlreadyExists(err) {
+	backups := env.Dyn.Resource(backupGVR).Namespace(ns)
+	created, err := backups.Create(ctx, bk, metav1.CreateOptions{})
+	if err != nil {
 		t.Fatalf("create backup %s/%s: %v", ns, name, err)
 	}
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(backupGVR).Namespace(ns).
-			Delete(context.Background(), name, metav1.DeleteOptions{})
-	})
+	cleanupCreatedCR(t, backups, name, created.GetUID())
 	return created
+}
+
+// Cleanup must come from a successful creation receipt, never a name lookup
+// that may already point to a successor.
+func trackCreatedResource(t *testing.T, resources dynamic.ResourceInterface, ns, name string, body []byte) types.UID {
+	t.Helper()
+	var obj metav1.PartialObjectMetadata
+	if err := json.Unmarshal(body, &obj); err != nil || obj.Name != name || obj.Namespace != ns ||
+		obj.UID == "" || obj.DeletionTimestamp != nil {
+		t.Fatalf("missing or mismatched creation receipt for %s/%s: %v", ns, name, err)
+	}
+	cleanupCreatedCR(t, resources, name, obj.UID)
+	return obj.UID
+}
+
+// cleanupCreatedCR cannot delete a same-name successor, including after
+// a test has already deleted the original through the public API.
+func cleanupCreatedCR(t *testing.T, resources dynamic.ResourceInterface, name string, uid types.UID) {
+	t.Helper()
+	if uid == "" {
+		t.Fatalf("created %s without a UID", name)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		defer cancel()
+		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
+		if err := resources.Delete(ctx, name, opts); err != nil && !apierrors.IsNotFound(err) {
+			t.Errorf("delete %s (%s): %v", name, uid, err)
+		}
+	})
 }
 
 // createRestore applies a Restore CR and registers cleanup on t.
@@ -202,9 +237,14 @@ func waitBackupSucceeded(t *testing.T, ns, name string, timeout time.Duration) s
 
 func waitBackupSucceededContext(ctx context.Context, t *testing.T, ns, name string, timeout time.Duration) string {
 	t.Helper()
+	return waitBackupSucceededAt(ctx, t, envInstance, ns, name, timeout)
+}
+
+func waitBackupSucceededAt(ctx context.Context, t *testing.T, env *Env, ns, name string, timeout time.Duration) string {
+	t.Helper()
 	var snapshotID string
-	envInstance.Eventually(t, timeout, func() (bool, string) {
-		got, err := envInstance.Dyn.Resource(backupGVR).Namespace(ns).
+	env.Eventually(t, timeout, func() (bool, string) {
+		got, err := env.Dyn.Resource(backupGVR).Namespace(ns).
 			Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return false, "get backup: " + err.Error()
@@ -453,45 +493,53 @@ func itoa(i int) string {
 // which would kill a sibling's push mid-flight.
 var ociPushMu sync.Mutex
 
-// resticWarmupOnce initializes the shared restic repository exactly once
-// per test process, before any parallel backup runs against it. Two
-// first-backups racing `restic init` on an empty repo make the loser's
-// Job pod fail once, and the Backup controller reports Failed as soon as
-// job.Status.Failed > 0 — waitBackupSucceeded treats that as terminal.
-// Seeding the repo up front removes the race (and pre-pulls the restic
-// image into the cluster while it's at it).
-var (
-	resticWarmupOnce sync.Once
-	resticWarmupErr  error
-)
+// The credentials-only tests and repository warm-up can start in parallel.
+// Two kubectl apply calls could race on the first Secret creation.
+func (e *Env) prepareResticCredentials() error {
+	e.restic.credentialsOnce.Do(func() {
+		e.restic.credentialsErr = e.applyFixture(context.Background(), "backup-restic-secret.yaml")
+	})
+	return e.restic.credentialsErr
+}
 
-// ensureResticRepo installs the restic-server fixture + credentials
-// Secret and runs a one-shot Job that `restic init`s the repository.
-// Safe to call from parallel tests: the first caller does the work,
-// the rest block until it's done.
-func ensureResticRepo(t *testing.T) {
+func ensureResticCredentials(t *testing.T) {
 	t.Helper()
-	resticWarmupOnce.Do(func() { resticWarmupErr = resticWarmup() })
-	if resticWarmupErr != nil {
-		t.Fatalf("restic warm-up: %v", resticWarmupErr)
+	if err := envInstance.prepareResticCredentials(); err != nil {
+		t.Fatalf("restic credentials in %s: %v", envInstance.Context, err)
 	}
 }
 
-// resticWarmup does the actual work for ensureResticRepo. It must not
-// touch testing.T — it runs inside a sync.Once on behalf of whichever
-// parallel test got there first, and a t.Fatalf on another test's
-// goroutine is undefined behavior.
-func resticWarmup() error {
-	e := envInstance
+func ensureResticRepo(t *testing.T) {
+	t.Helper()
+	ensureResticRepoAt(t, envInstance)
+}
+
+// Concurrent first backups can race on restic init. Seed the repository once
+// for this environment and report the result on each caller's own goroutine.
+func ensureResticRepoAt(t *testing.T, e *Env) {
+	t.Helper()
+	e.restic.repoOnce.Do(func() { e.restic.repoErr = resticWarmup(e) })
+	if e.restic.repoErr != nil {
+		t.Fatalf("restic warm-up in %s: %v", e.Context, e.restic.repoErr)
+	}
+}
+
+func resticWarmup(e *Env) error {
+	if err := e.prepareResticCredentials(); err != nil {
+		return fmt.Errorf("restic credentials: %w", err)
+	}
 	ctx := context.Background()
-	for _, fixture := range []string{"restic-server.yaml", "backup-restic-secret.yaml"} {
-		abs, err := filepath.Abs(filepath.Join("fixtures", fixture))
-		if err != nil {
-			return fmt.Errorf("resolve %s: %w", fixture, err)
-		}
-		if out, err := e.applyFile(ctx, abs); err != nil {
-			return fmt.Errorf("apply %s: %w\n%s", fixture, err, out)
-		}
+	// Check the actual Job inputs here. A missing Secret leaves the pod in
+	// CreateContainerConfigError with no logs, even after repository retries.
+	secret, err := e.K8s.CoreV1().Secrets("gameplane-games").Get(ctx, "e2e-restic-creds", metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get restic credentials: %w", err)
+	}
+	if len(secret.Data["repo"]) == 0 || len(secret.Data["password"]) == 0 {
+		return fmt.Errorf("e2e-restic-creds requires nonempty repo and password keys")
+	}
+	if err := e.applyFixture(ctx, "restic-server.yaml"); err != nil {
+		return err
 	}
 	jobAbs, err := filepath.Abs(filepath.Join("fixtures", "restic-warmup-job.yaml"))
 	if err != nil {

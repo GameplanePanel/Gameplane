@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/go-chi/chi/v5"
 	corev1 "k8s.io/api/core/v1"
@@ -18,6 +19,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8srest "k8s.io/client-go/rest"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
@@ -31,14 +34,49 @@ import (
 // the RBAC rules in api/internal/rbac).
 func MountCluster(r chi.Router, reg *kube.Registry, store *db.Store, gameplaneVersion string, clusterOps bool, updateChannel string) {
 	h := &clusterHandler{reg: reg, store: store, gameplaneVersion: gameplaneVersion, clusterOps: clusterOps, updateChannel: updateChannel, podCounts: &podCountCache{entries: map[string]podCountEntry{}}}
-	r.Get("/cluster", h.view)
-	r.Get("/cluster/info", h.info)
-	r.Get("/cluster/stats", h.stats)
+	r.Get("/cluster", h.inventoryRoute(h.view))
+	r.Get("/cluster/info", h.inventoryRoute(h.info))
+	r.Get("/cluster/stats", h.inventoryRoute(h.stats))
+}
+
+func (h *clusterHandler) inventoryRoute(full http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		actor := auth.UserFromContext(req.Context())
+		if actor == nil {
+			http.Error(w, "unauthenticated", http.StatusUnauthorized)
+			return
+		}
+		allowed := actor.InventoryOn(scope.RequestedCluster(req))
+		if !allowed.Allows(req.URL.Path) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if allowed.Full {
+			full(w, req)
+			return
+		}
+		h, ok := h.forRequest(w, req)
+		if !ok {
+			return
+		}
+		out, err := h.inventorySections(req.Context(), allowed, req.URL.Path, 0)
+		if err != nil {
+			h.writeError(w, req, err)
+			return
+		}
+		if req.URL.Path == "/cluster/stats" {
+			h.writeInventory(w, req, out.Stats)
+			return
+		}
+		h.writeInventory(w, req, out.View)
+	}
 }
 
 type podCountEntry struct {
-	counts map[string]int64
-	exp    time.Time
+	client       weak.Pointer[kube.Client]
+	registration string
+	counts       map[string]int64
+	exp          time.Time
 }
 
 // podCountCache is shared by every per-request copy of clusterHandler (held by pointer, so no lock is copied).
@@ -56,6 +94,7 @@ type clusterHandler struct {
 	clusterOps       bool
 	updateChannel    string
 	podCounts        *podCountCache
+	read             *collectionRead
 }
 
 func (h *clusterHandler) forRequest(w http.ResponseWriter, req *http.Request) (*clusterHandler, bool) {
@@ -64,8 +103,12 @@ func (h *clusterHandler) forRequest(w http.ResponseWriter, req *http.Request) (*
 		httperr.Write(w, req, scope.ErrForbiddenCluster)
 		return nil, false
 	}
-	if h.reg == nil {
-		httperr.WriteCode(w, req, http.StatusServiceUnavailable, errors.New("cluster registry unavailable"))
+	rt := access.RuntimeFrom(req.Context())
+	if !accessRuntimeReady(rt) || rt.Registry != h.reg || h.store != nil && h.store != rt.Store {
+		accountDenied(w, req)
+		return nil, false
+	}
+	if !collectionAuthorized(w, req, h.reg, rt.Store) {
 		return nil, false
 	}
 	k, ok := h.reg.Get(id)
@@ -98,6 +141,15 @@ func (h *clusterHandler) forRequest(w http.ResponseWriter, req *http.Request) (*
 	}
 	selected := *h
 	selected.k, selected.clusterID = k, id
+	selected.read = beginTypedCollection(req.Context(), rt, k, id, "*")
+	if selected.read == nil {
+		httperr.Write(w, req, scope.ErrForbiddenCluster)
+		return nil, false
+	}
+	if !selected.inventoryCurrent(req) {
+		accountDenied(w, req)
+		return nil, false
+	}
 	if id != h.reg.DefaultID() {
 		selected.clusterOps = false
 		selected.updateChannel = ""
@@ -105,7 +157,26 @@ func (h *clusterHandler) forRequest(w http.ResponseWriter, req *http.Request) (*
 	return &selected, true
 }
 
+func (h *clusterHandler) inventoryCurrent(req *http.Request) bool {
+	before := auth.UserFromContext(req.Context())
+	live, ok := h.read.current(req.Context())
+	return ok && before != nil && live.InventoryOn(h.clusterID) == before.InventoryOn(h.clusterID) &&
+		live.InventoryOn(h.clusterID).Allows(req.URL.Path)
+}
+
+func (h *clusterHandler) writeInventory(w http.ResponseWriter, req *http.Request, payload any) {
+	if !h.inventoryCurrent(req) {
+		accountDenied(w, req)
+		return
+	}
+	writeJSON(w, payload)
+}
+
 func (h *clusterHandler) writeError(w http.ResponseWriter, req *http.Request, err error) {
+	if !h.inventoryCurrent(req) {
+		accountDenied(w, req)
+		return
+	}
 	if h.clusterID != h.reg.DefaultID() && !apierrors.IsForbidden(err) && !apierrors.IsUnauthorized(err) && !apierrors.IsNotFound(err) {
 		httperr.WriteCode(w, req, http.StatusServiceUnavailable, err)
 		return
@@ -189,9 +260,13 @@ func (h *clusterHandler) view(w http.ResponseWriter, req *http.Request) {
 		h.writeError(w, req, err)
 		return
 	}
+	if nodes == nil || incompleteInventory(nodes, len(nodes.Items), 0) {
+		h.writeError(w, req, errors.New("incomplete inventory"))
+		return
+	}
 	usage := h.fetchNodeUsage(req.Context())
 	podCounts := h.countNodePods(req.Context())
-	version, _ := h.serverVersion()
+	version, _ := h.inventoryVersion(req.Context())
 	out := clusterView{
 		Nodes:   make([]clusterNode, 0, len(nodes.Items)),
 		Version: version,
@@ -219,7 +294,7 @@ func (h *clusterHandler) view(w http.ResponseWriter, req *http.Request) {
 		}
 		out.Nodes = append(out.Nodes, n)
 	}
-	writeJSON(w, out)
+	h.writeInventory(w, req, out)
 }
 
 // nodeUsage is one node's live CPU/memory consumption as reported by
@@ -311,19 +386,23 @@ func (h *clusterHandler) fetchNodeUsage(ctx context.Context) map[string]nodeUsag
 // is simply omitted. Results are cached per cluster for ~15 seconds.
 func (h *clusterHandler) countNodePods(ctx context.Context) map[string]int64 {
 	const cacheTTL = 15 * time.Second
-
-	// Check cache.
+	registration := ""
+	if h.read != nil {
+		registration = h.read.id.RegistrationUID
+	}
+	// Never reuse a previous registration's counts or retain its credentials.
 	if h.podCounts != nil {
 		h.podCounts.mu.Lock()
 		e, ok := h.podCounts.entries[h.clusterID]
 		h.podCounts.mu.Unlock()
-		if ok && time.Now().Before(e.exp) {
+		if ok && e.client.Value() == h.k && e.registration == registration && time.Now().Before(e.exp) {
 			return e.counts
 		}
 	}
 
 	// Paginate: list 500 pods at a time.
 	counts := make(map[string]int64)
+	visited := map[string]bool{}
 	opts := metav1.ListOptions{
 		Limit:         500,
 		FieldSelector: "status.phase!=Succeeded,status.phase!=Failed",
@@ -331,7 +410,7 @@ func (h *clusterHandler) countNodePods(ctx context.Context) map[string]int64 {
 
 	for {
 		pods, err := h.k.Typed.CoreV1().Pods("").List(ctx, opts)
-		if err != nil {
+		if err != nil || pods == nil || unfinishedPage(pods) || visited[pods.Continue] {
 			slog.Debug("count node pods: list failed", "err", err)
 			return nil
 		}
@@ -352,13 +431,14 @@ func (h *clusterHandler) countNodePods(ctx context.Context) map[string]int64 {
 		if pods.Continue == "" {
 			break
 		}
+		visited[pods.Continue] = true
 		opts.Continue = pods.Continue
 	}
 
 	// Cache the result.
 	if h.podCounts != nil {
 		h.podCounts.mu.Lock()
-		h.podCounts.entries[h.clusterID] = podCountEntry{counts: counts, exp: time.Now().Add(cacheTTL)}
+		h.podCounts.entries[h.clusterID] = podCountEntry{client: weak.Make(h.k), registration: registration, counts: counts, exp: time.Now().Add(cacheTTL)}
 		h.podCounts.mu.Unlock()
 	}
 	return counts
@@ -369,12 +449,12 @@ func (h *clusterHandler) info(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	version, err := h.serverVersion()
+	version, err := h.inventoryVersion(req.Context())
 	if err != nil && h.clusterID != h.reg.DefaultID() {
 		h.writeError(w, req, err)
 		return
 	}
-	writeJSON(w, clusterInfo{
+	h.writeInventory(w, req, clusterInfo{
 		ClusterName:      h.clusterName(req.Context()),
 		Version:          version,
 		GameplaneVersion: h.gameplaneVersion,
@@ -393,9 +473,17 @@ func (h *clusterHandler) stats(w http.ResponseWriter, req *http.Request) {
 		h.writeError(w, req, err)
 		return
 	}
+	if nodes == nil || incompleteInventory(nodes, len(nodes.Items), 0) {
+		h.writeError(w, req, errors.New("incomplete inventory"))
+		return
+	}
 	pvs, err := h.k.Typed.CoreV1().PersistentVolumes().List(req.Context(), metav1.ListOptions{})
 	if err != nil {
 		h.writeError(w, req, err)
+		return
+	}
+	if pvs == nil || incompleteInventory(pvs, len(pvs.Items), 0) {
+		h.writeError(w, req, errors.New("incomplete inventory"))
 		return
 	}
 	stats, err := resolveStorageInventory(req.Context(), h.k, nodes.Items, pvs.Items)
@@ -403,7 +491,7 @@ func (h *clusterHandler) stats(w http.ResponseWriter, req *http.Request) {
 		h.writeError(w, req, err)
 		return
 	}
-	writeJSON(w, stats)
+	h.writeInventory(w, req, stats)
 }
 
 // nodeStorageCapacity is the legacy node EPHEMERAL denominator, not a

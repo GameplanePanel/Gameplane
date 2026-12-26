@@ -26,7 +26,8 @@ vi.mock("@/lib/api", async (orig) => ({
   revokeUserMcpToken: (userId: number, tokenId: number) => revokeUserMcpToken(userId, tokenId),
 }));
 
-const canMock = vi.fn((_me: unknown, perm: string) => perm !== "users:manage");
+const tokenReader = (_me: unknown, perm: string) => ["users:read","userTokens:read"].includes(perm);
+const canMock = vi.fn(tokenReader);
 vi.mock("@/lib/auth", async (orig) => ({
   ...(await orig<typeof import("@/lib/auth")>()),
   useMe: () => ({
@@ -91,9 +92,9 @@ async function openTokensDialog() {
 
 beforeEach(() => {
   usersList.mockResolvedValue([collaborator]);
-  listUserMcpTokens.mockResolvedValue({ items: tokens });
+  listUserMcpTokens.mockResolvedValue({ items: tokens, editable: true });
   revokeUserMcpToken.mockResolvedValue(undefined);
-  canMock.mockImplementation((_me: unknown, perm: string) => perm !== "users:manage");
+  canMock.mockImplementation(tokenReader);
 });
 
 afterEach(() => {
@@ -113,11 +114,20 @@ describe("UsersPage MCP tokens dialog", () => {
     expect(within(dialog).getAllByText("Last used never")).toHaveLength(2);
   });
 
-  it("hides Revoke without users:manage", async () => {
+  it("hides Revoke from a token metadata reader", async () => {
     await openTokensDialog();
     const dialog = await screen.findByRole("dialog", { name: "MCP tokens for smoke-collab" });
     await within(dialog).findByText("collab-cli");
     expect(within(dialog).queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+
+  it.each([undefined, false])("hides Revoke without a live per-account permission (%s)", async editable => {
+    canMock.mockImplementation(() => true);
+    listUserMcpTokens.mockResolvedValue({items: tokens, editable});
+    await openTokensDialog();
+    const dialog = within(await screen.findByRole("dialog", {name: "MCP tokens for smoke-collab"}));
+    await dialog.findByText("collab-cli");
+    expect(dialog.queryByRole("button", {name: "Revoke"})).toBeNull();
   });
 
   it("revokes an active token with users:manage and refreshes the list", async () => {

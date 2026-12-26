@@ -34,7 +34,7 @@ func hostportIdentityFixture(t *testing.T, node *corev1.Node, phase corev1.PodPh
 		objects = append(objects, node)
 	}
 	if phase != "" {
-		objects = append(objects, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, Labels: map[string]string{"app.kubernetes.io/name": "gameplane-game", "app.kubernetes.io/instance": gs.Name}}, Spec: corev1.PodSpec{NodeName: "node-a"}, Status: corev1.PodStatus{Phase: phase}})
+		objects = append(objects, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, UID: "game-pod", OwnerReferences: workloadTestOwner(gs), Labels: map[string]string{"app.kubernetes.io/name": "gameplane-game", "app.kubernetes.io/instance": gs.Name}}, Spec: corev1.PodSpec{NodeName: "node-a"}, Status: corev1.PodStatus{Phase: phase}})
 	}
 	c := fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(objects...).WithStatusSubresource(gs).Build()
 	r.Client, r.APIReader = c, c
@@ -307,13 +307,18 @@ func TestHostportNotReadyPlanRetainsOnlyRunningSleepListener(t *testing.T) {
 		{"sleeping-pending", idleAsleep, "pending", false},
 		{"sleeping-deleting", idleAsleep, "deleting", false},
 		{"sleeping-other-node", idleAsleep, "other-node", false},
+		{"sleeping-foreign", idleAsleep, "foreign", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, gs, tmpl, _, original := hostportSentinelMutationFixture(t, true)
 			objects := []client.Object{gs, hostportIdentityNode("node-uid", corev1.ConditionFalse)}
 			if tc.pod != "missing" {
 				pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "game-waker-pod", Namespace: gs.Namespace, Labels: map[string]string{sentinelLabel: sentinelValue, "app.kubernetes.io/instance": gs.Name}}, Spec: corev1.PodSpec{NodeName: "node-a"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+				dep, rs := testListenerOwner(gs, pod)
+				objects = append(objects, dep, rs)
 				switch tc.pod {
+				case "foreign":
+					rs.OwnerReferences[0].UID = "previous"
 				case "pending":
 					pod.Status.Phase = corev1.PodPending
 				case "deleting":

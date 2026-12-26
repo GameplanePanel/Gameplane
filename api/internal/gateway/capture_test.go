@@ -69,6 +69,33 @@ func TestGatewayCaptureAbsenceStillRequiresCurrentIdentities(t *testing.T) {
 	}
 }
 
+func TestGatewayCaptureRejectsAdditionalServerOwners(t *testing.T) {
+	h, cert := newFixture(t)
+	target := gatewayCaptureFixture(t, h, "original-uid", "Completed", time.Second)
+	captures := h.client.Dynamic.Resource(kube.GVRNetworkCapture).Namespace(target.Namespace)
+	obj, err := captures.Get(t.Context(), target.Capture, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := obj.GetOwnerReferences()[0]
+	other.UID = "sibling-server-uid"
+	obj.SetOwnerReferences(append(obj.GetOwnerReferences(), other))
+	if _, err := captures.Update(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	path, err := gatewayprotocol.CapturePath(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, request(t, cert, method, path))
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("%s: conflicting owner forwarded to worker, status %d", method, rr.Code)
+		}
+	}
+}
+
 func TestGatewayCaptureVerifiesOwnershipPhaseAndTTL(t *testing.T) {
 	for _, tc := range []struct {
 		name, owner, uid, phase, method string

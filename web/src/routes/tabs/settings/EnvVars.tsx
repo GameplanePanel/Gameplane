@@ -6,9 +6,30 @@ import { useOptionalIntl } from "@/lib/i18n/format";
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
-export function EnvVarsSection({ draft, onChange }: SectionProps) {
+export function EnvVarsSection({ draft, onChange, locked, aliases, restricted, credentials, reserved, stored }: SectionProps & {
+  locked?: boolean;
+  aliases?: ReadonlyMap<string, string>;
+  restricted?: boolean;
+  credentials?: ReadonlySet<string>;
+  reserved?: ReadonlySet<string>;
+  stored?: EnvVar[];
+}) {
   const intl = useOptionalIntl();
   const env = draft.spec.env ?? [];
+  if (restricted) {
+    return <p role="status" className="text-sm text-muted">{intl.formatMessage({
+      id: "web.routes.tabs.settings.scoped.denied",
+      defaultMessage: "This change is unavailable for the selected server.",
+      description: "A server field or the operation required by the proposed value is unavailable.",
+    })}</p>;
+  }
+  if (locked) {
+    return <p role="status" className="text-sm text-muted">{intl.formatMessage({
+      id: "server.content.legacy_override",
+      defaultMessage: "Use the Mods or Modpacks controls. Ask a Kubernetes administrator to migrate legacy content overrides before copying or changing this selection.",
+      description: "A legacy setting would install or remove content outside the protected Mods or Modpacks workflow.",
+    })}</p>;
+  }
 
   const setEnv = (next: EnvVar[]) => {
     onChange({
@@ -60,6 +81,12 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
                   const isSecret = !!v.valueFrom?.secretKeyRef;
                   const nameInvalid = v.name !== "" && !ENV_NAME.test(v.name);
                   const dup = v.name !== "" && dupes.has(v.name);
+                  const managed = aliases?.has(v.name);
+                  const secret = v.valueFrom?.secretKeyRef;
+                  const blocked = !!secret && !!reserved?.has(secret.name);
+                  const retained = blocked && stored?.some(row => row.name === v.name &&
+                    row.valueFrom?.secretKeyRef?.name === secret.name && row.valueFrom.secretKeyRef.key === secret.key);
+                  const credential = credentials?.has(v.name);
                   return (
                     <Table.Row key={idx}>
                       <Table.Cell>
@@ -78,10 +105,11 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
                         </Chip>
                       </Table.Cell>
                       <Table.Cell>
-                        <TextField isInvalid={nameInvalid || dup} className="space-y-1">
+                        <TextField aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.variable_name", defaultMessage: "Variable name", description: "Env vars: accessible label of the variable name box in a row of the environment variables table; not shown as text" })}
+                          isInvalid={nameInvalid || dup || managed || credential} className="space-y-1">
                           <Input
-                            aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.variable_name", defaultMessage: "Variable name", description: "Env vars: accessible label of the variable name box in a row of the environment variables table; not shown as text" })}
                             value={v.name}
+                            disabled={retained}
                             onChange={(e) => update(idx, { ...v, name: e.target.value })}
                             placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.var_name", defaultMessage: "VAR_NAME", description: "Env vars: example placeholder in the variable name box, showing the naming style; an example name, not a default" })}
                             spellCheck={false}
@@ -93,6 +121,9 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
                           {dup && (
                             <FieldError className="text-xs">{intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.duplicate_name", defaultMessage: "Duplicate name", description: "Env vars: validation error under the variable name box when another variable already uses that name" })}</FieldError>
                           )}
+                          {managed && (
+                            <FieldError className="text-xs">{intl.formatMessage({ id: "web.lib.validation.content_managed", defaultMessage: "Managed through Mods or Modpacks.", description: "A template configuration field controlled through the content actions" })}</FieldError>
+                          )}
                         </TextField>
                       </Table.Cell>
                       <Table.Cell>
@@ -102,6 +133,8 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
                               <Input
                                 aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_name", defaultMessage: "Secret name", description: "Env vars: accessible label of the box that holds the Kubernetes Secret name for a secret-backed variable; not shown as text" })}
                                 value={v.valueFrom?.secretKeyRef?.name ?? ""}
+                                disabled={retained}
+                                aria-invalid={blocked || undefined}
                                 onChange={(e) =>
                                   update(idx, {
                                     ...v,
@@ -120,6 +153,7 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
                               <Input
                                 aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_key", defaultMessage: "Secret key", description: "Env vars: accessible label of the box that holds the key inside the Kubernetes Secret for a secret-backed variable; not shown as text" })}
                                 value={v.valueFrom?.secretKeyRef?.key ?? ""}
+                                disabled={retained}
                                 onChange={(e) =>
                                   update(idx, {
                                     ...v,
@@ -140,7 +174,8 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
                         ) : (
                           <Input
                             aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.variable_value", defaultMessage: "Variable value", description: "Env vars: accessible label of the box that holds the value of a variable row; not shown as text" })}
-                            value={v.value ?? ""}
+                            value={credential ? "" : v.value ?? ""}
+                            disabled={credential}
                             onChange={(e) => update(idx, { ...v, value: e.target.value })}
                             placeholder={intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.value_2", defaultMessage: "value", description: "Env vars: placeholder in a variable row's value box, shown before typing a literal value" })}
                             spellCheck={false}
@@ -183,6 +218,7 @@ export function EnvVarsSection({ draft, onChange }: SectionProps) {
         >
           <Lock className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.add_from_secret", defaultMessage: "Add from secret", description: "Button that adds an environment variable whose value is read from a Secret" })}</Button>
       </div>
+      <p className="text-xs text-default-500">{intl.formatMessage({ id: "web.routes.tabs.settings.env_vars.secret_owner", defaultMessage: "Use a Secret owned only by this server. Tunnel, backup, agent, registry and other service credentials are reserved.", description: "Environment: restrictions for Secret references entered in the raw environment table" })}</p>
     </div>
   );
 }

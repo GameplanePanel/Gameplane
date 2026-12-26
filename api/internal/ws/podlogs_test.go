@@ -51,8 +51,10 @@ func newPod(name string, initNames []string, initFailed bool) *corev1.Pod {
 func dialPodLogs(t *testing.T, k *kube.Client, query string) (string, error) {
 	t.Helper()
 	r := chi.NewRouter()
-	mountPodLogs(r, streamTestRegistry(k))
-	srv := httptest.NewServer(r)
+	reg := streamTestRegistry(k)
+	mountPodLogs(r, reg)
+	_, authorize := logSession(t, reg, "local", "")
+	srv := httptest.NewServer(authorize(r))
 	defer srv.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -147,16 +149,31 @@ func TestPodLogs_TailsFromEnd(t *testing.T) {
 
 func boolPtr(b bool) *bool { return &b }
 
+func streamTestServer() *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gameplane.local/v1alpha1", "kind": "GameServer",
+		"metadata": map[string]any{"name": "alpha", "namespace": "gameplane-games", "uid": "gs-uid"},
+		"spec":     map[string]any{"templateRef": map[string]any{"name": "stream-game"}},
+	}}
+}
+
+func streamTestTemplate() *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "gameplane.local/v1alpha1", "kind": "GameTemplate",
+		"metadata": map[string]any{"name": "stream-game", "uid": "template-uid"},
+		"spec":     map[string]any{"consoleMode": "pty"},
+	}}
+}
+
 // streamTestRegistry supplies the real operator ownership chain for stream
 // tests. An absent Pod remains absent to exercise provisioning retries.
 func streamTestRegistry(k *kube.Client) *kube.Registry {
-	gs := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "gameplane.local/v1alpha1", "kind": "GameServer",
-		"metadata": map[string]any{"name": "alpha", "namespace": "gameplane-games", "uid": "gs-uid"},
-	}}
-	k.Dynamic = dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), gs)
+	k.Dynamic = dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), streamTestServer(), streamTestTemplate())
 	if k.Typed == nil {
 		k.Typed = fake.NewSimpleClientset(newPod("alpha-0", nil, false))
+	}
+	for _, ns := range []metav1.ObjectMeta{{Name: metav1.NamespaceSystem, UID: "registration"}, {Name: "gameplane-games", UID: "ns"}} {
+		_, _ = k.Typed.CoreV1().Namespaces().Create(context.Background(), &corev1.Namespace{ObjectMeta: ns}, metav1.CreateOptions{})
 	}
 	_, _ = k.Typed.AppsV1().StatefulSets("gameplane-games").Create(context.Background(), &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "alpha", Namespace: "gameplane-games", UID: "ss-uid",

@@ -4,42 +4,55 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/GameplanePanel/gameplane/api/internal/httperr"
+	"github.com/GameplanePanel/gameplane/api/internal/access"
+	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
-// streamClient resolves the same selector RBAC authorizes, then pins a client
-// to this connection. Removed, unknown, or unavailable clusters never fall
-// back to the home cluster. No shared handler state changes per request.
-func streamClient(w http.ResponseWriter, req *http.Request, reg *kube.Registry) (*kube.Client, bool) {
-	if reg == nil {
-		http.Error(w, "cluster unavailable", http.StatusServiceUnavailable)
-		return nil, false
-	}
-	id, err := scope.ResolveCluster(req, reg)
-	if err != nil {
-		httperr.Write(w, req, err)
-		return nil, false
-	}
-	if bound, ok := rbac.BoundServerIdentity(req.Context()); ok && bound.Cluster != id {
-		http.NotFound(w, req)
-		return nil, false
-	}
-	k, ok := reg.Get(id)
+// StreamAuthorized rechecks a stream's session and original resource binding.
+// A dial or a wait for the next container can outlast the policy that
+// admitted the request. Recheck before forwarding either direction, in
+// addition to the session middleware's periodic checks on open streams.
+func StreamAuthorized(ctx context.Context) bool {
+	binding, _, ok := streamBinding(ctx)
 	if !ok {
-		httperr.Write(w, req, scope.ErrForbiddenCluster)
+		return false
+	}
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return binding.Revalidate(check, binding.Snapshot.UserID) && auth.RevalidateStreamSession(check) && check.Err() == nil
+}
+
+// streamBinding checks admission without reloading policy. Callers use it
+// before resolving any backend, then revalidate at handoff.
+func streamBinding(ctx context.Context) (access.Binding, *access.Runtime, bool) {
+	binding, bound := access.ServerFrom(ctx)
+	rt := access.RuntimeFrom(ctx)
+	user := auth.UserFromContext(ctx)
+	t := binding.Server.Target
+	ok := bound && ctx.Err() == nil && rt != nil && rt.Store != nil && rt.Registry != nil &&
+		user != nil && user.ID > 0 && user.ID == binding.Snapshot.UserID && binding.Revalidate != nil &&
+		t.Cluster != "" && t.RegistrationUID != "" && t.Namespace != "" && t.NamespaceUID != "" && t.Name != "" && t.UID != ""
+	return binding, rt, ok
+}
+
+// Use the workload client captured at admission. A removed registration,
+// different registry or replaced client cannot switch an open stream.
+func streamClient(w http.ResponseWriter, req *http.Request, reg *kube.Registry) (*kube.Client, bool) {
+	k := rbac.LogClient(req)
+	if k == nil || access.RuntimeFrom(req.Context()).Registry != reg || !StreamAuthorized(req.Context()) {
+		http.Error(w, "stream access changed", http.StatusForbidden)
 		return nil, false
 	}
-	if k == nil || k.Typed == nil || k.Dynamic == nil {
+	if k.Typed == nil || k.Dynamic == nil {
 		http.Error(w, "cluster unavailable", http.StatusServiceUnavailable)
 		return nil, false
 	}
@@ -50,7 +63,11 @@ func streamClient(w http.ResponseWriter, req *http.Request, reg *kube.Registry) 
 // pod name. A stale StatefulSet or unrelated same-named pod cannot satisfy
 // authorization for a newly created GameServer.
 func serverPod(ctx context.Context, k *kube.Client, ns, name string) (*corev1.Pod, error) {
-	return serverPodForUID(ctx, k, ns, name, "")
+	b, ok := access.ServerFrom(ctx)
+	if !ok || b.Server.Target.UID == "" {
+		return nil, rbac.ErrServerIdentityChanged
+	}
+	return serverPodForUID(ctx, k, ns, name, b.Server.Target.UID)
 }
 
 // localAgentTarget binds a new local operation before opening its transport.
@@ -66,10 +83,12 @@ func localAgentTarget(ctx context.Context, k *kube.Client, target agentTarget) (
 	if err != nil {
 		return agentTarget{}, err
 	}
-	if err := rbac.ValidateServerIdentity(ctx, scope.DefaultCluster, target.namespace, target.name, string(server.GetUID())); err != nil || server.GetUID() == "" {
+	uid := string(server.GetUID())
+	err = rbac.ValidateServerIdentity(ctx, scope.DefaultCluster, target.namespace, target.name, uid)
+	if err != nil || uid == "" || server.GetDeletionTimestamp() != nil || target.uid != "" && target.uid != uid {
 		return agentTarget{}, apierrors.NewNotFound(kube.GVRs["servers"].GroupResource(), target.name)
 	}
-	target.uid = string(server.GetUID())
+	target.uid = uid
 	return target, nil
 }
 
@@ -89,23 +108,5 @@ func serverPodForUID(ctx context.Context, k *kube.Client, ns, name, expectedUID 
 	if expectedUID != "" && string(gs.GetUID()) != expectedUID {
 		return nil, apierrors.NewNotFound(schema.GroupResource{Group: "gameplane.local", Resource: "gameservers"}, name)
 	}
-	ss, err := k.Typed.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("get stream statefulset: %w", err)
-	}
-	pod, err := k.Typed.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("get stream pod: %w", err)
-	}
-	if !controlledBy(ss, "gameplane.local/v1alpha1", "GameServer", name, gs.GetUID()) ||
-		!controlledBy(pod, "apps/v1", "StatefulSet", name, ss.UID) || pod.UID == "" {
-		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name+"-0")
-	}
-	return pod, nil
-}
-
-func controlledBy(obj metav1.Object, apiVersion, kind, name string, uid types.UID) bool {
-	owner := metav1.GetControllerOf(obj)
-	return uid != "" && owner != nil && owner.APIVersion == apiVersion &&
-		owner.Kind == kind && owner.Name == name && owner.UID == uid
+	return k.ServerPod(ctx, ns, name, gs.GetUID())
 }

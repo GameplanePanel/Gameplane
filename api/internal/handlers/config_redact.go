@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -24,6 +26,7 @@ const configRedactedMarker = "__gameplane_redacted__"
 type configRules struct {
 	failClosed bool
 	password   map[string]bool
+	secretEnv  map[string]bool
 	required   map[string]bool
 	ordinary   map[string]bool
 }
@@ -33,26 +36,38 @@ func (r configRules) redacts(key string) bool { return r.failClosed || r.passwor
 // rulesFromTemplate extracts the password-type fields of tmpl.spec.configSchema.
 // A malformed schema fails closed.
 func rulesFromTemplate(tmpl *unstructured.Unstructured) configRules {
-	rules := configRules{password: map[string]bool{}, required: map[string]bool{}, ordinary: map[string]bool{}}
-	fields, _, err := unstructured.NestedSlice(tmpl.Object, "spec", "configSchema")
-	if err != nil {
+	env, valid := contentEnvironmentFor(tmpl)
+	if !valid {
+		return configRules{failClosed: true}
+	}
+	rules := configRules{password: env.passwordFields, required: map[string]bool{}, ordinary: map[string]bool{}, secretEnv: env.passwordEnv}
+	for name, alias := range env.raw {
+		if alias.Credential() {
+			rules.secretEnv[name] = true
+		}
+	}
+	// Inspect the admitted schema in place. Only the derived rules are mutable.
+	raw, present, err := unstructured.NestedFieldNoCopy(tmpl.Object, "spec", "configSchema")
+	fields, isSlice := raw.([]any)
+	if err != nil || (present && (!isSlice || fields == nil)) {
 		return configRules{failClosed: true}
 	}
 	for _, f := range fields {
 		m, ok := f.(map[string]any)
-		if !ok {
-			continue
-		}
 		name, _ := m["name"].(string)
+		if !ok || name == "" {
+			return configRules{failClosed: true}
+		}
 		switch m["type"] {
 		case "string", "int", "bool", "enum":
 			rules.ordinary[name] = !rules.password[name]
 		case "password":
 			delete(rules.ordinary, name)
 		}
-		if name == "" || m["type"] != "password" {
+		if !rules.password[name] && !env.config[name].Credential() {
 			continue
 		}
+		delete(rules.ordinary, name)
 		rules.password[name] = true
 		if req, _ := m["required"].(bool); req {
 			rules.required[name] = true
@@ -89,8 +104,12 @@ func (c *configRuleCache) rulesFor(ctx context.Context, gs *unstructured.Unstruc
 		return configRules{failClosed: true}
 	}
 	templateName, _, _ := unstructured.NestedString(gs.Object, "spec", "templateRef", "name")
+	revision, pinned, err := unstructured.NestedString(gs.Object, "metadata", "annotations", kube.EffectiveTemplateRevisionAnnotation)
+	if err != nil || (pinned && revision == "") {
+		return configRules{failClosed: true}
+	}
 	protectedJSON, protectedPresent := gs.GetAnnotations()[kube.ProtectedConfigKeysAnnotation]
-	key := configRuleKey{template: templateName, namespace: gs.GetNamespace(), name: gs.GetName(), uid: string(gs.GetUID()), revision: gs.GetAnnotations()[kube.EffectiveTemplateRevisionAnnotation], protected: protectedJSON, protectedPresent: protectedPresent}
+	key := configRuleKey{template: templateName, namespace: gs.GetNamespace(), name: gs.GetName(), uid: string(gs.GetUID()), revision: revision, protected: protectedJSON, protectedPresent: protectedPresent}
 	c.mu.Lock()
 	cached, ok := c.entries[key]
 	c.mu.Unlock()
@@ -101,6 +120,17 @@ func (c *configRuleCache) rulesFor(ctx context.Context, gs *unstructured.Unstruc
 	if err != nil {
 		return configRules{failClosed: true}
 	}
+	rules := effectiveConfigRules(gs, tmpl)
+	if rules.failClosed {
+		return rules
+	}
+	c.mu.Lock()
+	c.entries[key] = rules
+	c.mu.Unlock()
+	return rules
+}
+
+func effectiveConfigRules(gs, tmpl *unstructured.Unstructured) configRules {
 	rules := rulesFromTemplate(tmpl)
 	if rules.failClosed {
 		return rules
@@ -112,19 +142,34 @@ func (c *configRuleCache) rulesFor(ctx context.Context, gs *unstructured.Unstruc
 	for _, key := range protected {
 		rules.password[key] = true
 	}
-	c.mu.Lock()
-	c.entries[key] = rules
-	c.mu.Unlock()
 	return rules
 }
 
-// redact replaces password-type spec.config values of gs, in place, with
-// configRedactedMarker. Empty values are left empty. Callers that do not own gs
-// (watch events, objects returned by a client) must pass a copy.
-func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructured) {
+// redactServerConfig masks credentials in place using the caller's verified
+// template. Callers that do not own the object must pass a copy.
+func redactServerConfig(gs *unstructured.Unstructured, loadRules func() configRules) {
+	// Both config and env must use the same result even if the first lookup fails.
+	loadRules = sync.OnceValue(loadRules)
 	// kubectl apply stores a complete older manifest here, including passwords
 	// that may no longer exist in the current config or template schema.
 	unstructured.RemoveNestedField(gs.Object, "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
+	for key := range gs.GetAnnotations() {
+		if strings.HasPrefix(key, "gameplane.local/access-") {
+			unstructured.RemoveNestedField(gs.Object, "metadata", "annotations", key)
+		}
+	}
+	gs.SetManagedFields(nil)
+	// A malformed legacy trust bundle can contain a private key.
+	if !validSavedRelayTrust(gs) {
+		unstructured.RemoveNestedField(gs.Object, fieldPath("networking", "tunnel.frp.caCertificate")...)
+	}
+	env, hasEnv, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "env")
+	if hasEnv {
+		rows, ok := env.([]any)
+		if !ok || !maskEnvCredentials(rows, loadRules()) {
+			unstructured.RemoveNestedField(gs.Object, "spec", "env")
+		}
+	}
 	raw, found, _ := unstructured.NestedFieldNoCopy(gs.Object, "spec", "config")
 	if !found || raw == nil {
 		return
@@ -137,7 +182,7 @@ func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructu
 	if len(cfg) == 0 {
 		return
 	}
-	rules := c.rulesFor(ctx, gs)
+	rules := loadRules()
 	for key, val := range cfg {
 		if !rules.redacts(key) {
 			continue
@@ -149,11 +194,54 @@ func (c *configRuleCache) redact(ctx context.Context, gs *unstructured.Unstructu
 	}
 }
 
-// redactList redacts every item of list in place.
-func (c *configRuleCache) redactList(ctx context.Context, list *unstructured.UnstructuredList) {
-	for i := range list.Items {
-		c.redact(ctx, &list.Items[i])
+// Keep write-only literals out of generic resources, fleet views and watch
+// frames. A failed template lookup cannot distinguish an ordinary variable
+// from a provider key, even on a server without any spec.config entries.
+func maskEnvCredentials(rows []any, rules configRules) bool {
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		name, _ := row["name"].(string)
+		if name == "" {
+			return false
+		}
+		if value, present := row["value"]; present && value != "" && (rules.failClosed || rules.secretEnv[name]) {
+			row["value"] = configRedactedMarker
+		}
 	}
+	return true
+}
+
+// Unlike config keys, environment entries can repeat and their order
+// affects expansion. A marker preserves only its original exact entry.
+func restoreRedactedEnv(desired, live *unstructured.Unstructured) bool {
+	in, _, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "env")
+	if err != nil {
+		return false
+	}
+	var prior []any
+	if live != nil {
+		prior, _, _ = unstructured.NestedSlice(live.Object, "spec", "env")
+	}
+	rows, _ := in.([]any)
+	for i, raw := range rows {
+		row, _ := raw.(map[string]any)
+		if row["value"] != configRedactedMarker {
+			continue
+		}
+		if i >= len(prior) {
+			return false
+		}
+		previous, _ := prior[i].(map[string]any)
+		value, exists := previous["value"]
+		if !exists {
+			return false
+		}
+		row["value"] = value
+		if !reflect.DeepEqual(row, previous) {
+			return false
+		}
+	}
+	return true
 }
 
 // protectUnpinnedConfig retains password classification until the operator can

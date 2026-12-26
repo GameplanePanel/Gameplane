@@ -1,6 +1,7 @@
 import { defineMessages, type IntlShape } from "react-intl";
 
 import { englishIntl } from "@/lib/i18n/format";
+import { selectedVersion } from "@/lib/customVersion";
 import type { GameServer } from "@/types";
 
 const MESSAGES = defineMessages({
@@ -28,6 +29,21 @@ export function mergeDraftOntoLatest(
 ): GameServer {
   // Never carry edits from a deleted server onto a namesake replacement.
   if (baseline.metadata.uid !== latest.metadata.uid) throw new SettingsConflictError(intl);
+  // Catalog ID, custom version and loader are one choice. Merging their
+  // individual keys could run a combination neither editor selected.
+  const before = selectedVersion(baseline.spec);
+  const proposed = selectedVersion(draft.spec);
+  const current = selectedVersion(latest.spec);
+  if (proposed !== before && current !== before && current !== proposed) throw new SettingsConflictError(intl);
+  // A policy and its requested revision form a single choice. Never carry
+  // consent for one digest onto another writer's policy or a newer digest.
+  const rollout = draft.spec.templateRollout;
+  if (!equal(rollout, baseline.spec.templateRollout)) {
+    if (!equal(latest.spec.templateRollout, baseline.spec.templateRollout) && !equal(latest.spec.templateRollout, rollout))
+      throw new SettingsConflictError(intl);
+    if (rollout?.requestedRevision && (baseline.status?.templateRevision?.desired || latest.status?.templateRevision) &&
+      latest.status?.templateRevision?.desired !== rollout.requestedRevision) throw new SettingsConflictError(intl);
+  }
   const out = structuredClone(latest);
   // These maps use absence and an empty object interchangeably. Clearing the
   // last baseline key must still preserve keys another writer added meanwhile.

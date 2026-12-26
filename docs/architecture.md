@@ -610,12 +610,12 @@ flowchart LR
 
 **RBAC and permissions:**
 
-Registering a cluster grants no implicit workload access. The central API stores
-user roles and grants by cluster and namespace in its database. Existing primary
-roles remain pinned to `local`; in standalone mode they grant panel administration
-without remote workload access. Add remote grants through **Users & RBAC** or the
-user bindings API. The registered kubeconfig separately needs Kubernetes RBAC on
-the target. See [registration and permissions](install.md#rbac-and-permissions).
+The built-in primary panel administrator covers current and future registrations,
+including in standalone mode. Registering a cluster creates no additional user
+assignments. The central API stores panel roles, cluster and namespace grants
+and direct server memberships in its database. Use the cluster's **Access** tab
+to grant workload access. The registered kubeconfig separately needs Kubernetes
+RBAC on the target. See [registration and permissions](install.md#rbac-and-permissions).
 
 ## Security boundaries
 
@@ -648,13 +648,15 @@ flowchart LR
   (`netguard/`) refuses cloud-metadata and other unroutable-for-the-caller
   addresses — permissive for the operator's admin-configured ModuleSource
   fetches, strict for the agent's user-triggered mod-install downloads.
-- **Agent/API → game console (module actions)**: a shared console-injection
-  guard and command-template renderer (`gameaction/`) validates every
-  module-declared action's inputs before rendering — rejecting control
-  characters and shell/RCON metacharacters (; & | $ ` \ " ') and enforcing types, enum membership, a length cap, and
-  required-ness. Both importers (the agent's RCON path and the API's stdin
-  pod-attach) call it independently; each is its own trust boundary, so
-  validation is never skipped because the other side already checked. The agent's player-moderation reason (kick/ban) uses the same policy function (gameaction.CheckText).
+- **Agent/API → game console (module actions)**. The API checks the
+  [named action](module-authoring.md#actions) against the server UID,
+  approved implementation, exact grant and any additional permissions.
+  It validates parameters with `gameaction.Resolve` before dispatch.
+  The RCON agent compares the implementation digest with its loaded
+  command and parameters and validates them independently. The API
+  filters the reply. For stdin the API renders the command and writes
+  to the verified game pod. Player moderation reasons use the same
+  character checks through `gameaction.CheckText`.
 - **DNS hub → managers [optional]**: HTTPS with mutual TLS (TLS 1.3, port 8443)
   from the hub to each DNS manager, with certificates from a chart-generated CA.
   Provider credentials are read only by the manager of that provider and never
@@ -687,9 +689,10 @@ flowchart LR
 - **Operator → capture-sidecar [optional]**: network packet capture sidecar
   injected into game pods as an ephemeral container; captures AF_PACKET frames
   matching a BPF filter to PCAPNG output, exposed via mTLS on port `:9091`.
-  Opt-in per GameServer via `spec.capture.enabled` and admin-only (`captures:manage`
-  permission). Disabled by default; enabled cluster-wide via `capture.enabled`
-  Helm value. See the [`GameplanePanel/capture-sidecar`](https://github.com/GameplanePanel/capture-sidecar) repo (the `capture-sidecar/` submodule).
+  The cluster feature gate defaults to off. Each server needs a separate
+  opt-in. The node worker and server recorder have separate
+  [capture permissions](network-capture.md#permissions) for metadata,
+  changes and file access. See the [capture sidecar](https://github.com/GameplanePanel/capture-sidecar).
 - **sftp [optional]**: an SFTP endpoint for game server files (submodule
   `GameplanePanel/sftp`, the `sftp/` folder; spec 040), enabled by `sftp.enabled`.
   It holds no game volumes and no credential store: each login and file

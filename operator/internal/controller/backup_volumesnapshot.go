@@ -50,11 +50,23 @@ func (r *BackupReconciler) reconcileVolumeSnapshot(
 		return r.abortVolumeSnapshot(ctx, b, fmt.Sprintf("volume snapshot API unavailable: %v", err))
 	}
 	if existing.Name != "" {
-		if !metav1.IsControlledBy(&existing, b) {
+		if !hasSoleController(&existing, b, "Backup") {
 			return r.waitForForeignBackupWorker(ctx, b)
 		}
 		if err := r.rememberBackupSnapshot(ctx, b, &existing); err != nil {
 			return r.abortVolumeSnapshot(ctx, b, err.Error())
+		}
+	}
+	if existing.Name == "" {
+		if _, err := readWorkerClaim(ctx, r.backupAPIReader(), gs, gs.Name+"-data"); err != nil {
+			if apierrors.IsNotFound(err) {
+				return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
+			}
+			var rejected workloadPolicyRejection
+			if errors.As(err, &rejected) {
+				return r.abortVolumeSnapshot(ctx, b, rejected.Error())
+			}
+			return ctrl.Result{}, err
 		}
 	}
 	if !legacyBackupOwesUnquiesce(b) {
@@ -69,7 +81,7 @@ func (r *BackupReconciler) reconcileVolumeSnapshot(
 	if !time.Now().Before(deadline) {
 		return r.abortVolumeSnapshot(ctx, b, "CSI capture deadline exceeded; incomplete snapshot invalidated")
 	}
-	if legacyBackupOwesUnquiesce(b) && metav1.IsControlledBy(&existing, b) {
+	if legacyBackupOwesUnquiesce(b) && hasSoleController(&existing, b, "Backup") {
 		return r.observeVolumeSnapshot(ctx, b, &existing)
 	}
 	// The durable capture budget starts before any save-off RPC. Quiesce
@@ -81,17 +93,22 @@ func (r *BackupReconciler) reconcileVolumeSnapshot(
 		return r.abortVolumeSnapshot(ctx, b, "CSI capture deadline exceeded during quiesce")
 	}
 
+	if existing.Name == "" {
+		if err := verifyPrimaryCaptureClaim(ctx, r.backupAPIReader(), gs, b); err != nil {
+			return r.abortVolumeSnapshot(ctx, b, err.Error())
+		}
+	}
 	pvcName := gs.Name + "-data"
 	vs := &snapshotv1.VolumeSnapshot{
 		ObjectMeta: metav1.ObjectMeta{Name: b.Name, Namespace: b.Namespace},
 	}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, vs, func() error {
-		if !vs.CreationTimestamp.IsZero() && !metav1.IsControlledBy(vs, b) {
+		if !newOrControlledBy(vs, b, "Backup") {
 			return fmt.Errorf("VolumeSnapshot is not owned by this Backup")
 		}
 		// Source + class are immutable on a VolumeSnapshot, so only set
 		// them on first creation; SetControllerReference is idempotent.
-		if vs.CreationTimestamp.IsZero() {
+		if vs.ResourceVersion == "" {
 			vs.Spec = snapshotv1.VolumeSnapshotSpec{
 				Source: snapshotv1.VolumeSnapshotSource{
 					PersistentVolumeClaimName: &pvcName,

@@ -20,7 +20,6 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "..");
 const localesDir = path.resolve(webRoot, "../i18n/locales");
 const outDir = path.join(webRoot, "src/generated/i18n");
-const formatjsBin = path.join(webRoot, "node_modules/.bin/formatjs");
 const i18nDir = path.resolve(webRoot, "../i18n");
 const generatedValidDir = path.join(i18nDir, ".valid");
 
@@ -47,12 +46,15 @@ if (validDir === "") {
 
 mkdirSync(outDir, { recursive: true });
 
+// Invoke the installed Node entry point directly. Windows npm shims are
+// shell scripts, and paths containing spaces are ordinary argument values.
+const formatjsBin = fileURLToPath(import.meta.resolve("@formatjs/cli/bin/formatjs"));
 for (const entry of readdirSync(validDir, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue;
   const tag = entry.name;
   const source = path.join(validDir, tag, "app.json");
   if (!existsSync(source)) continue;
   const target = path.join(outDir, `${tag}.json`);
-  execFileSync(formatjsBin, ["compile", source, "--ast", "--out-file", target], { stdio: "inherit" });
+  execFileSync(process.execPath, [formatjsBin, "compile", source, "--ast", "--out-file", target], { stdio: "inherit" });
   console.log(`i18n:compile ${tag} -> src/generated/i18n/${tag}.json`);
 }

@@ -106,6 +106,20 @@ func TestResolve_TooLong(t *testing.T) {
 	}
 }
 
+func TestResolveRejectsUnsafeDeclaredEnumAndDefault(t *testing.T) {
+	for _, bad := range []string{"first\nsecond", "first;second", "quote\""} {
+		decls := []Param{{Name: "mode", Type: "enum", Enum: []string{"safe", bad}, Default: bad}}
+		for _, values := range []map[string]string{nil, {"mode": bad}} {
+			if _, err := Resolve(decls, values); err == nil {
+				t.Errorf("accepted unsafe declared enum %q", bad)
+			}
+		}
+		if _, err := Resolve(decls, map[string]string{"mode": "safe"}); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestResolve_TooLongCountsRunesNotBytes(t *testing.T) {
 	// The cap is 512 characters (runes), not bytes: a multi-byte value at
 	// exactly 512 runes must pass even though it is well over 512 bytes.

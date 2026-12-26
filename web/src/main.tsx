@@ -1,10 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createDashboardQueryClient } from "@/lib/queryClient";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { RouterProvider as AriaRouterProvider } from "react-aria-components";
 
 import { routeTree } from "@/router/tree";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { createAriaNavigate, createAriaUseHref } from "@/lib/ariaRouter";
 import { AppI18nProvider } from "@/lib/i18n/I18nProvider";
 import { DemoBanner } from "@/components/demo/DemoBanner";
@@ -34,13 +36,10 @@ declare module "@tanstack/react-router" {
   interface Register { router: typeof router }
 }
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: { staleTime: 10_000, refetchOnWindowFocus: false },
-  },
-});
+const queryClient = createDashboardQueryClient();
 
 async function bootstrap(): Promise<void> {
+  bindBrowserSession();
   // Dynamic-import the MSW worker only when the E2E mock flag is set.
   // VITE_E2E_MOCK comes from web/.env.mock, loaded by `vite --mode mock`
   // (Playwright's webServer in mock target). The branch is statically

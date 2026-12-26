@@ -33,12 +33,16 @@ func (h *handler) stream(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if offset > h.maxUploadBytes || (req.ContentLength > 0 && offset+req.ContentLength > h.maxUploadBytes) {
+	if offset > h.maxUploadBytes || req.ContentLength > h.maxUploadBytes-offset {
 		http.Error(w, "upload exceeds size limit", http.StatusRequestEntityTooLarge)
 		return
 	}
 	defer func() { _ = req.Body.Close() }()
-	body := http.MaxBytesReader(w, req.Body, h.maxUploadBytes-offset)
+	limit := h.maxUploadBytes - offset
+	if h.policy != nil && req.ContentLength >= 0 {
+		limit = req.ContentLength
+	}
+	body := http.MaxBytesReader(w, req.Body, limit)
 	defer func() { _ = body.Close() }()
 
 	err = h.storeStream(comps, offset, req.ContentLength, body)
@@ -83,7 +87,10 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 	defer closeFD(rootFD)
 	parents := parentsOf(comps)
 	name := comps[len(comps)-1]
-	dirFD, err := h.walkDirs(rootFD, parents, true, false)
+	if offset > 0 && !h.allowed(relative(comps), "upload", "write", "read") {
+		return os.ErrPermission
+	}
+	dirFD, err := h.writeParent(rootFD, parents, name, offset == 0)
 	if err != nil {
 		return err
 	}
@@ -106,7 +113,7 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 			claim += uint64(contentLength)
 		}
 	}
-	res, err := h.reserve(dirFD, claim)
+	res, err := h.volume().reserve(dirFD, claim)
 	if err != nil {
 		return err
 	}
@@ -123,8 +130,15 @@ func (h *handler) storeStream(comps []string, offset, contentLength int64, body 
 		if !known {
 			src = &spaceGuard{res: res, dirFD: dirFD, r: body, next: streamRecheckBytes}
 		}
-		if _, err := io.Copy(dst, src); err != nil {
+		if h.policy != nil {
+			src = archiveReader{h.ctx, src}
+		}
+		n, err := io.Copy(dst, src)
+		if err != nil {
 			return fmt.Errorf("copy body %q: %w", name, err)
+		}
+		if h.policy != nil && known && n != contentLength {
+			return errBadPath
 		}
 		return nil
 	})
@@ -283,7 +297,11 @@ func (h *handler) copyPrefix(dst io.Writer, dirFD int, parents []string, name st
 	if fi.Size() < n {
 		return errBadOffset
 	}
-	if _, err := io.CopyN(dst, f, n); err != nil {
+	var src io.Reader = f
+	if h.policy != nil {
+		src = archiveReader{h.ctx, f}
+	}
+	if _, err := io.CopyN(dst, src, n); err != nil {
 		return fmt.Errorf("copy prefix %q: %w", name, err)
 	}
 	return nil

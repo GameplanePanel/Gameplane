@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AuthCfg, AuthProvider, OIDCHelmProvider } from "@/lib/config";
-import { addedOverrideAdminGroups, normalizeAuthForSave } from "./RoleRulesEditor";
+import { addedOverrideAdminGroups, addsAdminFallback, normalizeAuthForSave, rulesInvalid } from "./RoleRulesEditor";
 
 const corp: AuthProvider = {
   name: "corp",
@@ -29,7 +29,7 @@ describe("normalizeAuthForSave", () => {
 
   it("keeps an old-form provider with no groups and a deny fallback in the old form", () => {
     // roleMappings: {} keeps mapping on, so deny still refuses unmatched
-    // users; roleRules: [] would turn mapping off and admit them as viewers.
+    // users; roleRules: [] would turn mapping off and keep existing users' roles.
     const provider: AuthProvider = { ...corp, roleMappings: {}, defaultRole: "deny" };
     const out = normalizeAuthForSave({ providers: [provider] });
     expect(out.providers[0]).toEqual(provider);
@@ -53,7 +53,45 @@ describe("normalizeAuthForSave", () => {
   });
 });
 
+describe("role review", () => {
+  it("requires a successful catalog for referenced roles without blocking an unmapped provider", () => {
+    expect(rulesInvalid([{group:"ops",role:"operator"}], "", ["operator"], false)).toBe(true);
+    expect(rulesInvalid([], "operator", ["operator"], false)).toBe(true);
+    expect(rulesInvalid([], "", [], false)).toBe(false);
+    expect(rulesInvalid([], "deny", [], false)).toBe(false);
+  });
+
+  it("recognizes a newly active admin fallback, with or without rules", () => {
+    const stored: AuthCfg = { providers: [] };
+    const draft: AuthCfg = { providers: [], helmOverride: { roleRules: [{group:"ops",role:"viewer"}], defaultRole:"admin" } };
+    expect(addsAdminFallback(draft,stored,helm)).toBe(true);
+    expect(addsAdminFallback(draft,draft,helm)).toBe(false);
+    expect(addsAdminFallback(draft,stored,{...helm,defaultRole:"admin"})).toBe(false);
+    expect(addsAdminFallback({providers:[],helmOverride:{roleRules:[],defaultRole:"admin"}},stored,helm)).toBe(true);
+  });
+
+  it("recognizes a newly exposed admin fallback on reset or removal of a viewer rule", () => {
+    const enabled = { ...helm, defaultRole: "admin" };
+    const disabled = { providers: [], helmOverride: { roleRules: [] } };
+    expect(addsAdminFallback({providers:[]}, disabled, enabled)).toBe(true);
+    expect(addsAdminFallback({providers:[]}, {
+      providers: [], helmOverride: { roleRules: [{ group: "guests", role: "viewer" }] },
+    }, enabled)).toBe(true);
+    expect(addsAdminFallback({providers:[]}, disabled, {...enabled,roleMappings:undefined,roleRules:[]})).toBe(false);
+  });
+});
+
 describe("addedOverrideAdminGroups", () => {
+  it("warns when an administrator rule starts winning for people who belong to both groups", () => {
+    const first = {group:"guests",role:"viewer"};
+    const second = {group:"ops",role:"admin"};
+    const prior = {providers:[],helmOverride:{roleRules:[first,second]}};
+    const next = {providers:[],helmOverride:{roleRules:[second,first]}};
+    expect(addedOverrideAdminGroups(next,prior,helm)).toEqual(["ops"]);
+    expect(addedOverrideAdminGroups(prior,next,helm)).toEqual([]);
+    expect(addedOverrideAdminGroups({providers:[]},prior,helm)).toEqual(["ops"]);
+  });
+
   it("reports a group whose first matching rule becomes admin after a reorder", () => {
     // Stored: "ops" first matches viewer; the admin rule for it is shadowed.
     const stored: AuthCfg = {

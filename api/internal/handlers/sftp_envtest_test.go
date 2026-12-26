@@ -15,9 +15,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
-	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
@@ -26,21 +26,12 @@ import (
 // real rbac middleware. Every request is made as a user holding perms on the default cluster.
 func sftpEnvtestServer(t *testing.T, store *db.Store, sessions *auth.SessionStore, perms ...string) *httptest.Server {
 	t.Helper()
-	set := map[string]struct{}{}
-	for _, p := range perms {
-		set[p] = struct{}{}
-	}
-	caller := &auth.User{ID: 1, Username: "admin", Role: "admin", Perms: map[string]map[string]map[string]struct{}{
-		scope.DefaultCluster: {"*": set},
-	}}
+	caller := sftpDutyActor(t, store, perms...)
 	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), caller)))
-		})
-	})
-	r.Use(rbac.Middleware(nil))
-	MountUsers(r, store, sessions, kube.NewRegistry(scope.DefaultCluster))
+	rt := &access.Runtime{Store: store, Registry: bindingTestRegistry()}
+	r.Use(testRuntimeSession(rt, caller))
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountUsers(r, store, sessions, rt.Registry)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv
@@ -98,6 +89,7 @@ func TestSFTPEnvtest_AdminListAndRevokeEndLiveSessions(t *testing.T) {
 	sessions := auth.NewSessionStore(store)
 	srv := sftpEnvtestServer(t, store, sessions, "users:read", "users:manage")
 	uid := sftpEnvtestUser(t, store)
+	pgBind(t, store, uid, assignedServersOnly)
 
 	key, err := sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t))
 	if err != nil {
@@ -158,6 +150,7 @@ func TestSFTPEnvtest_AdminRoutesNeedUsersManage(t *testing.T) {
 	store := newTestStore(t)
 	sessions := auth.NewSessionStore(store)
 	uid := sftpEnvtestUser(t, store)
+	pgBind(t, store, uid, assignedServersOnly)
 	key, err := sessions.AddSFTPKey(t.Context(), uid, "laptop", sftpTestEd25519Line(t))
 	if err != nil {
 		t.Fatalf("add key: %v", err)
@@ -179,6 +172,12 @@ func TestSFTPEnvtest_AdminRoutesNeedUsersManage(t *testing.T) {
 	if code, _ := sftpEnvtestCall(t, manager, http.MethodGet, fmt.Sprintf("/users/%d/sftp", uid)); code != http.StatusOK {
 		t.Errorf("users:manage GET admin view: status %d, want 200", code)
 	}
+	// The viewer role includes fleet reads this manager cannot confer.
+	pgBind(t, store, uid, "viewer")
+	if code, _ := sftpEnvtestCall(t, manager, http.MethodDelete, fmt.Sprintf("/users/%d/sftp/keys/%d", uid, key.ID)); code != http.StatusForbidden {
+		t.Fatalf("revoking a key above the manager's ceiling: status %d, want 403", code)
+	}
+	pgBind(t, store, uid, assignedServersOnly)
 	if code, _ := sftpEnvtestCall(t, manager, http.MethodDelete, fmt.Sprintf("/users/%d/sftp/keys/%d", uid, key.ID)); code != http.StatusNoContent {
 		t.Errorf("users:manage revokes a key: status %d, want 204", code)
 	}
@@ -189,6 +188,7 @@ func TestSFTPEnvtest_AdminUnknownUserAndKey(t *testing.T) {
 	sessions := auth.NewSessionStore(store)
 	srv := sftpEnvtestServer(t, store, sessions, "users:read", "users:manage")
 	uid := sftpEnvtestUser(t, store)
+	pgBind(t, store, uid, assignedServersOnly)
 
 	if code, _ := sftpEnvtestCall(t, srv, http.MethodGet, fmt.Sprintf("/users/%d/sftp", sftpAdminMissingUser)); code != http.StatusNotFound {
 		t.Errorf("unknown user GET: status %d, want 404", code)
@@ -207,6 +207,7 @@ func sftpEnvtestSelfServer(t *testing.T, store *db.Store, sessions *auth.Session
 	t.Helper()
 	caller := &auth.User{ID: uid, Username: "self", Role: "viewer", Perms: map[string]map[string]map[string]struct{}{}}
 	r := chi.NewRouter()
+	rt := &access.Runtime{Store: store, Registry: bindingTestRegistry()}
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			ctx := auth.WithUser(req.Context(), caller)
@@ -216,8 +217,8 @@ func sftpEnvtestSelfServer(t *testing.T, store *db.Store, sessions *auth.Session
 			next.ServeHTTP(w, req.WithContext(ctx))
 		})
 	})
-	r.Use(rbac.Middleware(nil))
-	MountUsers(r, store, sessions, kube.NewRegistry(scope.DefaultCluster))
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
+	MountUsers(r, store, sessions, rt.Registry)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv
@@ -325,40 +326,37 @@ func TestSFTPEnvtest_PasswordShownOnceAndRegenerateInvalidatesOld(t *testing.T) 
 		t.Fatalf("username: %v", err)
 	}
 
-	code, resp := sftpEnvtestSend(t, srv, http.MethodPost, "/users/me/sftp/password", `{"length":28}`)
-	if code != http.StatusOK {
-		t.Fatalf("generate: status %d body %s", code, resp)
+	type issuance struct {
+		Password  string    `json:"password"`
+		Length    int       `json:"length"`
+		CreatedAt time.Time `json:"createdAt"`
 	}
-	var first struct {
-		Password string `json:"password"`
-		Length   int    `json:"length"`
+	generate := func() issuance {
+		t.Helper()
+		code, resp := sftpEnvtestSend(t, srv, http.MethodPost, "/users/me/sftp/password", `{"length":28}`)
+		var out issuance
+		if err := json.Unmarshal([]byte(resp), &out); err != nil || code != http.StatusOK || len(out.Password) != 28 || out.Length != 28 || out.CreatedAt.IsZero() {
+			t.Fatalf("generate: status %d, bad issuance metadata or length (err %v)", code, err)
+		}
+		code, profile := sftpEnvtestCall(t, srv, http.MethodGet, "/users/me/sftp")
+		var view struct {
+			Password auth.SFTPPasswordInfo `json:"password"`
+		}
+		if code != http.StatusOK || strings.Contains(profile, out.Password) || json.Unmarshal([]byte(profile), &view) != nil ||
+			view.Password.Length != out.Length || !view.Password.CreatedAt.Equal(out.CreatedAt) {
+			t.Fatal("profile must return matching issuance metadata without the password")
+		}
+		return out
 	}
-	if err := json.Unmarshal([]byte(resp), &first); err != nil || first.Password == "" || first.Length != 28 {
-		t.Fatalf("generate response = %+v, %v", first, err)
-	}
-
-	// The clear text is returned once: the profile read carries the password's metadata, never the secret.
-	code, profile := sftpEnvtestCall(t, srv, http.MethodGet, "/users/me/sftp")
-	if code != http.StatusOK || strings.Contains(profile, first.Password) {
-		t.Fatalf("profile read after generate: status %d, leaks password: %v", code, strings.Contains(profile, first.Password))
-	}
-	if !strings.Contains(profile, `"length":28`) {
-		t.Errorf("profile read lacks password metadata: %s", profile)
-	}
+	first := generate()
 	if _, _, ok, err := sessions.VerifySFTPPassword(t.Context(), username, first.Password); err != nil || !ok {
 		t.Fatalf("first password does not verify: ok=%v err=%v", ok, err)
 	}
 
-	// Regenerating replaces the password: the old one stops verifying and the new one does.
-	code, resp = sftpEnvtestSend(t, srv, http.MethodPost, "/users/me/sftp/password", `{"length":24}`)
-	if code != http.StatusOK {
-		t.Fatalf("regenerate: status %d body %s", code, resp)
-	}
-	var second struct {
-		Password string `json:"password"`
-	}
-	if err := json.Unmarshal([]byte(resp), &second); err != nil || second.Password == "" || second.Password == first.Password {
-		t.Fatalf("regenerate response = %+v, %v", second, err)
+	// Two passwords of the same length must still be distinguishable.
+	second := generate()
+	if second.CreatedAt.Equal(first.CreatedAt) || second.Password == first.Password {
+		t.Fatal("regeneration reused a password or its creation time")
 	}
 	if _, _, ok, _ := sessions.VerifySFTPPassword(t.Context(), username, first.Password); ok {
 		t.Error("old password still verifies after regenerate")
@@ -375,6 +373,7 @@ func TestSFTPEnvtest_PasswordResetAndUserDeleteRevokeSessions(t *testing.T) {
 
 	// Password reset: an SFTP session opened before it stops resolving, because the reset bumps session_epoch.
 	uid := sftpEnvtestUser(t, store)
+	pgBind(t, store, uid, assignedServersOnly)
 	raw, _, err := sessions.IssueSFTPSession(t.Context(), uid, scope.DefaultCluster, "password", sftpEnvtestEpoch(t, store, uid))
 	if err != nil {
 		t.Fatalf("issue session: %v", err)
@@ -389,8 +388,9 @@ func TestSFTPEnvtest_PasswordResetAndUserDeleteRevokeSessions(t *testing.T) {
 		t.Error("SFTP session still resolves after the password reset")
 	}
 
-	// User removal (the account is the only "disable" the user table has): every SFTP session row goes.
+	// Deleting the account removes every SFTP session row.
 	gone := sftpEnvtestUser(t, store)
+	pgBind(t, store, gone, assignedServersOnly)
 	rawGone, _, err := sessions.IssueSFTPSession(t.Context(), gone, scope.DefaultCluster, "password", sftpEnvtestEpoch(t, store, gone))
 	if err != nil {
 		t.Fatalf("issue session for removal: %v", err)

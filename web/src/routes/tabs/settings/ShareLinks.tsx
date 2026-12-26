@@ -3,7 +3,6 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -11,7 +10,6 @@ import {
   ModalHeading,
   ModalBody,
   ModalFooter,
-  AlertDialog,
   AlertDialogBackdrop,
   AlertDialogContainer,
   AlertDialogDialog,
@@ -23,7 +21,6 @@ import {
   Table,
   Select,
   ListBox,
-  ListBoxItem,
   Label,
   Description,
   Switch,
@@ -34,6 +31,11 @@ import { AlertCircle, Calendar as CalendarIcon, Copy, Link2 } from "lucide-react
 import type { ShareLink } from "@/types";
 import { type ShareLinkCreateBody } from "@/lib/api";
 import { errorTextIntl } from "@/lib/errors";
+import { ErrorCard } from "@/components/ui/ErrorCard";
+import { sessionChanged } from "@/lib/browserSession";
+import { TextOption } from "@/components/ui/TextOption";
+import { accessReadRetry, transientReadFailure } from "@/lib/queryClient";
+import { getLinkStatus, useShareDisclosure } from "./useShareDisclosure";
 import { useFormat, type FormatApi } from "@/lib/i18n/format";
 import { useOptionalIntl } from "@/lib/i18n/format";
 import { defineMessage, defineMessages, type MessageDescriptor } from "react-intl";
@@ -158,18 +160,6 @@ function statusColor(status: string): "success" | "warning" | "danger" | "defaul
   return "default";
 }
 
-// Determine link status based on revocation first, then expiry. A null expiry means the link
-// never expires (FR-007), so it can never be reported "Expired". Revoked links are always Revoked
-// regardless of expiry (FR-010).
-function getLinkStatus(expiresAt: string | null, revokedAt?: string | null): string {
-  if (revokedAt !== null && revokedAt !== undefined) return "Revoked";
-  if (expiresAt === null) return "Active";
-  const expiry = new Date(expiresAt);
-  const now = new Date();
-  if (expiry <= now) return "Expired";
-  return "Active";
-}
-
 // Format date for display (e.g., "Jul 28, 2026"), or "Never" for a
 // no-expiry link (SC-004).
 function formatDate(dateStr: string | null, fmt: FormatApi, neverLabel: string): string {
@@ -188,7 +178,8 @@ interface CreateDialogProps {
   onOpenChange: (open: boolean) => void;
   serverName: string;
   ns?: string;
-  onLinkCreated?: (link: ShareLink) => void;
+  onLinkCreated: (link: ShareLink) => Promise<void>;
+  refresh: () => Promise<void>;
 }
 
 function CreateDialog({
@@ -197,6 +188,7 @@ function CreateDialog({
   serverName,
   ns,
   onLinkCreated,
+  refresh,
 }: CreateDialogProps) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: serverName, namespace: ns });
@@ -211,7 +203,9 @@ function CreateDialog({
     expiryChoice === "custom" && customDate !== "" && isLongLivedCustomDate(customDate);
 
   const create = useMutation({
-    mutationFn: () => {
+    gcTime: 0,
+    onError: refresh,
+    mutationFn: async () => {
       const body: ShareLinkCreateBody =
         expiryChoice === "never"
           ? { neverExpires: true, canStart }
@@ -221,11 +215,10 @@ function CreateDialog({
                 expiresAt: presetDaysToExpiresAt(PRESET_DAYS[expiryChoice]),
                 canStart,
               };
-      return Shares.create(serverName, body, ns);
-    },
-    onSuccess: (link) => {
+      // Return no secret to the shared mutation cache.
+      const link = await Shares.create(serverName, body, ns);
+      await onLinkCreated(link);
       onOpenChange(false);
-      onLinkCreated?.(link);
     },
   });
 
@@ -242,13 +235,12 @@ function CreateDialog({
   }
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop
-        isDismissable={!create.isPending}
-        isKeyboardDismissDisabled={create.isPending}
-      >
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!create.isPending} isKeyboardDismissDisabled={create.isPending}
+    >
       <ModalContainer>
-        <ModalDialog className="w-[480px] max-w-[480px]">
+        <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
           <ModalHeader>
             <ModalHeading>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.create_share_link_for_servername", defaultMessage: "Create share link for {serverName}", description: "Share links: sentence with serverName in ModalHeading" }, { serverName: serverName })}</ModalHeading>
             <Description className="text-sm leading-[21px] text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.anyone_with_this_link_can_check_the", defaultMessage: "Anyone with this link can check the server's status and connection address without signing in.", description: "Share links: description under the Create share link heading saying anyone with the link can view the server status and address without signing in" })}</Description>
@@ -268,9 +260,7 @@ function CreateDialog({
                 <Select.Popover>
                   <ListBox>
                     {EXPIRY_OPTIONS.map((opt) => (
-                      <ListBoxItem key={opt.value} id={opt.value}>
-                        {intl.formatMessage(opt.label)}
-                      </ListBoxItem>
+                      <TextOption key={opt.value} id={opt.value}>{intl.formatMessage(opt.label)}</TextOption>
                     ))}
                   </ListBox>
                 </Select.Popover>
@@ -326,7 +316,7 @@ function CreateDialog({
             )}
           </ModalBody>
 
-          <ModalFooter className="flex items-center justify-end gap-2">
+          <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
             <Button
               variant="ghost"
               size="sm"
@@ -349,8 +339,7 @@ function CreateDialog({
           </ModalFooter>
         </ModalDialog>
       </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }
 
@@ -358,10 +347,11 @@ function CreateDialog({
 interface CreatedDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  canCopy: () => boolean;
   link: ShareLink | null;
 }
 
-function CreatedDialog({ open, onOpenChange, link }: CreatedDialogProps) {
+function CreatedDialog({ open, onOpenChange, canCopy, link }: CreatedDialogProps) {
   const intl = useOptionalIntl();
   const [copied, setCopied] = useState(false);
 
@@ -370,6 +360,7 @@ function CreatedDialog({ open, onOpenChange, link }: CreatedDialogProps) {
   const url = `${window.location.origin}/share/${link.token}`;
 
   const handleCopy = async () => {
+    if (!canCopy()) return;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
@@ -380,68 +371,69 @@ function CreatedDialog({ open, onOpenChange, link }: CreatedDialogProps) {
   };
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable>
-        <ModalContainer>
-          <ModalDialog className="w-[480px] max-w-[480px]">
-            <ModalHeader>
-              <ModalHeading>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.share_link_created", defaultMessage: "Share link created", description: "Share links: heading of the dialog shown after a share link is created" })}</ModalHeading>
-              <Description className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.send_this_to_your_friend_it_works", defaultMessage: "Send this to your friend. It works without a Gameplane account.", description: "Share links: description in the created-link dialog telling the user to send the link to a friend, who needs no Gameplane account" })}</Description>
-            </ModalHeader>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable
+    >
+      <ModalContainer>
+        <ModalDialog className="w-[480px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere]">
+          <ModalHeader>
+            <ModalHeading>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.share_link_created", defaultMessage: "Share link created", description: "Share links: heading of the dialog shown after a share link is created" })}</ModalHeading>
+            <Description className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.send_this_to_your_friend_it_works", defaultMessage: "Send this to your friend. It works without a Gameplane account.", description: "Share links: description in the created-link dialog telling the user to send the link to a friend, who needs no Gameplane account" })}</Description>
+          </ModalHeader>
 
-            <ModalBody className="gap-4">
+          <ModalBody className="gap-4">
 
-              <div className="rounded-lg border-2 border-warning bg-warning/10 p-3">
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="h-5 w-5 shrink-0 text-warning-soft-foreground" />
-                  <div className="text-sm text-warning-soft-foreground">
-                    <strong>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.you_will_not_see_this_link_again", defaultMessage: "You will not see this link again", description: "Share links: bold warning title in the created-link dialog saying the link cannot be seen again" })}</strong>
-                    <p className="mt-1">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.gameplane_stores_only_a_one_way_hash_of", defaultMessage: "Gameplane stores only a one-way hash of the token, so it can't be shown or recovered after you close this dialog. Copy it now.", description: "Share links: warning text under the title saying only a hash of the token is stored, so the link cannot be shown again and must be copied now" })}</p>
-                  </div>
+            <div className="rounded-lg border-2 border-warning bg-warning/10 p-3">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="h-5 w-5 shrink-0 text-warning-soft-foreground" />
+                <div className="text-sm text-warning-soft-foreground">
+                  <strong>{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.you_will_not_see_this_link_again", defaultMessage: "You will not see this link again", description: "Share links: bold warning title in the created-link dialog saying the link cannot be seen again" })}</strong>
+                  <p className="mt-1">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.gameplane_stores_only_a_one_way_hash_of", defaultMessage: "Gameplane stores only a one-way hash of the token, so it can't be shown or recovered after you close this dialog. Copy it now.", description: "Share links: warning text under the title saying only a hash of the token is stored, so the link cannot be shown again and must be copied now" })}</p>
                 </div>
               </div>
+            </div>
 
-              <div className="relative rounded-lg border border-divider bg-surface p-2.5 px-3.5 pr-10">
-                <div className="break-all font-mono text-[13px] text-foreground">{url}</div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="absolute right-1 top-1 h-7 w-7 min-w-0 p-0"
-                  aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copy_url", defaultMessage: "Copy URL", description: "Share links: icon-only button in the created-link box that copies the URL; read by screen readers; keep it short" })}
-                  onPress={handleCopy}
-                >
-                  <Copy className="h-4 w-4" />
-                </Button>
-              </div>
-              <dl className="flex items-baseline gap-2 text-sm">
-                <dt className="text-muted">{intl.formatMessage(LINK_ID_LABEL)}</dt>
-                <dd className="font-mono">{link.id}</dd>
-              </dl>
-            </ModalBody>
-
-            <ModalFooter className="flex items-center justify-end gap-2">
+            <div className="relative rounded-lg border border-divider bg-surface p-2.5 px-3.5 pr-10">
+              <div className="break-all font-mono text-[13px] text-foreground">{url}</div>
               <Button
+                variant="ghost"
                 size="sm"
-                variant="outline"
-                className="gap-[5px] text-[13px]"
+                className="absolute right-1 top-1 h-7 w-7 min-w-0 p-0"
+                aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copy_url", defaultMessage: "Copy URL", description: "Share links: icon-only button in the created-link box that copies the URL; read by screen readers; keep it short" })}
                 onPress={handleCopy}
               >
-                <Copy className="h-3.5 w-3.5" />
-                {copied
-                  ? intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copied", defaultMessage: "Copied!", description: "Share links: copy button label briefly shown after the link was copied" })
-                  : intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copy_link", defaultMessage: "Copy link", description: "Share links: button that copies the created share link" })}
+                <Copy className="h-4 w-4" />
               </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                className="gap-[5px] text-[13px]"
-                onPress={() => onOpenChange(false)}
-              >{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.done", defaultMessage: "Done", description: "Button that closes the link-created dialog" })}</Button>
-            </ModalFooter>
-          </ModalDialog>
-        </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+            </div>
+            <dl className="flex items-baseline gap-2 text-sm">
+              <dt className="text-muted">{intl.formatMessage(LINK_ID_LABEL)}</dt>
+              <dd className="font-mono">{link.id}</dd>
+            </dl>
+          </ModalBody>
+
+          <ModalFooter className="flex-wrap flex items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-[5px] text-[13px]"
+              onPress={handleCopy}
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {copied
+                ? intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copied", defaultMessage: "Copied!", description: "Share links: copy button label briefly shown after the link was copied" })
+                : intl.formatMessage({ id: "web.routes.tabs.settings.share_links.copy_link", defaultMessage: "Copy link", description: "Share links: button that copies the created share link" })}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              className="gap-[5px] text-[13px]"
+              onPress={() => onOpenChange(false)}
+            >{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.done", defaultMessage: "Done", description: "Button that closes the link-created dialog" })}</Button>
+          </ModalFooter>
+        </ModalDialog>
+      </ModalContainer>
+    </ModalBackdrop>
   );
 }
 
@@ -452,7 +444,7 @@ interface RevokeDialogProps {
   linkId: string | null;
   serverName: string;
   ns?: string;
-  onRevoked?: () => void;
+  refresh: () => Promise<void>;
 }
 
 function RevokeDialog({
@@ -461,7 +453,7 @@ function RevokeDialog({
   linkId,
   serverName,
   ns,
-  onRevoked,
+  refresh,
 }: RevokeDialogProps) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name: serverName, namespace: ns });
@@ -469,20 +461,17 @@ function RevokeDialog({
   const { Shares } = resourceClient;
   const revoke = useMutation({
     mutationFn: () => (linkId ? Shares.revoke(serverName, linkId, ns) : Promise.reject()),
-    onSuccess: () => {
-      onOpenChange(false);
-      onRevoked?.();
-    },
+    onSuccess: () => onOpenChange(false),
+    onSettled: refresh,
   });
 
   return (
-    <AlertDialog isOpen={open} onOpenChange={onOpenChange}>
-      <AlertDialogBackdrop
-        isDismissable={!revoke.isPending}
-        isKeyboardDismissDisabled={revoke.isPending}
-      >
+    <AlertDialogBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!revoke.isPending} isKeyboardDismissDisabled={revoke.isPending}
+    >
       <AlertDialogContainer>
-        <AlertDialogDialog className="w-[440px] max-w-[440px] gap-0 rounded-[12px] p-5">
+        <AlertDialogDialog className="w-[440px] max-w-[calc(100vw-2rem)] [overflow-wrap:anywhere] gap-0 rounded-[12px] p-5">
           <AlertDialogHeader className="m-0 p-0">
             <div className="flex items-center gap-3">
               <AlertDialogIcon status="danger" className="shrink-0">
@@ -503,7 +492,7 @@ function RevokeDialog({
             </div>
           </AlertDialogBody>
 
-          <AlertDialogFooter className="m-0 flex items-center justify-end gap-2 p-0 pt-5">
+          <AlertDialogFooter className="flex-wrap m-0 flex items-center justify-end gap-2 p-0 pt-5">
             <Button
               variant="ghost"
               size="sm"
@@ -523,31 +512,43 @@ function RevokeDialog({
           </AlertDialogFooter>
         </AlertDialogDialog>
       </AlertDialogContainer>
-      </AlertDialogBackdrop>
-    </AlertDialog>
+    </AlertDialogBackdrop>
   );
 }
 
 // Main component
 export function ShareLinksSection({ name, ns }: ShareLinksProps) {
   const intl = useOptionalIntl();
+  const resourceTarget = useResourceTarget({ name, namespace: ns });
+  const resourceClient = useResourceClient(resourceTarget);
+  const owner = useResourceAccess()?.isOwner === true;
+  const list = useQuery({
+    queryKey: resourceKey(resourceTarget, "sharelinks", name, ns),
+    queryFn: ({ signal }) => resourceClient.withSignal(signal).Shares.list(name, ns),
+    enabled: owner && !!name,
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    ...accessReadRetry,
+  });
+  if (!owner || sessionChanged()) return null;
+  if (list.isError && (!list.data || !transientReadFailure(list.error))) {
+    return <ErrorCard message={errorTextIntl(intl, list.error)} onRetry={() => void list.refetch()} />;
+  }
+  return <OwnerLinks key={JSON.stringify(resourceTarget)} name={name} ns={ns} links={list.data} isLoading={list.isLoading} />;
+}
+
+function OwnerLinks({ name, ns, links, isLoading }: ShareLinksProps & { links?: ShareLink[]; isLoading: boolean }) {
+  const intl = useOptionalIntl();
   const fmt = useFormat();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
   const resourceClient = useResourceClient(resourceTarget);
-  const access = useResourceAccess();
   const qc = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
-  const [createdLink, setCreatedLink] = useState<ShareLink | null>(null);
-  const [createdOpen, setCreatedOpen] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [revokeId, setRevokeId] = useState<string | null>(null);
   const queryKey = resourceKey(resourceTarget, "sharelinks", name, ns);
-
-  const { data: links, isLoading } = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Shares.list(name, ns),
-    enabled: !!name,
-  });
+  const disclosure = useShareDisclosure(queryKey, links);
 
   const changeStart = useMutation({
     mutationFn: async ({ id, canStart }: { id: string; canStart: boolean }) => {
@@ -565,15 +566,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
 
   const neverLabel = intl.formatMessage({ id: "web.routes.tabs.settings.share_links.never", defaultMessage: "Never", description: "Share links: table cell for a link's expiry when the link never expires" });
 
-  const handleLinkCreated = (link: ShareLink) => {
-    setCreatedLink(link);
-    setCreatedOpen(true);
-    void qc.invalidateQueries({ queryKey });
-  };
-
-  const handleRevoked = () => {
-    void qc.invalidateQueries({ queryKey });
-  };
+  const refresh = () => qc.invalidateQueries({ queryKey, exact: true });
 
   const empty = !isLoading && (!links || links.length === 0);
 
@@ -586,7 +579,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
             ? intl.formatMessage({ id: "web.routes.tabs.settings.share_links.wake_permission_hint", defaultMessage: "Let people without a Gameplane account check this server's status and address. Turn on Can start to let anyone with that link wake the server.", description: "Share links: explains the effect of the Can start switch on everyone with the existing URL" })
             : intl.formatMessage({ id: "web.routes.tabs.settings.share_links.let_people_without_a_gameplane_account", defaultMessage: "Let people without a Gameplane account check this server's status and connection address. Only the owner can create or revoke links.", description: "Share links: hint under the Share links heading saying people without an account can check the status and address, and only the owner can create or revoke links" })}</p>
         </div>
-        <Button variant="primary" size="sm" isDisabled={!access?.isOwner} onPress={() => setCreateOpen(true)}>
+        <Button variant="primary" size="sm" onPress={() => setCreateOpen(true)}>
           <Link2 className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.create_link", defaultMessage: "Create link", description: "Button that opens the create-link dialog" })}</Button>
       </div>
 
@@ -599,7 +592,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
             variant="primary"
             size="sm"
             className="mt-4"
-            isDisabled={!access?.isOwner} onPress={() => setCreateOpen(true)}
+            onPress={() => setCreateOpen(true)}
           >
             <Link2 className="h-4 w-4" />{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.create_link", defaultMessage: "Create link", description: "Button that opens the create-link dialog" })}</Button>
         </div>
@@ -622,7 +615,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
                     <Table.Cell>{formatDate(link.createdAt, fmt, neverLabel)}</Table.Cell>
                     <Table.Cell>{formatDate(link.expiresAt, fmt, neverLabel)}</Table.Cell>
                     <Table.Cell>
-                      {access?.isOwner && getLinkStatus(link.expiresAt, link.revokedAt) === "Active" ? (
+                      {getLinkStatus(link.expiresAt, link.revokedAt) === "Active" ? (
                         <Switch
                           size="sm"
                           aria-label={intl.formatMessage({ id: "web.routes.tabs.settings.share_links.edit_wake_permission", defaultMessage: "Allow anyone with link {id} to wake the server", description: "Accessible name of the wake permission switch for the given share link ID" }, { id: link.id })}
@@ -661,7 +654,6 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
                           variant="danger-soft"
                           size="sm"
                           onPress={() => {
-                            if (!access?.isOwner) return;
                             setRevokeId(link.id);
                             setRevokeOpen(true);
                           }}
@@ -678,6 +670,9 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
           </Table.Root>
       )}
 
+      {disclosure.unconfirmed && (
+        <p role="alert" className="text-sm text-danger">{intl.formatMessage({ id: "web.routes.tabs.settings.share_links.confirm_failed", defaultMessage: "Could not confirm the new link. Check the list and revoke any unused link before trying again.", description: "Share links: the server accepted the request, but the owner could not confirm the new link before seeing its URL" })}</p>
+      )}
       {changeStart.isError && (
         <p role="alert" className="text-sm text-danger">{errorTextIntl(intl, changeStart.error, intl.formatMessage({ id: "web.routes.tabs.settings.share_links.wake_permission_failed", defaultMessage: "Could not change the link's wake permission.", description: "Share links: error shown when updating the start permission fails" }))}</p>
       )}
@@ -687,10 +682,14 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
         onOpenChange={setCreateOpen}
         serverName={name}
         ns={ns}
-        onLinkCreated={handleLinkCreated}
+        onLinkCreated={disclosure.confirm}
+        refresh={refresh}
       />
 
-      <CreatedDialog open={createdOpen} onOpenChange={setCreatedOpen} link={createdLink} />
+      {disclosure.visible && (
+        <CreatedDialog open onOpenChange={open => { if (!open) disclosure.dismiss(); }}
+          link={disclosure.visible} canCopy={disclosure.canCopy} />
+      )}
 
       <RevokeDialog
         open={revokeOpen}
@@ -698,7 +697,7 @@ export function ShareLinksSection({ name, ns }: ShareLinksProps) {
         linkId={revokeId}
         serverName={name}
         ns={ns}
-        onRevoked={handleRevoked}
+        refresh={refresh}
       />
     </div>
   );

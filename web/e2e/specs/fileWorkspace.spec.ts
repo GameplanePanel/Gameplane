@@ -1,5 +1,28 @@
 import { expect, test } from "@playwright/test";
 
+test("keeps Files controls in view on a narrow phone", async ({ page }) => {
+  test.skip(process.env.GAMEPLANE_E2E_TARGET === "live", "Uses the mock server volume.");
+  await page.setViewportSize({ width: 320, height: 900 });
+  const buttonsInView = async (...names: string[]) => {
+    for (const name of names) {
+      // Visibility alone accepts buttons clipped by the editor or outside
+      // the viewport. Do not scroll the toolbar to reach them.
+      await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+  };
+  const files = "/servers/alpha?cluster=local&ns=gameplane-games&file=";
+  await page.goto(files + "%2F");
+  await buttonsInView("New file", "New folder", "Upload", "Refresh");
+  await page.getByRole("checkbox", { name: /^Select .*server\.properties$/ }).check();
+  await buttonsInView("Download ZIP", "Create ZIP", "Delete selected");
+
+  const folder = "configuration".repeat(4);
+  const filename = "serverconfiguration".repeat(3) + ".properties";
+  await page.goto(files + encodeURIComponent("/" + folder + "/" + filename));
+  await buttonsInView(folder, "Back to files", "Download", "Delete", "Save");
+  await expect(page.getByText(filename, { exact: true })).toBeInViewport({ ratio: 1 });
+});
+
 test("opens an unlisted file directly and autosaves it in the local editor", async ({ page }) => {
   test.skip(process.env.GAMEPLANE_E2E_TARGET === "live", "Uses the mock server volume.");
   await page.goto("/servers/alpha?cluster=local&ns=gameplane-games&file=%2Fconfig%2F%2Funlisted.txt");

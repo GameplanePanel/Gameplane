@@ -165,6 +165,7 @@ func retentionBackupWithSnapshotFinalizer(name string, year int) *gameplanev1alp
 		ObjectMeta: metav1.ObjectMeta{
 			Name:       name,
 			Namespace:  "ns",
+			UID:        types.UID("backup-" + name),
 			Labels:     map[string]string{"gameplane.local/backup-schedule": "sched"},
 			Finalizers: []string{gameplanev1alpha1.BackupSnapshotFinalizer},
 		},

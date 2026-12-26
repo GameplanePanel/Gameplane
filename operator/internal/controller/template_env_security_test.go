@@ -51,6 +51,10 @@ func TestValidateTemplateEnvSourcesSecurity(t *testing.T) {
 	}
 	objs := []corev1.Secret{
 		{
+			ObjectMeta: metav1.ObjectMeta{Name: "alpha-login", Namespace: "games", OwnerReferences: ownedBy("alpha-uid")},
+			Data:       map[string][]byte{"password": []byte("app")},
+		},
+		{
 			ObjectMeta: metav1.ObjectMeta{Name: "alpha-rcon", Namespace: "games", OwnerReferences: ownedBy("alpha-uid")},
 			Data:       map[string][]byte{"password": []byte("own")},
 		},
@@ -141,12 +145,23 @@ func TestValidateTemplateEnvSourcesSecurity(t *testing.T) {
 			wantErr: "does-not-exist",
 		},
 		{
+			name:    "generated credentials cannot become template env",
+			tmpl:    tmplWith(tmplEnvSecretRef("RCON", "alpha-rcon")),
+			wantErr: "reserved for a different purpose",
+		},
+		{
+			name:    "generated credentials cannot become version env",
+			tmpl:    tmplWith(),
+			ver:     verWith(tmplEnvSecretRef("RCON_VERSION", "alpha-rcon")),
+			wantErr: "reserved for a different purpose",
+		},
+		{
 			name: "server-owned secret and configmap pass",
 			tmpl: tmplWith(
-				tmplEnvSecretRef("RCON", "alpha-rcon"),
+				tmplEnvSecretRef("RCON", "alpha-login"),
 				tmplEnvConfigMapRef("MOTD", "alpha-config"),
 			),
-			ver: verWith(tmplEnvSecretRef("RCON_VERSION", "alpha-rcon")),
+			ver: verWith(tmplEnvSecretRef("RCON_VERSION", "alpha-login")),
 		},
 		{
 			name: "plain env values pass",

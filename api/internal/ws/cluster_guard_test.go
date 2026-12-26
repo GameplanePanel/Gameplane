@@ -51,23 +51,14 @@ func TestRejectRemoteCluster_TableDriven(t *testing.T) {
 	}
 }
 
-// TestMount_RejectsNonLocalCluster proves the guard is actually wired onto
-// the real Mount() routes — not just unit-tested in isolation — across a
-// representative sample of the proxy, action, and mod routes.
+// Legacy status and action mounts without a configured gateway reject a
+// remote selection. File and content routes first require live admission.
 func TestMount_RejectsNonLocalCluster(t *testing.T) {
 	r := chi.NewRouter()
 	Mount(r, nil, "", "", "")
 	cases := []struct{ method, path string }{
-		{"GET", "/ws/servers/alpha/console"},
-		{"GET", "/ws/servers/alpha/logs"},
-		{"GET", "/servers/alpha/logs/download"},
-		{"GET", "/servers/alpha/logs/history"},
-		{"GET", "/servers/alpha/files/list"},
 		{"POST", "/servers/alpha/actions/run"},
 		{"GET", "/servers/alpha/status"},
-		{"GET", "/servers/alpha/mods"},
-		{"POST", "/servers/alpha/mods/install"},
-		{"DELETE", "/servers/alpha/mods"},
 	}
 	for _, tc := range cases {
 		rr := httptest.NewRecorder()
@@ -99,57 +90,67 @@ func TestMount_LocalClusterStillReachesHandler(t *testing.T) {
 	}
 }
 
-// TestMountAttach_RejectsUnknownCluster covers the PTY console route,
-// which resolves the selected cluster's kubeconfig rather than using the
-// home-cluster agent proxy. Registered remote targets are tested separately.
-func TestMountAttach_RejectsUnknownCluster(t *testing.T) {
+func TestMountedTransfersRequireDispatchBeforeBackendLookup(t *testing.T) {
+	reg := streamTestRegistry(&kube.Client{})
 	r := chi.NewRouter()
-	mountAttach(r, streamTestRegistry(&kube.Client{}))
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/console-pty?cluster=remote-1", nil)
-	r.ServeHTTP(rr, req)
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400", rr.Code)
+	Mount(r, reg, "", "", "", AgentGatewayOptions{Namespace: "control"})
+	for _, route := range []struct{ method, path string }{
+		{"GET", "files/list"}, {"GET", "files/download"}, {"GET", "files/archive"},
+		{"POST", "files/create"}, {"POST", "files/rename"}, {"PUT", "files/stream"},
+		{"GET", "mods"}, {"POST", "mods/install"}, {"POST", "mods/upload"}, {"DELETE", "mods"},
+	} {
+		for _, q := range []string{"", "?cluster=local", "?cluster=missing"} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), route.method, "/servers/alpha/"+route.path+q, nil)
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("unbound %s %s%s returned %d", route.method, route.path, q, rec.Code)
+			}
+		}
 	}
 }
 
-// TestMountAttach_LocalClusterReachesHandler proves an absent cluster
-// selector still reaches attachProxy.handle — it then fails
-// websocket.Accept (this is a plain HTTP request, not a real upgrade),
-// but that failure is never a 501.
-func TestMountAttach_LocalClusterReachesHandler(t *testing.T) {
+func TestMountedStreamsRequireServerDispatch(t *testing.T) {
+	k := &kube.Client{}
+	reg := streamTestRegistry(k)
 	r := chi.NewRouter()
-	mountAttach(r, streamTestRegistry(&kube.Client{}))
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/console-pty", nil)
-	r.ServeHTTP(rr, req)
-	if rr.Code == http.StatusNotImplemented {
-		t.Fatal("got 501, guard should have passed an absent cluster selector through to the handler")
+	Mount(r, reg, "", "", "")
+	for _, path := range []string{
+		"/ws/servers/alpha/logs", "/ws/servers/alpha/logs/pod", "/ws/servers/alpha/console", "/ws/servers/alpha/console-pty",
+		"/servers/alpha/logs/history", "/servers/alpha/logs/pod/history", "/servers/alpha/logs/download",
+	} {
+		for _, query := range []string{"", "?cluster=remote-1"} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path+query, nil)
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("unbound %s%s returned %d", path, query, rec.Code)
+			}
+		}
 	}
 }
 
-// TestMountPodLogs_RejectsUnknownCluster mirrors the attach guard for the
-// other Kubernetes-API-direct route; registered remote targets are tested separately.
-func TestMountPodLogs_RejectsUnknownCluster(t *testing.T) {
+func TestMountedPodStreamsResolveOnlyAuthorizedClients(t *testing.T) {
+	reg := streamTestRegistry(&kube.Client{})
+	_, authorize := logSession(t, reg, "local", `[{"action":"server.view"},{"action":"logs.live"},{"action":"console.send"}]`)
 	r := chi.NewRouter()
-	mountPodLogs(r, streamTestRegistry(&kube.Client{}))
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/logs/pod?cluster=remote-1", nil)
-	r.ServeHTTP(rr, req)
-	if rr.Code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400", rr.Code)
-	}
-}
-
-// TestMountPodLogs_LocalClusterReachesHandler is the pod-logs twin of
-// TestMountAttach_LocalClusterReachesHandler.
-func TestMountPodLogs_LocalClusterReachesHandler(t *testing.T) {
-	r := chi.NewRouter()
-	mountPodLogs(r, streamTestRegistry(&kube.Client{}))
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ws/servers/alpha/logs/pod", nil)
-	r.ServeHTTP(rr, req)
-	if rr.Code == http.StatusNotImplemented {
-		t.Fatal("got 501, guard should have passed an absent cluster selector through to the handler")
+	r.Use(authorize)
+	mountAttach(r, reg)
+	mountPodLogs(r, reg)
+	for _, path := range []string{"/ws/servers/alpha/console-pty", "/ws/servers/alpha/logs/pod"} {
+		for _, tc := range []struct {
+			query string
+			want  int
+		}{
+			// A plain HTTP request reaches the upgrade check only on the authorized target.
+			{"", http.StatusUpgradeRequired},
+			{"?cluster=remote-1", http.StatusNotFound},
+		} {
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path+tc.query, nil))
+			if rec.Code != tc.want {
+				t.Errorf("%s%s returned %d, want %d", path, tc.query, rec.Code, tc.want)
+			}
+		}
 	}
 }

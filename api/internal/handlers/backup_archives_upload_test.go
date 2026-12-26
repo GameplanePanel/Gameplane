@@ -71,7 +71,7 @@ func fakeRestoreClient(objs ...runtime.Object) *kube.Client {
 		kube.GVRBackupExport: "BackupExportList",
 		kube.GVRs["servers"]: "GameServerList",
 	}
-	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scm, gvkr, objs...)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scm, gvkr, archiveObjects(objs)...)
 	return &kube.Client{Dynamic: dyn, Typed: kubefake.NewClientset()}
 }
 
@@ -94,7 +94,7 @@ func newUploadRestoreFixture(name, phase string, generation int64, confirmed boo
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "Restore",
-		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace, "uid": testRestoreUID, "generation": generation},
+		"metadata":   map[string]any{"annotations": map[string]any{kube.RecoveryServerUID: "server-uid"}, "name": name, "namespace": scope.DefaultNamespace, "uid": testRestoreUID, "generation": generation, "resourceVersion": "44"},
 		"spec": map[string]any{
 			"serverRef": map[string]any{"name": "alpha"},
 			"upload":    map[string]any{"fileName": "a.tar.gz", "format": "tar.gz", "declaredBytes": int64(len(testUploadBody)), "confirmed": confirmed},
@@ -136,18 +136,19 @@ func restoreCreateReactor(phase, receiver, message string, onCreate func()) clie
 	}
 }
 
-func newUploadTestHandler(t *testing.T, store *db.Store, k *kube.Client) *backupArchiveHandler {
+func newUploadTestHandler(t *testing.T, store *db.Store, k *kube.Client) *archiveTestHandler {
 	t.Helper()
 	reg := kube.NewRegistry(scope.DefaultCluster)
 	reg.Set(scope.DefaultCluster, k)
-	h := newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3})
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3}))
 	h.pollInterval = 2 * time.Millisecond
 	h.startTimeout = 2 * time.Second
 	return h
 }
 
-func newUploadTestRouter(h *backupArchiveHandler) *chi.Mux {
+func newUploadTestRouter(h *archiveTestHandler) *chi.Mux {
 	r := chi.NewRouter()
+	r.Use(h.authorized)
 	r.Post("/restores:upload", h.upload)
 	r.Post("/restores/{name}:confirm", h.confirm)
 	return r
@@ -328,8 +329,9 @@ func TestRestoreUploadLocalHappyPathStreamsAndAccepts(t *testing.T) {
 	}
 	var out struct {
 		Restore string `json:"restore"`
+		UID     string `json:"restoreUid"`
 	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil || out.Restore != testRestoreName {
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil || out.Restore != testRestoreName || out.UID != testRestoreUID {
 		t.Fatalf("body %q, want restore %s", rr.Body, testRestoreName)
 	}
 	if gotPath != "/upload/"+testRestoreUID {
@@ -358,7 +360,7 @@ func TestRestoreUploadRemoteRoutesThroughGateway(t *testing.T) {
 	reg.Set(scope.DefaultCluster, home)
 	reg.Set("remote", remote)
 	gateway := &fakeRestoreUploadGateway{}
-	h := newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3})
+	h := archiveFixture(t, store, newBackupArchiveHandler(reg, audit.New(store), BackupArchiveConfig{MaxConcurrentExports: 3}))
 	h.pollInterval = 2 * time.Millisecond
 	h.startTimeout = 2 * time.Second
 	h.uploads = gateway
@@ -467,24 +469,69 @@ func doConfirm(t *testing.T, h http.Handler, name, body string) *httptest.Respon
 	return rr
 }
 
+func TestRestoreConfirmRequiresReviewedObjectAndCurrentAuthority(t *testing.T) {
+	const valid = `{"uid":"` + testRestoreUID + `","generation":3}`
+	for _, tc := range []struct {
+		name, body, serverUID string
+	}{
+		{"missing-uid", `{"generation":3}`, "server-uid"},
+		{"replacement-restore", `{"uid":"earlier","generation":3}`, "server-uid"},
+		{"missing-target", valid, ""},
+		{"replacement-target", valid, "earlier"},
+		{"conflicting-targets", valid, "server-uid"},
+		{"revoked-session", valid, "server-uid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restore := newUploadRestoreFixture("staged", "AwaitingConfirmation", 3, false)
+			restore.SetAnnotations(map[string]string{kube.RecoveryServerUID: tc.serverUID})
+			if tc.name == "conflicting-targets" {
+				if err := unstructured.SetNestedField(restore.Object, "old", "status", "recoveryPlan", "targetUID"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store := newTestStore(t)
+			k := fakeRestoreClient(restore)
+			dyn := k.Dynamic.(*dynamicfake.FakeDynamicClient)
+			h := newUploadTestHandler(t, store, k)
+			if tc.name == "revoked-session" {
+				dyn.PrependReactor("get", "restores", func(clienttesting.Action) (bool, runtime.Object, error) {
+					if _, err := store.DB.ExecContext(t.Context(), "UPDATE users SET session_epoch=session_epoch+1 WHERE id=?", h.actor.ID); err != nil {
+						t.Fatal(err)
+					}
+					return false, nil, nil
+				})
+			}
+			rr := doConfirm(t, newUploadTestRouter(h), "staged", tc.body)
+			if rr.Code != http.StatusNotFound {
+				t.Fatalf("confirmation returned %d %s", rr.Code, rr.Body)
+			}
+			for _, a := range dyn.Actions() {
+				if a.GetVerb() == "patch" {
+					t.Fatal("attempted to confirm an unavailable restore")
+				}
+			}
+		})
+	}
+}
+
 func TestRestoreConfirmWrongPhaseIs409(t *testing.T) {
 	store := newTestStore(t)
 	h := newUploadTestHandler(t, store, newConfirmFixtureClient("Receiving", 1))
-	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"generation":1}`)
+	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"uid":"`+testRestoreUID+`","generation":1}`)
 	expectBackupRefusal(t, rr, http.StatusConflict, "server.restore.confirm.not_ready")
 }
 
 func TestRestoreConfirmWrongGenerationIs409(t *testing.T) {
 	store := newTestStore(t)
 	h := newUploadTestHandler(t, store, newConfirmFixtureClient("AwaitingConfirmation", 3))
-	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"generation":2}`)
+	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"uid":"`+testRestoreUID+`","generation":2}`)
 	expectBackupRefusal(t, rr, http.StatusConflict, "server.restore.confirm.not_ready")
 }
 
 func TestRestoreConfirmBadBodyIs400(t *testing.T) {
 	store := newTestStore(t)
 	h := newUploadTestHandler(t, store, newConfirmFixtureClient("AwaitingConfirmation", 3))
-	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"generation":0}`)
+	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"uid":"`+testRestoreUID+`","generation":0}`)
 	expectBackupRefusal(t, rr, http.StatusBadRequest, "server.restore.confirm.bad_request")
 }
 
@@ -492,7 +539,7 @@ func TestRestoreConfirmSetsConfirmedAndAudits(t *testing.T) {
 	store := newTestStore(t)
 	k := newConfirmFixtureClient("AwaitingConfirmation", 3)
 	h := newUploadTestHandler(t, store, k)
-	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"generation":3}`)
+	rr := doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"uid":"`+testRestoreUID+`","generation":3}`)
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("status %d, want 202; body=%s", rr.Code, rr.Body)
 	}
@@ -513,7 +560,7 @@ func TestRestoreConfirmSetsConfirmedAndAudits(t *testing.T) {
 func TestRestoreConfirmRefusalIsAudited(t *testing.T) {
 	store := newTestStore(t)
 	h := newUploadTestHandler(t, store, newConfirmFixtureClient("Receiving", 1))
-	_ = doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"generation":1}`)
+	_ = doConfirm(t, newUploadTestRouter(h), "alpha-restore-1", `{"uid":"`+testRestoreUID+`","generation":1}`)
 	rows := readBackupAuditRows(t, store)
 	if len(rows) != 1 || rows[0].Path != "/restores/alpha-restore-1:confirm" || rows[0].Status != http.StatusConflict {
 		t.Fatalf("audit rows %+v, want one 409 refusal row", rows)

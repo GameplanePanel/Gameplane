@@ -3,6 +3,7 @@ import type { IntlShape } from "react-intl";
 import type { GameServer, GameTemplate } from "@/types";
 import { activeVersion } from "./capabilities";
 import { memQuantityBytes } from "./quantity";
+import { credentialEnvironment } from "./configCredentials";
 import { CONFIG_REDACTED_MARKER, validateConfig, type ConfigError, type ConfigField } from "./validation";
 
 const heapNames = ["INIT_MEMORY", "MAX_MEMORY"] as const;
@@ -13,7 +14,7 @@ function configEnvName(field: ConfigField): string {
 }
 
 export function isJvmField(field: ConfigField): boolean {
-  if (field.target === "file") return false;
+  if (field.target === "file" || field.contentControl) return false;
   const name = configEnvName(field);
   if (name === "USE_AIKAR_FLAGS") return field.type === "bool";
   return field.type === "string" && ["INIT_MEMORY", "MAX_MEMORY", "JVM_OPTS", "JVM_XX_OPTS"].includes(name);
@@ -58,10 +59,12 @@ export function jvmStartup(template: GameTemplate | undefined, server: GameServe
   // Resolve the operator's environment layers before applying the launcher's
   // MEMORY fallback. null means a valueFrom or expansion is unknown here.
   const base = [...(template?.spec.env ?? []), ...(version?.env ?? [])];
+  const secrets = template && credentialEnvironment(template);
   const envField = (name: string) => template?.spec.configSchema?.find((f) => f.target !== "file" && configEnvName(f) === name);
   const resolveEnv = (name: string, fallback: string | null): string | null => {
     const supplied = [...(server.spec.env ?? [])].reverse().find((e) => e.name === name);
     const field = envField(name);
+    if (field?.contentControl || secrets?.has(name)) return null;
     let configured = field ? server.spec.config?.[field.name] ?? field.default ?? "" : "";
     if (!configured && field?.autoFromMemoryLimit) {
       const mib = Math.floor(limit * field.autoFromMemoryLimit.percent / 100 / 1024 ** 2);
@@ -97,9 +100,9 @@ export function jvmStartup(template: GameTemplate | undefined, server: GameServe
   return { fields, flags, errors };
 }
 
-export function settingsConfigErrors(template: GameTemplate, server: GameServer, intl: IntlShape): ConfigError[] {
+export function settingsConfigErrors(template: GameTemplate, server: GameServer, intl: IntlShape, stored?: Record<string, string>): ConfigError[] {
   return [
-    ...validateConfig(template.spec.configSchema ?? [], server.spec.config ?? {}, intl),
+    ...validateConfig(template.spec.configSchema ?? [], server.spec.config ?? {}, intl, stored),
     ...jvmStartup(template, server, intl).errors,
   ];
 }

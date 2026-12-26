@@ -21,7 +21,7 @@ func TestModUpdates_CurseForgeUsesTheTemplateGameID(t *testing.T) {
 	}}
 	var cfg registry.Config
 	lister := &fakeModLister{mods: []installedMod{managedMod("jei-1.jar", "curseforge", "238222", "1")}}
-	rr := do(t, mountUpdatesRouter(k, fakeSet{p: fp, cfgOut: &cfg}, lister), http.MethodGet, "/servers/alpha/mods/updates", nil)
+	rr := do(t, mountUpdatesRouter(t, k, fakeSet{p: fp, cfgOut: &cfg}, lister), http.MethodGet, "/servers/alpha/mods/updates", nil)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("got %d %s", rr.Code, rr.Body)
 	}

@@ -12,6 +12,12 @@ sftp.serviceTokenSecret must hold the token created there.
 {{- $sftp := .Values.sftp }}
 {{- $apiEnabled := eq (include "gameplane.apiEnabled" .) "true" }}
 {{- $local := not $sftp.apiURL }}
+{{- if and (hasKey $sftp "useExistingLocalServiceToken") (not (kindIs "bool" $sftp.useExistingLocalServiceToken)) }}
+{{- fail "sftp.useExistingLocalServiceToken must be a boolean" }}
+{{- end }}
+{{- if and (not $local) $sftp.useExistingLocalServiceToken }}
+{{- fail "sftp.useExistingLocalServiceToken is local only. Use sftp.serviceTokenSecret with sftp.apiURL" }}
+{{- end }}
 {{- if and $local (not $apiEnabled) }}
 {{- fail "sftp.enabled=true with api.enabled=false requires sftp.apiURL (the central panel the SFTP pod logs in to)" }}
 {{- end }}
@@ -36,7 +42,7 @@ sftp.serviceTokenSecret must hold the token created there.
 {{- end }}
 {{- $hostKeySecret := $sftp.hostKeySecret | default "gameplane-sftp-host-key" }}
 {{- /* The API seeds the same Secret in local mode (api.yaml). Remote mode always names its own, checked above. */}}
-{{- $tokenSecret := $sftp.serviceTokenSecret | default "gameplane-sftp-service-token" }}
+{{- $tokenSecret := include "gameplane.sftpTokenSecret" . }}
 {{- $apiURL := ternary (printf "http://gameplane-api.%s.svc" .Release.Namespace) $sftp.apiURL $local }}
 {{- /* /metrics has no authentication: it listens on the pod address only when a ServiceMonitor scrapes it, and never on the public SFTP Service. */}}
 {{- $metrics := .Values.serviceMonitors.enabled }}
@@ -56,7 +62,7 @@ type: Opaque
 data:
   host_key: {{ dig "data" "host_key" "" ($old | default dict) | default (genPrivateKey "ed25519" | b64enc) }}
 {{- end }}
-{{- if and $local (not $sftp.serviceTokenSecret) }}
+{{- if and $local (not $sftp.useExistingLocalServiceToken) (not $sftp.serviceTokenSecret) }}
 {{- $old := lookup "v1" "Secret" .Release.Namespace "gameplane-sftp-service-token" }}
 ---
 # Local service token for the API's SFTP login path. The API seeds it at startup
@@ -145,18 +151,18 @@ spec:
       volumes:
         - name: host-key
           secret:
-            secretName: {{ $hostKeySecret }}
+            secretName: {{ $hostKeySecret | quote }}
             items:
               - { key: host_key, path: host_key }
         - name: service-token
           secret:
-            secretName: {{ $tokenSecret }}
+            secretName: {{ $tokenSecret | quote }}
             items:
               - { key: token, path: token }
         {{- if $sftp.apiCASecret }}
         - name: api-ca
           secret:
-            secretName: {{ $sftp.apiCASecret }}
+            secretName: {{ $sftp.apiCASecret | quote }}
             items:
               - { key: ca.crt, path: ca.crt }
         {{- end }}

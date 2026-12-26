@@ -12,11 +12,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/watch"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
-	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	sa "github.com/GameplanePanel/gameplane/gp-module/pkg/serveraccess"
 )
 
 // MountEvents exposes /events as a Server-Sent Events stream mirroring
@@ -28,8 +29,30 @@ func MountEvents(r chi.Router, reg *kube.Registry) {
 
 func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		k, ok := resolveCluster(w, req, reg)
-		if !ok {
+		ctx := req.Context()
+		rt, caller := access.RuntimeFrom(ctx), auth.UserFromContext(ctx)
+		if !accessRuntimeReady(rt) || rt.Registry != reg || !isPanelSession(ctx) ||
+			!scope.ValidTargetQuery(req) || !auth.RevalidateBoundStreamSession(ctx) {
+			accountDenied(w, req)
+			return
+		}
+		clusterID := scope.RequestedCluster(req)
+		ns, err := scope.Resolve(req)
+		if err != nil {
+			accountDenied(w, req)
+			return
+		}
+		// Admission already verified this namespace. Recheck the exact
+		// registration, namespace, client and caller before any watch.
+		pin := reg.PinWorkloadClient(clusterID)
+		k := pin.Client()
+		if !pin.Current(reg, clusterID) || !workloadClientReady(k) {
+			accountDenied(w, req)
+			return
+		}
+		watchScope, err := reg.ResolveWorkloadScope(ctx, clusterID, ns)
+		if err != nil || !rbac.EventScopeMatches(ctx, watchScope, k) {
+			accountDenied(w, req)
 			return
 		}
 		flusher, ok := w.(http.Flusher)
@@ -37,31 +60,12 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 			return
 		}
-		// Scope the namespaced watches to the caller's permitted namespace
-		// (viewers are pinned to the default). Previously this watched
-		// metav1.NamespaceAll and streamed every namespace's objects —
-		// including Secret refs / repo URLs — to any authenticated caller,
-		// bypassing the scope check every other read path enforces.
-		ns, err := scope.Resolve(req)
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		// The route itself needs servers:read. Each kind is then streamed
-		// only when the caller holds that kind's read permission (the one
-		// its GET route needs) in this cluster and namespace.
-		clusterID, err := scope.ResolveCluster(req, reg)
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		caller := auth.UserFromContext(req.Context())
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Connection", "keep-alive")
 
-		ctx, cancel := context.WithCancel(req.Context())
+		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 
 		// Fan-in: per-CRD watch goroutines send framed events to one
@@ -69,11 +73,17 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		// ResponseWriter (the old code raced 4+ goroutines on it), and a
 		// write error cancels ctx so every watcher stops (the old code
 		// ignored write errors and leaked watchers on client disconnect).
-		events := make(chan []byte, 32)
+		type watchedEvent struct {
+			kind   string
+			typ    watch.EventType
+			object *unstructured.Unstructured
+		}
+		events := make(chan watchedEvent, 32)
 		var wg sync.WaitGroup
 		for path, gvr := range kube.GVRs {
 			path, gvr := path, gvr
-			if !canReadKind(caller, path, clusterID, ns) {
+			projected := path == "servers" || access.RecoveryKind(path) != ""
+			if !projected && (path != "templates" || !canReadKind(caller, path, clusterID, ns)) {
 				continue
 			}
 			ri := k.Dynamic.Resource(gvr)
@@ -91,7 +101,7 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 				list, listErr = ri.Namespace(ns).List(ctx, metav1.ListOptions{Limit: 1})
 			}
 			watchOpts := metav1.ListOptions{}
-			if listErr == nil {
+			if listErr == nil && list != nil {
 				watchOpts.ResourceVersion = list.GetResourceVersion()
 			}
 			var watcher watch.Interface
@@ -100,7 +110,7 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			} else {
 				watcher, err = ri.Namespace(ns).Watch(ctx, watchOpts)
 			}
-			if err != nil {
+			if err != nil || watcher == nil {
 				continue
 			}
 			wg.Add(1)
@@ -115,30 +125,15 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 						if !ok {
 							return
 						}
-						if ev.Type == "" {
+						if ev.Type != watch.Added && ev.Type != watch.Modified && ev.Type != watch.Deleted {
 							continue
 						}
 						u, ok := ev.Object.(*unstructured.Unstructured)
-						if !ok {
-							continue
-						}
-						if path == "servers" {
-							// Watch objects are shared with the client's cache: redact a copy.
-							u = u.DeepCopy()
-							// Fresh cache per event: a template edited since the previous
-							// event must take effect immediately.
-							newConfigRuleCache(k).redact(ctx, u)
-						}
-						b, mErr := json.Marshal(map[string]any{
-							"kind":      path,
-							"eventType": ev.Type,
-							"object":    u.Object,
-						})
-						if mErr != nil {
+						if !ok || !validWatchObject(u, path, ns) {
 							continue
 						}
 						select {
-						case events <- b:
+						case events <- watchedEvent{path, ev.Type, u}:
 						case <-ctx.Done():
 							return
 						}
@@ -150,7 +145,68 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 		// loop below terminates cleanly.
 		go func() { wg.Wait(); close(events) }()
 
-		for b := range events {
+		// Opening multiple upstream watches can outlast the original credential.
+		// A queued frame must pass a fresh check before the first flush too.
+		if !auth.RevalidateBoundStreamSession(ctx) || !rbac.EventScopeMatches(ctx, watchScope, k) {
+			return
+		}
+		op := sa.Operation{Transport: "SSE", Name: "GET /events"}
+		for event := range events {
+			u := event.object
+			read := pinnedCollection(rt, pin, watchScope)
+			projected := event.kind == "servers" || access.RecoveryKind(event.kind) != ""
+			switch {
+			case projected && event.typ == watch.Deleted:
+				snap, ok := rt.DeletedEventSnapshot(ctx, k, watchScope, caller.ID, event.kind, u, op)
+				if !ok || !read.record(u, snap) {
+					continue
+				}
+				tombstone := &unstructured.Unstructured{Object: map[string]any{}}
+				tombstone.SetName(u.GetName())
+				tombstone.SetNamespace(ns)
+				tombstone.SetUID(u.GetUID())
+				u = tombstone
+			case projected && event.kind == "servers":
+				b, ok := serverEventView(ctx, rt, caller.ID, pin, watchScope, u)
+				if !ok || b.Server.Target.RegistrationUID != watchScope.RegistrationUID || b.Server.Target.NamespaceUID != watchScope.NamespaceUID ||
+					b.Snapshot.Decide(access.Request{Action: "server.view", Operation: op}, b.Server.Gates(ctx)).Status != access.Permitted {
+					continue
+				}
+				if !read.record(u, b.Snapshot) {
+					continue
+				}
+				u = projectCurrentServer(ctx, b)
+			case projected:
+				current, err := k.Dynamic.Resource(kube.GVRs[event.kind]).Namespace(ns).Get(ctx, u.GetName(), metav1.GetOptions{})
+				if err != nil || !validWatchObject(current, event.kind, ns) || current.GetName() != u.GetName() ||
+					current.GetUID() != u.GetUID() || current.GetResourceVersion() != u.GetResourceVersion() {
+					continue
+				}
+				view, visible := projectRecoveryRow(ctx, rt, caller.ID, clusterID, ns, event.kind, current, op, read)
+				if !visible {
+					continue
+				}
+				u = view
+			case event.kind == "templates":
+				u = catalogTemplate(u)
+			default:
+				continue
+			}
+			b, mErr := json.Marshal(map[string]any{"kind": event.kind, "eventType": event.typ, "object": u.Object})
+			if mErr != nil {
+				continue
+			}
+			if !pin.CurrentEventScope(ctx, watchScope) || !rbac.EventScopeMatches(ctx, watchScope, k) || !auth.RevalidateBoundStreamSession(ctx) {
+				return
+			}
+			// Policy may have changed during the final scope lookup.
+			actor := confirmedPolicies(ctx, []*collectionRead{read})[read]
+			if actor == nil || !projected && !canReadKind(actor, event.kind, clusterID, "*") {
+				return
+			}
+			if projected && !read.visible(string(u.GetUID())) {
+				continue
+			}
 			if _, werr := fmt.Fprintf(w, "data: %s\n\n", b); werr != nil {
 				cancel() // client gone → stop the watchers
 				break
@@ -158,6 +214,48 @@ func eventsHandler(reg *kube.Registry) http.HandlerFunc {
 			flusher.Flush()
 		}
 	}
+}
+
+// The open watch already pins a client, registration and namespace. Read
+// the server and template again under that pin, then verify both scope UIDs
+// before loading policy. The writer rechecks the scope again before flush.
+// A remote client also needs its registration checked before use.
+func serverEventView(ctx context.Context, rt *access.Runtime, actor int64, pin kube.WorkloadClientPin, id scope.WorkloadIdentity, event *unstructured.Unstructured) (access.Binding, bool) {
+	if id.Cluster != scope.DefaultCluster || id.Cluster != rt.Registry.DefaultID() {
+		return evaluateServer(ctx, rt, actor, id.Cluster, id.Namespace, event)
+	}
+	prior := access.Target{
+		Cluster: id.Cluster, RegistrationUID: id.RegistrationUID, Namespace: id.Namespace, NamespaceUID: id.NamespaceUID,
+		Name: event.GetName(), UID: string(event.GetUID()),
+	}
+	live, err := rt.RefreshLocalRead(ctx, pin, prior)
+	if err != nil {
+		return access.Binding{}, false
+	}
+	return rt.ServerView(ctx, actor, live)
+}
+
+func validWatchObject(obj *unstructured.Unstructured, path, ns string) bool {
+	if obj == nil || obj.GetName() == "" || obj.GetUID() == "" || obj.GetResourceVersion() == "" ||
+		obj.GetAPIVersion() != gameServerAPIVersion {
+		return false
+	}
+	kind := ""
+	switch path {
+	case "servers":
+		kind = "GameServer"
+	case "templates":
+		kind, ns = "GameTemplate", ""
+	case "backups":
+		kind = "Backup"
+	case "schedules":
+		kind = "BackupSchedule"
+	case "restores":
+		kind = "Restore"
+	default:
+		return false
+	}
+	return obj.GetKind() == kind && obj.GetNamespace() == ns
 }
 
 // canReadKind reports whether u may read the resource kind served at

@@ -14,8 +14,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
+	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
@@ -38,19 +40,41 @@ func podsViewerUser() *auth.User {
 	}}
 }
 
-// podsRouter mounts MountPods with the given clusters, serving every request as u.
-func podsRouter(u *auth.User, clusters map[string]*kube.Client) http.Handler {
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	for id, c := range clusters {
-		reg.Set(id, c)
+func podsRouter(t *testing.T, u *auth.User, clusters map[string]*kube.Client) http.Handler {
+	t.Helper()
+	reg, store := bindingTestRegistry(), newTestStore(t)
+	for id, source := range clusters {
+		k, _ := reg.Get(id)
+		pods, err := source.Typed.CoreV1().Pods("").List(t.Context(), metav1.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if pod.Namespace == podsGameNS {
+				seedPodWorkload(t, k, pod)
+			}
+			if _, err := k.Typed.CoreV1().Pods(pod.Namespace).Create(t.Context(), pod, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		events, err := source.Typed.CoreV1().Events("").List(t.Context(), metav1.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range events.Items {
+			ev := &events.Items[i]
+			if _, err := k.Typed.CoreV1().Events(ev.Namespace).Create(t.Context(), ev, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+	rt := &access.Runtime{Registry: reg, Store: store}
 	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), u)))
-		})
-	})
+	r.Use(testRuntimeSession(rt, workloadTestActor(t, store, u.Username, u.Role)))
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil))
 	MountPods(r, reg, podsControlPlaneNS)
+	MountPodEvents(r, reg)
 	return r
 }
 
@@ -91,7 +115,7 @@ func TestPods_ListNamespaceAndLabelSelector(t *testing.T) {
 		podsObj(podsGameNS, "alpha-0", map[string]string{serverInstanceLabel: "alpha"}),
 		podsObj(podsGameNS, "beta-0", map[string]string{serverInstanceLabel: "beta"}),
 	)
-	h := podsRouter(podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
+	h := podsRouter(t, podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
 
 	if got := podsDecodeList(t, podsGet(t, h, "/pods?namespace="+podsGameNS)); len(got) != 2 {
 		t.Fatalf("namespace list = %v, want 2 pods", got)
@@ -104,7 +128,7 @@ func TestPods_ListNamespaceAndLabelSelector(t *testing.T) {
 
 func TestPods_GetPodAndInvalidName(t *testing.T) {
 	cs := kubefake.NewSimpleClientset(podsObj(podsGameNS, "alpha-0", nil))
-	h := podsRouter(podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
+	h := podsRouter(t, podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
 
 	rr := podsGet(t, h, "/pods/alpha-0?namespace="+podsGameNS)
 	if rr.Code != http.StatusOK {
@@ -125,7 +149,7 @@ func TestPods_ServerPodsByInstanceLabel(t *testing.T) {
 		podsObj(podsGameNS, "beta-0", map[string]string{serverInstanceLabel: "beta"}),
 		podsObj(podsGameNS, "stray-0", nil),
 	)
-	h := podsRouter(podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
+	h := podsRouter(t, podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
 
 	got := podsDecodeList(t, podsGet(t, h, "/servers/alpha/pods?namespace="+podsGameNS))
 	if len(got) != 1 || got[0] != "alpha-0" {
@@ -138,7 +162,7 @@ func TestPods_ServerLogTail(t *testing.T) {
 		podsObj(podsGameNS, "alpha-0", map[string]string{serverInstanceLabel: "alpha"}),
 		podsObj(podsGameNS, "beta-0", map[string]string{serverInstanceLabel: "beta"}),
 	)
-	h := podsRouter(podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
+	h := podsRouter(t, podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
 
 	// An oversized tailLines is clamped, not rejected.
 	rr := podsGet(t, h, "/servers/alpha/logs/pod/tail?namespace="+podsGameNS+"&pod=alpha-0&tailLines=999999")
@@ -166,18 +190,19 @@ func TestPods_ServerLogTail(t *testing.T) {
 
 func TestPods_KubeEventsSortedAndTruncated(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	cs := kubefake.NewSimpleClientset()
+	cs := kubefake.NewSimpleClientset(podsObj(podsGameNS, "alpha-0", nil))
 	for i := range 105 {
 		ev := &corev1.Event{
-			ObjectMeta:    metav1.ObjectMeta{Name: fmt.Sprintf("ev-%03d", i), Namespace: podsGameNS},
-			Reason:        "Started",
-			LastTimestamp: metav1.NewTime(base.Add(time.Duration(i) * time.Minute)),
+			ObjectMeta:     metav1.ObjectMeta{Name: fmt.Sprintf("ev-%03d", i), Namespace: podsGameNS},
+			InvolvedObject: corev1.ObjectReference{Namespace: podsGameNS, Kind: "GameServer", Name: "alpha", UID: "uid-alpha"},
+			Reason:         "Started",
+			LastTimestamp:  metav1.NewTime(base.Add(time.Duration(i) * time.Minute)),
 		}
 		if _, err := cs.CoreV1().Events(podsGameNS).Create(t.Context(), ev, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("seed event: %v", err)
 		}
 	}
-	h := podsRouter(podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
+	h := podsRouter(t, podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
 
 	rr := podsGet(t, h, "/kube-events?namespace="+podsGameNS)
 	if rr.Code != http.StatusOK {
@@ -206,13 +231,16 @@ func TestPods_KubeEventsSortedAndTruncated(t *testing.T) {
 }
 
 func TestPods_ControlPlaneNamespaceAdminOnlyLocal(t *testing.T) {
+	previous := scope.ControlPlaneNamespace
+	scope.SetControlPlaneNamespace(podsControlPlaneNS)
+	t.Cleanup(func() { scope.SetControlPlaneNamespace(previous) })
 	cs := kubefake.NewSimpleClientset(podsObj(podsControlPlaneNS, "operator-0", nil))
 	clusters := map[string]*kube.Client{
 		scope.DefaultCluster: {Typed: cs},
 		"remote":             {Typed: kubefake.NewSimpleClientset(podsObj(podsControlPlaneNS, "operator-0", nil))},
 	}
 
-	admin := podsRouter(podsAdminUser(), clusters)
+	admin := podsRouter(t, podsAdminUser(), clusters)
 	if got := podsDecodeList(t, podsGet(t, admin, "/pods?namespace="+podsControlPlaneNS)); len(got) != 1 {
 		t.Fatalf("admin control-plane pods = %v, want one", got)
 	}
@@ -220,7 +248,7 @@ func TestPods_ControlPlaneNamespaceAdminOnlyLocal(t *testing.T) {
 		t.Fatalf("admin control-plane events: code=%d", rr.Code)
 	}
 
-	viewer := podsRouter(podsViewerUser(), clusters)
+	viewer := podsRouter(t, podsViewerUser(), clusters)
 	if rr := podsGet(t, viewer, "/pods?namespace="+podsControlPlaneNS); rr.Code != http.StatusForbidden {
 		t.Fatalf("viewer control-plane pods: code=%d, want 403", rr.Code)
 	}
@@ -237,7 +265,7 @@ func TestPods_StripsManagedFields(t *testing.T) {
 	pod := podsObj(podsGameNS, "alpha-0", nil)
 	pod.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "kubectl", Operation: metav1.ManagedFieldsOperationUpdate}}
 	cs := kubefake.NewSimpleClientset(pod)
-	h := podsRouter(podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
+	h := podsRouter(t, podsViewerUser(), map[string]*kube.Client{scope.DefaultCluster: {Typed: cs}})
 
 	for _, target := range []string{"/pods/alpha-0?namespace=" + podsGameNS, "/pods?namespace=" + podsGameNS} {
 		rr := podsGet(t, h, target)

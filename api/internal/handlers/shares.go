@@ -1,9 +1,10 @@
 package handlers
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -11,18 +12,19 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/auth"
 	"github.com/GameplanePanel/gameplane/api/internal/db"
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
-	"github.com/GameplanePanel/gameplane/api/internal/scope"
 )
 
 // MountShareLinks wires authenticated share link operations for the server owner.
@@ -40,12 +42,27 @@ func MountShareLinks(r chi.Router, reg *kube.Registry, store *db.Store) {
 
 // MountPublicShares wires unauthenticated share link resolution and start.
 // Must be mounted at the root level with only the share rate limiter.
-// Token is a path segment to keep it out of Referer headers and browser history;
-// audit redaction masks it in recorded paths.
-func MountPublicShares(r chi.Router, reg *kube.Registry, store *db.Store, shareLimiter *auth.TokenBucket) {
+func MountPublicShares(r chi.Router, rt *access.Runtime, shareLimiter *auth.TokenBucket) {
 	r.Route("/shares/{token}", func(r chi.Router) {
-		r.With(shareLimiter.Middleware).Get("/", resolveShareHandler(reg, store))
-		r.With(shareLimiter.Middleware).Post("/start", startShareHandler(reg, store))
+		public := r.With(publicSharePrivacy, shareLimiter.Middleware)
+		public.Get("/", resolveShareHandler(rt))
+		public.Post("/start", startShareHandler(rt))
+	})
+}
+
+// chi has already captured the token in its route context. Mask the path
+// before even the rate limiter, whose error writer logs the request URL.
+func publicSharePrivacy(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		masked := r.Clone(r.Context())
+		masked.URL.Path = "/shares/<token>"
+		if r.Method == http.MethodPost {
+			masked.URL.Path += "/start"
+		}
+		masked.URL.RawPath, masked.URL.RawQuery = "", ""
+		masked.RequestURI = masked.URL.Path
+		next.ServeHTTP(w, masked)
 	})
 }
 
@@ -98,36 +115,13 @@ func formatRevokedAt(t *time.Time) *string {
 // include it.
 func createShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		u := auth.UserFromContext(req.Context())
-		if u == nil {
-			httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
-			return
-		}
-		name := chi.URLParam(req, "name")
-		ns, ok := resolveNS(w, req)
+		target, ok := ownedShareTarget(w, req, reg, store)
 		if !ok {
-			return
-		}
-		k, ok := resolveCluster(w, req, reg)
-		if !ok {
-			return
-		}
-
-		// Verify ownership before allowing share creation.
-		obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace(ns).
-			Get(req.Context(), name, metav1.GetOptions{})
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		if !isServerOwner(obj, u.ID) {
-			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
 			return
 		}
 
 		var body createShareReq
-		if err := json.NewDecoder(io.LimitReader(req.Body, 1<<16)).Decode(&body); err != nil {
+		if !strictJSONBody(w, req, &body, 1<<16) {
 			httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 			return
 		}
@@ -171,14 +165,22 @@ func createShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 			return
 		}
 
-		cl, _ := scope.ResolveCluster(req, reg)
-		rawToken, link, err := store.CreateShareLinkForServer(req.Context(), cl, ns, name, string(obj.GetUID()), u.ID, body.CanStart, expiresAt)
+		var rawToken string
+		var link db.ShareLink
+		err := target.mutate(req.Context(), func(ctx context.Context, tx *sql.Tx) error {
+			var createErr error
+			rawToken, link, createErr = db.CreateShareLinkForServerIn(ctx, tx, target.cluster, target.ns, target.name, target.uid, target.owner, body.CanStart, expiresAt)
+			return createErr
+		})
 		if err != nil {
-			if errors.Is(err, db.ErrShareLinkExpiryInvalid) {
+			switch {
+			case errors.Is(err, db.ErrShareLinkExpiryInvalid):
 				httperr.WriteMessage(w, req, messages.New("server.shares.expires_at_in_past", nil))
-				return
+			case errors.Is(err, db.ErrShareLinkNotFound):
+				httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
+			default:
+				httperr.Write(w, req, err)
 			}
-			httperr.Write(w, req, err)
 			return
 		}
 
@@ -198,45 +200,25 @@ func createShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 // The returned list never includes the raw token, only ID + metadata.
 func listSharesHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		u := auth.UserFromContext(req.Context())
-		if u == nil {
-			httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
-			return
-		}
-		name := chi.URLParam(req, "name")
-		ns, ok := resolveNS(w, req)
-		if !ok {
-			return
-		}
-		k, ok := resolveCluster(w, req, reg)
+		target, ok := ownedShareTarget(w, req, reg, store)
 		if !ok {
 			return
 		}
 
-		// Verify ownership.
-		obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace(ns).
-			Get(req.Context(), name, metav1.GetOptions{})
+		links, err := store.ListShareLinks(req.Context(), target.cluster, target.ns, target.name)
 		if err != nil {
 			httperr.Write(w, req, err)
 			return
 		}
-		if !isServerOwner(obj, u.ID) {
-			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-			return
-		}
-
-		cl, _ := scope.ResolveCluster(req, reg)
-		links, err := store.ListShareLinks(req.Context(), cl, ns, name)
-		if err != nil {
-			httperr.Write(w, req, err)
+		if !target.current(req.Context()) {
+			httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
 			return
 		}
 
 		// Convert to response format, excluding tokens.
 		resps := make([]shareResp, 0, len(links))
 		for _, link := range links {
-			if serverReplacedSinceLink(obj, link) {
+			if link.CreatedBy != target.owner || serverReplacedSinceLink(target.server, link) {
 				continue
 			}
 			resps = append(resps, shareResp{
@@ -256,50 +238,28 @@ func listSharesHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 // Both operations require the current owner of the server in the request.
 func mutateShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		u := auth.UserFromContext(req.Context())
-		if u == nil {
-			httperr.WriteMessage(w, req, messages.New("server.common.unauthenticated", nil))
+		target, ok := ownedShareTarget(w, req, reg, store)
+		if !ok {
 			return
 		}
-		name := chi.URLParam(req, "name")
+
 		id := chi.URLParam(req, "id")
-		ns, ok := resolveNS(w, req)
-		if !ok {
+		var body struct {
+			CanStart *bool `json:"canStart"`
+		}
+		if req.Method == http.MethodPatch && (!strictJSONBody(w, req, &body, 1<<16) || body.CanStart == nil) {
+			httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
 			return
 		}
-		k, ok := resolveCluster(w, req, reg)
-		if !ok {
-			return
-		}
-
-		// Verify ownership.
-		obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace(ns).
-			Get(req.Context(), name, metav1.GetOptions{})
-		if err != nil {
-			httperr.Write(w, req, err)
-			return
-		}
-		if !isServerOwner(obj, u.ID) {
-			httperr.WriteMessage(w, req, messages.New("server.forbidden", nil))
-			return
-		}
-
-		cl, _ := scope.ResolveCluster(req, reg)
-		if req.Method == http.MethodPatch {
-			var body struct {
-				CanStart *bool `json:"canStart"`
+		err := target.mutate(req.Context(), func(ctx context.Context, tx *sql.Tx) error {
+			if !target.issued(ctx, tx, id) {
+				return db.ErrShareLinkNotFound
 			}
-			dec := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<16))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&body); err != nil || body.CanStart == nil || dec.Decode(&struct{}{}) != io.EOF {
-				httperr.WriteMessage(w, req, messages.New("server.bad_request", nil))
-				return
+			if req.Method == http.MethodPatch {
+				return store.SetShareLinkCanStartIn(ctx, tx, target.cluster, target.ns, target.name, id, target.uid, target.created, *body.CanStart)
 			}
-			err = store.SetShareLinkCanStart(req.Context(), cl, ns, name, id, string(obj.GetUID()), obj.GetCreationTimestamp().Time, *body.CanStart)
-		} else {
-			err = store.RevokeShareLink(req.Context(), cl, ns, name, id)
-		}
+			return store.RevokeServerShareIn(ctx, tx, target.cluster, target.ns, target.name, id, target.uid, target.created)
+		})
 		if err != nil {
 			if errors.Is(err, db.ErrShareLinkNotFound) {
 				httperr.WriteMessage(w, req, messages.New("server.not_found", nil))
@@ -333,138 +293,55 @@ type shareAddr struct {
 // public view of the server (no namespace, cluster, owner, version, etc.).
 // Token is a path segment; audit redaction masks it in the recorded path.
 // All failures return 404 with identical body so probing reveals nothing.
-func resolveShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
+func resolveShareHandler(rt *access.Runtime) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		token := chi.URLParam(req, "token")
-		if token == "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
-			return
-		}
-
-		link, err := store.LookupShareLink(req.Context(), token)
-		if err != nil {
-			if errors.Is(err, db.ErrShareLinkInvalid) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusNotFound)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
-				return
-			}
-			httperr.Write(w, req, err)
-			return
-		}
-
-		// Touch LastUsed and fetch the server.
-		_ = store.TouchShareLink(req.Context(), link.ID)
-
-		// Resolve to the originating cluster recorded in the share link.
-		targetCluster := link.Cluster
-		if targetCluster == "" {
-			targetCluster = scope.DefaultCluster
-		}
-		k, ok := reg.Get(targetCluster)
+		share, ok := resolvePublicShare(w, req, rt)
 		if !ok {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
 			return
 		}
-
-		obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace(link.Namespace).
-			Get(req.Context(), link.ServerName, metav1.GetOptions{})
-		if err != nil || serverReplacedSinceLink(obj, link) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
-			return
-		}
-
-		// Extract public view: status, address, player count.
-		status := getPhase(obj)
-		address := getPublicAddress(obj)
-		players := getPlayersOnline(obj)
-		stopped, _, _ := unstructured.NestedBool(obj.Object, "spec", "suspend")
-
-		resp := sharePublicResp{
-			ServerName:      link.ServerName,
-			InstanceName:    installationDisplayName(req.Context(), store),
-			Description:     strings.TrimSpace(obj.GetAnnotations()["gameplane.local/description"]),
-			Status:          status,
-			Address:         address,
-			PlayersOnline:   players,
-			ManuallyStopped: stopped,
-			CanStart:        link.CanStart && !stopped,
-		}
-
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
+		_ = json.NewEncoder(w).Encode(share.view)
+		_ = rt.Store.TouchShareLink(req.Context(), share.link.ID)
 	}
+}
+
+func (s *publicShare) project(can func(string, string) bool, balancer *corev1.Service) {
+	obj := s.server
+	s.view.ServerName = s.link.ServerName
+	s.view.Status = getPhase(obj)
+	if can("settings.general.view", "description") {
+		s.view.Description = strings.TrimSpace(obj.GetAnnotations()["gameplane.local/description"])
+	}
+	if can("players.count", "") {
+		gateStaleAgent(obj)
+		s.view.PlayersOnline = getPlayersOnline(obj)
+	}
+	// Apply Blocks to the fields contributing to each candidate. A hidden
+	// relay must not suppress an independently published native address.
+	readable := func(fields ...string) bool {
+		for _, field := range fields {
+			if !can("settings.networking.view", field) {
+				return false
+			}
+		}
+		return true
+	}
+	s.view.Address = getPublicAddress(obj, readable, balancer)
 }
 
 // startShareHandler wakes a sleeping server if the share link has canStart=true.
 // Token is a path segment; audit redaction masks it in the recorded path.
 // If canStart is false, returns 404 (not 403).
-func startShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
+func startShareHandler(rt *access.Runtime) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		token := chi.URLParam(req, "token")
-		if token == "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
-			return
-		}
-
-		link, err := store.LookupShareLink(req.Context(), token)
-		if err != nil {
-			if errors.Is(err, db.ErrShareLinkInvalid) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusNotFound)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
-				return
-			}
-			httperr.Write(w, req, err)
-			return
-		}
-
-		// Verify canStart; fail with 404 (not 403) to avoid confirming the link exists.
-		if !link.CanStart {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
-			return
-		}
-
-		// Touch LastUsed.
-		_ = store.TouchShareLink(req.Context(), link.ID)
-
-		// Wake the server on the originating cluster recorded in the share link.
-		targetCluster := link.Cluster
-		if targetCluster == "" {
-			targetCluster = scope.DefaultCluster
-		}
-		k, ok := reg.Get(targetCluster)
+		share, ok := resolvePublicShare(w, req, rt)
 		if !ok {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
 			return
 		}
-
-		obj, err := k.Dynamic.Resource(kube.GVRs["servers"]).
-			Namespace(link.Namespace).
-			Get(req.Context(), link.ServerName, metav1.GetOptions{})
-		if err != nil || serverReplacedSinceLink(obj, link) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
-			return
-		}
-
+		link, k, obj := share.link, share.client, share.server
 		// Share links only request an idle wake. A manual stop is the owner's
 		// power policy and must not be accepted as a start that cannot succeed.
-		if stopped, _, _ := unstructured.NestedBool(obj.Object, "spec", "suspend"); stopped {
+		if share.view.ManuallyStopped {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "server stopped"})
@@ -483,9 +360,7 @@ func startShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 			Namespace(link.Namespace).
 			Patch(req.Context(), link.ServerName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 			if apierrors.IsConflict(err) || apierrors.IsInvalid(err) || apierrors.IsNotFound(err) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusNotFound)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "not found"})
+				hidePublicShare(w)
 				return
 			}
 			httperr.Write(w, req, err)
@@ -493,6 +368,7 @@ func startShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 		}
 
 		w.WriteHeader(http.StatusAccepted)
+		_ = rt.Store.TouchShareLink(req.Context(), link.ID)
 	}
 }
 
@@ -503,16 +379,14 @@ func startShareHandler(reg *kube.Registry, store *db.Store) http.HandlerFunc {
 // consulted (creationTimestamp has 1s precision, so a same-second
 // delete+recreate would pass a timestamp comparison). A legacy link
 // (ServerUID == "", minted before migration 013) falls back to the
-// creationTimestamp check: replaced when the server was created after the
-// link. An empty UID is never treated as a match by itself. A zero
-// creationTimestamp (never the case for a real apiserver object) is not
-// treated as newer.
+// creationTimestamp check. Only an earlier creation second establishes a
+// match. Missing or same-second timestamps cannot rule out replacement.
 func serverReplacedSinceLink(obj *unstructured.Unstructured, link db.ShareLink) bool {
 	if link.ServerUID != "" {
 		return string(obj.GetUID()) != link.ServerUID
 	}
 	created := obj.GetCreationTimestamp().Time
-	return !created.IsZero() && created.After(link.CreatedAt)
+	return created.IsZero() || !created.Before(link.CreatedAt.Truncate(time.Second))
 }
 
 // getPhase extracts the server's phase (status.phase).
@@ -556,7 +430,7 @@ func getPlayersOnline(obj *unstructured.Unstructured) *int32 {
 
 // getPublicAddress picks a published host and its matching port. The operator
 // resolves per-server and template hostnames after the backing Service is ready.
-func getPublicAddress(obj *unstructured.Unstructured) *shareAddr {
+func getPublicAddress(obj *unstructured.Unstructured, readable func(...string) bool, balancer *corev1.Service) *shareAddr {
 	endpoints, ok, err := unstructured.NestedSlice(obj.Object, "status", "endpoints")
 	if err != nil || !ok || len(endpoints) == 0 {
 		return nil
@@ -571,8 +445,8 @@ func getPublicAddress(obj *unstructured.Unstructured) *shareAddr {
 		if !ok {
 			continue
 		}
-		private, _, _ := unstructured.NestedBool(epMap, "private")
-		if private {
+		private, _, err := unstructured.NestedBool(epMap, "private")
+		if err != nil || private {
 			continue
 		}
 		host, _, _ := unstructured.NestedString(epMap, "host")
@@ -580,11 +454,41 @@ func getPublicAddress(obj *unstructured.Unstructured) *shareAddr {
 		if host == "" || host == "None" || port == 0 {
 			continue
 		}
-		provider, _, _ := unstructured.NestedString(epMap, "tunnelProvider")
+		provider, _, err := unstructured.NestedString(epMap, "tunnelProvider")
+		if err != nil {
+			continue
+		}
 		serviceAddress, _, _ := unstructured.NestedString(epMap, "serviceAddress")
-		// Older operators published the Service ClusterIP as the NodePort
-		// host. A refreshed endpoint records the ClusterIP separately.
-		if provider == "" && expose == "NodePort" && (serviceAddress == "" || serviceAddress == host) {
+		switch provider {
+		case "":
+			if !readable("hostname", "expose", "address", "portOverrides", "dns.publish", "dns.publicMappings") {
+				continue
+			}
+			// ClusterIP is the default. Its endpoints carry a Service IP
+			// even though they are unreachable outside the cluster.
+			switch expose {
+			case "LoadBalancer":
+				if addr, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && !shareIngressMatches(balancer, addr, port, epMap) {
+					continue
+				}
+			case "NodePort", "Hostport":
+				if serviceAddress == "" || serviceAddress == host {
+					continue
+				}
+			default:
+				continue
+			}
+		case "frp":
+			if !readable("tunnel.enabled", "tunnel.provider", "tunnel.frp.serverAddr", "tunnel.frp.remotePorts") {
+				continue
+			}
+		case "playit":
+			if !readable("tunnel.enabled", "tunnel.provider", "tunnel.playit.tunnelName") {
+				continue
+			}
+		default:
+			// Tailscale is always private, even on stale status missing
+			// the private flag. New providers need explicit review.
 			continue
 		}
 

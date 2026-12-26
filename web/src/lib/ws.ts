@@ -4,6 +4,7 @@
 // Agent-backed routes also carry the selector so unsupported remote calls
 // fail closed instead of connecting to a same-named local game server.
 
+import { watchSession } from "./browserSession";
 
 // WebSocket.OPEN state constant. Defined locally to avoid relying on static
 // properties in test stubs that may not implement them.
@@ -15,7 +16,7 @@ const WS_OPEN = 1; // WebSocket.OPEN
 // only want to react to transitions (e.g. the console) de-dup themselves.
 export type WSStatus = "connecting" | "open" | "reconnecting" | "closed";
 export interface WSStatusInfo {
-  // Failed connection attempts since the last successful open. 0 while open.
+  // Consecutive failed or short-lived connections. 0 while open.
   attempt: number;
   // Backoff delay before the next attempt, set only on "reconnecting".
   nextRetryMs?: number;
@@ -30,6 +31,7 @@ export interface WSOptions {
 }
 
 export function openWS(path: string, opts: WSOptions) {
+  const changed = watchSession();
   let closedByUser = false;
   let sock: WebSocket | null = null;
   const reconnect = opts.reconnect ?? true;
@@ -56,15 +58,23 @@ export function openWS(path: string, opts: WSOptions) {
     // A reconnect scheduled before close() was called must not open a
     // new socket once the caller has torn down (F-121).
     if (closedByUser) return;
+    if (changed()) {
+      close();
+      opts.onStatus?.("closed", { attempt });
+      return;
+    }
+    let openedAt: number | undefined;
     opts.onStatus?.("connecting", { attempt });
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     sock = new WebSocket(`${proto}//${location.host}${boundPath}`);
     sock.onopen = () => {
-      if (closedByUser) {
-        sock?.close();
+      if (closedByUser || changed()) {
+        close();
         return;
       }
-      attempt = 0;
+      // The API upgrades the browser before dialing the game agent. A
+      // successful handshake alone can be followed by an immediate close.
+      openedAt = Date.now();
 
       // Flush queued messages only on the first successful open.
       // On reconnects, pending commands are dropped to avoid silent
@@ -85,14 +95,17 @@ export function openWS(path: string, opts: WSOptions) {
       opts.onStatus?.("open", { attempt: 0 });
     };
     sock.onmessage = (ev) => {
-      if (!closedByUser) opts.onMessage(ev.data);
+      if (closedByUser) return;
+      if (changed()) return close();
+      opts.onMessage(ev.data);
     };
     sock.onclose = () => {
       opts.onClose?.();
-      if (closedByUser || !reconnect) {
+      if (closedByUser || !reconnect || changed()) {
         opts.onStatus?.("closed", { attempt });
         return;
       }
+      if (openedAt !== undefined && Date.now() - openedAt >= 5_000) attempt = 0;
       attempt++;
       const delayMs = Math.min(30_000, 500 * 2 ** Math.min(attempt, 6));
       opts.onStatus?.("reconnecting", { attempt, nextRetryMs: delayMs });
@@ -112,6 +125,7 @@ export function openWS(path: string, opts: WSOptions) {
 
   return {
     send(data: string | Blob | BufferSource) {
+      if (changed()) return close();
       if (closedByUser) return;
 
       // Before the first open: queue the message (bounded by MAX_QUEUED).

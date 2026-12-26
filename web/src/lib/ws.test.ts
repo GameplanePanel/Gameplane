@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { setCurrentCluster } from "./cluster";
+import { bindBrowserSession } from "./browserSession";
 import { openWS, type WSStatus, type WSStatusInfo } from "./ws";
 
 // Minimal in-process WebSocket double used for unit tests. Records
@@ -47,6 +48,38 @@ describe("openWS", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([false, true])("drops commands, frames and retries on session change (rebound=%s)", rebound => {
+    document.cookie = "gameplane_csrf=first; Path=/";
+    bindBrowserSession();
+    try {
+      const onMessage = vi.fn();
+      const start = () => openWS("/ws/servers/game/console", { onMessage });
+      const pending = start();
+      pending.send("queued");
+      const connected = start();
+      FakeSocket.instances[1].triggerOpen();
+      FakeSocket.instances[1].triggerMessage("current");
+      expect(onMessage).toHaveBeenCalledWith("current");
+      start();
+      FakeSocket.instances[2].triggerClose();
+      document.cookie = "gameplane_csrf=second; Path=/";
+      if (rebound) bindBrowserSession();
+      FakeSocket.instances[1].triggerMessage("obsolete");
+      expect(onMessage).toHaveBeenCalledTimes(1);
+      FakeSocket.instances[0].triggerOpen();
+      connected.send("live");
+      vi.advanceTimersByTime(60_000);
+      expect(FakeSocket.instances).toHaveLength(3);
+      for (const socket of FakeSocket.instances) {
+        expect(socket.sent).toEqual([]);
+        expect(socket.readyState).toBe(3);
+      }
+    } finally {
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
+  });
+
   it("uses wss when page is https", () => {
     openWS("/ws/foo", { onMessage: () => {} });
     expect(FakeSocket.instances[0].url).toBe("wss://example.com/ws/foo");
@@ -80,6 +113,29 @@ describe("openWS", () => {
     FakeSocket.instances[1].triggerClose();
     vi.advanceTimersByTime(2000);
     expect(FakeSocket.instances).toHaveLength(3);
+  });
+
+  it("backs off when the browser connects but the upstream immediately disconnects", () => {
+    const retries: number[] = [];
+    const handle = openWS("/ws/servers/alpha/console", {
+      onMessage: () => {},
+      onStatus: (status, info) => {
+        if (status === "reconnecting") retries.push(info.nextRetryMs!);
+      },
+    });
+    for (const delay of [1000, 2000, 4000]) {
+      const socket = FakeSocket.instances.at(-1)!;
+      socket.triggerOpen();
+      socket.triggerClose();
+      expect(retries.at(-1)).toBe(delay);
+      vi.advanceTimersByTime(delay);
+    }
+    const stable = FakeSocket.instances.at(-1)!;
+    stable.triggerOpen();
+    vi.advanceTimersByTime(5_000);
+    stable.triggerClose();
+    expect(retries).toEqual([1000, 2000, 4000, 1000]);
+    handle.close();
   });
 
   it("close() suppresses reconnect", () => {

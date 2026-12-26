@@ -324,7 +324,7 @@ func (r *GameServerReconciler) reconcileIdle(
 		if err != nil && !apierrors.IsNotFound(err) {
 			return idleAwake, nil, 0, nil, err
 		}
-		if err == nil && metav1.IsControlledBy(&ss, gs) && (ss.Spec.Replicas == nil || *ss.Spec.Replicas > 0) {
+		if err == nil && currentServerWorkload(&ss, gs) && (ss.Spec.Replicas == nil || *ss.Spec.Replicas > 0) {
 			state = idlePreparing
 		}
 	}
@@ -450,7 +450,7 @@ func (r *GameServerReconciler) reconcileIdle(
 				return idleAwake, nil, 0, nil, err
 			}
 			reason := "cold start admitted; waiting for game readiness"
-			if err == nil && metav1.IsControlledBy(&ss, gs) {
+			if err == nil && currentServerWorkload(&ss, gs) {
 				blocked, err := r.blockedWakeStart(ctx, gs, &ss)
 				if err != nil {
 					return idleAwake, nil, 0, nil, err

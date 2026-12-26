@@ -1,5 +1,8 @@
-import { useResourceClient, useResourceTarget, resourceKey, useResourceAccess } from "@/lib/resourceTarget";
-import { useState } from "react";
+import { destinationReferences } from "@/lib/destinations";
+import { httpAction, useServerActionDecisions } from "@/lib/useServerActionDecisions";
+import { hasServerAction, useResourceClient, useResourceTarget, resourceKey, useResourceAccess } from "@/lib/resourceTarget";
+import { useLayoutEffect, useRef, useState } from "react";
+import { modpackSources, useRegistryProviders } from "@/lib/useRegistryProviders";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Package, X } from "lucide-react";
 import { Button, Card, Alert } from "@heroui/react";
@@ -8,8 +11,10 @@ import type { GameTemplate, ModpackInstallBody, ModpackView, RegistryProject, Re
 
 import { APIError } from "@/lib/api";
 import { errorTextIntl } from "@/lib/errors";
-import { activeVersion } from "@/lib/capabilities";
-import { RegistryBrowser, RegistryIcon, compactNum, providerLabel } from "@/components/registry-browser";
+import { resolveGameVersion } from "@/lib/capabilities";
+import { versionChoice } from "@/lib/customVersion";
+import { gameVersionControl, useTypedSettings } from "./settings/useTypedSettings";
+import { RegistryBrowser, RegistryIcon, registryDownloads, providerLabel } from "@/components/registry-browser";
 import { ModpackActiveCard } from "@/components/modpack-active-card";
 import { ModpackMissingFiles } from "@/components/modpack-missing-files";
 import { ModpackVersionPicker, serverVersionSwitch } from "@/components/modpack-version-picker";
@@ -22,11 +27,12 @@ type Banner = { kind: "ok" | "err"; text: string };
 // A modpack chosen in the registry browser, waiting for a version pick.
 // change is true when the picker switches the pack already on the server.
 // allLoaders lists every version the server can run (install only).
-type PickerState = { provider: string; project: string; title: string; pinnedVersionId?: string; change?: boolean; allLoaders?: boolean };
+type PickerState = { source: string; provider: string; project: string; title: string; pinnedVersionId?: string; change?: boolean; allLoaders?: boolean };
 
 // A chosen version waiting for confirmation. mode is decided by the caller.
 type ConfirmState = {
   mode: "install" | "change" | "downgrade";
+  source: string;
   provider: string;
   project: string;
   title: string;
@@ -84,65 +90,84 @@ export function ModpacksTab({
   const { Servers } = resourceClient;
   const qc = useQueryClient();
   const access = useResourceAccess();
-  const canManage = access?.canControl === true;
+  const canView = hasServerAction(access, "content.view");
+  const canBrowse = hasServerAction(access, "content.browse");
+  const verified = !!resourceTarget.uid && !!resourceTarget.namespace;
 
   const providers = tmpl?.spec.capabilities?.mods?.registry?.providers ?? [];
-  const declFor = (p: string) => providers.find((x) => x.provider === p);
-  const hasEnvMode = providers.some((p) => !!p.modpacks?.refEnv);
+  const live = useRegistryProviders(resourceTarget, resourceClient, canBrowse && verified);
+  const sources = modpackSources(tmpl, live.providers);
+  const modeFor = (provider: string) => {
+    const decl = providers.find(p => p.provider === provider)?.modpacks;
+    return decl?.refEnv ? "env" : decl?.mode;
+  };
+  const hasEnvMode = providers.some(p => modeFor(p.provider) === "env");
+  // An installed pack can outlive its original provider. Its independent
+  // remove permission still applies on the current server.
+  const readActive = canView && (hasEnvMode || hasServerAction(access, "content.packRemove"));
+  // Older scoped responses redact refEnv to an empty object. Only an
+  // explicit dependency mode can authorize the per-file URL installation path.
+  const hasDepsMode = providers.some(p => sources.has(p.provider) && modeFor(p.provider) === "deps");
 
   const [banner, setBanner] = useState<Banner | null>(null);
-  const [busy, setBusy] = useState<string | null>(null); // project id being installed (deps mode)
+  const [busy, setBusy] = useState<{ provider: string; id: string } | null>(null);
   const [picker, setPicker] = useState<PickerState | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   // All loaders toggle for the browser; off by default.
-  const [allLoaders, setAllLoaders] = useState(false);
+  const version = useTypedSettings(resourceTarget, "version", hasEnvMode &&
+    (canView || canBrowse) && hasServerAction(access, "settings.version.view"));
+  const control = gameVersionControl(version.data);
+  const maySwitchVersion = control?.editable === true && hasServerAction(access, "settings.version.edit");
+  const [showAll, setAllLoaders] = useState(false);
+  const allLoaders = maySwitchVersion && showAll;
 
   const modpackKey = resourceKey(resourceTarget, "modpack", name, ns);
   const serverKey = resourceKey(resourceTarget, "server", name, ns);
 
-  // Same key ServerDetail uses, so the Minecraft version and loader come from cache.
-  const { data: server } = useQuery({
-    queryKey: serverKey,
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.get(name, ns),
-  });
-
-  const { data: view, error: viewError } = useQuery({
+  const viewQuery = useQuery({
     queryKey: modpackKey,
     queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.modpack(name, ns),
-    enabled: hasEnvMode,
-    refetchInterval: (q) => (modpackInFlight(q.state.data) ? 3000 : false),
+    enabled: readActive,
+    retry: false,
+    refetchInterval: (q) => modpackInFlight(q.state.data) ? 3000 : 10_000,
   });
+  const view = readActive && viewQuery.isSuccess ? viewQuery.data : undefined;
+  const destination = view?.backupAvailable === true ? destinationReferences([
+    {name:view.backupDestination,uid:view.backupDestinationUid},
+  ])?.[0] : undefined;
+  const viewError = readActive ? viewQuery.error : null;
+  if ((!canBrowse || !canView || viewError) && banner) setBanner(null);
+  const canInstallDeps = hasDepsMode && verified && canView && canBrowse && !viewError &&
+    hasServerAction(access, "content.installUrl");
 
-  const gv = activeVersion(tmpl, server);
+  const gv = control && resolveGameVersion(control.versionChoices, versionChoice(String(version.data?.fields.version ?? "")));
   const loaderLabel = gv?.loader ? gv.loader.charAt(0).toUpperCase() + gv.loader.slice(1) : "";
-  const mcVersionLabel = gv?.gameVersion
-    ? intl.formatMessage({ id: "web.routes.tabs.modpacks.minecraft_version", defaultMessage: "Minecraft {version}", description: "Modpacks: label for the server's Minecraft version in the active modpack card; {version} is the version number" }, { version: gv.gameVersion })
+  const gameVersion = gv && (gv.gameVersion ?? tmpl?.spec.versions?.find(entry => entry.id === gv.id)?.gameVersion);
+  const mcVersionLabel = gameVersion
+    ? intl.formatMessage({ id: "web.routes.tabs.modpacks.minecraft_version", defaultMessage: "Minecraft {version}", description: "Modpacks: label for the server's Minecraft version in the active modpack card; {version} is the version number" }, { version: gameVersion })
     : "";
   const mcLabel = [mcVersionLabel, loaderLabel].filter(Boolean).join(" · ");
-  // The server's current version entry; picks that need another one switch it.
-  // A stale spec.version matches no entry, and the server then runs the
-  // template's default entry, so that is the version the switch is measured from.
-  const currentVersion = gv ?? tmpl?.spec.versions?.find((v) => v.default) ?? tmpl?.spec.versions?.[0];
-  const currentVersionId = currentVersion?.id;
+  const currentVersionId = gv?.id;
 
   const installMut = useMutation({
-    mutationFn: (body: ModpackInstallBody) => Servers.installModpack(name, body, ns),
+    mutationFn: (body: ModpackInstallBody) => Servers.installModpack(name, body, ns, destination?.uid),
     onSuccess: (nv, body) => {
       qc.setQueryData(modpackKey, nv);
       void qc.invalidateQueries({ queryKey: ["fleet"] });
       setConfirm(null);
       setBanner({ kind: "ok", text: intl.formatMessage({ id: "web.routes.tabs.modpacks.banner_set", defaultMessage: "Set modpack {title}. The server is restarting to install it.", description: "Modpacks: banner shown after a modpack is set on the server; {title} is the modpack title" }, { title: body.title ?? body.project }) });
-      void qc.invalidateQueries({ predicate: (q) => q.queryKey.includes("modpack-versions") });
+      void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "modpack-versions") });
       if (body.serverVersion || body.customVersion) {
         void qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "registry-providers") });
+        void qc.invalidateQueries({ queryKey: version.queryKey });
       }
       return qc.invalidateQueries({ queryKey: serverKey });
     },
   });
 
   const removeMut = useMutation({
-    mutationFn: (backupFirst: boolean) => Servers.removeModpack(name, backupFirst, ns),
+    mutationFn: (backupFirst: boolean) => Servers.removeModpack(name, backupFirst, ns, destination?.uid),
     onSuccess: (nv) => {
       qc.setQueryData(modpackKey, nv);
       void qc.invalidateQueries({ queryKey: ["fleet"] });
@@ -151,25 +176,58 @@ export function ModpacksTab({
     },
   });
 
+  // A withdrawn permission or a target change stops the remaining requests
+  // even if dependency resolution or an earlier file install is still pending.
+  const currentInstall = useRef<{ controller: AbortController; provider: string; source: string } | null>(null);
+  useLayoutEffect(() => () => currentInstall.current?.controller.abort(), [resourceTarget]);
+  useLayoutEffect(() => {
+    const pending = currentInstall.current;
+    if (pending && (!canInstallDeps || sources.get(pending.provider) !== pending.source)) {
+      pending.controller.abort();
+    }
+  });
   const installDeps = useMutation({
-    mutationFn: async (v: { p: RegistryProject; provider: string }) => {
-      const files = await Servers.modpackDeps(name, v.p.id, v.provider, ns);
+    mutationFn: async (v: { p: RegistryProject; provider: string; signal: AbortSignal }) => {
+      v.signal.throwIfAborted();
+      const client = resourceClient.withSignal(v.signal).Servers;
+      const files = await client.modpackDeps(name, v.p.id, v.provider, ns);
       for (const f of files) {
-        await Servers.installMod(name, { url: f.downloadUrl, name: f.filename }, ns);
+        v.signal.throwIfAborted();
+        await client.installMod(name, { url: f.downloadUrl, name: f.filename }, ns);
       }
       return files.length;
     },
-    onMutate: (v) => setBusy(v.p.id),
+    onMutate: (v) => setBusy({ provider: v.provider, id: v.p.id }),
     onSuccess: (count, v) => {
       void qc.invalidateQueries({ queryKey: ["fleet"] });
-      setBanner({ kind: "ok", text: intl.formatMessage({ id: "web.routes.tabs.modpacks.banner_installed", defaultMessage: "Installed {title} — {count, plural, one {# mod} other {# mods}}.", description: "Modpacks: banner shown after a modpack's dependency mods are installed; {title} is the modpack title, {count} the number of mods installed" }, { title: v.p.title, count }) });
+      if (!v.signal.aborted) setBanner({ kind: "ok", text: intl.formatMessage({ id: "web.routes.tabs.modpacks.banner_installed", defaultMessage: "Installed {title} — {count, plural, one {# mod} other {# mods}}.", description: "Modpacks: banner shown after a modpack's dependency mods are installed; {title} is the modpack title, {count} the number of mods installed" }, { title: v.p.title, count }) });
+    },
+    onError: (err, { signal }) => {
+      if (!signal.aborted) setBanner({ kind: "err", text: errMsg(err, intl) });
+    },
+    onSettled: () => {
+      currentInstall.current = null;
+      setBusy(null);
       return qc.invalidateQueries({ queryKey: resourceKey(resourceTarget, "mods", name) });
     },
-    onError: (err) => setBanner({ kind: "err", text: errMsg(err, intl) }),
-    onSettled: () => setBusy(null),
   });
 
   const activePack = view?.active ?? null;
+  const packAction = activePack ? "content.packReplace" : "content.packInstall";
+  const canChange = verified && !!view && canBrowse &&
+    providers.some(p => sources.has(p.provider) && modeFor(p.provider) === "env") && hasServerAction(access, packAction);
+  const canRemove = verified && !!activePack && hasServerAction(access, "content.packRemove");
+  const readyToChange = canChange && !modpackInFlight(view);
+  const readyToRemove = canRemove && (!modpackInFlight(view) || view?.phase === "BackupFailed");
+  const review = JSON.stringify([resourceTarget, maySwitchVersion, currentVersionId, activePack, destination]);
+  const [previous, setPrevious] = useState(review);
+  if (previous !== review) setPrevious(review);
+  const selection = picker ?? confirm;
+  if (previous !== review || !readyToChange || (selection && sources.get(selection.provider) !== selection.source)) {
+    if (picker) setPicker(null);
+    if (confirm) setConfirm(null);
+  }
+  if (confirmRemove && (previous !== review || !readyToRemove)) setConfirmRemove(false);
 
   // The active pack's version is only a valid "older than" reference for the
   // same project, and only when it could be read.
@@ -179,14 +237,19 @@ export function ModpacksTab({
       : undefined;
 
   const install = (p: RegistryProject, provider: string) => {
-    if (declFor(provider)?.modpacks?.refEnv) {
+    const source = sources.get(provider);
+    if (!source) return;
+    if (modeFor(provider) === "env" && readyToChange) {
       // The reference the game image installs by: FTB takes the numeric pack
       // id, Modrinth and CurseForge take the slug.
       const project = provider === "ftb" ? p.id : p.slug || p.id;
-      setPicker({ provider, project, title: p.title, pinnedVersionId: pinnedFor(provider, project), allLoaders });
+      setPicker({ source, provider, project, title: p.title, pinnedVersionId: pinnedFor(provider, project), allLoaders });
       return;
     }
-    installDeps.mutate({ p, provider });
+    if (!canInstallDeps || modeFor(provider) !== "deps" || currentInstall.current) return;
+    const controller = new AbortController();
+    currentInstall.current = { controller, source, provider };
+    installDeps.mutate({ p, provider, signal: controller.signal });
   };
 
   const onPicked = (pk: PickerState, v: RegistryVersion, isOlder: boolean) => {
@@ -194,13 +257,15 @@ export function ModpacksTab({
     const mode = sameProject ? (isOlder ? "downgrade" : "change") : "install";
     setPicker(null);
     installMut.reset();
-    setConfirm({ mode, provider: pk.provider, project: pk.project, title: pk.title, version: v });
+    setConfirm({ source: pk.source, mode, provider: pk.provider, project: pk.project, title: pk.title, version: v });
   };
 
   const openChangeVersion = () => {
-    if (!activePack) return;
+    if (!activePack || !readyToChange || modeFor(activePack.provider) !== "env") return;
+    const source = sources.get(activePack.provider);
+    if (!source) return;
     setPicker({
-      provider: activePack.provider,
+      source, provider: activePack.provider,
       project: activePack.project,
       title: activePack.title,
       pinnedVersionId: activePack.pinned ? activePack.version : undefined,
@@ -209,6 +274,7 @@ export function ModpacksTab({
   };
 
   const openRemove = () => {
+    if (!readyToRemove) return;
     removeMut.reset();
     setConfirmRemove(true);
   };
@@ -219,25 +285,45 @@ export function ModpacksTab({
   const showSubtitleNew = hasEnvMode;
 
   // Set when the picked pack version needs a different server version.
-  const switchTo = confirm ? serverVersionSwitch(confirm.version, currentVersionId) : undefined;
+  const switchTo = confirm && maySwitchVersion ? serverVersionSwitch(confirm.version, currentVersionId) : undefined;
   // Spec 050: a custom version target or current version reads "… (custom)".
   const customSuffix = (label: string, custom: boolean) =>
     custom ? intl.formatMessage({ id: "web.routes.tabs.modpacks.custom_version_name", defaultMessage: "{name} (custom)", description: "Modpacks: server version name of a custom version (spec 050) in the confirm dialog, e.g. 1.7.10 · Forge (custom); {name} is the version and loader" }, { name: label }) : label;
   const serverVersionChange =
     confirm && switchTo
       ? {
-          from: customSuffix(currentVersion?.displayName || currentVersion?.id || server?.spec.version || "", !!currentVersion?.custom),
+          from: customSuffix(gv?.displayName || gv?.id || "", !!gv?.custom),
           to: customSuffix(confirm.version.serverVersionName || switchTo, !!confirm.version.customVersion),
         }
       : undefined;
 
+  // The reviewed selection must be exactly the one submitted. The custom
+  // version ID is only a comparison key in the picker.
+  const packBody: ModpackInstallBody | null = confirm ? {
+    provider: confirm.provider, project: confirm.project, version: confirm.version.id,
+    title: confirm.title, versionName: versionNameOf(confirm.version),
+    ...(switchTo && (confirm.version.customVersion
+      ? { customVersion: confirm.version.customVersion }
+      : { serverVersion: switchTo })),
+  } : null;
+  const operation = confirmRemove ? "DELETE /servers/{name}/modpack" : "POST /servers/{name}/modpack";
+  const packRequest = httpAction(confirmRemove ? "content.packRemove" : packAction, operation);
+  const allowed = useServerActionDecisions(resourceTarget, (confirmRemove ? readyToRemove : confirm && readyToChange) ? {
+    change: {...packRequest, value: {...packBody, backupFirst:false}},
+    withBackup: {...packRequest, value:{...packBody, backupFirst:true}},
+  } : {});
+  const denied = !allowed.checking && !allowed("change")
+    ? intl.formatMessage({ id: "web.routes.tabs.modpacks.change_unavailable", defaultMessage: "This modpack change is unavailable. Review your access and the selected version.", description: "Modpack change or removal did not pass the exact authorization preview" })
+    : undefined;
+  if (!canView && !canBrowse) return null;
   return (
     <div className="flex h-full flex-col gap-4 p-6">
       {view?.active && (
         <ModpackActiveCard
           view={view}
           mcLabel={mcLabel}
-          canManage={canManage}
+          canManage={canChange && sources.has(view.active.provider) && modeFor(view.active.provider) === "env"}
+          canRemove={canRemove}
           onChangeVersion={openChangeVersion}
           onRemove={openRemove}
         />
@@ -253,16 +339,19 @@ export function ModpacksTab({
 
       {view && <ModpackMissingFiles view={view} onOpenFiles={onOpenFiles} />}
 
-      <header className="space-y-0.5">
+      {!canBrowse && view && !activePack && <p className="text-sm text-muted">
+        {intl.formatMessage({ id: "web.routes.tabs.modpacks.none", defaultMessage: "No modpack is active.", description: "Read-only modpack state when the registry is unavailable to the viewer" })}
+      </p>}
+      {canBrowse && <header className="space-y-0.5">
         <h2 className="text-sm text-muted">{intl.formatMessage({ id: "web.routes.tabs.modpacks.browse_modpacks", defaultMessage: "Browse modpacks", description: "Modpacks tab: heading of the section where modpacks are browsed from a registry" })}</h2>
-        <p className="text-[11px] text-muted">
+        {(canChange || canInstallDeps) && <p className="text-[11px] text-muted">
           {showSubtitleNew
             ? intl.formatMessage({ id: "web.routes.tabs.modpacks.pick_a_pack_and_a_version", defaultMessage: "Pick a pack and a version. The server pins that version and restarts to install it; a restart never upgrades it.", description: "Modpacks tab: hint under the modpacks heading for registries that pin one version of a pack; the server restarts to install it and a restart never upgrades it" })
             : intl.formatMessage({ id: "web.routes.tabs.modpacks.installing_a_modpack_either_pins_it_on", defaultMessage: "Installing a modpack either pins it on the server (and restarts) or adds all of its mods, depending on the registry.", description: "Modpacks tab: hint under the modpacks heading saying an install either pins the modpack and restarts the server, or adds all its mods, depending on the registry" })}
-        </p>
-      </header>
+        </p>}
+      </header>}
 
-      {banner && (
+      {canBrowse && canView && banner && (
         <Alert status={banner.kind === "ok" ? "success" : "danger"} className="flex items-start justify-between gap-3">
           <Alert.Content className="flex flex-1 flex-col gap-0.5">
             <Alert.Description className="text-sm">{banner.text}</Alert.Description>
@@ -274,7 +363,7 @@ export function ModpacksTab({
       )}
 
       <div className="min-h-0 flex-1">
-        <RegistryBrowser
+        {canBrowse && <RegistryBrowser
           name={name}
           ns={ns}
           type="modpack"
@@ -282,9 +371,10 @@ export function ModpacksTab({
           pillButtons={true}
           allLoaders={allLoaders}
           onAllLoadersChange={setAllLoaders}
-          hasAllLoaders={(p) => !!declFor(p)?.modpacks?.refEnv}
+          hasAllLoaders={(p) => maySwitchVersion && modeFor(p) === "env"}
           renderItem={(p, provider) => {
-            const envMode = !!declFor(provider)?.modpacks?.refEnv;
+            const envMode = modeFor(provider) === "env";
+            const canManage = sources.has(provider) && (envMode ? readyToChange : modeFor(provider) === "deps" && canInstallDeps);
             return (
               <Card className="flex flex-row items-center gap-3 p-4">
                 <div className="shrink-0">
@@ -293,36 +383,33 @@ export function ModpacksTab({
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{p.title}</div>
                   <div className="truncate text-xs text-muted">
-                    {[p.author, p.downloads != null ? `${compactNum(p.downloads)} downloads` : null]
+                    {[p.author, p.downloads != null ? registryDownloads(intl, p.downloads) : null]
                       .filter(Boolean)
                       .join(" · ")}
                   </div>
                 </div>
-                {/* The disabled reason lives on a wrapping element's title
-                    (not the Button's aria-label) so the button's accessible
-                    name stays its visible text for role queries and assistive tech alike. */}
-                <span title={canManage ? undefined : intl.formatMessage({ id: "web.routes.tabs.modpacks.requires_operator_role", defaultMessage: "Requires operator role", description: "Modpacks: tooltip on a disabled install control for users without the operator role" })} tabIndex={0}>
+                {canManage && (
                   <Button
                     size="sm"
                     variant="primary"
                     className="rounded-full"
-                    isDisabled={!canManage || (!envMode && busy !== null)}
+                    isDisabled={!envMode && busy !== null}
                     onPress={() => install(p, provider)}
                   >
                     {envMode
                       ? intl.formatMessage({ id: "web.routes.tabs.modpacks.install_ellipsis", defaultMessage: "Install…", description: "Modpacks: label of the button that opens the version picker to install a modpack; the ellipsis means more steps follow" })
-                      : busy === p.id
+                      : busy?.provider === provider && busy.id === p.id
                         ? intl.formatMessage({ id: "web.routes.tabs.modpacks.installing", defaultMessage: "Installing…", description: "Modpacks: label of the install button while this modpack is installing" })
                         : intl.formatMessage({ id: "web.routes.tabs.modpacks.install", defaultMessage: "Install", description: "Modpacks: label of the button that installs a modpack" })}
                   </Button>
-                </span>
+                )}
               </Card>
             );
           }}
-        />
+        />}
       </div>
 
-      {picker && (
+      {picker && readyToChange && (
         <ModpackVersionPicker
           open
           onOpenChange={(o) => {
@@ -342,7 +429,7 @@ export function ModpacksTab({
         />
       )}
 
-      {confirm && (
+      {confirm && packBody && readyToChange && (
         <ModpackConfirmDialog
           open
           onOpenChange={(o) => {
@@ -354,32 +441,18 @@ export function ModpacksTab({
           versionName={versionNameOf(confirm.version)}
           fromVersionName={confirm.mode === "install" ? undefined : activePack?.versionName}
           serverName={name}
-          backupAvailable={view?.backupAvailable === true}
-          backupDestination={view?.backupDestination}
+          backupAvailable={!!destination && allowed("withBackup")}
+          canConfirm={allowed("change")}
+          checking={allowed.checking}
+          backupDestination={destination?.name}
           pending={installMut.isPending}
-          error={installMut.error ? errMsg(installMut.error, intl) : undefined}
+          error={installMut.error ? errMsg(installMut.error, intl) : denied}
           serverVersionChange={serverVersionChange}
-          onConfirm={({ backupFirst }) =>
-            installMut.mutate({
-              provider: confirm.provider,
-              project: confirm.project,
-              version: confirm.version.id,
-              title: confirm.title,
-              versionName: versionNameOf(confirm.version),
-              backupFirst,
-              // Sent only when the server must switch version; otherwise the body is unchanged.
-              // A custom target (spec 050) is sent as customVersion, never with serverVersion.
-              ...(switchTo
-                ? confirm.version.customVersion
-                  ? { customVersion: confirm.version.customVersion }
-                  : { serverVersion: switchTo }
-                : {}),
-            })
-          }
+          onConfirm={({ backupFirst }) => installMut.mutate({ ...packBody, backupFirst })}
         />
       )}
 
-      {confirmRemove && activePack && (
+      {confirmRemove && activePack && readyToRemove && (
         <ModpackConfirmDialog
           open
           onOpenChange={(o) => {
@@ -389,10 +462,12 @@ export function ModpacksTab({
           packTitle={activePack.title}
           providerLabel={providerLabel(activePack.provider)}
           serverName={name}
-          backupAvailable={view?.backupAvailable === true}
-          backupDestination={view?.backupDestination}
+          backupAvailable={!!destination && allowed("withBackup")}
+          canConfirm={allowed("change")}
+          checking={allowed.checking}
+          backupDestination={destination?.name}
           pending={removeMut.isPending}
-          error={confirmErrorText(removeMut.error)}
+          error={confirmErrorText(removeMut.error) ?? denied}
           onConfirm={({ backupFirst }) => removeMut.mutate(backupFirst)}
         />
       )}

@@ -34,7 +34,7 @@ func (r *BackupReconciler) rememberBackupSnapshot(ctx context.Context, b *gamepl
 			return fmt.Errorf("invalid snapshot identity: %w", err)
 		}
 	}
-	if !metav1.IsControlledBy(vs, b) || (id.UID != "" && id.UID != vs.UID) {
+	if !hasSoleController(vs, b, "Backup") || (id.UID != "" && id.UID != vs.UID) {
 		return fmt.Errorf("VolumeSnapshot %s/%s identity changed", vs.Namespace, vs.Name)
 	}
 	if id.UID == vs.UID {
@@ -110,7 +110,7 @@ func (r *BackupReconciler) reclaimAbortedSnapshot(ctx context.Context, b *gamepl
 	}
 	present := err == nil
 	if present {
-		if !metav1.IsControlledBy(&vs, b) || (id.UID != "" && id.UID != vs.UID) {
+		if !hasSoleController(&vs, b, "Backup") || (id.UID != "" && id.UID != vs.UID) {
 			return ctrl.Result{}, r.snapshotCleanupCondition(ctx, b, metav1.ConditionFalse, "SnapshotCleanupUnverified", fmt.Sprintf("refusing replacement VolumeSnapshot %s/%s UID %s; original UID %s", vs.Namespace, vs.Name, vs.UID, id.UID))
 		}
 		if id.UID == "" {
@@ -183,7 +183,7 @@ func (r *BackupReconciler) reclaimAbortedSnapshot(ctx context.Context, b *gamepl
 	}
 	if present && vs.DeletionTimestamp.IsZero() {
 		uid := vs.UID
-		if err := r.Delete(ctx, &vs, &client.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.Delete(ctx, &vs, &client.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &vs.ResourceVersion}}); err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, fmt.Errorf("delete VolumeSnapshot %s/%s UID %s: %w", vs.Namespace, vs.Name, uid, err)
 		}
 	}
@@ -195,7 +195,7 @@ func (r *BackupReconciler) reclaimAbortedSnapshot(ctx context.Context, b *gamepl
 		if uid == "" {
 			return ctrl.Result{}, fmt.Errorf("content %s has no verifiable UID", content.Name)
 		}
-		if err := r.Delete(ctx, content, &client.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+		if err := r.Delete(ctx, content, &client.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &content.ResourceVersion}}); err != nil && !apierrors.IsNotFound(err) {
 			return ctrl.Result{}, fmt.Errorf("delete VolumeSnapshotContent %s UID %s for snapshot UID %s: %w", content.Name, uid, id.UID, err)
 		}
 	}

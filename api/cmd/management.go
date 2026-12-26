@@ -16,7 +16,7 @@ import (
 // managementClients separates panel storage from workload clients. Standalone
 // never consults in-cluster credentials or the host's kubeconfig.
 func managementClients(ctx context.Context, cfg config, store *db.Store) (*kube.Client, *kube.Registry, error) {
-	reg := kube.NewRegistry(scope.DefaultCluster)
+	reg := kube.NewRegistryWithContext(ctx, scope.DefaultCluster)
 	if cfg.standalone {
 		if cfg.clusterOps {
 			return nil, nil, fmt.Errorf("cluster-ops requires a local Kubernetes cluster")

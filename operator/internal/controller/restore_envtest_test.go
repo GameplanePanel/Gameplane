@@ -359,6 +359,7 @@ func bootstrapRestoreToRunning(t *testing.T, ns string) {
 func createStoppedRestoreStatefulSet(t *testing.T, ns, name string) {
 	t.Helper()
 	gs := getGameServer(t, ns, name)
+	seedOwnedDataClaim(t, gs)
 	zero := int32(0)
 	labels := map[string]string{"app": name}
 	ss := &appsv1.StatefulSet{

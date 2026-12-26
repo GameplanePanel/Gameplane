@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -68,19 +69,25 @@ func writeSecurityRefusal(req *http.Request, auditor *audit.Auditor, target stri
 	audit.MarkRecorded(req.Context())
 }
 
-// writeSecurityChange writes the change row before the Kubernetes write. An
-// empty reason means spec.security does not change, so no row is written. It
-// returns false, after writing a 500 that saves nothing, when the row cannot
-// be written.
-func writeSecurityChange(w http.ResponseWriter, req *http.Request, auditor *audit.Auditor, target, reason string, status int) bool {
-	if auditor == nil || reason == "" {
+// Audit the intent, then confirm that the grant and cluster policy survived
+// the synchronous write. A refused save gets a separate failure receipt.
+func writeSecurityChange(w http.ResponseWriter, req *http.Request, auditor *audit.Auditor, k *kube.Client, desired, prior *unstructured.Unstructured, reason string, status int) bool {
+	if reason == "" {
 		return true
 	}
-	if err := auditor.WriteSync(req.Context(), req.Method, req.URL.Path, target, reason, status); err != nil {
-		httperr.WriteCode(w, req, http.StatusInternalServerError, errors.New("audit write failed"))
+	target := desired.GetName()
+	if auditor != nil {
+		if err := auditor.WriteSync(req.Context(), req.Method, req.URL.Path, target, reason, status); err != nil {
+			httperr.WriteCode(w, req, http.StatusInternalServerError, errors.New("audit write failed"))
+			return false
+		}
+		audit.MarkRecorded(req.Context())
+	}
+	if err := currentSecurityOverride(req, k, desired, prior); err != nil {
+		writeSecuritySaveFailed(req, auditor, target, err)
+		writeServerValidationError(w, req, err)
 		return false
 	}
-	audit.MarkRecorded(req.Context())
 	return true
 }
 
@@ -92,13 +99,18 @@ func writeSecuritySaveFailed(req *http.Request, auditor *audit.Auditor, target s
 		return
 	}
 	status := http.StatusInternalServerError
+	var msg *httperr.Message
 	var apiErr apierrors.APIStatus
-	if errors.As(err, &apiErr) {
+	if errors.As(err, &msg) {
+		status = msg.Status
+	} else if errors.As(err, &apiErr) {
 		if code := int(apiErr.Status().Code); code >= 400 {
 			status = code
 		}
 	}
-	if werr := auditor.WriteSync(req.Context(), req.Method, req.URL.Path, target, "security_save_failed", status); werr != nil {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), 5*time.Second)
+	defer cancel()
+	if werr := auditor.WriteSync(cleanup, req.Method, req.URL.Path, target, "security_save_failed", status); werr != nil {
 		slog.Warn("security_save_failed audit row not written", "target", target, "err", werr)
 	}
 }

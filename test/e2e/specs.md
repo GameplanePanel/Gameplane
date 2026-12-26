@@ -161,14 +161,30 @@ two copies under continuous writes (`TestBundledDB_SurvivesLosingCopies`), a
 replaced certificate authority (`TestBundledDB_RenewedCA`), uninstall and
 reinstall (`TestBundledDB_UninstallKeepsDatabase`) and a panel-only release on
 its own bundled database, with a rotation of the panel key while a cluster is
-registered (`TestStandaloneBundledDB_Lifecycle`).
+registered (`TestStandaloneBundledDB_Lifecycle`). The rotation drill holds
+the API at zero through a Helm maintenance revision and takes separate
+backups and verified checkpoints for the old and new keys. It rejects a
+missing digest, `fresh` and the stale pre-rotation checkpoint. Helm must
+restart one API replica with the new filename and the registered cluster
+must still answer.
 `TestBundledDB_Backup` covers the daily backup and its restore, and
 `TestBundledDB_Recovery` deletes the database and its volumes, then also the
 backup volume, and each time gets the panel back by running the command
 blocks marked `e2e:` in `docs/panel-recovery.md` as they stand there (stop and
 restore, end the restored sign-ins, review, remove a grant and an account,
-start), the second time from the S3 server of `fixtures/s3-store.yaml`. It
-checks that a restore that fails leaves the panel stopped, that the panel
+start), the second time from the S3 server of `fixtures/s3-store.yaml`.
+It requires a bound backup claim in both cases. Only the second restore
+needs a Job to mount the new volume. Neither restore may run an initial
+backup of the empty replacement database. The maintenance drills verify
+the received JSON bytes before replacing any input. The standalone drill
+exercises truncated and corrupt writes and checks that a failed transfer
+keeps the last verified file private and intact.
+The drill pins both the local dump name and S3 snapshot to a checkpoint taken
+with API writers stopped. It verifies that checkpoint before invalidating
+restored credentials, checks that pending accounts stay disabled and earlier
+review decisions survive, and refuses to remove a primary binding or a grant
+for a different namespace UID. It checks that a failed restore leaves
+the panel stopped, that the panel
 starts with as many Pods as before, and that a sign-in, a personal MCP token,
 a share link, an SFTP session, an account and a grant that were ended or
 removed after the backup cannot be used afterwards. `TestBundledDB_NewInstall`
@@ -204,11 +220,31 @@ service-account token; bootstraps an admin; checks empty clusters and fleet with
 no `local` cluster, `/admin/installation` (standalone, and 401 when anonymous) and
 the 501 from system logs; refuses plain-HTTP, disallowed-destination and
 unverified-TLS kubeconfigs; registers the Kind cluster with a ServiceAccount token;
-creates a GameServer through the panel and waits for the operator's StatefulSet;
-replaces the kubeconfig, revokes the first token and reads the server again;
+checks that registration adds no binding for the primary administrator; creates
+a GameServer with that administrator's existing session and waits for the
+operator's StatefulSet;
+replaces the kubeconfig and revokes the first token. A healthy registration
+with GameServer reads but no named Namespace read must hide the server from
+the primary admin. Granting `get` on that Namespace alone restores access
+without allowing namespace enumeration or a `kube-system` read. The test then
 restarts the API pod and reads it again; then deletes the server and the
-registration. The panel has its own database, key and login limiter (3 logins),
+registration. The panel has its own database, key and login limiter (2 logins),
 so it spends none of the shared panel's login budget.
+
+### Server access and membership (spec 039)
+
+The API roles journey checks Survival, Staging and Production in the same
+namespace. Track each creation receipt by UID. Before assigning access,
+wait for the operator’s effective template revision to match the immutable
+pin on that UID. A read during initial admission can cross different
+authorization inputs. The first access request after admission must
+succeed, and its preview and save must target the created server.
+Do not retry an unexpected denial. Production must remain absent from
+discovery, detail, streams and MCP results.
+
+Cleanup uses UID preconditions from successful creation receipts, including
+the clone and Survival backup. A refused backup request on Production
+must leave the name absent and must never schedule deletion by name.
 
 ### Panel recovery drill
 
@@ -224,21 +260,32 @@ recovery-point age/RTO and acceptance evidence are uploaded as JSON, with no key
 credential, cookie, share token or raw SQL rows. It does not stop the installed
 panel/operator or claim PostgreSQL PITR coverage. Initial scoped grants wait for
 Healthy cluster discovery so the asynchronous registry has loaded the connection.
-The locally bootstrapped administrator receives an explicit fixture-cluster/gameplane-games
-grant and logs in again after that change invalidates its session. Both administrator
-and reader cookies are accepted before backup and rejected through `/users/me` after
-offline recovery; remote server UID and share checks retain their scoped authorization.
+The locally bootstrapped primary administrator uses the registered cluster through the
+existing session. The reader gets an explicit fixture-cluster/gameplane-games grant
+after login and uses the same session for remote reads. Both cookies are accepted before
+backup and rejected through `/users/me` after offline recovery. Remote server UID and
+share checks retain their authorization requirements.
 Because API-token issuance and Bearer authentication are not implemented, the drill
 seeds one row in the reserved `api_tokens` table offline after stopping the API.
 It requires that row in the archive and zero API-token rows after restoration.
 The JSON bearer-invalidation result combines that database check with the actual
 administrator/reader session and share-link HTTP rejection results.
 The Kubernetes-created game initially has no panel owner: the drill requires share
-creation to fail for the scoped administrator until the authorized transfer endpoint
+creation to fail for the primary administrator until the authorized transfer endpoint
 assigns that administrator ownership, then creates the share used for recovery checks.
 See `docs/panel-recovery.md`.
 
 ### Remote gateway parity acceptance
+
+The paired dispatch and MCP tests compare the exact responses of the selected
+server, personal, backup, schedule and restore lists. A local-only browser
+and a remote-only MCP token each request a hidden registration and a missing
+one. The token holder’s browser session must also return the same bytes.
+Responses must contain an empty item array, the API version and
+the public list kind. Neither may include Kubernetes list metadata. A
+primary administrator must still get 400 for an unknown registration.
+The same browser gets `{"namespaces":[]}` from `/namespaces` in either
+hidden or missing scopes. The personal token receives the same refusal for both.
 
 The multicluster bucket runs `TestMultiCluster_GatewayParity` against two real
 clusters. It installs the checked-out gateway chart on the remote cluster with
@@ -253,11 +300,67 @@ missing/malformed credential Secrets. Registry provider metadata and env-mode
 modpack configuration are deterministic; external registry search behavior is
 covered by API provider tests rather than third-party availability in this test.
 
+Capture start returns the NetworkCapture UID. The public download must
+reject a stale or repeated `X-Gameplane-Capture-UID` and return exactly the
+gateway's PCAPNG bytes for the reviewed UID. Fixture cleanup also uses UID
+preconditions so a replacement remains untouched.
+
+The `archive-confirmation` case creates same-named servers and Restic
+backups with distinct contents and UIDs in both clusters. A history reader
+can see the correct record but cannot download it. A downloader cannot
+substitute the other cluster's Backup UID. The test reads each permitted
+zip to check the marker in the snapshot.
+
+A staging user and a separate confirmer then perform an upload restore at
+each site. The test compares the previews to the requests, refuses a
+mismatched generation, checks both the Restore and GameServer UIDs and
+reads both volumes after each copy. The remote upload and download run
+through the deployed gateway.
+The test stops the remote game, tries the other server's UID and checks a
+history reader without file permissions. Neither request can start the
+file-only pod. An authorized request then reads the restored marker.
+The game stays stopped and the local server keeps its own data.
+
 This scenario is non-parallel because it temporarily changes the shared remote
 Helm release and mounted trust. Its temporary resources and gateway installation
 are removed through test cleanup. CI sets `GAMEPLANE_E2E_REQUIRE_GATEWAY=1`, so a
 missing second cluster fails instead of skipping the scenario. The multicluster
 Go invocation has a 45-minute deadline within the existing 60-minute job budget.
+
+### Credential responses
+
+The MCP and SFTP tests check that a one-time token, password or session response
+disables caching. Never include credential response bodies in failure messages,
+including requests that should have been denied. Compare the IDs and revocation
+state returned to owners and administrators. A remote endpoint editor must be
+able to update the address and host key without seeing, issuing or revoking
+service tokens.
+
+
+### SFTP authorization
+
+The SFTP lifecycle job uses fourteen login attempts. The test accounts for the
+shared source address and per-user burst limits. Each expected refusal needs a
+new SFTP login audit event for the same user with HTTP 401. The key revocation
+case checks both SSH disconnection and a working independent password session.
+
+The multicluster `sftp-api` test signs in with registration-specific service credentials
+and checks each server's UID against the session and the inventory. It compares
+the browser preview, an authorized listing, cached stat authorization and the
+actual download for the local and remote namesakes. Losing create permission
+during an upload must prevent publication. Removing transport access takes
+effect on the existing session. Revoking the key must invalidate the bearer.
+This test runs independently of the SSH client and deployed daemon. Both
+the protocol test and the SSH jobs must pass before release.
+
+The paired-cluster `sftp-key-only-revocation` test opens key and password
+sessions on the remote SSH endpoint. The help desk cannot revoke the key while
+the account has a direct server assignment. After the administrator removes
+that assignment, the help desk can revoke the key and still cannot revoke
+the password. The key session must close and a fresh key login must fail.
+Restoring the assignment must make the server visible through the original
+password session. This check uses the server list so a file-transfer failure
+cannot hide a credential regression.
 
 ### Management placement and disruption acceptance
 
@@ -380,7 +483,7 @@ This is a name-matching contract, not a structural one:
 - **`t.Parallel()`**: tests call it unless shared infrastructure requires serialization. The `ratelimit` bucket deliberately drains the shared login limiter; gateway parity temporarily changes the shared remote Helm release and trust; `wake-hostport` changes shared node scheduling and deletes the endpoint node; `restricted-workloads` upgrades the shared release and namespace admission policy; `postgres-availability` (`TestUpgrade_PostgresAvailability`) upgrades the shared release and interrupts PostgreSQL. These are documented exceptions.
 - **Per-test unique resource names**: CRs, namespaces, and users a test creates get a name unique to that test run (commonly time-based, e.g. `CreateUser`'s `fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())`) so parallel tests never collide on a shared cluster.
 - **`ociPushMu`**: a package-level mutex guarding tests that push through the shared, fixed-name `oras-push` Job (`module_e2e_test.go`, `module_verify_e2e_test.go`). Because the Job's name and namespace are fixed fixtures, two tests racing to apply/wait on it would stomp each other; `ociPushMu.Lock()`/`Unlock()` serializes them.
-- **`ensureResticRepo(t)`**: guards tests that run a backup against the shared restic repository fixture (`backup_e2e_test.go`, `backupschedule_e2e_test.go`, `failure_paths_e2e_test.go`) — restic repo initialization is not safe to race.
+- Use `ensureResticCredentials(t)` for tests that only need the local `e2e-restic-creds` Secret. Use `ensureResticRepo(t)` for a local repository or `ensureResticRepoAt(t, env)` for an explicit cluster. Parallel tests share the first setup result for that environment. The paired archive test initializes both clusters independently. Each warm-up checks that the Secret in its own context supplies both Job keys before starting Restic.
 - **Per-job login budget**: keep an `api-*` bucket to roughly 7 admin logins (see the bucket contract section above); tests observing raw login HTTP status codes (e.g. asserting a specific 429) must stay non-parallel so the status they observe isn't perturbed by a sibling test's concurrent login.
 
 ## Directory & package layout
@@ -410,7 +513,12 @@ test/e2e/
 
 ## External interface / contracts
 
-This module has no runtime HTTP/RPC surface of its own — its "interface" is the `go test -tags=e2e -run <bucket regex>` invocation CI makes per bucket, plus the environment variables the suite reads:
+CI runs each live bucket with `go test -tags=e2e -count=1 -run <bucket regex>`.
+The build cache can supply compiled packages. Each test must run against the
+current cluster because a release image, policy or chart can change while
+the Go test binary stays the same.
+
+The suite reads these environment variables.
 
 | Env var | Purpose |
 |---|---|
@@ -487,6 +595,8 @@ This module *is* a test tier; it carries no unit tests of its own and no `.testc
 - **`buckets.sh verify`** — the "e2e bucket coverage" CI job, structural proof every test is in exactly one bucket.
 - **CI's per-bucket jobs** — every bucket except `bot-heavy` runs against a real kind cluster (see the `e2e-*` jobs in `.github/workflows/ci.yaml`); `bot-heavy` is bucketed but never scheduled (see Non-goals).
 - **`postgres-availability`** runs alone at the end of the `e2e postgres` job. `TestUpgrade_PostgresAvailability` creates a user/session before migrating a live combined PostgreSQL Deployment from RollingUpdate to Recreate, watches API containers for overlapping writers, verifies the populated audit chain, then scales the database fixture down/up. A direct API Pod connection verifies failing readiness, healthy liveness, generic session 503s, no API restart, and recovery with the original session. It must not run in parallel with other tests because it upgrades the shared release and interrupts storage.
+- **`postgres-upgrade`** runs `TestUpgrade_PostgresFromPreviousRelease` on a dedicated cluster. It fences the published API, takes a custom-format dump, checks the independent audit head, activates the reset twice and verifies a single activation event and the recovery checkpoint. The upgraded API must accept the original session, preserve the primary role and settings, and show the retired namespace grant in the review queue.
+- **Direct downloads** in `TestAPI_ModManifestInstallUpgrade` use the public README pinned by `modDownloadURL`. The agent's public-address policy remains active. Check the complete SHA-256 against the Git blob when changing that revision. The test must reject forged registry metadata before any file appears, accept an unmanaged install, refuse a duplicate with 409 and return the original bytes without catalog metadata. `TestGameServer_TModLoader_Mods` shares this check in the separate `bot-heavy` bucket. On a 502, look for the agent failure category in the test output. The test reads a bounded tail of the agent log and prints only a recognized category. It never repeats the failed install.
 - **`joincoverage.sh`/`joincoverage_test.sh`** — reports which games/protocols the bot suite actually reaches JoinDepth on, cross-referenced with `internal/specs.md`'s JoinDepth model.
 
 ## References

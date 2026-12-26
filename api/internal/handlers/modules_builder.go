@@ -8,9 +8,6 @@ import (
 	"net/http"
 	"sort"
 
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/GameplanePanel/gameplane/api/internal/httperr"
@@ -169,6 +166,9 @@ func (h modulesHandler) builderScaffold(w http.ResponseWriter, req *http.Request
 		ReadmeMd:     files.ReadmeMD,
 		IconBase64:   files.IconBase64,
 	}
+	if h.moduleActor(w, req, nil) == nil {
+		return
+	}
 	writeJSON(w, resp)
 }
 
@@ -225,6 +225,9 @@ func (h modulesHandler) builderValidate(w http.ResponseWriter, req *http.Request
 		ErrorCount:   errorCount,
 		WarningCount: warningCount,
 		Findings:     findings,
+	}
+	if h.moduleActor(w, req, nil) == nil {
+		return
 	}
 	writeJSON(w, resp)
 }
@@ -294,13 +297,15 @@ func (h modulesHandler) builderPreview(w http.ResponseWriter, req *http.Request)
 			MountPath: res.Storage.MountPath,
 		},
 	}
+	if h.moduleActor(w, req, nil) == nil {
+		return
+	}
 	writeJSON(w, resp)
 }
 
 func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) {
 	var body BuilderExportRequest
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		httperr.WriteCode(w, req, http.StatusBadRequest, fmt.Errorf("invalid json request: %w", err))
+	if !decodeAccessRequest(w, req, &body) {
 		return
 	}
 
@@ -368,50 +373,14 @@ func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	// Case 1: Direct cluster installation into an upload-type ModuleSource
+	// Publishing can reapply an installed module through any upload alias.
 	if body.TargetSource != "" {
-		if err := h.requireUploadSource(req, body.TargetSource); err != nil {
-			writeUploadSourceErr(w, req, err)
+		if !h.canPublish(w, req) {
 			return
 		}
-
-		cmName := "module-upload-" + body.Name
-		cm := &corev1.ConfigMap{
-			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      cmName,
-				Namespace: h.namespace,
-				Labels: map[string]string{
-					labelModuleUpload:     "true",
-					labelUploadModuleName: body.Name,
-				},
-			},
-			BinaryData: files,
-		}
-
-		cms := h.k.Typed.CoreV1().ConfigMaps(h.namespace)
-		if _, err := cms.Create(req.Context(), cm, metav1.CreateOptions{}); err != nil {
-			if !apierrors.IsAlreadyExists(err) {
-				httperr.Write(w, req, err)
-				return
-			}
-			existing, err := cms.Get(req.Context(), cmName, metav1.GetOptions{})
-			if err != nil {
-				httperr.Write(w, req, err)
-				return
-			}
-			if existing.Labels[labelModuleUpload] != "true" {
-				httperr.WriteCode(w, req, http.StatusConflict,
-					fmt.Errorf("configmap %q exists and is not a module upload", cmName))
-				return
-			}
-			existing.Labels[labelUploadModuleName] = body.Name
-			existing.BinaryData = files
-			existing.Data = nil
-			if _, err := cms.Update(req.Context(), existing, metav1.UpdateOptions{}); err != nil {
-				httperr.Write(w, req, err)
-				return
-			}
+		src, ok := h.uploadSource(w, req, body.TargetSource)
+		if !ok || !h.writeUploadedPackage(w, req, src, body.Name, files, false) {
+			return
 		}
 
 		writeJSONCreated(w, BuilderExportResponse{
@@ -428,6 +397,9 @@ func (h modulesHandler) builderExport(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
+	if h.moduleActor(w, req, nil) == nil {
+		return
+	}
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", body.Name+".tar.gz"))
 	w.WriteHeader(http.StatusOK)

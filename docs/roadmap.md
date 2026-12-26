@@ -94,10 +94,11 @@ The steps are in
 and the runtime behavior in
 [active-active API state](panel-recovery.md#active-active-api-state).
 
-What CI covers today: the `api (postgres)` job runs the tests of
-`api/internal/db`, `api/internal/controlplane` and `api/cmd` against a real
-PostgreSQL server, and the `e2e-postgres` job runs the auth,
-roles and RBAC e2e buckets on it, plus four PostgreSQL buckets:
+The two `api (postgres)` jobs run the full API suite, including handlers,
+authentication and audit. Each job has a PostgreSQL service for the tests
+that use the shared database fixture. The [contributor guide](contributing.md)
+explains how CI divides the tests. The `e2e-postgres` job runs the auth,
+roles and RBAC buckets against PostgreSQL. Four more buckets cover
 `postgres-upgrade` (an upgrade of a populated install from the previous published
 release) and, on the working-tree chart, `postgres-availability` (a deployment-strategy change and
 outage recovery), `postgres-pitr` (point-in-time recovery to a named WAL
@@ -105,17 +106,14 @@ restore point) and `postgres-ha` (a two-replica rolling upgrade, session
 revocation on either replica, worker election after a replica is lost, loss of
 one worker node and a PostgreSQL outage).
 
-It stays **experimental** until the rest lands:
+PostgreSQL stays **experimental** while two areas still need qualification.
 
-- the handler, auth and audit test suites run against Postgres, not only the
-  packages and the e2e buckets above;
-- the high-availability mode is qualified beyond the CI fixture: database
-  failover on a real PostgreSQL platform and a longer run under load. Known
-  limits of the current design: a crash between reserving and delivering a
+- High availability needs a failover exercise on a real PostgreSQL platform
+  and a longer run under load. A crash between reserving and delivering a
   notification can lose it, and a retried delivery can reach the receiver
-  twice;
-- more than one API replica for a standalone panel, which is qualified with
-  one process only.
+  twice.
+- Standalone panels have been qualified with one API process. Running
+  more than one replica still needs qualification.
 
 ### Users page: service accounts and identity-provider tabs (v1.1)
 

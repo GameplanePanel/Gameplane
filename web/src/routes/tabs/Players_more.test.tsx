@@ -1,3 +1,4 @@
+import { projectedPlayers, renderModerator } from "@/test/renderModerator";
 import { ResourceTargetProvider } from "@/lib/resourceTarget";
 import type { ReactElement } from "react";
 import { describe, it, expect } from "vitest";
@@ -14,7 +15,7 @@ describe("PlayersTab moderation actions", () => {
     server.use(
       http.get("/servers/alpha/players", () =>
         HttpResponse.json(
-          makePlayers({
+          projectedPlayers({
             online: 1,
             players: ["alice"],
             capabilities: { kick: true, ban: true, unban: true },
@@ -22,21 +23,21 @@ describe("PlayersTab moderation actions", () => {
         ),
       ),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator();
     await screen.findByText("alice");
-    expect(screen.getByTitle("Kick")).toBeInTheDocument();
-    expect(screen.getByTitle("Ban")).toBeInTheDocument();
+    expect(await screen.findByTitle("Kick")).toBeInTheDocument();
+    expect(await screen.findByTitle("Ban")).toBeInTheDocument();
   });
 
   it("Kick button opens the confirm action panel", async () => {
     server.use(
       http.get("/servers/alpha/players", () =>
-        HttpResponse.json(makePlayers({ players: ["alice"] })),
+        HttpResponse.json(projectedPlayers({ players: ["alice"] })),
       ),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator();
     await screen.findByText("alice");
-    await userEvent.click(screen.getByTitle("Kick"));
+    await userEvent.click(await screen.findByTitle("Kick"));
     // The confirmation panel renders a "Reason" input — that's unique
     // and only appears when the panel is up.
     expect(await screen.findByPlaceholderText(/Reason/i)).toBeInTheDocument();
@@ -46,16 +47,16 @@ describe("PlayersTab moderation actions", () => {
     let kicked = false;
     server.use(
       http.get("/servers/alpha/players", () =>
-        HttpResponse.json(makePlayers({ players: ["alice"] })),
+        HttpResponse.json(projectedPlayers({ players: ["alice"] })),
       ),
       http.post("/servers/alpha/players/kick", async () => {
         kicked = true;
         return HttpResponse.json({ ok: true, raw: "Kicked alice" });
       }),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator();
     await screen.findByText("alice");
-    await userEvent.click(screen.getByTitle("Kick"));
+    await userEvent.click(await screen.findByTitle("Kick"));
     // The "Confirm" + verb button confirms the action.
     const confirmBtn = await waitFor(() => {
       const all = screen.getAllByRole("button");
@@ -72,15 +73,15 @@ describe("PlayersTab moderation actions", () => {
   it("kick failure surfaces an error message", async () => {
     server.use(
       http.get("/servers/alpha/players", () =>
-        HttpResponse.json(makePlayers({ players: ["alice"] })),
+        HttpResponse.json(projectedPlayers({ players: ["alice"] })),
       ),
       http.post("/servers/alpha/players/kick", () =>
         HttpResponse.text("rcon down", { status: 502 }),
       ),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator();
     await screen.findByText("alice");
-    await userEvent.click(screen.getByTitle("Kick"));
+    await userEvent.click(await screen.findByTitle("Kick"));
     const confirmBtn = await waitFor(() => {
       const all = screen.getAllByRole("button");
       const m = all.filter(
@@ -115,20 +116,20 @@ describe("PlayersTab moderation actions", () => {
     let unbanned = false;
     server.use(
       http.get("/servers/alpha/players", () =>
-        HttpResponse.json(makePlayers({ players: [] })),
+        HttpResponse.json(projectedPlayers({ players: [] })),
       ),
       http.get("/servers/alpha/players/banned", () =>
-        HttpResponse.json([{ name: "griefer", source: "Server" }]),
+        HttpResponse.json([{ name: "griefer", source: "Server", targets:{"players.unban":"unban-ref"} }]),
       ),
       http.post("/servers/alpha/players/unban", () => {
         unbanned = true;
         return HttpResponse.json({ ok: true });
       }),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator();
     await userEvent.click(await screen.findByRole("button", { name: /Banned/i }));
     await screen.findByText("griefer");
-    await userEvent.click(screen.getByTitle("Unban"));
+    await userEvent.click(await screen.findByTitle("Unban"));
     await waitFor(() => expect(unbanned).toBe(true));
   });
 
@@ -164,39 +165,38 @@ describe("PlayersTab moderation actions", () => {
     server.use(
       http.get("/servers/alpha/players", () =>
         HttpResponse.json(
-          makePlayers({
+          projectedPlayers({
             players: ["alice"],
             capabilities: { kick: true, ban: true, unban: true },
           }),
         ),
       ),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator();
     await screen.findByText("alice");
-    await userEvent.click(screen.getByTitle("Ban"));
+    await userEvent.click(await screen.findByTitle("Ban"));
     expect(await screen.findByPlaceholderText(/Reason/i)).toBeInTheDocument();
   });
 
-  it("Ban action POSTs with player name and reason", async () => {
-    let bannedWith: { name: string; reason?: string } = { name: "" };
+  it("Ban action POSTs with the player reference and reason", async () => {
+    let bannedWith: unknown;
     server.use(
       http.get("/servers/alpha/players", () =>
         HttpResponse.json(
-          makePlayers({
+          projectedPlayers({
             players: ["alice"],
             capabilities: { kick: true, ban: true, unban: true },
           }),
         ),
       ),
       http.post("/servers/alpha/players/ban", async ({ request }) => {
-        const body = (await request.json()) as { name: string; reason?: string };
-        bannedWith = body;
+        bannedWith = await request.json();
         return HttpResponse.json({ ok: true });
       }),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator();
     await screen.findByText("alice");
-    await userEvent.click(screen.getByTitle("Ban"));
+    await userEvent.click(await screen.findByTitle("Ban"));
     const reasonInput = await screen.findByPlaceholderText(/Reason/i);
     await userEvent.type(reasonInput, "griefing");
     const confirmBtn = await waitFor(() => {
@@ -206,7 +206,7 @@ describe("PlayersTab moderation actions", () => {
       return m[m.length - 1];
     });
     await userEvent.click(confirmBtn);
-    await waitFor(() => expect(bannedWith.reason).toBe("griefing"));
+    await waitFor(() => expect(bannedWith).toEqual({target:"ban-ref-0",reason:"griefing"}));
   });
 
   it("shows max player count when available", async () => {
@@ -263,7 +263,7 @@ describe("PlayersTab moderation actions", () => {
     server.use(
       http.get("/servers/alpha/players", () =>
         HttpResponse.json(
-          makePlayers({
+          projectedPlayers({
             players: ["alice"],
             capabilities: { kick: true, ban: true, unban: true },
           }),
@@ -273,9 +273,9 @@ describe("PlayersTab moderation actions", () => {
         HttpResponse.text("connection failed", { status: 503 }),
       ),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator();
     await screen.findByText("alice");
-    await userEvent.click(screen.getByTitle("Ban"));
+    await userEvent.click(await screen.findByTitle("Ban"));
     const confirmBtn = await waitFor(() => {
       const all = screen.getAllByRole("button");
       const m = all.filter((b) => b.textContent?.trim() === "Ban" || b.textContent?.trim() === "Banning…");
@@ -288,19 +288,19 @@ describe("PlayersTab moderation actions", () => {
   it("handles unban action error gracefully", async () => {
     server.use(
       http.get("/servers/alpha/players", () =>
-        HttpResponse.json(makePlayers({ players: [] })),
+        HttpResponse.json(projectedPlayers({ players: [] })),
       ),
       http.get("/servers/alpha/players/banned", () =>
-        HttpResponse.json([{ name: "griefer", source: "Server" }]),
+        HttpResponse.json([{ name: "griefer", source: "Server", targets:{"players.unban":"unban-ref"} }]),
       ),
       http.post("/servers/alpha/players/unban", () =>
         HttpResponse.text("rcon error", { status: 502 }),
       ),
     );
-    renderWithQuery(<PlayersTab name="alpha" />);
+    renderModerator();
     await userEvent.click(await screen.findByRole("button", { name: /Banned/i }));
     await screen.findByText("griefer");
-    await userEvent.click(screen.getByTitle("Unban"));
+    await userEvent.click(await screen.findByTitle("Unban"));
     expect(await screen.findByText(/rcon error/i)).toBeInTheDocument();
   });
 });

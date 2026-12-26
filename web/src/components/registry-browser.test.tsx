@@ -3,6 +3,8 @@ import { http, HttpResponse } from "msw";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { server } from "@/test/server";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { ResourceTargetProvider, resourceKey } from "@/lib/resourceTarget";
 import { renderWithQuery } from "@/test/render";
 import { RegistryBrowser, providerLabel, compactNum } from "./registry-browser";
 import type { RegistryProject, ModRegistryProvider } from "@/types";
@@ -296,7 +298,7 @@ describe("RegistryBrowser", () => {
     });
   });
 
-  it("shows 'No results' when search finds nothing", async () => {
+  it.each([{ results: [] }, { results: null }])("shows 'No results' for $results", async ({ results }) => {
     server.use(
       http.get("/servers/test/mods/registry/providers", () =>
         HttpResponse.json([
@@ -304,7 +306,7 @@ describe("RegistryBrowser", () => {
         ]),
       ),
       http.get("/servers/test/mods/registry/search", () =>
-        HttpResponse.json([]),
+        HttpResponse.json(results),
       ),
     );
     renderWithQuery(
@@ -316,6 +318,7 @@ describe("RegistryBrowser", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/No results/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
     });
   });
 
@@ -344,8 +347,9 @@ describe("RegistryBrowser", () => {
 
   it("handles pagination with Load more button", async () => {
     const projects = Array.from({ length: 30 }, (_, i) =>
-      mockProject({ title: `Mod ${i + 1}` }),
+      mockProject({ id: `proj-${i + 1}`, title: `Mod ${i + 1}` }),
     );
+    const offsets: number[] = [];
     server.use(
       http.get("/servers/test/mods/registry/providers", () =>
         HttpResponse.json([
@@ -355,7 +359,10 @@ describe("RegistryBrowser", () => {
       http.get("/servers/test/mods/registry/search", ({ request }) => {
         const url = new URL(request.url);
         const offset = parseInt(url.searchParams.get("offset") ?? "0");
+        offsets.push(offset);
         const page = projects.slice(offset, offset + 24);
+        // A changed ranking puts the last card of page one on page two as well.
+        if (offset === 24) page.unshift({ ...projects[23], title: "Duplicate Mod 24" });
         return HttpResponse.json(page);
       }),
     );
@@ -373,25 +380,28 @@ describe("RegistryBrowser", () => {
     // Click load more
     await userEvent.click(screen.getByRole("button", { name: /Load more/i }));
 
-    // Second page should load
-    await waitFor(() => {
-      expect(screen.getByText("Mod 25")).toBeInTheDocument();
-    });
+    await screen.findByText("Mod 25");
+    expect(offsets).toEqual([0, 24]);
+    expect(screen.getAllByText(/^Mod \d+$/).map((card) => card.textContent)).toEqual(projects.map((p) => p.title));
+    expect(screen.queryByText("Duplicate Mod 24")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Load more/i })).toBeDisabled();
   });
 
   it("keeps previous results while fetching new search", async () => {
-    let isSlowRequest = false;
+    let finishSearch!: () => void;
+    const pending = new Promise<void>((resolve) => { finishSearch = resolve; });
+    const queries: string[] = [];
     server.use(
       http.get("/servers/test/mods/registry/providers", () =>
         HttpResponse.json([
           { provider: "modrinth", available: true, mods: true, modpacks: false },
         ]),
       ),
-      http.get("/servers/test/mods/registry/search", async () => {
-        if (isSlowRequest) {
-          await new Promise((r) => setTimeout(r, 100));
-        }
-        return HttpResponse.json([mockProject({ title: "Result" })]);
+      http.get("/servers/test/mods/registry/search", async ({ request }) => {
+        const term = new URL(request.url).searchParams.get("q") ?? "";
+        queries.push(term);
+        if (term) await pending;
+        return HttpResponse.json([mockProject({ title: term ? "Updated result" : "Result" })]);
       }),
     );
     renderWithQuery(
@@ -403,54 +413,75 @@ describe("RegistryBrowser", () => {
 
     await screen.findByText("Result");
 
-    // Trigger a slow search
-    isSlowRequest = true;
-    const input = screen.getByRole("textbox");
-    await userEvent.type(input, "new");
-
-    // Old results should still be visible (keepPreviousData)
+    await userEvent.type(screen.getByRole("textbox"), "new");
+    await waitFor(() => expect(queries).toEqual(["", "new"]));
     expect(screen.getByText("Result")).toBeInTheDocument();
+    await act(async () => finishSearch());
+    await screen.findByText("Updated result");
+    expect(screen.queryByText("Result")).not.toBeInTheDocument();
   });
 
-  it("falls back to first available provider when pick is no longer available", async () => {
-    // Handlers must be registered before the first render fires the
-    // providers query — registering them afterward (as this test
-    // previously did) leaves that first request unhandled, which under
-    // this suite's onUnhandledFrame:"error" config errors it out and
-    // the component never gets data to recover from since react-query
-    // doesn't retry (retry: false) or auto-refetch on a later server.use.
+  it("drops the selected provider's actions during fallback when it is no longer available", async () => {
+    let finishFallback!: () => void;
+    const pending = new Promise<void>((resolve) => { finishFallback = resolve; });
+    const searches: string[] = [];
+    let withdrawn = false;
     server.use(
       http.get("/servers/test/mods/registry/providers", () =>
-        HttpResponse.json([
-          { provider: "modrinth", available: true, mods: true, modpacks: false },
-          { provider: "curseforge", available: true, mods: true, modpacks: false },
-        ]),
+        HttpResponse.json((withdrawn ? ["hangar"] : ["modrinth", "curseforge"]).map((provider) => ({
+          provider, available: true, mods: true, modpacks: false,
+        }))),
       ),
-      http.get("/servers/test/mods/registry/search", () =>
-        HttpResponse.json([mockProject()]),
-      ),
+      http.get("/servers/test/mods/registry/search", async ({ request }) => {
+        const provider = new URL(request.url).searchParams.get("provider") as ModRegistryProvider;
+        searches.push(provider);
+        if (provider === "hangar") await pending;
+        return HttpResponse.json([mockProject({ provider, title: provider === "modrinth" ? "Example Mod" : provider })]);
+      }),
     );
-    renderWithQuery(
-      <RegistryBrowser
-        name="test"
-        renderItem={(p) => <div>{p.title}</div>}
-      />,
+    const { client } = renderWithQuery(
+      <RegistryBrowser name="test" renderItem={(p) => <button>{p.title}</button>} />,
     );
-
-    // Initial render with both providers
     await screen.findByText("Example Mod");
+    await userEvent.click(screen.getByRole("tab", { name: "CurseForge" }));
+    await screen.findByRole("button", { name: "curseforge" });
 
-    // Update MSW handler to return only one provider
+    withdrawn = true;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: resourceKey({ cluster: "local", name: "test" }, "registry-providers") });
+    });
+    await waitFor(() => expect(searches).toEqual(["modrinth", "curseforge", "hangar"]));
+    expect(screen.queryByRole("button", { name: "curseforge" })).not.toBeInTheDocument();
+    await act(async () => finishFallback());
+    await screen.findByRole("button", { name: "hangar" });
+  });
+
+  it("does not offer a retained project on a replacement server with the same name", async () => {
+    let finishSearch!: () => void;
+    const pending = new Promise<void>((resolve) => { finishSearch = resolve; });
+    let searches = 0;
     server.use(
-      http.get("/servers/test/mods/registry/providers", () =>
-        HttpResponse.json([
-          { provider: "modrinth", available: true, mods: true, modpacks: false },
-        ]),
-      ),
+      http.get("/servers/test/mods/registry/providers", () => HttpResponse.json([
+        { provider: "modrinth", available: true, mods: true, modpacks: false },
+      ])),
+      http.get("/servers/test/mods/registry/search", async () => {
+        if (++searches === 1) return HttpResponse.json([mockProject({ title: "Original" })]);
+        await pending;
+        return HttpResponse.json([mockProject({ title: "Replacement" })]);
+      }),
     );
-
-    // Should still render without crashing (MSW handler update triggers refetch)
-    expect(screen.getByText("Example Mod")).toBeInTheDocument();
+    const browser = (uid: string) => (
+      <ResourceTargetProvider target={{ cluster: "local", name: "test", uid }}>
+        <RegistryBrowser name="test" renderItem={(p) => <button>{p.title}</button>} />
+      </ResourceTargetProvider>
+    );
+    const { client, rerender } = renderWithQuery(browser("old"));
+    await screen.findByRole("button", { name: "Original" });
+    rerender(<QueryClientProvider client={client}>{browser("new")}</QueryClientProvider>);
+    await waitFor(() => expect(searches).toBe(2));
+    expect(screen.queryByRole("button", { name: "Original" })).not.toBeInTheDocument();
+    await act(async () => finishSearch());
+    await screen.findByRole("button", { name: "Replacement" });
   });
 
   it("renders renderItem for each project with provider", async () => {

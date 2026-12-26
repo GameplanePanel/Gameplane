@@ -230,6 +230,19 @@ describe("WipeServerDialog", () => {
     expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
   });
 
+  it("lets Escape dismiss the named wipe review before submission", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    renderWithProviders(<WipeServerDialog name="mc-survival" open onOpenChange={onOpenChange} />);
+    const dialog = screen.getByRole("alertdialog", { name: "Wipe world?" });
+    expect(dialog).toHaveTextContent("mc-survival");
+    expect(dialog).toHaveAccessibleDescription(/permanently deletes.*mc-survival/);
+    await user.click(screen.getByRole("checkbox"));
+    await user.keyboard("{Escape}");
+    expect(onOpenChange.mock.calls).toEqual([[false]]);
+    expect(ServersAPI.Servers.wipeData).not.toHaveBeenCalled();
+  });
+
   it("Cancel button triggers onOpenChange(false)", async () => {
     const user = userEvent.setup();
     const onOpenChange = vi.fn();
@@ -290,8 +303,9 @@ describe("WipeServerDialog", () => {
     expect(newCheckbox.checked).toBe(false);
   });
 
-  it("disables buttons when pending", async () => {
+  it("disables the buttons and Escape while the wipe is pending", async () => {
     const user = userEvent.setup();
+    const onOpenChange = vi.fn();
     vi.mocked(ServersAPI.Servers.wipeData).mockImplementation(
       () => new Promise(() => {}), // Never resolves
     );
@@ -300,7 +314,7 @@ describe("WipeServerDialog", () => {
       <WipeServerDialog
         name="mc-survival"
         open
-        onOpenChange={vi.fn()}
+        onOpenChange={onOpenChange}
       />,
     );
 
@@ -314,7 +328,11 @@ describe("WipeServerDialog", () => {
 
     await user.click(confirmBtn);
 
+    expect(checkbox).toBeDisabled();
     expect(cancelBtn).toBeDisabled();
     expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(ServersAPI.Servers.wipeData).toHaveBeenCalledOnce();
   });
 });

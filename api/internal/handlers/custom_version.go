@@ -2,14 +2,13 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/GameplanePanel/gameplane/api/internal/access"
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/messages"
 	"github.com/GameplanePanel/gameplane/api/internal/registry"
@@ -20,55 +19,17 @@ import (
 // be read to check a custom version; written as 503.
 var errCustomVersionTemplateUnavailable = errors.New("the server's game template could not be read to check the custom version")
 
-// customVersionRuleJSON is GameTemplate.spec.customVersion as JSON.
-type customVersionRuleJSON struct {
-	Pattern    string `json:"pattern"`
-	VersionEnv string `json:"versionEnv"`
-	Loaders    []struct {
-		Loader      string `json:"loader"`
-		DisplayName string `json:"displayName"`
-	} `json:"loaders"`
-	Images         []customVersionImageJSON `json:"images"`
-	SnapshotImages []customVersionImageJSON `json:"snapshotImages"`
-}
-
-type customVersionImageJSON struct {
-	Below string `json:"below"`
-	Image string `json:"image"`
-}
-
 // templateCustomVersionRule decodes a template's spec.customVersion into the
 // shared resolver's rule, or nil when the template has none.
 func templateCustomVersionRule(tmpl *unstructured.Unstructured) (*gameversion.Rule, error) {
 	if tmpl == nil {
 		return nil, nil
 	}
-	raw, found, err := unstructured.NestedFieldNoCopy(tmpl.Object, "spec", "customVersion")
-	if err != nil {
-		return nil, fmt.Errorf("read template customVersion: %w", err)
+	spec, ok := tmpl.Object["spec"].(map[string]any)
+	if !ok {
+		return nil, gameversion.ErrInvalidRule
 	}
-	if !found || raw == nil {
-		return nil, nil
-	}
-	data, err := json.Marshal(raw)
-	if err != nil {
-		return nil, fmt.Errorf("encode template customVersion: %w", err)
-	}
-	var in customVersionRuleJSON
-	if err := json.Unmarshal(data, &in); err != nil {
-		return nil, fmt.Errorf("decode template customVersion: %w", err)
-	}
-	rule := &gameversion.Rule{Pattern: in.Pattern, VersionEnv: in.VersionEnv}
-	for _, l := range in.Loaders {
-		rule.Loaders = append(rule.Loaders, gameversion.Loader{Name: l.Loader, DisplayName: l.DisplayName})
-	}
-	for _, im := range in.Images {
-		rule.Images = append(rule.Images, gameversion.ImageRange(im))
-	}
-	for _, im := range in.SnapshotImages {
-		rule.SnapshotImages = append(rule.SnapshotImages, gameversion.ImageRange(im))
-	}
-	return rule, nil
+	return access.CustomVersionRule(spec)
 }
 
 // customVersionSelection reads spec.customVersion of a GameServer.
@@ -105,18 +66,23 @@ func resolveCustomVersionError(err error, sel gameversion.Selection) error {
 // unchanged selection is not checked again. Changing it needs nothing
 // beyond the write permission that changing spec.version needs.
 func validateCustomVersion(ctx context.Context, k *kube.Client, desired, live *unstructured.Unstructured) error {
-	sel, set := customVersionSelection(desired)
-	if !set {
+	if _, found, err := unstructured.NestedFieldNoCopy(desired.Object, "spec", "customVersion"); err == nil && !found {
 		return nil
 	}
 	if v, _, _ := unstructured.NestedString(desired.Object, "spec", "version"); v != "" {
 		return messages.New("server.custom_version.both_set", nil)
 	}
-	if prev, ok := customVersionSelection(live); ok && reflect.DeepEqual(prev, sel) {
+	sel, set := customVersionSelection(desired)
+	id, valid := access.SelectedVersion(desired)
+	if !set || !valid {
+		return resolveCustomVersionError(gameversion.ErrPattern, sel)
+	}
+	if prev, ok := access.SelectedVersion(live); ok && prev == id &&
+		strAt(live, "spec", "templateRef", "name") == strAt(desired, "spec", "templateRef", "name") {
 		return nil
 	}
 	base := desired
-	if live != nil {
+	if live != nil && strAt(live, "spec", "templateRef", "name") == strAt(desired, "spec", "templateRef", "name") {
 		base = live
 	}
 	tmpl, err := k.EffectiveGameTemplate(ctx, base)

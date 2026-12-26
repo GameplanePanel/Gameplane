@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -65,7 +64,7 @@ func TestRemoteCaptureDownloadAndRetriableDeleteStayBound(t *testing.T) {
 			reg.Set("remote", remote)
 			gateway := &fakeCaptureGateway{deleteErr: cleanupErr}
 			h := &captureHandler{reg: reg, cfg: captureTestCfg, auditor: newCaptureAuditor(t), gateway: gateway}
-			r := chi.NewRouter()
+			r := captureTestRouter(t, reg, h.auditor)
 			r.Get("/servers/{name}:capture-file", h.captureDownload)
 			r.Delete("/servers/{name}:capture", h.captureDelete)
 			rr := do(t, r, http.MethodGet, "/servers/alpha:capture-file?id=cap-one&cluster=remote", nil)
@@ -115,7 +114,7 @@ func TestRemoteCaptureUsesSelectedFeatureAndLimits(t *testing.T) {
 			cfg := captureTestCfg
 			cfg.FeatureEnabled = !enabled
 			h := &captureHandler{reg: reg, cfg: cfg, auditor: newCaptureAuditor(t), gateway: gateway}
-			r := chi.NewRouter()
+			r := captureTestRouter(t, reg, h.auditor)
 			r.Post("/servers/{name}:capture-enable", h.captureEnable)
 			r.Post("/servers/{name}:capture-start", h.captureStart)
 			for _, operation := range []string{"enable", "start"} {
@@ -145,13 +144,14 @@ func TestRemoteCaptureUsesSelectedFeatureAndLimits(t *testing.T) {
 }
 
 func TestCaptureStreamPreservesRangeFailuresAndDetectsInterruptedBody(t *testing.T) {
+	req, target, _ := admittedCaptureRequest(t, ":capture-file")
 	rr := httptest.NewRecorder()
-	status := streamCaptureResponse(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &http.Response{StatusCode: 416, Header: http.Header{"Content-Range": {"bytes */4"}, "Content-Disposition": {"secret"}}, Body: io.NopCloser(strings.NewReader("backend secret"))}, "cap-one")
+	status := streamCaptureResponse(rr, req, &http.Response{StatusCode: 416, Header: http.Header{"Content-Range": {"bytes */4"}, "Content-Disposition": {"secret"}}, Body: io.NopCloser(strings.NewReader("backend secret"))}, target)
 	if status != 416 || rr.Header().Get("Content-Range") != "bytes */4" || rr.Header().Get("Content-Disposition") != "" || strings.Contains(rr.Body.String(), "backend secret") {
 		t.Fatalf("range failure: %d %v %s", status, rr.Header(), rr.Body)
 	}
 	rr = httptest.NewRecorder()
-	status = streamCaptureResponse(rr, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(failingCaptureReader{})}, "cap-one")
+	status = streamCaptureResponse(rr, req, &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(failingCaptureReader{})}, target)
 	if status != 502 {
 		t.Fatalf("interrupted stream status=%d", status)
 	}
@@ -225,13 +225,14 @@ func TestRemoteCaptureDeleteRequiresCleanupOrNeverStartedProof(t *testing.T) {
 			}
 			remote := fakeCaptureClient(server, nc)
 			reg := kube.NewRegistry(scope.DefaultCluster)
+			reg.Set(scope.DefaultCluster, fakeCaptureClient())
 			reg.Set("remote", remote)
 			gateway := &fakeCaptureGateway{deleteStatus: tc.cleanupStatus}
 			if tc.cleanupStatus == 0 {
 				gateway.deleteErr = errors.New("gateway unavailable")
 			}
 			h := &captureHandler{reg: reg, cfg: captureTestCfg, auditor: newCaptureAuditor(t), gateway: gateway}
-			r := chi.NewRouter()
+			r := captureTestRouter(t, reg, h.auditor)
 			r.Delete("/servers/{name}:capture", h.captureDelete)
 			rr := do(t, r, http.MethodDelete, "/servers/alpha:capture?id=cap-one&cluster=remote", nil)
 			if rr.Code != tc.want || (gateway.deleted != nil) != tc.wantGateway {
@@ -266,7 +267,7 @@ func TestRemoteCaptureMetadataNeverUsesCentralRetentionClamp(t *testing.T) {
 	cfg.DefaultRetentionSeconds = 60
 	cfg.MaxRetentionSeconds = 60
 	h := &captureHandler{reg: reg, cfg: cfg, auditor: newCaptureAuditor(t), gateway: &fakeCaptureGateway{caps: ws.CaptureGatewayCapabilities{Protocol: "v1", TargetUID: true, DefaultRetentionSeconds: 3600, MaxRetentionSeconds: 7200}}}
-	r := chi.NewRouter()
+	r := captureTestRouter(t, reg, h.auditor)
 	r.Get("/servers/{name}:capture", h.captureGet)
 	r.Get("/servers/{name}:captures", h.captureList)
 	for _, outage := range []bool{false, true} {
@@ -305,10 +306,11 @@ func TestRemoteCaptureCleanupCannotDeleteRecreatedRecord(t *testing.T) {
 			return true, nil, apierrors.NewConflict(kube.GVRNetworkCapture.GroupResource(), nc.GetName(), errors.New("UID precondition failed"))
 		})
 		reg := kube.NewRegistry(scope.DefaultCluster)
+		reg.Set(scope.DefaultCluster, fakeCaptureClient())
 		reg.Set("remote", remote)
 		gateway := &fakeCaptureGateway{deleteStatus: status}
 		h := &captureHandler{reg: reg, cfg: captureTestCfg, auditor: newCaptureAuditor(t), gateway: gateway}
-		r := chi.NewRouter()
+		r := captureTestRouter(t, reg, h.auditor)
 		r.Delete("/servers/{name}:capture", h.captureDelete)
 		rr := do(t, r, http.MethodDelete, "/servers/alpha:capture?id=cap-one&cluster=remote", nil)
 		if rr.Code != http.StatusConflict || gateway.deleted == nil || gateway.deleted.CaptureUID != string(nc.GetUID()) {

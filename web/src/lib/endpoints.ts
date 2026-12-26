@@ -1,6 +1,9 @@
-import { APIError, api, csrfHeaders, withClusterParam, createRequestClient, Captures, Shares, type ResourceScope } from "@/lib/api";
+import { APIError, api, csrfHeaders, settingsRevisionHeaders, withClusterParam, createRequestClient, Captures, Shares, type ResourceScope } from "@/lib/api";
+import { sessionFetch, sessionBody } from "@/lib/browserSession";
 import type { KeyedRegistryProvider } from "@/lib/config";
+import type { paths } from "@/api/types";
 import type {
+  Enrollment,
   AuditEvent,
   AuditVerifyResult,
   AppearanceMode,
@@ -144,10 +147,12 @@ export interface NamespacesResponse {
 // Multi-cluster registry operations.
 export const Clusters = {
   // The local cluster is present only on combined installations.
-  list: () => api<List<ClusterRegistry>>("/clusters"),
+  list: () => api<List<ClusterRegistry> & { canRegister?: boolean }>("/clusters"),
   register: (body: { name: string; displayName: string; kubeconfig: string; controlPlaneNamespace?: string }) =>
     api<ClusterRegistry>("/clusters", { method: "POST", body }),
-  remove: (name: string) => api<void>(`/clusters/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  remove: (name: string, uid: string) => api<void>(`/clusters/${encodeURIComponent(name)}`, {
+    method: "DELETE", headers: { "X-Gameplane-Registration-UID": uid },
+  }),
 };
 
 // envelope wraps a typed `spec` in the unstructured Kubernetes envelope the
@@ -163,6 +168,14 @@ function envelope<K extends string, S>(
     metadata: ident,
     spec,
   };
+}
+
+function recoveryHeaders(serverUid?: string, backupUid?: string, destinationUid?: string) {
+  const headers: Record<string,string> = {};
+  if (serverUid) headers["X-Gameplane-Server-UID"] = serverUid;
+  if (backupUid) headers["X-Gameplane-Backup-UID"] = backupUid;
+  if (destinationUid) headers["X-Gameplane-Destination-UID"] = destinationUid;
+  return headers;
 }
 
 export interface BackupCreate {
@@ -201,17 +214,8 @@ export interface RestoreCreate {
 
 
 
-export interface BackupDestinationCreate {
-  name: string;
-  url: string;
-  password: string;
-  // Required for sftp: URLs, refused for others.
-  sshPrivateKey?: string;
-  knownHosts?: string;
-  // S3, B2 or Azure keys named as restic's environment variables; the URL's
-  // scheme decides which are accepted.
-  credentials?: Record<string, string>;
-}
+type BackupDestinationUpsert = paths["/backup-destinations"]["post"]["requestBody"]["content"]["application/json"];
+export type BackupDestinationCreate = BackupDestinationUpsert & { url: string; password: string };
 
 
 
@@ -262,7 +266,7 @@ export const Users = {
   me: () => api<User>("/users/me"),
   list: () => api<ExtendedUser[]>("/users"),
   create: (body: UserCreate) =>
-    api<ExtendedUser>("/users", { method: "POST", body }),
+    api<ExtendedUser & {account?: Enrollment}>("/users", { method: "POST", body }),
   update: (id: number, body: UserUpdate) =>
     api<ExtendedUser>(`/users/${id}`, { method: "PATCH", body }),
   remove: (id: number) =>
@@ -295,6 +299,8 @@ export const Users = {
 };
 
 export interface RoleWrite {
+  issuancePreview?: string;
+  selections?: Record<string,string[]>;
   name?: string;
   description?: string;
   permissions: string[];
@@ -302,7 +308,7 @@ export interface RoleWrite {
 
 export const Roles = {
   list: () => api<Role[]>("/roles"),
-  catalog: () => api<{ groups: PermissionGroup[] }>("/roles/permissions"),
+  catalog: (signal?: AbortSignal) => api<{ groups: PermissionGroup[]; grantableKeys: string[] }>("/roles/permissions", { signal }),
   create: (body: RoleWrite & { name: string }) =>
     api<Role>("/roles", { method: "POST", body }),
   update: (name: string, body: Omit<RoleWrite, "name">) =>
@@ -328,19 +334,26 @@ export const Auth = {
   locale: () => api<{ defaultLanguage: string }>("/auth/locale"),
 };
 
+// Deleting a saved credential explicitly and cleaning up a detached one
+// are different operations. Only the latter carries the config PUT's tag.
+function deleteCredential(path: string, cleanupVersion?: string) {
+  if (cleanupVersion === undefined) return api<void>(path, { method: "DELETE" });
+  return api<void>(path + "?unreferenced=true", {
+    method: "DELETE", headers: { "If-Match": cleanupVersion },
+  });
+}
+
 // Managed clientSecret Secrets behind dashboard-added identity providers
 // (Admin Settings → Authentication). Mirrors the notification-sink
 // secret flow: PUT the value, reference the returned name as configRef.
 export const AuthProviders = {
-  putSecret: (name: string, body: { clientSecret: string }) =>
+  putSecret: (name: string, body: { clientSecret: string; kind?: string; issuer?: string; clientID?: string }, createOnly = false) =>
     api<{ name: string; keys: string[] }>(
       `/admin/auth/providers/${encodeURIComponent(name)}/secret`,
-      { method: "PUT", body },
+      { method: "PUT", body, headers: createOnly ? { "If-None-Match": "*" } : undefined },
     ),
-  deleteSecret: (name: string) =>
-    api<void>(`/admin/auth/providers/${encodeURIComponent(name)}/secret`, {
-      method: "DELETE",
-    }),
+  deleteSecret: (name: string, cleanupVersion: string) =>
+    deleteCredential(`/admin/auth/providers/${encodeURIComponent(name)}/secret`, cleanupVersion),
 };
 
 export interface AuditExportFilter {
@@ -349,27 +362,36 @@ export interface AuditExportFilter {
   status?: string;
 }
 
+export type ScopedAuditPage = paths["/scope-audit"]["get"]["responses"][200]["content"]["application/json"];
+
 export const Audit = {
-  page: (limit: number, before: number) => {
+  scoped: (scope: { cluster: string; namespace: string }, limit: number, before: number, signal: AbortSignal) => {
+    const params = new URLSearchParams({ cluster: scope.cluster, namespace: scope.namespace, limit: String(limit) });
+    if (before > 0) params.set("before", String(before));
+    return api<ScopedAuditPage>(`/scope-audit?${params}`, { signal });
+  },
+  page: (limit: number, before: number, signal?: AbortSignal) => {
     const qs = new URLSearchParams({ limit: String(limit) });
     if (before > 0) qs.set("before", String(before));
-    return api<AuditEvent[]>(`/admin/audit?${qs.toString()}`);
+    return api<AuditEvent[]>(`/admin/audit?${qs.toString()}`, { signal });
   },
-  verify: () => api<AuditVerifyResult>("/admin/audit/verify"),
-  exportCsv: async (filter: AuditExportFilter = {}): Promise<Blob> => {
+  verify: (signal?: AbortSignal) => api<AuditVerifyResult>("/admin/audit/verify", { signal }),
+  exportCsv: async (filter: AuditExportFilter = {}, signal?: AbortSignal): Promise<Blob> => {
     const params = new URLSearchParams({ format: "csv" });
     if (filter.actor) params.set("actor", filter.actor);
     if (filter.method) params.set("method", filter.method);
     if (filter.status) params.set("status", filter.status);
-    const res = await fetch(withCluster(`/admin/audit/export?${params.toString()}`), {
+    const res = await sessionFetch(withCluster(`/admin/audit/export?${params.toString()}`), {
       method: "GET",
       credentials: "include",
+      cache: "no-store",
+      signal,
     });
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await sessionBody(res, res.text().catch(() => ""));
       throw new APIError(res.status, text);
     }
-    return res.blob();
+    return sessionBody(res, res.blob());
   },
 };
 
@@ -402,17 +424,15 @@ export const Notifications = {
   // Writes the sink's credential Secret (API-managed, labelled); returns
   // the Secret name to use as the sink's configRef. Values are never
   // echoed back.
-  putSecret: (name: string, body: SinkSecretBody) =>
+  putSecret: (name: string, body: SinkSecretBody, createOnly = false) =>
     api<{ name: string; keys: string[] }>(
       `/admin/notifications/sinks/${encodeURIComponent(name)}/secret`,
-      { method: "PUT", body },
+      { method: "PUT", body, headers: createOnly ? { "If-None-Match": "*" } : undefined },
     ),
   // Best-effort removal of the API-managed Secret; user-created Secrets
   // are refused server-side.
-  deleteSecret: (name: string) =>
-    api<void>(`/admin/notifications/sinks/${encodeURIComponent(name)}/secret`, {
-      method: "DELETE",
-    }),
+  deleteSecret: (name: string, cleanupVersion?: string) =>
+    deleteCredential(`/admin/notifications/sinks/${encodeURIComponent(name)}/secret`, cleanupVersion),
 };
 
 // Managed apiKey Secrets behind keyed mod-registry providers (curseforge,
@@ -426,10 +446,8 @@ export const ModRegistries = {
       `/admin/registries/${encodeURIComponent(provider)}/secret`,
       { method: "PUT", body: { apiKey } },
     ),
-  deleteSecret: (provider: KeyedRegistryProvider) =>
-    api<void>(`/admin/registries/${encodeURIComponent(provider)}/secret`, {
-      method: "DELETE",
-    }),
+  deleteSecret: (provider: KeyedRegistryProvider, cleanupVersion?: string) =>
+    deleteCredential(`/admin/registries/${encodeURIComponent(provider)}/secret`, cleanupVersion),
   // Whether game servers may use the managed CurseForge key (409
   // server.registry.share_needs_managed_key when no managed key is stored).
   getShare: () => api<CurseForgeShare>("/admin/registries/curseforge/share"),
@@ -439,6 +457,11 @@ export const ModRegistries = {
 
 // FileEntry mirrors the agent's response shape (agent/openapi.yaml). The
 // dashboard ignores `mode`, but it's typed here for completeness.
+export interface DirectoryReview {
+  policyTag: string;
+  actions?: Record<string, boolean>;
+}
+
 export interface FileEntry {
   name: string;
   path: string;
@@ -572,21 +595,21 @@ async function uploadBundle(
   cluster = "local",
 ): Promise<UploadedModule> {
   const path = `/modules/sources/${source}/upload${opts.dryRun ? "?dryRun=true" : ""}`;
-  const res = await fetch(withCluster(path, cluster), {
+  const res = await sessionFetch(withCluster(path, cluster), {
     method: "POST",
     headers: csrfHeaders(),
     credentials: "include",
     body: file,
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
+    const text = await sessionBody(res, res.text().catch(() => ""));
     throw new APIError(res.status, text);
   }
-  return res.json() as Promise<UploadedModule>;
+  return sessionBody(res, res.json()) as Promise<UploadedModule>;
 }
 
 export const ModuleSources = {
-  list: (cluster = "local") => api<List<ModuleSource>>("/modules/sources", { cluster }),
+  list: (cluster = "local") => api<List<ModuleSource> & { canLinkCredential?: boolean }>("/modules/sources", { cluster }),
   create: (name: string, spec: ModuleSourceSpec, cluster = "local") =>
     api<ModuleSource>("/modules/sources", { cluster, method: "POST", body: { name, ...spec } }),
   update: (name: string, spec: ModuleSourceSpec, cluster = "local") =>
@@ -791,56 +814,64 @@ export const ModuleBuilder = {
   installToCluster: (body: BuilderInstallRequest, cluster = "local") =>
     api<BuilderExportInstallResponse>("/modules/builder/export", { method: "POST", body, cluster }),
   downloadArchive: async (body: BuilderArchiveRequest, cluster = "local"): Promise<Blob> => {
-    const res = await fetch(withCluster("/modules/builder/export", cluster), {
+    const res = await sessionFetch(withCluster("/modules/builder/export", cluster), {
       method: "POST",
       headers: { ...csrfHeaders(), "Content-Type": "application/json" },
       credentials: "include",
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await sessionBody(res, res.text().catch(() => ""));
       throw new APIError(res.status, text);
     }
-    return res.blob();
+    return sessionBody(res, res.blob());
   },
 };
 
 
 type RequestClient = Pick<ReturnType<typeof createRequestClient>, "api" | "url" | "raw" | "Captures" | "Shares">;
 
-function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
+function makeResourceEndpoints(request: RequestClient, target?: { name?: string; uid?: string }) {
+  const serverUID = (name: string) => target?.name === name ? target.uid : undefined;
   const api = request.api;
   const withCluster = (path: string, cluster?: string) => request.url(cluster ? withClusterParam(path, cluster) : path);
-  const fetch = request.raw;
   const Servers = {
     effectiveTemplate: (name: string, ns?: string) => api<GameTemplate>(withNS(`/servers/${name}/template`, ns)),
     // A bare list() call defaults to the server's default namespace scope
     // (scope.DefaultNamespace) exactly as before (F-263); pass ns to target
     // one of the namespaces from Namespaces.list() explicitly.
     list: (ns?: string, cluster?: string, signal?: AbortSignal) => api<List<GameServer>>(withNS("/servers", ns), { cluster, signal }),
-    get: (name: string, ns?: string, cluster?: string, signal?: AbortSignal) => api<GameServer>(withNS(`/servers/${name}`, ns), { cluster, signal }),
+    get: (name: string, ns?: string, cluster?: string, signal?: AbortSignal) => api<GameServer>(withNS(`/servers/${name}`, ns), { cluster, signal, captureSettingsRevision: true }),
     create: (body: ServerCreate, cluster?: string) =>
-      api<GameServer>("/servers", { method: "POST", body: gameServerEnvelope(body), cluster }),
-    update: (name: string, body: GameServer, ns?: string) =>
-      api<GameServer>(withNS(`/servers/${name}`, ns), { method: "PUT", body }),
+      api<GameServer | undefined>("/servers", { method: "POST", body: gameServerEnvelope(body), cluster }),
+    update: (name: string, { settingsRevision, ...body }: GameServer, ns?: string, destinationUid?: string) =>
+      api<GameServer>(withNS(`/servers/${name}`, ns), {
+        method: "PUT",
+        body,
+        captureSettingsRevision: true,
+        headers: { ...recoveryHeaders(serverUID(name), undefined, destinationUid), ...settingsRevisionHeaders(settingsRevision) },
+      }),
     remove: (name: string, ns?: string) =>
       api<void>(withNS(`/servers/${name}`, ns), { method: "DELETE" }),
     lifecycle: (name: string, verb: LifecycleVerb, ns?: string, cluster?: string) =>
       api<void>(withNS(`/servers/${name}:${verb}`, ns), { method: "POST", cluster }),
-    clone: (name: string, newName: string, ns?: string) =>
-      api<GameServer>(withNS(`/servers/${name}:clone`, ns), { method: "POST", body: { newName } }),
+    clonePreview: (name: string, newName: string, ns?: string) =>
+      api<{permitted: boolean; sourceGeneration: number; destinationUid?:string}>(withNS(`/servers/${encodeURIComponent(name)}/access/clone?newName=${encodeURIComponent(newName)}`, ns)),
+    clone: (name: string, newName: string, ns?: string, sourceGeneration?: number, destinationUid?:string) =>
+      api<GameServer | undefined>(withNS(`/servers/${name}:clone`, ns), { method: "POST", body: {newName, sourceGeneration},
+        headers: recoveryHeaders(serverUID(name), undefined, destinationUid) }),
     // Suspends the server and asks the operator to wipe its data volume.
     // `confirm` must equal the server name.
     wipeData: (name: string, confirm: string, ns?: string) =>
       api<void>(withNS(`/servers/${name}:wipe-data`, ns), { method: "POST", body: { confirm } }),
-    // Reassigns the server's (informational) owner to another user.
+    transferOptions: (name: string, ns?: string, username?: string) => {
+      const search = username === undefined ? "" : "?username=" + encodeURIComponent(username);
+      return api<Pick<User, "id" | "username">[]>(withNS(`/servers/${encodeURIComponent(name)}/access/transfer-options` + search, ns));
+    },
+    // Transfers ownership to an active account. Other access sources are independent.
     transfer: (name: string, userId: number, ns?: string) =>
       api<void>(withNS(`/servers/${name}:transfer`, ns), { method: "POST", body: { userId } }),
-    // Updates the collaborators list for a server. userIds and usernames are
-    // merged; either or both can be provided. Empty list clears collaborators.
-    setCollaborators: (name: string, ns: string, body: { userIds?: number[]; usernames?: string[] }) =>
-      api<void>(withNS(`/servers/${name}:collaborators`, ns), { method: "PUT", body }),
-    // Lists all servers where the caller is owner or collaborator (cluster-wide).
+    // Lists servers visible to this account on the selected cluster.
     getMyServers: (cluster?: string, signal?: AbortSignal) => api<List<GameServer>>("/users/me/servers", { cluster, signal }),
     // Live module-declared metrics for the Overview tab. The agent returns
     // [] when the game has no RCON, so the UI hides the panel.
@@ -885,7 +916,7 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
         headers: csrfHeaders(),
         body: fd,
       });
-      return (await res.json()) as InstalledMod;
+      return (await sessionBody(res, res.json())) as InstalledMod;
     },
     // Registries the server's game declares, with availability (e.g.
     // CurseForge needs an API key) — drives the provider switch.
@@ -920,7 +951,9 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
       if (opts.allLoaders) p.set("allLoaders", "true");
       p.set("limit", String(opts.limit ?? 24));
       if (opts.offset) p.set("offset", String(opts.offset));
-      return api<RegistryProject[]>(withNS(`/servers/${name}/mods/registry/search?${p.toString()}`, ns));
+      // A provider with no projects of this type can return a nil Go slice.
+      return api<RegistryProject[] | null>(withNS(`/servers/${name}/mods/registry/search?${p.toString()}`, ns))
+        .then((projects) => projects ?? []);
     },
     modVersions: (name: string, project: string, provider?: string, ns?: string) =>
       api<RegistryVersion[]>(
@@ -943,11 +976,13 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
     // Modpack state for the server (active pack, phase, missing CurseForge files).
     modpack: (name: string, ns?: string) => api<ModpackView>(withNS(`/servers/${name}/modpack`, ns)),
     // Install or change the server's modpack (202 + the new view).
-    installModpack: (name: string, body: ModpackInstallBody, ns?: string) =>
-      api<ModpackView>(withNS(`/servers/${name}/modpack`, ns), { method: "POST", body }),
+    installModpack: (name: string, body: ModpackInstallBody, ns?: string, destinationUid?: string) =>
+      api<ModpackView>(withNS(`/servers/${name}/modpack`, ns), { method: "POST", body,
+        headers: recoveryHeaders(serverUID(name), undefined, body.backupFirst ? destinationUid : undefined) }),
     // Remove the active modpack; backupFirst takes a backup before deleting mods (202).
-    removeModpack: (name: string, backupFirst: boolean, ns?: string) =>
-      api<ModpackView>(withNS(`/servers/${name}/modpack?backupFirst=${backupFirst}`, ns), { method: "DELETE" }),
+    removeModpack: (name: string, backupFirst: boolean, ns?: string, destinationUid?: string) =>
+      api<ModpackView>(withNS(`/servers/${name}/modpack?backupFirst=${backupFirst}`, ns), { method: "DELETE",
+        headers: recoveryHeaders(serverUID(name), undefined, backupFirst ? destinationUid : undefined) }),
     // Versions of a modpack, pre-filtered server-side to the MC version and loader (newest first).
     // allLoaders lists every version the server could run, each with the
     // server version entry it needs (serverVersion, serverVersionName).
@@ -968,30 +1003,18 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
     // game container's env), so the dashboard batches edits locally and
     // saves once (see api/internal/handlers/mod_ids.go).
     modIDs: (name: string, ns?: string) => api<ModID[]>(withNS(`/servers/${name}/mods/ids`, ns)),
-    setModIDs: (name: string, ids: ModID[], ns?: string) =>
-      api<ModID[]>(withNS(`/servers/${name}/mods/ids`, ns), { method: "PUT", body: ids }),
-    // Tunnel credentials management. PUT creates/updates the Secret and sets
-    // credentialsSecretRef on the tunnel config; GET returns configured status
-    // and which Secret holds it (never the value); DELETE clears the ref and
-    // removes the Secret.
-    setTunnelCredentials: (
-      name: string,
-      provider: "frp" | "tailscale" | "playit",
-      values: Record<string, string>,
-      ns?: string,
-      cluster?: string,
-    ) =>
-      api<void>(withNS(`/servers/${name}:tunnel-credentials`, ns), {
-        method: "PUT",
-        body: { provider, values },
-        cluster,
+    // The ID-list editor replaces the entire list. Never treat a weak,
+    // wildcard or combined entity tag as a specific reviewed revision.
+    reviewModIDs: async (name: string, ns?: string) => {
+      const response = await filesFetch(withNS(`/servers/${name}/mods/ids`, ns));
+      const tag = response.headers.get("ETag");
+      const version = tag && /^"[^"\s]+"$/.test(tag) ? tag : undefined;
+      return { ids: await sessionBody(response, response.json()) as ModID[], version };
+    },
+    setModIDs: (name: string, ids: ModID[], ns?: string, version?: string) =>
+      api<ModID[]>(withNS(`/servers/${name}/mods/ids`, ns), {
+        method: "PUT", body: ids, headers: version ? { "If-Match": version } : undefined,
       }),
-    getTunnelCredentials: (name: string, ns?: string) =>
-      api<{ configured: boolean; secretName: string; keys: string[] }>(
-        withNS(`/servers/${name}:tunnel-credentials`, ns),
-      ),
-    removeTunnelCredentials: (name: string, ns?: string) =>
-      api<void>(withNS(`/servers/${name}:tunnel-credentials`, ns), { method: "DELETE" }),
   };
 
   const Templates = {
@@ -1007,47 +1030,58 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
     info: (cluster?: string, signal?: AbortSignal) => api<ClusterInfo>("/cluster/info", { cluster, signal }),
     stats: (cluster?: string, signal?: AbortSignal) => api<ClusterStats>("/cluster/stats", { cluster, signal }),
     view: (cluster?: string, signal?: AbortSignal) => api<ClusterView>("/cluster", { cluster, signal }),
-    // Credential-minting ops (admin-only; 501 unless clusterOps is enabled).
-    addNode: (cluster?: string) => api<NodeJoinInfo>("/cluster/nodes:join", { method: "POST", cluster }),
+    // Each issuance is bound to the selected local registration.
+    addNode: (cluster: string, uid: string) => api<NodeJoinInfo>("/cluster/nodes:join", {
+      method: "POST", cluster, headers: { "X-Gameplane-Registration-UID": uid },
+    }),
     // kubeconfig is a file download, so it bypasses api()'s JSON handling.
-    kubeconfig: async (cluster?: string): Promise<Blob> => {
-      const res = await fetch(withCluster("/cluster/kubeconfig", cluster), {
+    kubeconfig: async (cluster: string, uid: string): Promise<Blob> => {
+      const res = await request.raw(withCluster("/cluster/kubeconfig", cluster), {
         method: "POST",
         credentials: "include",
-        headers: csrfHeaders(),
+        headers: { ...csrfHeaders(), "X-Gameplane-Registration-UID": uid },
       });
-      if (!res.ok) throw new APIError(res.status, await res.text().catch(() => ""));
-      return res.blob();
+      if (!res.ok) throw new APIError(res.status, await sessionBody(res, res.text().catch(() => "")));
+      return sessionBody(res, res.blob());
     },
   };
 
   const Backups = {
     list: (ns?: string, cluster?: string, signal?: AbortSignal) => api<List<Backup>>(withNS("/backups", ns), { cluster, signal }),
-    get: (name: string, ns?: string) => api<Backup>(withNS(`/backups/${name}`, ns)),
-    create: (opts: BackupCreate, ns?: string) => {
+    get: (name: string, ns?: string) => api<Backup>(withNS(`/backups/${encodeURIComponent(name)}`, ns)),
+    create: (opts: BackupCreate, ns?: string, serverUid?: string, destinationUid?: string) => {
       const { name, generateName, ...spec } = opts;
       const ident = name ? { name } : { generateName: generateName ?? `${spec.serverRef.name}-manual-` };
-      return api<Backup>(withNS("/backups", ns), { method: "POST", body: envelope("Backup", ident, spec) });
+      return api<Backup>(withNS("/backups", ns), { method: "POST", headers: recoveryHeaders(serverUid,undefined,destinationUid), body: envelope("Backup", ident, spec) });
     },
-    remove: (name: string, ns?: string) =>
-      api<void>(withNS(`/backups/${name}`, ns), { method: "DELETE" }),
+    remove: (name:string, ns:string, confirmed:Backup["metadata"]) => {
+      const params = new URLSearchParams({
+        expectedUID:confirmed.uid ?? "",
+        expectedResourceVersion:confirmed.resourceVersion ?? "",
+      });
+      return api<void>(withNS("/backups/"+encodeURIComponent(name)+"?"+params,ns),{method:"DELETE"});
+    },
   };
 
   const Schedules = {
     list: (ns?: string) => api<List<BackupSchedule>>(withNS("/schedules", ns)),
-    create: (opts: ScheduleCreate, ns?: string) => {
+    create: (opts: ScheduleCreate, ns?: string, serverUid?: string, destinationUid?: string) => {
       const { name, generateName, ...spec } = opts;
       const ident = name ? { name } : { generateName: generateName ?? `${spec.serverRef.name}-sched-` };
       return api<BackupSchedule>(withNS("/schedules", ns), {
         method: "POST",
+        headers: recoveryHeaders(serverUid,undefined,destinationUid),
         body: envelope("BackupSchedule", ident, spec),
       });
     },
     // The GET supplies the current resourceVersion for the conditional PUT.
-    patchSpec: async (name: string, patch: Partial<BackupSchedule["spec"]> | ((current: BackupSchedule) => BackupSchedule["spec"]), ns?: string) => {
+    patchSpec: async (name: string, patch: Partial<BackupSchedule["spec"]> | ((current: BackupSchedule) => BackupSchedule["spec"]), ns?: string, serverUid?:string, destinationUid?:string) => {
       const current = await api<BackupSchedule>(withNS(`/schedules/${name}`, ns));
-      const next = { ...current, spec: typeof patch === "function" ? patch(current) : { ...current.spec, ...patch } };
-      return api<BackupSchedule>(withNS(`/schedules/${name}`, ns), { method: "PUT", body: next });
+      const {apiVersion,kind,metadata,status} = current;
+      const spec = typeof patch === "function" ? patch(current) : { ...current.spec, ...patch };
+      return api<BackupSchedule>(withNS(`/schedules/${name}`, ns), {
+        method:"PUT",headers:recoveryHeaders(serverUid,undefined,destinationUid),body:{apiVersion,kind,metadata,spec,status},
+      });
     },
     remove: (name: string, ns?: string, confirmed?: Pick<BackupSchedule["metadata"], "uid" | "resourceVersion">) => {
       const query = confirmed && new URLSearchParams({
@@ -1060,34 +1094,43 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
 
   const Restores = {
     list: (ns?: string) => api<List<Restore>>(withNS("/restores", ns)),
-    get: (name: string, ns?: string, signal?: AbortSignal) => api<Restore>(withNS(`/restores/${name}`, ns), { signal }),
-    create: (opts: RestoreCreate, ns?: string) => {
+    get: (name: string, ns?: string, signal?: AbortSignal) => api<Restore>(withNS(`/restores/${encodeURIComponent(name)}`, ns), { signal }),
+    create: (opts: RestoreCreate, ns?: string, serverUid?: string, backupUid?: string, destinationUid?:string) => {
       const { name, generateName, ...spec } = opts;
       const ident = name ? { name } : { generateName: generateName ?? "restore-" };
-      return api<Restore>(withNS("/restores", ns), { method: "POST", body: envelope("Restore", ident, spec) });
+      return api<Restore>(withNS("/restores", ns), { method: "POST", headers: recoveryHeaders(serverUid, backupUid,destinationUid), body: envelope("Restore", ident, spec) });
     },
-    remove: (name: string, ns?: string) =>
-      api<void>(withNS(`/restores/${encodeURIComponent(name)}`, ns), { method: "DELETE" }),
   };
 
   const BackupDestinations = {
     list: () => api<List<BackupDestination>>("/backup-destinations"),
-    // POST is also used to rotate the password of an existing destination —
-    // the server treats {name} as the upsert key.
-    upsert: (body: BackupDestinationCreate) =>
-      api<BackupDestination>("/backup-destinations", { method: "POST", body }),
-    remove: (name: string) =>
-      api<void>(`/backup-destinations/${name}`, { method: "DELETE" }),
+    // The same path serves creation and rotation. Never let Add turn into
+    // an update when another actor has already claimed this name.
+    upsert: (body: BackupDestinationUpsert, version?: string) =>
+      api<BackupDestination>("/backup-destinations", {
+        method: "POST", body, headers: version ? { "If-Match": version } : { "If-None-Match": "*" },
+      }),
+    remove: (name: string, version: string) =>
+      api<void>(`/backup-destinations/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "If-Match": version } }),
   };
 
   // Spec 030: cluster-wide root-override switch (no resourceVersion; PUT replaces the flag).
   const SecuritySettings = {
-    get: (cluster?: string, signal?: AbortSignal) => api<SecuritySettingsResponse>("/security-settings", { cluster, signal }),
-    put: (allowRootOverrides: boolean, cluster?: string) => api<SecuritySettingsResponse>("/security-settings", { method: "PUT", body: { allowRootOverrides }, cluster }),
+    get: (cluster: string, signal: AbortSignal, version?: string) =>
+      api<SecuritySettingsResponse>("/security-settings?preview=disable", {
+        cluster, signal, headers: version ? { "X-Gameplane-Policy-Version": version } : undefined,
+      }),
+    put: (allowRootOverrides: boolean, cluster: string, version: string) =>
+      api<SecuritySettingsResponse>("/security-settings", {
+        method: "PUT", body: { allowRootOverrides }, cluster, headers: { "X-Gameplane-Policy-Version": version },
+      }),
   };
 
   const Players = {
     snapshot: (server: string, ns?: string) => api<PlayersResp>(withNS(`/servers/${server}/players`, ns)),
+    moderation: (server: string, ns?: string) =>
+      api<{capabilities: Partial<Pick<PlayersResp["capabilities"],"kick"|"ban"|"unban">>}>(
+        withNS(`/servers/${server}/players?projection=capabilities`, ns)),
     banned: (server: string, ns?: string) =>
       api<BannedPlayer[]>(withNS(`/servers/${server}/players/banned`, ns)),
     operators: (server: string, ns?: string) =>
@@ -1095,7 +1138,7 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
     moderate: (
       server: string,
       action: ModerateAction,
-      body: { name: string; reason?: string },
+      body: ({name:string} | {target:string}) & {reason?:string},
       ns?: string,
     ) =>
       api<{ ok: boolean; raw?: string }>(
@@ -1104,38 +1147,44 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
       ),
     whitelist: (server: string, ns?: string) =>
       api<string[]>(withNS(`/servers/${server}/players/whitelist`, ns)),
+    whitelistEntries: (server:string, ns?:string) =>
+      api<{name:string;displayName:string;targets?:Record<string,string>}[]>(withNS(`/servers/${server}/players/whitelist?projection=entries`,ns)),
     whitelistAdd: (server: string, name: string, ns?: string) =>
       api<{ ok: boolean; raw?: string }>(
         withNS(`/servers/${server}/players/whitelist/add`, ns),
         { method: "POST", body: { name } },
       ),
-    whitelistRemove: (server: string, name: string, ns?: string) =>
+    whitelistRemove: (server: string, name: string, ns?: string,target?:string) =>
       api<{ ok: boolean; raw?: string }>(
         withNS(`/servers/${server}/players/whitelist/remove`, ns),
-        { method: "POST", body: { name } },
+        { method: "POST", body: target?{target}:{name} },
       ),
   };
 
   async function filesFetch(input: string, init: RequestInit = {}): Promise<Response> {
-    const headers = { ...init.headers, ...(expectedUID && { "X-Gameplane-Server-UID": expectedUID }) };
-    const res = await fetch(withCluster(input), { credentials: "include", ...init, headers });
+    const res = await request.raw(withCluster(input), { credentials: "include", ...init });
     if (!res.ok) {
-      const text = await res.text().catch(() => "");
+      const text = await sessionBody(res, res.text().catch(() => ""));
       throw new APIError(res.status, text);
     }
     return res;
   }
 
   const Files = {
+    reviewDirectory: (server: string, path: string, policyTag?: string, ns?: string) => {
+      const query = new URLSearchParams({path});
+      if (policyTag) query.set("policyTag", policyTag);
+      return api<DirectoryReview>(withNS(`${filesBase(server)}/review?${query}`, ns), {
+        headers: {"X-Gameplane-Server-UID": serverUID(server) ?? ""},
+      });
+    },
     list: (server: string, path: string, ns?: string) =>
-      api<FileEntry[]>(withNS(`${filesBase(server)}/list?path=${encodeURIComponent(path)}`, ns), {
-        headers: expectedUID ? { "X-Gameplane-Server-UID": expectedUID } : undefined,
-      }),
+      api<FileEntry[]>(withNS(`${filesBase(server)}/list?path=${encodeURIComponent(path)}`, ns)),
     read: async (server: string, path: string, ns?: string): Promise<string> => {
       const res = await filesFetch(
         withNS(`${filesBase(server)}/read?path=${encodeURIComponent(path)}`, ns),
       );
-      return res.text();
+      return sessionBody(res, res.text());
     },
     write: async (
       server: string,
@@ -1196,7 +1245,7 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
     // Streaming upload (OD-6): one raw PUT per file to files/stream, which the
     // server writes to a temp file and commits by rename. dir is the folder the
     // file goes into; the file keeps its own name.
-    uploadStream: (
+    uploadStream: async (
       server: string,
       dir: string,
       file: File,
@@ -1205,6 +1254,7 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
     ): Promise<void> => {
       const target = dir === ROOT_PATH ? `/${file.name}` : `${dir}/${file.name}`;
       const offset = opts.offset && opts.offset > 0 ? `&offset=${opts.offset}` : "";
+      const expectedUID = serverUID(server);
       const url = withCluster(withNS(`${filesBase(server)}/stream?path=${encodeURIComponent(target)}${offset}`, ns));
       const headers: Record<string, string> = {
         ...csrfHeaders(),
@@ -1218,10 +1268,14 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
       if (dest) query.set("dest", dest);
       const res = await filesFetch(withNS(`${filesBase(server)}/archive?${query}`, ns),
         dest ? { method: "POST", headers: csrfHeaders() } : {});
-      if (!dest) return res.blob();
+      if (!dest) return sessionBody(res, res.blob());
     },
-    downloadURL: (server: string, path: string, ns?: string) =>
-      withCluster(withNS(`${filesBase(server)}/download?path=${encodeURIComponent(path)}${expectedUID ? "&expectedUID=" + encodeURIComponent(expectedUID) : ""}`, ns)),
+    downloadURL: (server: string, path: string, ns?: string) => {
+      const query = new URLSearchParams({ path });
+      const uid = serverUID(server);
+      if (uid) query.set("expectedUID", uid);
+      return withCluster(withNS(`${filesBase(server)}/download?${query}`, ns));
+    },
   };
 
   const Logs = {
@@ -1232,23 +1286,23 @@ function makeResourceEndpoints(request: RequestClient, expectedUID?: string) {
     downloadURL: (server: string, ns?: string) =>
       withCluster(withNS(`/servers/${encodeURIComponent(server)}/logs/download`, ns)),
     // Live tail of the configured game log file, via the agent (mTLS).
-    // Requests the last 500 lines before following new output.
-    fileStreamPath: (server: string, ns?: string) =>
-      withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs?tail=500`, ns)),
+    // Request a tail only with log history authority.
+    fileStreamPath: (server: string, ns?: string, mode: "live" | "replay" = "replay") =>
+      withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs?${mode === "live" ? "from=end" : "tail=500"}`, ns)),
     // Live stream of the game container's stdout via the pod-log API.
     // Shows download/config output during startup — before the game's own
     // log file exists — and works even when agent mTLS isn't configured.
-    podStreamPath: (server: string, ns?: string) =>
-      withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs/pod?from=start`, ns)),
+    podStreamPath: (server: string, ns?: string, mode: "live" | "replay" = "replay") =>
+      withCluster(withNS(`/ws/servers/${encodeURIComponent(server)}/logs/pod?from=${mode === "live" ? "end" : "start"}`, ns)),
   };
   return { Servers, Templates, Namespaces, Cluster, Backups, Schedules, Restores, BackupDestinations, SecuritySettings, Players, Files, Logs, Captures: request.Captures, Shares: request.Shares };
 }
 
 /** Capture cluster/namespace once before starting any asynchronous operation. */
-export function createResourceClient(scope: ResourceScope & {uid?: string}, signal?: AbortSignal): ResourceClient {
+export function createResourceClient(scope: ResourceScope & {name?: string; uid?: string}, signal?: AbortSignal): ResourceClient {
   const captured = Object.freeze({ ...scope });
   return {
-    ...makeResourceEndpoints(createRequestClient(captured, signal), captured.uid),
+    ...makeResourceEndpoints(createRequestClient(captured, signal), captured),
     withSignal: (nextSignal: AbortSignal) => createResourceClient(captured, nextSignal),
   };
 }
@@ -1259,5 +1313,5 @@ export type ResourceClient = ReturnType<typeof makeResourceEndpoints> & {
 
 // Legacy standalone endpoints are explicitly local unless a method accepts an explicit cluster.
 export const { Servers, Templates, Namespaces, Cluster, Backups, Schedules, Restores, BackupDestinations, SecuritySettings, Players, Files, Logs } = makeResourceEndpoints({
-  api, url: (path) => withClusterParam(path), raw: (path, init) => fetch(path, init), Captures, Shares,
+  api, url: (path) => withClusterParam(path), raw: sessionFetch, Captures, Shares,
 });

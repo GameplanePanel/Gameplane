@@ -173,6 +173,10 @@ func TestSnapshotTargetPVCReconciliationPreservesExistingClaim(t *testing.T) {
 		{"matching retry", func(*corev1.PersistentVolumeClaim) {}, true},
 		{"unowned", func(p *corev1.PersistentVolumeClaim) { p.OwnerReferences = nil }, false},
 		{"previous server", func(p *corev1.PersistentVolumeClaim) { p.OwnerReferences[0].UID = "previous" }, false},
+		{"shared", func(p *corev1.PersistentVolumeClaim) {
+			p.OwnerReferences = append(p.OwnerReferences, metav1.OwnerReference{UID: "other"})
+		}, false},
+		{"passive", func(p *corev1.PersistentVolumeClaim) { p.OwnerReferences[0].Controller = nil }, false},
 		{"other snapshot", func(p *corev1.PersistentVolumeClaim) { p.Spec.DataSource.Name = "different" }, false},
 		{"empty source", func(p *corev1.PersistentVolumeClaim) { p.Spec.DataSource = nil }, false},
 	} {

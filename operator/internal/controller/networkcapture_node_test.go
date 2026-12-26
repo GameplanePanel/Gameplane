@@ -15,8 +15,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestNodeCaptureWorkerBoundAndNoCredentials(t *testing.T) {
@@ -104,7 +106,7 @@ func TestNodeCaptureRejectsMissingOrUnboundedNamespaceScope(t *testing.T) {
 func TestNodeCaptureNamespaceScopeChangeDrainsWorkers(t *testing.T) {
 	nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", Namespace: "games", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}, Status: gameplanev1alpha1.NetworkCaptureStatus{Phase: gameplanev1alpha1.CapturePhaseRunning}}
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "diagnostics", Labels: map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}}}
-	worker := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: ns.Name, Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}}}
+	worker := diagnosticTestPod(t, nc)
 	r := nodeReconcilerFixture(t, nc, ns, worker)
 	if failure, err := r.validateNodeCaptureNamespace(t.Context(), nc); err != nil || failure != "" {
 		t.Fatalf("separate diagnostics namespace rejected: %q %v", failure, err)
@@ -161,7 +163,7 @@ func TestNodeCaptureValidatesNamespaceOnEveryReconcile(t *testing.T) {
 func TestNodeCaptureNamespaceRevocationDrainsBeforeFailure(t *testing.T) {
 	nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", Namespace: "games", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}, Status: gameplanev1alpha1.NetworkCaptureStatus{Phase: gameplanev1alpha1.CapturePhaseRunning}}
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "diagnostics", Labels: map[string]string{"pod-security.kubernetes.io/enforce": "restricted"}}}
-	worker := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: ns.Name, Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}}}
+	worker := diagnosticTestPod(t, nc)
 	r := nodeReconcilerFixture(t, nc, ns, worker)
 	if result, err := r.reconcileNodeCapture(t.Context(), nc); err != nil || result.RequeueAfter == 0 {
 		t.Fatalf("revocation did not wait for worker drain: %+v %v", result, err)
@@ -203,6 +205,128 @@ func (c staleCaptureListClient) List(ctx context.Context, list client.ObjectList
 		return nil
 	}
 	return c.Client.List(ctx, list, opts...)
+}
+
+func TestQueuedCaptureKeepsAuthorizedServerUID(t *testing.T) {
+	for _, backend := range []string{"server", "node"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "game", Namespace: "games", UID: "replacement"}}
+			// The API sets an owner UID without marking the GameServer as controller.
+			owner := metav1.OwnerReference{APIVersion: "gameplane.local/v1alpha1", Kind: "GameServer", Name: gs.Name, UID: "original"}
+			nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "capture", Namespace: gs.Namespace, UID: "capture",
+				OwnerReferences: []metav1.OwnerReference{owner}, Annotations: map[string]string{captureBackendAnnotation: backend}}}
+			nc.Spec.ServerRef.Name = gs.Name
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "diagnostics", Labels: map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}}}
+			r := nodeReconcilerFixture(t, gs, nc, ns)
+			r.RestrictedWorkloads = backend == "node"
+			if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(nc)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Get(ctx, client.ObjectKeyFromObject(nc), nc); err != nil {
+				t.Fatal(err)
+			}
+			if nc.Status.Phase != gameplanev1alpha1.CapturePhaseFailed || nc.Status.Message != "target GameServer identity changed" || captureOwnerUID(nc.OwnerReferences, gs.Name) != "original" {
+				t.Fatalf("capture followed a replacement: status=%+v owners=%v", nc.Status, nc.OwnerReferences)
+			}
+			if err := r.Get(ctx, client.ObjectKeyFromObject(gs), gs); err != nil || gs.Status.Capture != nil {
+				t.Fatalf("replacement server status: %+v, error: %v", gs.Status.Capture, err)
+			}
+		})
+	}
+}
+
+func TestCaptureInjectionRejectsReplacementServerPod(t *testing.T) {
+	for _, path := range []string{"queued capture", "eager injection"} {
+		t.Run(path, func(t *testing.T) {
+			ctx := t.Context()
+			gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "game", Namespace: "games", UID: "original"},
+				Spec: gameplanev1alpha1.GameServerSpec{Capture: &gameplanev1alpha1.CaptureConfiguration{Enabled: true}}}
+			// Model the old GameServer read followed by its replacement's workload reads.
+			replacement := gs.DeepCopy()
+			replacement.UID = "replacement"
+			serverKind := gameplanev1alpha1.GroupVersion.WithKind("GameServer")
+			ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace, UID: "replacement-set",
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(replacement, serverKind)}}}
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, UID: "replacement-pod",
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}}}
+			nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "capture", Namespace: gs.Namespace, UID: "capture",
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(gs, serverKind)}}}
+			nc.Spec.ServerRef.Name = gs.Name
+			injections := 0
+			c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(gs, nc, ss, pod).WithStatusSubresource(gs, nc).
+				WithInterceptorFuncs(interceptor.Funcs{SubResourceUpdate: func(ctx context.Context, c client.Client, subresource string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+					if subresource == "ephemeralcontainers" {
+						injections++
+						return nil
+					}
+					return c.SubResource(subresource).Update(ctx, obj, opts...)
+				}}).Build()
+			if path == "eager injection" {
+				r := &GameServerReconciler{Client: c, APIReader: c, CaptureEnabled: true}
+				if err := r.reconcileCapture(ctx, gs); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				sidecar := &stopRecordingSidecar{known: true}
+				r := &NetworkCaptureReconciler{Client: c, APIReader: c, Scheme: c.Scheme(), SidecarClient: sidecar, CaptureEnabled: true,
+					CaptureDefaultMaxDurationSeconds: 60, CaptureDefaultMaxSizeBytes: 1024}
+				if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(nc)}); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.Get(ctx, client.ObjectKeyFromObject(nc), nc); err != nil {
+					t.Fatal(err)
+				}
+				if nc.Status.Phase != gameplanev1alpha1.CapturePhaseFailed || nc.Status.Message != "target Pod is not controlled by this GameServer" || sidecar.statusCalls != 0 {
+					t.Fatalf("capture reached replacement Pod: status=%+v sidecar checks=%d", nc.Status, sidecar.statusCalls)
+				}
+			}
+			if injections != 0 {
+				t.Fatalf("attempted %d injections into the replacement Pod", injections)
+			}
+		})
+	}
+}
+
+func TestServerCaptureRechecksPodBackendBeforeStart(t *testing.T) {
+	ctx := t.Context()
+	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{Name: "game", Namespace: "games", UID: "server"},
+		Spec: gameplanev1alpha1.GameServerSpec{Capture: &gameplanev1alpha1.CaptureConfiguration{Enabled: true}}}
+	owner := *metav1.NewControllerRef(gs, gameplanev1alpha1.GroupVersion.WithKind("GameServer"))
+	ss := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: gs.Name, Namespace: gs.Namespace, UID: "set", OwnerReferences: []metav1.OwnerReference{owner}}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-0", Namespace: gs.Namespace, UID: "pod",
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ss, appsv1.SchemeGroupVersion.WithKind("StatefulSet"))}},
+		Spec: corev1.PodSpec{EphemeralContainers: []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: captureContainerName}}}}}
+	nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "capture", Namespace: gs.Namespace, UID: "capture",
+		OwnerReferences: []metav1.OwnerReference{owner}, Annotations: map[string]string{captureBackendAnnotation: "server"}}}
+	nc.Spec.ServerRef.Name = gs.Name
+	podReads := 0
+	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(gs, nc, ss, pod).WithStatusSubresource(gs, nc).
+		WithInterceptorFuncs(interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if err := c.Get(ctx, key, obj, opts...); err != nil {
+				return err
+			}
+			if current, ok := obj.(*corev1.Pod); ok {
+				podReads++
+				if podReads == 2 {
+					current.Annotations = map[string]string{workloadSecurityLabel: "restricted"}
+				}
+			}
+			return nil
+		}}).Build()
+	sidecar := &stopRecordingSidecar{known: true}
+	r := &NetworkCaptureReconciler{Client: c, APIReader: c, SidecarClient: sidecar, CaptureEnabled: true,
+		CaptureDefaultMaxDurationSeconds: 60, CaptureDefaultMaxSizeBytes: 1024}
+	key := client.ObjectKeyFromObject(nc)
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(ctx, key, nc); err != nil {
+		t.Fatal(err)
+	}
+	if podReads != 2 || nc.Status.Phase != gameplanev1alpha1.CapturePhaseFailed || nc.Status.Message != "capture backend changed after authorization" || sidecar.statusCalls != 0 {
+		t.Fatalf("capture reached changed backend: Pod reads=%d status=%+v sidecar checks=%d", podReads, nc.Status, sidecar.statusCalls)
+	}
 }
 
 func TestNodeCaptureExclusivityUsesLiveList(t *testing.T) {
@@ -291,11 +415,75 @@ func TestNodeCaptureRefusesWithoutServerOptIn(t *testing.T) {
 	}
 }
 
+func diagnosticTestPod(t *testing.T, nc *gameplanev1alpha1.NetworkCapture) *corev1.Pod {
+	t.Helper()
+	gs := &gameplanev1alpha1.GameServer{ObjectMeta: metav1.ObjectMeta{UID: "server"}}
+	game := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{UID: "game-pod"}, Spec: corev1.PodSpec{NodeName: "node"}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "game", ContainerID: "containerd://" + strings.Repeat("a", 64), State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}}
+	spec, err := nodeWorkerPodSpec(nc, gs, game, "image", "", nodeCaptureName(nc), "tcp", 10, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker", UID: "worker", Namespace: nc.Annotations[nodeCaptureNamespaceAnnotation], Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}}, Spec: spec}
+}
+
+func TestDiagnosticArtifactsRequireTheLiveAnchor(t *testing.T) {
+	ctx := t.Context()
+	for _, state := range []string{"owned", "orphan", "shared", "old-anchor", "unlabelled"} {
+		t.Run(state, func(t *testing.T) {
+			nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}}
+			anchor := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: nodeCaptureName(nc), Namespace: "diagnostics", UID: "anchor", Labels: map[string]string{nodeCaptureUIDLabel: string(nc.UID)}}}
+			svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: anchor.Name + "-agent", Namespace: anchor.Namespace, UID: "service", Labels: anchor.Labels, OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(anchor, corev1.SchemeGroupVersion.WithKind("ConfigMap"))}}}
+			switch state {
+			case "orphan":
+				svc.OwnerReferences = nil
+			case "shared":
+				svc.OwnerReferences = append(svc.OwnerReferences, metav1.OwnerReference{UID: "other"})
+			case "old-anchor":
+				svc.OwnerReferences[0].UID = "old-anchor"
+			case "unlabelled":
+				svc.Labels = nil
+			}
+			r := nodeReconcilerFixture(t, anchor, svc)
+			if err := r.Get(ctx, client.ObjectKeyFromObject(anchor), anchor); err != nil {
+				t.Fatal(err)
+			}
+			requested := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: svc.Name}}
+			if err := r.createNodeObject(ctx, requested, anchor, nc); (err == nil) != (state == "owned") {
+				t.Fatalf("diagnostic reuse: %v", err)
+			}
+		})
+	}
+}
+
+func TestNodeCaptureLabelsDoNotAuthorizeOrphanDeletion(t *testing.T) {
+	for _, state := range []string{"label-only", "other-capture", "shared"} {
+		t.Run(state, func(t *testing.T) {
+			nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}}
+			pod := diagnosticTestPod(t, nc)
+			switch state {
+			case "label-only":
+				pod.Spec = corev1.PodSpec{}
+			case "other-capture":
+				pod.Spec.Containers[0].Env[0].Value = strings.ReplaceAll(pod.Spec.Containers[0].Env[0].Value, "capture-uid", "other-uid")
+			case "shared":
+				pod.OwnerReferences = []metav1.OwnerReference{{UID: "other"}}
+			}
+			r := nodeReconcilerFixture(t, nc, pod)
+			if clean, err := r.deleteNodeWorkers(t.Context(), nc); clean || err == nil {
+				t.Fatalf("trusted an unrelated worker: %v", err)
+			}
+			if err := r.Get(t.Context(), client.ObjectKeyFromObject(pod), &corev1.Pod{}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestNodeCaptureDrainsOrphanWorkersBeforeCleanup(t *testing.T) {
 	nc := &gameplanev1alpha1.NetworkCapture{ObjectMeta: metav1.ObjectMeta{Name: "cap", Namespace: "games", UID: "capture-uid", Annotations: map[string]string{nodeCaptureNamespaceAnnotation: "diagnostics"}}}
 	labels := map[string]string{nodeCaptureUIDLabel: string(nc.UID), nodeCaptureComponentLabel: "worker"}
 	anchor := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: nodeCaptureName(nc), Namespace: "diagnostics", UID: "anchor", Labels: labels}}
-	worker := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "orphan-worker", Namespace: "diagnostics", UID: "worker", Labels: labels}}
+	worker := diagnosticTestPod(t, nc)
 	other := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "other-worker", Namespace: "diagnostics", UID: "other", Labels: map[string]string{nodeCaptureUIDLabel: "other", nodeCaptureComponentLabel: "worker"}}}
 	r := nodeReconcilerFixture(t, nc, anchor, worker, other)
 	ctx := context.Background()

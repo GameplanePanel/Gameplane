@@ -123,11 +123,10 @@ describe("ModpackActiveCard", () => {
     expect(screen.getByText("FTB")).toBeInTheDocument();
   });
 
-  it("disables both actions for read-only users and explains why", () => {
+  it("hides both actions for read-only users", () => {
     renderCard(view(), { canManage: false });
-    expect(screen.getByRole("button", { name: /change version/i })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /remove/i })).toBeDisabled();
-    expect(screen.getAllByTitle("Requires operator role").length).toBeGreaterThan(0);
+    expect(screen.getByText("All The Mods 9")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("calls onRemove when Remove is pressed", () => {

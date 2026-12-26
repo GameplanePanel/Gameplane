@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import {
-  Modal,
   ModalBackdrop,
   ModalContainer,
   ModalDialog,
@@ -13,8 +12,8 @@ import {
   Label,
   Description,
   ListBox,
-  ListBoxItem,
 } from "@heroui/react";
+import { TextOption } from "@/components/ui/TextOption";
 import { Upload, Loader2 } from "lucide-react";
 import { APIError } from "@/lib/api";
 import { ModuleSources, type UploadedModule } from "@/lib/endpoints";
@@ -26,6 +25,8 @@ interface UploadModuleDialogProps {
   onOpenChange: (open: boolean) => void;
   // Names of the upload-type ModuleSources that can receive bundles.
   sources: string[];
+  sourceUIDs?: ReadonlyMap<string, string | undefined>;
+  disabled?: boolean;
   onUploaded: () => Promise<void> | void;
 }
 
@@ -33,37 +34,33 @@ interface UploadModuleDialogProps {
 // archive (.tar.gz/.zip with module.yaml + template.yaml). The file is
 // validated server-side via a dry run first, so the user sees the
 // parsed metadata before committing.
-export function UploadModuleDialog({ open, onOpenChange, sources, onUploaded, cluster = "local" }: UploadModuleDialogProps) {
+export function UploadModuleDialog(props: UploadModuleDialogProps) {
+  const { open, sources, sourceUIDs, cluster } = props;
+  const [selected, setSelected] = useState("");
+  const source = sources.includes(selected) ? selected : sources[0] ?? "";
+  if (selected !== (open ? source : "")) setSelected(open ? source : "");
+  if (!open) return null;
+  // Key the file and its dry run to the selected destination, not the
+  // refreshed list. A late preview of a replaced source stays discarded.
+  return <BundleForm key={JSON.stringify([cluster, source, sourceUIDs?.get(source)])}
+    {...props} source={source} setSource={setSelected} />;
+}
+
+function BundleForm({ open, onOpenChange, sources, onUploaded, disabled, cluster = "local", source, setSource }:
+  UploadModuleDialogProps & { source: string; setSource: (name: string) => void }) {
   const intl = useOptionalIntl();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [source, setSource] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<UploadedModule | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Reset the form whenever the dialog (re)opens or the available sources
-  // list changes. Adjusted directly during render (not in an effect),
-  // gated on the previously-seen (open, sources) pair.
-  const [resetFor, setResetFor] = useState<{ open: boolean; sources: string[] }>({
-    open: false,
-    sources,
-  });
-  if (open !== resetFor.open || sources !== resetFor.sources) {
-    setResetFor({ open, sources });
-    if (open) {
-      setSource(sources[0] ?? "");
-      setFile(null);
-      setPreview(null);
-      setError(null);
-    }
-  }
-
   async function pick(f: File | null) {
+    if (busy || disabled) return;
     setFile(f);
     setPreview(null);
     setError(null);
-    if (!f || !source) return;
+    if (!f || !sources.includes(source)) return;
     setBusy(true);
     try {
       setPreview(await ModuleSources.upload(source, f, { dryRun: true }, cluster));
@@ -75,7 +72,8 @@ export function UploadModuleDialog({ open, onOpenChange, sources, onUploaded, cl
   }
 
   async function submit() {
-    if (!file || !source) {
+    if (busy || disabled || !preview?.dryRun) return;
+    if (!file || !sources.includes(source)) {
       setError(intl.formatMessage({ id: "web.components.modules.upload_module_dialog.pick_bundle_first", defaultMessage: "pick a bundle file first", description: "Upload module dialog: validation error when no bundle file has been chosen" }));
       return;
     }
@@ -86,6 +84,13 @@ export function UploadModuleDialog({ open, onOpenChange, sources, onUploaded, cl
       await onUploaded();
       onOpenChange(false);
     } catch (err) {
+      if (err instanceof APIError && [401, 403, 404, 409].includes(err.status)) {
+        // A new installation, changed source or revoked duty invalidates
+        // the preview. Let the same file be selected again for a fresh check.
+        setPreview(null);
+        setFile(null);
+        if (fileInput.current) fileInput.current.value = "";
+      }
       setError(err instanceof APIError ? err.body || err.message : (err as Error).message);
     } finally {
       setBusy(false);
@@ -93,8 +98,10 @@ export function UploadModuleDialog({ open, onOpenChange, sources, onUploaded, cl
   }
 
   return (
-    <Modal isOpen={open} onOpenChange={onOpenChange}>
-      <ModalBackdrop isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+    <ModalBackdrop
+      isOpen={open} onOpenChange={onOpenChange}
+      isDismissable={!busy} isKeyboardDismissDisabled={busy}
+    >
         <ModalContainer>
           <ModalDialog>
           <ModalHeader>
@@ -108,7 +115,8 @@ export function UploadModuleDialog({ open, onOpenChange, sources, onUploaded, cl
               <div className="space-y-1">
                 <Select
                   selectedKey={source}
-                  onSelectionChange={(v) => setSource(String(v))}
+                  isDisabled={busy || disabled}
+                  onSelectionChange={(v) => { if (sources.includes(String(v))) setSource(String(v)); }}
                 >
                   <Label className="text-xs">{intl.formatMessage({ id: "web.components.modules.upload_module_dialog.upload_to", defaultMessage: "Upload to", description: "Upload module dialog: label above the dropdown that picks the cluster source the module is uploaded to" })}</Label>
                   <Select.Trigger className="w-full rounded border border-border bg-surface px-3 py-2 text-sm hover:bg-surface/80">
@@ -118,9 +126,9 @@ export function UploadModuleDialog({ open, onOpenChange, sources, onUploaded, cl
                   <Select.Popover className="rounded border border-border">
                     <ListBox className="p-0" aria-label={intl.formatMessage({ id: "web.components.modules.upload_module_dialog.upload_to", defaultMessage: "Upload to", description: "Upload module dialog: label above the dropdown that picks the cluster source the module is uploaded to" })} items={sources.map(src => ({ id: src, name: src }))}>
                       {sources.map((src) => (
-                        <ListBoxItem key={src} id={src}>
+                        <TextOption key={src} id={src}>
                           {src}
-                        </ListBoxItem>
+                        </TextOption>
                       ))}
                     </ListBox>
                   </Select.Popover>
@@ -131,6 +139,7 @@ export function UploadModuleDialog({ open, onOpenChange, sources, onUploaded, cl
             <input
               ref={fileInput}
               type="file"
+              disabled={busy || disabled || !source}
               accept=".tar.gz,.tgz,.zip,application/gzip,application/zip"
               className="hidden"
               data-testid="bundle-file-input"
@@ -139,6 +148,7 @@ export function UploadModuleDialog({ open, onOpenChange, sources, onUploaded, cl
             <Button
               variant="ghost"
               className="w-full flex-col gap-2 rounded-lg border border-dashed border-border bg-card/40 px-4 py-6 text-sm text-muted hover:border-primary hover:text-fg"
+              isDisabled={busy || disabled || !source}
               onPress={() => fileInput.current?.click()}
             >
               <Upload className="h-4 w-4" />
@@ -173,14 +183,13 @@ export function UploadModuleDialog({ open, onOpenChange, sources, onUploaded, cl
             <Button
               size="sm"
               variant="primary"
-              isDisabled={busy || !preview}
-              onPress={submit}
+              isDisabled={busy || disabled || !preview?.dryRun || !sources.includes(source)}
+              onPress={() => void submit()}
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{intl.formatMessage({ id: "web.components.modules.upload_module_dialog.upload", defaultMessage: "Upload", description: "Upload module dialog: button that uploads the chosen bundle; keep it short" })}</Button>
           </ModalFooter>
           </ModalDialog>
         </ModalContainer>
-      </ModalBackdrop>
-    </Modal>
+    </ModalBackdrop>
   );
 }

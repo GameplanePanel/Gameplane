@@ -121,6 +121,6 @@ export function PhaseChip({ phase, asleep, awaitingSnapshot, className }: {
 // backupAwaitingSnapshot reports whether a backup finished (Succeeded) but has
 // no snapshot ID recorded yet. Restore refuses such a backup, and the operator
 // does not count it toward retention until the ID arrives.
-export function backupAwaitingSnapshot(status?: { phase?: string; snapshotID?: string }): boolean {
-  return status?.phase === "Succeeded" && !status.snapshotID;
+export function backupAwaitingSnapshot(status?: { phase?: string; snapshotID?: string; snapshotReady?: boolean }): boolean {
+  return status?.phase === "Succeeded" && !(status.snapshotReady ?? Boolean(status.snapshotID));
 }

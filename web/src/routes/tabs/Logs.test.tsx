@@ -1,4 +1,6 @@
-import { ResourceTargetProvider } from "@/lib/resourceTarget";
+import type { ComponentProps } from "react";
+import { ResourceTargetProvider, useResourceTarget } from "@/lib/resourceTarget";
+import { bindBrowserSession } from "@/lib/browserSession";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -48,6 +50,19 @@ import { LogsTab, parseLogLevel } from "./Logs";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/server";
 
+function GrantedLogs({ actions = ["logs.live","logs.history","logs.download"], ...props }:
+  ComponentProps<typeof LogsTab> & { actions?: string[] }) {
+  const target = useResourceTarget({name:props.name, namespace:props.ns});
+  return <ResourceTargetProvider
+    target={{...target, namespace:target.namespace ?? "games", uid:target.uid ?? props.name+"-uid"}}
+    access={{
+      availableActions:actions, permissions:["servers:read"], canWrite:false,
+      canControl:false, canDelete:false, canConsole:false, isOwner:false, isCollaborator:false,
+    }}>
+    <LogsTab {...props} />
+  </ResourceTargetProvider>;
+}
+
 beforeEach(() => {
   setCurrentCluster("local");
   sockets.length = 0;
@@ -58,6 +73,125 @@ afterEach(() => {
 });
 
 describe("LogsTab", () => {
+  it("does not infer log access from a full baseline, missing projection or mismatched target", () => {
+    const {rerender} = render(<LogsTab name="alpha" hasGameLog />);
+    expect(screen.queryByTestId("logs-toolbar-source-row")).toBeNull();
+    rerender(<GrantedLogs name="alpha" hasGameLog actions={[]} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(sockets).toHaveLength(0);
+    rerender(<ResourceTargetProvider target={{name:"different", cluster:"east",namespace:"games",uid:"other"}}
+      access={{ canWrite:true, canControl:true, canConsole:true, canDelete:true, isOwner:true, isCollaborator:false,
+        availableActions:["logs.live","logs.history","logs.download"] }}>
+      <LogsTab name="alpha" hasGameLog />
+    </ResourceTargetProvider>);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(sockets).toHaveLength(0);
+  });
+
+  it.each([false, true])("starts UID-bound downloads only in the original session (rebound=%s)", async rebound => {
+    const user = userEvent.setup();
+    const urls: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      urls.push(this.href);
+    });
+    bindBrowserSession();
+    try {
+      render(<GrantedLogs name="alpha" ns="games" hasGameLog actions={["logs.download"]} />);
+      const download = screen.getByRole("button", { name: "Download" });
+      await user.click(download);
+      expect(urls).toHaveLength(1);
+      const url = new URL(urls[0]);
+      expect(url.pathname).toBe("/servers/alpha/logs/download");
+      expect(url.searchParams.get("namespace")).toBe("games");
+      expect(url.searchParams.get("expectedUID")).toBe("alpha-uid");
+      document.cookie = "gameplane_csrf=other-session; Path=/";
+      if (rebound) bindBrowserSession();
+      await user.click(download);
+      expect(urls).toHaveLength(1);
+    } finally {
+      click.mockRestore();
+      document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+      bindBrowserSession();
+    }
+  });
+
+  it("gates live output, history, and game log download independently", async () => {
+    const {rerender} = render(<GrantedLogs name="alpha" hasGameLog actions={["logs.history"]} />);
+    expect(screen.getByRole("button",{name:"Earlier output"})).toBeVisible();
+    expect(screen.getByRole("tab",{name:"Game log"})).toBeVisible();
+    expect(screen.queryByRole("button",{name:"Download"})).toBeNull();
+    expect(screen.queryByTestId("logs-toolbar-filter-row")).toBeNull();
+    expect(screen.queryByText(/Connecting to/)).toBeNull();
+    expect(sockets).toHaveLength(0);
+    rerender(<GrantedLogs name="alpha" hasGameLog actions={["logs.live"]} />);
+    expect(screen.queryByRole("button",{name:"Earlier output"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Download"})).toBeNull();
+    expect(sockets).toHaveLength(1);
+    act(() => sockets[0].sendMsg("log text"));
+    expect(await screen.findByText("1 line")).toBeVisible();
+    rerender(<GrantedLogs name="alpha" hasGameLog actions={["logs.download"]} />);
+    expect(sockets[0].close).toHaveBeenCalledOnce();
+    expect(screen.queryByText("1 line")).toBeNull();
+    expect(screen.getByRole("button",{name:"Download"})).toBeEnabled();
+    expect(screen.getByText("Game log")).toBeVisible();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByText("Container output")).toBeNull();
+    expect(screen.queryByRole("button",{name:"Earlier output"})).toBeNull();
+    rerender(<GrantedLogs name="alpha" actions={["logs.download"]} />);
+    expect(screen.queryByText("Game log")).toBeNull();
+    expect(screen.queryByRole("button",{name:"Download"})).toBeNull();
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("preserves the active socket and history across unrelated changes but clears replay when authority changes", async () => {
+    const logs = ["logs.live","logs.history"];
+    server.use(http.get("/servers/alpha/logs/pod/history", () => HttpResponse.json({ text:"older text" })));
+    const {rerender} = render(<GrantedLogs name="alpha" hasGameLog actions={logs}/>);
+    act(() => sockets[0].sendMsg("replay"));
+    await userEvent.type(screen.getByLabelText("Filter log lines"), "rep");
+    await userEvent.click(screen.getByRole("button",{name:"Earlier output"}));
+    await screen.findByText("older text");
+    rerender(<GrantedLogs name="alpha" hasGameLog actions={[...logs,"files.read","logs.download"]}/>);
+    expect(screen.getByLabelText("Filter log lines")).toHaveValue("rep");
+    expect(screen.getByText("older text")).toBeVisible();
+    expect(sockets[0].close).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(1);
+    rerender(<GrantedLogs name="alpha" hasGameLog actions={["logs.live"]} />);
+    expect(screen.queryByText("older text")).toBeNull();
+    expect(screen.getByText("0 lines")).toBeVisible();
+    expect(sockets[0].close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(2);
+    expect(sockets[1].path).toBe("/ws/servers/alpha/logs/pod?from=end&namespace=games&expectedUID=alpha-uid");
+    act(() => sockets[0].sendMsg("delayed response"));
+    expect(screen.getByText("0 lines")).toBeVisible();
+  });
+
+  it("does not ask for a tail on a live-only file socket or when reconnecting after history is revoked", async () => {
+    const {rerender} = render(<GrantedLogs name="alpha" hasGameLog />);
+    await userEvent.click(screen.getByRole("tab",{name:"Game log"}));
+    const previous = sockets.at(-1)!;
+    expect(previous.path).toContain("?tail=500");
+    rerender(<GrantedLogs name="alpha" hasGameLog actions={["logs.live"]} />);
+    expect(previous.close).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole("tab",{name:"Game log"}));
+    expect(sockets.at(-1)!.path).toBe("/ws/servers/alpha/logs?from=end&namespace=games&expectedUID=alpha-uid");
+    expect(sockets.slice(2).every(socket => !socket.path.includes("tail=") && !socket.path.includes("from=start"))).toBe(true);
+  });
+
+  it("drops a selected file when a new capability projection omits it", async () => {
+    const {rerender} = render(<GrantedLogs name="alpha" hasGameLog />);
+    await userEvent.click(screen.getByRole("tab",{name:"Game log"}));
+    const file = sockets.at(-1)!;
+    expect(file.path).toContain("/logs?tail=");
+    rerender(<GrantedLogs name="alpha" />);
+    expect(file.close).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("tab",{name:"Game log"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Download"})).toBeNull();
+    expect(sockets.at(-1)!.path).toContain("/logs/pod?");
+    rerender(<GrantedLogs name="alpha" hasGameLog />);
+    expect(screen.getByRole("tab",{name:"Container output"})).toHaveAttribute("aria-selected","true");
+  });
+
   it("opens earlier pages on a short viewport and keeps the live socket attached", async () => {
     const requests: string[] = [];
     server.use(http.get("/servers/alpha/logs/pod/history", ({ request }) => {
@@ -65,7 +199,7 @@ describe("LogsTab", () => {
       requests.push(cursor);
       return HttpResponse.json(cursor ? { text: "oldest row", source: "setup" } : { text: "recent row", source: "game", before: "stable-boundary" });
     }));
-    render(<LogsTab name="alpha" />);
+    render(<GrantedLogs name="alpha" />);
     await userEvent.click(screen.getByRole("button", { name: "Earlier output" }));
     expect(await screen.findByText("recent row")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Load older" }));
@@ -90,7 +224,7 @@ describe("LogsTab", () => {
       }),
     );
     render(<ResourceTargetProvider target={{ cluster: "remote", namespace: "games", name: "alpha", uid: "target" }}>
-      <LogsTab name="alpha" ns="games" logPath="/data/server.log" />
+      <GrantedLogs name="alpha" ns="games" hasGameLog />
     </ResourceTargetProvider>);
     await userEvent.click(screen.getByRole("button", { name: "Earlier output" }));
     await userEvent.click(screen.getByRole("tab", { name: /game log/i }));
@@ -106,20 +240,20 @@ describe("LogsTab", () => {
     expect(screen.queryByText("file row")).not.toBeInTheDocument();
   });
   it("keeps filters independent and clears output when its resource route changes", async () => {
-    const { unmount, rerender } = render(<LogsTab name="alpha" />);
+    const { unmount, rerender } = render(<GrantedLogs name="alpha" />);
     const old = sockets[0];
     act(() => old.sendMsg("old cluster line"));
-    await waitFor(() => expect(screen.getByText(/1 lines/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/1 line\b/)).toBeInTheDocument());
     act(() => setCurrentCluster("remote-1"));
     expect(sockets).toHaveLength(1);
     expect(old.close).not.toHaveBeenCalled();
-    rerender(<ResourceTargetProvider target={{ cluster: "remote-1", namespace: "games", name: "alpha", uid: "remote-instance" }}><LogsTab name="alpha" ns="games" /></ResourceTargetProvider>);
+    rerender(<ResourceTargetProvider target={{ cluster: "remote-1", namespace: "games", name: "alpha", uid: "remote-instance" }}><GrantedLogs name="alpha" ns="games" /></ResourceTargetProvider>);
     await waitFor(() => expect(sockets).toHaveLength(2));
     const remote = new URL(sockets[1].path, "http://test");
     expect(remote.searchParams.get("cluster")).toBe("remote-1");
     expect(remote.searchParams.get("namespace")).toBe("games");
     expect(old.close).toHaveBeenCalled();
-    expect(screen.queryByText(/1 lines/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/1 line\b/)).not.toBeInTheDocument();
     unmount();
     setCurrentCluster("local");
   });
@@ -128,55 +262,53 @@ describe("LogsTab", () => {
     // jsdom doesn't lay out the virtualized rows so we assert against
     // the line counter rather than the row text content. The rendering
     // path (via useVirtualizer) is exercised in real browsers and e2e.
-    render(<LogsTab name="alpha" />);
-    sockets[0].sendMsg("first line\nsecond line\n");
+    render(<GrantedLogs name="alpha" />);
+    act(() => sockets[0].sendMsg("first line\nsecond line\n"));
     // Two newlines produce three split entries (first, second, "").
     await waitFor(() => expect(screen.getByText(/3 lines/)).toBeInTheDocument());
   });
 
   it("filters lines by user-typed substring", async () => {
-    render(<LogsTab name="alpha" />);
-    sockets[0].sendMsg("error: bad config\ninfo: starting up");
+    render(<GrantedLogs name="alpha" />);
+    act(() => sockets[0].sendMsg("error: bad config\ninfo: starting up"));
     await waitFor(() => expect(screen.getByText(/2 lines/)).toBeInTheDocument());
     const filter = screen.getByPlaceholderText(/filter/i);
     await userEvent.type(filter, "error");
-    await waitFor(() => expect(screen.getByText(/1 lines/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/1 line\b/)).toBeInTheDocument());
   });
 
   it("filters lines by log level via the level pills", async () => {
-    render(<LogsTab name="alpha" />);
-    sockets[0].sendMsg(
+    render(<GrantedLogs name="alpha" />);
+    act(() => sockets[0].sendMsg(
       "[Server thread/INFO]: ok\n[Server thread/WARN]: hmm\n[Server thread/ERROR]: boom",
-    );
+    ));
     await waitFor(() => expect(screen.getByText(/3 lines/)).toBeInTheDocument());
     // The Error tab advertises its count and filters to just that level.
     const errorTab = screen.getByRole("tab", { name: /Error 1/ });
     await userEvent.click(errorTab);
-    await waitFor(() => expect(screen.getByText(/1 lines/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/1 line\b/)).toBeInTheDocument());
   });
 
-  it("download button navigates to the log download URL", async () => {
-    render(<LogsTab name="alpha" />);
-    // jsdom can't navigate; swap in a plain object so the href
-    // assignment is observable instead of throwing "not implemented".
-    const original = window.location;
-    Object.defineProperty(window, "location", {
-      writable: true,
-      value: { href: "" },
+  it("downloads the selected UID's log without leaving a link in the dashboard", async () => {
+    render(<GrantedLogs name="alpha" hasGameLog actions={["logs.download"]} />);
+    const links: HTMLAnchorElement[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      links.push(this);
     });
     try {
       await userEvent.click(screen.getByRole("button", { name: /download/i }));
-      expect(window.location.href).toBe("/servers/alpha/logs/download");
+      expect(links).toHaveLength(1);
+      expect(links[0]).toHaveAttribute("href", "/servers/alpha/logs/download?namespace=games&expectedUID=alpha-uid");
+      expect(links[0]).toHaveAttribute("download", "");
+      expect(links[0]).toHaveAttribute("rel", "noopener");
+      expect(links[0]).not.toBeInTheDocument();
     } finally {
-      Object.defineProperty(window, "location", {
-        writable: true,
-        value: original,
-      });
+      click.mockRestore();
     }
   });
 
   it("splits the toolbar into a source row and a filter row", () => {
-    render(<LogsTab name="alpha" logPath="/data/logs/latest.log" />);
+    render(<GrantedLogs name="alpha" hasGameLog />);
     const sourceRow = screen.getByTestId("logs-toolbar-source-row");
     const filterRow = screen.getByTestId("logs-toolbar-filter-row");
     expect(within(sourceRow).getByRole("tab", { name: /container output/i })).toBeInTheDocument();
@@ -190,17 +322,17 @@ describe("LogsTab", () => {
   });
 
   it("shows the plain container output label in the source row when there is no game log", () => {
-    render(<LogsTab name="alpha" />);
+    render(<GrantedLogs name="alpha" />);
     const sourceRow = screen.getByTestId("logs-toolbar-source-row");
     expect(within(sourceRow).getByText("Container output")).toBeInTheDocument();
     expect(within(sourceRow).queryByRole("tab")).not.toBeInTheDocument();
   });
 
   it("colours each level in the filter and shows its count in a badge", async () => {
-    render(<LogsTab name="alpha" />);
-    sockets[0].sendMsg(
+    render(<GrantedLogs name="alpha" />);
+    act(() => sockets[0].sendMsg(
       "[Server thread/INFO]: ok\n[Server thread/INFO]: ok2\n[Server thread/WARN]: hmm\n[Server thread/ERROR]: boom\n[main/DEBUG]: verbose",
-    );
+    ));
     await waitFor(() => expect(screen.getByText(/5 lines/)).toBeInTheDocument());
     expect(screen.getByText("Info")).toHaveClass("text-level-info");
     expect(screen.getByText("Warn")).toHaveClass("text-warning");
@@ -222,46 +354,46 @@ describe("LogsTab", () => {
   });
 
   it("uses a sentence-case placeholder with a labelled search box", () => {
-    render(<LogsTab name="alpha" />);
+    render(<GrantedLogs name="alpha" />);
     expect(screen.getByPlaceholderText("Filter lines…")).toBeInTheDocument();
     expect(screen.getByLabelText("Filter log lines")).toBeInTheDocument();
   });
 
   it("closes the socket on unmount", async () => {
-    const { unmount } = render(<LogsTab name="alpha" />);
+    const { unmount } = render(<GrantedLogs name="alpha" />);
     unmount();
     expect(sockets[0].close).toHaveBeenCalled();
   });
 
   it("reconnects when the server name changes", async () => {
-    const { rerender } = render(<LogsTab name="alpha" />);
-    rerender(<LogsTab name="beta" />);
+    const { rerender } = render(<GrantedLogs name="alpha" />);
+    rerender(<GrantedLogs name="beta" />);
     expect(sockets[0].close).toHaveBeenCalled();
     expect(sockets).toHaveLength(2);
   });
 
   it("defaults to the container-output (pod) stream so startup logs show", () => {
-    render(<LogsTab name="alpha" />);
-    expect(sockets[0].path).toBe("/ws/servers/alpha/logs/pod?from=start");
+    render(<GrantedLogs name="alpha" />);
+    expect(sockets[0].path).toBe("/ws/servers/alpha/logs/pod?from=start&namespace=games&expectedUID=alpha-uid");
   });
 
   it("switches to the game-log file stream when toggled (template has a logPath)", async () => {
-    render(<LogsTab name="alpha" logPath="/data/logs/latest.log" />);
+    render(<GrantedLogs name="alpha" hasGameLog />);
     await userEvent.click(screen.getByRole("tab", { name: /game log/i }));
     expect(sockets[0].close).toHaveBeenCalled();
-    expect(sockets[sockets.length - 1].path).toBe("/ws/servers/alpha/logs?tail=500");
+    expect(sockets[sockets.length - 1].path).toBe("/ws/servers/alpha/logs?tail=500&namespace=games&expectedUID=alpha-uid");
   });
 
   it("offers only container output (no toggle) when the template has no logPath", () => {
-    render(<LogsTab name="alpha" />);
+    render(<GrantedLogs name="alpha" />);
     // The "Game log" tab is absent and only the pod stream is opened.
     expect(screen.queryByRole("tab", { name: /game log/i })).not.toBeInTheDocument();
     expect(sockets).toHaveLength(1);
-    expect(sockets[0].path).toBe("/ws/servers/alpha/logs/pod?from=start");
+    expect(sockets[0].path).toBe("/ws/servers/alpha/logs/pod?from=start&namespace=games&expectedUID=alpha-uid");
   });
 
   it("shows the provisioning placeholder with the operator message while starting", () => {
-    render(<LogsTab name="alpha" phase="Starting" progressMessage="pulling the game image" />);
+    render(<GrantedLogs name="alpha" phase="Starting" progressMessage="pulling the game image" />);
     // Lowercase operator message is capitalized for display.
     expect(screen.getByText("Pulling the game image")).toBeInTheDocument();
     expect(screen.getByText(/install output appears here/i)).toBeInTheDocument();
@@ -269,7 +401,7 @@ describe("LogsTab", () => {
 
   it("shows a failure placeholder (no spinner) when the server has Failed", () => {
     render(
-      <LogsTab name="alpha" phase="Failed" progressMessage="cannot pull the image — check the image reference" />,
+      <GrantedLogs name="alpha" phase="Failed" progressMessage="cannot pull the image — check the image reference" />,
     );
     expect(screen.getByText("Cannot pull the image — check the image reference")).toBeInTheDocument();
     expect(screen.getByText(/check the overview events/i)).toBeInTheDocument();
@@ -278,39 +410,39 @@ describe("LogsTab", () => {
   });
 
   it("hides the placeholder once log lines arrive", async () => {
-    render(<LogsTab name="alpha" phase="Starting" progressMessage="installing server files" />);
+    render(<GrantedLogs name="alpha" phase="Starting" progressMessage="installing server files" />);
     expect(screen.getByText("Installing server files")).toBeInTheDocument();
-    sockets[0].sendMsg("Downloading server-1.21.jar…\n");
+    act(() => sockets[0].sendMsg("Downloading server-1.21.jar…\n"));
     await waitFor(() =>
       expect(screen.queryByText("Installing server files")).not.toBeInTheDocument(),
     );
   });
 
   it("shows a connecting message when running with no output yet", () => {
-    render(<LogsTab name="alpha" phase="Running" />);
+    render(<GrantedLogs name="alpha" phase="Running" />);
     expect(screen.getByText(/connecting to the log stream/i)).toBeInTheDocument();
   });
 
   it("switches to waiting-for-output once the socket opens while running", async () => {
-    render(<LogsTab name="alpha" phase="Running" />);
-    sockets[0].open();
+    render(<GrantedLogs name="alpha" phase="Running" />);
+    act(() => sockets[0].open());
     await waitFor(() => expect(screen.getByText(/waiting for output/i)).toBeInTheDocument());
   });
 
   it("offers container output when the game-log stream keeps failing", async () => {
-    render(<LogsTab name="alpha" logPath="/data/logs/latest.log" phase="Running" />);
+    render(<GrantedLogs name="alpha" hasGameLog phase="Running" />);
     // Switch from container output to the agent-backed game-log file stream.
     await userEvent.click(screen.getByRole("tab", { name: /game log/i }));
     const sock = sockets[sockets.length - 1];
-    expect(sock.path).toBe("/ws/servers/alpha/logs?tail=500");
+    expect(sock.path).toBe("/ws/servers/alpha/logs?tail=500&namespace=games&expectedUID=alpha-uid");
     // Repeated reconnect attempts mean the agent is unreachable: show the
     // actionable notice instead of an endless spinner.
-    sock.statusEv("reconnecting", { attempt: 2, nextRetryMs: 2000 });
+    act(() => sock.statusEv("reconnecting", { attempt: 2, nextRetryMs: 2000 }));
     await waitFor(() => expect(screen.getByText(/game log unavailable/i)).toBeInTheDocument());
     // The fallback returns to the always-available container output stream.
     await userEvent.click(screen.getByRole("button", { name: /use container output/i }));
     await waitFor(() =>
-      expect(sockets[sockets.length - 1].path).toBe("/ws/servers/alpha/logs/pod?from=start"),
+      expect(sockets[sockets.length - 1].path).toBe("/ws/servers/alpha/logs/pod?from=start&namespace=games&expectedUID=alpha-uid"),
     );
   });
 });

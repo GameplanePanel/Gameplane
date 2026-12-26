@@ -131,7 +131,11 @@ func TestBackupWorkerInvalidSourceRemainsTerminal(t *testing.T) {
 				if err := r.Update(t.Context(), b); err != nil {
 					t.Fatal(err)
 				}
-				_, err := r.prepareBackupWorkerSource(t.Context(), b)
+				bound, err := r.ownedBackupTarget(t.Context(), b)
+				if err != nil || bound == nil {
+					t.Fatalf("resolve server: %v", err)
+				}
+				_, err = r.prepareBackupWorkerSource(t.Context(), b, bound)
 				var syntaxError *json.SyntaxError
 				if !errors.Is(err, errBackupSourceChanged) || !errors.As(err, &syntaxError) {
 					t.Fatalf("malformed source lost its terminal classification or decode cause: %v", err)

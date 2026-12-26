@@ -207,7 +207,7 @@ func TestEffectiveHelmOverridePolicy_OldOverrideOnRuleSeed(t *testing.T) {
 
 func TestRegistry_HelmPolicyOverrideReadsAllForms(t *testing.T) {
 	s := newAuthDB(t)
-	reg := NewRegistry(s, staticSecrets(nil), nil, "", nil)
+	reg := NewRegistry(s, staticSecrets(nil), &OIDC{}, "", nil)
 	if got := reg.HelmPolicyOverride(context.Background()); got != nil {
 		t.Fatalf("no auth row: got %+v, want nil", got)
 	}

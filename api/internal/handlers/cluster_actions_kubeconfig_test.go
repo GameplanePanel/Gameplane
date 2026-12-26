@@ -5,10 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
 	certv1 "k8s.io/api/certificates/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -37,12 +37,21 @@ func TestRenderKubeconfig(t *testing.T) {
 	}
 }
 
+func identifyTestCSR(k *kube.Client) {
+	k.Typed.(*fake.Clientset).PrependReactor("create", "certificatesigningrequests", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		csr := a.(k8stesting.CreateAction).GetObject().(*certv1.CertificateSigningRequest)
+		csr.UID = "issued-csr"
+		csr.ResourceVersion = "1"
+		return false, nil, nil
+	})
+}
+
 // signedCSRReactor injects status.certificate on Get so signClientCert
 // returns immediately — the fake signer never populates it on its own.
 func signedCSRReactor(a k8stesting.Action) (bool, runtime.Object, error) {
 	name := a.(k8stesting.GetAction).GetName()
 	return true, &certv1.CertificateSigningRequest{
-		ObjectMeta: metav1.ObjectMeta{Name: name},
+		ObjectMeta: metav1.ObjectMeta{Name: name, UID: "issued-csr", ResourceVersion: "2"},
 		Status: certv1.CertificateSigningRequestStatus{
 			Certificate: []byte("-----BEGIN CERTIFICATE-----\nsigned\n-----END CERTIFICATE-----\n"),
 		},
@@ -59,8 +68,7 @@ func TestClusterActions_KubeconfigHappyPath(t *testing.T) {
 			TLSClientConfig: rest.TLSClientConfig{CAData: testCAPEM(t)},
 		},
 	}
-	r := chi.NewRouter()
-	MountClusterActions(r, k, true, "")
+	r := clusterActionTestRouter(t, k, true, "", "gameplane-admin")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster/kubeconfig", nil))
@@ -93,12 +101,41 @@ func TestClusterActions_KubeconfigCSRCreateError(t *testing.T) {
 			TLSClientConfig: rest.TLSClientConfig{CAData: testCAPEM(t)},
 		},
 	}
-	r := chi.NewRouter()
-	MountClusterActions(r, k, true, "")
+	r := clusterActionTestRouter(t, k, true, "", "gameplane-admin")
 
 	rr := httptest.NewRecorder()
 	r.ServeHTTP(rr, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster/kubeconfig", nil))
 	if rr.Code == http.StatusOK {
 		t.Fatalf("expected an error status when CSR creation fails, got 200: %s", rr.Body.String())
 	}
+}
+
+func TestKubeconfigRefusesBadConfiguredCABeforeIssuance(t *testing.T) {
+	for _, scenario := range []string{"unreadable-file", "malformed-certificate"} {
+		t.Run(scenario, func(t *testing.T) {
+			client := clusterActionsClient(t)
+			client.Config.CAData = []byte("malformed")
+			if scenario == "unreadable-file" {
+				client.Config.CAData = nil
+				client.Config.CAFile = filepath.Join(t.TempDir(), "not-mounted.pem")
+			}
+			cs := client.Typed.(*fake.Clientset)
+			cs.PrependReactor("get", "certificatesigningrequests", signedCSRReactor)
+			router := clusterActionTestRouter(t, client, true, "", "gameplane-admin")
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/cluster/kubeconfig", nil))
+			if rec.Code < 400 || hasIssuanceActions(cs) || strings.Contains(rec.Body.String(), "client-key-data") || rec.Header().Get("Content-Disposition") != "" {
+				t.Fatalf("invalid CA produced status %d and %d client actions", rec.Code, len(cs.Actions()))
+			}
+		})
+	}
+}
+
+func hasIssuanceActions(cs *fake.Clientset) bool {
+	for _, a := range cs.Actions() {
+		if !a.Matches("get", "namespaces") {
+			return true
+		}
+	}
+	return false
 }

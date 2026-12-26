@@ -21,14 +21,15 @@ file protocol. The request identifies both the GameServer UID and NetworkCapture
 UID. The gateway verifies live ownership, state and expiry, and derives the local
 capture endpoint. The sidecar verifies a persisted identity binding before
 serving or removing bytes. No client-supplied host, port or filesystem path is
-accepted. Existing captures without the identity binding cannot use the remote
-route. Downloads preserve Range handling, streaming and synchronous audit.
+accepted. Both local and remote transfers require the binding. Downloads
+preserve Range handling, streaming and synchronous audit.
 Remote deletion requires a 204 bound cleanup acknowledgement or a 410 confirming
 both identity and PCAP are absent before deleting the CR with a UID precondition.
 A failed cleanup retains the CR for retry. A retained
 identity tombstone makes a repeated same-UID cleanup safe after a lost response;
-it cannot authorize deletion of a replacement file. Local cleanup keeps its
-existing behavior.
+it cannot authorize deletion of a replacement file. Local sidecar cleanup
+also verifies both UIDs, but local record deletion can succeed with a
+`fileCleanupUnconfirmed` warning. See [capture cleanup recovery](gateway-install.md#capture-cleanup-recovery).
 
 The API can skip sidecar cleanup only when the operator has marked the capture
 Completed with current-generation `SidecarStopped=True`, reason `never_started`,
@@ -82,7 +83,7 @@ workloads and storage; cross-cluster scheduling and migration are not supported.
 - Wrong cluster, namespace, server/capture UID, ownership, permissions, peer
   identity or certificate cannot read or mutate another target.
 - Capture files remain bound to identity after sidecar restart and in-memory
-  history eviction; older unbound files fail closed on remote routes.
+  history eviction. Unbound files fail closed on both routes.
 - Full and ranged downloads stream correctly; cleanup removes only the intended
   remote file; unavailable sites and ambiguous writes are not retried locally.
 - Existing local operations and narrow custom-role permissions continue to work.

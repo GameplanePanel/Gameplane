@@ -784,6 +784,7 @@ func main() {
 	}
 	if err := (&controller.ModuleReconciler{
 		Client:          mgr.GetClient(),
+		APIReader:       mgr.GetAPIReader(),
 		Scheme:          mgr.GetScheme(),
 		Namespace:       moduleNamespace,
 		OperatorVersion: Version,

@@ -32,8 +32,10 @@ describe("AdminSettings DNS zones", () => {
     renderWithQuery(<AdminSettingsPage />);
     await screen.findByRole("heading", { name: /Admin settings/i });
     await userEvent.click(await screen.findByRole("button", { name: "DNS zones" }));
-    const card = within(await screen.findByTestId("dns-zones-card"));
-    expect(await card.findByText("example.com")).toBeInTheDocument();
+    // The list withdraws the old card when the set of authorized destinations changes.
+    await screen.findByTestId("dns-zone-row");
+    const card = within(screen.getByTestId("dns-zones-card"));
+    expect(card.getByText("example.com")).toBeInTheDocument();
     expect(card.getByRole("button", { name: "Add zone" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "DNS zones" })).toHaveAttribute("aria-current", "page");
   });

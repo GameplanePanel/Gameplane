@@ -10,6 +10,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // TestAPI_LifecycleStartStop exercises POST /servers/{name}:stop and
@@ -194,10 +195,6 @@ func TestAPI_LifecycleClone(t *testing.T) {
 
 	applyBusyboxTemplate(t, tmpl)
 	createGameServerViaAPI(t, cli, ns, gs, tmpl)
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).
-			Delete(context.Background(), cloneName, metav1.DeleteOptions{})
-	})
 
 	// Wait for the source's StatefulSet to materialize so the clone has
 	// a complete shape to copy from.
@@ -219,6 +216,7 @@ func TestAPI_LifecycleClone(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf(":clone expected 200, got %d body=%q", resp.StatusCode, string(body))
 	}
+	cloneUID := trackCreatedResource(t, envInstance.Dyn.Resource(gameServerGVR).Namespace(ns), ns, cloneName, body)
 
 	// Cloned GameServer must exist and reference the same template.
 	envInstance.Eventually(t, 60*time.Second, func() (bool, string) {
@@ -226,6 +224,9 @@ func TestAPI_LifecycleClone(t *testing.T) {
 			Get(ctx, cloneName, metav1.GetOptions{})
 		if err != nil {
 			return false, "get clone: " + err.Error()
+		}
+		if got.GetUID() != cloneUID || got.GetDeletionTimestamp() != nil {
+			t.Fatalf("clone %s changed identity or is terminating", cloneName)
 		}
 		ref, _, _ := unstructured.NestedString(got.Object, "spec", "templateRef", "name")
 		if ref != tmpl {
@@ -285,7 +286,7 @@ func TestAPI_LifecycleNotFound(t *testing.T) {
 // envelope mirrors what web/src/lib/endpoints.ts generates for
 // Servers.create — apiVersion/kind/metadata/spec — so the test
 // exercises the same code path the dashboard hits.
-func createGameServerViaAPI(t *testing.T, cli *APIClient, ns, name, tmpl string) {
+func createGameServerViaAPI(t *testing.T, cli *APIClient, ns, name, tmpl string) types.UID {
 	t.Helper()
 	body := map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
@@ -300,11 +301,8 @@ func createGameServerViaAPI(t *testing.T, cli *APIClient, ns, name, tmpl string)
 		t.Fatalf("POST /servers: %v", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /servers expected 200/201, got %d body=%q", resp.StatusCode, string(rb))
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /servers expected 201, got %d body=%q", resp.StatusCode, string(rb))
 	}
-	t.Cleanup(func() {
-		_ = envInstance.Dyn.Resource(gameServerGVR).Namespace(ns).
-			Delete(context.Background(), name, metav1.DeleteOptions{})
-	})
+	return trackCreatedResource(t, envInstance.Dyn.Resource(gameServerGVR).Namespace(ns), ns, name, rb)
 }

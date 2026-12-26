@@ -33,7 +33,7 @@ func TestRedact_LastAppliedConfigurationNeverLeavesServerReads(t *testing.T) {
 			}
 			gs.SetAnnotations(annotations)
 			k := fakeKubeClient(redactTemplate(), gs)
-			r := mountResourcesRouter(k)
+			r := adminWorkloadRoutes(t, k)
 			for _, path := range []string{"/servers/alpha", "/servers/"} {
 				rr := do(t, r, http.MethodGet, path, nil)
 				if rr.Code != http.StatusOK {

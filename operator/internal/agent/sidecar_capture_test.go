@@ -32,6 +32,9 @@ func TestCaptureClientCarriesImmutableIdentityOnLifecycleRequests(t *testing.T) 
 		}
 		status := 200
 		if r.Method == http.MethodDelete {
+			if r.URL.Path != "/v1/targets/server-uid/captures/cap-one/uids/capture-uid/file" || r.URL.RawQuery != "" {
+				t.Fatalf("unbound retention route: %s", r.URL)
+			}
 			status = 204
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"status":"completed"}`))}, nil
@@ -50,6 +53,43 @@ func TestCaptureClientCarriesImmutableIdentityOnLifecycleRequests(t *testing.T) 
 	}
 	if calls != 4 {
 		t.Fatal(calls)
+	}
+}
+
+func TestCaptureRetentionRequiresIdentityAndBoundAcknowledgement(t *testing.T) {
+	var calls int
+	status := http.StatusNoContent
+	agent := &Client{http: &http.Client{Transport: captureRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Path != "/v1/targets/server/captures/cap/uids/capture/file" {
+			t.Fatalf("unexpected fallback: %q", r.URL.Path)
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{"Location": {"/captures/cap"}}, Body: http.NoBody}, nil
+	})}}
+	c := NewCaptureClient(agent)
+	for _, ids := range [][3]string{{"", "server", "capture"}, {"cap", "", "capture"}, {"cap", "server", ""}, {"cap", "../bad", "capture"}, {"cap", "server", "bad/file"}} {
+		if err := c.StartCapture(t.Context(), "games", "arena", ids[0], ids[1], ids[2], nil, 1, 1024); err == nil {
+			t.Fatalf("started with malformed identifiers %v", ids)
+		}
+		if err := c.StopCapture(t.Context(), "games", "arena", ids[0], ids[1], ids[2]); err == nil {
+			t.Fatalf("stopped with malformed identifiers %v", ids)
+		}
+		if _, _, _, _, err := c.GetCaptureStatus(t.Context(), "games", "arena", ids[0], ids[1], ids[2]); err == nil {
+			t.Fatalf("polled with malformed identifiers %v", ids)
+		}
+		if err := c.DeleteCaptureFile(t.Context(), "games", "arena", ids[0], ids[1], ids[2]); err == nil {
+			t.Fatalf("accepted malformed identifiers %v", ids)
+		}
+	}
+	if calls != 0 {
+		t.Fatal("sent an unbound delete")
+	}
+	for i, code := range []int{204, 410, 404, 409, 307, 200} {
+		status = code
+		err := c.DeleteCaptureFile(t.Context(), "games", "arena", "cap", "server", "capture")
+		if (err == nil) != (code == 204 || code == 410) || calls != i+1 {
+			t.Errorf("status=%d calls=%d err=%v", code, calls, err)
+		}
 	}
 }
 
@@ -124,22 +164,22 @@ func TestIsTransientError(t *testing.T) {
 	}
 }
 
-// TestCaptureClient_DisabledNoOp verifies that a disabled CaptureClient no-ops without dialing.
-func TestCaptureClient_DisabledNoOp(t *testing.T) {
+// A missing mTLS client must never dial or claim a successful operation.
+func TestCaptureClient_DisabledRefusesUnconfirmedOperations(t *testing.T) {
 	c := &CaptureClient{Disabled: true}
 	ctx := context.Background()
 
-	if err := c.StartCapture(ctx, "ns", "server", "cap-1", "server-uid", "capture-uid", nil, 60, 1024); err != nil {
+	if err := c.StartCapture(ctx, "ns", "server", "cap-1", "server-uid", "capture-uid", nil, 60, 1024); !errors.Is(err, ErrCaptureClientDisabled) {
 		t.Fatalf("StartCapture disabled: %v", err)
 	}
-	if err := c.StopCapture(ctx, "ns", "server", "cap-1", "server-uid", "capture-uid"); err != nil {
+	if err := c.StopCapture(ctx, "ns", "server", "cap-1", "server-uid", "capture-uid"); !errors.Is(err, ErrCaptureClientDisabled) {
 		t.Fatalf("StopCapture disabled: %v", err)
 	}
 	phase, _, _, _, err := c.GetCaptureStatus(ctx, "ns", "server", "cap-1", "server-uid", "capture-uid")
-	if err == nil || phase != "unknown" {
+	if !errors.Is(err, ErrCaptureClientDisabled) || phase != "unknown" {
 		t.Fatalf("GetCaptureStatus disabled: phase=%s err=%v", phase, err)
 	}
-	if err := c.DeleteCaptureFile(ctx, "ns", "server", "cap-1", "server-uid", "capture-uid"); err != nil {
+	if err := c.DeleteCaptureFile(ctx, "ns", "server", "cap-1", "server-uid", "capture-uid"); !errors.Is(err, ErrCaptureClientDisabled) {
 		t.Fatalf("DeleteCaptureFile disabled: %v", err)
 	}
 }

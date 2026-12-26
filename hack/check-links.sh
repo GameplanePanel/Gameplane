@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # check-links.sh: Validate internal markdown links and anchors across the
-# documentation audit's 17 files.
+# documentation audit and the Spec 039 access guides.
 #
 # Purpose:
 #   Ensures compliance with SC-006 (Internal Link Audit Standard) from feature 012
 #   (docs-refresh-and-outreach), contracts/docs-audit.md "Standard FR-010: Internal
 #   Links" and "Link Checking (OD-2)". Validates that every markdown link and image
-#   target `[text](target)` / `![alt](target)` in the 17 audited files resolves to
+#   target `[text](target)` / `![alt](target)` in the checked files resolves to
 #   an existing file, and that any `#anchor` fragment resolves to an existing
 #   heading slug or explicit HTML anchor in the target file.
 #
@@ -73,7 +73,7 @@
 #   section 9) uses explicit `<a id="...">` anchors instead.
 #
 # Exit codes:
-#   0 = all 17 audited files exist and every internal link/anchor resolves
+#   0 = all checked files exist and every internal link/anchor resolves
 #   1 = an audited file is missing, or one or more links/anchors are broken
 #
 # No network access. Pure bash + grep/sed/tr, plus perl (present on Ubuntu
@@ -106,6 +106,24 @@ audited_files=(
     "telemetry-receiver/README.md"
     "docs/comparison-sources.md"
     "FEATURES.md"
+)
+
+# Spec 039 also checks the guides that describe access to individual
+# servers, credentials, capture and recovery. Keep the version audit separate.
+audited_files+=(
+    "api/specs.md"
+    "docs/custom-game-versions.md"
+    "docs/idle-sleep.md"
+    "docs/mcp-tokens.md"
+    "docs/modpacks.md"
+    "docs/network-capture.md"
+    "docs/panel-recovery.md"
+    "docs/server-shutdown.md"
+    "docs/server-tasks.md"
+    "docs/sftp.md"
+    "docs/standalone-panel.md"
+    "docs/unified-dashboard.md"
+    "docs/upgrades/per-server-access.md"
 )
 
 total_issues=0
@@ -397,7 +415,7 @@ if [[ "${1:-}" == "--self-test" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Main: verify all 17 audited files exist, then link-check every one that
+# Main: verify all selected files exist, then link-check every one that
 # does (a missing file is itself a failure, but does not stop the rest of
 # the audit from running).
 # ---------------------------------------------------------------------------

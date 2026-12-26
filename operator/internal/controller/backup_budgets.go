@@ -153,7 +153,7 @@ func (r *BackupReconciler) revokeBackupStart(ctx context.Context, b *gameplanev1
 	if err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
-	if err == nil && metav1.IsControlledBy(&gate, b) && gate.Data[backupStartTokenKey] != "" {
+	if err == nil && hasSoleController(&gate, b, "Backup") && gate.Data[backupStartTokenKey] != "" {
 		gate.Data[backupStartTokenKey] = ""
 		if err := r.Update(ctx, &gate); err != nil {
 			return err

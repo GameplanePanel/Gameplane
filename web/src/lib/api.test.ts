@@ -8,6 +8,7 @@ import {
   createRequestClient,
   type CaptureStartBody,
 } from "./api";
+import { bindBrowserSession } from "./browserSession";
 import { HttpResponse } from "msw";
 
 // Mock the cluster module to control getCurrentCluster
@@ -22,10 +23,13 @@ const fetchMock = vi.fn();
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
-  document.cookie = "";
+  document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+  bindBrowserSession();
 });
 
 afterEach(async () => {
+  document.cookie = "gameplane_csrf=; Max-Age=0; Path=/";
+  bindBrowserSession();
   fetchMock.mockReset();
   vi.unstubAllGlobals();
   // getCurrentCluster is mocked at module scope and several tests below
@@ -85,8 +89,57 @@ describe("api()", () => {
     expect(init.headers["X-Gameplane-CSRF"]).toBeUndefined();
   });
 
+  it("rejects late raw and JSON results and never uses a replacement cookie for an old write", async () => {
+    document.cookie = "gameplane_csrf=original; Path=/";
+    bindBrowserSession();
+    const scoped = createRequestClient({ cluster: "staging", namespace: "games", name: "mc", uid: "uid" });
+    fetchMock.mockImplementation(() => Promise.resolve(jsonRes(200, { private: true })));
+    const pending = [scoped.raw("/servers/mc/files/read"), scoped.api("/servers/mc")];
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).get("X-Gameplane-Server-UID")).toBe("uid");
+    document.cookie = "gameplane_csrf=other; Path=/";
+    for (const response of pending) await expect(response).rejects.toMatchObject({ name: "AbortError" });
+    await expect(scoped.api("/servers/mc", { method: "DELETE" })).rejects.toMatchObject({ name: "AbortError" });
+    await expect(scoped.raw("/servers/mc")).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    bindBrowserSession();
+    await scoped.api("/servers/mc", { method: "DELETE" });
+    expect(fetchMock.mock.lastCall?.[1].headers["X-Gameplane-CSRF"]).toBe("other");
+  });
+
+  it.each([200, 403])("discards a late HTTP %i body after another tab changes sessions", async status => {
+    const response = jsonRes(status, { private: true });
+    const read = response.text.bind(response);
+    vi.spyOn(response, "text").mockImplementation(async () => {
+      const text = await read();
+      document.cookie = "gameplane_csrf=replacement; Path=/";
+      return text;
+    });
+    fetchMock.mockResolvedValueOnce(response);
+    await expect(api("/users/me")).rejects.toMatchObject({ name: "AbortError" });
+    expect(response.bodyUsed).toBe(true);
+  });
+
+  it("drops a capture body from before a successful login in the same document", async () => {
+    const response = new Response("prior capture");
+    const read = response.blob.bind(response);
+    vi.spyOn(response, "blob").mockImplementation(async () => {
+      const data = await read();
+      document.cookie = "gameplane_csrf=new-login; Path=/";
+      bindBrowserSession();
+      return data;
+    });
+    fetchMock.mockResolvedValueOnce(response);
+    const client = createRequestClient({ cluster: "local", namespace: "games", name: "mc", uid: "uid" });
+    await expect(client.Captures.download("mc", "one", "games", "capture-uid")).rejects.toMatchObject({ name: "AbortError" });
+    expect(response.bodyUsed).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(jsonRes(200, { current: true }));
+    await expect(client.api("/servers/mc")).resolves.toEqual({ current: true });
+  });
+
   it("sends the CSRF cookie value as header on POST", async () => {
     document.cookie = "gameplane_csrf=tok123";
+    bindBrowserSession();
     fetchMock.mockResolvedValueOnce(jsonRes(200, { ok: true }));
     await api("/auth/login", { method: "POST", body: { u: "x" } });
     const [, init] = fetchMock.mock.calls[0];

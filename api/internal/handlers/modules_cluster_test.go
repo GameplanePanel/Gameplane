@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
-	"github.com/GameplanePanel/gameplane/api/internal/rbac"
-	"github.com/go-chi/chi/v5"
 )
 
 func TestStandaloneModulesUseExplicitTargetAndItsPermission(t *testing.T) {
@@ -15,8 +13,7 @@ func TestStandaloneModulesUseExplicitTargetAndItsPermission(t *testing.T) {
 	reg.SetManagement(fakeKubeClientWithClusters())
 	reg.Set("remote", fakeKubeClient(newModule("remote-only", nil)))
 	reg.Set("other", fakeKubeClient(newModule("other-only", nil)))
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
+	r := liveClusterTestRouter(t, reg, nil)
 	MountModulesWithRegistry(r, reg, "gameplane-system")
 	user := inventoryUser("remote", "*", "modules:read")
 	rr := inventoryRequest(t, r, user, http.MethodGet, "/modules/?cluster=remote")
@@ -34,8 +31,8 @@ func TestStandaloneModulesUseExplicitTargetAndItsPermission(t *testing.T) {
 func TestCombinedModulesCannotUseRemoteGrantForLocalCatalog(t *testing.T) {
 	reg := kube.NewRegistry("local")
 	reg.Set("local", fakeKubeClient(newModule("local-only", nil)))
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
+	reg.Set("remote", fakeKubeClient())
+	r := liveClusterTestRouter(t, reg, nil)
 	MountModulesWithRegistry(r, reg, "gameplane-system")
 	rr := inventoryRequest(t, r, inventoryUser("remote", "*", "modules:read"), http.MethodGet, "/modules/?cluster=remote")
 	if rr.Code != http.StatusNotImplemented {

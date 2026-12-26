@@ -3,7 +3,9 @@
 // every endpoint. Tests override individual routes via `server.use(...)`.
 
 import { http, HttpResponse, ws, type PathParams } from "msw";
+import type { ActionRequest } from "@/lib/useServerActionDecisions";
 import { fleetHandlers } from "./fleetHandlers";
+import { screenshotShares } from "./screenshotShares";
 import {
   makeAudit,
   makeBackup,
@@ -40,12 +42,83 @@ import {
   screenshotModrinthProjects,
 } from "./screenshotData";
 
+async function mockProvision({ request }: { request: Request }) {
+  const query = new URL(request.url).searchParams;
+  const cluster = query.get("cluster") || "local";
+  const namespace = query.get("namespace") || "gameplane-games";
+  const body = await request.json() as { metadata?: { name?: string }; newName?: string };
+  const clone = new URL(request.url).pathname.endsWith(":clone");
+  const name = clone ? body.newName : body.metadata?.name;
+  if (!name) return new HttpResponse(null, { status: 400 });
+  const uid = [cluster, namespace, name].join("/");
+  return HttpResponse.json(makeServer({ metadata: { name, namespace, uid } }), { status: clone ? 200 : 201 });
+}
+
+function mockCaptureToggle({request}: {request:Request}) {
+  const name = new URL(request.url).pathname.split("/").at(-1)!.split(":")[0];
+  return HttpResponse.json({name, status:{capture:{ready:false, activeCapture:null, lastCaptureTime:null, sidecarRestarts:0}}});
+}
+
+async function mockCreateAccount({request}: {request: Request}) {
+  const body = await request.json() as {username: string; password?: string; email?: string; role: string};
+  const user = makeUser({id: 99, username: body.username, role: body.role, provider: body.password ? "local" : "pending"});
+  const account = body.email ? {userId: 99, status: "emailed"} : {
+    userId: 99, status: "manual", setupUrl: "https://panel.example.test/login#invite=mock-token",
+  };
+  return HttpResponse.json(body.password ? user : {...user, account});
+}
+
 export const INVALID_BPF_FILTER_FIXTURE = "tcp prot 8080 foo";
 
 // msw 3 matches paths without path-to-regexp, so `:name([^:/]+)` is no longer
 // supported. A `/servers/:name` resolver that returns nothing falls through to
 // the next handler, which keeps `name:verb` URLs for the regex handlers.
 const isColonAction = (params: PathParams) => String(params.name).includes(":");
+
+const assignedServersOnly = {
+  name: "@assigned-servers-only", description: "Assigned servers only", builtin: true,
+  permissions: [], transferable: true, editable: false, deletable: false,
+};
+
+function securitySettingsHandlers() {
+  const states = new Map<string,{allowRootOverrides:boolean; revision:number}>();
+  const path = "/security-settings";
+  const header = "X-Gameplane-Policy-Version";
+  const read = (request:Request) => {
+    const cluster = new URL(request.url).searchParams.get("cluster") ?? "local";
+    const {allowRootOverrides,revision} = states.get(cluster) ?? {allowRootOverrides:false,revision:1};
+    return {cluster, policyVersion:cluster+"-"+revision, allowRootOverrides, present:true,
+      canEnable:true,canDisable:true};
+  };
+  return [
+    http.get(path,({request}) => {
+      const view = read(request);
+      if (request.headers.has(header) && request.headers.get(header)!==view.policyVersion) {
+        return new HttpResponse(null,{status:412});
+      }
+      return HttpResponse.json({...view,
+        restartImpact:view.allowRootOverrides ? {visibleServers:0,partial:false} : undefined});
+    }),
+    http.put(path,async ({request}) => {
+      const {allowRootOverrides} = await request.json() as {allowRootOverrides?:boolean};
+      const {cluster,policyVersion} = read(request);
+      if (request.headers.get(header)!==policyVersion) return new HttpResponse(null,{status:412});
+      if (typeof allowRootOverrides !== "boolean") return new HttpResponse(null,{status:400});
+      states.set(cluster,{allowRootOverrides,revision:(states.get(cluster)?.revision ?? 1)+1});
+      return HttpResponse.json(read(request));
+    }),
+  ];
+}
+
+// The default site has neither telemetry stream enabled.
+const readTelemetry = http.get("/admin/telemetry", () => HttpResponse.json({
+  destination: { kind: "default", host: "telemetry.example.org" },
+  operatorDisabled: false,
+  consent: { basic: false, extended: false, source: "default" },
+  installId: null,
+  preview: null,
+  status: { lastAttemptAt: null, lastSuccessAt: null, lastOutcome: "never", lastIdRotationAt: null },
+}));
 
 export const handlers = [
   http.get("/servers/:name/logs/pod/history", () => HttpResponse.json({ text: "", source: "game" })),
@@ -162,8 +235,12 @@ export const handlers = [
     return HttpResponse.json(makeClusterStats());
   }),
   http.get("/clusters", ({ cookies }) => HttpResponse.json({
+    canRegister: !cookies.e2e_me_role || cookies.e2e_me_role === "admin",
     items: [
-      { name: "local", displayName: "local", phase: "Healthy", canViewInventory: true },
+      { name: "local", displayName: "local", phase: "Healthy", canViewInventory: true, canViewHealth:true,
+        ...(!cookies.e2e_me_role || cookies.e2e_me_role === "admin" ? {
+          registrationUID:"local-uid", registrationActions:["cluster:joinNode","cluster:issueKubeconfig"], clusterOps:true,
+        } : {registrationActions:[]}) },
       ...(cookies.e2e_multicluster === "1" ? [{ name: "remote-demo", displayName: "Remote demo", phase: "Healthy", canViewInventory: true }] : []),
     ],
   })),
@@ -189,24 +266,16 @@ export const handlers = [
     if (isColonAction(params)) return;
     const cluster = new URL(request.url).searchParams.get("cluster") || "local";
     const namespace = new URL(request.url).searchParams.get("namespace") || "gameplane-games";
-    return HttpResponse.json(makeServer({ metadata: { name: String(params.name), namespace,
+    return HttpResponse.json(makeServer({ metadata: { name: String(params.name), namespace, uid: [cluster, namespace, params.name].join("/"),
       ...(cookies.e2e_multicluster === "1" ? { uid: `${cluster}-servers-uid` } : {}),
     } }));
   }),
-  // Ownership fixtures are explicit in the tests that exercise owner/collaborator access.
+  // Tests that exercise ownership and explicit assignments supply their own rows.
   http.get("/users/me/servers", ({ cookies }) => HttpResponse.json({ items: cookies.e2e_shared_server === "1"
     ? [makeServer({ metadata: { name: "team-a-shared", namespace: "team-a" } })]
     : [] })),
-  http.post("/servers", async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as {
-      metadata?: { name?: string };
-    } | null;
-    return HttpResponse.json(
-      makeServer({
-        metadata: { name: body?.metadata?.name ?? "new-server", namespace: "gameplane-games" },
-      }),
-    );
-  }),
+  http.get(/\/servers\/[^/]+:shares$/, () => HttpResponse.json([])),
+  http.post("/servers", mockProvision),
   // See the GET /servers/:name comment above — same colon-exclusion reasoning.
   http.put("/servers/:name", ({ params }) => isColonAction(params) ? undefined :
     HttpResponse.json(makeServer({ metadata: { name: String(params.name) } })),
@@ -219,40 +288,21 @@ export const handlers = [
   http.post(/\/servers\/[^/]+:stop(\?.*)?$/, () => new HttpResponse(null, { status: 202 })),
   http.post(/\/servers\/[^/]+:restart(\?.*)?$/, () => new HttpResponse(null, { status: 202 })),
   http.post(/\/servers\/[^/]+:wake(\?.*)?$/, () => new HttpResponse(null, { status: 202 })),
-  http.post(/\/servers\/[^/]+:clone(\?.*)?$/, async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as {
-      newName?: string;
-    } | null;
-    return HttpResponse.json(
-      makeServer({
-        metadata: { name: body?.newName ?? "cloned-server", namespace: "gameplane-games" },
-      }),
-    );
-  }),
+  http.post(/\/servers\/[^/]+:clone(\?.*)?$/, mockProvision),
   http.post(/\/servers\/[^/]+:wipe-data$/, () => new HttpResponse(null, { status: 202 })),
   http.post(/\/servers\/[^/]+:transfer$/, () => new HttpResponse(null, { status: 204 })),
-  http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 204 })),
+  http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 410 })),
 
   // Tunnel credentials: GET returns configured status, PUT sets credentials, DELETE removes.
   http.get(/\/servers\/[^/]+:tunnel-credentials$/, () =>
-    HttpResponse.json({ configured: false, secretName: "", keys: [] }),
+    HttpResponse.json({ configured: false, canReplace: false, canRemove: false }),
   ),
   http.put(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),
   http.delete(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),
 
   // Capture: enable/disable, start/stop, list, get, delete, and file download
-  http.post(/\/servers\/[^/]+:capture-enable(\?.*)?$/, () =>
-    HttpResponse.json({
-      name: "server-name",
-      status: { capture: { enabled: true } },
-    }),
-  ),
-  http.post(/\/servers\/[^/]+:capture-disable(\?.*)?$/, () =>
-    HttpResponse.json({
-      name: "server-name",
-      status: { capture: { enabled: false } },
-    }),
-  ),
+  http.post(/\/servers\/[^/]+:capture-enable(\?.*)?$/, mockCaptureToggle),
+  http.post(/\/servers\/[^/]+:capture-disable(\?.*)?$/, mockCaptureToggle),
   http.get(/\/servers\/[^/]+:captures(\?.*)?$/, () =>
     HttpResponse.json({ captures: [], total: 0, limit: 100, offset: 0 }),
   ),
@@ -362,12 +412,17 @@ export const handlers = [
   }),
 
   // Backups
-  http.get("/backups", () =>
-    HttpResponse.json({
+  http.get("/backups", ({request}) => {
+    const params = new URL(request.url).searchParams;
+    const namespace = params.get("namespace") || "gameplane-games";
+    const accessTarget = {name:"alpha",uid:[params.get("cluster") || "local",namespace,"alpha"].join("/")};
+    return HttpResponse.json({
       items: [
-        makeBackup(),
+        makeBackup({accessTarget,metadata:{name:"alpha-2026-05-07",namespace}}),
         makeBackup({
-          metadata: { name: "alpha-2026-05-06", namespace: "gameplane-games" },
+          accessTarget,
+          canRestore:false,
+          metadata: { name: "alpha-2026-05-06", namespace },
           status: {
             phase: "Failed",
             startTime: "2026-05-06T03:00:00Z",
@@ -375,11 +430,14 @@ export const handlers = [
           },
         }),
       ],
-    }),
-  ),
-  http.get("/backups/:name", ({ params }) =>
-    HttpResponse.json(makeBackup({ metadata: { name: String(params.name) } })),
-  ),
+    });
+  }),
+  http.get("/backups/:name", ({ params, request }) => {
+    const query = new URL(request.url).searchParams;
+    const namespace = query.get("namespace") || "gameplane-games";
+    const accessTarget = {name:"alpha",uid:[query.get("cluster") || "local",namespace,"alpha"].join("/")};
+    return HttpResponse.json(makeBackup({ accessTarget, metadata: { name: String(params.name),namespace } }));
+  }),
   http.post("/backups", async ({ request }) => {
     const body = (await request.json().catch(() => null)) as {
       metadata?: { name?: string; generateName?: string };
@@ -435,7 +493,7 @@ export const handlers = [
       }),
     );
   }),
-  http.delete("/restores/:name", () => new HttpResponse(null, { status: 204 })),
+
 
   // Backup destinations
   http.get("/backup-destinations", () =>
@@ -453,20 +511,7 @@ export const handlers = [
   http.delete("/backup-destinations/:name", () => new HttpResponse(null, { status: 204 })),
 
   // Security settings (per-cluster root-override toggle)
-  http.get("/security-settings", ({ request }) => {
-    const cluster = new URL(request.url).searchParams.get("cluster") ?? "local";
-    return HttpResponse.json({ cluster, allowRootOverrides: false, present: true });
-  }),
-  http.put("/security-settings", async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as {
-      allowRootOverrides?: boolean;
-    } | null;
-    return HttpResponse.json({
-      cluster: new URL(request.url).searchParams.get("cluster") ?? "local",
-      allowRootOverrides: body?.allowRootOverrides ?? false,
-      present: true,
-    });
-  }),
+  ...securitySettingsHandlers(),
 
   // Modules: legacy /modules handler is preserved (some existing tests
   // hit it); the dashboard's actual paths are /modules/catalog and
@@ -490,8 +535,8 @@ export const handlers = [
       ],
     }),
   ),
-  http.get("/modules/sources", () =>
-    HttpResponse.json({ items: [makeModuleSource()] }),
+  http.get("/modules/sources", ({cookies}) =>
+    HttpResponse.json({ items: [makeModuleSource()], canLinkCredential: !cookies.e2e_me_role || cookies.e2e_me_role === "admin" }),
   ),
   // Module builder archetypes catalog
   http.get("/modules/builder/archetypes", () =>
@@ -621,6 +666,7 @@ export const handlers = [
 
   // Pod/StatefulSet/GameServer Kubernetes events (Overview events feed).
   http.get("/servers/:name/events", () => HttpResponse.json([])),
+  http.get("/servers/:name/mods/registry/providers", () => HttpResponse.json([])),
   http.get("/servers/:name/mods", () => HttpResponse.json([])),
   http.get("/servers/:name/mods/updates", () => HttpResponse.json({ updates: [], checkedAt: new Date().toISOString() })),
   http.post("/servers/:name/mods/install", async ({ request }) => {
@@ -656,26 +702,15 @@ export const handlers = [
   http.delete("/servers/:name/files/delete", () => new HttpResponse(null, { status: 204 })),
 
   // Users (canonical path per endpoints.ts; /admin/users below is legacy).
+  http.get("/users/invitations/options", () => HttpResponse.json({setupLinks: true, emailInvites: true})),
   http.get("/users", () =>
     HttpResponse.json([
-      makeUser(),
-      makeUser({ id: 2, username: "operator-bob", role: "operator" }),
-      makeUser({ id: 3, username: "viewer-carol", role: "viewer" }),
+      makeUser({editable: true}),
+      makeUser({ id: 2, editable: true, username: "operator-bob", role: "operator" }),
+      makeUser({ id: 3, editable: true, username: "viewer-carol", role: "viewer" }),
     ]),
   ),
-  http.post("/users", async ({ request }) => {
-    const body = (await request.json().catch(() => null)) as {
-      username?: string;
-      role?: "admin" | "operator" | "viewer";
-    } | null;
-    return HttpResponse.json(
-      makeUser({
-        id: 99,
-        username: body?.username ?? "new-user",
-        role: body?.role ?? "viewer",
-      }),
-    );
-  }),
+  http.post("/users", mockCreateAccount),
   http.patch("/users/:id", ({ params }) =>
     HttpResponse.json(makeUser({ id: Number(params.id) })),
   ),
@@ -685,20 +720,21 @@ export const handlers = [
   // Roles + permission catalog (custom RBAC).
   http.get("/roles", () =>
     HttpResponse.json([
+      assignedServersOnly,
       {
-        name: "admin",
+        name: "admin", transferable: true, editable: false, deletable: false,
         description: "Full access to all resources, including users, roles, and global config.",
         builtin: true,
         permissions: ["*"],
       },
       {
-        name: "operator",
+        name: "operator", transferable: true, editable: true, deletable: false,
         description: "Manage game servers, backups, templates, and schedules.",
         builtin: true,
         permissions: ["servers:read", "servers:write"],
       },
       {
-        name: "viewer",
+        name: "viewer", transferable: true, editable: true, deletable: false,
         description: "Read-only access across the control panel.",
         builtin: true,
         permissions: ["servers:read"],
@@ -707,6 +743,7 @@ export const handlers = [
   ),
   http.get("/roles/permissions", () =>
     HttpResponse.json({
+      grantableKeys: ["servers:read","servers:write","captures:manage","users:manage"],
       groups: [
         {
           resource: "servers",
@@ -802,19 +839,10 @@ export const handlers = [
   // First-login telemetry notice (spec 022): not pending by default, so
   // tests that render the app shell as an admin see no banner.
   http.get("/admin/telemetry/notice", () => HttpResponse.json({ pending: false })),
+  http.get("/users/me/themes", () => HttpResponse.json([])),
+  http.get("/admin/registries/curseforge/share", () => HttpResponse.json({share:false, managedKey:false, keySource:""})),
   http.post("/admin/telemetry/notice", () => new HttpResponse(null, { status: 204 })),
-  // Admin Settings -> Telemetry (spec 022): matches the default config
-  // (basic off, extended off), so the section renders the default destination.
-  http.get("/admin/telemetry", () =>
-    HttpResponse.json({
-      destination: { kind: "default", host: "telemetry.example.org" },
-      operatorDisabled: false,
-      consent: { basic: false, extended: false, source: "default" },
-      installId: null,
-      preview: null,
-      status: { lastAttemptAt: null, lastSuccessAt: null, lastOutcome: "never", lastIdRotationAt: null },
-    }),
-  ),
+  readTelemetry,
   http.post("/admin/notifications/sinks/:name/test", () =>
     HttpResponse.json({ delivered: true }),
   ),
@@ -855,11 +883,36 @@ export function buildSsoOnlyHandlers() {
  */
 const wsOrigin = typeof window !== "undefined" ? window.location.origin.replace(/^http/, "ws") : "ws://localhost:5173";
 
-export function buildScreenshotHandlers() {
-  const data = getScreenshotData();
-  const shareWakePermissions = new Map<string, boolean>();
+export function buildScreenshotHandlers(data = getScreenshotData(), { scopedActions = false } = {}) {
+  const activeCapture = {
+    controls: {stop:true, download:false, delete:false},
+    uid: "uid-cap-running",
+    captureId: "cap-running",
+    serverName: "mc-survival",
+    phase: "Running",
+    startedAt: "2026-09-13T12:30:00Z",
+    completedAt: null,
+    createdAt: "2026-09-13T12:30:00Z",
+    expiresAt: "2026-09-20T12:30:00Z",
+    bytesWritten: 512,
+    packetsWritten: 45,
+    filter: "tcp port 25565",
+  };
+  const survival = data.servers.find(server => server.metadata.name === "mc-survival");
+  const survivalUID = survival?.metadata.uid;
+  const matchesSurvival = (request: Request, uid: string | null) => {
+    const query = new URL(request.url).searchParams;
+    return !!survivalUID && uid === survivalUID && query.get("namespace") === survival?.metadata.namespace &&
+      (query.get("cluster") ?? "local") === "local";
+  };
+  const survivalRoles = [
+    {id:"power-user", name:"Power User", grants:[{action:"server.view"}, {action:"power.restart"}]},
+    {id:"shift-lead", name:"Shift lead", grants:[{action:"server.view"}, {action:"logs.download"}]},
+  ];
+  const survivalTarget = survivalUID ? {name:"mc-survival",uid:survivalUID} : undefined;
   const nightlyBackup = makeBackup({
-    metadata: { name: "mc-survival-nightly-0713", namespace: "default" },
+    accessTarget:survivalTarget,
+    metadata: { name: "mc-survival-nightly-0713", namespace: "gameplane-games" },
     spec: { serverRef: { name: "mc-survival" } },
     status: {
       phase: "Succeeded",
@@ -871,8 +924,70 @@ export function buildScreenshotHandlers() {
     },
   });
   return [
+    http.get("/servers/mc-survival/template", ({ cookies }) => {
+      if (cookies.e2e_server_variant === "jvm-adopting" || cookies.e2e_server_variant === "jvm-adopted") {
+        return HttpResponse.json(screenshotJvmTemplate);
+      }
+    }),
+
+    // Keep both declared metrics and readings in the fixture. Only the
+    // selector decisions distinguish the permitted field from the Block.
+    ...(scopedActions ? [
+      http.get("/servers/mc-survival/access", ({ request }) => {
+        if (!matchesSurvival(request, request.headers.get("X-Gameplane-Server-UID"))) return new HttpResponse(null, { status: 409 });
+        return HttpResponse.json({
+          target: { cluster: "local", namespace: survival?.metadata.namespace, name: "mc-survival", uid: survivalUID },
+          availableActions: ["server.view", "metrics.view", "actions.run"],
+          canWrite: false, canControl: false, canConsole: false, canDelete: false, isOwner: false, isCollaborator: false,
+        });
+      }),
+      http.post("/servers/mc-survival/access/preview", async ({ request }) => {
+        const body = await request.json() as { expectedUid: string; requests: ActionRequest[] };
+        if (!matchesSurvival(request, body.expectedUid)) return new HttpResponse(null, { status: 409 });
+        return HttpResponse.json(body.requests.map(({ action, operation, selector }) => {
+          const allowed = operation?.transport === "HTTP" && (
+            (action === "metrics.view" && operation.name === "GET /servers/{name}/status" && selector?.field === "difficulty") ||
+            (action === "actions.run" && operation.name === "POST /servers/{name}/actions/run" && selector?.actionId === "broadcast")
+          );
+          return { status: allowed ? "permitted" : "denied" };
+        }));
+      }),
+    ] : []),
+
     ...fleetHandlers,
+    ...securitySettingsHandlers(),
+    readTelemetry,
+    http.get("/admin/telemetry/notice", () => HttpResponse.json({pending:false})),
+    http.get("/users/me/themes", () => HttpResponse.json([])),
+    http.get("/admin/registries/curseforge/share", () => HttpResponse.json({share:false, managedKey:false, keySource:""})),
     http.get("/admin/installation", () => HttpResponse.json({ standalone: false, localCluster: true })),
+    http.get("/servers/mc-survival/access/members/options", () => HttpResponse.json({
+      uid: survivalUID,
+      management:{view:true,invite:true,lookupAccounts:true,edit:true,remove:true,createRole:true}, grants:[{action:"server.view"}], roles:survivalRoles,
+      inherited:[
+        {username:"admin", role:"admin", kind:"panel", scope:"local/*", bindingRole:"admin"},
+        {username:"morgan", role:"Viewer", kind:"cluster", scope:"local/*", bindingRole:"local-observers"},
+        {username:"casey", role:"Maintenance editor", kind:"namespace", scope:"local/gameplane-games", bindingRole:"local-maintenance"},
+      ],
+      owner:{username:"Baylem",scope:"local / gameplane-games"},
+    })),
+    http.get("/servers/mc-survival/access/members",()=>HttpResponse.json([{userId:2,username:"Alex",editable:true,assignment:{roleIds:["power-user"],grants:[]}}])),
+    http.post("/servers/mc-survival/access/members/preview", async ({request}) => {
+      const assignment = await request.json() as {operation:string; userId:number; roleIds:string[]; grants:{action:string}[]};
+      if (assignment.operation !== "edit" || assignment.userId !== 2) return new HttpResponse(null, {status:400});
+      const before = {roleIds:["power-user"], grants:[]};
+      const after = {roleIds:assignment.roleIds, grants:assignment.grants};
+      const decision = (action:string, selected:typeof after) => {
+        const sources = survivalRoles.filter(role => selected.roleIds.includes(role.id) && role.grants.some(grant => grant.action === action));
+        const allowed = sources.length > 0 || selected.grants.some(grant => grant.action === action);
+        return {request:{action}, status:allowed ? "permitted" : "denied", grants:sources.map(role => ({kind:"serverRole", id:role.id, role:role.name}))};
+      };
+      return HttpResponse.json({uid:survivalUID, before, after, preview:"screenshot-review",
+        decisions:["logs.download","power.restart","server.view","power.stop","files.write","backups.download"].map(action => ({
+          before:decision(action,before), after:decision(action,after),
+        })),
+      });
+    }),
     // The Servers page asks which namespaces to list before listing servers.
     http.get("/namespaces", () => HttpResponse.json({ namespaces: ["gameplane-games"] })),
     // Pre-auth instance default language (spec 019).
@@ -935,7 +1050,9 @@ export function buildScreenshotHandlers() {
     http.get("/cluster/stats", () => HttpResponse.json(data.clusterStats())),
     http.get("/clusters", () =>
       HttpResponse.json({
-        items: [{ name: "local", displayName: "local", phase: "Healthy" as const, canViewInventory: true }],
+        canRegister: true,
+        items: [{ name: "local", displayName: "local", phase: "Healthy" as const, canViewInventory: true, canViewHealth:true,
+          registrationUID:"local-uid", registrationActions:["cluster:joinNode","cluster:issueKubeconfig"], clusterOps:true }],
       }),
     ),
 
@@ -965,13 +1082,7 @@ export function buildScreenshotHandlers() {
       return HttpResponse.json(template ?? makeTemplate({ metadata: { name } }));
     }),
 
-    http.get("/servers/mc-survival/template", ({ cookies }) => {
-      if (cookies.e2e_server_variant === "jvm-adopting" || cookies.e2e_server_variant === "jvm-adopted") {
-        return HttpResponse.json(screenshotJvmTemplate);
-      }
-    }),
-
-    // Servers: all 5 screenshot servers
+    // The demo supplies its mutable server list to this same set of readers.
     http.get("/servers", () =>
       HttpResponse.json({
         items: data.servers,
@@ -982,7 +1093,7 @@ export function buildScreenshotHandlers() {
       const name = String(params.name);
       const server = data.servers.find((s) => s.metadata.name === name);
       if (!server) {
-        return HttpResponse.json(makeServer({ metadata: { name, ...(name === "test-server-no-shares" ? { annotations: { "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" } } : {}) } }));
+        return HttpResponse.json(makeServer({ metadata: { name, uid: "local/gameplane-games/" + name, ...(name === "test-server-no-shares" ? { annotations: { "gameplane.local/owner-id": "1", "gameplane.local/owner": "admin" } } : {}) } }));
       }
       if (name === "mc-survival" && cookies.e2e_server_variant) {
         const variant = cookies.e2e_server_variant;
@@ -1130,16 +1241,7 @@ export function buildScreenshotHandlers() {
       }
       return HttpResponse.json(server);
     }),
-    http.post("/servers", async ({ request }) => {
-      const body = (await request.json().catch(() => null)) as {
-        metadata?: { name?: string };
-      } | null;
-      return HttpResponse.json(
-        makeServer({
-          metadata: { name: body?.metadata?.name ?? "new-server", namespace: "default" },
-        }),
-      );
-    }),
+    http.post("/servers", mockProvision),
     http.put("/servers/:name", ({ params }) => isColonAction(params) ? undefined :
       HttpResponse.json(makeServer({ metadata: { name: String(params.name) } })),
     ),
@@ -1150,46 +1252,32 @@ export function buildScreenshotHandlers() {
     http.post(/\/servers\/[^/]+:stop$/, () => new HttpResponse(null, { status: 202 })),
     http.post(/\/servers\/[^/]+:restart$/, () => new HttpResponse(null, { status: 202 })),
     http.post(/\/servers\/[^/]+:wake$/, () => new HttpResponse(null, { status: 202 })),
-    http.post(/\/servers\/[^/]+:clone$/, async ({ request }) => {
-      const body = (await request.json().catch(() => null)) as {
-        newName?: string;
-      } | null;
-      return HttpResponse.json(
-        makeServer({
-          metadata: { name: body?.newName ?? "cloned-server", namespace: "default" },
-        }),
-      );
-    }),
+    http.post(/\/servers\/[^/]+:clone(\?.*)?$/, mockProvision),
     http.post(/\/servers\/[^/]+:wipe-data$/, () => new HttpResponse(null, { status: 202 })),
     http.post(/\/servers\/[^/]+:transfer$/, () => new HttpResponse(null, { status: 204 })),
-    http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 204 })),
+    http.put(/\/servers\/[^/]+:collaborators$/, () => new HttpResponse(null, { status: 410 })),
 
     // Tunnel credentials
     http.get(/\/servers\/[^/]+:tunnel-credentials$/, () =>
-      HttpResponse.json({ configured: false, secretName: "", keys: [] }),
+      HttpResponse.json({ configured: false, canReplace: false, canRemove: false }),
     ),
     http.put(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),
     http.delete(/\/servers\/[^/]+:tunnel-credentials$/, () => new HttpResponse(null, { status: 204 })),
 
     // Capture
-    http.post(/\/servers\/[^/]+:capture-enable(\?.*)?$/, () =>
-      HttpResponse.json({
-        name: "server-name",
-        status: { capture: { enabled: true } },
-      }),
-    ),
-    http.post(/\/servers\/[^/]+:capture-disable(\?.*)?$/, () =>
-      HttpResponse.json({
-        name: "server-name",
-        status: { capture: { enabled: false } },
-      }),
-    ),
+    http.post(/\/servers\/[^/]+:capture-enable(\?.*)?$/, mockCaptureToggle),
+    http.post(/\/servers\/[^/]+:capture-disable(\?.*)?$/, mockCaptureToggle),
     http.get(/\/servers\/[^/]+:captures(\?.*)?$/, ({ cookies }) => {
+      if (cookies.e2e_capture_variant === "running") {
+        return HttpResponse.json({captures:[activeCapture], total:1, limit:100, offset:0});
+      }
       if (cookies.e2e_capture_variant === "list") {
         return HttpResponse.json({
           captures: [
             {
+              uid: "uid-cap-001",
               captureId: "cap-001",
+              controls: {download:true, delete:true, stop:false},
               serverName: "mc-survival",
               phase: "Completed",
               startedAt: "2026-09-12T14:00:00Z",
@@ -1201,7 +1289,9 @@ export function buildScreenshotHandlers() {
               filter: "tcp port 25565",
             },
             {
+              uid: "uid-cap-002",
               captureId: "cap-002",
+              controls: {download:true, delete:true, stop:false},
               serverName: "mc-survival",
               phase: "Completed",
               startedAt: "2026-09-11T10:30:00Z",
@@ -1220,20 +1310,16 @@ export function buildScreenshotHandlers() {
       }
       return HttpResponse.json({ captures: [], total: 0, limit: 100, offset: 0 });
     }),
-    http.get(/\/servers\/[^/]+:capture$/, ({ cookies }) => {
+    http.get(/\/servers\/[^/]+:capture$/, ({ cookies, request }) => {
       if (cookies.e2e_capture_variant === "running") {
-        return HttpResponse.json({
-          captureId: "cap-running",
-          serverName: "mc-survival",
-          phase: "Running",
-          startedAt: "2026-09-13T12:30:00Z",
-          completedAt: null,
-          createdAt: "2026-09-13T12:30:00Z",
-          expiresAt: "2026-09-20T12:30:00Z",
-          bytesWritten: 512,
-          packetsWritten: 45,
-          filter: "tcp port 25565",
-        });
+        const url = new URL(request.url);
+        if (url.pathname !== "/servers/mc-survival:capture" ||
+          !matchesSurvival(request, request.headers.get("X-Gameplane-Server-UID")) ||
+          request.headers.get("X-Gameplane-Capture-UID") !== activeCapture.uid ||
+          url.searchParams.get("id") !== activeCapture.captureId) {
+          return new HttpResponse(null, { status: 409 });
+        }
+        return HttpResponse.json({ ...activeCapture, maxDurationSeconds: 300, maxSizeBytes: 1024 * 1024 });
       }
       return HttpResponse.json({
         captureId: "cap-12345",
@@ -1314,7 +1400,8 @@ export function buildScreenshotHandlers() {
         items: [
           nightlyBackup,
           makeBackup({
-            metadata: { name: "mc-survival-nightly-0712", namespace: "default" },
+            accessTarget:survivalTarget,canRestore:false,
+            metadata: { name: "mc-survival-nightly-0712", namespace: "gameplane-games" },
             spec: { serverRef: { name: "mc-survival" } },
             status: {
               phase: "Failed",
@@ -1352,7 +1439,8 @@ export function buildScreenshotHandlers() {
       if (name === "mc-survival-nightly-0712") {
         return HttpResponse.json(
           makeBackup({
-            metadata: { name, namespace: "default" },
+            accessTarget:survivalTarget,canRestore:false,
+            metadata: { name, namespace: "gameplane-games" },
             spec: { serverRef: { name: "mc-survival" } },
             status: {
               phase: "Failed",
@@ -1378,12 +1466,18 @@ export function buildScreenshotHandlers() {
 
     // Schedules: use screenshot schedules
     http.get("/schedules", ({ cookies }) => {
-      if (cookies.e2e_server_schedule_actions !== "1") return HttpResponse.json({ items: data.schedules });
+      const schedules = data.schedules.map(s=>{
+        const name = s.spec.serverRef.name;
+        const uid = data.servers.find(server=>server.metadata.name === name && server.metadata.namespace === s.metadata.namespace)?.metadata.uid;
+        return {...s,accessTarget:uid ? {name,uid} : undefined};
+      });
+      if (cookies.e2e_server_schedule_actions !== "1") return HttpResponse.json({ items: schedules });
       const nextRun = (hours: number) => new Date(Date.now() + (hours * 60 + 1) * 60_000).toISOString();
-      const daily = data.schedules[0];
+      const daily = schedules[0];
       return HttpResponse.json({ items: [
         { ...daily, metadata: { ...daily.metadata, uid: "daily-schedule", resourceVersion: "1" }, status: { ...daily.status, nextScheduleTime: nextRun(8) } },
         makeSchedule({
+          accessTarget:daily.accessTarget,serverManaged:true,
           metadata: { name: "mc-survival-auto", namespace: daily.metadata.namespace, ownerReferences: [
             { kind: "GameServer", name: "mc-survival", uid: data.servers.find(s => s.metadata.name === "mc-survival")?.metadata.uid ?? "mc-survival", controller: true },
           ] },
@@ -1434,7 +1528,7 @@ export function buildScreenshotHandlers() {
         }),
       );
     }),
-    http.delete("/restores/:name", () => new HttpResponse(null, { status: 204 })),
+
 
     // Backup destinations
     http.get("/backup-destinations", () =>
@@ -1477,9 +1571,9 @@ export function buildScreenshotHandlers() {
     }),
     http.get("/modules/sources", ({ cookies }) => {
       if (cookies.e2e_modules_variant === "design") {
-        return HttpResponse.json({ items: screenshotDesignSources });
+        return HttpResponse.json({ items: screenshotDesignSources, canLinkCredential: true });
       }
-      return HttpResponse.json({ items: [makeModuleSource()] });
+      return HttpResponse.json({ items: [makeModuleSource()], canLinkCredential: true });
     }),
     http.get("/modules/:name", ({ params }) =>
       HttpResponse.json(makeModule({ metadata: { name: String(params.name) } })),
@@ -1510,6 +1604,20 @@ export function buildScreenshotHandlers() {
 
     // Servers (additional endpoints)
     http.get("/users/me/servers", () => HttpResponse.json({ items: data.servers })),
+    http.post("/servers/:name/actions/run", async ({ params, request }) => {
+      if (params.name !== "mc-survival") return new HttpResponse(null, { status: 404 });
+      if (!matchesSurvival(request, request.headers.get("X-Gameplane-Server-UID")) || survival?.status?.phase !== "Running")
+        return new HttpResponse(null, { status: 409 });
+      const body = await request.json().catch(() => null) as { id?: string; params?: Record<string, unknown> } | null;
+      if (body?.id !== "broadcast") return new HttpResponse(null, { status: 403 });
+      const message = body.params?.message;
+      if (Object.keys(body).length !== 2 || typeof message !== "string" || !message.trim() ||
+        Object.keys(body.params ?? {}).length !== 1 || [...message].length > 512 ||
+        [...message].some(ch => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 || ";&|$`\\\"'".includes(ch))) {
+        return new HttpResponse(null, { status: 400 });
+      }
+      return HttpResponse.json({ ok: true });
+    }),
     http.get("/servers/:name/status", () =>
       HttpResponse.json([
         { id: "world-seed", value: "3825002917346286791" },
@@ -1600,45 +1708,36 @@ export function buildScreenshotHandlers() {
     http.delete("/servers/:name/files/delete", () => new HttpResponse(null, { status: 204 })),
 
     // Users: use screenshot users
+    http.get("/users/invitations/options", () => HttpResponse.json({setupLinks: true, emailInvites: true})),
     http.get("/users", () =>
-      HttpResponse.json(data.users),
+      HttpResponse.json(data.users.map(u => ({editable: true, ...u}))),
     ),
-    http.post("/users", async ({ request }) => {
-      const body = (await request.json().catch(() => null)) as {
-        username?: string;
-        role?: "admin" | "operator" | "viewer";
-      } | null;
-      return HttpResponse.json(
-        makeUser({
-          id: 99,
-          username: body?.username ?? "new-user",
-          role: body?.role ?? "viewer",
-        }),
-      );
-    }),
+    http.post("/users", mockCreateAccount),
     http.patch("/users/:id", ({ params }) =>
       HttpResponse.json(makeUser({ id: Number(params.id) })),
     ),
     http.delete("/users/:id", () => new HttpResponse(null, { status: 204 })),
     http.post("/users/:id/reset-password", () => new HttpResponse(null, { status: 204 })),
 
-    // Roles + permissions
+    // The visual fixture includes a granular operator role and the broader
+    // compatibility grants available to the panel administrator.
     http.get("/roles", () =>
       HttpResponse.json([
+        assignedServersOnly,
         {
-          name: "admin",
+          name: "admin", transferable: true, editable: false, deletable: false,
           description: "Full access to all resources, including users, roles, and global config.",
           builtin: true,
           permissions: ["*"],
         },
         {
-          name: "operator",
+          name: "operator", transferable: true, editable: true, deletable: false,
           description: "Manage game servers, backups, templates, and schedules.",
           builtin: true,
-          permissions: ["servers:read", "servers:write"],
+          permissions: ["servers:inventory", "servers:create"],
         },
         {
-          name: "viewer",
+          name: "viewer", transferable: true, editable: true, deletable: false,
           description: "Read-only access across the control panel.",
           builtin: true,
           permissions: ["servers:read"],
@@ -1647,26 +1746,32 @@ export function buildScreenshotHandlers() {
     ),
     http.get("/roles/permissions", () =>
       HttpResponse.json({
+        grantableKeys: ["servers:inventory","servers:create","servers:read","servers:write","captures:manage","users:lookup","users:manage"],
         groups: [
           {
             resource: "servers",
             label: "Game servers",
             permissions: [
-              { key: "servers:read", label: "View servers", namespaced: true },
-              { key: "servers:write", label: "Manage servers", namespaced: true },
+              { key: "servers:inventory", label: "View server inventory", namespaced: true, broad: false },
+              { key: "servers:create", label: "Create a server from a permitted template", namespaced: true, broad: false },
+              { key: "servers:read", label: "View servers", namespaced: true, broad: true, overlaps: ["servers:inventory"] },
+              { key: "servers:write", label: "Manage servers", namespaced: true, broad: true, overlaps: ["servers:create"] },
             ],
           },
           {
             resource: "captures",
             label: "Network captures",
             permissions: [
-              { key: "captures:manage", label: "Enable, start, stop, download, and delete packet captures", namespaced: true },
+              { key: "captures:manage", label: "Enable, start, stop, download, and delete packet captures", namespaced: true, broad: true },
             ],
           },
           {
             resource: "users",
             label: "Users",
-            permissions: [{ key: "users:manage", label: "Manage users", namespaced: false }],
+            permissions: [
+              { key: "users:lookup", label: "Select an account by exact username", namespaced: false, broad: false },
+              { key: "users:manage", label: "Manage users", namespaced: false, broad: true },
+            ],
           },
         ],
       }),
@@ -1788,66 +1893,7 @@ export function buildScreenshotHandlers() {
         },
       }),
     ),
-    // Share links: list, create, edit, revoke, resolve (public), start (public)
-    http.get(/\/servers\/[^/]+:shares$/, ({ request }) => {
-      // Extract server name from URL
-      const match = new URL(request.url).pathname.match(/\/servers\/([^/:]+):shares$/);
-      const serverName = match?.[1];
-
-      // Return empty list for test-server-no-shares (empty state)
-      if (serverName === "test-server-no-shares") {
-        return HttpResponse.json([]);
-      }
-
-      // Return mock share links for testing
-      return HttpResponse.json([
-        {
-          id: "share-1",
-          createdAt: "2026-07-28T00:00:00Z",
-          expiresAt: null,
-          canStart: shareWakePermissions.get(request.url) ?? true,
-        },
-        {
-          id: "share-2",
-          createdAt: "2026-06-01T00:00:00Z",
-          expiresAt: "2026-06-08T00:00:00Z",
-          canStart: false,
-        },
-      ]);
-    }),
-    http.post(/\/servers\/[^/]+:shares$/, async ({ request }) => {
-      const body = (await request.json().catch(() => null)) as {
-        expiresIn?: string;
-        expiresAt?: string;
-        neverExpires?: boolean;
-        canStart?: boolean;
-      } | null;
-      // neverExpires wins over any expiresAt/expiresIn also present, and
-      // returns expiresAt: null so component tests can assert on it.
-      // Otherwise an explicit absolute expiresAt is echoed back, and finally
-      // the deprecated expiresIn keeps its existing 7-day-default behavior
-      // so currently-passing tests on that path are unaffected.
-      const expiresAt: string | null = body?.neverExpires
-        ? null
-        : (body?.expiresAt ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString());
-      return HttpResponse.json({
-        id: `share-${Math.random().toString(36).slice(2)}`,
-        createdAt: new Date().toISOString(),
-        expiresAt,
-        canStart: body?.canStart ?? false,
-        token: `token_${Math.random().toString(36).slice(2)}`,
-      });
-    }),
-    http.patch("/servers/:name/shares/share-1", async ({ request }) => {
-      const { canStart } = await request.json() as { canStart: boolean };
-      const listURL = new URL(request.url);
-      listURL.pathname = listURL.pathname.replace(/\/shares\/share-1$/, ":shares");
-      shareWakePermissions.set(listURL.href, canStart);
-      return new HttpResponse(null, { status: 204 });
-    }),
-    http.delete("/servers/:name/shares/:id", () =>
-      new HttpResponse(null, { status: 204 }),
-    ),
+    ...screenshotShares(),
     // Public share endpoints (no auth required)
     http.get("/shares/:token", () => {
       // Return public share info

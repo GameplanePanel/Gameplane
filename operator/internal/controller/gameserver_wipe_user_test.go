@@ -25,7 +25,7 @@ func TestPrepareWipeJobRunsAsGameUser(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := wipeScheme(t)
 			gs := wipeGameServer(true, "tok1")
-			c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs).Build()
+			c := fake.NewClientBuilder().WithScheme(s).WithObjects(gs, testServerClaim(gs)).Build()
 			r := &GameServerReconciler{Client: c, APIReader: c, Scheme: s}
 			job, err := r.prepareWipeJob(t.Context(), gs, tc.tmpl, "alpha-wipe", "tok1")
 			if err != nil {

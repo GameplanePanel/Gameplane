@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,12 +23,98 @@ import (
 	"github.com/GameplanePanel/gameplane/api/internal/kube"
 	"github.com/GameplanePanel/gameplane/api/internal/rbac"
 	"github.com/GameplanePanel/gameplane/api/internal/scope"
+	"github.com/GameplanePanel/gameplane/api/internal/ws"
 )
 
-// These are unit tests for the enable/disable handlers only (T050); they
-// run against a fake dynamic client, never envtest — the start/stop/list/
-// get/download happy paths already have envtest coverage in
-// capture_envtest_test.go.
+// Capture routes have a separate infrastructure duty. Owning the server
+// or operating it through servers:write cannot substitute for that duty.
+type captureRBACRoute struct {
+	label       string
+	method      string
+	suffix      string // appended to "/servers/{server}"
+	body        any
+	adminStatus int
+}
+
+// The admin enables and then disables capture. Starting afterwards must
+// report disabled capture. The ghost ID must never resolve.
+func captureRBACRoutes() []captureRBACRoute {
+	return []captureRBACRoute{
+		{"capture-enable", http.MethodPost, ":capture-enable", nil, http.StatusOK},
+		{"capture-node-enable", http.MethodPost, ":capture-node-enable", nil, http.StatusOK},
+		{"capture-node-disable", http.MethodPost, ":capture-node-disable", nil, http.StatusOK},
+		{"capture-disable", http.MethodPost, ":capture-disable", nil, http.StatusOK},
+		{"capture-start", http.MethodPost, ":capture-start", captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024}, http.StatusBadRequest},
+		{"capture-stop", http.MethodPost, ":capture-stop", map[string]string{"captureId": "cap-ghost"}, http.StatusNotFound},
+		{"captures (list)", http.MethodGet, ":captures", nil, http.StatusOK},
+		{"capture (get)", http.MethodGet, ":capture?id=cap-ghost", nil, http.StatusNotFound},
+		{"capture-file (download)", http.MethodGet, ":capture-file?id=cap-ghost", nil, http.StatusNotFound},
+		{"capture (delete)", http.MethodDelete, ":capture?id=cap-ghost", nil, http.StatusNotFound},
+	}
+}
+
+func TestCaptureRoutesRequireDispatchBeforeLookup(t *testing.T) {
+	gs, nc := localCaptureObjects(t, "arena", "cap-ghost")
+	home, remote := fakeCaptureClient(), fakeCaptureClient(gs, nc)
+	reg := clusterTestRegistry(home)
+	reg.Set("remote", remote)
+	rt := fleetTestRuntime(t, reg)
+	actor := workloadTestActor(t, rt.Store, "capture-admin", "admin")
+	for _, withRuntime := range []bool{false, true} {
+		r := chi.NewRouter()
+		if withRuntime {
+			r.Use(testRuntimeSession(rt, actor))
+		}
+		MountCapture(r, reg, audit.New(rt.Store), captureTestCfg, "", "", "")
+		MountServerCapabilities(r, reg, captureProbeFunc(func(context.Context, string, string, string) (ws.CaptureGatewayCapabilities, error) {
+			t.Fatal("probed a gateway without server admission")
+			return ws.CaptureGatewayCapabilities{}, nil
+		}), captureTestCfg)
+		for _, route := range captureRBACRoutes() {
+			path := "/servers/arena" + route.suffix
+			separator := "?"
+			if strings.Contains(path, "?") {
+				separator = "&"
+			}
+			rr := doWithUser(t, r, route.method, path+separator+"cluster=remote", route.body, actor)
+			if rr.Code != http.StatusForbidden {
+				t.Errorf("runtime=%t %s without capture dispatch: %d %s", withRuntime, route.label, rr.Code, rr.Body)
+			}
+		}
+		rr := doWithUser(t, r, http.MethodGet, "/servers/arena/capabilities?cluster=remote", nil, actor)
+		want := http.StatusForbidden
+		if withRuntime {
+			want = http.StatusNotFound
+		}
+		if rr.Code != want {
+			t.Errorf("runtime=%t capabilities without dispatch: %d %s", withRuntime, rr.Code, rr.Body)
+		}
+	}
+	if kubeClientCalls(t, home) != 0 || kubeClientCalls(t, remote) != 0 {
+		t.Fatal("capture route touched a workload before admission")
+	}
+}
+
+func TestCaptureReadCannotEnterDeleteHandler(t *testing.T) {
+	rt, actor, k, dyn := capturePolicyFixture(t, "captures:server:read", false)
+	h := &captureHandler{reg: rt.Registry, auditor: audit.New(rt.Store), cfg: captureTestCfg}
+	r := chi.NewRouter()
+	r.Use(rbac.MiddlewareWithServerAccess(rt, nil, h.auditor))
+	// Misrouting a real, admitted metadata request must never authorize deletion.
+	r.Get("/servers/{name}:capture", h.captureDelete)
+	rr := doWithUser(t, r, http.MethodGet, "/servers/arena:capture?id=cap-visible", nil, actor)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("read entered delete: %d %s", rr.Code, rr.Body)
+	}
+	for _, a := range dyn.Actions() {
+		if a.GetResource() == kube.GVRNetworkCapture {
+			t.Fatalf("read dispatched %s to capture backend", a.GetVerb())
+		}
+	}
+	if nc, err := k.GetNetworkCapture(t.Context(), scope.DefaultNamespace, "cap-visible"); err != nil || nc == nil {
+		t.Fatalf("missing capture: %v", err)
+	}
+}
 
 // fakeCaptureClient builds a kube.Client wired to a fake dynamic client
 // that knows about both GameServers and NetworkCaptures.
@@ -50,7 +137,7 @@ func newCaptureServerObj(name string, captureEnabled bool) *unstructured.Unstruc
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "GameServer",
-		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace},
+		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace, "uid": name + "-uid", "resourceVersion": "10"},
 		"spec": map[string]any{
 			"templateRef": map[string]any{"name": "minecraft"},
 			"capture":     map[string]any{"enabled": captureEnabled},
@@ -64,9 +151,12 @@ func newCaptureNetworkCapture(name, serverName, phase string) *unstructured.Unst
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "gameplane.local/v1alpha1",
 		"kind":       "NetworkCapture",
-		"metadata":   map[string]any{"name": name, "namespace": scope.DefaultNamespace},
-		"spec":       map[string]any{"serverRef": map[string]any{"name": serverName}},
-		"status":     map[string]any{"phase": phase},
+		"metadata": map[string]any{
+			"name": name, "namespace": scope.DefaultNamespace, "uid": name + "-uid", "resourceVersion": "15",
+			"ownerReferences": []any{map[string]any{"apiVersion": "gameplane.local/v1alpha1", "kind": "GameServer", "name": serverName, "uid": serverName + "-uid"}},
+		},
+		"spec":   map[string]any{"serverRef": map[string]any{"name": serverName}},
+		"status": map[string]any{"phase": phase},
 	}}
 }
 
@@ -96,10 +186,25 @@ func newCaptureAuditor(t *testing.T) *audit.Auditor {
 	return audit.New(newTestStore(t))
 }
 
-func mountCaptureTestRouter(k *kube.Client, cfg CaptureConfig, auditor *audit.Auditor) *chi.Mux {
+func captureTestRouter(t *testing.T, reg *kube.Registry, auditor *audit.Auditor, actors ...*auth.User) *chi.Mux {
+	t.Helper()
+	// Registration reads belong to the management client. Never allow a
+	// remote-workload test to pass by quietly reading the home workload.
+	reg.SetManagement(fakeCaptureClient())
+	rt := fleetTestRuntime(t, reg)
 	r := chi.NewRouter()
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
+	if len(actors) == 0 {
+		actors = []*auth.User{testAdminUser()}
+		r.Use(testRuntimeSession(rt, actors[0]))
+	}
+	r.Use(fleetSession(t, rt, actors...), rbac.MiddlewareWithServerAccess(rt, nil, auditor))
+	return r
+}
+
+func mountCaptureTestRouter(t *testing.T, k *kube.Client, cfg CaptureConfig, auditor *audit.Auditor, actors ...*auth.User) *chi.Mux {
+	t.Helper()
+	reg := clusterTestRegistry(k)
+	r := captureTestRouter(t, reg, auditor, actors...)
 	MountCapture(r, reg, auditor, cfg, "", "", "")
 	return r
 }
@@ -118,7 +223,7 @@ func decodeCaptureToggle(t *testing.T, rr *httptest.ResponseRecorder) captureTog
 // patched to true.
 func TestCaptureEnable_Success(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("alpha", false))
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodPost, "/servers/alpha:capture-enable", nil)
 	if rr.Code != http.StatusOK {
@@ -158,7 +263,7 @@ func TestCaptureEnable_Success(t *testing.T) {
 // list for enable carries no "already enabled" condition, unlike disable.
 func TestCaptureEnable_AlreadyEnabledIsIdempotent(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("idem", true))
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodPost, "/servers/idem:capture-enable", nil)
 	if rr.Code != http.StatusOK {
@@ -167,17 +272,17 @@ func TestCaptureEnable_AlreadyEnabledIsIdempotent(t *testing.T) {
 }
 
 // TestCaptureEnable_Terminating verifies a GameServer with a
-// deletionTimestamp set 409s rather than being patched.
+// deletionTimestamp is hidden by server admission and never patched.
 func TestCaptureEnable_Terminating(t *testing.T) {
 	srv := newCaptureServerObj("dying", false)
 	now := metav1.Now()
 	srv.SetDeletionTimestamp(&now)
 	k := fakeCaptureClient(srv)
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodPost, "/servers/dying:capture-enable", nil)
-	if rr.Code != http.StatusConflict {
-		t.Fatalf("enable on terminating server status = %d, want 409; body=%s", rr.Code, rr.Body)
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("enable on terminating server status = %d, want 404; body=%s", rr.Code, rr.Body)
 	}
 }
 
@@ -189,7 +294,7 @@ func TestCaptureEnable_Terminating(t *testing.T) {
 // (cluster_actions_test.go's TestClusterActions_DisabledReturns501).
 func TestCaptureEnable_FeatureDisabled(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("beta", false))
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: false}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: false}, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodPost, "/servers/beta:capture-enable", nil)
 	if rr.Code != http.StatusNotImplemented {
@@ -201,7 +306,7 @@ func TestCaptureEnable_FeatureDisabled(t *testing.T) {
 // server 404s.
 func TestCaptureEnable_NotFound(t *testing.T) {
 	k := fakeCaptureClient()
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodPost, "/servers/ghost:capture-enable", nil)
 	if rr.Code != http.StatusNotFound {
@@ -224,7 +329,7 @@ func TestCaptureDisable_Success(t *testing.T) {
 	nc := newCaptureNetworkCapture("cap-stale", "gamma", "Running")
 
 	k := fakeCaptureClient(srv, nc)
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodPost, "/servers/gamma:capture-disable", nil)
 	if rr.Code != http.StatusOK {
@@ -270,7 +375,7 @@ func TestCaptureDisable_Success(t *testing.T) {
 // list does have an "already disabled" condition).
 func TestCaptureDisable_AlreadyDisabled(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("delta", false))
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodPost, "/servers/delta:capture-disable", nil)
 	if rr.Code != http.StatusConflict {
@@ -282,7 +387,7 @@ func TestCaptureDisable_AlreadyDisabled(t *testing.T) {
 // server 404s.
 func TestCaptureDisable_NotFound(t *testing.T) {
 	k := fakeCaptureClient()
-	r := mountCaptureTestRouter(k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, CaptureConfig{FeatureEnabled: true}, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodPost, "/servers/ghost:capture-disable", nil)
 	if rr.Code != http.StatusNotFound {
@@ -299,21 +404,8 @@ func TestCaptureDisable_NotFound(t *testing.T) {
 // comment on the equivalent rule-table test makes the same point).
 func TestCaptureEnableDisable_RBAC_OperatorForbidden(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("epsilon", false))
-	reg := kube.NewRegistry(scope.DefaultCluster)
-	reg.Set(scope.DefaultCluster, k)
-
-	r := chi.NewRouter()
-	r.Use(rbac.Middleware(reg))
-	MountCapture(r, reg, newCaptureAuditor(t), CaptureConfig{FeatureEnabled: true}, "", "", "")
-
-	operator := &auth.User{
-		ID:       7,
-		Username: "op",
-		Role:     rbac.RoleOperator,
-		Perms: map[string]map[string]map[string]struct{}{
-			"*": {"*": {"servers:write": {}}},
-		},
-	}
+	operator := compatPrincipal(scope.DefaultNamespace, "servers:read", "servers:write")
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t), operator)
 
 	for _, path := range []string{"/servers/epsilon:capture-enable", "/servers/epsilon:capture-disable"} {
 		req := httptest.NewRequestWithContext(auth.WithUser(t.Context(), operator), http.MethodPost, path, nil)
@@ -348,7 +440,7 @@ func decodeCaptureStart(t *testing.T, rr *httptest.ResponseRecorder) captureStar
 // override.
 func TestCaptureStart_TTLOmittedDefaultsTo24h(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("ttl-default", true))
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	body := captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024}
 	rr := do(t, r, http.MethodPost, "/servers/ttl-default:capture-start", body)
@@ -366,7 +458,7 @@ func TestCaptureStart_TTLOmittedDefaultsTo24h(t *testing.T) {
 // under the cluster maximum is accepted and echoed back unchanged.
 func TestCaptureStart_TTLUnderMaxPasses(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("ttl-under", true))
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	body := captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024, TTLSecondsAfterFinish: 3600}
 	rr := do(t, r, http.MethodPost, "/servers/ttl-under:capture-start", body)
@@ -386,7 +478,7 @@ func TestCaptureStart_TTLUnderMaxPasses(t *testing.T) {
 // exceeds cluster maximum Ys" — a hard rejection, not a silent clamp.
 func TestCaptureStart_TTLOverMaxRejected(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("ttl-over", true))
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	body := captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024, TTLSecondsAfterFinish: 700000}
 	rr := do(t, r, http.MethodPost, "/servers/ttl-over:capture-start", body)
@@ -417,7 +509,7 @@ func TestCaptureStart_TTLOmittedHonorsPerServerOverride(t *testing.T) {
 		t.Fatalf("seed spec.capture.retentionSeconds: %v", err)
 	}
 	k := fakeCaptureClient(srv)
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	body := captureStartReq{MaxDurationSeconds: 60, MaxSizeBytes: 1024}
 	rr := do(t, r, http.MethodPost, "/servers/ttl-override:capture-start", body)
@@ -443,7 +535,7 @@ func TestCaptureList_OmitsExpiredAndPastTTL(t *testing.T) {
 	reachable := newCompletedNetworkCapture(t, "cap-reachable", "list-expiry", time.Minute, 86400)
 
 	k := fakeCaptureClient(srv, expiredPhase, pastTTL, reachable)
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodGet, "/servers/list-expiry:captures", nil)
 	if rr.Code != http.StatusOK {
@@ -469,7 +561,7 @@ func TestCaptureGet_ExpiredPhaseRefused(t *testing.T) {
 	srv := newCaptureServerObj("get-expired-phase", true)
 	nc := newCaptureNetworkCapture("cap-x", "get-expired-phase", "Expired")
 	k := fakeCaptureClient(srv, nc)
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodGet, "/servers/get-expired-phase:capture?id=cap-x", nil)
 	if rr.Code != http.StatusNotFound {
@@ -488,7 +580,7 @@ func TestCaptureGet_PastTTLRefused(t *testing.T) {
 	srv := newCaptureServerObj("get-past-ttl", true)
 	nc := newCompletedNetworkCapture(t, "cap-x", "get-past-ttl", 2*time.Hour, 3600)
 	k := fakeCaptureClient(srv, nc)
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodGet, "/servers/get-past-ttl:capture?id=cap-x", nil)
 	if rr.Code != http.StatusNotFound {
@@ -505,7 +597,7 @@ func TestCaptureGet_ReachableBeforeExpiry(t *testing.T) {
 	srv := newCaptureServerObj("get-reachable", true)
 	nc := newCompletedNetworkCapture(t, "cap-x", "get-reachable", time.Minute, 86400)
 	k := fakeCaptureClient(srv, nc)
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodGet, "/servers/get-reachable:capture?id=cap-x", nil)
 	if rr.Code != http.StatusOK {
@@ -527,7 +619,7 @@ func TestCaptureDownload_ExpiredPhaseRefused(t *testing.T) {
 	srv := newCaptureServerObj("dl-expired-phase", true)
 	nc := newCaptureNetworkCapture("cap-x", "dl-expired-phase", "Expired")
 	k := fakeCaptureClient(srv, nc)
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodGet, "/servers/dl-expired-phase:capture-file?id=cap-x", nil)
 	if rr.Code != http.StatusNotFound {
@@ -545,7 +637,7 @@ func TestCaptureDownload_PastTTLRefused(t *testing.T) {
 	srv := newCaptureServerObj("dl-past-ttl", true)
 	nc := newCompletedNetworkCapture(t, "cap-x", "dl-past-ttl", 2*time.Hour, 3600)
 	k := fakeCaptureClient(srv, nc)
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodGet, "/servers/dl-past-ttl:capture-file?id=cap-x", nil)
 	if rr.Code != http.StatusNotFound {
@@ -564,10 +656,9 @@ func TestCaptureDownload_PastTTLRefused(t *testing.T) {
 // sidecar-proxied download success path is covered by capture_envtest_test.go
 // against a real sidecar.
 func TestCaptureDownload_ReachableBeforeExpiryReachesProxy(t *testing.T) {
-	srv := newCaptureServerObj("dl-reachable", true)
-	nc := newCompletedNetworkCapture(t, "cap-x", "dl-reachable", time.Minute, 86400)
+	srv, nc := localCaptureObjects(t, "dl-reachable", "cap-x")
 	k := fakeCaptureClient(srv, nc)
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	rr := do(t, r, http.MethodGet, "/servers/dl-reachable:capture-file?id=cap-x", nil)
 	if rr.Code == http.StatusNotFound {
@@ -585,7 +676,7 @@ func TestCaptureDownload_ReachableBeforeExpiryReachesProxy(t *testing.T) {
 // a small punctuation set), so we test with a disallowed character like @.
 func TestCaptureStart_InvalidBPFFilterRejected(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("invalid-filter", true))
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	body := captureStartReq{
 		Filter:             "tcp port 80 @invalid",
@@ -625,7 +716,7 @@ func TestCaptureStart_ConcurrentCaptureRejected(t *testing.T) {
 	nc := newCaptureNetworkCapture("cap-existing", "concurrent-test", "Running")
 
 	k := fakeCaptureClient(srv, nc)
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	body := captureStartReq{
 		MaxDurationSeconds: 60,
@@ -660,7 +751,7 @@ func TestCaptureStart_ConcurrentCaptureRejected(t *testing.T) {
 // without rejecting it — this documents that the happy path works.
 func TestCaptureStart_EmptyFilterAccepted(t *testing.T) {
 	k := fakeCaptureClient(newCaptureServerObj("empty-filter", true))
-	r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+	r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 	body := captureStartReq{
 		Filter:             "",
@@ -698,6 +789,10 @@ func TestCaptureStart_TTLTooSmallRejected(t *testing.T) {
 		serverOverride *int64
 	}{
 		{
+			name: "negative request cannot select defaults",
+			ttl:  -1,
+		},
+		{
 			name: "explicit request at boundary minus 1",
 			ttl:  59,
 		},
@@ -726,7 +821,7 @@ func TestCaptureStart_TTLTooSmallRejected(t *testing.T) {
 			}
 
 			k := fakeCaptureClient(srv)
-			r := mountCaptureTestRouter(k, captureTestCfg, newCaptureAuditor(t))
+			r := mountCaptureTestRouter(t, k, captureTestCfg, newCaptureAuditor(t))
 
 			body := captureStartReq{
 				MaxDurationSeconds:    60,

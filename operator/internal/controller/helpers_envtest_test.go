@@ -8,13 +8,13 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"io"
 	"math/big"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,11 +207,7 @@ func startMgr(t *testing.T, ns string, setups ...setupReconciler) client.Client 
 // newNamespace creates a uniquely-named namespace and registers cleanup.
 func newNamespace(t *testing.T) string {
 	t.Helper()
-	buf := make([]byte, 4)
-	if _, err := rand.Read(buf); err != nil {
-		t.Fatalf("rand: %v", err)
-	}
-	ns := "gameplane-test-" + hex.EncodeToString(buf)
+	ns := uniqueName("gameplane-test")
 
 	if err := k8sClient.Create(context.Background(), &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{Name: ns},
@@ -406,13 +402,36 @@ func seedAgentCA(t *testing.T, ns, name string) {
 	}
 }
 
-// uniqueName produces a short, lowercase suffix suitable for K8s
-// resource names — useful for cluster-scoped objects (templates) where
-// concurrent test runs would collide on a fixed name.
+// TestMain starts one API server for this process. Names must be unique
+// even across parallel cases in a shared namespace and for cluster-scoped
+// resources that outlive their test. Preserve the short DNS-safe suffix.
+var envtestNameID atomic.Uint64
+
 func uniqueName(prefix string) string {
-	buf := make([]byte, 3)
-	_, _ = rand.Read(buf)
-	return prefix + "-" + hex.EncodeToString(buf)
+	return fmt.Sprintf("%s-%06x", prefix, envtestNameID.Add(1))
+}
+
+func TestEnvtestNamesAreUniqueAcrossConcurrentFixtures(t *testing.T) {
+	const workers, count = 8, 512
+	var names [workers][count]string
+	var group sync.WaitGroup
+	for i := range workers {
+		group.Go(func() {
+			for j := range count {
+				names[i][j] = uniqueName("pool")
+			}
+		})
+	}
+	group.Wait()
+	seen := make(map[string]bool, workers*count)
+	for i := range names {
+		for _, name := range names[i] {
+			if !strings.HasPrefix(name, "pool-") || seen[name] {
+				t.Fatalf("invalid or reused fixture name %q", name)
+			}
+			seen[name] = true
+		}
+	}
 }
 
 // deleteCleanup registers an unconditional Delete on cleanup. Useful
@@ -869,8 +888,29 @@ func seedGameServer(t *testing.T, ns, name string) {
 	seedBackupWorkload(t, gs)
 }
 
+func seedOwnedDataClaim(t *testing.T, gs *gameplanev1alpha1.GameServer) {
+	t.Helper()
+	ctx := t.Context()
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: gs.Name + "-data", Namespace: gs.Namespace, OwnerReferences: serverTestOwner(gs)},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources:   corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}},
+		},
+	}
+	if err := k8sClient.Create(ctx, pvc); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			t.Fatal(err)
+		}
+		if _, err := readWorkerClaim(ctx, k8sClient, gs, pvc.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func seedBackupWorkload(t *testing.T, gs *gameplanev1alpha1.GameServer) {
 	t.Helper()
+	seedOwnedDataClaim(t, gs)
 	name, ns := gs.Name, gs.Namespace
 	one := int32(1)
 	labels := map[string]string{"app": name}

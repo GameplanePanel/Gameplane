@@ -199,9 +199,9 @@ EOF
 # lands here because api-auth is at its admin-login ceiling and this bucket had
 # headroom when it was added (before the ceiling note below): it costs +1
 # e2e-admin login (to create its own viewer user) plus one login under a fresh
-# UnixNano username, bringing api-roles to 7. It writes only its own user's
-# preference rows — no auth config, no roleMappings — so it cannot interfere
-# with the OIDC/role-mapping tests above.
+# UnixNano username, bringing api-roles to 7. Parallel role and preference
+# tests share a 60-write burst per IP. Their authenticated clients honor
+# Retry-After on 429 for up to 90 seconds and check the final status.
 #
 # api-roles is now at 7 admin logins — the documented ~7/job ceiling — with no
 # headroom left. A new admin-login test does not belong in this bucket; route
@@ -250,6 +250,7 @@ EOF
 # brings api-mods to 7.
 bucket_api_mods() { cat <<'EOF'
 TestAPI_ModManifestInstallUpgrade
+TestAPI_ModManifestInstallUpgrade_RetryConditions
 TestAPI_ModUpload
 TestAPI_ModArchiveConfinement_PathTraversalRejected
 TestAPI_ModArchiveConfinement_SymlinkEscapeRejected
@@ -426,6 +427,7 @@ EOF
 bucket_multicluster() { cat <<'EOF'
 TestAPI_AccountRemoval_RevokesSharesAndAllowsSSOReprovision
 TestAPI_ModuleUpload_ExtractionStaysWithinBudget
+TestAPIClient_MutationRetry
 TestAPI_I18n_ProblemJSON
 TestAPI_I18n_ModuleLocales
 TestAPI_SSORoleRules

@@ -14,7 +14,7 @@
 import { http, HttpResponse, passthrough } from "msw";
 import { setupWorker } from "msw/browser";
 import { handlers, buildScreenshotHandlers, buildSsoOnlyHandlers } from "./handlers";
-import { makeConfig, makeFileEntry } from "./factories";
+import { makeBackup, makeConfig, makeFileEntry, makeServer, makeTemplate, makeUser } from "./factories";
 import type { TelemetryInfo, TelemetryPreview } from "@/lib/api";
 
 let noticePending = true;
@@ -28,8 +28,60 @@ function getHandlerSet(): Parameters<typeof setupWorker>[0][] {
       if (dataset === "screenshots") {
         return buildScreenshotHandlers();
       }
+      if (dataset === "scoped-actions") {
+        return buildScreenshotHandlers(undefined, { scopedActions: true });
+      }
       if (dataset === "sso-only") {
         return buildSsoOnlyHandlers();
+      }
+    if (dataset === "personal-sftp") {
+      const {username} = makeUser();
+      let password: {length:number; createdAt:string; lastUsedAt:null} | null = null;
+      return [
+        http.get("/users/me/sftp", () => HttpResponse.json({
+          username, loginName:username, customLoginName:false, keys:[], password,
+          endpoint:{address:"sftp.example.invalid", port:2222, hostKeyFingerprint:"SHA256:"+"A".repeat(43)},
+        })),
+        http.post("/users/me/sftp/password", async ({request}) => {
+          const {length} = await request.json() as {length:number};
+          if (!Number.isInteger(length) || length < 20 || length > 40) return new HttpResponse(null, {status:400});
+          password = {length, createdAt:new Date().toISOString(), lastUsedAt:null};
+          return HttpResponse.json({...password, password:"example-only".padEnd(length, "x")});
+        }),
+        ...handlers,
+      ];
+    }
+      if (dataset === "moderation") {
+        const target = {cluster:"local", namespace:"gameplane-games", name:"alpha", uid:"alpha-id"};
+        return [
+          http.get("/servers/alpha", () => HttpResponse.json(makeServer({metadata:{uid:target.uid}}))),
+          http.get("/servers/alpha/template", () => HttpResponse.json(makeTemplate())),
+          http.get("/servers/alpha/access", () => HttpResponse.json({
+            target, availableActions:["players.roster","players.kick"],
+            canWrite:false, canControl:false, canConsole:false, canDelete:false, isOwner:false, isCollaborator:false,
+          })),
+          http.get("/servers/alpha/players", ({request}) => {
+            const capabilities = {kick:true};
+            return HttpResponse.json(new URL(request.url).searchParams.get("projection") === "capabilities"
+              ? {capabilities}
+              : {capabilities, players:["Alice"], entries:[{ displayName:"Alice", targets:{"players.kick":"kick-alice"} }]});
+          }),
+          ...handlers,
+        ];
+      }
+      if (dataset === "restore") {
+        const accessTarget = { name:"alpha", uid:"server-uid" };
+        const backup = makeBackup({accessTarget,metadata: {name: "alpha-2026-05-07", namespace: "gameplane-games", uid: "backup-uid"}});
+        const failed = makeBackup({canRestore:false,accessTarget,metadata: {name: "alpha-2026-05-06", namespace: "gameplane-games", uid: "failed-uid"}, status: {phase: "Failed"}});
+        return [
+          http.get("/servers", () => HttpResponse.json({items: [makeServer({metadata: {name: "alpha", uid: "server-uid"}})]})),
+          http.get("/backups", () => HttpResponse.json({items: [backup, failed]})),
+          http.post("/servers/alpha/access/preview", async ({request}) => {
+            const query = await request.json() as {expectedUid: string; requests: {action: string; resource?: {uid: string}}[]};
+            return HttpResponse.json(query.requests.map(r => ({status: query.expectedUid === "server-uid" && r.action === "restores.applyExisting" && r.resource?.uid === "backup-uid" ? "permitted" : "denied"})));
+          }),
+          ...handlers,
+        ];
       }
       if (dataset === "typescript-file") {
         const content = 'const port: number = "25565";';

@@ -133,12 +133,19 @@ func TestResolveVersion_CustomErrors(t *testing.T) {
 	boundedLast.Spec.CustomVersion.Images[2].Below = "2.0"
 	noRule := mcModsTemplate()
 
+	aliased := mcCustomTemplate()
+	aliased.Spec.RCON = &gameplanev1alpha1.RCONSpec{PasswordEnv: "VERSION"}
+	mixed := customServer("1.7.10", "forge")
+	mixed.Spec.Version = "forge"
+
 	cases := []struct {
 		name    string
 		tmpl    *gameplanev1alpha1.GameTemplate
 		gs      *gameplanev1alpha1.GameServer
 		wantErr error
 	}{
+		{"password alias", aliased, customServer("1.7.10", "forge"), gameversion.ErrInvalidRule},
+		{"two selections", mcCustomTemplate(), mixed, gameversion.ErrInvalidRule},
 		{"version off the pattern", mcCustomTemplate(), customServer("1.7.10-beta", "forge"), gameversion.ErrPattern},
 		{"loader not offered", mcCustomTemplate(), customServer("1.7.10", "fabric"), gameversion.ErrLoader},
 		{"snapshot with no snapshot images", noSnapshots, customServer("20w45a", "vanilla"), gameversion.ErrNoImage},

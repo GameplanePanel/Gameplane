@@ -1,0 +1,181 @@
+{
+  "file": "826654413-14",
+  "name": "State/Transfer ownership — Exact username",
+  "type": "FRAME",
+  "x": 11155,
+  "y": 146005,
+  "width": 640,
+  "height": 408,
+  "fills": [{"type": "SOLID", "color": "#121114"}],
+  "clips": true,
+  "children": [
+    {
+      "name": "Transfer ownership",
+      "type": "FRAME",
+      "x": 96,
+      "y": 48,
+      "width": 448,
+      "height": 312,
+      "fills": [{"type": "SOLID", "color": "#211F24"}],
+      "strokes": [{"type": "SOLID", "color": "#2C2932"}],
+      "strokeWeight": 1,
+      "cornerRadius": 20,
+      "children": [
+        {
+          "name": "Transfer mc-survival",
+          "type": "TEXT",
+          "x": 24,
+          "y": 22,
+          "width": 400,
+          "height": 26,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Transfer mc-survival",
+          "font": ["Geist", 600, 18],
+          "lineHeight": {"value": 26, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Current owner: alex.",
+          "type": "TEXT",
+          "x": 24,
+          "y": 56,
+          "width": 400,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#9E98A6"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Current owner: alex.",
+          "font": ["Geist", 400, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Exact username",
+          "type": "TEXT",
+          "x": 24,
+          "y": 96,
+          "width": 400,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Exact username",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Exact username",
+          "type": "FRAME",
+          "x": 24,
+          "y": 124,
+          "width": 306,
+          "height": 40,
+          "fills": [{"type": "SOLID", "color": "#121114"}],
+          "strokes": [{"type": "SOLID", "color": "#3F3B46"}],
+          "strokeWeight": 1,
+          "cornerRadius": 10,
+          "children": [
+            {
+              "name": "river",
+              "type": "TEXT",
+              "x": 12,
+              "y": 10,
+              "width": 280,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "river",
+              "font": ["Geist", 400, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Look up",
+          "type": "FRAME",
+          "x": 338,
+          "y": 124,
+          "width": 86,
+          "height": 40,
+          "strokes": [{"type": "SOLID", "color": "#514B57"}],
+          "strokeWeight": 1,
+          "cornerRadius": 20,
+          "children": [
+            {
+              "name": "Look up",
+              "type": "TEXT",
+              "x": 0,
+              "y": 10,
+              "width": 86,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Look up",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        },
+        {
+          "name": "Transfer this server to river (#42)?",
+          "type": "TEXT",
+          "x": 24,
+          "y": 202,
+          "width": 400,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Transfer this server to river (#42)?",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Cancel",
+          "type": "TEXT",
+          "x": 228,
+          "y": 260,
+          "width": 84,
+          "height": 20,
+          "fills": [{"type": "SOLID", "color": "#F5F3F7"}],
+          "layoutAlignSelf": "STRETCH",
+          "text": "Cancel",
+          "font": ["Geist", 600, 14],
+          "lineHeight": {"value": 20, "unit": "PIXELS"},
+          "align": "CENTER",
+          "variables": {"fontFamily": "typography/font-sans"}
+        },
+        {
+          "name": "Transfer",
+          "type": "FRAME",
+          "x": 322,
+          "y": 252,
+          "width": 102,
+          "height": 36,
+          "fills": [{"type": "SOLID", "color": "#FF4FA3"}],
+          "cornerRadius": 18,
+          "children": [
+            {
+              "name": "Transfer",
+              "type": "TEXT",
+              "x": 0,
+              "y": 8,
+              "width": 102,
+              "height": 20,
+              "fills": [{"type": "SOLID", "color": "#FFFFFF"}],
+              "layoutAlignSelf": "STRETCH",
+              "text": "Transfer",
+              "font": ["Geist", 600, 14],
+              "lineHeight": {"value": 20, "unit": "PIXELS"},
+              "align": "CENTER",
+              "variables": {"fontFamily": "typography/font-sans"}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

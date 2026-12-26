@@ -1,11 +1,10 @@
-import { useResourceClient, useResourceTarget, resourceKey } from "@/lib/resourceTarget";
-import { useQuery } from "@tanstack/react-query";
+import { hasServerAction, useResourceAccess, useResourceTarget } from "@/lib/resourceTarget";
 import { Activity } from "lucide-react";
 import { Card } from "@heroui/react";
 
 import type { GameServer, GameTemplate } from "@/types";
 
-import { rconAvailable } from "@/lib/capabilities";
+import { useStatusMetrics } from "./useStatusMetrics";
 import { formatUptime } from "@/lib/utils";
 import { useOptionalIntl } from "@/lib/i18n/format";
 
@@ -26,34 +25,26 @@ export function ServerStatusCard({
   tmpl,
   running,
   gs,
+  playerCount,
 }: {
   name: string;
   ns?: string;
   tmpl?: GameTemplate;
   running: boolean;
   gs?: GameServer;
+  playerCount?: number;
 }) {
   const intl = useOptionalIntl();
   const resourceTarget = useResourceTarget({ name, namespace: ns });
-  const resourceClient = useResourceClient(resourceTarget);
-  const metrics = tmpl?.spec.capabilities?.status?.metrics ?? [];
-  const show = metrics.length > 0 && rconAvailable(tmpl);
+  const access = useResourceAccess();
+  const { metrics, readings } = useStatusMetrics(resourceTarget, tmpl, running);
 
-  const { data: readings } = useQuery({
-    queryKey: resourceKey(resourceTarget, "server-status", name, ns),
-    queryFn: ({ signal }) => resourceClient.withSignal(signal).Servers.status(name, ns),
-    enabled: show && running,
-    refetchInterval: 10_000,
-    retry: false,
-  });
-
-  if (!show) {
+  if (!metrics.length) {
     if (!gs) return null;
     const status = gs.status ?? {};
-    const players =
-      typeof status.agent?.playersOnline === "number" && status.agent.playersOnline >= 0
-        ? String(status.agent.playersOnline)
-        : "—";
+    const count = playerCount ?? status.agent?.playersOnline;
+    const players = hasServerAction(access,"players.count") && typeof count === "number" && count >= 0
+      ? String(count) : "—";
     return (
       <Card className="border border-border bg-card p-0">
         <div className="flex items-center justify-between px-6 pt-5 pb-3">
@@ -75,7 +66,7 @@ export function ServerStatusCard({
     );
   }
 
-  const byId = new Map((readings ?? []).map((r) => [r.id, r]));
+  const byId = new Map(readings.map(r => [r.id, r]));
 
   return (
     <Card className="border border-border bg-card p-0">
@@ -91,10 +82,10 @@ export function ServerStatusCard({
             return (
               <div
                 key={m.id}
-                className="flex items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5"
               >
-                <dt className="text-muted">{m.displayName}</dt>
-                <dd className="font-mono text-foreground">
+                <dt className="min-w-0 wrap-anywhere text-muted">{m.displayName}</dt>
+                <dd className="min-w-0 wrap-anywhere font-mono text-foreground">
                   {value ? (
                     <>
                       {value}
@@ -117,9 +108,9 @@ export function ServerStatusCard({
 // summary — same visual row shape as the declared-metric rows above.
 function GenericStatusRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5">
-      <dt className="text-muted">{label}</dt>
-      <dd className="font-mono text-foreground">{value}</dd>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-border bg-[var(--default)] px-3.5 py-2.5">
+      <dt className="min-w-0 wrap-anywhere text-muted">{label}</dt>
+      <dd className="min-w-0 wrap-anywhere font-mono text-foreground">{value}</dd>
     </div>
   );
 }

@@ -7,6 +7,21 @@ import (
 
 // TestOperationAllowlistSetattrAndEditSessions checks the body limits of the
 // setattr, statfs and edit session operations the gateway forwards.
+func TestFileReadinessIsFiniteAndScoped(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		ok           bool
+	}{
+		{"GET", ScopedFilesReady, true}, {"POST", ScopedFilesReady, false}, {"HEAD", ScopedFilesReady, false},
+		{"GET", "/files/ready", false}, {"GET", ScopedFilesReady + "/", false},
+	} {
+		limit, allowed := Allowed(tc.method, tc.path)
+		if allowed != tc.ok || limit != 0 || Streaming(tc.path) || LongRunningOperation(tc.method, tc.path) {
+			t.Errorf("unexpected readiness policy for %s %s", tc.method, tc.path)
+		}
+	}
+}
+
 func TestOperationAllowlistSetattrAndEditSessions(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
@@ -46,9 +61,11 @@ func TestOperationAllowlistSetattrAndEditSessions(t *testing.T) {
 		{http.MethodPost, "/files/editread", 0, false},
 		{http.MethodPost, "/files/editwrite/../editabort", 0, false},
 	} {
-		limit, ok := Allowed(tc.method, tc.path)
-		if limit != tc.limit || ok != tc.allowed {
-			t.Errorf("%s %s = %d %v, want %d %v", tc.method, tc.path, limit, ok, tc.limit, tc.allowed)
+		for _, path := range []string{tc.path, "/scoped" + tc.path} {
+			limit, ok := Allowed(tc.method, path)
+			if limit != tc.limit || ok != tc.allowed || Streaming(path) {
+				t.Errorf("%s %s = %d %v, want ordinary HTTP %d %v", tc.method, path, limit, ok, tc.limit, tc.allowed)
+			}
 		}
 	}
 }

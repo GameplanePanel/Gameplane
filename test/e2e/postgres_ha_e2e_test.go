@@ -178,19 +178,20 @@ func haRevokeServerStream(t *testing.T, readerPod string, adminB *APIClient, gam
 	fixture := &recoveryFixture{t: t, ns: haNamespace}
 	role := "ha-stream-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	fixture.request(adminB, http.MethodPost, "/roles", map[string]string{"name": role}, http.StatusCreated)
-	username, password, _ := envInstance.CreateUser(t, adminB, role, "ha-stream")
+	username, password, rawID := envInstance.CreateUser(t, adminB, role, "ha-stream")
 	readerA := fixture.login(readerPod, username, password)
 	path := "/servers/" + game
 	const ns = "?namespace=gameplane-games"
-	assertAPIStatus(t, readerA, path+ns, http.StatusForbidden)
-	setCollaborators := func(names ...string) {
-		fixture.request(adminB, http.MethodPut, path+":collaborators"+ns, map[string]any{"usernames": names}, http.StatusNoContent)
+	id, err := strconv.ParseInt(rawID, 10, 64)
+	if err != nil {
+		t.Fatal(err)
 	}
-	setCollaborators(username)
+	assertAPIStatus(t, readerA, path+ns, http.StatusNotFound)
+	changeDirectMember(t, adminB, game, "gameplane-games", id, "invite", []string{"power-user"})
 	assertAPIStatus(t, readerA, path+ns, http.StatusOK)
 
 	// Prove the real Pod log handler on A has reached this game before B
-	// removes the Kubernetes grant. The session itself stays valid throughout.
+	// removes the SQL membership. The session itself stays valid throughout.
 	conn, closeConn := dialAuthedWS(t, readerA, "/ws"+path+"/logs/pod"+ns+"&from=end")
 	defer closeConn()
 	before, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -204,8 +205,8 @@ func haRevokeServerStream(t *testing.T, readerPod string, adminB *APIClient, gam
 			break
 		}
 	}
-	setCollaborators()
-	after, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	changeDirectMember(t, adminB, game, "gameplane-games", id, "remove", nil)
+	after, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
 	for {
 		if _, _, err := conn.Read(after); err != nil {
@@ -215,7 +216,7 @@ func haRevokeServerStream(t *testing.T, readerPod string, adminB *APIClient, gam
 			break
 		}
 	}
-	assertAPIStatus(t, readerA, path+ns, http.StatusForbidden)
+	assertAPIStatus(t, readerA, path+ns, http.StatusNotFound)
 	assertAPIStatus(t, readerA, "/users/me", http.StatusOK)
 }
 

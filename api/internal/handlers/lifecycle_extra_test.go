@@ -8,7 +8,7 @@ import (
 // branch in restartHandler.
 func TestLifecycle_RestartMissingServer(t *testing.T) {
 	k := fakeKubeClient()
-	r := mountLifecycleRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	rr := do(t, r, "POST", "/servers/ghost:restart", nil)
 	if rr.Code == 202 {
 		t.Fatal("missing server should not restart successfully")
@@ -19,7 +19,7 @@ func TestLifecycle_RestartMissingServer(t *testing.T) {
 // namespace query param.
 func TestLifecycle_StartScopeError(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountLifecycleRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	rr := do(t, r, "POST", "/servers/alpha:start?namespace=forbidden", nil)
 	if rr.Code == 202 {
 		t.Fatal("forbidden namespace should not patch")
@@ -29,7 +29,7 @@ func TestLifecycle_StartScopeError(t *testing.T) {
 // TestLifecycle_CloneScopeError mirrors the clone-side scope check.
 func TestLifecycle_CloneScopeError(t *testing.T) {
 	k := fakeKubeClient(newServerObj("gameplane-games", "alpha"))
-	r := mountLifecycleRouter(k)
+	r := adminWorkloadRoutes(t, k)
 	rr := do(t, r, "POST", "/servers/alpha:clone?namespace=forbidden",
 		map[string]any{"newName": "beta"})
 	if rr.Code == 200 {
