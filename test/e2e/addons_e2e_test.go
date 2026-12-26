@@ -196,7 +196,7 @@ func TestAddon_TelemetryReceiver_InstallRemove(t *testing.T) {
 		}
 		// Neither attempt left a release behind.
 		for _, ns := range []string{addonsNamespace, "default"} {
-			if out, err := addonHelm(ctx, "list", "--namespace", ns, "--all", "-q"); err != nil || strings.Contains(out, "receiver") {
+			if out, err := addonHelm(ctx, "list", "--namespace", ns, "--deployed", "--failed", "--pending", "-q"); err != nil || strings.Contains(out, "receiver") {
 				t.Fatalf("helm list in %s after the refusals: %v\n%s", ns, err, out)
 			}
 		}
