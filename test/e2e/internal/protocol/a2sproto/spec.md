@@ -1,12 +1,12 @@
 # A2S (Valve Source Query) Protocol
 
 **Status:** pre-v1 (v0.6.4)  
-**Module / package:** `test/e2e/internal/protocol/a2s`  
-**Dependencies:** stdlib only (Go 1.25+)
+**Module / package:** `test/e2e/internal/protocol/a2sproto`  
+**Dependencies:** stdlib only (Go 1.27+)
 
 ## Purpose
 
-Shared A2S (Valve Server to Client) query protocol implementation used by games built on the Source engine (CS2, Garry's Mod, DayZ, Palworld, etc.). Provides headless clients for `A2S_INFO` and `A2S_PLAYER` queries to measure server availability and player counts without requiring a game client or in-game join. Used by the e2e test suite's probe binaries to verify that Gameplane-managed game servers are genuinely playable and reachable.
+Shared A2S (Valve Server to Client) query protocol implementation used by games built on the Source engine (CS2, DayZ, Palworld, etc.). Provides headless clients for `A2S_INFO` and `A2S_PLAYER` queries to measure server availability and player counts without requiring a game client or in-game join. Used by the e2e test suite's probe binaries to verify that Gameplane-managed game servers are genuinely playable and reachable.
 
 ## Responsibilities
 
@@ -27,7 +27,7 @@ Shared A2S (Valve Server to Client) query protocol implementation used by games 
 ## Directory & package layout
 
 ```
-test/e2e/internal/protocol/a2s/
+test/e2e/internal/protocol/a2sproto/
 ├── a2s.go           # Info/Player query functions and wire parsing
 ├── a2s_test.go      # Fake UDP server tests covering immediate/challenge flows
 └── spec.md          # (this file)
@@ -47,8 +47,8 @@ Performs an A2S_INFO query against the given UDP address. Handles the challenge-
 
 **`QueryPlayers(ctx context.Context, addr string) ([]Player, error)`**  
 Performs an A2S_PLAYER query (always requires a challenge).
-- First calls `QueryInfo` to obtain a challenge (and verify the server is reachable).
-- Sends `A2S_PLAYER` request with the challenge.
+- First calls `QueryInfo` to verify the server is reachable.
+- Sends `A2S_PLAYER` with the challenge `0xFFFFFFFF`; if the server answers with `S2C_CHALLENGE`, resends once with that challenge.
 - Returns slice of `Player` structs or error.
 
 ### Data types
@@ -89,7 +89,7 @@ type Player struct {
 
 2. **Challenge-response is mandatory for modern servers.** Post-2020, most Source servers reply to bare `A2S_INFO` with a challenge to block reflection attacks. The implementation transparently retries with the challenge. A client that doesn't handle this silently fails on modern servers.
 
-3. **Challenge is derived from prior query.** `A2S_PLAYER` always requires a challenge; this implementation obtains it by calling `QueryInfo` first.
+3. **The player challenge comes from the player query.** `A2S_PLAYER` always requires a challenge; the server returns it in reply to the first `A2S_PLAYER` request.
 
 4. **Wire format is little-endian (LE).** All multi-byte integers in A2S are encoded little-endian (`0xFFFFFFFF` header, uint16 app ID, int32 score, float32 duration).
 
@@ -100,7 +100,7 @@ type Player struct {
 ## Dependencies
 
 **Internal:** None.  
-**External:** stdlib only (`bytes`, `context`, `encoding/binary`, `errors`, `fmt`, `io`, `net`, `time`). Go 1.25+.
+**External:** stdlib only (`bytes`, `context`, `encoding/binary`, `errors`, `fmt`, `io`, `net`, `time`). Go 1.27+.
 
 ## Security considerations
 
@@ -135,7 +135,7 @@ Based on: https://developer.valvesoftware.com/wiki/Server_queries
 ```
 [4] 0xFFFFFFFF                          header (LE)
 [1] 0x54 ('T')                          request type
-[25] "Source Engine Query\0"            magic string (required)
+[20] "Source Engine Query\0"            magic string (required)
 [0-4] (optional) 4-byte challenge      only if retrying after S2C_CHALLENGE
 ```
 
@@ -168,14 +168,14 @@ Based on: https://developer.valvesoftware.com/wiki/Server_queries
 [?] \0-terminated        version string
 ```
 
-Note: The spec allows optional fields at the end (e.g., EDF extra data flags), but this implementation reads only the core fields documented above. Servers that include extra data may cause parsing errors; this is acceptable for the e2e probe (which runs against known-good server images).
+Note: The spec allows optional fields at the end (e.g., EDF extra data flags), but this implementation reads only the core fields documented above. Extra bytes after the version string are ignored.
 
 ### A2S_PLAYER request
 
 ```
 [4] 0xFFFFFFFF           header (LE)
 [1] 0x55 ('U')           request type
-[4] uint32 (LE)          challenge (obtained from A2S_INFO)
+[4] uint32 (LE)          challenge (0xFFFFFFFF first, then the server's value)
 ```
 
 ### A2S_PLAYER response

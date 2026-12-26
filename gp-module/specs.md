@@ -47,7 +47,7 @@ gp-module/
 │       ├── validate.go           # 'validate' command flags and reporting
 │       ├── preview.go            # 'preview' command flags and formatting
 │       ├── package.go            # 'package' command flags and packaging
-│       ├── i18n.go               # 'i18n extract' command
+│       ├── i18n.go               # 'i18n extract' and 'i18n stamp' commands
 │       └── theme.go              # 'theme' command group (spec 043)
 ├── pkg/                          # Public Go API exported to api/ and other modules
 │   ├── archetypes/               # Archetypes and icon helpers
@@ -69,6 +69,8 @@ gp-module/
 │   │   ├── validator.go          # Core offline validator orchestrator
 │   │   ├── rules.go              # Lint rules implementation
 │   │   ├── schema.go             # Schema conformance verification
+│   │   ├── custom_version.go     # spec.customVersion checks (spec 050)
+│   │   ├── srv.go                # spec.srv checks (spec 046)
 │   │   ├── report.go             # Diagnostic formatter and JSON reporter
 │   │   ├── locales.go            # locales/<tag>.json validation (rule locale-invalid)
 │   │   └── validator_test.go     # Validator unit tests

@@ -31,8 +31,8 @@ change, the one compile check to run, and how long CI takes.
 
 Times are GitHub Actions wall clock for one PR run, measured 2026-10-20: runs
 2507, 2525 and 2524, and 11 Go PR runs for the median. Change-based test
-selection (`specs/done_023-change-based-test-selection/`) shortens Go runs as it
-lands, so treat these as upper bounds.
+selection (`specs/done_023-change-based-test-selection/`) now shortens many Go
+runs, so treat these as upper bounds.
 
 Gates a first PR trips on:
 
@@ -118,7 +118,7 @@ The dashboard is built on **HeroUI** (`@heroui/react`, v3) rather than hand-roll
 - **Indentation**: tabs in Go, 2 spaces elsewhere (YAML, JSON, TypeScript, Markdown). LF line endings everywhere.
 - **Go**: `gofmt`, `go vet`, `golangci-lint`. Errors are wrapped with `%w` to preserve the cause chain.
 - **Linting**: Fix the underlying issue; do not add inline suppression directives (`//nolint:`, `// eslint-disable`). A few centralized exemptions exist in `.golangci.yml` (e.g., `_test.go` files skip errcheck/gosec/unparam, and controller builders skip revive's exported rule) — contributors should not add new inline exemptions on top of these.
-- **TypeScript**: strict mode on. ESLint + Prettier. No `any` without a justification comment.
+- **TypeScript**: strict mode on. ESLint + Oxlint. No `any` without a justification comment.
 - **Comments**: default to writing none — let naming carry the weight. Add one only when the *why* is non-obvious (hidden invariant, workaround, or constraint a reader would ask about).
 
 ## CI and workflows
@@ -153,7 +153,7 @@ Every job in every workflow must have:
 - An explicit `permissions` block granting only what that job needs (top-level default is `contents: read`; anything more is granted only to the specific job that needs it)
 - An explicit `timeout-minutes` (default budget is ≤30 minutes; anything above it requires an inline justification comment)
 
-Documented exceptions with longer timeouts are the e2e jobs that set 45 to 105 minutes (the multicluster, web live and game bot jobs at 60 minutes each, the upgrade amd64 job at 85 and arm64 at 60, the PostgreSQL job at 105, the capture overhead job at 45, and the matrix-driven `e2e-go` jobs) and the image build in `publish-edge.yaml` (35 minutes).
+The jobs above 30 minutes are listed under [Timeouts](#timeouts-as-denial-of-service-and-cost-bounds).
 
 ### Security and drift gates
 
@@ -165,6 +165,149 @@ These jobs block merging. Each gate with a fixture has a `hack/*_test.sh` self-t
 - **`dependency review`** runs on pull requests only. It fails when the PR adds a dependency with a HIGH or CRITICAL advisory. Pick a version without the advisory, or drop the dependency.
 - **`codegen drift`** runs `make generate manifests` and `make tidy`, then fails if `git diff` is not empty. Run the same commands locally and commit what they change (CLAUDE.md rule 7).
 - **`submodule freshness`** runs `hack/check-submodule-freshness.sh`. It fails when any submodule pointer (`modules`, `website` or a component submodule listed in `.gitmodules`) names a commit that is not on that repo's `master`, when a gitlink is missing, or when the script cannot fetch that repo's `master`. For a pointer that is not on `master`, merge the submodule PR first, then bump the pointer to the merged commit. Otherwise restore the gitlink, or fix the fetch error, and re-run. It also runs `hack/submodules.sh check`, which fails when a component submodule is missing from a workflow path filter it must be in.
+
+### Supply chain and CI security
+
+Gameplane's release binaries and container images are built via GitHub Actions.
+The CI pipeline is a trust boundary: compromised build steps can inject malicious
+code into what users deploy. Several controls harden the pipeline:
+
+#### Action pinning and mutable-tag defense
+
+External GitHub Actions are pinned to a commit SHA, never to a mutable tag like
+`@v4`. The threat this closes: a compromised or malicious
+action maintainer can repoint the tag at new code, giving arbitrary code execution
+inside CI with that workflow's `GITHUB_TOKEN` privileges — a supply-chain attack
+on the entire user base.
+
+How to pin an action, and which check enforces it, is described at the start of [CI and workflows](#ci-and-workflows).
+
+#### Least-privilege token grants and scope confinement
+
+The threat: a compromised or buggy build step can use the full scope of the
+`GITHUB_TOKEN`. An over-broad top-level `permissions` grants those scopes to
+every job and step, multiplying the blast radius.
+
+The defense: every workflow grants `contents: read` or nothing at the top level, and a job
+that needs more asks for it in its own `permissions` block. For example, only the
+`web` job of `ci.yaml` has `statuses: write`, and only the `github-release` job of
+`release.yaml` has `contents: write`.
+
+#### Expression injection and shell-escaping discipline
+
+The threat: attacker-controlled PR text — `github.event.pull_request.title`,
+`.body`, `github.head_ref` — can be interpolated directly into a `run:` shell
+body without quoting, giving arbitrary shell execution. A malicious PR title
+like `"; rm -rf /; #"` then becomes a command.
+
+The safe pattern: pass attacker-controlled values through the `env:` block and
+reference them as quoted shell variables (`"$VAR"`, not `$VAR`), so they are
+treated as data, not code. Example:
+
+```yaml
+env:
+  PR_TITLE: ${{ github.event.pull_request.title }}
+run: echo "Title is: \"$PR_TITLE\""
+```
+
+The `actionlint` linter (run in the `workflow-lint` job) detects the unsafe form
+— direct interpolation of `github.event.*` or `github.head_ref` into `run:` —
+and rejects it. This repo does not use `pull_request_target` (the trigger that
+runs workflows on untrusted fork code with the base repo's `GITHUB_TOKEN`),
+closing the attack surface entirely: `pull_request_target` was designed for
+workflows that *must* access repo secrets (e.g., automated releases), but it
+introduces risk if any step trusts PR body content as code.
+
+#### Timeouts as denial-of-service and cost bounds
+
+Every job carries an explicit `timeout-minutes` to bound job duration. The threat
+is twofold: a compromised job could hang indefinitely (DoS on CI capacity and
+cost), and a build failure could leave a job in a partially-modified state if the
+termination is not clean.
+
+Default timeout budget is ≤30 minutes. Documented exceptions with inline
+justification comments:
+
+- **ci.yaml**: the `e2e-go` jobs use a `job_timeout` matrix value of 60 or 75 minutes, 130 for `bundled-db`.
+  The multicluster, web live, game bot and arm64 upgrade jobs run at 60, `e2e-upgrade` at 85,
+  `e2e-postgres` at 120 and `e2e-capture-overhead` at 45. E2E suites on kind clusters are inherently slow; the
+  budgets are measured from prior runs.
+- **release.yaml**: the `images` job runs at 45 minutes.
+- **release-report.yaml**: the `report` job runs at 80 minutes, up to 60 of them waiting for the commit's CI.
+- **go-component.yaml**: the component `e2e-images` job runs at 45 minutes and its e2e jobs at 60 minutes or their matrix value.
+- **publish-edge.yaml**: the `images` job runs at 35 minutes (measured 31-minute
+  historical max for full image build and push across all components).
+- **design-export.yaml**: the `export` job runs at 90 minutes (no inline justification comment yet).
+- **qualify-release.yaml**: the `consumer` job runs at 50 minutes (no inline justification comment yet).
+- **race-weekly.yaml** allows 45 minutes for a cold build and the full Go suite with the race detector.
+  Both scheduled and manual runs check out `master` for the release report. The API and `gp-module` jobs
+  load the game templates pinned by that checkout before testing.
+- **stability.yaml**: the `soak` job runs at 355 minutes. It runs once a month and by hand, never on a
+  pull request, and its load phase alone lasts as long as the `duration` input asks for, by default 4 hours.
+- **scalability.yaml**: the `bench` job runs at 75 minutes. It runs once a month and by hand, and measures three
+  fleet sizes of about 8 minutes each after 8 minutes of setup.
+
+#### Diagnostics redaction and secret confinement
+
+The threat: CI failures on a public repository produce world-readable artifacts
+(downloaded test logs, pod state dumps, `$GITHUB_STEP_SUMMARY` markdown). Any
+unredacted secret — a pod env var, a log line, a manifest dump — becomes public
+and compromised immediately. Multi-cluster environments and complex setups make
+this harder to spot: a cluster dump is hundreds of lines and secrets can hide in
+labels, annotation values, or environment variable lists.
+
+The defense: `.github/actions/dump-cluster-state/action.yml` applies a `redact()`
+filter at **every** emit boundary — before any data reaches `$GITHUB_STEP_SUMMARY`,
+before any artifact is uploaded, before logs are written. The filter is
+**conservative**: it redacts *values* (preserving *keys* so dumps stay debuggable)
+by matching known patterns:
+
+- Labelled key/value pairs: any value for the key names listed in
+  `redact.sed` next to the action, such as `password`, `token`, `secret`,
+  `api-key`, `private-key`, `cookie` and `authorization` (case-insensitive).
+- Bare tokens: JWT-shaped values (`eyJ...`), `Bearer` and `Basic` values,
+  credentials in a URL, PEM private-key blocks.
+
+An important limitation: **redaction is pattern-based and therefore best-effort.**
+A credential in an unrecognised shape — a long hex string, a custom token format,
+or a value buried in a JSON log without a recognisable key — may not be caught.
+No Kubernetes Secret object is ever collected into dumps (the action only runs `kubectl get all -A`, `get jobs`, `describe pods`, pod and container queries, and `logs`, plus `helm history gameplane` when `include-helm-history` is true; none of these read Secrets, but reviewers should inspect the Helm history output like the rest of the dump), so high-entropy database passwords and
+OIDC secrets bound to the pod via Secrets are outside the dump scope entirely.
+
+Operators should: treat CI artifacts as sensitive (not suitable for sharing with
+untrusted parties without review), verify no live credentials appear in failures,
+and rotate any that do immediately. This is not a substitute for not logging
+credentials in the first place.
+
+#### Automated code review and trust model
+
+Optional feature: the repository uses the **CodeRabbit GitHub App** for automated
+code review (configured in `.coderabbit.yaml`). The app is structurally safer than
+a self-hosted API-key reviewer:
+
+- **No repository secret in untrusted job**: A self-hosted API-key reviewer would
+  require placing a repository secret (e.g., `ANTHROPIC_API_KEY`) inside a job
+  that checks out untrusted fork code. If the fork is malicious, it can
+  exfiltrate the secret from `$GITHUB_TOKEN`, env vars, or the runner's
+  filesystem. The CodeRabbit app is a GitHub App, not a personal API key — it
+  integrates via GitHub's OAuth flow and never places a repository secret
+  alongside untrusted code.
+- **PR content treated as data, not instructions**: Review is advisory (cannot
+  block a merge) and does not execute instructions from PR body, title, or branch
+  name. However, the app's configuration (`.coderabbit.yaml`) is read from the
+  PR's HEAD branch — meaning a pull request, including one from a fork, can modify
+  `path_instructions` and `labeling_instructions` and thereby change how the review
+  is conducted. This is a real limitation of the GitHub App model: the bot's advice
+  is weaker or differently-oriented on that PR than intended. It does **not** grant
+  the PR repository permission, exfiltrate a secret (no repo secret is in the
+  review path at all), or block or force a merge — the review remains advisory.
+  The mitigation is the same as for any PR that edits CI workflows: human review
+  should scrutinize changes to `.coderabbit.yaml`.
+- **No implicit privilege escalation**: The app cannot request scopes it was not
+  granted at install time, and it cannot modify its own permissions.
+
+The review is advisory — a human reviewer must still validate changes before merge
+— and the tool can be disabled at any time via GitHub's app management UI.
 
 ### How CI picks tests
 
@@ -215,7 +358,7 @@ component is missing. The full rules are in
 
 ## Testing
 
-Run the whole suite:
+CI runs the whole suite (do not run it locally):
 
 ```sh
 make test
@@ -227,6 +370,11 @@ Per-component:
 cd netguard && go test ./...
 cd gameaction && go test ./...
 cd gameproto && go test ./...
+cd gameversion && go test ./...
+cd telemetryschema && go test ./...
+cd themepkg && go test ./...
+cd bundlefetch && go test ./...
+cd i18n     && go test ./...
 cd operator && go test ./...
 cd api      && go test ./...
 cd agent    && go test ./...
@@ -244,8 +392,8 @@ The e2e suite runs against a real kind cluster. CI splits it into parallel
 buckets defined in `test/e2e/buckets.sh` — the `e2e bucket coverage` job fails on
 any test that isn't in one, so add new tests to a bucket.
 
-The two game-bot tests (`TestGameServer_MinecraftJavaBot_Joined`,
-`TestGameServer_TerrariaBot_Joined`) boot a real game server and run a
+The game-bot tests (the `bot-fast` bucket, for example
+`TestGameServer_MinecraftJavaBot_Joined`) boot a real game server and run a
 headless protocol bot as a **Job inside the cluster**, dialing the game
 Service's DNS name — the same network path a real in-cluster client uses —
 rather than tunnelling through `kubectl port-forward`.
@@ -262,8 +410,8 @@ works.
 The bot is built from `test/e2e/Dockerfile` into `gameplane-test/gameprobe:e2e`
 by the `e2e-gameprobe` bake target (`containers/docker-bake.hcl`). That target sits outside the `e2e` bake
 group so only the game-bot job pays to build it, and `deploy/kind/e2e.sh`
-side-loads it into the cluster when present. The `e2e game bot (kind)` CI job
-is now blocking rather than advisory.
+side-loads it into the cluster when present. The `e2e game bot / <test> (kind)`
+CI jobs are blocking rather than advisory.
 
 The `ingress-nginx smoke (kind)` CI job is separate from the buckets above: it
 boots a Kind cluster on the same node config `make dev-up` uses and applies
@@ -492,7 +640,8 @@ package (most recently `charts/gameplane-crds`), or right after it if the
 qualification stops there, make the package public under GHCR → package →
 *Package settings* → *Change visibility*, then re-run the failed jobs. The
 `github-release` job handles re-runs, so the tag doesn't need to be moved. The
-full list of packages is in [`install.md`](install.md).
+packages are the component images in the matrix of `release.yaml`, the two charts
+and the module bundles.
 
 ## Community Visibility & Outreach
 

@@ -86,11 +86,11 @@ The dashboard (`web/`) builds its UI on **HeroUI** (`@heroui/react`, `@heroui/st
 
 - **HeroUI base components** — imported directly from `@heroui/react` (Button, Card, Modal, Table, Tabs, Chip, Alert, Dropdown, Popover, and the rest of the library) wherever a screen needs a stock form control, layout primitive, or overlay.
 - **Gameplane compositions** (`web/src/components/ui/`) — HeroUI components pre-wired with Gameplane's brand tokens, copy, and behavior for patterns that recur across the dashboard, grouped by role:
-  - *Authenticated shell*: `AppShell`, `Sidebar`, `TopBar`, `Breadcrumbs`, `NotificationsPanel`, `GlobalSearch`, `AppearanceToggle`, `AppLoadingSkeleton`
-  - *Status & data display*: `StatCard`, `PhaseChip`, `Meter`, `Sparkline`, `GameIcon`, `SlackIcon`, `ResourceInput`, `ProvenanceBadge`
-  - *Feedback surfaces*: `LoadingCard`, `ErrorCard`, `ErrorBanner`, `AuditIntegrityBanner`, `CaptureWarningBanner`
+  - *Authenticated shell*: `AppShell`, `Sidebar`, `TopBar`, `SettingsNav`, `Breadcrumbs`, `NotificationsPanel`, `GlobalSearch`, `AppearanceToggle`, `AppLoadingSkeleton`
+  - *Status & data display*: `StatCard`, `PhaseChip`, `Meter`, `Sparkline`, `GameIcon`, `SlackIcon`, `ResourceInput`, `StorageInput`, `ProvenanceBadge`
+  - *Feedback surfaces*: `LoadingCard`, `ErrorCard`, `ErrorBanner`, `AuditIntegrityBanner`, `CaptureWarningBanner`, `SafeModeBanner`, `TelemetryNotice`
   - *Dialogs, menus & overlays*: `ConfirmDialog`, `ConfirmAdminMappingDialog`, `RoleEditorModal`, `DropdownMenu`, `FilterPopover`, `PageHeader`, `RemovableGroupChip`
-  - *Admin dialogs* (`admin/`): `InviteUserDialog`, `EditUserDialog`, `ResetPasswordDialog`
+  - *Admin dialogs* (`admin/`): `InviteUserDialog`, `EditUserDialog`, `ResetPasswordDialog`, `SftpAccessDrawer`
 
 Brand tokens (orange accent, dark-default with light mode supported) map onto HeroUI's semantic token layer — see `specs/done_014-heroui-web-rebuild/contracts/theme-tokens.md` for the mapping and `web/specs.md`'s "HeroUI Component Layer" section for the full component inventory. Design changes still originate in `design.fig` (CLAUDE.md rule 1) before either layer is touched in code.
 
@@ -182,6 +182,7 @@ it; a stopped server reads `Suspended`.
 
 For real-game retry budgets, concurrent cold joins and operator-restart
 evidence, see [qualifying simultaneous cold joins](wake-qualification.md).
+To set it up, see [idle sleep and wake](idle-sleep.md).
 
 Opt-in per server via `spec.idle`. Every reconcile the operator decides, from
 the object alone, whether idle time is accruing:
@@ -642,7 +643,7 @@ flowchart LR
   browser credentials are not forwarded. The gateway exposes only allowlisted
   operations in configured namespaces and bounds active stream lifetimes.
 - **Agent → K8s**: in-pod ServiceAccount, scoped to updating its owning GameServer's status.
-- **Operator → K8s**: The operator's Kubernetes RBAC enforces a principle of least privilege across two layers. **Cluster-wide:** The operator's ServiceAccount holds a ClusterRole granting get/list/watch on Gameplane CRDs, Secrets, ConfigMaps, Services, PVCs, Pods, ServiceAccounts, Roles/RoleBindings, VolumeSnapshots and NetworkPolicies; writes are restricted to the cluster-scoped CRDs (GameTemplate CRUD, Module update/patch and finalizers), to CRD `/status` subresources, and to Events. **Namespace-scoped:** A Role in each managed namespace (`gameplane-games` by default, and any user-defined namespace) grants the operator create/update/patch/delete on GameServers, Backups, BackupSchedules, Restores, NetworkCaptures, StatefulSets, Deployments, Jobs, Services, PVCs, ConfigMaps, Secrets, ServiceAccounts, Roles/RoleBindings, NetworkPolicies and VolumeSnapshots, `update` on the GameServer, Backup, BackupSchedule and Restore finalizers, plus `pods/attach create` and `pods/ephemeralcontainers` get/patch/update. This split confines the operator's writes to its managed namespaces; it does not limit cluster-wide reads, including Secrets.
+- **Operator → K8s**: The operator's Kubernetes RBAC enforces a principle of least privilege across two layers. **Cluster-wide:** The operator's ServiceAccount holds a ClusterRole granting get/list/watch on Gameplane CRDs, ConfigMaps, Services, PVCs, Pods, ServiceAccounts, Roles/RoleBindings, workloads, Jobs, VolumeSnapshots and NetworkPolicies (not Secrets); writes are restricted to the cluster-scoped CRDs (GameTemplate CRUD, Module update/patch and finalizers), to CRD `/status` subresources, and to Events. **Namespace-scoped:** A Role in each managed namespace (`gameplane-games` by default, and any user-defined namespace) grants the operator create/update/patch/delete on GameServers, Backups, BackupSchedules, Restores, NetworkCaptures, StatefulSets, Deployments, Jobs, Services, PVCs, ConfigMaps, Secrets, ServiceAccounts, Roles/RoleBindings, NetworkPolicies and VolumeSnapshots, `update` on the GameServer, Backup, BackupSchedule and Restore finalizers, plus `pods/attach create` and `pods/ephemeralcontainers` get/patch/update. Secret reads are namespace-scoped too: the managed game namespaces and the namespaces that hold the agent CA, module credentials and cluster kubeconfigs. This split confines the operator's writes to its managed namespaces; it does not limit its other cluster-wide reads.
 - **Operator/Agent → external fetches**: a shared dial-time SSRF guard
   (`netguard/`) refuses cloud-metadata and other unroutable-for-the-caller
   addresses — permissive for the operator's admin-configured ModuleSource
@@ -682,7 +683,7 @@ flowchart LR
   project's default receiver (`telemetry.gameplane.net`); the bundled receiver
   (`api.telemetry.receiver.enabled`) and any other URL replace it. The
   receiver keeps daily aggregates in SQLite, serves a token-protected
-  dashboard on a separate port, and can expose a public five-count summary.
+  dashboard on a separate port, and can expose a public four-count summary.
   See [install.md](install.md#telemetry) and
   [telemetry-provider.md](telemetry-provider.md).
 - **Operator → capture-sidecar [optional]**: network packet capture sidecar

@@ -29,6 +29,8 @@ Wake-on-connect daemon that runs as a replacement pod for dormant game servers. 
 - Does **not** validate game-specific rules or enforce RBAC — those are handled by the game pod and/or API when it's up.
 - Does **not** implement protocol parsing itself — uses the gameproto registry of Classifier implementations for protocol-specific dispatch. Protocols without a Classifier fall back to the generic heuristic.
 - Does **not** filter or modify traffic — handshake replay and bidirectional proxying preserve the exact byte stream.
+- Does **not** persist state across restarts: the sentinel is stateless; the operator and game pod carry state.
+- Does **not** manage DNS or load balancing: the operator's Service and Kubernetes DNS handle routing.
 
 ## Directory & package layout
 
@@ -41,6 +43,9 @@ sentinel/
 ├── wake_load_test.go # Mixed TCP/UDP outage, recovery, cold start and drain fixture
 ├── wake_budget_test.go # Wake/join budgets, UDP worker and session regressions
 ├── udp_wake.go      # Capacity-one coalescing UDP wake worker
+├── readiness_linux_test.go # Readiness socket and probe tests
+├── cmd/sentinel-ready/ # Readiness probe binary
+├── internal/readiness/ # Abstract Unix socket shared by sentinel and probe
 ├── Dockerfile       # Image build (sets Version at compile time)
 ├── go.mod           # Dependencies: k8s.io/client-go, k8s.io/apimachinery, github.com/GameplanePanel/gameplane/gameproto
 ├── go.sum           # Locked versions
@@ -260,13 +265,14 @@ Each accepted TCP connection runs as a *session* under its own context, separate
 ## Dependencies
 
 **Stdlib:**
-- `bufio`, `bytes`, `context`, `encoding/json`, `fmt`, `io`, `log`, `crypto/rand`, `net`, `os`, `os/signal`, `strconv`, `strings`, `sync`, `syscall`, `time`.
+- `bufio`, `context`, `crypto/rand`, `encoding/json`, `errors`, `fmt`, `io`, `log`, `net`, `os`, `os/signal`, `strconv`, `strings`, `sync`, `sync/atomic`, `syscall`, `time`.
 
 **Kubernetes:**
-- `k8s.io/apimachinery/pkg/apis/meta/v1` — metav1 types (PatchOptions, GetOptions).
+- `k8s.io/apimachinery/pkg/api/errors`: API status checks for wake retries.
+- `k8s.io/apimachinery/pkg/apis/meta/v1` — metav1 types (PatchOptions).
 - `k8s.io/apimachinery/pkg/runtime/schema` — schema.GroupVersionResource.
 - `k8s.io/apimachinery/pkg/types` — types.MergePatchType.
-- `k8s.io/client-go/dynamic` — dynamic client for get/patch.
+- `k8s.io/client-go/dynamic` — dynamic client for the annotation patch.
 - `k8s.io/client-go/rest` — in-cluster configuration.
 
 **Gameplane:**
@@ -306,7 +312,7 @@ Each accepted TCP connection runs as a *session* under its own context, separate
 - **Wake availability:** `wake_budget_test.go` covers a hanging HTTP API, shared failure and retry, the total join deadline, worker cancellation/coalescing, successful gameplay beyond the join deadline, and receiving a 101-datagram burst while wake is stalled. CI logs elapsed receive time; this fixture does not establish a production capacity ceiling.
 - **Registry dispatch:** `TestRegistryProtocolDispatchMinecraftJoinWakes`, `TestRegistryProtocolDispatchMinecraftStatusPingNoWake`, `TestRegistryProtocolDispatchTerrariaJoinWakes`, `TestRegistryProtocolDispatchUnknownNoWake`, `TestRegistryProtocolReplayConsumedBytes` verify registry lookup, Classifier.Classify invocation, protocol-agnostic join/status/unknown handling, and consumed-byte replay.
 - **Startup validation:** `TestParsePortsConfigRejectsUnknownProtocol` verifies that unknown protocol names cause a fatal startup error with a clear message listing available protocols.
-- **Generic handlers:** `TestHandleGenericWakesOnConnect`, `TestHandleGenericClosesSilentlyOnDeadline` verify generic TCP (always join), generic UDP bounce (no message).
+- **Generic handlers:** `TestHandleGenericWakesOnConnect`, `TestHandleGenericClosesSilentlyOnDeadline` verify generic TCP (always join), silent close on deadline (no bounce message).
 - **Clean-close logging (F-182):** `TestHandleTCPConnectionDoesNotLogCloseOfAlreadyClosedConn` verifies that closing a connection already closed by clean shutdown (`errors.Is(err, net.ErrClosed)`) is not logged as an error.
 - **TCP listener:** `TestRunShutsDownOnContextCancel`, `TestRunReturnsErrorOnListenFailure`, `TestServeTCPBoundsConcurrentHandlers` verify clean shutdown, error reporting, semaphore enforcement.
 
@@ -319,20 +325,10 @@ Each accepted TCP connection runs as a *session* under its own context, separate
 
 **Coverage gate:** 70% (enforced by `.testcoverage.yml`). The gap includes error paths in listener setup (already covered at a higher level by error-reporting tests) and some configuration edge cases.
 
-## Non-goals (What Sentinel Does NOT Do)
-
-- **Does not run the game server.** The operator starts the real pod; sentinel is a placeholder.
-- **Does not authenticate players.** Join classification is protocol-based, not credential-based.
-- **Does not enforce game-specific rules.** RBAC, player caps, banned players, etc. are the game server's responsibility.
-- **Does not modify game traffic.** Handshake replay and proxying are bit-for-bit preserving.
-- **Does not persist state across restarts.** Sentinel is stateless; the operator and game pod carry state.
-- **Does not implement protocol parsing.** Uses the gameproto Classifier registry for protocol-specific dispatch. Games without a registered Classifier fall back to the generic heuristic.
-- **Does not manage DNS or load balancing.** The operator's Service and Kubernetes DNS handle routing.
-
 ## References
 
 - **`operator/internal/controller/gameserver_sentinel.go`** — operator controller that manages sentinel deployment, RBAC, configuration via environment variables.
-- **`test/e2e/*_bot_e2e_test.go`** and **`test/e2e/wake_on_connect_e2e_test.go`** — e2e tests that launch real game clients (minecraft-launcher, tshock, etc.) to verify join handshake replay and server wake with registry-based dispatch.
+- **`test/e2e/wake_on_connect_e2e_test.go`** and **`test/e2e/hostport_wake_e2e_test.go`**: e2e tests of wake-on-connect on a cluster: a status ping does not wake a sleeping server, a login does.
 - **`gameproto/classifier.go`** — Classifier interface, ClassificationResult type, and protocol registry; defines the contract that all game protocol parsers implement.
 - **`gameproto/registry.go`** — gameproto registry: central lookup structure (Lookup, ListRegistered) mapping protocol names to Classifier implementations.
 - **`gameproto/specs.md`** — detailed handshake codec, replay contract, and Classifier interface specification.

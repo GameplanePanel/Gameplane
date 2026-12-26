@@ -33,6 +33,7 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | **Bundlefetch** | `bundlefetch/specs.md` | Shared OCI client, cosign verifier core and git/HTTP/local/OCI fetch code used by the operator's module sources and the API's theme sources; no Kubernetes imports (spec 043). |
 | **MCP-Server** | `mcp-server/specs.md` (submodule `GameplanePanel/mcp`) | Read-only Model Context Protocol server exposing cluster state to AI tools. |
 | **SFTP** | `sftp/specs.md` (submodule `GameplanePanel/sftp`) | Optional SFTP endpoint for game server files. Every login and file operation goes to the API as the signed-in user ([`docs/sftp.md`](sftp.md)). |
+| **DNS** | `dns/specs.md` (submodule `GameplanePanel/dns`) | Optional DNS hub and per-provider record managers that publish server hostnames (spec 046, [`docs/dns.md`](dns.md)). |
 
 ## Shared Libraries & Tooling
 
@@ -59,6 +60,10 @@ This document is the **first stop** for AI agents modifying or extending Gamepla
 | Translations, language packs, localized server or module messages (i18n) | `docs/translating.md`, `specs/done_019-localization-language-packs/contracts/` (`pack-format.md`, `server-messages.md`, `i18n-api.md`, `module-locales.md`, `check-tool.md`), and the Internationalization section of `web/specs.md` |
 | CI test selection: which jobs, packages and tests a PR runs (`hack/ci_scope.py`, `hack/check_changed_coverage.py`, `test/e2e/suite-components.json`, the `changes` job in `.github/workflows/ci.yaml`) | `docs/contributing.md` ("How CI picks tests"), `specs/done_023-change-based-test-selection/contracts/` (`ci-scope-cli.md`, `suite-components.md`, `changed-coverage.md`) |
 | Add a CRD field | `operator/specs.md`, `AGENTS.md` (rule 7 and "Common workflows"), `docs/architecture.md` |
+| Change modpacks (`operator/internal/controller/gameserver_modpack.go`, `api/internal/handlers/registry_modpack.go`, `web/src/routes/tabs/Modpacks.tsx`) | `docs/modpacks.md`, `docs/module-authoring.md` ("Modpacks") |
+| Change custom game versions (`gameversion/`, `operator/internal/controller/gameserver_version.go`) | `docs/custom-game-versions.md`, `gameversion/specs.md` |
+| Change idle sleep or shutdown time (`operator/internal/controller/gameserver_idle.go`, `web/src/routes/tabs/settings/Lifecycle.tsx`) | `docs/idle-sleep.md`, `docs/server-shutdown.md`, `docs/architecture.md` |
+| Change network capture (`capture-sidecar/`, `operator/internal/controller/networkcapture_*.go`, `api/internal/handlers/capture*.go`) | `docs/network-capture.md`, `docs/security.md` ("Network Capture Security Exception") |
 | Add an API route | `api/specs.md`, `docs/security.md`, `web/specs.md` (client-side code in `web/src/lib/api.ts`) |
 | Add or change a dashboard screen | `web/specs.md`, `docs/layout.md` (web app), `assets/design-export/MANIFEST.md`, `docs/contributing.md` ("Design first for UI changes") |
 | Add or change a game module | `docs/module-authoring.md`, `modules/<game>/specs.md` (module repo) |

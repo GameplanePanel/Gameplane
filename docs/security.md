@@ -86,7 +86,7 @@ Two modes, configurable independently:
 - **Local accounts** — argon2id (64 MiB, t=3, p=2) password hashing.
   Session cookies are HttpOnly, Secure, SameSite=Lax. The database stores only a SHA-256 digest of the session cookie value, so a leaked database or backup does not yield usable session cookies; the digest itself is rejected if presented as a cookie. CSRF protection
   via a double-submit `X-Gameplane-CSRF` header on mutating requests.
-- **OIDC** — Keycloak, Google, GitHub, any RFC-7519 compliant IdP.
+- **OIDC** — Keycloak, Authentik, Google, and other OpenID Connect providers.
   State validated through a short-lived cookie; `id_token` signature
   verified against the provider's JWKS.
 
@@ -106,8 +106,8 @@ requests from the previous session. Downloads already handed to the browser
 remain in its download manager. Changing accounts cannot erase a saved file.
 
 On first OIDC login for a subject, Gameplane creates a user row. Without
-role mappings the role is `viewer` and admins must promote new OIDC users
-manually; with role mappings the role comes from the user's IdP groups (see
+role rules, new users are refused unless the provider's fallback names a role;
+with role rules the role comes from the user's IdP groups (see
 [Install-Time OIDC Role Mappings](#install-time-oidc-role-mappings)).
 
 ### Dashboard-managed providers
@@ -353,32 +353,21 @@ intended for local `kind` development where mTLS is overkill.
 The chart defaults suit a homelab, where one admin owns the cluster and every
 game server on it. They are not the settings for a shared cluster whose tenants
 do not trust each other. [`charts/gameplane/examples/hardened-hosting-values.yaml`](../charts/gameplane/examples/hardened-hosting-values.yaml)
-collects the stricter choices in one values file. Copy it, replace every
-placeholder address, and pass it with `-f`.
+collects the stricter choices in one values file. The settings and their defaults
+are in
+[hardened multi-tenant hosting](hardened-multi-tenant.md#defaults-and-hardened-values).
 
-| Setting | Homelab default | Hardened profile | Why |
-|---|---|---|---|
-| `networkPolicies.strict` | `false` | `true` | Fails closed unless real kubelet and API server addresses are given. |
-| `networkPolicies.tenantIsolation` | `false` | `true` | Baseline policies per tenant namespace, no cross-tenant traffic. See [Tenant network profile](#tenant-network-profile). |
-| `networkPolicies.gameEgress.enabled` | `true` | `false` | Game pods get no general egress; approved destinations are opened explicitly. |
-| `operator.gameNamespaces` | `[]` | one namespace per tenant | Separate quotas, Secrets and policies per tenant. |
-| `api.trustedProxies` | every private range | the ingress controller's range | See [Client IP extraction](#client-ip-extraction-from-forwarded-headers). |
-| `operator.allowedImageRegistries` | `[]` (any registry) | an approved list | Limits where a server's game and agent images may pull from: an admin's image override and the images of the GameTemplate it runs (template, selected version, agent override). Include the registries of the modules you use. |
-| `image.digests` | `{}` (tags) | the release's `image-digests.yaml` | See [Released images](#released-images-digests-sbom-and-provenance). |
-| `api.telemetry.enabled` | `true` | `false` | Hard off for privacy-sensitive hosting. |
-
-Signature verification of the official module and theme catalogs is on by
-default in every profile. The profile does not change the shared process
-namespace between a game container and its agent, described under
-[Pod security](#pod-security): for tenants that must not be able to affect
-each other even after a game process is compromised, run their servers on
-separate nodes or separate clusters.
+The profile does not change the shared process namespace between a game
+container and its agent, described under [Pod security](#pod-security): for
+tenants that must not be able to affect each other even after a game process is
+compromised, run their servers on separate nodes or separate clusters.
 
 ## NetworkPolicies
 
 The bundled panel database (`api.db.driver=postgres` without a connection of
 your own, [Database](install.md#database)) gets its own policy, `gameplane-db`,
-in the release namespace. Only the API Pods reach PostgreSQL (port 5432). The
+in the release namespace. Only the API Pods and the chart's database backup and
+restore Jobs reach PostgreSQL (port 5432). The
 copies reach each other for replication, and CloudNativePG's own Pods reach
 the copies' PostgreSQL and status ports (5432, 8000), in whatever namespace
 CloudNativePG runs. With `serviceMonitors.enabled`, the namespaces selected by
@@ -471,6 +460,10 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   control-plane namespace) to reach every game pod's agent on TCP port 8090.
   The API proxies console/files/logs/players; the operator calls `/quiesce`
   before backups.
+- `allow-api-to-files`: allows the API and operator pods to reach the
+  file-only pods of stopped servers on TCP 8090.
+- `allow-api-to-archive-workers`: allows only the API to reach the backup
+  archive workers on TCP 9443.
 - `allow-api-to-capture` — rendered only when `capture.enabled=true`; allows TCP
   9091 to game pods from this release's operator and enabled API pods in the
   control-plane namespace. Both the namespace and pod selectors must match.
@@ -531,13 +524,24 @@ When `networkPolicies.enabled=true` (default) the chart applies:
   playit relay pods (labelled `gameplane.local/tunnel-provider: playit`) the
   same apiserver addresses as `allow-agent-to-apiserver`, on TCP 443 and
   6443, so they can publish their assigned address.
+- `allow-backup-restore-egress`: (`networkPolicies.backupEgress.enabled`, on
+  by default) allows backup and restore Job pods to reach their repository:
+  any IPv4 address on TCP 443 and 22 unless `toCIDRs` or `ports` narrow it.
+- `allow-sentinel-ingress` and `allow-sentinel-to-apiserver`: let players
+  (the `gameIngress` sources) reach a wake sentinel, and the sentinel reach
+  the apiserver. Outside `tenantIsolation`, `allow-sentinel-to-game` and
+  `allow-sentinel-to-game-egress` also open all ports between sentinels and
+  games whose template has not opted into sentinel isolation.
+- `allow-prometheus-to-tunnel`: rendered with the same setting as
+  `allow-prometheus-to-agent`; lets Prometheus reach a tunnel pod's metrics on
+  TCP 8091.
 
 **Note:** `default-deny-egress` applies to all pods in the games namespace
 (`podSelector: {}`), while `allow-agent-to-apiserver` and
 `allow-game-public-egress` only select game pods labelled
 `app.kubernetes.io/name: gameplane-game`. Any pod in the games namespace
-without that label receives DNS-only egress (connecting to kube-dns on port
-53). Do not place helper or debug pods in the games namespace expecting them
+that no other policy above selects receives DNS-only egress (connecting to
+kube-dns on port 53). Do not place helper or debug pods in the games namespace expecting them
 to route traffic—place them in a different namespace instead.
 
 ## Pod security
@@ -602,6 +606,8 @@ enabled for metrics: processes in one Pod still share a trust boundary.
 isolation. Restricted is not a safe sandbox for hostile modules.
 
 ### Network Capture Security Exception
+
+How to use it: [Network capture](network-capture.md).
 
 The legacy optional network capture feature [optional] (see
 [`docs/roadmap.md`](roadmap.md)) adds an ephemeral sidecar container to game pods when
@@ -1287,158 +1293,7 @@ implemented today; tracked in [`roadmap.md`](roadmap.md).
 
 ## GitHub Actions supply chain and CI security
 
-Gameplane's release binaries and container images are built via GitHub Actions.
-The CI pipeline is a trust boundary: compromised build steps can inject malicious
-code into what users deploy. Several controls harden the pipeline:
-
-### Action pinning and mutable-tag defense
-
-External GitHub Actions in `.github/workflows/` and `.github/actions/` are pinned
-to a 40-character commit SHA with an inline `# vX.Y.Z` semver comment, never to
-a mutable tag like `@v4`. The threat this closes: a compromised or malicious
-action maintainer can repoint the tag at new code, giving arbitrary code execution
-inside CI with that workflow's `GITHUB_TOKEN` privileges — a supply-chain attack
-on the entire user base.
-
-Pinning to an immutable commit SHA is enforced mechanically by the `zizmor` linter
-in the `workflow-lint` job (`.github/zizmor.yml` config). Dependabot's
-`github-actions` ecosystem entry maintains pins through reviewable pull requests,
-so the operational trade-off — pins grow stale and miss security updates — is
-managed rather than ignored: every update lands as a visible, auditable PR before
-it ships.
-
-### Least-privilege token grants and scope confinement
-
-The threat: a compromised or buggy build step can use the full scope of the
-`GITHUB_TOKEN`. An over-broad top-level `permissions` grants those scopes to
-every job and step, multiplying the blast radius.
-
-The defense: `.github/workflows/ci.yaml` and `release.yaml` now grant
-`permissions: {contents: read}` at the top level — the minimum viable scope —
-and elevate scopes only on the specific job(s) that need them, in an explicit
-per-job `permissions` block. Concrete reductions from earlier config:
-
-- **ci.yaml**: `statuses: write` (needed only for the `web` job to mark PR
-  checks) was inherited by every job; it now lives on `web` alone.
-- **release.yaml**: top-level `permissions` was `{contents: write}`, granting
-  write access to every release job; it is now `{contents: read}` at the top,
-  with `contents: write` elevated only to the `github-release` job.
-
-Every job in every workflow has an explicit `timeout-minutes` to bound the
-duration a compromised job can run (see below).
-
-### Expression injection and shell-escaping discipline
-
-The threat: attacker-controlled PR text — `github.event.pull_request.title`,
-`.body`, `github.head_ref` — can be interpolated directly into a `run:` shell
-body without quoting, giving arbitrary shell execution. A malicious PR title
-like `"; rm -rf /; #"` then becomes a command.
-
-The safe pattern: pass attacker-controlled values through the `env:` block and
-reference them as quoted shell variables (`"$VAR"`, not `$VAR`), so they are
-treated as data, not code. Example:
-
-```yaml
-env:
-  PR_TITLE: ${{ github.event.pull_request.title }}
-run: echo "Title is: \"$PR_TITLE\""
-```
-
-The `actionlint` linter (run in the `workflow-lint` job) detects the unsafe form
-— direct interpolation of `github.event.*` or `github.head_ref` into `run:` —
-and rejects it. This repo does not use `pull_request_target` (the trigger that
-runs workflows on untrusted fork code with the base repo's `GITHUB_TOKEN`),
-closing the attack surface entirely: `pull_request_target` was designed for
-workflows that *must* access repo secrets (e.g., automated releases), but it
-introduces risk if any step trusts PR body content as code.
-
-### Timeouts as denial-of-service and cost bounds
-
-Every job carries an explicit `timeout-minutes` to bound job duration. The threat
-is twofold: a compromised job could hang indefinitely (DoS on CI capacity and
-cost), and a build failure could leave a job in a partially-modified state if the
-termination is not clean.
-
-Default timeout budget is ≤30 minutes. Documented exceptions with inline
-justification comments:
-
-- The e2e jobs in ci.yaml run at 15 to 105 minutes: most buckets at 60 or 75 minutes (the `e2e-go` jobs use a
-  `job_timeout` matrix value), `e2e-upgrade` at 85 and `e2e-postgres` at 105.
-  E2E test suites on kind clusters are inherently slow; the budgets are measured
-  from prior runs.
-- **release.yaml**: the `images` job runs at 45 minutes.
-- **publish-edge.yaml**: the `images` job runs at 35 minutes (measured 31-minute
-  historical max for full image build and push across all components).
-- **design-export.yaml**: the `export` job runs at 90 minutes (no inline justification comment yet).
-- **qualify-release.yaml**: the `consumer` job runs at 50 minutes (no inline justification comment yet).
-- **race-weekly.yaml** allows 45 minutes for a cold build and the full Go suite with the race detector.
-  Both scheduled and manual runs check out `master` for the release report. The API and `gp-module` jobs
-  load the game templates pinned by that checkout before testing.
-- **stability.yaml**: the `soak` job runs at 355 minutes. It runs once a month and by hand, never on a
-  pull request, and its load phase alone lasts as long as the `duration` input asks for, by default 4 hours.
-- **scalability.yaml**: the `bench` job runs at 75 minutes. It runs once a month and by hand, and measures three
-  fleet sizes of about 8 minutes each after 8 minutes of setup.
-
-### Diagnostics redaction and secret confinement
-
-The threat: CI failures on a public repository produce world-readable artifacts
-(downloaded test logs, pod state dumps, `$GITHUB_STEP_SUMMARY` markdown). Any
-unredacted secret — a pod env var, a log line, a manifest dump — becomes public
-and compromised immediately. Multi-cluster environments and complex setups make
-this harder to spot: a cluster dump is hundreds of lines and secrets can hide in
-labels, annotation values, or environment variable lists.
-
-The defense: `.github/actions/dump-cluster-state/action.yml` applies a `redact()`
-filter at **every** emit boundary — before any data reaches `$GITHUB_STEP_SUMMARY`,
-before any artifact is uploaded, before logs are written. The filter is
-**conservative**: it redacts *values* (preserving *keys* so dumps stay debuggable)
-by matching known patterns:
-
-- Labelled key/value pairs: any value for keys containing `password`, `passwd`,
-  `token`, `secret`, `api`, `key`, `bearer`, or `authorization`
-  (case-insensitive, with optional dashes/underscores).
-- Bare tokens: JWT-shaped values (`eyJ...`), PEM private-key blocks.
-
-An important limitation: **redaction is pattern-based and therefore best-effort.**
-A credential in an unrecognised shape — a long hex string, a custom token format,
-or a value buried in a JSON log without a recognisable key — may not be caught.
-No Kubernetes Secret object is ever collected into dumps (the action only runs `kubectl get all -A`, `get jobs`, `describe pods`, pod and container queries, and `logs`, plus `helm history gameplane` when `include-helm-history` is true; none of these read Secrets, but reviewers should inspect the Helm history output like the rest of the dump), so high-entropy database passwords and
-OIDC secrets bound to the pod via Secrets are outside the dump scope entirely.
-
-Operators should: treat CI artifacts as sensitive (not suitable for sharing with
-untrusted parties without review), verify no live credentials appear in failures,
-and rotate any that do immediately. This is not a substitute for not logging
-credentials in the first place.
-
-### Automated code review and trust model
-
-Optional feature: the repository uses the **CodeRabbit GitHub App** for automated
-code review (configured in `.coderabbit.yaml`). The app is structurally safer than
-a self-hosted API-key reviewer:
-
-- **No repository secret in untrusted job**: A self-hosted API-key reviewer would
-  require placing a repository secret (e.g., `ANTHROPIC_API_KEY`) inside a job
-  that checks out untrusted fork code. If the fork is malicious, it can
-  exfiltrate the secret from `$GITHUB_TOKEN`, env vars, or the runner's
-  filesystem. The CodeRabbit app is a GitHub App, not a personal API key — it
-  integrates via GitHub's OAuth flow and never places a repository secret
-  alongside untrusted code.
-- **PR content treated as data, not instructions**: Review is advisory (cannot
-  block a merge) and does not execute instructions from PR body, title, or branch
-  name. However, the app's configuration (`.coderabbit.yaml`) is read from the
-  PR's HEAD branch — meaning a pull request, including one from a fork, can modify
-  `path_instructions` and `labeling_instructions` and thereby change how the review
-  is conducted. This is a real limitation of the GitHub App model: the bot's advice
-  is weaker or differently-oriented on that PR than intended. It does **not** grant
-  the PR repository permission, exfiltrate a secret (no repo secret is in the
-  review path at all), or block or force a merge — the review remains advisory.
-  The mitigation is the same as for any PR that edits CI workflows: human review
-  should scrutinize changes to `.coderabbit.yaml`.
-- **No implicit privilege escalation**: The app cannot request scopes it was not
-  granted at install time, and it cannot modify its own permissions.
-
-The review is advisory — a human reviewer must still validate changes before merge
-— and the tool can be disabled at any time via GitHub's app management UI.
+How the build pipeline is protected (action pinning, token scopes, untrusted pull request text, redaction of CI output) is described in [contributing.md](contributing.md#supply-chain-and-ci-security).
 
 ## Telemetry
 
@@ -1629,7 +1484,7 @@ The optional MCP server (`mcpServer.enabled`, see [`mcp-server/README.md`](https
 is strictly read-only: no tool it exposes can create, update, patch, delete,
 or apply anything. It runs in one of two modes.
 
-- **Per-user mode.** A user creates a personal MCP token in the dashboard and
+- **Per-user mode.** A user creates a [personal MCP token](mcp-tokens.md) in the dashboard and
   runs the MCP client on their own machine. The client reads only through the
   API, with the user's roles, namespace grants and per-cluster grants. The API
   accepts an MCP token only for `GET` and `HEAD` on a fixed list of read routes. The
@@ -1828,12 +1683,13 @@ Access to cluster credentials is protected by several layers:
 ## Install-Time OIDC Role Mappings
 
 When OIDC authentication is configured at install time via Helm values
-(`api.oidc.groupsClaim`, `api.oidc.roleMappings`, `api.oidc.defaultRole`) (since v0.3.0), <!-- doc-versions: historical -->
+(`api.oidc.groupsClaim`, `api.oidc.roleMappings`, `api.oidc.defaultRole` since v0.3.0, `api.oidc.roleRules` since v0.5.0), <!-- doc-versions: historical -->
 Gameplane automatically assigns roles to users based on their OIDC provider's
 group/role claims on every login. This eliminates the need for a bootstrap-admin
 account in OIDC-only deployments — an operator can configure group mappings at
 install time and the first user to log in receives the correct role immediately.
-The security model consists of:
+The settings and their worked examples are in
+[oidc.md](oidc.md#sso-group-role-rules). The security model consists of:
 
 ### Trust Chain: IdP Group Membership → Gameplane Roles
 
@@ -1850,24 +1706,14 @@ and monitoring for suspicious group additions.
 
 ### Helm-Seeded Values vs. Database Overrides (Hybrid Model)
 
-Install-time values (`api.oidc.roleMappings.*`) seed the role-mapping policy in
-the database when the API starts. An admin can then override one or more roles'
-group lists through the dashboard (`PUT /admin/config/auth` with `helmOverride`)
-at runtime, without restarting the API or re-running Helm. Each role's effective
-mapping is determined independently:
-
-- **Database override present** (even if an empty list `[]`): That list is the
-  effective mapping for that role, used on every login. An empty list means
-  "nobody maps to this role from any group" — a valid and meaningful override
-  distinct from "no override set."
-- **Database override absent**: The Helm-seeded value is the effective mapping for
-  that role.
-
-When an operator runs `helm upgrade` and changes a Helm value (`api.oidc.roleMappings.*`),
-the new value updates the seed — but it does NOT overwrite a database override that
-has already been set for that role. The override persists until explicitly reset via
-the dashboard (`DELETE /admin/config/auth/role-mappings/{role}`). This is deliberate:
+An admin can override the Helm role rules and fallback from the dashboard, at runtime
+and without re-running Helm (see
+[Managing Role Mappings from the Dashboard](oidc.md#managing-role-mappings-from-the-dashboard)).
+A later `helm upgrade` changes the Helm values but does **not** overwrite an override
+that is already set. The override stays until an admin resets it. This is deliberate:
 Helm upgrades should not silently undo admin customizations made through the UI.
+In the old per-role form an override with an empty list (`[]`) is valid and means
+"nobody maps to this role from any group".
 
 Consequences for operators: the effective role mappings in the dashboard may not
 match what is in `values.yaml` after one or more roles have been dashboard-overridden.
@@ -1877,52 +1723,26 @@ shows any database overrides) rather than relying on Helm values alone.
 
 ### Most-Privileged-Match Rule Across Sources (Per-Role Form Only)
 
-This section applies only to the old per-role form (`roleMappings` with admin,
-operator and viewer lists, seeded by Helm and overridden per role). A provider that
-uses the ordered `roleRules` list takes the role of the **first matching rule**
-instead, whatever its privilege (see "Re-evaluation on Every Login" below), and a
-dashboard `helmOverride.roleRules` replaces the whole Helm rule list rather than
-merging per role.
+The old per-role form gives a user the highest matching role; the ordered `roleRules`
+list gives the first matching rule, whatever its privilege. See
+[Precedence](oidc.md#precedence-most-privileged-match-wins-per-role-form-only).
 
-When resolving a user's role, Gameplane matches the user's groups against every
-role's effective mapping (seed + overrides merged) and assigns the **highest
-privilege match**: `admin` > `operator` > `viewer`. This is applied *after* the
-per-role merge of Helm seed and database override, so a user matching both an
-overridden (database-managed) viewer group *and* a Helm-seeded admin group still
-resolves to `admin`.
+Overriding a lower role does **not** revoke a higher one: a user who still matches a
+Helm-seeded `admin` group resolves to `admin` even after the `viewer` list was
+overridden. To take access away, change the list or rule that grants it.
 
-Overriding a lower role does **not** revoke a higher one. Example: if the database
-overrides the `viewer` list to `[]` (nobody maps to viewer), but the Helm-seeded
-`admin` list is `["admins"]`, a user in the "admins" group still resolves to `admin`
-on the next login — the admin mapping was never overridden.
+This differs when Helm seeds `roleRules` and an admin sets an old-form override in the
+dashboard. The first matching rule then decides, and the override's groups go ahead of
+the remaining seeded rules: a user in both the overridden `viewer` list and a seeded
+`admin` rule resolves to `viewer`.
 
 ### Re-evaluation on Every Login
 
-On each OIDC login, Gameplane:
-
-1. Extracts the user's group membership from the OIDC token's group claim (configured
-   via `api.oidc.groupsClaim`; defaults to `"groups"`).
-2. Reads the provider's ordered role rules (`roleRules`, from the dashboard provider
-   or the Helm provider; the old `roleMappings` keys are read as rules in the order
-   admin, operator, viewer).
-3. Takes the role of the first rule whose group the user is in. Any role may be named,
-   built-in or custom. Groups are matched exactly and case-sensitively.
-4. If no rule matches, uses the provider's fallback `defaultRole` (`""` for viewer,
-   `deny` to refuse the sign-in, or any role name). A provider with no rules refuses
-   new users unless `defaultRole` names a role; existing users keep their role.
-5. Looks up the user's stored role source (`sso`, `sso_pending` or `manual`) and applies
-   the result as described below.
-
-Role source decides whether sign-in may change the stored role:
-
-- **`manual` (set by hand):** an admin set this role on the Users page or through the
-  users API. Sign-in keeps the stored role and never changes it. When the rule result
-  differs from it, or would have refused the sign-in, it is written to the audit log as
-  not applied.
-- **`sso` or `sso_pending`:** the rule result is applied, including demotion when the
-  user has left the mapped groups. `sso_pending` (returned to SSO control, not signed in
-  since) becomes `sso` at this sign-in.
-- **New user:** created with the rule result as its role and source `sso`.
+On each OIDC login, Gameplane reads the user's groups from the token and evaluates the
+provider's rules again, so a user who left a mapped group is demoted at the next
+sign-in. A role that an admin set by hand is never changed by a sign-in. The rules, the
+fallback and the role sources (`sso`, `sso_pending`, `manual`) are described in
+[Role Source and Sign-In](oidc.md#role-source-and-sign-in).
 
 A refused result (fallback `deny`, or a matched rule or fallback that names a role that
 no longer exists) refuses a new or SSO-managed user. The refusal is the same generic
@@ -1951,7 +1771,7 @@ decision. An existing manual administrator can still sign in with their stored
 role during an audit-write failure.
 
 If no rule and no old-form mapping is configured for a provider, new OIDC users receive
-the fixed `viewer` role and existing users' roles are never re-evaluated.
+an account only when `defaultRole` names a role, and existing users' roles are never re-evaluated.
 
 A delegated manager who would lose the last assigned or usable user-management grant retains the role. This is recorded as `guard_last_manager`. A verified demotion of an SSO-managed primary `admin` takes effect even if it leaves the panel without an administrator. Keep a tested local administrator or use [bootstrap recovery](#lockout-guard-and-break-glass).
 

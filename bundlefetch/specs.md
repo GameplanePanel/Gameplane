@@ -2,7 +2,7 @@
 
 **Status:** pre-v1 (spec 043)
 **Module / package:** `github.com/GameplanePanel/gameplane/bundlefetch` (packages `oci`, `verify`, `source`)
-**Dependencies:** `netguard` (in-repo), oras-go, go-containerregistry, cosign v3, sigstore-go, go-git, go-billy, `golang.org/x/{crypto,mod}`, `go-logr/logr`
+**Dependencies:** `netguard` (in-repo), oras-go, go-containerregistry, cosign v3, sigstore-go, go-git, go-billy, `golang.org/x/{crypto,mod,net}`, `go-logr/logr`
 
 ## Purpose
 

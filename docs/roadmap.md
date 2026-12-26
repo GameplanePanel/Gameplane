@@ -20,7 +20,8 @@ contains it.
 - **Tested capacity figures:** a 100-game tier under worker loss, cold starts and backup load ([#975](https://github.com/GameplanePanel/Gameplane/issues/975)), and packet loss and latency on relay routes ([#976](https://github.com/GameplanePanel/Gameplane/issues/976)). Until they are done, [the sizing guide](sizing.md) gives defaults and a method, not a tested number of servers. How the panel itself copes with many servers is measured on the [scalability page](scalability.md).
 - **PostgreSQL by default for new installs** ([spec 055](../specs/055-ha-postgres-default/spec.md)): the chart can already create the panel database with CloudNativePG ([PR #1393](https://github.com/GameplanePanel/Gameplane/pull/1393)), back it up every day ([PR #1395](https://github.com/GameplanePanel/Gameplane/pull/1395)) and keep its PostgreSQL version until you ask ([PR #1396](https://github.com/GameplanePanel/Gameplane/pull/1396)). This is opt-in and experimental, and ships in the next release. Making it the default for new installs, while existing SQLite installs stay as they are, is still to do.
 - **Split the Helm chart** ([spec 058](../specs/058-split-helm-chart/spec.md)): optional features such as monitoring, DNS, SFTP and the telemetry receiver move into add-on charts of their own, so the main chart stays under the size limit of a k3s `HelmChart` object. The pull requests are in review, starting with [PR #1437](https://github.com/GameplanePanel/Gameplane/pull/1437).
-- **Merged since v0.6.4, in the next release:** the operator keeps up with 1000 running servers ([PR #1370](https://github.com/GameplanePanel/Gameplane/pull/1370), [PR #1384](https://github.com/GameplanePanel/Gameplane/pull/1384)), a stability test and monthly scalability numbers ([PR #1376](https://github.com/GameplanePanel/Gameplane/pull/1376), [PR #1414](https://github.com/GameplanePanel/Gameplane/pull/1414)), audit events that survive crashes and S3 outages (within the retention limits in the [install guide](install.md)) ([PR #1373](https://github.com/GameplanePanel/Gameplane/pull/1373), [PR #1379](https://github.com/GameplanePanel/Gameplane/pull/1379)), a test report with every release ([PR #1371](https://github.com/GameplanePanel/Gameplane/pull/1371)), a [production install guide](production.md) and five new games ([PR #1375](https://github.com/GameplanePanel/Gameplane/pull/1375)).
+- **Encrypt every internal connection** ([spec 057](../specs/057-encrypt-internal-connections/spec.md)): every connection between two Gameplane parts uses mutual TLS, each part has its own certificate from one certificate authority, and each receiver lets in only the callers it expects. The pull requests are in review, starting with [PR #1455](https://github.com/GameplanePanel/Gameplane/pull/1455).
+- **Merged since v0.6.4, in the next release:** the operator keeps up with 1000 running servers ([PR #1370](https://github.com/GameplanePanel/Gameplane/pull/1370), [PR #1384](https://github.com/GameplanePanel/Gameplane/pull/1384)), a stability test and monthly scalability numbers ([PR #1376](https://github.com/GameplanePanel/Gameplane/pull/1376), [PR #1414](https://github.com/GameplanePanel/Gameplane/pull/1414)), audit events that survive crashes and S3 outages (within the retention limits in the [install guide](install.md)) ([PR #1373](https://github.com/GameplanePanel/Gameplane/pull/1373), [PR #1379](https://github.com/GameplanePanel/Gameplane/pull/1379)), a test report with every release ([PR #1371](https://github.com/GameplanePanel/Gameplane/pull/1371)), a [production install guide](production.md) and five new games ([PR #1375](https://github.com/GameplanePanel/Gameplane/pull/1375)). Security fixes: DNS public mappings, service annotations and probes that run a command are for admins only ([PR #1402](https://github.com/GameplanePanel/Gameplane/pull/1402), [PR #1425](https://github.com/GameplanePanel/Gameplane/pull/1425), [PR #1432](https://github.com/GameplanePanel/Gameplane/pull/1432)), a sign-in provider needs a role rule or a fallback role before it lets new accounts in ([PR #1410](https://github.com/GameplanePanel/Gameplane/pull/1410)), and the Secret of a git or HTTP theme source must name its URL ([PR #1401](https://github.com/GameplanePanel/Gameplane/pull/1401)).
 - **Code cleanup for v1** ([spec 028](../specs/028-split-big-packages/spec.md)): splitting the largest packages and files, with no change in behaviour. The tooling is merged; the moves have not started.
 
 ---
@@ -54,7 +55,6 @@ These have a written spec and no code yet. None of them blocks v1.
 - **Module addons** ([spec 054](../specs/054-module-addons/spec.md)): a game module can bring its own screens to each server. Rust comes first, with a rich player list, chat log, timed bans, scheduled commands and a live map; a smaller one for Minecraft Java follows.
 - **Safer restore of servers with several volumes** ([spec 048](../specs/048-safe-multivolume-restore/spec.md)): when restoring an uploaded archive fails partway, the server's old data is put back.
 - **Import Pterodactyl eggs** ([spec 056](../specs/056-egg-import/spec.md)): a panel admin gives Gameplane a Pterodactyl or Pelican egg and gets a normal game template, with the install step, config-line changes and stop methods eggs rely on.
-- **Encrypt every internal connection** ([spec 057](../specs/057-encrypt-internal-connections/spec.md)): every connection between two Gameplane parts uses mutual TLS, each part has its own certificate from one certificate authority, and each receiver lets in only the callers it expects.
 - **Changelog when updating a module** ([spec 059](../specs/059-module-update-changelog/spec.md)): the Modules page shows what changes before you update a module, for every version in between that has notes, says which versions have none, and warns about steps such as copying a world first. It starts after per-server access is merged.
 - **Shared code repositories** ([spec 051](../specs/051-shared-code-repos/spec.md)): one copy of the CRD types and small helpers that the split components repeat today. It starts after per-server access is merged.
 
@@ -293,64 +293,6 @@ Full list: [changelog](../CHANGELOG.md).
 
 ### Earlier releases (before v0.3.0) <!-- doc-versions: historical -->
 
-#### Multi-cluster: dashboard cluster selector (PR #107) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
-
-The initial dashboard selector routed requests to one cluster at a time. The
-[unified dashboard](unified-dashboard.md) now combines authorized resources with
-optional location filters; selection remains in node inventory administration.
-Server operations retain their own cluster and namespace. Pod logs and PTY
-WebSockets use that cluster's Kubernetes API.
-
-The [optional private agent gateway](multicluster-agent-gateway.md) supports RCON,
-game-file logs, file/player operations, module actions and agent-based mods.
-Remote capture downloads and cleanup bind files to GameServer and NetworkCapture
-UIDs. Registry browsing, modpacks and ID-list configuration use the selected
-Kubernetes client and template. Upgrade the gateway, operator, agents and capture
-sidecars together; direct Kubernetes connectivity remains required.
-
-Dedicated gateway health in the dashboard remains follow-up work. The existing
-cluster-health indicator reports Kubernetes connectivity only.
-
-#### Multi-cluster: dual-cluster e2e coverage (PR #104) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
-
-A real `kind ×2` e2e test (multicluster bucket) asserting `?cluster=` dispatch
-lands a GameServer on cluster B and that a viewer scoped to cluster A cannot see it.
-
-#### Audit log integrity (tamper evidence) (PR #103, dashboard banner PR #108) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
-
-Complete end-to-end. Backend: migration `005_audit_chain.sql`,
-`Auditor.insertChained`/`Auditor.Verify`, and `GET /admin/audit/verify`. The
-dashboard integrity banner — surfacing a verification break to the admin on the
-audit page — shipped in PR #108.
-
-**Design (as implemented):**
-
-- Migration `005_audit_chain.sql` added `prev_hash` + `hash` columns.
-- On insert (inside a transaction, serialized per-process by a mutex — see the
-  single-writer caveat on `insertChained`) compute
-  `hash = SHA-256(prev_hash || canonical(row))`, and upsert `audit.head`
-  (the newest row's id + hash) in the same transaction.
-- `Verify()` walks the chain and reports the first break, exposed as an
-  admin-only `GET /admin/audit/verify`. It also checks `audit.head` against
-  the newest surviving row, so truncating the tail (`DELETE ... WHERE id > N`,
-  which leaves every surviving link internally consistent) is detected too —
-  previously a known blind spot.
-- `Prune` writes a checkpoint (the newest about-to-be-deleted row's id + hash,
-  in the `config` table under `audit.checkpoint`) before deleting, so
-  verification resumes from the checkpoint rather than the genesis row.
-
-**What this does and does not guarantee:** the chain is unkeyed, and the
-checkpoint/head it verifies against live in the same DB-writable `config`
-table. It reliably catches naive in-DB tampering (`UPDATE`/`DELETE`, including
-tail truncation) and accidental corruption — it does not, and cannot, defeat a
-sophisticated attacker with DB write access who also recomputes and rewrites
-the checkpoint/head to match. The external sinks (stdout/webhook/S3) remain the
-append-only record of last resort such an attacker cannot retroactively alter.
-An HMAC-keyed chain (key held outside the database) would close that
-remaining gap and is a candidate future hardening, not yet implemented.
-
-Threat-model context lives in [`security.md`](security.md#audit-log-integrity).
-
 #### Upgrade testing (`e2e upgrade` bucket) (shipped v0.2.0-beta.8) <!-- doc-versions: historical -->
 
 `helm upgrade` was the most dangerous operation a user performs and the only
@@ -456,16 +398,6 @@ it on a genuine connection attempt. Opt-in per server via `spec.idle.wakeOnConne
 also declares the Terraria parser. The other 32 of the 35 catalog modules use the
 `generic` default (they hold no connection to parse), and hostport is asymmetric as described.
 
-#### Read-only MCP server (PR #105) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
-
-An [MCP](https://modelcontextprotocol.io) server letting an AI assistant read
-current cluster state and *propose* fixes — strictly read-only, no writes.
-
-A new optional component [optional] (distroless Docker image, Helm toggle) exposing only
-`List` / `Get` / `Watch` over the Gameplane CRDs plus Pods, Events, and pod logs.
-"Propose a fix" returns suggested YAML or `kubectl` invocations as text — no
-create/update/delete/patch tool exists. See [`mcp-server/README.md`](https://github.com/GameplanePanel/mcp/blob/master/README.md).
-
 #### Module signing: active for official bundles (ECDSA P-256, Rekor-logged) (shipped v0.2.0-beta.8) <!-- doc-versions: historical -->
 
 The keyed-cosign signing mechanism is implemented and e2e-proven, and
@@ -495,3 +427,71 @@ module repo's `validate.py` enforces the rule (`spec.image` and any
 `default: true` entry are an error if unpinned, with a `# gameplane:floating`
 opt-out), and a weekly workflow refreshes the pins. Authoring rules live in
 [Pinning images by digest](module-authoring.md#pinning-images-by-digest).
+
+#### Multi-cluster: dashboard cluster selector (PR #107) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
+
+The initial dashboard selector routed requests to one cluster at a time. The
+[unified dashboard](unified-dashboard.md) now combines authorized resources with
+optional location filters; selection remains in node inventory administration.
+Server operations retain their own cluster and namespace. Pod logs and PTY
+WebSockets use that cluster's Kubernetes API.
+
+The [optional private agent gateway](multicluster-agent-gateway.md) supports RCON,
+game-file logs, file/player operations, module actions and agent-based mods.
+Remote capture downloads and cleanup bind files to GameServer and NetworkCapture
+UIDs. Registry browsing, modpacks and ID-list configuration use the selected
+Kubernetes client and template. Upgrade the gateway, operator, agents and capture
+sidecars together; direct Kubernetes connectivity remains required.
+
+Dedicated gateway health in the dashboard remains follow-up work. The existing
+cluster-health indicator reports Kubernetes connectivity only.
+
+#### Multi-cluster: dual-cluster e2e coverage (PR #104) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
+
+A real `kind ×2` e2e test (multicluster bucket) asserting `?cluster=` dispatch
+lands a GameServer on cluster B and that a viewer scoped to cluster A cannot see it.
+
+#### Audit log integrity (tamper evidence) (PR #103, dashboard banner PR #108) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
+
+Complete end-to-end. Backend: migration `005_audit_chain.sql`,
+`Auditor.insertChained`/`Auditor.Verify`, and `GET /admin/audit/verify`. The
+dashboard integrity banner — surfacing a verification break to the admin on the
+audit page — shipped in PR #108.
+
+**Design (as implemented):**
+
+- Migration `005_audit_chain.sql` added `prev_hash` + `hash` columns.
+- On insert (inside a transaction, serialized per-process by a mutex — see the
+  single-writer caveat on `insertChained`) compute
+  `hash = SHA-256(prev_hash || canonical(row))`, and upsert `audit.head`
+  (the newest row's id + hash) in the same transaction.
+- `Verify()` walks the chain and reports the first break, exposed as an
+  admin-only `GET /admin/audit/verify`. It also checks `audit.head` against
+  the newest surviving row, so truncating the tail (`DELETE ... WHERE id > N`,
+  which leaves every surviving link internally consistent) is detected too —
+  previously a known blind spot.
+- `Prune` writes a checkpoint (the newest about-to-be-deleted row's id + hash,
+  in the `config` table under `audit.checkpoint`) before deleting, so
+  verification resumes from the checkpoint rather than the genesis row.
+
+**What this does and does not guarantee:** the chain is unkeyed, and the
+checkpoint/head it verifies against live in the same DB-writable `config`
+table. It reliably catches naive in-DB tampering (`UPDATE`/`DELETE`, including
+tail truncation) and accidental corruption — it does not, and cannot, defeat a
+sophisticated attacker with DB write access who also recomputes and rewrites
+the checkpoint/head to match. The external sinks (stdout/webhook/S3) remain the
+append-only record of last resort such an attacker cannot retroactively alter.
+An HMAC-keyed chain (key held outside the database) would close that
+remaining gap and is a candidate future hardening, not yet implemented.
+
+Threat-model context lives in [`security.md`](security.md#audit-log-integrity).
+
+#### Read-only MCP server (PR #105) (shipped v0.2.0-beta.6) <!-- doc-versions: historical -->
+
+An [MCP](https://modelcontextprotocol.io) server letting an AI assistant read
+current cluster state and *propose* fixes — strictly read-only, no writes.
+
+A new optional component [optional] (distroless Docker image, Helm toggle) exposing only
+`List` / `Get` / `Watch` over the Gameplane CRDs plus Pods, Events, and pod logs.
+"Propose a fix" returns suggested YAML or `kubectl` invocations as text — no
+create/update/delete/patch tool exists. See [`mcp-server/README.md`](https://github.com/GameplanePanel/mcp/blob/master/README.md).

@@ -50,8 +50,11 @@ failed cluster is not a backup.
    into the dashboard (notification channels, mod registries, sign-in
    providers, remote clusters) live in their own namespace,
    `gameplane-system-credentials` (or `api.credentialsNamespace`). DNS provider
-   credentials live in the `<release namespace>-dns` namespaces. This saves the
-   first two groups, without the Secrets Gameplane creates again itself:
+   credentials live in the `gameplane-system-credentials-dns` and
+   `gameplane-system-credentials-dns-<provider>` namespaces. The command below
+   saves the game namespace and dashboard credential Secrets, without the ones
+   Gameplane creates again itself. Save the Secrets in the release namespace
+   yourself, and the DNS ones as in step 8:
 
    <!-- drill:export-secrets -->
    ```sh
@@ -82,7 +85,7 @@ failed cluster is not a backup.
               .metadata.annotations["gameplane.local/effective-template-revision"],
               .metadata.annotations["gameplane.local/node"])'
 
-   kubectl get gameservers,backupschedules,modules,modulesources,clusters,dnszones \
+   kubectl get gameservers,backupschedules,modules,modulesources,clusters,dnszones,dnsrecordsets \
      --all-namespaces -o json \
      | jq ".items |= map(select(.metadata.ownerReferences == null) | $CLEAN | del(.status))" \
      > gameplane-objects.json
@@ -114,6 +117,29 @@ old name or numeric account ID into an unreviewed assignment.
 7. **Recovery targets.** Decide how much panel and game state you can lose
    (RPO) and how long recovery may take (RTO), then check them with a drill.
    Chart defaults are not a promise for either.
+8. **The DNS identity and credentials, if you use the
+   [DNS record managers](dns.md).** Every record Gameplane creates at a provider
+   is marked with an identity of the cluster. By default that is the UID of the
+   `kube-system` namespace, which a new cluster does not have. Read the identity
+   in use, and set it as `dns.clusterID` in your values file:
+
+   ```sh
+   kubectl -n gameplane-system get configmap gameplane-dns-identity \
+     -o jsonpath='{.data.clusterID}{"\n"}'
+   ```
+
+   The provider credentials and TSIG keys carry one label, so one command saves
+   them all. Encrypt this file too:
+
+   ```sh
+   kubectl get secrets --all-namespaces -l gameplane.io/dns-credentials -o json \
+     | jq '.items |= map(del(.metadata.uid, .metadata.resourceVersion,
+             .metadata.creationTimestamp, .metadata.managedFields))' \
+     > gameplane-dns-secrets.json
+   ```
+
+   The zones and the records you added by hand are in the export of step 6. The
+   operator makes the records of each server again.
 
 For worlds that must survive the loss of both the cluster and the backup
 repository, also download a [backup archive](operator-operations.md#backup-archives-download-and-upload)
@@ -540,6 +566,21 @@ export against the inventory of current credentials and revocations.
 ```sh
 kubectl apply -f gameplane-secrets.json
 ```
+
+If the cluster published DNS records, `dns.clusterID` in the values file must
+hold the old identity **before** this install. With another identity Gameplane
+leaves the existing records alone and cannot update them. If you did not save
+it, read it at the DNS provider: it is the `cluster=` value of a
+`_gameplane-owner.<hostname>` TXT record. The chart creates the DNS namespaces,
+so bring their Secrets back after the install:
+
+```sh
+kubectl apply -f gameplane-dns-secrets.json
+```
+
+If the release was already installed with another identity, set `dns.clusterID`
+to the old one, delete the ConfigMap `gameplane-dns-identity`, and run the
+install again.
 
 Do not upgrade during a recovery. Restore first, verify, and upgrade later as
 a separate change.

@@ -22,7 +22,7 @@ A successful run is the only event that licenses updating `Last Verified` to the
 
 **Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/palworld`  
-**Dependencies:** stdlib only (Go 1.25+); tested against Palworld via thijsvanloef/palworld-server-docker:latest
+**Dependencies:** stdlib only (Go 1.27+); the test pins thijsvanloef/palworld-server-docker:v2.4.1
 
 ## Purpose
 
@@ -92,7 +92,7 @@ A2S_INFO response structure (after header 0xFFFFFFFF 0x49):
 - Max players (1 byte)
 - ... (additional fields not captured by probe)
 
-This is a standard, citable protocol with no fabrication. Implementation lives in `test/e2e/internal/protocol/a2sproto` and is shared across multiple games (garrys-mod, cs2, palworld).
+This is a standard, citable protocol with no fabrication. Implementation lives in `test/e2e/internal/protocol/a2sproto` and is shared across multiple games (cs2, palworld and others).
 
 ## Depth Measurement
 

@@ -60,9 +60,9 @@ No `protocol/` subdirectory is needed; HTTP is stdlib and requires no special fr
 
 ## External interface / contracts
 
-**Input** (`-addr` flag): host:port of the Valheim server's status port (default 80).
+**Input** (`-addr` flag): host:port of the Valheim server's status port (the test passes 80).
 
-**Output**: Returns `QUERY` depth on success (status.json parsed and servers reports uptime > 0).
+**Output**: Returns `QUERY` depth on success (status.json fetched and parsed).
 
 **Retries**: Fetches `/status.json` on a 15-second attempt interval, bounded by the overall probe deadline (typically 4 minutes).
 
@@ -70,15 +70,15 @@ No `protocol/` subdirectory is needed; HTTP is stdlib and requires no special fr
 
 1. **Depth is QUERY, not higher.** The HTTP status endpoint is not a game join; it is a health protocol defined by the lloesche/valheim-server image. Depth measurement stops here because no public documentation or authentication method exists for Valheim's UDP game protocol.
 
-2. **HTTP port is fixed at 80.** The template.yaml sets `STATUS_HTTP_PORT=80`; the probe hardcodes port 80 in the HTTP URL construction.
+2. **The port comes from `-addr`.** The template.yaml sets `STATUS_HTTP_PORT=80` and the test passes port 80.
 
 3. **Retry loop is internal.** The probe retries status.json fetches on failure; a single Job failure means the server never became responsive within the deadline.
 
-4. **No external imports.** `app.go` imports only stdlib: `context`, `encoding/json`, `fmt`, `io`, `net/http`, `time`.
+4. **No external imports.** `app.go` imports only stdlib and `protocol/joindepth`.
 
 ## Dependencies
 
-**Internal:** `probe` package harness (Retry, Main, Depth type).
+**Internal:** `protocol/joindepth` (depth and verdict types).
 
 **External:** stdlib only (`encoding/json`, `io`, `net/http`, `context`, `fmt`, `time`).
 

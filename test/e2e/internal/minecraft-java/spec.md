@@ -12,13 +12,13 @@
 
 **Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/minecraft-java`  
-**Dependencies:** stdlib only (Go 1.25+); tested against Minecraft 1.21.4; image: `itzg/minecraft-server:java21`
+**Dependencies:** stdlib only (Go 1.27+); tested against Minecraft 1.21.4; image: `itzg/minecraft-server:java21`
 
 ## Purpose
 
 End-to-end test harness for Minecraft: Java Edition, proving that a Gameplane-managed Minecraft server is not merely "Running" in Kubernetes but genuinely playable. The harness:
 
-1. Implements the Minecraft wire protocol client (`protocol/minecraft.go`) for the e2e suite.
+1. Implements the Minecraft wire protocol client (`minecraftproto/minecraft.go`) for the e2e suite.
 2. Provides a probe application (`app.go`) that runs as a Kubernetes Job inside the test cluster.
 3. Connects to the game server via the cluster network (Service DNS) rather than `kubectl port-forward`, exercising the real network path.
 4. Performs a Server List Ping (status query) to verify the server answers protocol requests.
@@ -41,25 +41,24 @@ This is part of the game-bot test suite (`test/e2e/minecraft_bot_e2e_test.go`) a
 - Does not authenticate with Mojang (online-mode); only offline-mode is supported.
 - Does not handle chat, world data, or any data beyond the login handshake.
 - Compression: Set Compression is honoured for both reads and writes in every mode (zlib, Data Length 0 below the threshold). Sustained mode relies on it; the Ping/Login modes only need it when the server enables it.
-- Does not retry the handshake itself; if the network is down, the probe fails immediately.
 
 ## Directory & package layout
 
 ```
 test/e2e/internal/minecraft-java/
-├── protocol/
+├── minecraftproto/
 │   ├── minecraft.go           # Wire protocol client: Ping, Login, Connect
 │   └── minecraft_test.go       # Unit tests (no build tag; runs under `make test-go`)
 ├── app.go                      # Probe entry point (package main)
 └── spec.md                     # This file
 ```
 
-- **`protocol/`** — a subpackage (`github.com/GameplanePanel/gameplane/test/e2e/internal/minecraft-java/minecraftproto`) implementing the wire protocol. Stdlib only, no external imports.
-- **`app.go`** — the main function that runs as a Kubernetes Job. Imports the protocol package and uses the shared `probe` package for retry logic and test framework integration.
+- **`minecraftproto/`** — a subpackage (`github.com/GameplanePanel/gameplane/test/e2e/internal/minecraft-java/minecraftproto`) implementing the wire protocol. Stdlib only, no external imports.
+- **`app.go`** — the main function that runs as a Kubernetes Job. Imports the protocol package and `protocol/joindepth` for the verdict; the retry loop is in the file itself.
 
 ## External interface / contracts
 
-### Protocol Package (`protocol/`)
+### Protocol Package (`minecraftproto/`)
 
 Exported types and functions:
 
@@ -113,31 +112,14 @@ type LoginResult struct {
 ### App (`app.go`)
 
 **`func main()`**
-- Registers a `-user` flag (default: `gameplane-bot`, max 16 chars).
-- Calls `probe.ParseFlags()` to register and parse shared flags (`-addr`, `-deadline`, `-expect-depth`).
-- Calls `probe.Main()` with a closure that runs `probeMinecraft`.
-- Exits 0 only if `probeMinecraft` returns `probe.Joined` and the exit code matches the expected depth.
+- Flags: `-mode` (`join`, the default; `ping`; `wake`; `sustained`), `-user` (default `gameplane-bot`, max 16 chars), `-hold`, `-ping-every`, `-addr`, `-deadline`, `-expect-depth`, `-expect-fail`.
+- Prints a `VERDICT` line and exits with `joindepth.ExitCodeFromVerdict`.
 
-**`func probeMinecraft(ctx context.Context, addr, user string) (probe.Depth, error)`**
-- Retries the server-list ping until successful or deadline expires (reports `probe.Query` on failure).
-- Logs the server's version and player counts.
-- Retries the login handshake until successful or deadline expires.
-- Treats `NeedsAuth` as a fatal failure (returns `probe.Partial` because the server is online-mode, not offline-mode as expected).
-- Returns `probe.Joined` on login success.
-
-### Shared Probe Package (`github.com/GameplanePanel/gameplane/test/e2e/internal/probe`)
-
-(Defined by parallel agent; app.go is coded against this contract.)
-
-```go
-var ErrFatal error
-type Depth string
-const (Joined Depth = "JOINED"; Partial Depth = "PARTIAL"; Query Depth = "QUERY")
-type Flags struct { Addr string; Deadline time.Duration; Expect Depth }
-func ParseFlags() Flags
-func Retry(ctx context.Context, what string, attempt time.Duration, fn func(context.Context) error) error
-func Main(f Flags, run func(context.Context) (Depth, error))
-```
+**Modes**
+- `join` (`probeMinecraft`): retries the server-list ping, then the login, until success or the deadline. An online-mode server gives `PARTIAL`; Login Success gives `JOINED`.
+- `ping`: server-list ping only, never logs in; `QUERY`.
+- `wake`: ping, then one login attempt that is not retried; `PARTIAL`. Used by the wake-on-connect tests.
+- `sustained`: see below.
 
 ## Sustained mode (`-mode sustained`)
 
@@ -211,7 +193,7 @@ This line is printed even when the warm-up never succeeded. Its `failure` is the
 
 ## Dependencies
 
-**Internal:** `github.com/GameplanePanel/gameplane/test/e2e/internal/probe` (shared probe harness).
+**Internal:** `minecraftproto` and `protocol/joindepth`.
 
 **External:** stdlib only (`bufio`, `bytes`, `compress/zlib`, `context`, `crypto/rand`, `encoding/binary`, `encoding/json`, `errors`, `flag`, `fmt`, `io`, `log`, `net`, `strconv`, `strings`, `time`).
 
@@ -229,7 +211,7 @@ No third-party Go modules. The probe image builds with `GOWORK=off` against `tes
 
 ## Testing & coverage
 
-**Test file:** `protocol/minecraft_test.go` (no build tag; runs under `make test-go`)
+**Test file:** `minecraftproto/minecraft_test.go` (no build tag; runs under `make test-go`)
 
 **Test cases cover:**
 - **`TestVarIntRoundTrip`** — VarInt encoding/decoding for single-byte, multi-byte, and boundary values.
@@ -272,7 +254,7 @@ The `Ping` and `Login` tests use `t.Parallel()` and `net.Listen` on 127.0.0.1:0 
 - **Probe outcome:** Login succeeded (server accepted player name "gameplane-bot"), depth JOINED confirmed.
 - **Subsequent-boot times:** Not yet measured.
 
-**Fast set:** This test is in the **fast set** — it runs in every CI job (not just heavy jobs) because the 10-minute timeout + 4-minute probe deadline is acceptable for a bot test, and the turnaround is important for catching regressions quickly.
+**Fast set:** This test is in the **fast set** and the `bot-fast` CI bucket, because the 10-minute timeout + 4-minute probe deadline is acceptable for a bot test, and the turnaround is important for catching regressions quickly.
 
 ### Protocol Reference
 
@@ -305,7 +287,7 @@ VarInt(total_length) | VarInt(packet_id) | payload...
 - **Protocol implementation:** `test/e2e/internal/minecraft-java/minecraftproto/minecraft.go`
 - **Probe application:** `test/e2e/internal/minecraft-java/app.go`
 - **E2E test:** `test/e2e/minecraft_bot_e2e_test.go`
-- **Shared probe harness:** `test/e2e/internal/probe/` (created by parallel agent)
+- **Depth and verdict types:** `test/e2e/internal/protocol/joindepth/`
 - **Minecraft protocol wiki:** https://wiki.vg/Protocol
 - **Minecraft protocol reference:** https://minecraft.wiki/w/Protocol
 - **itzg/minecraft-server Docker image:** https://github.com/itzg/docker-minecraft-server

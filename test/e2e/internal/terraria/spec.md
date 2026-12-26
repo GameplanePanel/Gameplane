@@ -12,13 +12,11 @@
 
 **Status:** pre-v1 (v0.6.4)  
 **Module / package:** `github.com/GameplanePanel/gameplane/test/e2e/internal/terraria`  
-**Dependencies:** stdlib only (Go 1.25+)
+**Dependencies:** stdlib only (Go 1.27+)
 
 ## Purpose
 
 Per-game probe for Terraria: a headless protocol client that dials a running Terraria server and proves it is playable by completing the connection handshake (ConnectRequest → ContinueConnecting) and requesting world data.
-
-Terraria is the one non-Minecraft shipped game where this is practical: the server ships in the image (no external download), speaks TCP (not UDP-only like Factorio), and has a simple protocol. Valheim/Palworld require multi-GB steamcmd downloads; Factorio is UDP-only — neither are bot-testable in CI.
 
 The probe reaches the **JOINED** depth: server accepts the client as a player and answers WorldData.
 
@@ -28,7 +26,7 @@ The probe reaches the **JOINED** depth: server accepts the client as a player an
 2. Complete the Terraria wire-protocol handshake: send ConnectRequest with a protocol version string, receive ContinueConnecting or an error.
 3. Handle version-mismatch kicks: if the server sends a Disconnect message naming a different protocol version, retry once with that version.
 4. Request and receive world data to prove the server considers the connection a real joining client (not merely a TCP accept).
-5. Implement the shared probe interface: `Main()` consumes flags, retries until success or timeout, and reports join depth.
+5. Parse the probe flags, retry until success or timeout, and report join depth as a `VERDICT` line.
 
 ## Non-goals / boundaries
 
@@ -42,18 +40,19 @@ The probe reaches the **JOINED** depth: server accepts the client as a player an
 
 ```
 test/e2e/internal/terraria/
-├── protocol/
+├── terrariaproto/
+│   ├── tmodloader.go         # tModLoader handshake, used by the tmodloader probe
 │   ├── terraria.go           # Wire-protocol client (Connect, RequestWorldData)
 │   └── terraria_test.go      # Unit tests (all public functions and edge cases)
 ├── app.go                    # Probe entry point (package main)
 └── spec.md                   # This file
 ```
 
-The `protocol` package is a pure wire-format client usable by any code (tests, tools, future integrations). The `app.go` main entry point sits in the parent `terraria` package so the binary built from `test/e2e/Dockerfile` can simply invoke `/probe/terraria`.
+The `terrariaproto` package is a pure wire-format client usable by any code (tests, tools, future integrations). The `app.go` main entry point sits in the parent `terraria` package so the binary built from `test/e2e/Dockerfile` can simply invoke `/probe/terraria`.
 
 ## External interface / contracts
 
-### protocol package types
+### terrariaproto package types
 
 **`ConnectResult`** — outcome of a successful handshake.
 
@@ -83,7 +82,7 @@ const DefaultVersion = "Terraria279"
 
 **`ErrPasswordRequired`** — sentinel error: handshake reached the password prompt.
 
-### protocol package functions
+### terrariaproto package functions
 
 **`Connect(ctx context.Context, addr string) (*Conn, *ConnectResult, error)`**
 
@@ -100,17 +99,17 @@ The version-self-correction is critical for forward compatibility: a module may 
 
 ### app.go entry point
 
-The `main()` function calls `probe.ParseFlags()` (registers `-addr`, `-deadline`, `-expect-depth`), then `probe.Main(flags, probeTerraria)` to run the probe and exit appropriately.
+The `main()` function parses `-addr`, `-deadline`, `-expect-depth` and `-expect-fail`, runs `probeTerraria`, prints the `VERDICT` line and exits with `joindepth.ExitCodeFromVerdict`.
 
-The probe calls `probe.Retry()` internally: it retries the handshake + world-data request until success, the deadline expires, or a fatal error occurs (password prompt). Success = reaching `probe.Joined` depth.
+The probe retries the handshake until success, the deadline expires, or a password prompt (`PARTIAL`, no retry), then requests world data once. Success = reaching `JOINED` depth.
 
 ## Key invariants
 
-1. **Protocol pinning:** The template pins `terraria-docker:terraria-1.4.4.9` (protocol Terraria279). Floating tags (`terraria-latest`) have drifted past the bot's version before; pinning is non-negotiable here.
+1. **Protocol pinning:** The e2e test pins `terraria-docker:terraria-1.4.4.9` (protocol Terraria279). Floating tags (`terraria-latest`) have drifted past the bot's version before; pinning is non-negotiable here.
 
 2. **Version self-correction:** `Connect` retries on a version-mismatch kick, but only if the server names the version. A kick that doesn't name a version (Terraria's LegacyMultiplayer.4) is not retriable.
 
-3. **Password is fatal:** `ErrPasswordRequired` causes `probeTerraria` to return `probe.ErrFatal`, aborting the probe. This template sets `SECURE=0` (no password), so a password prompt means misconfiguration, not a flaky server.
+3. **Password is fatal:** `ErrPasswordRequired` makes `probeTerraria` stop retrying and report `PARTIAL`. This template sets `SECURE=0` (no password), so a password prompt means misconfiguration, not a flaky server.
 
 4. **World data proves joinability:** Receiving a non-empty WorldData packet proves the server sees the connection as a real player, well past TCP accept. This is the final assertion.
 
@@ -128,9 +127,9 @@ The probe calls `probe.Retry()` internally: it retries the handshake + world-dat
 - `fmt` — error messages
 - `io` — ReadFull primitive
 - `regexp` — version-token matching
-- `flag` — CLI arg parsing (via the shared `probe` package)
+- `flag` — CLI arg parsing
 
-No external modules. The `protocol` package imports only stdlib; `app.go` imports the shared `probe` package and `protocol`.
+No external modules. The `terrariaproto` package imports only stdlib; `app.go` imports `protocol/joindepth` and `terrariaproto`.
 
 ## Security considerations
 
@@ -144,7 +143,7 @@ No external modules. The `protocol` package imports only stdlib; `app.go` import
 
 ## Testing & coverage
 
-**Test file:** `protocol/terraria_test.go`
+**Test files:** `terrariaproto/terraria_test.go`, `terrariaproto/tmodloader_test.go`
 
 **Test coverage:** Covers all public functions and error paths.
 
@@ -162,7 +161,7 @@ No integration or e2e tests here — `terraria_bot_e2e_test.go` runs the probe a
 
 - **Terraria protocol:** Reverse-engineered from the official Terraria server source. No public spec exists; community wikis document the handshake but not all fields.
 - **Image pinning:** `modules/terraria/template.yaml` specifies the image and environment for shipped deployments.
-- **Probe harness:** `test/e2e/internal/probe/probe.go` provides the retry loop, deadline management, and depth reporting.
+- **Depth and verdict types:** `test/e2e/internal/protocol/joindepth/`.
 - **E2E test:** `test/e2e/terraria_bot_e2e_test.go` runs the probe against a real GameServer.
 - **Shared specs:** `gameaction/specs.md`, `netguard/specs.md` — sister packages with similar documentation.
 
@@ -193,9 +192,9 @@ Version-mismatch kicks encode the wanted version as a substitution, e.g., `mode=
 ### Boot time and disk cost
 
 **Configured budgets (not measurements):**
-- **Ready timeout:** 10 minutes (configured in `terraria_bot_e2e_test.go` line 55; how long the test waits for `GameServer.status.phase` to reach `Running`).
-- **Probe deadline:** 4 minutes (configured in `terraria_bot_e2e_test.go` line 57; how long the in-cluster probe retries the handshake and world-data request before failing).
-- **Storage request:** 2Gi (configured in `terraria_bot_e2e_test.go` line 47; persistent volume requested for `/opt/terraria/config` — a PVC request, not a measurement of actual disk usage).
+- **Ready timeout:** 10 minutes (configured in `terraria_bot_e2e_test.go`; how long the test waits for `GameServer.status.phase` to reach `Running`).
+- **Probe deadline:** 4 minutes (configured in `terraria_bot_e2e_test.go`; how long the in-cluster probe retries the handshake and world-data request before failing).
+- **Storage request:** 2Gi (configured in `terraria_bot_e2e_test.go`; persistent volume requested for `/opt/terraria/config` — a PVC request, not a measurement of actual disk usage).
 
 **Measured in CI (GitHub-hosted amd64 runner, kind e2e cluster):**
 - **Full test runtime:** 67.07s (GitHub Actions log timestamp 2026-07-24T20:59:34Z, CI run 30125535832, job `e2e game bot (kind)`). This includes GameServer creation, polling for Running status, probe Job creation, and probe execution.
@@ -206,4 +205,4 @@ Version-mismatch kicks encode the wanted version as a substitution, e.g., `mode=
 
 ### Belongs to fast set
 
-Terraria is included in the **fast set** of bot tests (runs by default without `GAMEPLANE_E2E_GAMES=all`). The other fast-set games are Minecraft Java, Factorio, and Garry's Mod.
+Terraria is included in the **fast set** of bot tests (runs by default without `GAMEPLANE_E2E_GAMES=all`). The full list is `fastGameSet` in `gamebot_helpers_e2e_test.go`.

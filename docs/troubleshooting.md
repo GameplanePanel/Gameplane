@@ -137,7 +137,7 @@ at the bottom. The same events are on the server's **Events** tab.
    protocol. Many games use UDP.
 5. With a tunnel: see [relay health](relay-health.md).
 6. A sleeping server that does not wake when a player connects: see
-   [wake qualification](wake-qualification.md).
+   [wake on connect](idle-sleep.md#wake-on-connect).
 
 On Cilium, players who arrive through a gateway Pod in the cluster are refused
 until `networkPolicies.gameIngress.peerSelectors` names it. See

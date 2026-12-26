@@ -243,7 +243,8 @@ before a successor can proceed, preserving the existing pod template while
 requesting zero replicas. A successful Restore leaves its initial workload running.
 
 Stopped-source proof, bounded copy preparation and CSI invalidation build on this
-ownership boundary. Staged template adoption is tracked separately in #731.
+ownership boundary. For staged template adoption, see
+[Adopting template updates](template-rollouts.md).
 
 A live Restic backup with `quiesce: true` runs in this order. The worker is
 prepared before saving is disabled, and save-on is sent only after the worker drains:
